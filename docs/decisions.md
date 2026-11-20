@@ -38,13 +38,13 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   | Zweck | Alte App | Muxo |
   |---|---|---|
   | Spuranalyse | MediaInfo | `mkvmerge -J` + `ffprobe` |
-  | Untertitel-Sync | assy-cli über Python (WinPython) | `alass` |
+  | Untertitel-Sync | assy-cli über Python (WinPython) mit den Engines alass, ffsubsync, autosubsync | weiterhin alle drei Engines wählbar; **[OFFEN]** wie ffsubsync und autosubsync (beide Python) ohne WinPython eingebunden werden |
   | Archive entpacken | 7-Zip | Rust-Pakete |
   | SSH | ssh/plink | `russh` |
   | Zugangsdaten | Electron `safeStorage` | `keyring` |
 
   Als externe Tools bleiben MKVToolNix, ffmpeg und mpv.
-- **Begründung:** weniger externe Abhängigkeiten, kein Python-Laufzeitpaket mehr.
+- **Begründung:** weniger externe Abhängigkeiten. Python wird nur noch für die Sync-Engines ffsubsync und autosubsync gebraucht, nicht mehr für die übrige App.
 
 ## D5 – SQLite statt JSON-Dateien
 

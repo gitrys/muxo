@@ -1,0 +1,160 @@
+# Feature-Inventar der alten App
+
+Alle Funktionen von MKV Track Worker (`../_dev_trackworker`) mit ihrer Einstufung für Muxo, damit beim Neubau nichts unbemerkt verloren geht.
+
+Erstellt am 2026-11-21 aus dem Code der alten App: Oberfläche (`src/components`, `src/hooks`), IPC-Handler (`electron/handlers`), Config-Schema (`shared/config/schema.ts`), Tastenkürzel (`src/lib/keyboard-shortcuts.ts`) und Kontextmenüs. Die Fundstellen beziehen sich auf die alte App.
+
+**Einstufung:**
+- **MVP:** wird im MVP übernommen (siehe `PROJECT_BRIEF.md`)
+- **Später:** wird übernommen, aber nach dem MVP
+- **Weglassen:** wird nicht übernommen
+
+Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist maßgeblich; spätere Änderungen werden hier nachgetragen.
+
+---
+
+## 1. Dateien einlesen und Warteschlange
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 1.1 | Dateien und Ordner per Dialog oder Drag & Drop hinzufügen | `add-media-buttons.tsx`, `main-drop-surface.tsx`, `scan-directory` | MVP | |
+| 1.2 | Ordner rekursiv durchsuchen, mit Ausschlüssen für Ordner und Dateinamenmuster | `exclusions-card.tsx`, `ignored_directories`, `ignored_filename_patterns` | MVP | |
+| 1.3 | Warteschlange getrennt nach Filmen und Serien, Serien nach Staffeln gruppiert | `main-queue.tsx`, `group-videos-by-series.ts` | MVP | Nötig für die Originalsprache je Serie (4.3) |
+| 1.4 | Suche in der Warteschlange, erledigte Dateien ein- und ausblenden | `main-queue.tsx` („Search queue“, „Show done“) | MVP | |
+| 1.5 | Mehrfachauswahl: Strg/Umschalt-Klick, Strg+A, Esc, Pfeiltasten | `use-queue-multi-select.ts`, `keyboard-shortcuts.ts` | MVP | Tastaturbedienung laut Brief |
+| 1.6 | Dateien aus der Liste entfernen (Entf, zweimal drücken) | `main-queue.tsx`, `use-delete-video-handler.ts` | MVP | |
+| 1.7 | Datei im Explorer zeigen | `reveal-path`, `reveal-in-explorer.ts` | MVP | Läuft über das Plattform-Modul (Windows/Linux) |
+| 1.8 | Liste und Änderungen überstehen einen Neustart | `use-session-restore.ts`, `video-list.json`, `session-cache/` | MVP | In Muxo über SQLite statt JSON |
+| 1.9 | Externe Untertitel (SRT neben dem Video) beim Einlesen automatisch mit hinzufügen | `import_sidecar_subtitles`, `add-sidecar-subtitles` | MVP | Gehört zu 7.1 |
+
+## 2. Ordner-Seitenleiste
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 2.1 | Dateibrowser neben der Warteschlange (Ordner öffnen, eine Ebene hoch, Tastaturnavigation) | `folder-sidebar/` | Später | Ersatz wäre der Explorer plus Drag & Drop |
+| 2.2 | Favoriten-Ordner | `favorite-list.tsx`, `favorite_folders` | Später | Nur sinnvoll zusammen mit 2.1 |
+| 2.3 | Ordner beobachten, neue Dateien seit dem letzten Besuch markieren | `watch-favorite-folder`, `mark-folder-seen` | Später | |
+| 2.4 | Filter nach Dateiart, Sortierung, einstellbare Breite | `folderSidebarVisibleKinds`, `folderSidebarSort`, `resize-handle.tsx` | Später | |
+| 2.5 | Dateien in den Papierkorb verschieben | `trash-favorite-entries` | Später | |
+| 2.6 | Untertitel aus Archiven (ZIP/RAR) entpacken | `extract-archive-entry` | Später | Laut D4 mit Rust-Paketen statt 7-Zip |
+| 2.7 | Untertitel aus der Seitenleiste einer Datei zuordnen (Alt+Enter, Kontextmenü) | `folder-sidebar.tsx` | Später | Braucht 2.1; das Hinzufügen selbst (7.1) ist MVP |
+
+## 3. Analyse und Spurtabelle
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 3.1 | Analyse je Datei | `analyze-file` | MVP | `mkvmerge -J` + `ffprobe` statt MediaInfo (D4) |
+| 3.2 | Spurtabelle mit Typ, Sprache, Titel, Codec und Flags | `track-table/` | MVP | |
+| 3.3 | Vergleich mit der Datei: was sich ändert, die ursprünglichen Werte | `original-track-list.tsx`, `track-original-diff.ts`, `track-changes.ts` | MVP | |
+| 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | |
+| 3.5 | Titel umbenennen (F2), Sprache ändern, Flags umschalten, Spur aktivieren/deaktivieren | `track-row.tsx`, `use-track-table-edit.ts` | MVP | |
+| 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | |
+| 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Vorschlag: Die Regeln in `core` liefern ihre Begründung gleich mit, das hilft auch bei Fehlersuche und Tests. |
+| 3.8 | Alle Änderungen einer Datei zurücksetzen (Revert) | `queue-row-menu.tsx`, `use-session-revert-handler.ts` | MVP | |
+| 3.9 | Undo/Redo von Spuränderungen (Strg+Z, Strg+Y) | `undo-last-mutation`, `redo-last-mutation` | Später | Ohne Undo bleibt nur Revert der ganzen Datei |
+| 3.10 | Spuränderungen gesperrt, solange die Datei geremuxt wird | `video-inspector.tsx` | MVP | |
+
+## 4. TMDB und Originalsprache
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 4.1 | Titel automatisch bei TMDB finden, Originalsprache übernehmen | `find-tmdb-match`, `get-original-language` | MVP | D10 |
+| 4.2 | Auswahldialog: TMDB-Suche nach Titel, Trefferliste mit Poster, Sprache direkt wählen | `language-selection-modal.tsx` | MVP | Korrektur laut Brief |
+| 4.3 | Originalsprache für eine ganze Serie oder Staffel setzen | `main-inspector.tsx`, `series-language-resolve.ts` | MVP | |
+| 4.4 | Originalsprache für die Auswahl setzen (Kontextmenü) | `queue-row-menu.tsx` | MVP | |
+| 4.5 | TMDB-Cache mit Höchstalter und Anfragebegrenzung | `tmdb`-Config (`cache_max_age_days`, `max_requests_per_second`) | MVP | Cache in SQLite |
+| 4.6 | TMDB-API-Key verwalten | `set-tmdb-api-key`, `tmdb-card.tsx` | MVP | über `keyring` |
+
+## 5. Regeln für die Spurvorschläge
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge |
+| 5.2 | Bevorzugte Sprachen | `preferred-languages-section.tsx` | MVP | |
+| 5.3 | Regeln für Audio: Dub-Schlüsselwörter, Format-Priorität, Umgang mit doppelten Formaten | `track-proposal-rules-card.tsx` | MVP | |
+| 5.4 | Regeln für Untertitel: Quelle der Flags, Flag aus dem Titel, Titel aus dem Flag, Schlüsselwörter für Forced/SDH/Commentary, SDH-Doppelfilter | `subtitle-handling-card.tsx` | MVP | |
+| 5.5 | Sprachkorrektur: Schlüsselwörter im Titel → Sprachcode | `language-correction-card.tsx` | MVP | |
+| 5.6 | Audio-Bezeichnungen: Zuordnung für Kanäle, Codec-Namen und Formate | `mapping-table-card.tsx` | MVP | Für die automatisch erzeugten Spurnamen |
+| 5.7 | Sprachcodes: Namen für ISO-639-Codes | `language-codes-card.tsx` | MVP | |
+| 5.8 | Vorlagen für Spurnamen (Video, Audio, Untertitel) und Dateinamen, Titel aus dem Dateinamen | `renaming-templates-card.tsx` | MVP | |
+
+## 6. Remux und Quick-Edit
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 6.1 | Remux aller bereiten Dateien oder der Auswahl (Strg+Enter, Kontextmenü) | `bottom-control-bar.tsx`, `use-remux-queue.tsx` | MVP | In Muxo als Backend-Job |
+| 6.2 | Ausgabeordner wählen, auf den Quellordner zurücksetzen, Hinweis bei Abweichung von den Einstellungen | `bottom-control-bar.tsx`, `use-output-path.ts` | MVP | |
+| 6.3 | Fortschritt gesamt und je Datei | `bottom-control-bar.tsx`, `use-remux-progress.ts` | MVP | |
+| 6.4 | Remux abbrechen | `cancel-remux` | MVP | |
+| 6.5 | Rückfrage, wenn die Zieldatei schon existiert | `remux-overwrite-dialog.tsx` | MVP | |
+| 6.6 | Hinweis auf Dateien mit unbekannter Spursprache | `bottom-control-bar.tsx` | MVP | |
+| 6.7 | Erledigte Dateien erneut remuxen | `bottom-control-bar.tsx` | MVP | |
+| 6.8 | Fortschritt in der Taskleiste | `set-taskbar-progress` | Später | Unter Linux/Wayland nicht einheitlich verfügbar |
+| 6.9 | Probelauf: nur den `mkvmerge`-Befehl erzeugen, nicht ausführen | `processing.dry_run`, `run-remux-job.ts` | Später | Nützlich zur Fehlersuche, sonst entbehrlich |
+| 6.10 | Quick-Edit mit `mkvpropedit`, einzeln oder für die Auswahl, mit Rückfrage | `quick-edit-file`, `queue-row-menu.tsx` | MVP | |
+
+## 7. Untertitel
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 7.1 | Externe Untertitel zu einer Datei hinzufügen, mit Sprache und Flags je Datei | `add-subtitle-modal.tsx`, `add-sidecar-subtitles` | MVP | Entschieden 2026-11-21 |
+| 7.2 | Untertitel den Folgen einer Staffel zuordnen | `allocate-subtitles-modal.tsx` | Später | Baut auf 7.1 auf |
+| 7.3 | Hinzugefügten Untertitel wieder entfernen, Ordner für hinzugefügte Untertitel | `delete-subtitle-file`, `added_subtitles_directory` | MVP | Mit 7.1 |
+| 7.4 | Untertitelspur als SRT extrahieren, auch mit HI-Entfernung | `track-row.tsx`, `use-subtitle-extract-actions.ts` | Später | Brief: Später |
+| 7.5 | Untertitel-Tab: Stapelverarbeitung von SRT-Dateien (Video zuordnen, HI entfernen, synchronisieren, Status, Stopp) | `subtitles-batch/`, `subtitles-tab.tsx` | Später | |
+| 7.6 | Sync mit wählbarer Engine (alass, ffsubsync, autosubsync) und wählbarer Audiospur | `autosubsync-invoke-settings.tsx`, `subtitles-batch-table-row.tsx` | Später | D4: Einbindung von ffsubsync/autosubsync offen |
+| 7.7 | HI-Entfernung mit Vorschau und Einstellungen (leere und reine Musik-Cues entfernen) | `remove-hi-preview-dialog.tsx`, `remove-hi-settings-panel.tsx` | Später | |
+| 7.8 | Untertitel-Vorschaufenster: Cue-Liste mit Filter, Doppelklick spielt ab dieser Stelle | `subtitle-preview-app.tsx` | Später | Braucht mpv (8.1) |
+| 7.9 | Online-Untertitel über SubDL: Suche, Treffer, Download, Kontingent, Cache, API-Key | `online-subtitles-tab/`, `subdl-handlers.ts` | Später | |
+
+## 8. Vorschau mit mpv
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 8.1 | Film mit einer bestimmten Untertitelspur abspielen | `track-row.tsx`, `use-movie-mpv-playback.ts` | Später | Als eigenes Fenster (D6) |
+| 8.2 | Untertitel nach dem Sync in mpv prüfen | `subtitles-batch-table-row.tsx` | Später | |
+| 8.3 | Wiedergabegeschwindigkeit einstellen | `playback-speed.ts` | Später | |
+
+## 9. Tools
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 9.1 | Pfade der externen Tools einstellen | `binaries-card.tsx` | MVP | Nur noch MKVToolNix, ffmpeg/ffprobe, mpv |
+| 9.2 | Tool-Updater: Versionen, Changelog, Installation, Backups löschen | `tool-update-panel.tsx`, `tool-update-handlers.ts` | Später | |
+| 9.3 | assy-cli aktualisieren, Python-Laufzeit installieren | `assy-cli-upgrade-panel.tsx`, `install-python-runtime` | Später | In welcher Form, hängt an 7.6 (D4) |
+| 9.4 | Pfade für MediaInfo, mkvinfo, MKVToolNix-GUI, 7-Zip | `binaries`-Config | Weglassen | Durch D4 ersetzt bzw. nicht mehr gebraucht |
+
+## 10. Server (WOL/SSH)
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 10.1 | Serverliste mit Wake-on-LAN | `wol-card.tsx`, `send-wol` | Später | |
+| 10.2 | Server per SSH in den Ruhezustand schicken, mit Countdown | `suspend-server`, `use-suspend-countdown.tsx` | Später | Mit `russh` (D4) |
+| 10.3 | Statusleiste mit Online-Status der Server, Port-Erkennung | `system-status-bar.tsx`, `check-system-status`, `detect-server-ports` | Später | |
+| 10.4 | SSH-Zugangsdaten verschlüsselt speichern | `set-wol-server-credential`, `credentials.enc` | Später | Über `keyring` statt eigener Verschlüsselung |
+
+## 11. Oberfläche und App
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 11.1 | Dark und Light | `theme`, `night_mode` | MVP | |
+| 11.2 | Theme-Galerie und eigenes Farbschema | `theme-gallery.tsx`, `custom-theme-settings.tsx`, `scheme-picker.tsx` | Später | |
+| 11.3 | UI-Zoom mit Strg+Mausrad und Zoom-Anzeige | `use-ctrl-wheel-zoom.ts`, `zoom-indicator.tsx` | Später | |
+| 11.4 | Fenstergröße und -position merken, Mindestgröße | `ui-window-card.tsx`, `window`-Config | MVP | |
+| 11.5 | Übersicht der Tastenkürzel in den Einstellungen | `keyboard-shortcuts-card.tsx` | MVP | Eine Liste für Anzeige und Verhalten, wie in der alten App |
+| 11.6 | Meldungen in der App (Toasts) mit Fehlertext zum Kopieren | `toast-viewer.tsx`, `toast-copy-text.ts` | MVP | |
+| 11.7 | Meldungsverlauf, Dauer und Größe einstellbar | `notifications-card.tsx`, `notification-db.ts` | Später | |
+| 11.8 | Desktop-Benachrichtigungen des Systems | `enable_native` | Später | |
+| 11.9 | Rückfragen in der App statt System-Dialogen | `in-app-confirm-host.tsx` | MVP | |
+| 11.10 | Logdatei mit einstellbarer Stufe, Log-Ordner öffnen | `logging-card.tsx`, `open-log-folder` | MVP | |
+| 11.11 | Protokoll der Nutzeraktionen | `action_logging_enabled` | Später | |
+| 11.12 | Suche in den Einstellungen, Hilfe-Tooltips je Einstellung | `settings-sections.ts`, `setting-help-tooltip.tsx` | Später | |
+
+## 12. Nicht übernommen (Infrastruktur der alten App)
+
+| # | Funktion | Fundstelle | Einstufung | Anmerkung |
+|---|---|---|---|---|
+| 12.1 | JSON-Dateien, Config-Migrationen des alten Formats | `portable_data/`, `shared/config/migrate.ts` | Weglassen | D5, D8 |
+| 12.2 | Eigene verschlüsselte Datei für Zugangsdaten mit AES-Fallback | `credentials.enc` | Weglassen | `keyring` (D4) |
+| 12.3 | Test-Harness für KI-Laufzeittests (MCP `trackworker-harness`) | `scripts/ai-harness/` | Später | Funktioniert mit Tauri nicht, muss neu gebaut werden |
+| 12.4 | IPC-Fuzz-Tests | `npm run test:fuzz` | Später | Für Tauri-Commands neu zu bauen |

@@ -39,23 +39,29 @@ Vorgehen: Die Oberfläche wird Bereich für Bereich aus der alten App übernomme
 5. **Quick-Edit:** mit `mkvpropedit` direkt in der Originaldatei, nur wenn keine Spur entfernt, hinzugefügt oder verschoben wird. Vorher Rückfrage („ändert die Originaldatei“), danach Datei neu einlesen.
 6. **TMDB-Originalsprache:** Titel bzw. Serie aus dem Dateinamen erkennen, bei TMDB abgleichen und die Originalsprache für die Spurvorschläge übernehmen. Ergebnisse werden zwischengespeichert. Der Nutzer kann den Treffer und die Sprache je Datei/Serie korrigieren. Ohne API-Key oder Netz arbeitet die App ohne Originalsprache weiter und zeigt das an.
 7. **Einstellungen:** Regeln, Ausgabeordner, Tool-Pfade und TMDB-API-Key; Einstellungen in SQLite, der Key im System-Schlüsselbund.
+8. **Externe Untertitel:** SRT-Dateien beim Remux zu einer Datei hinzufügen, mit Sprache und Flags je Datei; auf Wunsch automatisch die SRT-Dateien neben dem Video beim Einlesen.
 
-**[OFFEN]** Gehören diese Funktionen der alten App in den MVP? Undo/Redo von Spuränderungen, externe Untertitel (SRT neben dem Video) beim Remux hinzufügen, Ordner-Seitenleiste mit Favoriten. Entscheidung über das Feature-Inventar (`docs/feature-inventory.md`).
+Welche Funktion der alten App wohin gehört, steht im Einzelnen in `docs/feature-inventory.md`.
 
 ### Soll später kommen
 
-1. Untertitel-Extraktion und -Synchronisation (`alass`), HI-Entfernung aus SRT
+1. Untertitel-Extraktion und -Synchronisation (Engines wählbar wie in der alten App: alass, ffsubsync, autosubsync), HI-Entfernung aus SRT, Untertitel den Folgen einer Staffel zuordnen
 2. Online-Untertitel (z. B. SubDL)
 3. Vorschau mit `mpv` (als eigenes Fenster, nicht eingebettet)
 4. Tool-Updater für MKVToolNix, ffmpeg und mpv
 5. Wake-on-LAN und SSH-Suspend für den Medienserver
+6. Ordner-Seitenleiste (Dateibrowser, Favoriten, Ordner beobachten, Archive entpacken)
+7. Undo/Redo von Spuränderungen
+8. Probelauf (nur den `mkvmerge`-Befehl erzeugen)
+9. Theme-Galerie, eigenes Farbschema, UI-Zoom
+10. Meldungsverlauf, Desktop-Benachrichtigungen, Protokoll der Nutzeraktionen
 
 ### Explizit NICHT Bestandteil des MVP
 
 - Import von Daten aus der alten App (`portable_data/`): Neustart mit leerem Datenbestand. Es gibt keine Pflicht, das alte Datenformat zu erhalten.
 - X11 als Zielplattform unter Linux: nur Wayland
 - Eingebettete Vorschau im App-Fenster
-- Funktionen, die in der alten App kaum genutzt werden. **[OFFEN]** Welche das sind, legt das Feature-Inventar fest.
+- Alles, was im Feature-Inventar als „Weglassen“ eingestuft ist
 
 Keine Funktion aus diesem Abschnitt ungefragt implementieren.
 
