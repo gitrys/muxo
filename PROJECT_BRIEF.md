@@ -1,116 +1,164 @@
 # Project Brief / Kickoff
 
+Punkte mit **[OFFEN]** sind noch nicht entschieden. Sie werden vor dem betroffenen Bereich geklärt, nicht auf Verdacht umgesetzt.
+
 ## 1. Projektidee
 
 ### Was soll gebaut werden?
 
-[...]
+Muxo ist eine Desktop-App für Windows und Linux zum Analysieren, Bereinigen und Neuordnen der Spuren von MKV-Dateien (Video, Audio, Untertitel). Sie schlägt nach festen Regeln vor, welche Spuren bleiben, in welcher Reihenfolge und mit welchen Flags. Danach schreibt sie die Datei per Remux neu (`mkvmerge`) oder ändert nur den Dateikopf (`mkvpropedit`).
 
+Muxo ist der Neubau von MKV Track Worker (`../_dev_trackworker`, Electron, nur Windows) auf Basis von Tauri 2 mit einem Rust-Backend.
 
 ### Welches konkrete Problem löst es?
 
-[...]
+Heruntergeladene oder gerippte MKV-Dateien enthalten oft viele überflüssige Spuren (fremde Sprachen, doppelte Untertitel, Kommentarspuren) und falsche oder fehlende Flags (Default, Forced, HI, Sprache). Das von Hand zu bereinigen, Datei für Datei mit der MKVToolNix-GUI, ist mühsam und fehleranfällig. Muxo erledigt das für ganze Ordner auf einmal: Vorschlag nach Regeln, kurze Prüfung, dann Remux im Hintergrund.
 
+Gründe für den Neubau statt der Weiterentwicklung:
+- Linux-Unterstützung (Wayland)
+- Das Backend besitzt den Zustand. In der alten App schickt die Oberfläche Snapshots, was die Ursache mehrerer Audit-Befunde war.
+- Daten in SQLite statt in verstreuten JSON-Dateien
+- Weniger externe Abhängigkeiten (kein Python, kein 7-Zip, kein MediaInfo)
+
+Begründungen im Einzelnen: `docs/decisions.md`.
 
 ### Wer nutzt die Anwendung?
 
-[...]
-
+Ein einzelner Nutzer (der Entwickler selbst) auf dem eigenen Rechner, für die eigene Mediensammlung. Kein Mehrbenutzerbetrieb, keine Anmeldung.
 
 ## 2. MVP Scope
 
+Vorgehen: Die Oberfläche wird Bereich für Bereich aus der alten App übernommen, immer zusammen mit ihrer Funktion. Keine Knöpfe ohne Funktion.
+
 ### Muss im MVP funktionieren
 
-1. [...]
-2. [...]
-3. [...]
+1. **Ordner und Dateien einlesen:** per Dialog oder Drag & Drop; Ordner rekursiv nach MKV-Dateien durchsuchen.
+2. **Spuren analysieren:** je Datei mit `mkvmerge -J` und `ffprobe`; Ergebnis als Spurtabelle (Typ, Sprache, Name, Codec, Flags).
+3. **Spurvorschläge nach Regeln:** welche Spuren bleiben, ihre Reihenfolge, Default/Forced/HI-Flags und Namen, gesteuert über einstellbare Regeln (Sprachen, Reihenfolge, Forced/HI-Logik). Der Nutzer kann jeden Vorschlag je Spur überschreiben.
+4. **Remux:** mit `mkvmerge` in einen Ausgabeordner, als Job im Backend (Status, Fortschritt, Abbruch, Wiederholen; ein Neustart der App geht nicht verloren).
+5. **Quick-Edit:** mit `mkvpropedit` direkt in der Originaldatei, nur wenn keine Spur entfernt, hinzugefügt oder verschoben wird. Vorher Rückfrage („ändert die Originaldatei“), danach Datei neu einlesen.
+6. **TMDB-Originalsprache:** Titel bzw. Serie aus dem Dateinamen erkennen, bei TMDB abgleichen und die Originalsprache für die Spurvorschläge übernehmen. Ergebnisse werden zwischengespeichert. Der Nutzer kann den Treffer und die Sprache je Datei/Serie korrigieren. Ohne API-Key oder Netz arbeitet die App ohne Originalsprache weiter und zeigt das an.
+7. **Einstellungen:** Regeln, Ausgabeordner, Tool-Pfade und TMDB-API-Key; Einstellungen in SQLite, der Key im System-Schlüsselbund.
+
+**[OFFEN]** Gehören diese Funktionen der alten App in den MVP? Undo/Redo von Spuränderungen, externe Untertitel (SRT neben dem Video) beim Remux hinzufügen, Ordner-Seitenleiste mit Favoriten. Entscheidung über das Feature-Inventar (`docs/feature-inventory.md`).
 
 ### Soll später kommen
 
-1. [...]
-2. [...]
+1. Untertitel-Extraktion und -Synchronisation (`alass`), HI-Entfernung aus SRT
+2. Online-Untertitel (z. B. SubDL)
+3. Vorschau mit `mpv` (als eigenes Fenster, nicht eingebettet)
+4. Tool-Updater für MKVToolNix, ffmpeg und mpv
+5. Wake-on-LAN und SSH-Suspend für den Medienserver
 
 ### Explizit NICHT Bestandteil des MVP
 
-- [...]
-- [...]
-- [...]
+- Import von Daten aus der alten App (`portable_data/`): Neustart mit leerem Datenbestand. Es gibt keine Pflicht, das alte Datenformat zu erhalten.
+- X11 als Zielplattform unter Linux: nur Wayland
+- Eingebettete Vorschau im App-Fenster
+- Funktionen, die in der alten App kaum genutzt werden. **[OFFEN]** Welche das sind, legt das Feature-Inventar fest.
 
 Keine Funktion aus diesem Abschnitt ungefragt implementieren.
 
 
 ## 3. Kern-User-Flows
 
-Beschreibe die wichtigsten Aktionen aus Sicht des Benutzers.
-
-### Flow 1: [...]
+### Flow 1: Ordner einlesen und analysieren
 
 Start:
-[...]
+Der Nutzer zieht einen Ordner oder einzelne MKV-Dateien in das Fenster oder wählt sie per Dialog aus.
 
 Ziel:
-[...]
+Alle Dateien stehen in der Dateiliste. Jede ist analysiert, per TMDB ihrem Titel zugeordnet und zeigt ihre Spurtabelle mit den Vorschlägen nach den aktuellen Regeln und der Originalsprache. Fehlerhafte Dateien sind mit verständlicher Fehlermeldung markiert und blockieren die anderen nicht.
 
-### Flow 2: [...]
+### Flow 2: Vorschläge prüfen und anpassen
 
 Start:
-[...]
+Der Nutzer wählt eine Datei (oder mehrere) in der Liste aus.
 
 Ziel:
-[...]
+Er sieht je Spur, was mit ihr passiert (behalten/entfernen, Position, Flags, Name, Sprache) und was sich gegenüber der Datei ändert. Einzelne Werte kann er überschreiben. Das Backend speichert die Änderungen sofort.
+
+### Flow 3: Remux
+
+Start:
+Der Nutzer startet den Remux für die ausgewählten oder alle bereiten Dateien.
+
+Ziel:
+Jede Datei läuft als Job mit sichtbarem Fortschritt und lässt sich abbrechen oder wiederholen. Danach liegt die neue Datei im Ausgabeordner und die Datei ist als erledigt markiert. Fehler zeigen die Meldung von `mkvmerge`.
+
+### Flow 4: Quick-Edit
+
+Start:
+Bei einer Datei wurden nur Namen, Sprachen oder Flags geändert (keine Spur entfernt, hinzugefügt oder verschoben).
+
+Ziel:
+Nach Rückfrage schreibt `mkvpropedit` die Änderungen direkt in die Originaldatei (Sekunden statt Minuten). Die Datei wird neu eingelesen und als „Done · edited in place“ markiert.
+
+### Flow 5: Regeln einrichten
+
+Start:
+Der Nutzer öffnet die Einstellungen.
+
+Ziel:
+Er legt bevorzugte Audio- und Untertitelsprachen, ihre Reihenfolge und die Forced/HI-Logik fest. Nach dem Speichern werden die Vorschläge der geladenen Dateien neu berechnet, manuelle Änderungen bleiben erhalten.
 
 
 ## 4. UI / UX
 
-- **Plattform:** [Desktop / Mobile / Beides]
-- **Priorität:** [Desktop-first / Mobile-first]
-- **Stil:** [...]
-- **Farben:** [...]
-- **Besondere Anforderungen:** [...]
+- **Plattform:** Desktop (Windows 11, Linux mit Wayland)
+- **Priorität:** Desktop-first; keine Mobile-Version
+- **Stil:** wie die alte App; `docs/style-guide.md` und die Design-Tokens werden übernommen (Punkt 8 der Einrichtung)
+- **Farben:** Design-Tokens aus der alten `src/index.css`, Dark und Light
+- **Besondere Anforderungen:**
+  - Große Tabellen (Spurtabelle mit 200+ Zeilen, lange Dateilisten) bleiben flüssig.
+  - Volle Tastaturbedienung für die häufigen Aktionen (Auswahl, Behalten/Entfernen, Reihenfolge)
+  - Langlaufende Aktionen zeigen Fortschritt und blockieren die Oberfläche nicht.
 
 Keine Designentscheidung nur aufgrund persönlicher Präferenz ändern, wenn kein konkreter UX-Grund besteht.
 
 
 ## 5. Technische Rahmenbedingungen
 
-- **Frontend:** [...]
-- **Backend:** [...]
-- **Storage:** [...]
-- **APIs:** [...]
-- **Authentication:** [...]
-- **Deployment:** [...]
+Details zum Stack und zu den Architekturregeln: `AGENTS.md`, Teil B.
+
+- **Frontend:** React in der Tauri-WebView (WebView2 unter Windows, WebKitGTK unter Linux)
+- **Backend:** Rust; App-Logik in `core/` ohne Tauri-Abhängigkeit, dünne Tauri-Schicht in `app/`
+- **Storage:** SQLite im Datenordner der App; JSON nur für Export/Import
+- **APIs:** TMDB API v3 im MVP; später Untertitel-Dienste
+- **Authentication:** keine Anmeldung in der App; API-Keys und Zugangsdaten über `keyring`
+- **Deployment:** portable Desktop-App für Windows; für Linux **[OFFEN]** (z. B. AppImage)
 
 ### Technische Einschränkungen
 
-- [...]
-- [...]
-- [...]
+- Externe Tools bleiben MKVToolNix (`mkvmerge`, `mkvpropedit`, `mkvextract`), `ffmpeg`/`ffprobe` und `mpv`. Sie werden nicht nachgebaut.
+- Linux nur mit Wayland. WebKitGTK kann dort Darstellungsprobleme haben (Gegenmittel z. B. `WEBKIT_DISABLE_DMABUF_RENDERER=1`); das prüft der Machbarkeitstest.
+- Ob Tauri bleibt, entscheidet der Machbarkeitstest (Dateiliste und Spurtabelle unter Windows und Linux). Ausweichlösung ist Avalonia, deshalb darf `core/` nicht von Tauri abhängen.
 
 
 ## 6. Nichtfunktionale Anforderungen
 
 ### Performance
 
-[z.B. Anwendung soll auch auf älterem Laptop flüssig bleiben]
+- Eine Spurtabelle mit 200+ Zeilen scrollt und reagiert ohne spürbare Verzögerung, unter Windows und unter Linux.
+- Analyse und Remux laufen im Backend, die Oberfläche bleibt dabei bedienbar.
 
 ### Security
 
-[...]
-
+- Externe Tools werden ohne Shell aufgerufen (Argumente als Liste), mit Zeitlimit.
+- Dateipfade aus der Oberfläche gelten als nicht vertrauenswürdig und werden im Backend geprüft.
+- Zugangsdaten nur im System-Schlüsselbund (`keyring`), nie in SQLite, Logs oder dem Frontend-Bundle.
 
 ### Accessibility
 
-[...]
-
+Semantisches HTML, Tastaturbedienung, sichtbarer Fokus und zugängliche Namen (`AGENTS.md`, Abschnitt 6). Zustände wie „entfernt“ oder „Forced“ werden nicht nur über Farbe gezeigt.
 
 ### Responsive
 
-[...]
-
+Keine Mobile-Version. Die App ist ab einer Fenstergröße von 1400 × 800 voll benutzbar und bleibt darunter (bis 800 × 600) bedienbar; seitliches Scrollen ist dort erlaubt.
 
 ### Privacy
 
-[...]
+Keine Telemetrie. Im MVP spricht die App nur mit TMDB und sendet dabei nur Titel/Jahr aus dem Dateinamen bzw. TMDB-IDs, keine Pfade.
 
 
 ## 7. Definition of Done

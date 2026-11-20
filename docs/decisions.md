@@ -1,0 +1,95 @@
+# Entscheidungen
+
+Kurzes Protokoll der Architektur- und Technikentscheidungen mit Begründung. Was hier steht, gilt als entschieden und wird nicht in jeder Session neu diskutiert. Wer eine Entscheidung ändern will, ergänzt einen neuen Eintrag, der den alten ausdrücklich ersetzt.
+
+Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
+
+---
+
+## D1 – Tauri 2 statt Electron, React bleibt
+
+*2026-11-21*
+
+- **Entscheidung:** Muxo wird mit Tauri 2 und einem Rust-Backend gebaut. Die Oberfläche bleibt React.
+- **Begründung:** Linux-Unterstützung und ein Backend, das den Zustand besitzt (siehe D7). React bleibt, weil die Oberfläche der alten App existiert und Bereich für Bereich übernommen werden kann und weil die Komponenten-Welt dort am reifsten ist (shadcn/Radix, Tabellen).
+- **Folgen:** Unter Linux rendert WebKitGTK statt Chromium. Ob das reicht, prüft der Machbarkeitstest (siehe D3).
+
+## D2 – Flutter verworfen
+
+*2026-11-21*
+
+- **Entscheidung:** Flutter wird nicht verwendet.
+- **Begründung:** schwach für Desktop-Werkzeuge mit vielen Tabellen; außerdem ließe sich die bestehende React-Oberfläche nicht übernehmen.
+
+## D3 – Avalonia als Ausweichlösung
+
+*2026-11-21*
+
+- **Entscheidung:** Fällt der Machbarkeitstest unter Linux schlecht aus (Darstellung oder Flüssigkeit von WebKitGTK) oder wird eine eingebettete Vorschau unter Linux wichtig, wird die Oberfläche mit Avalonia neu gebaut.
+- **Begründung:** Das ist nur möglich, weil `core` nicht von Tauri abhängt. Dann müsste nur die Oberfläche neu entstehen, die App-Logik bliebe.
+- **Folgen:** Die Regel „`core` importiert nie Tauri“ ist Pflicht (`AGENTS.md`, Teil B).
+
+## D4 – Tool-Matrix
+
+*2026-11-21*
+
+- **Entscheidung:**
+
+  | Zweck | Alte App | Muxo |
+  |---|---|---|
+  | Spuranalyse | MediaInfo | `mkvmerge -J` + `ffprobe` |
+  | Untertitel-Sync | assy-cli über Python (WinPython) | `alass` |
+  | Archive entpacken | 7-Zip | Rust-Pakete |
+  | SSH | ssh/plink | `russh` |
+  | Zugangsdaten | Electron `safeStorage` | `keyring` |
+
+  Als externe Tools bleiben MKVToolNix, ffmpeg und mpv.
+- **Begründung:** weniger externe Abhängigkeiten, kein Python-Laufzeitpaket mehr.
+
+## D5 – SQLite statt JSON-Dateien
+
+*2026-11-21*
+
+- **Entscheidung:** Alle Daten liegen in SQLite (`rusqlite`). JSON nur für Export und Import, nicht zum Bearbeiten von Hand.
+- **Begründung:** Transaktionen statt verstreuter Dateien, die halb geschrieben werden können; Schema-Versionen und Migrationen an einer Stelle.
+- **Folgen:** Speichern in Transaktionen, jede Tabelle mit Schema-Version und Migrationen (`AGENTS.md`, Teil B).
+
+## D6 – mpv als eigenes Fenster
+
+*2026-11-21*
+
+- **Entscheidung:** Die Vorschau startet mpv als eigenes Fenster. Kein Einbetten ins App-Fenster.
+- **Begründung:** Das Einbetten funktioniert unter Wayland nicht.
+
+## D7 – Das Backend besitzt den Zustand
+
+*2026-11-21*
+
+- **Entscheidung:** Der Zustand (Dateien, Spuren, Änderungen, Jobs) gehört dem Backend. Die Oberfläche schickt nur Absichten und zeigt an, was das Backend per Event zurückmeldet.
+- **Begründung:** In der alten App schickt die Oberfläche Snapshots an den Main-Prozess. Das war die Ursache mehrerer Audit-Befunde.
+
+## D8 – Kein Import aus der alten App
+
+*2026-11-21*
+
+- **Entscheidung:** Kein Import aus der alten App. Muxo startet mit leerem Datenbestand.
+- **Begründung:** Übernehmenswert wären nur die Regeln für die Spurvorschläge und einige Einstellungen. Die sind schneller neu angelegt als ein Import gebaut. Zwischenspeicher (Videoliste, Session-Cache, TMDB-Cache) bauen sich ohnehin neu auf.
+- **Folgen:** Es gibt keine Pflicht, das alte Datenformat (`portable_data/` der alten App) zu erhalten oder zu lesen.
+
+## D9 – Linux nur mit Wayland
+
+*2026-11-21*
+
+- **Entscheidung:** Unter Linux wird nur Wayland unterstützt, X11 ist kein Ziel.
+- **Folgen:**
+  - Der Machbarkeitstest prüft unter Linux nur Wayland.
+  - WebKitGTK hatte unter Wayland in der Vergangenheit Darstellungsprobleme (leere oder flackernde Fenster bei bestimmten Grafiktreibern). Das typische Gegenmittel ist `WEBKIT_DISABLE_DMABUF_RENDERER=1`. Ob das heute noch nötig ist, ist nicht geprüft und zeigt erst der Test.
+  - Getestet wird unter WSL2 mit WSLg. Das ist kein echter Desktop mit KDE oder GNOME. Vor der endgültigen Entscheidung über Tauri folgt deshalb ein kurzer Test auf einem echten Linux-Desktop (Live-USB reicht).
+
+## D10 – TMDB im MVP
+
+*2026-11-21*
+
+- **Entscheidung:** Der TMDB-Abgleich für die Originalsprache gehört zum MVP.
+- **Begründung:** Die Regeln für die Spurvorschläge brauchen die Originalsprache. Ohne TMDB müsste sie für jede Datei von Hand gesetzt werden.
+- **Folgen:** Der MVP braucht Netzwerkzugriff (nur TMDB) und den API-Key im Schlüsselbund (`keyring`). Ohne Key oder Netz arbeitet die App ohne Originalsprache weiter.

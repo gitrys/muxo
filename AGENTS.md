@@ -167,45 +167,65 @@ Anforderungen, MVP-Umfang und User-Flows stehen in `PROJECT_BRIEF.md`.
 ## 9. Projekt-Steckbrief
 
 - **Projektname:** Muxo
-- **Ziel / Nutzen:** [KURZE BESCHREIBUNG]
-- **Status:** In Entwicklung
+- **Ziel / Nutzen:** Desktop-App für Windows und Linux (Wayland) zum Analysieren, Bereinigen und Neuordnen der Spuren von MKV-Dateien: Spurvorschläge nach Regeln und TMDB-Originalsprache, Remux mit `mkvmerge`, Quick-Edit mit `mkvpropedit`. Neubau von MKV Track Worker (`../_dev_trackworker`).
+- **Status:** In Entwicklung (Einrichtung; Tauri-Grundgerüst steht noch aus)
 
 ### Tech-Stack
 
-- **Frontend:** [...]
-- **Styling:** [...]
-- **Backend:** [...]
-- **Datenbank / Storage:** [...]
-- **Schnittstellen / APIs:** [...]
+- **Frontend:** React, TypeScript, Vite, shadcn/ui (Radix)
+- **Styling:** Tailwind CSS mit Design-Tokens als CSS-Variablen (übernommen aus der alten App)
+- **Backend:** Tauri 2, Rust; TypeScript-Typen der Commands und Events über `tauri-specta`
+- **Datenbank / Storage:** SQLite über `rusqlite`; Zugangsdaten über `keyring`
+- **Schnittstellen / APIs:** Tauri-Commands und -Events; TMDB API v3; externe Tools MKVToolNix (`mkvmerge`, `mkvpropedit`, `mkvextract`), `ffmpeg`/`ffprobe`, `mpv`
 
 ### Befehle
 
-Nicht zutreffende Zeilen entfernen.
+Sie gelten ab dem Tauri-Grundgerüst. Die `cargo`-Befehle laufen im Rust-Workspace.
 
-- **Installieren:** `[COMMAND]`
-- **Entwicklungsserver:** `[COMMAND]` (lokale URL: `http://localhost:[PORT]`)
-- **Tests:** `[COMMAND]`
-- **Linter:** `[COMMAND]`
-- **Typecheck:** `[COMMAND]`
-- **Build:** `[COMMAND]`
+- **Installieren:** `npm install`
+- **Entwicklungsserver:** `npm run tauri dev`
+- **Tests:** `cargo test` und `npm test`
+- **Linter:** `cargo clippy -- -D warnings`, `cargo fmt --check` und `npm run lint`
+- **Typecheck:** `npm run typecheck`
+- **Build:** `npm run tauri build`
 
 ## 10. Projektstruktur und Konventionen
 
 ### Projektstruktur
 
-- `[ORDNER]/`: [ZWECK]
+Das Rust-Backend ist ein Workspace aus zwei Crates. Ihre genaue Lage im Repository wird mit dem Tauri-Grundgerüst festgelegt und dann hier eingetragen.
+
+- `core`: die eigentliche App-Logik (Datenmodell, SQLite, Jobs, Tool-Steuerung, Regeln, Spurvorschläge, Plattform-Modul). Keine Abhängigkeit zu Tauri.
+- `app`: dünne Tauri-Schicht. Nimmt Commands entgegen, ruft `core` auf und schickt Events an React.
+- `src/`: React-Oberfläche
+- `tests/fixtures/`: kleine, echte MKV-Testdateien für die Tests von `core`
+- `tools/`: externe Tool-Binaries (nicht im Git)
+- `portable_data/`: Laufzeitdaten wie SQLite-Datenbank und Logs (nicht im Git)
+- `docs/decisions.md`: Architektur- und Technikentscheidungen mit Begründung
+- `docs/feature-inventory.md`: Funktionen der alten App mit „übernehmen / später / weglassen“
+- `docs/style-guide.md`: UI-Regeln (aus der alten App übernommen)
 - `tiefenanalyse/`: Audit-Prompts
 - `audit/`: Audit-Ergebnisse
 - `docs/e2e-pending.md`: offene E2E-Läufe
 
+### Architekturregeln (Pflicht)
+
+- `core` importiert nie Tauri; Tauri-Code steht nur in `app`.
+- Das Backend besitzt den Zustand. Die Oberfläche schickt nur Absichten und zeigt den Stand an, den das Backend per Event zurückmeldet.
+- Jeder Command liefert `Result<T, AppError>`.
+- TypeScript-Typen werden mit `tauri-specta` aus Rust erzeugt, nie von Hand doppelt gepflegt.
+- Langlaufende Aktionen laufen als Jobs im Backend: Status, Fortschritt, Abbruch, Wiederholen, überstehen einen Neustart.
+- Ein Plattform-Modul in `core` kapselt alle Unterschiede zwischen Windows und Linux.
+- Daten liegen in SQLite. Speichern geschieht in Transaktionen, jede Tabelle hat eine Schema-Version und Migrationen.
+- Kein `any` in TypeScript; Clippy-Warnungen sind Fehler.
+
 ### Konventionen
 
-- [z. B. Benennung von Dateien und Komponenten]
-- [z. B. Fehlerbehandlung und Logging]
-- [z. B. Ablage und Benennung von Tests]
+- Fehler: Fehler aus `core` werden im Command in `AppError` übersetzt und mit verständlicher Meldung an die Oberfläche gegeben, nicht verschluckt.
+- Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen.
 
 ## 11. Weitere Projektregeln
 
+- **Sprache:** Mit dem Nutzer immer Deutsch; Code, Kommentare und Commits auf Englisch.
 - **Referenzprojekt:** `../_dev_trackworker` ist die alte Electron-Version. Nur lesen, um Verhalten, Domain-Logik, Style-Guide und Audits nachzuschlagen. Dort nie Dateien ändern, nichts committen und keine Befehle ausführen, die Dateien schreiben (kein `npm install`, kein Build, keine Tests). Eine Deny-Regel in `.claude/settings.json` sperrt zusätzlich die Datei-Werkzeuge (Write, Edit) für diesen Ordner; Shell-Befehle deckt sie nicht ab.
-- [PROJEKTSPEZIFISCHE REGEL]
-- [PROJEKTSPEZIFISCHE REGEL]
+- **Linux-Test:** unter WSL2 (`Ubuntu-26.04`, WSLg mit Wayland). Ein gutes Ergebnis dort ist ein starker Hinweis, aber kein Beleg für einen echten Linux-Desktop.
