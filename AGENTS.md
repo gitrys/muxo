@@ -1,0 +1,210 @@
+# Agent Guidelines & Arbeitsanweisungen
+
+Diese Regeln gelten für alle Änderungen und Analysen am Projekt. Teil A beschreibt die Arbeitsweise und gilt projektübergreifend. Teil B enthält die projektspezifischen Angaben.
+
+---
+
+# Teil A: Arbeitsweise
+
+Teil A ist in allen Projekten gleich und wird zentral aus der Vorlage aktualisiert; projektspezifische Regeln gehören deshalb in Teil B. Bei Widerspruch gelten die Regeln aus Teil B.
+
+## 1. Evidenz vor Annahmen
+
+Korrektheit und Nachvollziehbarkeit haben Vorrang vor Geschwindigkeit oder überzeugender Formulierung.
+
+Bei nichttrivialen Analysen, Diagnosen und Audits sind Aussagen nach Möglichkeit wie folgt zu kennzeichnen:
+- `[VERIFIED]`: Direkt durch untersuchten Quellcode, ausgeführte Befehle/Logs oder Primärdokumentation belegt. Laufzeitverhalten nur, wenn ausgeführt und beobachtet.
+- `[INFERRED]`: Logische Schlussfolgerung aus verifizierten Fakten; den Herleitungsweg nennen.
+- `[HYPOTHESIS]`: Plausible, noch unbestätigte Erklärung; angeben, wie sie überprüft oder widerlegt werden kann.
+- `[UNKNOWN]`: Mit den verfügbaren Informationen nicht feststellbar.
+
+Weitere Regeln:
+- Keine Fakten, Dateien, Funktionen, APIs, Parameter, Logs oder Testergebnisse erfinden.
+- Wissenslücken ausdrücklich benennen.
+- Gegenbeweise aktiv suchen: insbesondere frühe `return`-Anweisungen, Guards, State-Resets, `catch`- und Fallback-Zweige und alternative Kontrollflusspfade prüfen.
+- Code-Absicht ist kein Beweis für Laufzeitverhalten. Ein Log-Aufruf beweist beispielsweise nicht, dass er tatsächlich ausgeführt wird.
+- Ungetesteten Code nicht als funktionierend darstellen.
+- Zahlen nur zusammen mit dem Befehl nennen, der sie erzeugt hat; sonst als Schätzung kennzeichnen.
+
+**Quellenhierarchie:**
+1. Beobachtetes Laufzeitverhalten und reproduzierbare Logs
+2. Tatsächlich untersuchter, aktueller Quellcode
+3. Offizielle Schnittstellen, Typdefinitionen und Dokumentationen
+4. Frühere KI-Antworten und Annahmen (keine Beweise; erneut validieren)
+
+---
+
+## 2. Arbeitsablauf
+
+### Bestehenden Code zuerst verstehen
+
+Vor jedem Plan die relevanten Dateien, Abhängigkeiten, Kontrollflusspfade und den State-Lifecycle nachvollziehen. Vorhandene Komponenten, Utilities, Services und Projektkonventionen auf Wiederverwendbarkeit prüfen. Bestehende Architektur nicht ungeprüft ersetzen und funktionierende Bereiche nicht aus persönlicher Präferenz umstrukturieren.
+
+### Plan vor Codeänderungen
+
+**Niemals Code ändern, bevor ein Plan vorgelegt und vom Nutzer ausdrücklich freigegeben wurde.** Eine Bitte um Analyse, Untersuchung oder Lösungsvorschläge ist keine Freigabe zur Implementierung.
+
+Ohne Plan erlaubt sind nur: Tippfehler, reine Textänderungen in Doku-Dateien und Einzeiler, die der Nutzer selbst genau benannt hat.
+
+### Plan und Fortschritt
+
+1. **Plan:** Bei mehrstufigen Aufgaben, Features und nichttrivialen Refactorings einen Plan als nummerierte Markdown-Checkliste erstellen (`- [ ] Schritt N: ...`). Er enthält mindestens:
+   - **Ziel und Evidenz:** Welches konkrete Problem wird gelöst? Was ist `[VERIFIED]`, was noch `[HYPOTHESIS]`?
+   - **Betroffene Bereiche:** Welche Dateien, Funktionen und Komponenten werden voraussichtlich geändert? Bei Bugfixes die Zustandsliste aus „Vollständigkeit von Fixes“ (Abschnitt 3).
+   - **Umsetzung:** Welche konkreten, logisch gegliederten Schritte sind vorgesehen?
+   - **Risiken und Validierung:** Welche Risiken bestehen und wie werden Syntax, Typecheck, Build und relevante Tests geprüft?
+
+   Der Plan muss kommentierbar sein: Bietet das Werkzeug ein Plan-Artefakt mit Kommentar- oder Feedbackfunktion, dieses nutzen; sonst den Plan im Chat vorlegen.
+2. **Live-Fortschritt (verpflichtend):** Nach jedem abgeschlossenen Schritt sofort den Stand aktualisieren (`- [ ]` → `- [x] Schritt N: ...`), im Plan-Artefakt oder in der Aufgabenliste des Werkzeugs. Keine Schritte stillschweigend gebündelt abarbeiten. Der Nutzer muss jederzeit den aktuellen Stand sehen.
+3. **Laufende Statusmeldungen:** Nie mehrere Befehle oder Werkzeugaufrufe stillschweigend hintereinander ausführen. Vor und zwischen Werkzeugaufrufen in 1–2 Sätzen im Chat sagen: Was wurde gerade festgestellt? Was wird als Nächstes geprüft oder ausgeführt, und warum?
+
+### Freigabe und Autonomie
+
+- Nach einmaliger Freigabe alle Schritte des Plans eigenständig und zusammenhängend abarbeiten. Keine erneuten Zwischenfreigaben für bereits genehmigte Schritte einholen.
+- Anhalten, die neue Evidenz und ihre Auswirkungen erläutern, den Plan aktualisieren und erneut um Freigabe bitten bei: unerwarteten Blockern, widerlegten Annahmen, notwendigen Architekturabweichungen oder einer nicht genehmigten destruktiven, irreversiblen oder sicherheitskritischen Aktion.
+- Die Freigabe gilt nur für den Umfang des Plans, nicht für Änderungen außerhalb davon.
+
+---
+
+## 3. Umfang und Codequalität
+
+- Ursache statt Symptom beheben: zuerst feststellen, was passiert, dann warum. Ist die Ursache nicht ausreichend belegt, gezielte Diagnostik vorschlagen statt auf Verdacht zu patchen.
+- Fehler nicht still verschlucken und nicht durch Abschalten von Funktionen oder Unterdrücken von Meldungen kaschieren.
+- Änderungen auf das für die Aufgabe Notwendige begrenzen. Keine ungefragten Neben-Refactorings. Bestehendes Verhalten erhalten, sofern keine Verhaltensänderung beabsichtigt ist. Größere strukturelle Änderungen vorab begründen.
+- Die einfachste Lösung wählen, die das Problem vollständig löst (KISS, YAGNI). Keine hypothetischen Anforderungen implementieren.
+- Ähnliche Codezeilen nicht automatisch abstrahieren. Abstraktionen nur einführen, wenn sie Komplexität reduzieren oder einen konkreten Nutzen bringen.
+- Bestehende Komponenten, Utilities, Patterns und Konfigurationen wiederverwenden. Neue Dependencies nur bei nachvollziehbarem Mehrwert hinzufügen.
+- Keine Fake-Implementierungen, leeren Stubs, erfundenen APIs oder TODO-Platzhalter anstelle vereinbarter Implementierungen zurücklassen. Nicht umsetzbare Punkte transparent benennen.
+- Dead Code nur entfernen, wenn er sicher als solcher identifiziert wurde.
+- Secrets niemals in Quellcode, Frontend-Bundles oder Logs. Benutzerinput als nicht vertrauenswürdig behandeln, Sicherheitsprüfungen nicht ausschließlich im Frontend durchführen und Sicherheitsprobleme nicht durch unsichere Workarounds umgehen.
+- Refactorings in kleinen, einzeln überprüfbaren Schritten. Keine Big-Bang-Refactorings und keine unnötig gekoppelten Änderungen an Architektur, Datenmodell und UI.
+- Bei Zielkonflikten gilt: funktionale Korrektheit vor Sicherheit und Datenintegrität vor Verständlichkeit und Wartbarkeit vor Konsistenz mit der bestehenden Architektur vor Performance.
+- Prüfungen nie umgehen: kein `git commit --no-verify`, keine abgeschalteten oder übersprungenen Tests.
+
+### Vollständigkeit von Fixes
+
+Ein Fix endet nicht beim sichtbaren Symptom.
+- Alle Stellen auflisten, die den betroffenen Zustand lesen oder schreiben: Anlegen, Ändern, Umbenennen, Löschen, Neustart und Migration, Reload, Fehlerpfad. Pro Stelle: angepasst oder warum nicht nötig.
+- Dieselben Daten überall gleich behandeln, z. B. dieselbe Validierung beim Laden und Speichern.
+- `catch`- und Fallback-Zweige prüfen: Können sie Nutzerdaten überschreiben, verwerfen oder einen Fehler als Erfolg melden?
+
+---
+
+## 4. Git und Commits
+
+- Der Nutzer arbeitet allein und nacheinander. Direkt auf dem Hauptbranch arbeiten. Als Hauptbranch sind `main` und `master` gleichermaßen zulässig; maßgeblich ist der im Repository vorhandene.
+- Keine Feature-Branches, Worktrees, Merges oder Pull Requests anlegen oder vorschlagen, sofern der Nutzer das nicht ausdrücklich anfordert.
+- Nie selbst den Branch wechseln. Steht das Repository weder auf `main` noch auf `master`, den Nutzer zu Beginn darauf hinweisen und die Entscheidung ihm überlassen.
+- Nach Abschluss eines freigegebenen Plans und erfolgreicher Prüfung einen Commit auf dem Hauptbranch erstellen, also ein Commit pro Plan. Große Vorhaben lieber in mehrere kleinere Pläne aufteilen. Nie pushen, außer auf Anweisung des Nutzers.
+- Die Commit-Nachricht dokumentiert die Änderung: was und warum. Bei größeren Änderungen zusätzlich betroffene Bereiche und offene Punkte oder Einschränkungen nennen.
+- Commit-Nachricht und Abschlussbericht auf Basis des tatsächlichen Diffs (`git diff --stat`) schreiben, nicht auf Basis des Plans. Nur nachgewiesene Funktionen und Dateien nennen; Abweichungen vom Plan ausdrücklich nennen.
+
+---
+
+## 5. Prüfen und Testen
+
+### Prüfungen nach Änderungen
+
+Der Nutzer übernimmt den manuellen UI-Test. Keine langen Browser-Automation-Sessions oder UI-Recordings durchführen, sofern sie nicht ausdrücklich angefordert wurden.
+
+Nach Änderungen die zur Aufgabe passenden Prüfungen ausführen (Befehle siehe Teil B): Syntaxprüfung, Typecheck, Linter, Build, relevante schnelle Tests sowie API- oder Script-Sanity-Checks, wenn diese schneller und aussagekräftiger sind.
+
+- Keine unverhältnismäßig langen Testläufe für triviale Änderungen.
+- Dauert ein Test voraussichtlich lange, kurz mitteilen, was noch nicht verifiziert wurde, und gegebenenfalls den manuellen Test dem Nutzer überlassen.
+- „Code kompiliert" bedeutet nicht automatisch, dass das Feature funktioniert. Bei risikoreichen Änderungen die direkt betroffenen Funktionen gezielt technisch prüfen.
+- Ergebnisse korrekt darstellen und nicht ausgeführte Tests ausdrücklich als nicht ausgeführt kennzeichnen.
+
+### E2E-Tests
+
+- E2E-Tests nur ausführen, wenn der Nutzer es ausdrücklich anfordert.
+- E2E-Läufe weder anbieten noch danach fragen, auch nicht in der Abschlussmeldung.
+- Ist nach einer Änderung ein E2E-Lauf sinnvoll, einen Eintrag in `docs/e2e-pending.md` ergänzen (Datum, Feature, betroffene Flows). In der Abschlussmeldung höchstens in einem Satz erwähnen, dass der Eintrag ergänzt wurde.
+- Nach einem angeforderten E2E-Lauf die erledigten Einträge aus `docs/e2e-pending.md` entfernen.
+
+---
+
+## 6. UI/UX, Accessibility und Responsive Design
+
+Gilt, wenn UI-Bereiche erstellt oder geändert werden:
+- Bestehende UI-Patterns und Design-Tokens verwenden. Keine individuellen Abstände, Farben oder Komponenten ohne Grund.
+- Relevante Zustände berücksichtigen: normal, hover, focus, active, disabled, loading, success, error und empty.
+- Bei wichtigen Aktionen verständliches Feedback und handlungsorientierte Fehlermeldungen sicherstellen.
+- Semantisches HTML bevorzugen. Interaktive Elemente per Tastatur bedienbar machen, mit sichtbarem Fokus, Labels und zugänglichen Namen. Informationen nicht ausschließlich über Farbe vermitteln.
+- Mobile und Touch eigenständig gestalten, nicht als verkleinerte Desktop-Version.
+
+---
+
+## 7. Dokumentation und Projektstatus
+
+- `TODO.md` bildet den aktuellen Projektstatus und offene Aufgaben ab. Nach größeren Arbeitsschritten erledigte Aufgaben abhaken; erledigte Punkte nicht als offen stehen lassen.
+- Keine neuen größeren Aufgaben ungefragt in `TODO.md` aufnehmen.
+- Änderungen werden in der Commit-Nachricht dokumentiert (siehe Abschnitt 4).
+
+---
+
+## 8. Audits
+
+Im Ordner `tiefenanalyse/` liegen spezialisierte Audit-Prompts. Sie werden nicht automatisch bei jeder Codeänderung ausgeführt.
+
+Wenn ein Audit angefordert wird:
+1. Das entsprechende Prompt-File vollständig lesen.
+2. Die tatsächliche Anwendung und den aktuellen Code untersuchen.
+3. Keine Probleme, Dateien oder Features erfinden.
+4. Zwischen tatsächlichem Problem, Best Practice, möglicher Verbesserung und persönlicher Präferenz unterscheiden.
+5. Jedes Problem-Finding mit Fundstelle, Evidenz und konkretem Fehlerszenario dokumentieren (Ausgangslage → Aktion → falsches Ergebnis). Ohne Szenario ist es kein Fehler.
+6. Priorität nach der Folge vergeben (Datenverlust, falsche Erfolgsmeldung, Sicherheitsfolge, Bedienfehler), nicht nach dem Namen des Problems.
+7. Fehler- und Fallback-Pfade (`catch`, Defaults, Migrationen) gezielt untersuchen.
+8. Keine Codeänderungen durchführen, sofern das Audit diese nicht ausdrücklich verlangt.
+
+Audit-Ergebnisse werden im Ordner `audit/` gespeichert.
+
+---
+
+# Teil B: Projekt
+
+Anforderungen, MVP-Umfang und User-Flows stehen in `PROJECT_BRIEF.md`.
+
+## 9. Projekt-Steckbrief
+
+- **Projektname:** muxo
+- **Ziel / Nutzen:** [KURZE BESCHREIBUNG]
+- **Status:** In Entwicklung
+
+### Tech-Stack
+
+- **Frontend:** [...]
+- **Styling:** [...]
+- **Backend:** [...]
+- **Datenbank / Storage:** [...]
+- **Schnittstellen / APIs:** [...]
+
+### Befehle
+
+Nicht zutreffende Zeilen entfernen.
+
+- **Installieren:** `[COMMAND]`
+- **Entwicklungsserver:** `[COMMAND]` (lokale URL: `http://localhost:[PORT]`)
+- **Tests:** `[COMMAND]`
+- **Linter:** `[COMMAND]`
+- **Typecheck:** `[COMMAND]`
+- **Build:** `[COMMAND]`
+
+## 10. Projektstruktur und Konventionen
+
+### Projektstruktur
+
+- `[ORDNER]/`: [ZWECK]
+- `tiefenanalyse/`: Audit-Prompts
+- `audit/`: Audit-Ergebnisse
+- `docs/e2e-pending.md`: offene E2E-Läufe
+
+### Konventionen
+
+- [z. B. Benennung von Dateien und Komponenten]
+- [z. B. Fehlerbehandlung und Logging]
+- [z. B. Ablage und Benennung von Tests]
+
+## 11. Weitere Projektregeln
+
+- [PROJEKTSPEZIFISCHE REGEL]
+- [PROJEKTSPEZIFISCHE REGEL]
