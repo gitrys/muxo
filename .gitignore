@@ -4,31 +4,22 @@ jspm_packages/
 .pnp
 .pnp.js
 
-# Python
+# Python caches (no Python code in Muxo; the generic Python patterns like lib/ or data/
+# would hide src/lib/ and other source folders)
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
 .venv/
-ENV/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
+venv/
+
+# Rust / Tauri
+target/
+src-tauri/gen/
+
+# Runtime data of the portable app (SQLite, logs, caches)
+portable_data/
+
+# External tool binaries (MKVToolNix, ffmpeg, mpv); not part of the repository
+/tools/
 
 # Build & Output
 dist/
@@ -39,7 +30,7 @@ out/
 .output/
 
 # Local Data, SQLite & Caches
-data/
+/data/
 *.db
 *.db-journal
 *.db-wal
