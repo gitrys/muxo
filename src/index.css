@@ -1,0 +1,201 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens taken over from MKV Track Worker (../_dev_trackworker/src/index.css and tailwind.config.js),
+ * converted to Tailwind 4. Rules for using them: docs/style-guide.md.
+ *
+ * Left out for now (later features, see docs/feature-inventory.md): further colour schemes and the "Custom"
+ * scheme (data-font / data-radius / data-pills), scheme previews, --chart-* colours, the subtitle-tab
+ * animation and the drag cursor of the folder sidebar.
+ */
+
+/* `dark:` applies below an element with the class `dark`. */
+@custom-variant dark (&:is(.dark *));
+
+/* Colour values as HSL without hsl(), so Tailwind classes can add opacity (bg-primary/15). */
+:root {
+  --background: 0 0% 100%;
+  --foreground: 222.2 84% 4.9%;
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 84% 4.9%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222.2 84% 4.9%;
+  /* Meaning colours are dark enough to read as text on cards and on their own 15 % tint (4.5:1) and to carry
+     white text as a fill (style guide 2.2). */
+  --primary: 221 83% 50.5%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 210 40% 96.1%;
+  --secondary-foreground: 222.2 47.4% 11.2%;
+  --muted: 210 40% 96.1%;
+  --muted-foreground: 215.4 16.3% 46.9%;
+  --accent: 210 40% 96.1%;
+  --accent-foreground: 222.2 47.4% 11.2%;
+  --destructive: 0 84.2% 42.5%;
+  --destructive-foreground: 210 40% 98%;
+  --success: 142 60% 29%;
+  --success-foreground: 0 0% 100%;
+  --warning: 32 90% 32%;
+  --warning-foreground: 0 0% 100%;
+  --border: 214.3 31.8% 91.4%;
+  --input: 214.3 31.8% 91.4%;
+  --ring: 221 83% 50.5%;
+  /* Category colours tell kinds apart (track types); they carry no meaning like ok/error (style guide 2.4). */
+  --category-video: 258 90% 64%;
+  --category-audio: 172 66% 31%;
+  --category-subtitle: 27 96% 38%;
+  --radius: 0.5rem;
+  /* Chips, pills, progress bars and switches (rounded-pill). Fully round by default (style guide 5). */
+  --radius-pill: 9999px;
+}
+
+.dark {
+  --background: 220 6% 9%;
+  --foreground: 220 10% 95%;
+  --card: 220 6% 12%;
+  --card-foreground: 220 10% 95%;
+  --popover: 220 6% 12%;
+  --popover-foreground: 220 10% 95%;
+  --primary: 217 70% 65%;
+  --primary-foreground: 220 6% 9%;
+  --secondary: 220 6% 18%;
+  --secondary-foreground: 220 10% 95%;
+  --muted: 220 6% 18%;
+  /* 66 % lightness: >= 4.5:1 on background/card, >= 3:1 on muted. */
+  --muted-foreground: 220 8% 66%;
+  --accent: 220 6% 20%;
+  --accent-foreground: 220 10% 95%;
+  /* Light enough to read as text on dark cards (4.5:1); solid fills therefore carry dark text. */
+  --destructive: 0 62% 67.5%;
+  --destructive-foreground: 220 6% 9%;
+  --success: 142 55% 55%;
+  --success-foreground: 220 6% 9%;
+  --warning: 38 90% 62%;
+  --warning-foreground: 220 6% 9%;
+  --border: 220 6% 20%;
+  --input: 220 6% 20%;
+  --ring: 217 70% 65%;
+  --category-video: 255 92% 76%;
+  --category-audio: 172 66% 50%;
+  --category-subtitle: 27 96% 61%;
+}
+
+/* Tailwind classes for the tokens. `inline` puts the value into the class, so the tokens above stay the only
+   place where colours and the radius are defined. */
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-category-video: hsl(var(--category-video));
+  --color-category-audio: hsl(var(--category-audio));
+  --color-category-subtitle: hsl(var(--category-subtitle));
+
+  /* Every radius step follows --radius and never goes below 0 (style guide 5). The bare `rounded` class keeps
+     Tailwind's fixed value; use `rounded-sm` instead. */
+  --radius-sm: max(0px, calc(var(--radius) - 4px));
+  --radius-md: max(0px, calc(var(--radius) - 2px));
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.5);
+}
+
+/* Fixed values that keep the Tailwind 3 look of the old app. */
+@theme {
+  /* Smallest size of the type scale (style guide 4). Font size only; the line height is inherited. */
+  --text-2xs: 11px;
+  --font-sans: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
+    "Noto Color Emoji";
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  /* Tailwind 4 made shadow-sm larger; this is the Tailwind 3 value. md, lg and xl are unchanged. */
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+/* Its own utility instead of a theme value: the token --radius-pill lives in :root (see above). */
+@utility rounded-pill {
+  border-radius: var(--radius-pill);
+}
+
+@utility scrollbar-gutter-stable {
+  scrollbar-gutter: stable;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    /* Reserve the scrollbar's width permanently so Radix's body scroll lock (while a menu or dialog is open)
+       never shifts the page sideways. */
+    scrollbar-gutter: stable;
+    background-color: hsl(var(--background));
+  }
+
+  body {
+    /* Like a desktop program: buttons, headings and list rows are not selectable. Texts worth copying opt back
+       in with select-text. */
+    @apply bg-background text-foreground select-none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    @apply select-text;
+  }
+
+  /* Thin scrollbars, same rules as the old app. Engines that support scrollbar-width / scrollbar-color (current
+     Chromium, so WebView2) use those and ignore ::-webkit-scrollbar; older WebKit engines use the
+     ::-webkit-scrollbar rules. Which one WebKitGTK on Linux uses is checked in the feasibility test. */
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    min-height: 20px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.6);
+  }
+
+  *::-webkit-scrollbar-thumb:active {
+    background-color: hsl(var(--muted-foreground) / 0.8);
+  }
+
+  /* Where the vertical and horizontal scrollbars meet. */
+  *::-webkit-scrollbar-corner {
+    background: hsl(var(--background));
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+}

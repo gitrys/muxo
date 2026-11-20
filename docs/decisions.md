@@ -93,3 +93,14 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Entscheidung:** Der TMDB-Abgleich für die Originalsprache gehört zum MVP.
 - **Begründung:** Die Regeln für die Spurvorschläge brauchen die Originalsprache. Ohne TMDB müsste sie für jede Datei von Hand gesetzt werden.
 - **Folgen:** Der MVP braucht Netzwerkzugriff (nur TMDB) und den API-Key im Schlüsselbund (`keyring`). Ohne Key oder Netz arbeitet die App ohne Originalsprache weiter.
+
+## D11 – Tailwind 4 statt Tailwind 3
+
+*2026-11-21*
+
+- **Entscheidung:** Muxo nutzt Tailwind 4. Die Design-Tokens der alten App (Tailwind 3) werden übernommen, ihre Zuordnung zu Klassen steht als `@theme` in `src/index.css`; eine `tailwind.config.js` gibt es nicht.
+- **Begründung:** Tailwind 4 ist der aktuelle Stand, und die heutigen Vorlagen von shadcn/ui und Vite setzen es voraus. Ein neues Projekt soll nicht auf einer Vorgängerversion beginnen.
+- **Folgen:**
+  - Die Klassennamen der alten App (`rounded-sm` … `rounded-xl`, `rounded-pill`, `shadow-sm`, `text-2xs`, Farb-Tokens) behalten ihre Werte, damit Komponenten ohne Umbau übernommen werden können.
+  - Einzelne Klassen unterscheiden sich trotzdem (nacktes `rounded`, `outline-none`, `ring`). Die Liste steht im Style-Guide, Abschnitt 11.1.
+  - Ob die Tokens wie beabsichtigt übersetzt werden, prüfen Build und Sichtkontrolle mit dem Tauri-Grundgerüst.

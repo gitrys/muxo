@@ -1,0 +1,352 @@
+# Style Guide – Muxo
+
+Verbindlich für jede neue oder überarbeitete Oberfläche. Übernommen aus MKV Track Worker (`../_dev_trackworker/docs/style-guide.md`, Stand 2026-11-17) und an Muxo und Tailwind 4 angepasst.
+
+**Referenz ist der Main-Tab**: Alle Regeln hier sind aus seinen tatsächlich verwendeten Klassen abgeleitet. Bis Muxo einen eigenen Main-Tab hat, ist das der Main-Tab der alten App. Was hier nicht steht, dort nachsehen und dann hier ergänzen – nicht neu erfinden.
+
+**Fundstellen und Tests:** Dateien in Klammern (`main-queue.tsx`, `selection-styles.ts` …) und genannte Tests (`tests/…`) stammen aus der alten App. In Muxo entstehen sie mit dem jeweiligen Bereich; bis dahin gelten die Regeln ohne automatische Prüfung. Der Wächter-Test für Abschnitt 9 wird mit dem Frontend angelegt.
+
+---
+
+## 1. Grundsätze
+
+1. **Flach und ruhig.** Keine Schatten auf Buttons, Feldern, Karten. Schatten nur bei Schwebendem (Dialog, Menü, Toast, Tooltip) und beim aktiven Segment eines Umschalters.
+2. **Farbe nur mit Bedeutung.** Grau ist der Normalfall. Farbe heißt immer etwas: Blau = Akzent/Auswahl/Fortschritt, Grün = fertig/ok, Gelb = prüfen/Warnung, Rot = Fehler/entfernen.
+3. **Bedeutung nie nur über Farbe.** Immer zusätzlich Icon, Wort oder Form (Status-Icon + Text, Punkt + Zahl).
+4. **Alle Farben über Tokens.** Hell/Dunkel (und jedes künftige Schema) schaltet allein die CSS-Variablen um – Komponenten wissen nichts vom Theme.
+5. **Gleiche Aktion, gleiche Gestalt.** Ein Baustein aus Abschnitt 6 wird wiederverwendet, nicht nachgebaut.
+
+---
+
+## 2. Farben
+
+Definiert in `src/index.css` (`:root` = hell, `.dark` = dunkel), als Tailwind-Klassen verfügbar über den `@theme`-Block in derselben Datei (Tailwind 4, keine `tailwind.config.js`). Jede Klasse geht auch mit Deckkraft (`bg-primary/15`) und Zuständen (`hover:`).
+
+### 2.1 Flächen und Text
+
+| Token | Klasse(n) | Wofür |
+|---|---|---|
+| `background` / `foreground` | `bg-background`, `text-foreground` | Seitengrund, Haupttext; Grund von Listen und Eingabefeldern |
+| `card` | `bg-card` | Kopf-/Fußleisten, Run-Dock, klebende Tabellenköpfe, Suchfeld |
+| `popover` | `bg-popover` | Menüs, Dropdowns, Tooltips |
+| `muted` / `muted-foreground` | `bg-muted`, `text-muted-foreground` | Chips, Balkengrund, Segment-Umschalter; Nebentext, Icons, Labels |
+| `accent` | `bg-accent` | Hover von Buttons und Menüeinträgen |
+| `secondary` | `bg-secondary` | Button-Variante `secondary` |
+| `border` / `input` | `border` (Standardfarbe), `border-input` | Alle Rahmen und Trennlinien (1 px) |
+| `ring` | `ring-ring` | Fokusring |
+
+### 2.2 Bedeutungsfarben
+
+| Bedeutung | Token | Text / Icon | Fläche | Rahmen |
+|---|---|---|---|---|
+| Akzent, Auswahl, Fortschritt, „läuft“ | `primary` | `text-primary` | `bg-primary/5` … `/15` | `border-primary/50` |
+| Fertig, ok, behalten | `success` | `text-success` | `bg-success/15` | `border-success/30` |
+| Prüfen, Warnung, unsicher | `warning` | `text-warning` | `bg-warning/10` … `/15` | `border-warning` |
+| Fehler, entfernen, stoppen | `destructive` | `text-destructive` | `bg-destructive/10` | `border-destructive` |
+
+Volle Flächen (`bg-primary` + `text-primary-foreground`) nur für die eine Hauptaktion eines Bereichs und für Fortschrittsbalken.
+
+Jede Bedeutungsfarbe dient **zugleich als Text und als Fläche**. Ihre Werte sind so gewählt, dass Text in dieser Farbe auf `card` und auf der eigenen Tönung bis `/15` mindestens 4,5:1 erreicht, und dass `-foreground` auf der vollen Fläche ebenso lesbar ist (`tests/theme-contrast.test.ts`). Deshalb: Tönungen hinter farbigem Text höchstens `/15`; kräftigere Tönungen (`/20`, `/25`) nur als Hover-Zustand. Der Zustand „scharf“ (zweiter Klick entfernt) ist rot: `text-destructive` auf `bg-destructive/10` bzw. `/15`, nicht Orange oder Gelb – Gelb heißt „prüfen“.
+
+### 2.3 Dauerhafte Muster aus dem Main-Tab
+
+- **Ausgewählte Zeile / Hover / Tastatur-Cursor / „im Detailbereich gezeigt“:** nur über `src/lib/selection-styles.ts` (`ROW_SELECTED`, `ROW_HOVER`, `ROW_CURSOR_KEYBOARD`, `ROW_SHOWN_IN_DETAILS`). Nie eigene Auswahlfarben.
+- **Drop-Ziel:** `border-2 border-dashed border-primary` (`src/components/main/drop-target-frame.tsx`), Fläche optional `bg-primary/10`.
+- **Abdunklung hinter Dialogen:** `bg-black/50` bzw. `/60` – einzige erlaubte Nicht-Token-Farbe.
+
+### 2.4 Kategorie-Farben
+
+Kategorie-Farben unterscheiden **Arten** voneinander und haben keine Wertung wie ok/Fehler. Sie werden nie für Status verwendet, und Bedeutungsfarben nie für Kategorien.
+
+| Token | Klassen | Wofür |
+|---|---|---|
+| `category-video` | `text-category-video`, `bg-category-video/15` | Spurtyp Video (Icon in der Spurtabelle) |
+| `category-audio` | `text-category-audio`, `bg-category-audio/15` | Spurtyp Audio |
+| `category-subtitle` | `text-category-subtitle`, `bg-category-subtitle/15` | Spurtyp Untertitel |
+
+Muster: Icon in der Kategoriefarbe auf ihrer 15-%-Tönung (`track-type-icon.tsx`); Kontrast ≥ 3:1 (Grafik). Weitere Kategorien (z. B. Regeltypen der Settings) bekommen eigene `--category-*`-Tokens nach demselben Muster.
+
+---
+
+## 3. Ein neues Farbschema anlegen
+
+> **Muxo:** Dieser Abschnitt gilt erst mit Theme-Galerie und eigenem Farbschema (Feature-Inventar 11.2, „Später“). Bis dahin gibt es nur das Standard-Schema in `src/index.css`. Abweichungen bis dahin: Die `dark:`-Variante greift unter jeder `.dark`-Klasse, ohne die `light`-Ausnahme aus Punkt 7. Schrift und Schatten stehen fest im `@theme`-Block statt als überschreibbare Tokens (Punkt 8). `--chart-*` gibt es noch nicht (kommt mit der Ordner-Seitenleiste). Pfade wie `src/themes/`, `shared/startup-appearance.ts`, `electron/…` und `tailwind.config.js` beschreiben die alte App, die genannten Pläne (`plan-*.md`) liegen in `../_dev_trackworker/docs/plans/`. In Tailwind 4 wird die Dark-Variante aus Punkt 7 mit `@custom-variant dark (…)` in `src/index.css` gesetzt.
+
+Ein Schema ist **eine CSS-Datei mit zwei Variablenblöcken** (hell und dunkel) plus je ein Eintrag in zwei Listen (Schemata, Startfarben). Keine Komponente wird angefasst.
+
+1. Datei `src/themes/<id>.css` anlegen (Vorbild: `src/themes/warm.css`) mit genau zwei Blöcken: `.theme-<id> { … }` (hell) und `.theme-<id>.dark { … }` (dunkel). Jeder Block setzt **alle** Variablen: `--background`, `--foreground`, `--card`, `--card-foreground`, `--popover`, `--popover-foreground`, `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--destructive`, `--destructive-foreground`, `--success`, `--success-foreground`, `--warning`, `--warning-foreground`, `--border`, `--input`, `--ring`, `--category-video`, `--category-audio`, `--category-subtitle` (`--radius`, `--chart-*` und die Form-Tokens aus Punkt 8 optional). Fehlt eine, schiene dort das Standard-Schema durch – `tests/themes-registry.test.ts` meldet das mit Namen.
+2. Werte als HSL **ohne** `hsl()` schreiben (`220 6% 9%`), wie die vorhandenen.
+3. In `src/themes/index.ts` die Datei importieren (`import "./<id>.css"`) und einen Eintrag `{ id, label, description }` in `THEMES` ergänzen. Ab dann steht das Schema in Settings → Appearance → Color scheme (mit Farbvorschau), wird als `gui.theme` gespeichert und vom Mond-Knopf zwischen hell und dunkel umgeschaltet.
+   **Startfarbe:** in `shared/startup-appearance.ts` (`STARTUP_BACKGROUNDS`) `<id>: { light, dark }` mit `--background` beider Blöcke als Hex eintragen. Damit startet die App gleich im Schema (Fensterfarbe und Klassen vor dem ersten Bild, siehe `index.html`). `tests/startup-appearance.test.ts` vergleicht mit der CSS-Datei und nennt bei Abweichung die richtigen Werte.
+4. Kontrast einhalten (WCAG AA). `tests/theme-contrast.test.ts` liest **jede** Datei in `src/themes/` von selbst und prüft beide Fassungen: Text (`foreground`, `muted-foreground`) auf `background`/`card`/`popover` ≥ 4,5:1; `muted-foreground` auf `muted` ≥ 3:1; jedes `-foreground` auf seiner vollen Fläche ≥ 4,5:1; `primary`/`destructive`/`success`/`warning` als Text auf `card` und auf eigener 15-%-Tönung ≥ 4,5:1; Fokusring ≥ 3:1; Kategorien ≥ 3:1.
+5. Wie es funktioniert: `src/hooks/use-settings.ts` setzt `dark` (hell/dunkel) und `theme-<id>` auf `<html>`; beim Start setzt das Inline-Skript in `index.html` dieselben Klassen schon vorher (Werte von `electron/main.ts`). Das Untertitel-Vorschaufenster (`subtitle-preview.html`, Werte von `electron/subtitles/subtitle-preview-session.ts`) übernimmt Schema und Hell/Dunkel beim Öffnen über dasselbe Skript; ein späterer Wechsel gilt ab der nächsten Vorschau. Ein neues Fenster braucht dasselbe Skript und `import './themes'` in seinem Einstieg (`tests/startup-appearance.test.ts` prüft beide Fenster). Das Standard-Schema steht in `src/index.css` (`:where(:root), .theme-default` / `.dark`) und braucht keine Klasse. Ein dunkles Schema muss `dark` behalten, weil einige Basis-Bausteine (`ui/switch`, `ui/input`, `ui/checkbox`, Menüs) `dark:`-Varianten haben. Eine unbekannte `gui.theme`-ID zeigt das Standard-Schema (Warnung im Log).
+6. Prüfen: zuerst in **Settings → Appearance → Preview** (Galerie, `settings/proposed/theme-gallery.tsx`): alle Bausteine in jedem Schema, hell oder dunkel, ohne die App umzustellen. Danach Main-, Subtitles- und Settings-Tab in beiden Fassungen ansehen; Status-Icons, Auswahl, Banner und Fokusring müssen klar erkennbar sein.
+7. **Reservierte Klasse `light`:** `tailwind.config.js` setzt `darkMode: ["variant", "&:is(.dark *):not(:is(.light, .light *))"]`. In einem Bereich mit `light` greifen `dark:`-Varianten nicht (so zeigt die Galerie die helle Fassung in der dunklen App mit echten Farben). `light` daher nur für solche Vorschau-Bereiche verwenden.
+8. **Form-Tokens (optional): Schrift und Schatten.** `--font-sans` (Grundschrift), `--font-mono` (Pfade, Codes, Zahlenspalten), `--shadow-sm`, `--shadow`, `--shadow-md`, `--shadow-lg`, `--shadow-xl`. Tailwinds `font-sans`/`font-mono`/`shadow-*` lesen sie (`tailwind.config.js`); der Standard in `src/index.css` entspricht Tailwinds Werten. Ein Schema setzt sie **nur im hellen Block** `.theme-<id>`, sie gelten dann für beide Fassungen (im Dunkel-Block wechselte sonst die Schrift mit Hell/Dunkel; `tests/themes-registry.test.ts` prüft das). Flache Designs setzen die Schatten z. B. auf `none`, weichere auf größere Unschärfe mit geringer Deckkraft.
+   **Eigene Schriftart:** Datei (woff2) unter `src/assets/fonts/`, `@font-face` in der Schema-Datei, Name an den Anfang von `--font-sans` stellen und die Systemschriften als Rückfall dahinter lassen. Nur frei lizenzierte Schriften (z. B. SIL OFL), die Lizenzdatei daneben legen. **Nie aus dem Netz laden** (Google Fonts o. Ä.): Die App ist portabel und läuft offline. Bei einer neuen Grundschrift die Größen in der Galerie prüfen; manche Schriften laufen bei gleicher Größe deutlich breiter.
+   Dichte (Höhen und Abstände) ist kein Token, siehe `docs/plans/plan-appearance-tokens.md`, Etappe C.
+
+### 3.1 Begriffe
+
+**Achtung:** In dieser App (shadcn/ui) heißt die **Akzentfarbe `primary`**. Das Token `accent` ist nur das dezente Grau beim Überfahren.
+
+| Begriff | Token(s) | Bedeutung |
+|---|---|---|
+| Akzent-/Markenfarbe | `primary`, `primary-foreground` | Auswahl, Hauptknopf, Fortschritt, Links – das „Gesicht“ des Designs |
+| Hintergrund / Text | `background`, `foreground` | Grundfläche, Haupttext |
+| Ebenen (Surfaces) | `card`, `popover` | Leisten, Karten, Menüs – leicht vom Grund abgesetzt |
+| Gedämpft | `muted`, `muted-foreground` | Chips, Balkengrund; Nebentext, Icons |
+| Hover-Fläche | `accent` | siehe Warnung oben |
+| Bedeutungsfarben (semantisch) | `success`, `warning`, `destructive` | ok / prüfen / Fehler – bleiben in jedem Schema grün-, gelb-, rotartig |
+| Kategorie-Farben | `category-*` | unterscheiden Arten, ohne Wertung |
+| Linien | `border`, `input` | Rahmen, Trenner, Feldränder |
+| Fokusring | `ring` | Rahmen bei Tastaturbedienung |
+| Eckenrundung | `radius` | eckig ↔ rund |
+| Pillenrundung | `radius-pill` | Chips, Pillen, Balken, Schalter: rund (`9999px`, Standard in `:root`) ↔ wie die Ecken (`var(--radius)`); optional, Abschnitt 5 |
+| Schrift | `font-sans`, `font-mono` | Grundschrift, Schrift für Pfade/Codes (optional, Punkt 8) |
+| Schatten | `shadow-sm` … `shadow-xl` | Tiefe von Karten, Menüs, Dialogen – flach ↔ plastisch (optional, Punkt 8) |
+
+Weitere Beschreibungswörter für ein Design: **Farbtemperatur** der Grautöne (warm/neutral/kühl), **Kontrast** zwischen den Ebenen (weich/deutlich), **Sättigung** (gedeckt/kräftig), **Elevation** (Ebenen über Rahmen oder Schatten trennen), **Dichte** (kompakt/luftig – heute nicht über Tokens steuerbar).
+
+### 3.2 Prompt-Vorlage für ein neues Farbschema
+
+```text
+Erstelle ein neues Farbschema für Muxo.
+
+Lies zuerst docs/style-guide.md (Abschnitte 2 und 3), src/index.css und src/themes/warm.css.
+
+Stimmung: [z. B. „ruhig, nordisch“ / „warm, wie altes Papier und Holz“]
+Grundhelligkeit: [dunkel / hell / beides]
+Akzentfarbe (primary): [z. B. „gedecktes Petrol, etwa #2A9D8F“ oder „du wählst passend zur Stimmung“]
+Grautöne: [warm / neutral / kühl], Kontrast zwischen den Ebenen: [weich / mittel / deutlich]
+Sättigung insgesamt: [gedeckt / mittel / kräftig]
+Kategorie-Farben (Video/Audio/Untertitel): [passend zur Stimmung / Vorgabe]
+Eckenrundung (radius): [eckig 0.25rem / wie jetzt 0.5rem / rund 0.75rem]
+Schatten (optional): [wie jetzt / flach, keine Schatten / weich und tief]
+Schrift (optional): [Systemschrift wie jetzt / Vorschlag einer frei lizenzierten Schrift, z. B. „Inter“]
+Vorbild (optional): [z. B. „Nord-Theme“, Screenshot]
+
+Regeln:
+- Lege nur src/themes/<id>.css an (hell + dunkel, Vorbild src/themes/warm.css) und trage
+  das Schema in src/themes/index.ts ein (Import + THEMES) sowie die Startfarben in
+  shared/startup-appearance.ts (STARTUP_BACKGROUNDS); keine Komponenten ändern.
+- Setze alle Variablen aus style-guide.md Abschnitt 3, HSL ohne hsl().
+- success/warning/destructive müssen als grün/gelb/rot erkennbar bleiben.
+- Schrift und Schatten nur im hellen Block setzen (Abschnitt 3, Punkt 8); eine Schrift nur als
+  mitgelieferte Datei mit freier Lizenz, nie aus dem Netz.
+- Lass tests/theme-contrast.test.ts, tests/themes-registry.test.ts und tests/startup-appearance.test.ts
+  laufen; alle müssen grün sein.
+
+Liefere zuerst nur die Farbwerte mit kurzer Begründung und Kontrasttabelle, noch nichts einbauen.
+```
+
+### 3.3 Schema „Custom“ (`plan-custom-scheme.md`)
+
+Kein eigenes Schema mit eigener Datei, sondern eine Mischung: die Farben eines vorhandenen Schemas (Farbbasis) plus eigene Form-Tokens. Gespeichert in `gui.theme = "custom"` und `gui.custom_theme = { base, font, radius, pills }`; die Werte bleiben beim Wechsel auf ein anderes Schema erhalten.
+
+- **Eine Auflösung für alles:** `resolveAppearance` in `shared/startup-appearance.ts` macht aus `gui` das Schema (bei Custom die Farbbasis) und die Attribute. Main-Prozess (Startfarbe, Start-URL), beide Fenster-Seiten und der Renderer nutzen sie. Unbekannte Werte zeigen den Standard, nie einen Fehler.
+- **Am `<html>`:** Klasse der Farbbasis (`theme-nord` …) plus `data-font`, `data-radius`, `data-pills`. Ohne Attribut gilt der Wert des Schemas. Die IDs stehen in `CUSTOM_*_IDS`, die Regeln dazu in `src/index.css` (`:root[data-…]`, außerhalb jedes Layers, schlägt die Schema-Klasse absichtlich). `tests/custom-scheme.test.ts` prüft: eine Regel je ID, keine sonst.
+- **Vorschauen schützen:** Elemente in `body` mit eigener `theme-<id>`-Klasse (Kachel-Streifen, Galerie) bekommen über `:where(body [class*="theme-"])` die Standardwerte für Schrift, `--radius` und `--radius-pill` zurück; ihr Schema überschreibt sie. Daher keine anderen Klassen mit „theme-“ im Namen vergeben.
+- **Neue Option** (z. B. eine Schrift): ID in `CUSTOM_*_IDS`, Regel in `src/index.css`, Eintrag in `CUSTOM_*_OPTIONS` (`src/themes/index.ts`). Schriften nur, wenn sie mit Windows kommen; sonst als mitgelieferte Datei mit freier Lizenz (siehe 3.2).
+
+---
+
+## 4. Schrift
+
+Systemschrift (Windows 11: Segoe UI Variable; Linux: Schrift des Desktops), keine eigene Schriftart.
+
+### 4.1 Skala – nur diese Größen
+
+| Klasse | Größe | Wofür (Beispiel im Main-Tab) |
+|---|---|---|
+| `text-xl font-bold tracking-tight` | 20 px | Titel des Detailbereichs (Filmname) |
+| `text-base` | 16 px | Nebentitel (Jahr neben dem Titel), Bereichstitel |
+| `text-sm` | 14 px | **Standard:** Fließtext, Buttons, Eingaben, Banner, Listeneinträge |
+| `text-xs` | 12 px | Nebentext unter Titeln, Filter-Chips, Fußzeilen, kleine Buttons |
+| `text-2xs` | 11 px | Abschnittslabels, Pills/Chips, Tabellenkopf, Pfade in `font-mono` |
+
+**Untergrenze 11 px.** Nichts darunter – auch nicht für Hinweise, Badges oder Tabellenköpfe. Keine Zwischenwerte (`text-[11.5px]`, `text-[13px]` …).
+
+### 4.2 Gewicht, Form, Zahlen
+
+- `font-normal` Standard · `font-medium` für Chips, Status-Wörter, Buttons · `font-semibold` für Zeilentitel und Abschnittslabels · `font-bold` nur für Titel.
+- **Großbuchstaben** (`uppercase tracking-wider`) nur für Abschnittslabels und Tabellenköpfe, immer mit `text-2xs font-semibold text-muted-foreground`.
+- `font-mono` nur für Pfade, Dateinamen, Sprachcodes, technische Werte.
+- `tabular-nums` für alle Zahlen, die sich ändern oder untereinander stehen (Zähler, Größen, Prozent).
+- Lange Texte in Zeilen: `truncate` + `title` mit dem vollen Text.
+
+---
+
+## 5. Abstände, Rahmen, Radien
+
+- **Raster in 2-px-Schritten** aus der Tailwind-Skala (`gap-1.5`, `px-2.5`, `py-2` …). Keine Pixelwerte in eckigen Klammern für Abstände.
+- Typische Werte: Leisten `px-3`–`px-5`, `py-2`–`py-3`; Zeilen `py-1.5`–`py-2`; Abstand zwischen Chips/Buttons `gap-1.5`–`gap-2`.
+- **Rahmen immer 1 px** (`border`, `border-b`, `border-t`, `border-r`), Farbe automatisch `border`. Ausnahme: Drop-Ziel `border-2 border-dashed`.
+- **Radien:** `rounded-md` für Buttons, Felder, Zeilen; `rounded-lg` für Banner, Karten und Segment-Umschalter; `rounded-xl` für Dialograhmen; `rounded-sm` für kleine Innenteile wie Sprachkürzel, Tasten-Labels, Symbolkästchen; `rounded-pill` für Chips, Pills, Badges, Fortschrittsbalken und Schalter; `rounded-full` **nur** für Formen, die immer rund bleiben müssen: Status-Punkte, Radio-Knöpfe, Scrollbalken (Liste in Abschnitt 10).
+- `rounded-pill` liest `--radius-pill` (Standard `9999px` = rund). Ein Schema kann es auf `var(--radius)` setzen, dann werden Chips und Pillen so eckig wie die Ecken; Punkte und Radio-Knöpfe bleiben rund.
+- **Alle Stufen außer `rounded-pill` und `rounded-full` folgen `--radius` des Schemas** (`@theme` in `src/index.css`) und werden nie negativ, `--radius: 0` ist also ganz eckig:
+
+  | Klasse | Wert | bei 0.5rem (Default) |
+  |---|---|---|
+  | `rounded-sm` | `--radius − 4px`, mind. 0 | 4 px |
+  | `rounded-md` | `--radius − 2px`, mind. 0 | 6 px |
+  | `rounded-lg` | `--radius` | 8 px |
+  | `rounded-xl` | `--radius × 1,5` | 12 px |
+
+  Innenteile bekommen eine kleinere Stufe als ihr Behälter (Kürzel `rounded-sm` in einer `rounded-md`-Pille). Keine festen Radien (Abschnitt 9).
+- **Kein nacktes `rounded`:** In Tailwind 4 hat es einen festen Wert (0.25rem) und folgt `--radius` nicht. Bei 0.5rem sieht es gleich aus wie `rounded-sm`, weicht aber ab, sobald ein Schema den Radius ändert. Immer `rounded-sm` schreiben.
+- Trenner zwischen Gruppen: `w-px bg-border` (senkrecht) bzw. `border-t` (waagrecht).
+
+---
+
+## 6. Bausteine
+
+Klassen sind die aus dem Main-Tab; Fundstelle in Klammern. Alle Bausteine stehen lebend in der Galerie (Settings → Appearance → Preview); ein neuer Baustein kommt auch dorthin. Wo der Main-Tab heute noch einen Zwischenwert nutzt (z. B. `text-[11.5px]`, `text-[15px]`), steht hier schon der Zielwert der Skala (siehe Abschnitt 10).
+
+**Bereichskopf** (`main-queue.tsx`): `flex flex-col gap-2.5 border-b px-3 pb-2.5 pt-3`; Titel `text-base font-bold leading-tight`, darunter Zählung `text-xs text-muted-foreground`.
+
+**Detailkopf** (`video-inspector.tsx`): `flex gap-4 border-b px-5 pb-3.5 pt-4`; Titel `truncate text-xl font-bold tracking-tight`, Nebentitel `text-base text-muted-foreground`, Chipreihe `flex flex-wrap items-center gap-1.5`, Pfad `select-text truncate font-mono text-2xs text-muted-foreground`.
+
+**Abschnittslabel** (Queue-Gruppen): Icon `h-3.5 w-3.5 text-muted-foreground` + `text-2xs font-semibold uppercase tracking-wider text-muted-foreground`, Zähler daneben `text-2xs text-muted-foreground`.
+
+**Buttons** (`ui/button.tsx`): immer die Komponente `Button`, nie ein eigenes `<button>` mit Button-Optik.
+- Varianten: `default` (eine Hauptaktion pro Bereich), `outline` (Standard-Nebenaktion), `ghost` (Leisten, Icons, „Clear“), `destructive` (endgültiges Löschen), `secondary`, `link`.
+- Größen: `sm` (h-8) in Köpfen und Leisten, `default` (h-9) in Formularen, `lg`/`h-10` nur im Run-Dock. Kompakt in Bannern/Fußzeilen: `size="sm" className="h-7 px-2 text-xs"`.
+- Icon-Buttons: `size="icon-sm"` oder `h-8 w-8 p-0`, Icon `h-4 w-4`, **immer** `aria-label` oder `title`.
+- Stopp/Abbruch im Run-Dock: `outline` mit `border-destructive bg-destructive/10 text-destructive hover:bg-destructive/20`.
+- Zweistufiges Entfernen (erst „scharf“, dann ausführen): Zeile `bg-destructive/10` mit Text „Press again to remove“ in `font-medium text-destructive` (`main-queue.tsx`); Löschknopf scharf `bg-destructive/15 text-destructive hover:bg-destructive/25` (`delete-button.tsx`).
+
+**Filter-Chips / Umschalter** (`main-queue.tsx`): `inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs`; aktiv `border-foreground bg-foreground font-semibold text-background`, inaktiv `border-border hover:bg-muted`; `aria-pressed`; Zähler `tabular-nums opacity-70`.
+
+**Mehrfachauswahl-Chip** (`ui/toggle-chip.tsx`, `ToggleChip`; Sprachen im Tab „Online subtitles“): für Chips, von denen **mehrere** gleichzeitig an sein können. Der Filter-Chip oben ist für genau eine aktive Option gedacht; mehrere weiße Pillen nebeneinander wirken zu schwer. `inline-flex h-7 items-center gap-1 rounded-pill border pl-2 pr-2.5 text-xs` + Fokusring, `aria-pressed`; an `border-primary bg-primary/10 font-semibold text-foreground` **plus Häkchen**, aus `border-border bg-card text-muted-foreground hover:bg-accent`. Das Häkchen behält im Aus-Zustand seinen Platz (`opacity-0`), damit beim Umschalten nichts springt. Immer die Komponente verwenden, nicht nachbauen.
+
+**Info-Chip** (`video-inspector.tsx`, `Chip`): `inline-flex h-6 items-center rounded-pill bg-muted px-2.5 text-2xs font-medium text-foreground/80`; klickbar: `border bg-card hover:bg-accent` + Fokusring.
+
+**Pill / Status-Badge** (Spurzeile, Run-Dock): `rounded-pill px-1.5 text-2xs font-medium` mit Bedeutungsfarbe, z. B. `bg-success/15 text-success`, `bg-warning/15 text-warning`, `border border-primary/50 text-primary`.
+
+**Fit-Pill** (`online-subtitles-tab/subtitle-results.tsx`, `FIT_PILL`): „Same release“ in der Trefferliste, wenn ein Untertitel zum gewählten Video passt: `inline-flex items-center rounded-pill border border-success/50 px-1.5 text-2xs font-medium text-success` (umrandet statt gefüllt, damit sie neben der gefüllten HI-Pill nicht als Warnung gelesen wird). Ausgewählte Ergebniszeile wie in Listen: `ROW_SELECTED` + `ROW_SHOWN_IN_DETAILS` (Zeile `relative`).
+
+**Vorschlags-Pill** (`GUESSED_FLAG_PILL`, Spalte „Flags“ der Trefferliste): ein Kennzeichen, das die App nur **vermutet** (aus Uploader-Notiz oder Release-Name, z. B. „Forced?“), ist umrandet `rounded-pill border border-warning/50 px-1.5 text-2xs font-medium text-warning`, mit Fragezeichen im Text und Tooltip zur Herkunft; ein vom Anbieter **gesetztes** Kennzeichen („HI“) ist gefüllt wie die Status-Pill. So ist der Unterschied nicht nur über die Farbe erkennbar.
+
+**Missing-Pill** (Queue im Tab „Online subtitles“): eine Warn-Pill für alle fehlenden bevorzugten Sprachen, z. B. „Missing: EN · DE only forced“ (Tooltip mit Sprachnamen), statt einer Pill pro Sprache.
+
+**Status-Icon + Wort** (`queue-status.tsx`): Icon `h-4 w-4 shrink-0` in Bedeutungsfarbe, Wort daneben; Laufen = `Loader2 animate-spin`. Immer zentral über `QueueStatusIcon`/`QueueStatusText`, nicht nachbauen.
+
+**Banner** (`video-inspector.tsx`): `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm`, Icon `h-4 w-4 shrink-0`, Titel `font-semibold`, Text `text-muted-foreground`, Aktionen rechts als kompakte Buttons.
+- Neutral/Fortschritt: `bg-muted/40`, Icon `text-primary`. Warnung: `border-warning bg-warning/10`, Icon `text-warning`. Fehler: `border-destructive bg-destructive/10`, Icon `text-destructive`.
+- Banner, die beim Auswählen erscheinen, dürfen den Inhalt darunter **nicht verschieben** (Platz reservieren oder in eine Fußleiste legen).
+
+**Fortschrittsbalken:** Grund `overflow-hidden rounded-pill bg-muted`, Füllung `h-full rounded-pill bg-primary transition-all`; Höhe `h-2` (Hauptbalken), `h-1.5` (Banner), `h-1` (in Zeilen).
+
+**Listenzeile** (Queue): Container `relative rounded-md border border-transparent transition-colors` + Zustände aus `selection-styles.ts`; Inhalt `grid … gap-x-2.5 py-2 pl-1.5 pr-2.5`; Titel `truncate font-semibold`, Unterzeile `text-xs text-muted-foreground`, Zahlen rechts `text-xs tabular-nums text-muted-foreground`.
+
+**Tabelle** (Spurtabelle): klebender Kopf `sticky top-0 z-10 h-8 border-b bg-card px-4 text-2xs font-semibold uppercase tracking-wider text-muted-foreground`; Zeilen-Hover `ROW_HOVER`; entfernte Zeilen `opacity-70`; unsichere Zeilen `bg-warning/10`. Zeilen als Grid (kein `<table>`), mit `role="table"`/`row`/`cell` für Screenreader. Sprachen als Kürzel-Badge `inline-flex min-w-6 justify-center rounded-sm bg-muted px-1 font-mono text-2xs font-semibold uppercase` (`LanguageCodeBadge`). Spalten, die für alle Zeilen leer wären, weglassen. Gruppen-Zwischenzeile: `border-b bg-muted/40 px-4 py-1.5` mit Abschnittslabel und Zähler (Trefferliste `online-subtitles-tab/subtitle-results.tsx`).
+
+**Zahlenfeld** (Leisten und Suchformulare außerhalb von Settings, z. B. Jahr im Tab „Online subtitles“): kein `type="number"`, dessen Browser-Drehknöpfe in Leisten fremd wirken (Settings-Karten nutzen sie noch, Bestand): `type="text" inputMode="numeric"`, Nicht-Ziffern beim Tippen entfernen, `maxLength` passend zur Stellenzahl, `tabular-nums`.
+
+**Suchfeld** (Queue): `flex h-8 items-center gap-2 rounded-md border bg-card px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring`, Eingabe `bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground`, Label `sr-only`.
+
+**Segment-Umschalter** (Ansichten im Detailbereich): Gruppe `inline-flex rounded-lg bg-muted p-0.5` mit `role="group"` + `aria-label`; Segment `h-7 rounded-md px-3 text-xs` + Fokusring, `aria-pressed`; aktiv `bg-card font-semibold text-foreground shadow-sm` (der eine erlaubte Schatten auf einem flachen Element: hebt das gewählte Segment ab), inaktiv `text-muted-foreground hover:text-foreground`. In Settings als `SegmentedControl` (`settings-form.tsx`, Radiogruppe mit Pfeiltasten). Nur für **wenige, kurze** Optionen (etwa bis vier), die bei 150 % Zoom neben die Beschriftung passen. Wächst die Liste, eine umbrechende Auswahl nehmen.
+
+**Auswahl mit Vorschau** (`PreviewTilePicker`, `settings/proposed/scheme-picker.tsx`; Farbschema in Settings und Galerie als `SchemePicker`, Farbbasis und Ecken des Schemas „Custom“): Für Auswahlen mit mehr Optionen als ein `SegmentedControl` fasst oder wenn eine Vorschau die Wahl erklärt (Farbstreifen, Ecke mit dem jeweiligen Radius). Kacheln `inline-flex h-8 items-center gap-2 rounded-md border pl-2 pr-2.5 text-xs` mit Vorschau links, Name und Häkchen rechts; Gruppe `flex flex-wrap gap-2`, bricht bei jedem Zoom und jeder Anzahl um. Gewählt `border-primary bg-primary/10 font-semibold text-foreground` **plus Häkchen** (nicht nur Farbe), sonst `bg-card text-muted-foreground hover:bg-accent`. Radiogruppe mit Pfeiltasten wie `SegmentedControl` (gemeinsam: `useRadioGroupKeys`). In einer `SettingRow` immer `stacked`.
+
+**Fußleiste** (Queue): `flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground`, Aktionen als kompakte `ghost`-Buttons.
+
+**Einstellungsgruppe** (`settings/proposed/settings-form.tsx`, `SettingsSection`): Abschnittslabel `text-2xs font-semibold uppercase tracking-wider text-muted-foreground` über einer Karte `divide-y divide-border rounded-lg border bg-card px-4`. Inhalte in der Karte sind Zeilen; eigene Bereiche darin (Chip-Listen, Tabellen) sehen aus wie ein Feld (`rounded-md border bg-background`) oder wie ein dezentes Panel (`rounded-md bg-muted/40`), nie wie eine zweite Karte.
+
+**Einstellungszeile** (`SettingRow`): `flex items-center justify-between gap-6 py-3`; Name `text-sm font-medium`, Hinweis `text-xs text-muted-foreground`, Bedienelement rechts. `stacked` für breite Bedienelemente darunter. Eigene Zeilen ohne `SettingRow` halten dieselben Größen ein und tragen `data-setting="<Name>"` wie `SettingRow`.
+
+**Geänderter Wert** (`SettingRow configPath`): weicht der Wert vom Standard (`getDefaultSettingsConfig()`) ab, steht hinter dem Namen ein Punkt `h-1.5 w-1.5 rounded-full bg-primary` (mit `title` und `sr-only`-Text „Changed from default“) und vor dem Bedienelement ein `ghost`-Knopf „Reset“ (`h-7 px-2 text-xs`, `aria-label` „Reset <Name> to default“). Nur für einfache Werte, nie für Listen, Tabellen oder Zugangsdaten. Jeder Pfad braucht einen Standard; `tests/renderer/settings-reset-paths.test.tsx` prüft das.
+
+**Neue Einstellung → Eintrag im Suchverzeichnis:** Jede `SettingsSection`, jede `SettingRow` und jede eigene Zeile mit `data-setting` braucht einen Eintrag in `src/components/settings/settings-index.ts` (Name gleich, dazu Suchwörter, die man stattdessen tippen würde). `tests/renderer/settings-index-coverage.test.tsx` rendert jeden Bereich und meldet fehlende oder übrig gebliebene Einträge mit Namen.
+
+**Settings-Navigation** (`settings/proposed-settings-tab.tsx`): wie die Queue – Kopf `text-base font-bold` + Hinweis „Changes are saved automatically“, Suchfeld wie in der Queue, Gruppenlabels wie Abschnittslabels, Einträge `text-sm` mit `ROW_SELECTED`/`ROW_HOVER`/`ROW_SHOWN_IN_DETAILS`. Rechts der Kopf wie der Detailkopf (Gruppe `text-xs`, Titel `text-xl font-bold`, Beschreibung `text-sm`); Inhalt einspaltig bis `max-w-[52rem]`, nur breite Tabellen nebeneinander. Status-Hinweis neben einem Eintrag: Pill `rounded-pill px-1.5 text-2xs font-medium`, `bg-warning/15 text-warning` (prüfen, Update) bzw. `bg-destructive/10 text-destructive` (fehlt, offline), mit `title` als Erklärung und einem `sr-only`-Trenner vor dem Text; Regeln in `src/components/system-status-model.ts` (dieselben wie die Statusleiste).
+
+**Leerzustand:** `flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground`, ein kurzer Satz, warum nichts da ist, und wenn möglich, was zu tun ist (z. B. „No files match.“, „All files are done and hidden.“).
+
+**Kurzanzeige** (`zoom-indicator.tsx`, `SHORT_DISPLAY_PILL`; Zoom per Strg + Mausrad): gefüllte Pille in der Akzentfarbe `inline-flex h-8 items-center rounded-pill bg-primary px-4 text-sm font-semibold tabular-nums text-primary-foreground shadow-md`, schwebt mittig über der Tab-Leiste (Leiste `relative`, Anzeige `absolute inset-y-0 left-1/2 -translate-x-1/2`), `pointer-events-none`, verschiebt nichts, blendet nach ca. 1,5 s mit `transition-opacity` aus; `role="status"`. Für flüchtige Rückmeldungen, die **nicht** in den Benachrichtigungsverlauf gehören (Toasts werden dort gespeichert). Nicht `bg-popover`: auf dunklen Schemata ging sie im Inhalt unter. Zusatz wie „(max)“ in `font-normal opacity-80`.
+
+**Dialog, Menü, Tooltip, Toast:** immer die Komponenten aus `src/components/ui/` (`dialog`, `context-menu`, `dropdown-menu`, `popover`, `tooltip`, `toast`). Gefährliche Menüeinträge `text-destructive focus:text-destructive`, Icon `mr-2 h-4 w-4`.
+
+---
+
+## 7. Zustände
+
+| Zustand | Umsetzung |
+|---|---|
+| hover | `hover:bg-accent` (Buttons, Menü), `hover:bg-muted` (Chips), `ROW_HOVER` (Zeilen), `hover:text-foreground` (dezente Icons) |
+| focus | `focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring` – nur `focus-visible`, nie bei Mausklick |
+| active / gewählt | `aria-pressed` bzw. `aria-checked` setzen; Optik wie Filter-Chip aktiv oder `ROW_SELECTED` |
+| disabled | `disabled:opacity-50` (Buttons) bzw. `disabled:opacity-60 disabled:cursor-not-allowed`; Grund im `title` nennen |
+| loading | `Loader2 animate-spin text-primary` neben dem Text; der Bereich bleibt stehen, kein Springen |
+| empty | Leerzustand aus Abschnitt 6 |
+| error | Text `text-destructive` + Icon, oder Fehler-Banner mit Handlungsvorschlag |
+| success | `text-success` + Häkchen-Icon, kurz und unaufdringlich |
+
+---
+
+## 8. Größen und Bedienung
+
+- Empfohlenes Mindestfenster (Standard) **1400 × 800**: Ab hier müssen alle UI-Zoomstufen der Settings benutzbar bleiben (nichts abgeschnitten, nichts überlappt). Der Nutzer darf bis 800 × 600 verkleinern; darunter muss die App bedienbar bleiben, seitliches Scrollen ist erlaubt.
+- Kleinste Schrift **11 px**, kleinste Klickfläche **24 × 24 px** (`h-6 w-6`), üblich 32 px (`h-8`).
+- Alles per Tastatur erreichbar, sichtbarer Fokus, Icons ohne Text mit `aria-label`/`title`, Labels für Felder (notfalls `sr-only`).
+- Kopiergeeignete Texte (Pfade, Dateinamen) mit `select-text`; der Rest ist wie in Desktop-Programmen nicht markierbar.
+
+---
+
+## 9. Verboten (Wächter-Test entsteht mit dem Frontend)
+
+1. **Feste Tailwind-Farben** wie `text-orange-600`, `bg-slate-800`, `border-green-500/20` → Token aus Abschnitt 2.
+2. **Freie Schriftgrößen** wie `text-[10px]`, `text-[11.5px]` → Skala aus Abschnitt 4 (`text-2xs` statt `text-[11px]`).
+3. **Farbwerte im Code** (`#1e1e2e`, `hsl(…)`, `rgb(…)` in Klassen) → Token.
+4. **Feste Radien** wie `rounded-[3px]`, `rounded-t-[6px]`, `rounded-2xl` → Stufe aus Abschnitt 5 (folgt `--radius`). Erlaubt bleibt `rounded-[inherit]`.
+5. **`rounded-full` für Chips, Pillen, Balken oder Schalter** → `rounded-pill`. `rounded-full` nur für die Formen in Abschnitt 10 (Sperrklinke: jede Datei hat eine feste Anzahl).
+
+Außerdem (nicht automatisch geprüft): keine `isDarkMode ? … : …`-Weichen für Farben, keine `dark:`-Varianten für Bedeutungsfarben, keine Schatten auf flachen Elementen, keine eigenen Auswahlfarben.
+
+---
+
+## 10. Ausnahmen
+
+Jede Datei hält die Farb- und Schriftregeln ein. Ausnahmen gibt es nur für die festen Radien und die immer runden Formen aus den Tabellen unten. Der Wächter-Test führt sie später in einer Ausgangsliste; ein Eintrag dort ist nur für eine hier begründete Ausnahme erlaubt, nie, um einen neuen Verstoß durchzulassen.
+
+Feste Radien:
+
+| Was | Wo | Warum |
+|---|---|---|
+| `rounded-[3px]`/`[4px]` | Checkboxen | bleiben als Kästchen erkennbar; bei runden Schemata sähen sie sonst wie Radio-Knöpfe aus |
+| `rounded-[2px]` | Schließen-„×“ im Dialog, Pfeil am Tooltip (`ui/*`) | Bibliothekscode, winzig |
+
+Immer runde Formen (`rounded-full`):
+
+| Was | Warum |
+|---|---|
+| Status-Punkte | ein eckiger Punkt wirkt wie ein Pixelfehler |
+| Radio-Knopf und sein Innenpunkt | eckig wäre er von einer Checkbox nicht zu unterscheiden |
+| Scrollbalken, Auswahl-Strich | 3–8 px breit, die Form ist nicht erkennbar |
+
+Bewusste Ausnahmen (vom Wächter-Test nicht erfasst):
+
+| Wo | Was | Warum |
+|---|---|---|
+| `ui/*` (shadcn) | Klassen wie `ring-[3px]` | Bibliothekscode; nicht nachahmen |
+| Dialog-Abdunklung | `bg-black/50`, `/60` | einzige Nicht-Token-Farbe (Abschnitt 2.3) |
+
+---
+
+## 11. Pflege
+
+- Neue Bausteine erst im Main-Tab-Stil bauen, dann hier in Abschnitt 6 mit Fundstelle eintragen.
+- Ändert sich ein Token oder eine Regel, diesen Guide im selben Commit anpassen.
+
+### 11.1 Alte Komponenten übernehmen (Tailwind 3 → 4)
+
+Die alte App nutzt Tailwind 3. Der `@theme`-Block in `src/index.css` definiert `rounded-sm` … `rounded-xl`, `rounded-pill`, `shadow-sm` und `text-2xs` mit den alten Werten, diese Klassen bleiben also gleich. Beim Übernehmen einer Komponente trotzdem prüfen:
+
+| Alt (Tailwind 3) | Neu (Tailwind 4) | Grund |
+|---|---|---|
+| `rounded` (nackt) | `rounded-sm` | nacktes `rounded` folgt `--radius` nicht (Abschnitt 5) |
+| `outline-none` | `outline-hidden` | `outline-hidden` entspricht dem alten `outline-none` und bleibt im Kontrastmodus sichtbar; `outline-none` entfernt die Kontur in v4 ganz |
+| `ring` (ohne Breite) | `ring-3` | Standardbreite ist in v4 1px statt 3px |
+
+Diese Liste ist nicht vollständig. Weitere Unterschiede stehen im offiziellen Upgrade-Guide von Tailwind 4; was beim Übernehmen auffällt, hier ergänzen.

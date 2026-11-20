@@ -223,6 +223,7 @@ Das Rust-Backend ist ein Workspace aus zwei Crates. Ihre genaue Lage im Reposito
 
 - Fehler: Fehler aus `core` werden im Command in `AppError` übersetzt und mit verständlicher Meldung an die Oberfläche gegeben, nicht verschluckt.
 - Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen.
+- UI: Neue und übernommene Oberflächen richten sich nach `docs/style-guide.md`. Farben, Radien und Schriftgrößen nur über die Tokens in `src/index.css`.
 
 ## 11. Weitere Projektregeln
 
