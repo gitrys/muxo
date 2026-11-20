@@ -166,7 +166,7 @@ Anforderungen, MVP-Umfang und User-Flows stehen in `PROJECT_BRIEF.md`.
 
 ## 9. Projekt-Steckbrief
 
-- **Projektname:** muxo
+- **Projektname:** Muxo
 - **Ziel / Nutzen:** [KURZE BESCHREIBUNG]
 - **Status:** In Entwicklung
 
@@ -206,5 +206,6 @@ Nicht zutreffende Zeilen entfernen.
 
 ## 11. Weitere Projektregeln
 
+- **Referenzprojekt:** `../_dev_trackworker` ist die alte Electron-Version. Nur lesen, um Verhalten, Domain-Logik, Style-Guide und Audits nachzuschlagen. Dort nie Dateien ändern, nichts committen und keine Befehle ausführen, die Dateien schreiben (kein `npm install`, kein Build, keine Tests). Eine Deny-Regel in `.claude/settings.json` sperrt zusätzlich die Datei-Werkzeuge (Write, Edit) für diesen Ordner; Shell-Befehle deckt sie nicht ab.
 - [PROJEKTSPEZIFISCHE REGEL]
 - [PROJEKTSPEZIFISCHE REGEL]

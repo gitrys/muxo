@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(//f/myPortableFolder/apps/_dev_trackworker/**)"
+    ]
+  }
+}
