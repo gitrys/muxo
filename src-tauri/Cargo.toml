@@ -1,0 +1,22 @@
+[package]
+name = "muxo"
+description = "Muxo desktop app (Tauri layer)"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (a Windows issue,
+# see https://github.com/rust-lang/cargo/issues/8519).
+name = "muxo_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+muxo-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+specta.workspace = true
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+specta-typescript = "=0.0.15"

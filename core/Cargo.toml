@@ -1,0 +1,15 @@
+[package]
+# Not named `core`: that name clashes with Rust's built-in `core` library.
+name = "muxo-core"
+description = "Application logic of Muxo, independent of Tauri"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+specta.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json = "1"

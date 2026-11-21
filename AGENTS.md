@@ -168,7 +168,7 @@ Anforderungen, MVP-Umfang und User-Flows stehen in `PROJECT_BRIEF.md`.
 
 - **Projektname:** Muxo
 - **Ziel / Nutzen:** Desktop-App für Windows und Linux (Wayland) zum Analysieren, Bereinigen und Neuordnen der Spuren von MKV-Dateien: Spurvorschläge nach Regeln und TMDB-Originalsprache, Remux mit `mkvmerge`, Quick-Edit mit `mkvpropedit`. Neubau von MKV Track Worker (`../_dev_trackworker`).
-- **Status:** In Entwicklung (Einrichtung; Tauri-Grundgerüst steht noch aus)
+- **Status:** In Entwicklung (Tauri-Grundgerüst steht; Machbarkeitstest Windows/Linux steht aus)
 
 ### Tech-Stack
 
@@ -180,24 +180,25 @@ Anforderungen, MVP-Umfang und User-Flows stehen in `PROJECT_BRIEF.md`.
 
 ### Befehle
 
-Sie gelten ab dem Tauri-Grundgerüst. Die `cargo`-Befehle laufen im Rust-Workspace.
+Alle Befehle laufen im Repository-Hauptverzeichnis (dort liegt auch der Cargo-Workspace).
 
 - **Installieren:** `npm install`
 - **Entwicklungsserver:** `npm run tauri dev`
-- **Tests:** `cargo test` und `npm test`
-- **Linter:** `cargo clippy -- -D warnings`, `cargo fmt --check` und `npm run lint`
+- **Tests:** `cargo test --workspace` und `npm test`. `cargo test` schreibt dabei auch `src/bindings.ts` neu.
+- **Linter:** `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` und `npm run lint`
 - **Typecheck:** `npm run typecheck`
-- **Build:** `npm run tauri build`
+- **Build:** `npm run build` (nur Frontend), `npm run tauri build` (App mit Installer)
+- **Testdateien neu erzeugen:** `pwsh tests/fixtures/build-fixtures.ps1 -Clean` (siehe `tests/fixtures/README.md`)
 
 ## 10. Projektstruktur und Konventionen
 
 ### Projektstruktur
 
-Das Rust-Backend ist ein Workspace aus zwei Crates. Ihre genaue Lage im Repository wird mit dem Tauri-Grundgerüst festgelegt und dann hier eingetragen.
+Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus zwei Crates:
 
-- `core`: die eigentliche App-Logik (Datenmodell, SQLite, Jobs, Tool-Steuerung, Regeln, Spurvorschläge, Plattform-Modul). Keine Abhängigkeit zu Tauri.
-- `app`: dünne Tauri-Schicht. Nimmt Commands entgegen, ruft `core` auf und schickt Events an React.
-- `src/`: React-Oberfläche
+- `core/` (Crate `muxo-core`, im Code `muxo_core`): die eigentliche App-Logik (Datenmodell, SQLite, Jobs, Tool-Steuerung, Regeln, Spurvorschläge, Plattform-Modul). Keine Abhängigkeit zu Tauri. Heißt nicht `core`, weil der Name mit Rusts eingebauter `core`-Bibliothek kollidiert.
+- `src-tauri/` (Crate `muxo`): die App-Schicht, im Folgenden `app`. Dünne Tauri-Schicht: nimmt Commands entgegen, ruft `core` auf und schickt Events an React. Registriert Commands über `tauri-specta`.
+- `src/`: React-Oberfläche; `src/bindings.ts` wird von `tauri-specta` erzeugt (nie von Hand ändern), `src/lib/utils.ts` enthält `cn()`
 - `tests/fixtures/`: kleine, echte MKV-Testdateien für die Tests von `core`
 - `tools/`: externe Tool-Binaries (nicht im Git)
 - `portable_data/`: Laufzeitdaten wie SQLite-Datenbank und Logs (nicht im Git)

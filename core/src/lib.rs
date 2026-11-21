@@ -1,0 +1,43 @@
+//! Application logic of Muxo.
+//!
+//! This crate never depends on Tauri (see AGENTS.md); the Tauri layer in `src-tauri` only calls into it.
+
+mod error;
+
+pub use error::AppError;
+
+use serde::Serialize;
+use specta::Type;
+
+/// Name and version of the application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+}
+
+/// Returns the application name and the version of this build.
+pub fn app_info() -> AppInfo {
+    AppInfo {
+        name: "Muxo".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_info_reports_name_and_package_version() {
+        let info = app_info();
+        assert_eq!(info.name, "Muxo");
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn app_error_serializes_with_kind_and_message() {
+        let json = serde_json::to_string(&AppError::Internal("boom".to_owned())).unwrap();
+        assert_eq!(json, r#"{"kind":"internal","message":"boom"}"#);
+    }
+}
