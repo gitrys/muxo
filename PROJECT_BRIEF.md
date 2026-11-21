@@ -34,7 +34,7 @@ Vorgehen: Die Oberfläche wird Bereich für Bereich aus der alten App übernomme
 
 1. **Ordner und Dateien einlesen:** per Dialog oder Drag & Drop; Ordner rekursiv nach MKV-Dateien durchsuchen.
 2. **Spuren analysieren:** je Datei mit `mkvmerge -J` und `ffprobe`; Ergebnis als Spurtabelle (Typ, Sprache, Name, Codec, Flags).
-3. **Spurvorschläge nach Regeln:** welche Spuren bleiben, ihre Reihenfolge, Default/Forced/HI-Flags und Namen, gesteuert über einstellbare Regeln (Sprachen, Reihenfolge, Forced/HI-Logik). Der Nutzer kann jeden Vorschlag je Spur überschreiben.
+3. **Spurvorschläge nach Regeln:** welche Spuren bleiben, ihre Reihenfolge, Default/Forced/HI-Flags und Namen, gesteuert über einstellbare Regeln (Sprachen, Reihenfolge, Forced/HI-Logik). Die Sprachprofile legt der Nutzer frei fest, statt fester Spalten EN/DE/andere: beliebig viele Sprachen (z. B. „FR, ES, ZH, andere Originalsprache“ oder „nur ZH“), jeweils mit eigener Reihenfolge der Audio- und Untertitelarten. Der Nutzer kann jeden Vorschlag je Spur überschreiben.
 4. **Remux:** mit `mkvmerge` in einen Ausgabeordner, als Job im Backend (Status, Fortschritt, Abbruch, Wiederholen; ein Neustart der App geht nicht verloren).
 5. **Quick-Edit:** mit `mkvpropedit` direkt in der Originaldatei, nur wenn keine Spur entfernt, hinzugefügt oder verschoben wird. Vorher Rückfrage („ändert die Originaldatei“), danach Datei neu einlesen.
 6. **TMDB-Originalsprache:** Titel bzw. Serie aus dem Dateinamen erkennen, bei TMDB abgleichen und die Originalsprache für die Spurvorschläge übernehmen. Ergebnisse werden zwischengespeichert. Der Nutzer kann den Treffer und die Sprache je Datei/Serie korrigieren. Ohne API-Key oder Netz arbeitet die App ohne Originalsprache weiter und zeigt das an.

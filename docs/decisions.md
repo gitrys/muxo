@@ -104,3 +104,34 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Klassennamen der alten App (`rounded-sm` … `rounded-xl`, `rounded-pill`, `shadow-sm`, `text-2xs`, Farb-Tokens) behalten ihre Werte, damit Komponenten ohne Umbau übernommen werden können.
   - Einzelne Klassen unterscheiden sich trotzdem (nacktes `rounded`, `outline-none`, `ring`). Die Liste steht im Style-Guide, Abschnitt 11.1.
   - Ob die Tokens wie beabsichtigt übersetzt werden, prüfen Build und Sichtkontrolle mit dem Tauri-Grundgerüst.
+
+## D12 – Frei festlegbare Sprachprofile im MVP
+
+*2026-11-21*
+
+- **Entscheidung:** Die Profile für die Spurvorschläge sind nicht mehr fest (Englisch, Deutsch, `{language}` wie in der alten App). Der Nutzer legt beliebig viele Profile selbst fest, z. B. „FR, ES, ZH, andere Originalsprache“ oder „nur ZH“. Das gehört zum MVP, inklusive Bearbeitung in den Einstellungen.
+- **Begründung:** Die festen Spalten passen nur für deutsch- und englischsprachige Nutzer. Ein späterer Umbau von drei festen Spalten auf eine Liste von Profilen wäre teuer.
+- **Folgen:**
+  - Das Datenmodell in `core` speichert eine Liste von Profilen, keine festen Spalten.
+  - Die Testdateien (`tests/fixtures/`) decken eine breite Sprachpalette ab: lateinische und andere Schriften, Code-Varianten (`de`/`ger`/`deu`, `pt-BR`, `es-419`, `zh-Hans`/`zh-Hant`), `und`, falsche Tags und eine Originalsprache, die in der Datei fehlt. Die Profile selbst werden gegen die analysierten Spurlisten dieser Dateien getestet, nicht mit einer Datei je Profil.
+
+## D13 – Aufbau des Grundgerüsts
+
+*2026-11-21*
+
+- **Entscheidung:**
+  - Cargo-Workspace im Hauptverzeichnis mit zwei Crates: `core/` als `muxo-core` (App-Logik, ohne Tauri) und `src-tauri/` als `muxo` (App-Schicht).
+  - Tauri 2 (2.12.x), nicht die auf crates.io neuere 3.0-Alpha.
+  - TypeScript bleibt auf 6.0.x, obwohl 7.0 erschienen ist.
+  - `specta` (`=2.0.0-rc.28`), `tauri-specta` (`=2.0.0-rc.29`) und `specta-typescript` (`=0.0.15`) sind exakt festgelegt.
+  - Commands liefern im Frontend `{ status: "ok", data }` oder `{ status: "error", error: AppError }` (`ErrorHandlingMode::Result`); `src/bindings.ts` wird von `cargo test` erzeugt und committet.
+- **Begründung:**
+  - Ein Crate namens `core` kollidiert mit Rusts eingebauter `core`-Bibliothek.
+  - `src-tauri/` ist Tauris Standardordner; Tauri-CLI und Werkzeuge finden ihn ohne Zusatzkonfiguration.
+  - typescript-eslint unterstützt TypeScript nur bis `<6.1.0`.
+  - specta und tauri-specta sind Release-Kandidaten; ihr Autor rät ausdrücklich zu exakten Versionen.
+  - Mit typisiertem Fehlerobjekt muss die Oberfläche keine Ausnahme ohne Typ auswerten. Der Export im Test braucht kein offenes App-Fenster.
+- **Folgen:**
+  - Unter Windows linkt `src-tauri/build.rs` Tauris App-Manifest in alle Ziele (auch Test-Binaries), sonst starten Tests mit `STATUS_ENTRYPOINT_NOT_FOUND` nicht.
+  - Der Build bestätigt die Token-Übersetzung aus D11 (`rounded-lg` → `var(--radius)`, Farben → `hsl(var(--…))`); die Sichtkontrolle im Fenster steht noch aus.
+  - `cn()` kennt `rounded-pill` als Radius-Klasse (in der alten App fehlte das, dort blieben `rounded-md` und `rounded-pill` beide stehen).

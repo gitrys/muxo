@@ -230,4 +230,5 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 
 - **Sprache:** Mit dem Nutzer immer Deutsch; Code, Kommentare und Commits auf Englisch.
 - **Referenzprojekt:** `../_dev_trackworker` ist die alte Electron-Version. Nur lesen, um Verhalten, Domain-Logik, Style-Guide und Audits nachzuschlagen. Dort nie Dateien ändern, nichts committen und keine Befehle ausführen, die Dateien schreiben (kein `npm install`, kein Build, keine Tests). Eine Deny-Regel in `.claude/settings.json` sperrt zusätzlich die Datei-Werkzeuge (Write, Edit) für diesen Ordner; Shell-Befehle deckt sie nicht ab.
+- **Folgearbeit:** Erkannte Folgearbeit außerhalb des Plans nicht stillschweigend umsetzen und nicht nur erwähnen: kurz begründen, warum sie nicht im aktuellen Plan liegt, und direkt einen Folgeplan zur Freigabe anbieten.
 - **Linux-Test:** unter WSL2 (`Ubuntu-26.04`, WSLg mit Wayland). Ein gutes Ergebnis dort ist ein starker Hinweis, aber kein Beleg für einen echten Linux-Desktop.

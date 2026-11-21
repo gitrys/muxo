@@ -69,7 +69,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge |
+| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge. In Muxo erweitert (D12): Profile frei festlegbar statt fest EN/DE/andere |
 | 5.2 | Bevorzugte Sprachen | `preferred-languages-section.tsx` | MVP | |
 | 5.3 | Regeln für Audio: Dub-Schlüsselwörter, Format-Priorität, Umgang mit doppelten Formaten | `track-proposal-rules-card.tsx` | MVP | |
 | 5.4 | Regeln für Untertitel: Quelle der Flags, Flag aus dem Titel, Titel aus dem Flag, Schlüsselwörter für Forced/SDH/Commentary, SDH-Doppelfilter | `subtitle-handling-card.tsx` | MVP | |
