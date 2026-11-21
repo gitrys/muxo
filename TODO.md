@@ -26,8 +26,9 @@
 - [ ] 7. Einstellungen
 - [ ] 8. Externe Untertitel
 
-## Nach dem MVP: Audits
+## Nach dem MVP
 
 - [ ] ta_01 UX-Flows prüfen
 - [ ] ta_06 Code-Architektur-Audit
 - [ ] ta_07 Performance-Check
+- [ ] Changelog ab dem ersten nutzbaren Build: aus den Commit-Nachrichten erzeugen (z. B. `git-cliff`), nicht von Hand pflegen
