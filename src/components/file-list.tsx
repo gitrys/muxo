@@ -1,6 +1,15 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
-import { CircleAlert, CircleCheck, FileQuestion, LoaderCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileQuestion, LoaderCircle, Search } from "lucide-react";
 import type { FileStatus_Serialize, LibraryFile_Serialize } from "@/bindings";
+import {
+  MOVIES_SECTION,
+  episodeCode,
+  groupFiles,
+  matchesQuery,
+  seasonLabel,
+  visibleOrder,
+} from "@/lib/file-groups";
+import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
 /** How long the first Delete press waits for the second one. */
@@ -8,18 +17,28 @@ const DELETE_CONFIRM_MS = 3000;
 
 type FileListProps = {
   files: LibraryFile_Serialize[];
-  selectedPath: string | null;
-  onSelect: (path: string) => void;
-  onRemove: (path: string) => void;
+  /** The file the detail pane shows. */
+  current: string | null;
+  selection: MultiSelection;
+  onChange: (current: string | null, selection: MultiSelection) => void;
+  onRemove: (paths: string[]) => void;
 };
 
 /**
- * The added files with their analysis status (icon plus word, not colour alone). Delete removes a
- * file from the list after a second press, as in the old app.
+ * The files, grouped into movies and series (seasons, episodes), with search and multi-selection
+ * as in the old app: Ctrl+click, Shift+click, Ctrl+A, Esc, arrow keys (Shift for a range). Delete
+ * removes the file or the selection from the list after a second press.
  */
-export function FileList({ files, selectedPath, onSelect, onRemove }: FileListProps) {
-  // The file the first Delete press was on; a second press on it removes it.
-  const [armed, setArmed] = useState<string | null>(null);
+export function FileList({ files, current, selection, onChange, onRemove }: FileListProps) {
+  const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // The file the first Delete press was on and how many files it would remove.
+  const [armed, setArmed] = useState<{ path: string; count: number } | null>(null);
+  const rows = useRef(new Map<string, HTMLButtonElement>());
+
+  const shown = useMemo(() => files.filter((f) => matchesQuery(f, query)), [files, query]);
+  const groups = useMemo(() => groupFiles(shown), [shown]);
+  const order = useMemo(() => visibleOrder(groups, collapsed), [groups, collapsed]);
 
   useEffect(() => {
     if (armed === null) return;
@@ -27,14 +46,44 @@ export function FileList({ files, selectedPath, onSelect, onRemove }: FileListPr
     return () => window.clearTimeout(timer);
   }, [armed]);
 
-  function onKeyDown(event: KeyboardEvent, path: string) {
-    if (event.key !== "Delete") return;
-    event.preventDefault();
-    if (armed === path) {
-      setArmed(null);
-      onRemove(path);
-    } else {
-      setArmed(path);
+  function choose(path: string, mods: Modifiers) {
+    onChange(path, nextSelection(selection, current, path, mods, order));
+  }
+
+  function toggle(section: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(section)) next.delete(section);
+      else next.add(section);
+      return next;
+    });
+  }
+
+  function onRowClick(event: MouseEvent, path: string) {
+    choose(path, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey });
+  }
+
+  function onRowKeyDown(event: KeyboardEvent, path: string) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const next = order[order.indexOf(path) + (event.key === "ArrowDown" ? 1 : -1)];
+      event.preventDefault();
+      if (next === undefined) return;
+      choose(next, { ctrl: false, shift: event.shiftKey });
+      rows.current.get(next)?.focus();
+    } else if (event.key === "a" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      onChange(current ?? path, { ids: new Set(order), anchor: current ?? path });
+    } else if (event.key === "Escape") {
+      onChange(current, { ids: new Set(), anchor: selection.anchor });
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      const targets = targetsFor(selection, path);
+      if (armed?.path === path) {
+        setArmed(null);
+        onRemove(targets);
+      } else {
+        setArmed({ path, count: targets.length });
+      }
     }
   }
 
@@ -46,39 +95,161 @@ export function FileList({ files, selectedPath, onSelect, onRemove }: FileListPr
     );
   }
 
+  // One row is reachable with Tab: the current file if it is visible, else the first visible one.
+  const tabStop = current !== null && order.includes(current) ? current : order[0];
+
+  const renderRow = (file: LibraryFile_Serialize, indented: boolean) => {
+    const isCurrent = file.path === current;
+    const inSelection = selection.ids.has(file.path);
+    const code = file.series ? episodeCode(file.series) : null;
+    return (
+      <li key={file.path}>
+        <button
+          type="button"
+          ref={(el) => {
+            if (el) rows.current.set(file.path, el);
+            else rows.current.delete(file.path);
+          }}
+          onClick={(event) => onRowClick(event, file.path)}
+          // Keeps Shift+click from selecting text.
+          onMouseDown={(event) => event.shiftKey && event.preventDefault()}
+          onKeyDown={(event) => onRowKeyDown(event, file.path)}
+          onBlur={() => setArmed((a) => (a?.path === file.path ? null : a))}
+          aria-current={isCurrent ? "true" : undefined}
+          aria-pressed={selection.ids.size > 0 ? inSelection : undefined}
+          aria-keyshortcuts="Delete Control+A Escape ArrowUp ArrowDown"
+          tabIndex={file.path === tabStop ? 0 : -1}
+          title={file.path}
+          className={cn(
+            "flex w-full flex-col gap-0.5 rounded-md border border-transparent py-1.5 pr-2.5 text-left transition-colors",
+            indented ? "pl-7" : "pl-2.5",
+            "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+            inSelection && "bg-primary/10 hover:bg-primary/15",
+            isCurrent && "border-primary/50",
+          )}
+        >
+          <span className="flex items-baseline gap-2">
+            {code && <span className="shrink-0 text-xs font-semibold text-primary tabular-nums">{code}</span>}
+            <span className="truncate text-sm font-semibold">{file.name}</span>
+          </span>
+          {armed?.path === file.path ? (
+            <span className="text-xs font-medium text-destructive" aria-live="assertive">
+              Press Delete again to remove {armed.count === 1 ? "it" : `${armed.count} files`} from the list
+            </span>
+          ) : (
+            <FileStatusLine status={file.status} />
+          )}
+        </button>
+      </li>
+    );
+  };
+
   return (
-    <ul className="flex flex-col gap-0.5 p-2" aria-label="Files">
-      {files.map((file) => {
-        const selected = file.path === selectedPath;
-        return (
-          <li key={file.path}>
-            <button
-              type="button"
-              onClick={() => onSelect(file.path)}
-              onKeyDown={(event) => onKeyDown(event, file.path)}
-              onBlur={() => setArmed((current) => (current === file.path ? null : current))}
-              aria-current={selected ? "true" : undefined}
-              aria-keyshortcuts="Delete"
-              title={file.path}
-              className={cn(
-                "flex w-full flex-col gap-0.5 rounded-md border border-transparent px-2.5 py-2 text-left transition-colors",
-                "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-                selected && "border-primary/50 bg-primary/10 hover:bg-primary/15",
-              )}
-            >
-              <span className="truncate text-sm font-semibold">{file.name}</span>
-              {armed === file.path ? (
-                <span className="text-xs font-medium text-destructive" aria-live="assertive">
-                  Press Delete again to remove from the list
-                </span>
-              ) : (
-                <FileStatusLine status={file.status} />
-              )}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex h-full flex-col">
+      <div className="flex flex-col gap-1.5 border-b p-2">
+        <label className="relative block">
+          <span className="sr-only">Search files</span>
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search files"
+            className="h-8 w-full rounded-md border bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </label>
+        {(query.trim() !== "" || selection.ids.size > 1) && (
+          <p className="flex gap-2 px-0.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
+            {query.trim() !== "" && (
+              <span>
+                {shown.length} of {files.length} files
+              </span>
+            )}
+            {selection.ids.size > 1 && <span>{selection.ids.size} selected</span>}
+          </p>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {shown.length === 0 && (
+          <p className="px-2 py-6 text-center text-sm text-muted-foreground">No file matches the search.</p>
+        )}
+
+        {groups.movies.length > 0 && (
+          <section aria-label="Movies" className="mb-2">
+            <SectionHeader
+              label="Movies"
+              count={groups.movies.length}
+              expanded={!collapsed.has(MOVIES_SECTION)}
+              onToggle={() => toggle(MOVIES_SECTION)}
+            />
+            {!collapsed.has(MOVIES_SECTION) && (
+              <ul className="flex flex-col gap-0.5">{groups.movies.map((f) => renderRow(f, false))}</ul>
+            )}
+          </section>
+        )}
+
+        {groups.series.map((show) => (
+          <section key={show.id} aria-label={show.name} className="mb-2">
+            <SectionHeader
+              label={show.name}
+              count={show.count}
+              expanded={!collapsed.has(show.id)}
+              onToggle={() => toggle(show.id)}
+            />
+            {!collapsed.has(show.id) &&
+              show.seasons.map((season) => (
+                <div key={season.id} role="group" aria-label={`${show.name}, ${seasonLabel(season.season)}`}>
+                  <SectionHeader
+                    label={seasonLabel(season.season)}
+                    count={season.files.length}
+                    expanded={!collapsed.has(season.id)}
+                    onToggle={() => toggle(season.id)}
+                    level={2}
+                  />
+                  {!collapsed.has(season.id) && (
+                    <ul className="flex flex-col gap-0.5">{season.files.map((f) => renderRow(f, true))}</ul>
+                  )}
+                </div>
+              ))}
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SectionHeader({
+  label,
+  count,
+  expanded,
+  onToggle,
+  level = 1,
+}: {
+  label: string;
+  count: number;
+  expanded: boolean;
+  onToggle: () => void;
+  level?: 1 | 2;
+}) {
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      className={cn(
+        "flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        level === 1 ? "pl-1 text-xs font-bold tracking-wide text-foreground uppercase" : "pl-4 text-xs font-semibold text-muted-foreground",
+      )}
+    >
+      <Chevron className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{label}</span>
+      <span className="ml-auto font-normal text-muted-foreground tabular-nums">{count}</span>
+    </button>
   );
 }
 

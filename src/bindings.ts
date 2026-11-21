@@ -189,6 +189,11 @@ export type LibraryFile_Deserialize = {
 	path: string,
 	name: string,
 	status: FileStatus_Deserialize,
+	/**
+	 *  Show, season and episode when the file is an episode (D18); `None` for a movie. Derived
+	 *  from the path, not stored, so improved rules apply to saved lists too.
+	 */
+	series?: SeriesInfo_Deserialize | null,
 };
 
 export type LibraryFile_Serialize = {
@@ -196,6 +201,11 @@ export type LibraryFile_Serialize = {
 	path: string,
 	name: string,
 	status: FileStatus_Serialize,
+	/**
+	 *  Show, season and episode when the file is an episode (D18); `None` for a movie. Derived
+	 *  from the path, not stored, so improved rules apply to saved lists too.
+	 */
+	series: SeriesInfo_Serialize | null,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;
@@ -272,6 +282,40 @@ export type ProgramStatus_Deserialize = {
 export type ProgramStatus_Serialize = {
 	name: string,
 	state: ProgramState_Serialize,
+};
+
+export type SeriesInfo = SeriesInfo_Serialize | SeriesInfo_Deserialize;
+
+export type SeriesInfo_Deserialize = {
+	/**  The show as written, e.g. `Another Show`. */
+	name: string,
+	/**
+	 *  Groups the files of one show: lower case, words separated by single spaces, so
+	 *  `Another Show` and `another.show` are the same show.
+	 */
+	key: string,
+	/**  0 for specials. */
+	season: number,
+	/**  `None` when only the season folder told the season. */
+	episode?: number | null,
+	/**  Last episode of a file with several (`S02E02-E03` → 3); `None` for a single episode. */
+	lastEpisode?: number | null,
+};
+
+export type SeriesInfo_Serialize = {
+	/**  The show as written, e.g. `Another Show`. */
+	name: string,
+	/**
+	 *  Groups the files of one show: lower case, words separated by single spaces, so
+	 *  `Another Show` and `another.show` are the same show.
+	 */
+	key: string,
+	/**  0 for specials. */
+	season: number,
+	/**  `None` when only the season folder told the season. */
+	episode: number | null,
+	/**  Last episode of a file with several (`S02E02-E03` → 3); `None` for a single episode. */
+	lastEpisode: number | null,
 };
 
 /**  A path that could not be searched, and why. */

@@ -221,3 +221,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Die Spuränderungen (MVP 3) kommen später in eigene Tabellen; die Analyse wird mit MVP 2 ein Job und parallel.
   - Ist die Datenbank nicht verfügbar (D16), arbeitet die Liste nur im Speicher.
+
+## D18 – Serien erkennen und gruppieren
+
+*2026-11-21*
+
+- **Entscheidung:**
+  - Das Backend (`core/src/series.rs`) erkennt Episoden am Dateinamen mit den Mustern der alten App: `Show S01E02`, `Show S01 E02` (auch mit `_` oder `-` dazwischen) und `Show 1x02`; der Teil davor ist der Serienname (`.`, `_`, `-` werden zu Leerzeichen).
+  - Neu gegenüber der alten App: Doppelfolgen (`S02E02-E03`, `S01E01E02`), Staffel 0 als „Specials“ (die alte App verwarf `S00`), und ohne Muster im Namen ein Ordner `Season NN` oder `Staffel NN`, dessen übergeordneter Ordner die Serie benennt. Die Regeln gelten gleich, egal wie eine Datei hinzugefügt wurde (in der alten App hingen sie davon ab).
+  - Dateien einer Serie werden über einen Schlüssel zusammengefasst, der Groß- und Kleinschreibung und Satzzeichen ignoriert; angezeigt wird die erste Schreibweise mit Großbuchstaben.
+  - Die Serieninformation wird aus dem Pfad berechnet, nicht gespeichert.
+  - Gruppierung, Suche und Mehrfachauswahl sind Anzeige und liegen im Frontend. Die Suche findet Dateien, deren Name alle Suchwörter enthält, in beliebiger Reihenfolge.
+- **Begründung:**
+  - Die Originalsprache gilt je Serie (MVP 6); dafür braucht das Backend eine stabile Serienkennung.
+  - Specials gehören zur Serie, nicht zu den Filmen.
+  - Ohne gespeicherte Serieninformation wirken verbesserte Regeln auch auf schon gespeicherte Listen.
+- **Folgen:**
+  - Ein Filmtitel, der wie ein Episodencode aussieht, gilt als Serie; korrigieren lässt sich das mit TMDB (MVP 6).
+  - „Show done“/„Clear done“ (Inventar 1.4) kommen mit dem Remux (MVP 4), weil es erst dann erledigte Dateien gibt.

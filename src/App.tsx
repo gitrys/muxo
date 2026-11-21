@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CircleAlert,
   FilePlus,
@@ -20,6 +20,7 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useTools } from "@/hooks/use-tools";
+import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
 /**
@@ -35,20 +36,27 @@ export default function App() {
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
   const [renderMs, setRenderMs] = useState<number | null>(null);
   const version = useAppVersion();
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
+  // Removed files leave the selection (derived, so no extra state update is needed).
+  const selection = useMemo(
+    () => pruneSelection(rawSelection, new Set(files.map((f) => f.path))),
+    [rawSelection, files],
+  );
   const trackCount = files.reduce(
     (sum, file) => sum + (file.status.status === "ready" ? file.status.tracks.length : 0),
     0,
   );
 
-  function selectFile(path: string) {
+  function changeSelection(path: string | null, next: MultiSelection) {
     // Time until the next frame is painted with the new table (two frames: commit, then paint).
     const start = performance.now();
     setView("files");
     setSelectedPath(path);
+    setSelection(next);
     requestAnimationFrame(() => requestAnimationFrame(() => setRenderMs(performance.now() - start)));
   }
 
@@ -171,12 +179,13 @@ export default function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        <aside className="w-80 shrink-0 overflow-y-auto border-r" aria-label="File list">
+        <aside className="flex w-80 shrink-0 flex-col border-r" aria-label="File list">
           <FileList
             files={files}
-            selectedPath={selectedPath}
-            onSelect={selectFile}
-            onRemove={(path) => void library.removeFiles([path])}
+            current={selectedPath}
+            selection={selection}
+            onChange={changeSelection}
+            onRemove={(paths) => void library.removeFiles(paths)}
           />
         </aside>
         <main className="min-w-0 flex-1 overflow-auto" aria-label={view === "tools" ? "Tools" : "File details"}>
@@ -191,6 +200,12 @@ export default function App() {
               onInstall={(pkg) => void jobs.installTool(pkg)}
               onCancel={(id) => void jobs.cancelJob(id)}
               onRetry={(id) => void jobs.retryJob(id)}
+            />
+          ) : selection.ids.size > 1 ? (
+            <SelectionDetails
+              count={selection.ids.size}
+              onRemove={() => void library.removeFiles([...selection.ids])}
+              onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
             />
           ) : (
             <FileDetails
@@ -211,6 +226,35 @@ export default function App() {
         <span aria-hidden>·</span>
         <span>Table shown after: {renderMs === null ? "–" : `${Math.round(renderMs)} ms`}</span>
       </footer>
+    </div>
+  );
+}
+
+/** Several files selected: what can be done with all of them. */
+function SelectionDetails({
+  count,
+  onRemove,
+  onClear,
+}: {
+  count: number;
+  onRemove: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <h2 className="text-base font-bold tabular-nums">{count} files selected</h2>
+      <p className="text-sm text-muted-foreground">
+        Ctrl+click adds or removes a file, Shift+click selects a range, Esc clears the selection.
+      </p>
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" onClick={onRemove}>
+          <X aria-hidden />
+          Remove {count} files from list
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onClear}>
+          Clear selection
+        </Button>
+      </div>
     </div>
   );
 }

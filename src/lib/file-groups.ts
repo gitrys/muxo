@@ -1,0 +1,122 @@
+import type { LibraryFile_Serialize, SeriesInfo_Serialize } from "@/bindings";
+
+type File = LibraryFile_Serialize;
+
+export type SeasonGroup = {
+  /** Section id for collapsing, e.g. `season:test show:2`. */
+  id: string;
+  season: number;
+  files: File[];
+};
+
+export type SeriesGroup = {
+  /** Section id for collapsing, e.g. `series:test show`. */
+  id: string;
+  name: string;
+  seasons: SeasonGroup[];
+  count: number;
+};
+
+export type FileGroups = {
+  movies: File[];
+  series: SeriesGroup[];
+};
+
+export const MOVIES_SECTION = "movies";
+
+// Natural order: "Episode 2" before "Episode 10"; case and accents do not decide alone.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/**
+ * True if the file name contains every word of the search, in any order and ignoring case, so
+ * "show s01" finds "Test Show - S01E01.mkv". An empty search matches all.
+ */
+export function matchesQuery(file: File, query: string): boolean {
+  const name = file.name.toLocaleLowerCase();
+  return query
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .every((word) => name.includes(word));
+}
+
+/** "Season 02", or "Specials" for season 0. */
+export function seasonLabel(season: number): string {
+  return season === 0 ? "Specials" : `Season ${String(season).padStart(2, "0")}`;
+}
+
+/** "S02E02-E03", "S01E05", or null when only the season is known. */
+export function episodeCode(series: SeriesInfo_Serialize): string | null {
+  if (series.episode === null) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const code = `S${pad(series.season)}E${pad(series.episode)}`;
+  return series.lastEpisode === null ? code : `${code}-E${pad(series.lastEpisode)}`;
+}
+
+function byName(a: File, b: File): number {
+  return collator.compare(a.name, b.name);
+}
+
+function byEpisode(a: File, b: File): number {
+  const ea = a.series?.episode ?? Number.POSITIVE_INFINITY;
+  const eb = b.series?.episode ?? Number.POSITIVE_INFINITY;
+  return ea !== eb ? ea - eb : byName(a, b);
+}
+
+/**
+ * Movies (by name) and series (by name), each series in seasons (by number) and episodes (by
+ * number; files without one last). The shown name of a series is the first spelling with capital
+ * letters, so "another.show.s01e02" does not rename "Another Show".
+ */
+export function groupFiles(files: File[]): FileGroups {
+  const movies = files.filter((f) => f.series === null).sort(byName);
+  const shows = new Map<string, { name: string; seasons: Map<number, File[]> }>();
+
+  for (const file of files) {
+    const info = file.series;
+    if (info === null) continue;
+    let show = shows.get(info.key);
+    if (!show) {
+      show = { name: info.name, seasons: new Map() };
+      shows.set(info.key, show);
+    } else if (show.name === show.name.toLocaleLowerCase() && info.name !== info.name.toLocaleLowerCase()) {
+      show.name = info.name;
+    }
+    const season = show.seasons.get(info.season) ?? [];
+    season.push(file);
+    show.seasons.set(info.season, season);
+  }
+
+  const series = [...shows.entries()]
+    .map(([key, show]): SeriesGroup => {
+      const seasons = [...show.seasons.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([season, seasonFiles]) => ({
+          id: `season:${key}:${season}`,
+          season,
+          files: [...seasonFiles].sort(byEpisode),
+        }));
+      return {
+        id: `series:${key}`,
+        name: show.name,
+        seasons,
+        count: seasons.reduce((sum, s) => sum + s.files.length, 0),
+      };
+    })
+    .sort((a, b) => collator.compare(a.name, b.name));
+
+  return { movies, series };
+}
+
+/** Paths in screen order, leaving out files in collapsed sections. */
+export function visibleOrder(groups: FileGroups, collapsed: ReadonlySet<string>): string[] {
+  const order: string[] = [];
+  if (!collapsed.has(MOVIES_SECTION)) order.push(...groups.movies.map((f) => f.path));
+  for (const show of groups.series) {
+    if (collapsed.has(show.id)) continue;
+    for (const season of show.seasons) {
+      if (!collapsed.has(season.id)) order.push(...season.files.map((f) => f.path));
+    }
+  }
+  return order;
+}

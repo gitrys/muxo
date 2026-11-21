@@ -139,6 +139,46 @@ fn identify_reads_the_stress_file_with_251_tracks() {
 }
 
 #[test]
+fn series_are_recognised_in_the_fixture_tree() {
+    let result = scan::collect_video_files(&[fixture("edge/series")]);
+    // Every file below edge/series is an episode.
+    let found: Vec<(String, muxo_core::series::SeriesInfo)> = result
+        .files
+        .iter()
+        .map(|path| {
+            let info = muxo_core::series::detect(path)
+                .unwrap_or_else(|| panic!("{} is an episode", path.display()));
+            (
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                info,
+            )
+        })
+        .collect();
+    assert_eq!(found.len(), 8);
+
+    let get = |name: &str| found.iter().find(|f| f.0 == name).unwrap().1.clone();
+    let double = get("Test Show - S02E02-E03 - Double Feature.mkv");
+    assert_eq!(double.key, "test show");
+    assert_eq!(
+        (double.season, double.episode, double.last_episode),
+        (2, Some(2), Some(3))
+    );
+    let special = get("Test Show - S00E01 - Special.mkv");
+    assert_eq!((special.season, special.episode), (0, Some(1)));
+    // Two spellings of the same show end up under one key.
+    assert_eq!(
+        get("Another Show 1x01.mkv").key,
+        get("another.show.s01e02.mkv").key
+    );
+
+    // The movies are no episodes.
+    assert_eq!(
+        muxo_core::series::detect(&fixture("movies/test-en-movie.mkv")),
+        None
+    );
+}
+
+#[test]
 fn identify_reads_an_mp4_file() {
     let tracks = mkvmerge::identify(&mkvmerge_path(), &fixture("edge/formats/sample.mp4")).unwrap();
     let kinds: Vec<_> = tracks.iter().map(|t| t.kind).collect();

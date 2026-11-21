@@ -15,6 +15,7 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::mkvmerge::{self, Track};
+use crate::series::{self, SeriesInfo};
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "library_files",
@@ -64,6 +65,9 @@ pub struct LibraryFile {
     pub path: String,
     pub name: String,
     pub status: FileStatus,
+    /// Show, season and episode when the file is an episode (D18); `None` for a movie. Derived
+    /// from the path, not stored, so improved rules apply to saved lists too.
+    pub series: Option<SeriesInfo>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
@@ -179,6 +183,7 @@ impl Library {
                 changed.push((row.path.clone(), status.clone()));
             }
             files.push(LibraryFile {
+                series: series::detect(&path),
                 path: row.path,
                 name: row.name,
                 status,
@@ -238,6 +243,7 @@ impl Library {
                 path: key.clone(),
                 name: name.clone(),
                 status: FileStatus::Pending,
+                series: series::detect(&path),
             });
             new_rows.push((key, name));
             added.added += 1;

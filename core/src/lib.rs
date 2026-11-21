@@ -9,6 +9,7 @@ pub mod library;
 pub mod mkvmerge;
 pub mod platform;
 pub mod scan;
+pub mod series;
 pub mod tool_install;
 pub mod tools;
 
