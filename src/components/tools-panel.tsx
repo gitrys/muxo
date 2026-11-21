@@ -1,0 +1,158 @@
+import { CircleAlert, CircleCheck, CircleX, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
+import type {
+  PackageStatus_Serialize,
+  ProgramStatus_Serialize,
+  ToolSource,
+  ToolsStatus_Serialize,
+} from "@/bindings";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+type ToolsPanelProps = {
+  status: ToolsStatus_Serialize | null;
+  checking: boolean;
+  error: string | null;
+  onCheck: () => void;
+};
+
+const SOURCE_LABELS: Record<ToolSource, string> = {
+  envVar: "Environment variable",
+  toolsFolder: "tools folder",
+  path: "PATH",
+};
+
+/** The external tools Muxo needs: per package each program with state, version and location. */
+export function ToolsPanel({ status, checking, error, onCheck }: ToolsPanelProps) {
+  return (
+    <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
+      <div className="flex items-center gap-3">
+        <h2 id="tools-heading" className="text-base font-bold">
+          Tools
+        </h2>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={onCheck} disabled={checking}>
+          <RefreshCw className={cn(checking && "animate-spin")} aria-hidden />
+          {checking ? "Checking…" : "Check again"}
+        </Button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="select-text">{error}</span>
+        </div>
+      )}
+
+      {status === null && !error && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
+          Checking the tools…
+        </p>
+      )}
+
+      {status?.packages.map((pkg) => <PackageCard key={pkg.package} pkg={pkg} />)}
+    </section>
+  );
+}
+
+function PackageCard({ pkg }: { pkg: PackageStatus_Serialize }) {
+  const headingId = `tools-${pkg.package}`;
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border bg-card p-3" aria-labelledby={headingId}>
+      <div className="flex items-center gap-2">
+        <h3 id={headingId} className="text-sm font-semibold">
+          {pkg.displayName}
+        </h3>
+        {pkg.ready ? (
+          <span className="flex items-center gap-1.5 text-xs text-success">
+            <CircleCheck className="h-3.5 w-3.5" aria-hidden />
+            Ready
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5 text-xs text-destructive">
+            <CircleAlert className="h-3.5 w-3.5" aria-hidden />
+            Not complete
+          </span>
+        )}
+      </div>
+
+      {pkg.warning && (
+        <p className="flex items-start gap-2 text-sm">
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span className="select-text">{pkg.warning}</span>
+        </p>
+      )}
+
+      {pkg.hint && (
+        <p className="select-text rounded-md bg-muted px-2.5 py-2 text-sm">{pkg.hint}</p>
+      )}
+
+      <div role="table" aria-label={`${pkg.displayName} programs`} className="text-sm">
+        <div role="row" className="grid grid-cols-[8rem_7rem_6rem_1fr] gap-3 border-b pb-1.5 text-xs text-muted-foreground">
+          <span role="columnheader">Program</span>
+          <span role="columnheader">State</span>
+          <span role="columnheader">Version</span>
+          <span role="columnheader">Location</span>
+        </div>
+        {pkg.programs.map((program) => (
+          <ProgramRow key={program.name} program={program} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ProgramRow({ program }: { program: ProgramStatus_Serialize }) {
+  const { state } = program;
+  return (
+    <div role="row" className="grid grid-cols-[8rem_7rem_6rem_1fr] items-start gap-3 border-b py-1.5 last:border-b-0">
+      <span role="cell" className="font-medium">
+        {program.name}
+      </span>
+      <span role="cell">
+        {state.kind === "found" && (
+          <span className="flex items-center gap-1.5 text-success">
+            <CircleCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Found
+          </span>
+        )}
+        {state.kind === "missing" && (
+          <span className="flex items-center gap-1.5 text-destructive">
+            <CircleX className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Missing
+          </span>
+        )}
+        {state.kind === "broken" && (
+          <span className="flex items-center gap-1.5 text-destructive">
+            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Does not run
+          </span>
+        )}
+      </span>
+      <span role="cell" className="tabular-nums">
+        {state.kind === "found" ? (state.version ?? "unknown") : "–"}
+      </span>
+      <span role="cell" className="flex min-w-0 flex-col gap-0.5">
+        {state.kind === "found" && (
+          <>
+            <span className="truncate select-text" title={state.path}>
+              {state.path}
+            </span>
+            <span className="text-xs text-muted-foreground">{SOURCE_LABELS[state.source]}</span>
+          </>
+        )}
+        {state.kind === "broken" && (
+          <>
+            <span className="truncate select-text" title={state.path}>
+              {state.path}
+            </span>
+            <span className="select-text text-xs text-destructive">{state.error}</span>
+          </>
+        )}
+        {state.kind === "missing" && <span className="text-muted-foreground">–</span>}
+      </span>
+    </div>
+  );
+}

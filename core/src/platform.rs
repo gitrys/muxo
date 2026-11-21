@@ -7,6 +7,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+use specta::Type;
+
 use crate::AppError;
 
 /// An external program the app runs.
@@ -14,7 +17,8 @@ use crate::AppError;
 pub struct Tool {
     /// Program name without extension, e.g. `mkvmerge`.
     pub name: &'static str,
-    /// Folder below `tools/` where the portable app keeps it, e.g. `mkvtoolnix`.
+    /// Folder below `tools/` where the portable app keeps it, e.g. `mkvtoolnix`; `/` separates
+    /// subfolders (`ffmpeg/bin`).
     pub folder: &'static str,
     /// Environment variable that overrides the search, e.g. `MUXO_MKVMERGE`.
     pub env_var: &'static str,
@@ -48,34 +52,96 @@ pub fn default_tool_roots() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Where a tool was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolSource {
+    /// The tool's environment variable, e.g. `MUXO_MKVMERGE`.
+    EnvVar,
+    /// `tools/<folder>/` next to the app (or the repository's `tools/` during development).
+    ToolsFolder,
+    /// A folder on the `PATH`.
+    Path,
+}
+
 /// Finds a tool: first the environment variable, then `<root>/tools/<folder>/` for each root,
 /// then the `PATH`.
 pub fn find_tool(tool: &Tool, roots: &[PathBuf]) -> Result<PathBuf, AppError> {
+    locate_tool(tool, roots).map(|(path, _)| path)
+}
+
+/// Like [`find_tool`], and also tells where the tool was found.
+pub fn locate_tool(tool: &Tool, roots: &[PathBuf]) -> Result<(PathBuf, ToolSource), AppError> {
     if let Some(path) = std::env::var_os(tool.env_var).map(PathBuf::from)
         && path.is_file()
     {
-        return Ok(path);
+        return Ok((path, ToolSource::EnvVar));
     }
 
     let file_name = executable_name(tool.name);
-    let in_roots = roots
-        .iter()
-        .map(|root| root.join("tools").join(tool.folder).join(&file_name));
+    let in_roots = roots.iter().map(|root| {
+        (
+            tools_dir(root, tool).join(&file_name),
+            ToolSource::ToolsFolder,
+        )
+    });
     let on_path = std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .map(|dir| dir.join(&file_name));
+        .map(|dir| (dir.join(&file_name), ToolSource::Path));
 
     in_roots
         .chain(on_path)
-        .find(|path| path.is_file())
+        .find(|(path, _)| path.is_file())
         .ok_or_else(|| {
             AppError::ToolNotFound(format!(
                 "{} was not found. Put it into tools/{}/, add it to the PATH or set {}.",
                 tool.name, tool.folder, tool.env_var
             ))
         })
+}
+
+/// `<root>/tools/<folder>`, with each part of `folder` joined on its own so the separators match
+/// the platform.
+fn tools_dir(root: &Path, tool: &Tool) -> PathBuf {
+    tool.folder
+        .split('/')
+        .fold(root.join("tools"), |dir, part| dir.join(part))
+}
+
+/// How the user gets a missing tool on this system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallRoute {
+    /// Windows: the portable app keeps its tools in `tools/<folder>/`.
+    ToolsFolder,
+    /// Debian, Ubuntu and their derivatives: `sudo apt install …`.
+    Apt,
+    /// Any other Linux: the distribution's package manager, without a ready command.
+    PackageManager,
+}
+
+/// The install route of this system. On Linux it reads `/etc/os-release`.
+pub fn install_route() -> InstallRoute {
+    if cfg!(windows) {
+        return InstallRoute::ToolsFolder;
+    }
+    match std::fs::read_to_string("/etc/os-release") {
+        Ok(text) if os_release_uses_apt(&text) => InstallRoute::Apt,
+        _ => InstallRoute::PackageManager,
+    }
+}
+
+/// True if `ID` or `ID_LIKE` in an os-release file names Debian or Ubuntu.
+pub fn os_release_uses_apt(os_release: &str) -> bool {
+    os_release
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("ID=")
+                .or_else(|| line.strip_prefix("ID_LIKE="))
+        })
+        .flat_map(|value| value.trim_matches(['"', '\'']).split_whitespace())
+        .any(|id| id == "debian" || id == "ubuntu")
 }
 
 /// Exit code and captured output of a finished program.
@@ -85,6 +151,26 @@ pub struct ProcessOutput {
     pub exit_code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+/// Longest tool text taken into an error message; a broken-off JSON can be hundreds of KB.
+const MAX_MESSAGE_CHARS: usize = 500;
+
+impl ProcessOutput {
+    /// What the program printed on stdout and stderr, trimmed and shortened for an error message.
+    pub fn messages(&self) -> String {
+        let text = [&self.stdout, &self.stderr]
+            .iter()
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.chars().count() <= MAX_MESSAGE_CHARS {
+            return text;
+        }
+        let shortened: String = text.chars().take(MAX_MESSAGE_CHARS).collect();
+        format!("{shortened} …")
+    }
 }
 
 /// Runs a program without a shell and without a console window, and stops it after `timeout`.
@@ -162,3 +248,65 @@ fn hide_console_window(command: &mut Command) {
 
 #[cfg(not(windows))]
 fn hide_console_window(_command: &mut Command) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(stdout: &str, stderr: &str) -> ProcessOutput {
+        ProcessOutput {
+            exit_code: Some(2),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn messages_joins_stdout_and_stderr_and_skips_empty_parts() {
+        assert_eq!(
+            output("Error: unknown option.\n", "").messages(),
+            "Error: unknown option."
+        );
+        assert_eq!(output(" a ", " b ").messages(), "a b");
+        assert_eq!(output("", "").messages(), "");
+    }
+
+    #[test]
+    fn messages_shortens_long_output_on_a_character_boundary() {
+        let long = "ü".repeat(MAX_MESSAGE_CHARS + 10);
+        assert_eq!(
+            output(&long, "").messages(),
+            format!("{} …", "ü".repeat(MAX_MESSAGE_CHARS))
+        );
+    }
+
+    #[test]
+    fn os_release_uses_apt_on_debian_and_ubuntu_families_only() {
+        // Ubuntu 26.04 in WSL: ID=ubuntu, ID_LIKE=debian (checked with /etc/os-release).
+        assert!(os_release_uses_apt(
+            "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n"
+        ));
+        assert!(os_release_uses_apt(
+            "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"
+        ));
+        assert!(os_release_uses_apt("ID=debian\n"));
+        assert!(!os_release_uses_apt("ID=fedora\n"));
+        assert!(!os_release_uses_apt("ID=arch\n"));
+        assert!(!os_release_uses_apt("VERSION_ID=\"debian\"\n"));
+        assert!(!os_release_uses_apt(""));
+    }
+
+    #[test]
+    fn tools_dir_joins_each_part_of_the_folder() {
+        let tool = Tool {
+            name: "ffprobe",
+            folder: "ffmpeg/bin",
+            env_var: "MUXO_FFPROBE",
+        };
+        let root = Path::new("app");
+        assert_eq!(
+            tools_dir(root, &tool),
+            root.join("tools").join("ffmpeg").join("bin")
+        );
+    }
+}

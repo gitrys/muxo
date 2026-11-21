@@ -6,6 +6,8 @@ use std::sync::Mutex;
 
 use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::mkvmerge::{self, TrackKind};
+use muxo_core::platform::{Tool, ToolSource};
+use muxo_core::tools::{self, Program, ProgramState, ToolPackage, VersionStyle};
 use muxo_core::{AppError, platform, scan};
 
 fn repo_root() -> PathBuf {
@@ -170,4 +172,85 @@ fn library_marks_every_file_failed_when_mkvmerge_is_missing() {
 fn find_tool_finds_mkvmerge_in_the_repository_tools_folder() {
     let found = platform::find_tool(&mkvmerge::TOOL, &[repo_root()]).unwrap();
     assert!(found.is_file());
+}
+
+#[test]
+fn check_tools_finds_mkvmerge_with_its_version() {
+    let status = tools::check_tools(&[repo_root()]);
+    let mkvtoolnix = status
+        .packages
+        .iter()
+        .find(|p| p.package == ToolPackage::MkvToolNix)
+        .unwrap();
+    let mkvmerge = mkvtoolnix
+        .programs
+        .iter()
+        .find(|p| p.name == "mkvmerge")
+        .unwrap();
+    match &mkvmerge.state {
+        ProgramState::Found { version, .. } => {
+            let version = version.as_deref().expect("mkvmerge reports its version");
+            assert!(
+                version.starts_with(|c: char| c.is_ascii_digit()),
+                "{version}"
+            );
+        }
+        other => panic!("mkvmerge should be found: {other:?}"),
+    }
+    // ffmpeg is optional for the tests; whatever its state, a package that is not ready has a hint.
+    for package in &status.packages {
+        assert_eq!(package.ready, package.hint.is_none(), "{package:?}");
+    }
+}
+
+fn unknown_tool(name: &'static str) -> Program {
+    Program {
+        tool: Tool {
+            name,
+            folder: "muxo-test",
+            env_var: "MUXO_TEST_TOOL_THAT_IS_NEVER_SET",
+        },
+        style: VersionStyle::Ffmpeg,
+    }
+}
+
+#[test]
+fn check_program_reports_a_missing_program() {
+    let status = tools::check_program(&unknown_tool("muxo-no-such-tool"), &[repo_root()]);
+    assert_eq!(status.state, ProgramState::Missing);
+}
+
+#[test]
+fn check_program_reports_a_file_that_does_not_run_as_broken() {
+    // A text file under the program's name: found, but it cannot run.
+    let root = std::env::temp_dir().join(format!("muxo-broken-tool-{}", std::process::id()));
+    let folder = root.join("tools").join("muxo-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(platform::executable_name("muxo-broken-tool")),
+        "not a program",
+    )
+    .unwrap();
+
+    let status = tools::check_program(
+        &unknown_tool("muxo-broken-tool"),
+        std::slice::from_ref(&root),
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert!(
+        matches!(status.state, ProgramState::Broken { .. }),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn locate_tool_tells_where_mkvmerge_was_found() {
+    let (path, source) = platform::locate_tool(&mkvmerge::TOOL, &[repo_root()]).unwrap();
+    assert!(path.is_file());
+    // tools/ (Windows checkout) or the PATH (Linux package); the env var is not set in tests.
+    assert!(
+        matches!(source, ToolSource::ToolsFolder | ToolSource::Path),
+        "{source:?}"
+    );
 }

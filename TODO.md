@@ -25,6 +25,9 @@
 - [ ] 6. TMDB-Originalsprache
 - [ ] 7. Einstellungen
 - [ ] 8. Externe Untertitel
+- [ ] 9. Tools (D15), zuerst umsetzen:
+  - [x] Stufe 1: MKVToolNix und ffmpeg finden, Version prüfen, Status und Hinweise anzeigen
+  - [ ] Stufe 2: SQLite-Grundlage, Job-System, Download und Installation unter Windows als erster Job
 
 ## Nach dem MVP
 

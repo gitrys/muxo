@@ -161,3 +161,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **[OFFEN]** Ob Muxo `WEBKIT_DISABLE_DMABUF_RENDERER=1` selbst setzt (immer unter Linux, nur unter WSL oder gar nicht), entscheidet der Test auf dem echten Desktop.
   - Plattform-Unterschiede zeigen sich schon bei den Tools: MKVToolNix nennt seine Übersetzungen unter Windows `en`, unter Linux `en_US` (geprüft mit v103 auf beiden, v97 unter Linux; Commit `ee6a590`). `core` und seine Tests laufen auf beiden Systemen.
   - `npm ci` scheitert unter Linux mit npm 11.19.1 an der unter Windows mit npm 11.6.2 erzeugten `package-lock.json` (`Missing: @emnapi/core`); mit npm 11.6.2 läuft es durch. Seit Commit `d268c38` verlangt `package.json` per `devEngines` npm `>=11.19.1 <12`, und die Lock-Datei ist damit neu erzeugt.
+
+## D15 – Tool-System im MVP, Download nur unter Windows
+
+*2026-11-21*
+
+- **Entscheidung:**
+  - Das Tool-System gehört zum MVP (`PROJECT_BRIEF.md`, Muss 9) und kommt zuerst, in zwei Stufen:
+    1. Tools finden, Version prüfen, Status und Hinweise in der Oberfläche anzeigen.
+    2. SQLite-Grundlage und Job-System, dann Download und Installation fehlender Tools als erster Job: nur von festen HTTPS-Hosts, mit SHA-256-Prüfung, Sicherung, Zurückrollen und Probe (`--version` muss die gewählte Version melden), wie in der alten App.
+  - Unter Windows lädt Muxo selbst herunter (portable App, alles in `tools/`). Unter Linux nicht: Muxo sucht im PATH und zeigt den Installationsbefehl der Paketverwaltung.
+  - Zunächst MKVToolNix (`mkvmerge`, `mkvpropedit`) und ffmpeg (`ffprobe`, `ffmpeg`). mpv kommt mit der Vorschau (Später 3). Versionswahl, Changelog, Verlauf und Sicherungen verwalten bleiben Später 4.
+- **Begründung:**
+  - Ohne die Tools funktioniert keine Funktion der App; unter Windows soll der Nutzer sie nicht von Hand besorgen müssen.
+  - Unter Linux kommen solche Tools üblicherweise über die Paketverwaltung; eigene Downloads dort bräuchten erst geprüfte Quellen.
+  - Stufe 2 braucht Job-System und SQLite (Architekturregeln: langlaufende Aktionen als Job, Daten in SQLite). Beides wäre sonst erst mit Remux und Einstellungen gekommen; die Tool-Installation ist ein kleinerer erster Job als der Remux.
+- **Folgen:**
+  - Die alte App ist Vorlage für Quellen und Ablauf (`electron/tool-updates/`): MKVToolNix von `mkvtoolnix.download` (ZIP und `sha256sums.txt`), ffmpeg von `gyan.dev` (nur die aktuelle Version abrufbar, Programme in `bin/`).
+  - MKVToolNix unter 102.0 bekommt eine Warnung (Sicherheitskorrekturen in 101.0 und 102.0, laut alter App), ohne etwas zu blockieren.

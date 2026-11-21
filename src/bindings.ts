@@ -14,6 +14,11 @@ export const commands = {
 	 *  the analysis continues in the background and reports each file with `LibraryChanged`.
 	 */
 	addPaths: (paths: string[], options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
+	/**
+	 *  Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
+	 *  reports, with a hint for what is missing.
+	 */
+	toolStatus: (options?: InvokeOptions) => typedError<ToolsStatus_Serialize, AppError>(__TAURI_INVOKE("tool_status", undefined, options)),
 };
 
 /** Events */
@@ -89,6 +94,86 @@ export type LibrarySnapshot_Deserialize = {
 
 export type LibrarySnapshot_Serialize = {
 	files: LibraryFile_Serialize[],
+};
+
+export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
+
+export type PackageStatus_Deserialize = {
+	package: ToolPackage,
+	displayName: string,
+	/**  Every program of the package was found and answered. */
+	ready: boolean,
+	programs: ProgramStatus_Deserialize[],
+	/**  What the user can do; set when a program is missing or broken. */
+	hint?: string | null,
+	/**  Set when the package works but should be updated. */
+	warning?: string | null,
+};
+
+export type PackageStatus_Serialize = {
+	package: ToolPackage,
+	displayName: string,
+	/**  Every program of the package was found and answered. */
+	ready: boolean,
+	programs: ProgramStatus_Serialize[],
+	/**  What the user can do; set when a program is missing or broken. */
+	hint: string | null,
+	/**  Set when the package works but should be updated. */
+	warning: string | null,
+};
+
+export type ProgramState = ProgramState_Serialize | ProgramState_Deserialize;
+
+export type ProgramState_Deserialize = 
+/**
+ *  The program started and answered. `version` is `None` when its output holds no version
+ *  number (e.g. development builds of ffmpeg).
+ */
+{ kind: "found"; path: string; source: ToolSource; version?: string | null } | { kind: "missing" } | 
+/**  The program exists but could not be started or ended with an error. */
+{ kind: "broken"; path: string; error: string };
+
+export type ProgramState_Serialize = 
+/**
+ *  The program started and answered. `version` is `None` when its output holds no version
+ *  number (e.g. development builds of ffmpeg).
+ */
+{ kind: "found"; path: string; source: ToolSource; version: string | null } | { kind: "missing" } | 
+/**  The program exists but could not be started or ended with an error. */
+{ kind: "broken"; path: string; error: string };
+
+export type ProgramStatus = ProgramStatus_Serialize | ProgramStatus_Deserialize;
+
+export type ProgramStatus_Deserialize = {
+	name: string,
+	state: ProgramState_Deserialize,
+};
+
+export type ProgramStatus_Serialize = {
+	name: string,
+	state: ProgramState_Serialize,
+};
+
+/**  A package of programs that is installed as a whole. */
+export type ToolPackage = "mkvtoolnix" | "ffmpeg";
+
+/**  Where a tool was found. */
+export type ToolSource = 
+/**  The tool's environment variable, e.g. `MUXO_MKVMERGE`. */
+"envVar" | 
+/**  `tools/<folder>/` next to the app (or the repository's `tools/` during development). */
+"toolsFolder" | 
+/**  A folder on the `PATH`. */
+"path";
+
+export type ToolsStatus = ToolsStatus_Serialize | ToolsStatus_Deserialize;
+
+export type ToolsStatus_Deserialize = {
+	packages: PackageStatus_Deserialize[],
+};
+
+export type ToolsStatus_Serialize = {
+	packages: PackageStatus_Serialize[],
 };
 
 export type Track = Track_Serialize | Track_Deserialize;

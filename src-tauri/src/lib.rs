@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use muxo_core::library::{self, Library, LibrarySnapshot};
+use muxo_core::tools::{self, ToolsStatus};
 use muxo_core::{AppError, AppInfo, mkvmerge, platform, scan};
 use serde::Serialize;
 use specta::Type;
@@ -63,6 +64,16 @@ async fn add_paths(
     Ok(())
 }
 
+/// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
+/// reports, with a hint for what is missing.
+#[tauri::command]
+#[specta::specta]
+async fn tool_status() -> Result<ToolsStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(|| tools::check_tools(&platform::default_tool_roots()))
+        .await
+        .map_err(|e| AppError::Internal(format!("Checking the tools failed: {e}.")))
+}
+
 fn emit_library(app: &AppHandle, snapshot: LibrarySnapshot) {
     if let Err(e) = LibraryChanged(snapshot).emit(app) {
         // No log file yet (comes with the logging setting); stderr shows it during development.
@@ -76,7 +87,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         // Commands resolve to { status: "ok", data } or { status: "error", error: AppError }.
         .error_handling(ErrorHandlingMode::Result)
-        .commands(collect_commands![app_info, library_snapshot, add_paths])
+        .commands(collect_commands![
+            app_info,
+            library_snapshot,
+            add_paths,
+            tool_status
+        ])
         .events(collect_events![LibraryChanged])
 }
 

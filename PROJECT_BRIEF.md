@@ -40,6 +40,7 @@ Vorgehen: Die Oberfläche wird Bereich für Bereich aus der alten App übernomme
 6. **TMDB-Originalsprache:** Titel bzw. Serie aus dem Dateinamen erkennen, bei TMDB abgleichen und die Originalsprache für die Spurvorschläge übernehmen. Ergebnisse werden zwischengespeichert. Der Nutzer kann den Treffer und die Sprache je Datei/Serie korrigieren. Ohne API-Key oder Netz arbeitet die App ohne Originalsprache weiter und zeigt das an.
 7. **Einstellungen:** Regeln, Ausgabeordner, Tool-Pfade und TMDB-API-Key; Einstellungen in SQLite, der Key im System-Schlüsselbund.
 8. **Externe Untertitel:** SRT-Dateien beim Remux zu einer Datei hinzufügen, mit Sprache und Flags je Datei; auf Wunsch automatisch die SRT-Dateien neben dem Video beim Einlesen.
+9. **Tools:** Muxo findet MKVToolNix (`mkvmerge`, `mkvpropedit`) und ffmpeg (`ffprobe`, `ffmpeg`), zeigt Version und Fundort und erklärt, was fehlt. Unter Windows lädt Muxo fehlende Tools selbst herunter und installiert sie (als Job, mit Prüfsumme, Sicherung und Zurückrollen); unter Linux zeigt Muxo den passenden Installationsbefehl der Paketverwaltung (D15).
 
 Welche Funktion der alten App wohin gehört, steht im Einzelnen in `docs/feature-inventory.md`.
 
@@ -48,7 +49,7 @@ Welche Funktion der alten App wohin gehört, steht im Einzelnen in `docs/feature
 1. Untertitel-Extraktion und -Synchronisation (Engines wählbar wie in der alten App: alass, ffsubsync, autosubsync), HI-Entfernung aus SRT, Untertitel den Folgen einer Staffel zuordnen
 2. Online-Untertitel (z. B. SubDL)
 3. Vorschau mit `mpv` (als eigenes Fenster, nicht eingebettet)
-4. Tool-Updater für MKVToolNix, ffmpeg und mpv
+4. Tool-Updates (neuere oder ältere Version wählen, Changelog, Verlauf, Sicherungen verwalten) und mpv im Tool-System; Download und Installation selbst gehören zum MVP (Muss 9)
 5. Wake-on-LAN und SSH-Suspend für den Medienserver
 6. Ordner-Seitenleiste (Dateibrowser, Favoriten, Ordner beobachten, Archive entpacken)
 7. Undo/Redo von Spuränderungen

@@ -120,7 +120,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 9.1 | Pfade der externen Tools einstellen | `binaries-card.tsx` | MVP | Nur noch MKVToolNix, ffmpeg/ffprobe, mpv |
-| 9.2 | Tool-Updater: Versionen, Changelog, Installation, Backups löschen | `tool-update-panel.tsx`, `tool-update-handlers.ts` | Später | |
+| 9.2 | Tool-Updater: Versionen, Changelog, Installation, Backups löschen | `tool-update-panel.tsx`, `tool-update-handlers.ts` | MVP (Teil) | D15: Status (Version, Fundort) und Installation fehlender Tools unter Windows im MVP; Versionswahl, Changelog, Verlauf und Sicherungen verwalten später. Unter Linux nur Installationshinweis |
 | 9.3 | assy-cli aktualisieren, Python-Laufzeit installieren | `assy-cli-upgrade-panel.tsx`, `install-python-runtime` | Später | In welcher Form, hängt an 7.6 (D4) |
 | 9.4 | Pfade für MediaInfo, mkvinfo, MKVToolNix-GUI, 7-Zip | `binaries`-Config | Weglassen | Durch D4 ersetzt bzw. nicht mehr gebraucht |
 

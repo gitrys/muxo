@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, FolderPlus, LoaderCircle } from "lucide-react";
+import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import { commands } from "@/bindings";
 import { FileList } from "@/components/file-list";
+import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import { useLibrary } from "@/hooks/use-library";
+import { useTools } from "@/hooks/use-tools";
+import { cn } from "@/lib/utils";
 
 /**
  * Main window, first stage: file list and track table (setup step 12, feasibility test).
@@ -12,6 +15,8 @@ import { useLibrary } from "@/hooks/use-library";
  */
 export default function App() {
   const { files, error, analysisMs, addFolder } = useLibrary();
+  const tools = useTools();
+  const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [renderMs, setRenderMs] = useState<number | null>(null);
   const version = useAppVersion();
@@ -25,6 +30,7 @@ export default function App() {
   function selectFile(path: string) {
     // Time until the next frame is painted with the new table (two frames: commit, then paint).
     const start = performance.now();
+    setView("files");
     setSelectedPath(path);
     requestAnimationFrame(() => requestAnimationFrame(() => setRenderMs(performance.now() - start)));
   }
@@ -34,13 +40,40 @@ export default function App() {
       <header className="flex items-center gap-3 border-b bg-card px-4 py-2.5">
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
         {version && <span className="text-xs text-muted-foreground tabular-nums">{version}</span>}
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={view === "tools"}
+            onClick={() => setView(view === "tools" ? "files" : "tools")}
+            className={cn(view === "tools" && "bg-accent")}
+          >
+            <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
+            {tools.missing.length > 0 ? "Tools missing" : "Tools"}
+          </Button>
           <Button size="sm" onClick={() => void addFolder()}>
             <FolderPlus aria-hidden />
             Add folder
           </Button>
         </div>
       </header>
+
+      {tools.missing.length > 0 && view !== "tools" && (
+        <div
+          role="status"
+          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span>
+            Missing tools:{" "}
+            {tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ")}. Files
+            cannot be analysed or changed completely without them.
+          </span>
+          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => setView("tools")}>
+            Show tools
+          </Button>
+        </div>
+      )}
 
       {error && (
         <div
@@ -56,8 +89,17 @@ export default function App() {
         <aside className="w-80 shrink-0 overflow-y-auto border-r" aria-label="File list">
           <FileList files={files} selectedPath={selectedPath} onSelect={selectFile} />
         </aside>
-        <main className="min-w-0 flex-1 overflow-auto" aria-label="File details">
-          <FileDetails file={selected} />
+        <main className="min-w-0 flex-1 overflow-auto" aria-label={view === "tools" ? "Tools" : "File details"}>
+          {view === "tools" ? (
+            <ToolsPanel
+              status={tools.status}
+              checking={tools.checking}
+              error={tools.error}
+              onCheck={() => void tools.check()}
+            />
+          ) : (
+            <FileDetails file={selected} />
+          )}
         </main>
       </div>
 
@@ -106,6 +148,14 @@ function FileDetails({ file }: { file: ReturnType<typeof useLibrary>["files"][nu
     case "ready":
       return <TrackTable fileName={file.name} tracks={file.status.tracks} />;
   }
+}
+
+/** Tool state at a glance; the button text says the same in words. */
+function ToolsIcon({ checking, missing, warning }: { checking: boolean; missing: boolean; warning: boolean }) {
+  if (checking) return <LoaderCircle className="animate-spin" aria-hidden />;
+  if (missing) return <CircleAlert className="text-destructive" aria-hidden />;
+  if (warning) return <TriangleAlert className="text-warning" aria-hidden />;
+  return <Wrench aria-hidden />;
 }
 
 function useAppVersion(): string | null {

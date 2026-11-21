@@ -7,6 +7,7 @@ pub mod library;
 pub mod mkvmerge;
 pub mod platform;
 pub mod scan;
+pub mod tools;
 
 pub use error::AppError;
 
