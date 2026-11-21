@@ -304,6 +304,43 @@ foreach ($ep in @(@("S01E01", "Pilot"), @("S01E02", "Second Episode"))) {
   )
 }
 
+# 7b. More of "Test Show": specials (Season 00), an episode without German audio, a second season with a
+#     double episode.
+$ShowRoot = Join-Path $Edge (Join-Path "series" "Test Show")
+Invoke-Mkv (Join-Path $ShowRoot (Join-Path "Season 00" "Test Show - S00E01 - Special.mkv")) @(
+  "--language", "0:und", $Video,
+  "--language", "0:ger", "--track-name", "0:Deutsch 2.0", $audDe20,
+  "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:eng", "--track-name", "0:English", (New-WorkSrt "e-series-en-S00E01" "Special S00E01")
+)
+Invoke-Mkv (Join-Path $Season "Test Show - S01E03 - Third Episode.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:eng", "--track-name", "0:English", (New-WorkSrt "e-series-en-S01E03" "Episode S01E03, no German audio")
+)
+foreach ($ep in @(@("S02E01", "Return"), @("S02E02-E03", "Double Feature"))) {
+  Invoke-Mkv (Join-Path $ShowRoot (Join-Path "Season 02" "Test Show - $($ep[0]) - $($ep[1]).mkv")) @(
+    "--language", "0:und", $Video,
+    "--language", "0:ger", "--track-name", "0:Deutsch 2.0", $audDe20,
+    "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+    "--language", "0:ger", "--track-name", "0:Deutsch", (New-WorkSrt "e-series-de-$($ep[0])" "Folge $($ep[0])"),
+    "--language", "0:eng", "--track-name", "0:English", (New-WorkSrt "e-series-en-$($ep[0])" "Episode $($ep[0])")
+  )
+}
+
+# 7c. A second series without season folders and with other naming patterns (1x01, lower-case dotted);
+#     English first, German as second language.
+$Another = Join-Path $Edge (Join-Path "series" "Another Show (2019)")
+foreach ($name in @("Another Show 1x01.mkv", "another.show.s01e02.mkv")) {
+  $tag = [System.IO.Path]::GetFileNameWithoutExtension($name)
+  Invoke-Mkv (Join-Path $Another $name) @(
+    "--language", "0:und", $Video,
+    "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+    "--language", "0:ger", "--track-name", "0:Deutsch 2.0", $audDe20,
+    "--language", "0:eng", "--track-name", "0:English", (New-WorkSrt "e-another-en-$tag" "Another Show $tag")
+  )
+}
+
 # 8. Broken files: an MKV cut off halfway (interrupted copy) and a text file with .mkv extension.
 $Broken = Join-Path $Edge "broken"
 New-Item -ItemType Directory -Force -Path $Broken | Out-Null
@@ -350,7 +387,12 @@ $sidecars = [ordered]@{
   "series/Test Show - S01E01.en.srt" = @("Episode 1 English sub", 1)
   "series/Test Show - S01E02.en.srt" = @("Episode 2 English sub", 1)
   "series/Test Show - S01E01.de.srt" = @("Episode 1 German sub", 1)
-  "series/Test Show - S01E03.en.srt" = @("Episode 3 English sub (no matching mkv in fixtures)", 1)
+  "series/Test Show - S01E03.en.srt" = @("Episode 3 English sub", 1)
+  "series/Test Show - S01E04.en.srt" = @("Episode 4 English sub (no matching mkv in fixtures)", 1)
+  "series/Test Show - S02E01.en.srt" = @("Season 2 episode 1 English sub", 1)
+  "series/Test Show - S02E02-E03.en.srt" = @("Season 2 double episode English sub", 1)
+  "series/Another Show 1x01.de.srt" = @("Another Show 1x01 German sub", 1)
+  "series/another.show.s01e02.en.srt" = @("Another Show s01e02 English sub", 1)
   "duplicates/Full English.srt" = @("External SRT duplicate name", 1)
 }
 foreach ($rel in $sidecars.Keys) {

@@ -38,7 +38,11 @@ Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge lauf
 | `real-world-titles.mkv` | typische Spurtitel: leerer Titel, „English (SDH)“ mit HI-Flag, „English [Forced]“, „Deutsch (Erzwungen)“, HI nur per Flag, „Español (Latinoamérica)“; genau ein Default-Untertitel |
 | `many-languages.mkv` | 15 Untertitelsprachen; erzeugt mit ISO-639-2/T-Codes (`deu`, `fra`, `zho`, `nld`), die mkvmerge als `ger`, `fre`, `chi`, `dut` speichert |
 | `Über die Brücke (2020).mkv` | Umlaute im Dateinamen und im Spurtitel |
-| `series/Test Show/Season 01/*.mkv` | zwei Folgen (S01E01, S01E02) in typischer Ordnerstruktur, Deutsch und Englisch |
+| `series/Test Show/Season 00/…S00E01 - Special.mkv` | Specials-Staffel |
+| `series/Test Show/Season 01/…S01E01`, `…S01E02` | zwei gleich aufgebaute Folgen, Deutsch und Englisch |
+| `series/Test Show/Season 01/…S01E03 - Third Episode.mkv` | Folge **ohne deutsche Tonspur** (weicht innerhalb der Staffel ab) |
+| `series/Test Show/Season 02/…S02E01`, `…S02E02-E03 - Double Feature.mkv` | zweite Staffel; **Doppelfolge** |
+| `series/Another Show (2019)/Another Show 1x01.mkv`, `another.show.s01e02.mkv` | zweite Serie **ohne Staffelordner**; Namensmuster `1x01` und klein mit Punkten; Englisch zuerst, Deutsch als Zweitsprache |
 | `broken/truncated.mkv` | nach der Hälfte abgeschnitten (abgebrochene Kopie): Kopf lesbar, Daten unvollständig |
 | `broken/not-a-video.mkv` | Textdatei mit `.mkv`-Endung |
 | `bitmap-subs.mkv` | nur mit eigenen Quellen, siehe unten |
@@ -52,7 +56,7 @@ Hinweis zu den Flags: Wo das Skript kein Default-Flag setzt, setzt mkvmerge es s
 | `en/`, `de/`, `fr/`, `es/` | Full, Forced, SDH, Commentary je Sprache; `en/multi-cue.srt` mit 5 Einträgen; `en/no-hi.srt` für HI-Entfernung |
 | `patterns/` | Sprache und Art aus dem Dateinamen (`Movie.en.forced.srt`, `Movie.eng.srt` …), `.sub` ohne Sprache, UTF-8 mit BOM |
 | `batch/` | mehrere Dateien auf einmal |
-| `series/` | Folgen-Namen (`S01E01` …); `S01E03` hat absichtlich kein passendes Video |
+| `series/` | Folgen-Namen passend zu den Serien in `edge/series/` (`S01E01`, `S02E02-E03`, `1x01`, `s01e02`); `S01E04` hat absichtlich kein passendes Video |
 | `duplicates/` | gleicher Name als SRT und ASS |
 
 ## Bildbasierte Untertitel (PGS, VobSub)

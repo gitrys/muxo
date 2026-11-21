@@ -1,4 +1,4 @@
 1
 00:00:01,000 --> 00:00:04,000
-Episode 3 English sub (no matching mkv in fixtures)
+Episode 3 English sub
 
