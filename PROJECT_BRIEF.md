@@ -32,7 +32,7 @@ Vorgehen: Die Oberfläche wird Bereich für Bereich aus der alten App übernomme
 
 ### Muss im MVP funktionieren
 
-1. **Ordner und Dateien einlesen:** per Dialog oder Drag & Drop; Ordner rekursiv nach MKV-Dateien durchsuchen.
+1. **Ordner und Dateien einlesen:** per Dialog oder Drag & Drop; Ordner rekursiv nach Videodateien durchsuchen (MKV und die weiteren Formate der alten App, die `mkvmerge` lesen kann; Remux schreibt immer MKV, Quick-Edit nur bei MKV, D17). Die Liste übersteht einen Neustart.
 2. **Spuren analysieren:** je Datei mit `mkvmerge -J` und `ffprobe`; Ergebnis als Spurtabelle (Typ, Sprache, Name, Codec, Flags).
 3. **Spurvorschläge nach Regeln:** welche Spuren bleiben, ihre Reihenfolge, Default/Forced/HI-Flags und Namen, gesteuert über einstellbare Regeln (Sprachen, Reihenfolge, Forced/HI-Logik). Die Sprachprofile legt der Nutzer frei fest, statt fester Spalten EN/DE/andere: beliebig viele Sprachen (z. B. „FR, ES, ZH, andere Originalsprache“ oder „nur ZH“), jeweils mit eigener Reihenfolge der Audio- und Untertitelarten. Der Nutzer kann jeden Vorschlag je Spur überschreiben.
 4. **Remux:** mit `mkvmerge` in einen Ausgabeordner, als Job im Backend (Status, Fortschritt, Abbruch, Wiederholen; ein Neustart der App geht nicht verloren).

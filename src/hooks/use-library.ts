@@ -1,22 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { commands, events, type LibrarySnapshot_Serialize } from "@/bindings";
+import {
+  commands,
+  events,
+  VIDEO_EXTENSIONS,
+  type AddPathsResult,
+  type LibrarySnapshot_Serialize,
+} from "@/bindings";
 
-const EMPTY: LibrarySnapshot_Serialize = { files: [] };
+const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null };
 
 function isSettled(snapshot: LibrarySnapshot_Serialize): boolean {
   return snapshot.files.every((file) => file.status.status !== "pending");
 }
 
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** One sentence about what adding did, e.g. "Added 3 files. 1 was already listed." */
+export function describeAdded(result: AddPathsResult): string {
+  const parts: string[] = [];
+  if (result.added > 0) parts.push(`Added ${plural(result.added, "file", "files")}.`);
+  if (result.alreadyListed > 0) {
+    parts.push(`${plural(result.alreadyListed, "file was", "files were")} already listed.`);
+  }
+  if (result.skipped.length > 0) {
+    const list = result.skipped.map((s) => `${s.path} (${s.reason})`).join("; ");
+    parts.push(`${plural(result.skipped.length, "path", "paths")} could not be read: ${list}`);
+  }
+  if (parts.length === 0) return "No video files found.";
+  return parts.join(" ");
+}
+
 /**
- * The file list as the backend reports it. The frontend only sends intents (add a folder) and shows
- * the snapshots that arrive with the `LibraryChanged` event (AGENTS.md: the backend owns the state).
+ * The file list as the backend reports it. The frontend only sends intents (add, remove, reveal)
+ * and shows the snapshots that arrive with the `LibraryChanged` event (AGENTS.md: the backend owns
+ * the state).
  */
 export function useLibrary() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot_Serialize>(EMPTY);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [analysisMs, setAnalysisMs] = useState<number | null>(null);
-  // Start of the last "add folder", to measure how long the analysis took.
+  // Start of the last "add", to measure how long the analysis took.
   const analysisStart = useRef<number | null>(null);
 
   const apply = useCallback((next: LibrarySnapshot_Serialize) => {
@@ -61,31 +88,89 @@ export function useLibrary() {
     };
   }, [apply]);
 
-  const addFolder = useCallback(async () => {
+  /** Adds files and folders: from the dialogs and from drag and drop. */
+  const addPaths = useCallback(async (paths: string[]) => {
+    if (paths.length === 0) return;
     setError(null);
-    let selected: string | string[] | null;
-    try {
-      selected = await open({ directory: true, multiple: true, title: "Add folder" });
-    } catch (e: unknown) {
-      setError(`The folder dialog could not be opened: ${String(e)}`);
-      return;
-    }
-    if (selected === null) return;
-
+    setNotice(null);
     analysisStart.current = performance.now();
     setAnalysisMs(null);
-    const paths = Array.isArray(selected) ? selected : [selected];
     try {
       const result = await commands.addPaths(paths);
-      if (result.status === "error") {
+      if (result.status === "ok") {
+        setNotice(describeAdded(result.data));
+        if (result.data.added === 0) analysisStart.current = null;
+      } else {
         analysisStart.current = null;
         setError(result.error.message);
       }
     } catch (e: unknown) {
       analysisStart.current = null;
-      setError(`Adding the folder failed: ${String(e)}`);
+      setError(`Adding failed: ${String(e)}`);
     }
   }, []);
 
-  return { files: snapshot.files, error, analysisMs, addFolder };
+  const pick = useCallback(
+    async (options: Parameters<typeof open>[0]) => {
+      setError(null);
+      let selected: string | string[] | null;
+      try {
+        selected = await open(options);
+      } catch (e: unknown) {
+        setError(`The dialog could not be opened: ${String(e)}`);
+        return;
+      }
+      if (selected === null) return;
+      await addPaths(Array.isArray(selected) ? selected : [selected]);
+    },
+    [addPaths],
+  );
+
+  const addFolder = useCallback(
+    () => pick({ directory: true, multiple: true, title: "Add folder" }),
+    [pick],
+  );
+  const addFiles = useCallback(
+    () =>
+      pick({
+        multiple: true,
+        title: "Add files",
+        filters: [{ name: "Videos", extensions: [...VIDEO_EXTENSIONS] }],
+      }),
+    [pick],
+  );
+
+  const removeFiles = useCallback(async (paths: string[]) => {
+    setError(null);
+    try {
+      const result = await commands.removeFiles(paths);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Removing failed: ${String(e)}`);
+    }
+  }, []);
+
+  const revealFile = useCallback(async (path: string) => {
+    setError(null);
+    try {
+      const result = await commands.revealFile(path);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`The file manager could not be opened: ${String(e)}`);
+    }
+  }, []);
+
+  return {
+    files: snapshot.files,
+    warning: snapshot.warning,
+    error,
+    notice,
+    dismissNotice: () => setNotice(null),
+    analysisMs,
+    addPaths,
+    addFolder,
+    addFiles,
+    removeFiles,
+    revealFile,
+  };
 }

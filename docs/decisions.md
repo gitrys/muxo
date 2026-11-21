@@ -203,3 +203,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Jobs laufen vorerst nur nacheinander; parallele Jobs kommen, wenn sie gebraucht werden.
   - Ein Job bricht an den Stellen ab, an denen er die Markierung prüft; externe Programme werden über `platform::run_cancellable` sofort beendet.
   - Das Linux-Paketformat ist noch offen (`PROJECT_BRIEF.md`); der Datenordner hängt nicht davon ab.
+
+## D17 – Einlesen: alle Videoformate, Liste in SQLite
+
+*2026-11-21*
+
+- **Entscheidung:**
+  - Muxo liest dieselben 24 Videoendungen ein wie die alte App (`mkv`, `mp4`, `avi`, `mov`, `wmv`, `m4v`, `mpg`, `mpeg`, `flv`, `ts`, `webm`, `m2ts`, `mts`, `vob`, `ogv`, `3gp`, `asf`, `rm`, `rmvb`, `divx`, `xvid`, `mk3d`, `mka`, `mks`), nicht nur MKV. Remux schreibt immer MKV; Quick-Edit gibt es nur für MKV.
+  - Ordner werden in allen Tiefen durchsucht (nicht wie in der alten App nur eine Ebene plus „Season“-Ordner). Unlesbare Ordner und nicht vorhandene Pfade werden übersprungen und gemeldet, statt die ganze Suche abzubrechen.
+  - Die Dateiliste liegt in der Tabelle `library_files`, mit dem Analyseergebnis sowie Größe und Änderungszeit der Datei. Beim Start gilt ein gespeichertes Ergebnis nur, wenn Größe und Änderungszeit gleich sind; sonst wird neu analysiert. Eine verschwundene Datei bleibt als „Missing“ in der Liste, bis der Nutzer sie entfernt.
+  - „Im Dateimanager zeigen“: Windows öffnet den Explorer mit markierter Datei, Linux öffnet den Ordner mit `xdg-open` (ohne Markierung).
+- **Begründung:**
+  - Der Nutzer hat in der alten App auch MP4 und andere Formate verarbeitet; `mkvmerge` liest sie.
+  - Ein Laufwerk enthält fast immer einen Ordner ohne Leserecht; er darf das Einlesen nicht verhindern.
+  - Größe und Änderungszeit zusammen erkennen eine geänderte Datei, ohne sie zu lesen.
+  - Linux kennt keinen einheitlichen Weg, eine Datei im Dateimanager zu markieren.
+- **Folgen:**
+  - Die Spuränderungen (MVP 3) kommen später in eigene Tabellen; die Analyse wird mit MVP 2 ein Job und parallel.
+  - Ist die Datenbank nicht verfügbar (D16), arbeitet die Liste nur im Speicher.

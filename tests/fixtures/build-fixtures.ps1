@@ -400,6 +400,14 @@ for ($i = 1; $i -le 240; $i++) {
 }
 Invoke-Mkv (Join-Path $Edge "many-tracks.mkv") $stressArgs
 
+# 7h. Another container than Matroska (docs/decisions.md, D17): MP4 with the same H.264 video and an
+#     English AAC track, stream-copied by ffmpeg.
+$Formats = Join-Path $Edge "formats"
+New-Item -ItemType Directory -Force -Path $Formats | Out-Null
+$sampleMp4 = Join-Path $Formats "sample.mp4"
+Write-Host ">> $($sampleMp4.Substring($Root.Length + 1))"
+Invoke-Ffmpeg $sampleMp4 @("-r", "25", "-i", $Video, "-i", $audAac20, "-map", "0:v", "-map", "1:a", "-c", "copy", "-metadata:s:a:0", "language=eng")
+
 # 8. Broken files: an MKV cut off halfway (interrupted copy) and a text file with .mkv extension.
 $Broken = Join-Path $Edge "broken"
 New-Item -ItemType Directory -Force -Path $Broken | Out-Null

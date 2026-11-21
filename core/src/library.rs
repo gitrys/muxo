@@ -1,16 +1,35 @@
 //! The list of files the user works on. Owned by the backend; the frontend only shows snapshots
 //! (AGENTS.md: the backend owns the state).
 //!
-//! Kept in memory for now; storing it in SQLite comes with the first MVP step.
+//! Kept in memory and written through to the `library_files` table (D17), so the list and the
+//! analysis results survive a restart. Without a database (D16) it works in memory only.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
 
+use rusqlite::params;
 use serde::Serialize;
 use specta::Type;
 
 use crate::AppError;
+use crate::db::{Db, TableMigrations};
 use crate::mkvmerge::{self, Track};
+
+pub const MIGRATIONS: TableMigrations = TableMigrations {
+    table: "library_files",
+    steps: &["CREATE TABLE library_files (
+        path TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        tracks TEXT,
+        error TEXT,
+        file_size INTEGER,
+        file_modified INTEGER,
+        added_at INTEGER NOT NULL
+    );"],
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "status", rename_all = "camelCase")]
@@ -23,6 +42,19 @@ pub enum FileStatus {
     Failed {
         error: AppError,
     },
+    /// The file no longer exists at its path (found on start); it stays until the user removes it.
+    Missing,
+}
+
+impl FileStatus {
+    fn key(&self) -> &'static str {
+        match self {
+            FileStatus::Pending => "pending",
+            FileStatus::Ready { .. } => "ready",
+            FileStatus::Failed { .. } => "failed",
+            FileStatus::Missing => "missing",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -38,43 +70,213 @@ pub struct LibraryFile {
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySnapshot {
     pub files: Vec<LibraryFile>,
+    /// Set when the list could not be saved; it then only lives until the app closes.
+    pub warning: Option<String>,
+}
+
+/// Size and modification time of a file when it was analysed; a different value on start means
+/// the file changed and is analysed again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub size: u64,
+    /// Milliseconds since 1970-01-01 UTC.
+    pub modified_ms: i64,
+}
+
+impl FileStamp {
+    /// The stamp of the file now; `None` if it cannot be read (e.g. it no longer exists).
+    pub fn of(path: &Path) -> Option<FileStamp> {
+        let metadata = std::fs::metadata(path).ok()?;
+        let modified = metadata.modified().ok()?;
+        let modified_ms = match modified.duration_since(UNIX_EPOCH) {
+            Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+            Err(e) => -i64::try_from(e.duration().as_millis()).unwrap_or(i64::MAX),
+        };
+        Some(FileStamp {
+            size: metadata.len(),
+            modified_ms,
+        })
+    }
+}
+
+/// What adding paths did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Added {
+    /// New entries, plus listed entries that were missing and exist again: these need an analysis.
+    pub to_analyze: Vec<PathBuf>,
+    pub added: usize,
+    pub already_listed: usize,
 }
 
 #[derive(Debug, Default)]
 pub struct Library {
     files: Vec<LibraryFile>,
+    db: Option<Arc<Db>>,
+    /// Last failure to save; shown in every snapshot until a later save succeeds.
+    warning: Option<String>,
 }
 
 impl Library {
+    /// A list that is not saved (no database available).
+    pub fn in_memory() -> Library {
+        Library::default()
+    }
+
+    /// A list that is not saved because the saved one could not be opened; every snapshot says so.
+    pub fn unsaved(reason: &AppError) -> Library {
+        Library {
+            warning: Some(format!(
+                "The file list is not saved and is lost when Muxo closes: {reason}"
+            )),
+            ..Library::default()
+        }
+    }
+
+    pub fn contains(&self, path: &str) -> bool {
+        self.files.iter().any(|f| f.path == path)
+    }
+
+    /// Loads the saved list. A stored result counts only if the file's size and modification time
+    /// are unchanged; other files are set to pending and returned for analysis. Files that no
+    /// longer exist become `Missing`. The new states are saved.
+    pub fn load(db: Arc<Db>) -> Result<(Library, Vec<PathBuf>), AppError> {
+        let rows = db.read(|c| {
+            let mut statement = c.prepare(
+                "SELECT path, name, status, tracks, error, file_size, file_modified
+                 FROM library_files ORDER BY position",
+            )?;
+            statement
+                .query_map([], |r| {
+                    Ok(StoredRow {
+                        path: r.get(0)?,
+                        name: r.get(1)?,
+                        status: r.get(2)?,
+                        tracks: r.get(3)?,
+                        error: r.get(4)?,
+                        size: r.get(5)?,
+                        modified_ms: r.get(6)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+
+        let mut files = Vec::with_capacity(rows.len());
+        let mut to_analyze = Vec::new();
+        let mut changed = Vec::new();
+        for row in rows {
+            let path = PathBuf::from(&row.path);
+            let status = match FileStamp::of(&path) {
+                None => FileStatus::Missing,
+                Some(now) => match row.stored_status(now) {
+                    Some(status) => status,
+                    None => {
+                        to_analyze.push(path.clone());
+                        FileStatus::Pending
+                    }
+                },
+            };
+            if status.key() != row.status {
+                changed.push((row.path.clone(), status.clone()));
+            }
+            files.push(LibraryFile {
+                path: row.path,
+                name: row.name,
+                status,
+            });
+        }
+
+        db.write(|t| {
+            for (path, status) in &changed {
+                t.execute(
+                    "UPDATE library_files SET status = ?2, tracks = NULL, error = NULL,
+                     file_size = NULL, file_modified = NULL WHERE path = ?1",
+                    params![path, status.key()],
+                )?;
+            }
+            Ok(())
+        })?;
+
+        Ok((
+            Library {
+                files,
+                db: Some(db),
+                warning: None,
+            },
+            to_analyze,
+        ))
+    }
+
     pub fn snapshot(&self) -> LibrarySnapshot {
         LibrarySnapshot {
             files: self.files.clone(),
+            warning: self.warning.clone(),
         }
     }
 
-    /// Adds the files as pending and returns those that were not in the list yet.
-    pub fn add_pending(&mut self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
-        let mut added = Vec::new();
+    /// Adds the files as pending, in the given order after the existing ones. A listed file that
+    /// was missing and exists again is set to pending and analysed again.
+    pub fn add_pending(&mut self, paths: Vec<PathBuf>) -> Added {
+        let mut added = Added::default();
+        let mut new_rows = Vec::new();
+        let mut reappeared = Vec::new();
         for path in paths {
             let key = path_key(&path);
-            if self.files.iter().any(|f| f.path == key) {
+            if let Some(file) = self.files.iter_mut().find(|f| f.path == key) {
+                added.already_listed += 1;
+                if file.status == FileStatus::Missing && path.exists() {
+                    file.status = FileStatus::Pending;
+                    reappeared.push(key);
+                    added.to_analyze.push(path);
+                }
                 continue;
             }
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| key.clone());
             self.files.push(LibraryFile {
-                name: path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| key.clone()),
-                path: key,
+                path: key.clone(),
+                name: name.clone(),
                 status: FileStatus::Pending,
             });
-            added.push(path);
+            new_rows.push((key, name));
+            added.added += 1;
+            added.to_analyze.push(path);
         }
+
+        self.save(|t| {
+            let next: i64 = t.query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM library_files",
+                [],
+                |r| r.get(0),
+            )?;
+            let now = now_ms();
+            for (offset, (path, name)) in new_rows.iter().enumerate() {
+                t.execute(
+                    "INSERT INTO library_files (path, name, position, status, added_at)
+                     VALUES (?1, ?2, ?3, 'pending', ?4)",
+                    params![path, name, next + offset as i64, now],
+                )?;
+            }
+            for path in &reappeared {
+                t.execute(
+                    "UPDATE library_files SET status = 'pending' WHERE path = ?1",
+                    [path],
+                )?;
+            }
+            Ok(())
+        });
         added
     }
 
-    /// Stores the analysis result of a file. Returns false if the file is not in the list.
-    pub fn set_result(&mut self, path: &Path, result: Result<Vec<Track>, AppError>) -> bool {
+    /// Stores the analysis result of a file and the stamp it was analysed at. Returns false if the
+    /// file is not in the list (e.g. it was removed while being analysed).
+    pub fn set_result(
+        &mut self,
+        path: &Path,
+        result: Result<Vec<Track>, AppError>,
+        stamp: Option<FileStamp>,
+    ) -> bool {
         let key = path_key(path);
         let Some(file) = self.files.iter_mut().find(|f| f.path == key) else {
             return false;
@@ -83,7 +285,90 @@ impl Library {
             Ok(tracks) => FileStatus::Ready { tracks },
             Err(error) => FileStatus::Failed { error },
         };
+        let (tracks, error) = match &file.status {
+            FileStatus::Ready { tracks } => (serde_json::to_string(tracks).ok(), None),
+            FileStatus::Failed { error } => (None, serde_json::to_string(error).ok()),
+            _ => (None, None),
+        };
+        let status = file.status.key();
+        self.save(|t| {
+            t.execute(
+                "UPDATE library_files SET status = ?2, tracks = ?3, error = ?4, file_size = ?5,
+                 file_modified = ?6 WHERE path = ?1",
+                params![
+                    key,
+                    status,
+                    tracks,
+                    error,
+                    stamp.map(|s| s.size as i64),
+                    stamp.map(|s| s.modified_ms)
+                ],
+            )
+        });
         true
+    }
+
+    /// Removes the files from the list (not from the disk). Returns how many were listed.
+    pub fn remove(&mut self, paths: &[String]) -> usize {
+        let before = self.files.len();
+        self.files.retain(|f| !paths.contains(&f.path));
+        let removed = before - self.files.len();
+        self.save(|t| {
+            for path in paths {
+                t.execute("DELETE FROM library_files WHERE path = ?1", [path])?;
+            }
+            Ok(())
+        });
+        removed
+    }
+
+    /// Runs a write against the database, if there is one. A failure keeps the change in memory
+    /// and is shown as the snapshot's warning; the next successful save clears it.
+    fn save<T>(&mut self, write: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>) {
+        let Some(db) = &self.db else {
+            return;
+        };
+        match db.write(write) {
+            Ok(_) => self.warning = None,
+            // (An unsaved list has no database, so it never gets here and keeps its warning.)
+            Err(e) => {
+                self.warning = Some(format!(
+                    "The file list could not be saved and is lost when Muxo closes: {e}"
+                ))
+            }
+        }
+    }
+}
+
+struct StoredRow {
+    path: String,
+    name: String,
+    status: String,
+    tracks: Option<String>,
+    error: Option<String>,
+    size: Option<i64>,
+    modified_ms: Option<i64>,
+}
+
+impl StoredRow {
+    /// The stored result if it is complete and the file is unchanged; `None` means "analyse again".
+    fn stored_status(&self, now: FileStamp) -> Option<FileStatus> {
+        let stored = FileStamp {
+            size: u64::try_from(self.size?).ok()?,
+            modified_ms: self.modified_ms?,
+        };
+        if stored != now {
+            return None;
+        }
+        match self.status.as_str() {
+            "ready" => Some(FileStatus::Ready {
+                tracks: serde_json::from_str(self.tracks.as_deref()?).ok()?,
+            }),
+            "failed" => Some(FileStatus::Failed {
+                error: serde_json::from_str(self.error.as_deref()?).ok()?,
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -91,7 +376,7 @@ impl Library {
 /// so the frontend fills in file by file. If mkvmerge is missing, every file fails with that error.
 ///
 /// Runs on the caller's thread; the Tauri layer starts it on a background thread. Not a job yet
-/// (no cancel, no resume after restart): that comes with the job system.
+/// (no cancel, no resume after restart): that comes with MVP step 2.
 pub fn analyze_files(
     library: &Mutex<Library>,
     files: &[PathBuf],
@@ -99,13 +384,17 @@ pub fn analyze_files(
     notify: impl Fn(LibrarySnapshot),
 ) {
     for file in files {
+        // Taken before the analysis: a change while mkvmerge runs is found on the next start.
+        let stamp = FileStamp::of(file);
         let result = match mkvmerge_path {
             Ok(tool) => mkvmerge::identify(tool, file),
             Err(error) => Err(error.clone()),
         };
         let snapshot = {
             let mut library = lock(library);
-            library.set_result(file, result);
+            if !library.set_result(file, result, stamp) {
+                continue;
+            }
             library.snapshot()
         };
         notify(snapshot);
@@ -121,4 +410,11 @@ pub fn lock(library: &Mutex<Library>) -> std::sync::MutexGuard<'_, Library> {
 
 fn path_key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }

@@ -235,9 +235,7 @@ fn database_written_by_a_newer_app_is_rejected_unchanged() {
     .unwrap();
     drop(db);
 
-    let error = Db::open_in(&dir.0)
-        .err()
-        .expect("a newer database must be rejected");
+    let error = Db::open_in(&dir.0).expect_err("a newer database must be rejected");
     assert!(
         matches!(&error, AppError::Database(m) if m.contains("newer Muxo")),
         "{error:?}"

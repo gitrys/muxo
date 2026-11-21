@@ -17,7 +17,7 @@ pub const TOOL: Tool = Tool {
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackKind {
     Video,
@@ -28,7 +28,7 @@ pub enum TrackKind {
 }
 
 /// Matroska track flags. Absent flags take the Matroska defaults (default and enabled: yes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackFlags {
     pub default: bool,
@@ -40,7 +40,7 @@ pub struct TrackFlags {
     pub original: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     /// Track ID as used by mkvmerge (0-based).

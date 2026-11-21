@@ -1,19 +1,47 @@
-import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
+import { useEffect, useState, type KeyboardEvent } from "react";
+import { CircleAlert, CircleCheck, FileQuestion, LoaderCircle } from "lucide-react";
 import type { FileStatus_Serialize, LibraryFile_Serialize } from "@/bindings";
 import { cn } from "@/lib/utils";
+
+/** How long the first Delete press waits for the second one. */
+const DELETE_CONFIRM_MS = 3000;
 
 type FileListProps = {
   files: LibraryFile_Serialize[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
+  onRemove: (path: string) => void;
 };
 
-/** The added files with their analysis status (icon plus word, not colour alone). */
-export function FileList({ files, selectedPath, onSelect }: FileListProps) {
+/**
+ * The added files with their analysis status (icon plus word, not colour alone). Delete removes a
+ * file from the list after a second press, as in the old app.
+ */
+export function FileList({ files, selectedPath, onSelect, onRemove }: FileListProps) {
+  // The file the first Delete press was on; a second press on it removes it.
+  const [armed, setArmed] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (armed === null) return;
+    const timer = window.setTimeout(() => setArmed(null), DELETE_CONFIRM_MS);
+    return () => window.clearTimeout(timer);
+  }, [armed]);
+
+  function onKeyDown(event: KeyboardEvent, path: string) {
+    if (event.key !== "Delete") return;
+    event.preventDefault();
+    if (armed === path) {
+      setArmed(null);
+      onRemove(path);
+    } else {
+      setArmed(path);
+    }
+  }
+
   if (files.length === 0) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-        No files yet. Add a folder to analyse its MKV files.
+        No files yet. Add files or a folder, or drop them onto the window.
       </p>
     );
   }
@@ -27,7 +55,10 @@ export function FileList({ files, selectedPath, onSelect }: FileListProps) {
             <button
               type="button"
               onClick={() => onSelect(file.path)}
+              onKeyDown={(event) => onKeyDown(event, file.path)}
+              onBlur={() => setArmed((current) => (current === file.path ? null : current))}
               aria-current={selected ? "true" : undefined}
+              aria-keyshortcuts="Delete"
               title={file.path}
               className={cn(
                 "flex w-full flex-col gap-0.5 rounded-md border border-transparent px-2.5 py-2 text-left transition-colors",
@@ -36,7 +67,13 @@ export function FileList({ files, selectedPath, onSelect }: FileListProps) {
               )}
             >
               <span className="truncate text-sm font-semibold">{file.name}</span>
-              <FileStatusLine status={file.status} />
+              {armed === file.path ? (
+                <span className="text-xs font-medium text-destructive" aria-live="assertive">
+                  Press Delete again to remove from the list
+                </span>
+              ) : (
+                <FileStatusLine status={file.status} />
+              )}
             </button>
           </li>
         );
@@ -66,6 +103,13 @@ function FileStatusLine({ status }: { status: FileStatus_Serialize }) {
         <span className="flex items-center gap-1.5 text-xs text-destructive" title={status.error.message}>
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
           Failed
+        </span>
+      );
+    case "missing":
+      return (
+        <span className="flex items-center gap-1.5 text-xs text-warning">
+          <FileQuestion className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          Missing
         </span>
       );
   }

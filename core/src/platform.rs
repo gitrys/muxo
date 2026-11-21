@@ -190,6 +190,51 @@ pub fn make_executable(path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Shows a file in the system's file manager (D17): on Windows the Explorer with the file
+/// selected, on Linux its folder via `xdg-open` (there is no common way to select a file).
+pub fn reveal_in_file_manager(path: &Path) -> Result<(), AppError> {
+    if !path.exists() {
+        return Err(AppError::Io(format!("{} does not exist.", path.display())));
+    }
+    let mut child = reveal_command(path)?.spawn().map_err(|e| {
+        AppError::ToolFailed(if e.kind() == std::io::ErrorKind::NotFound {
+            "The file manager could not be opened: xdg-open is not installed.".to_owned()
+        } else {
+            format!("The file manager could not be opened: {e}.")
+        })
+    })?;
+    // The file manager keeps running on its own; only reap the launcher (Explorer even ends with
+    // exit code 1 on success, so its code says nothing).
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+fn reveal_command(path: &Path) -> Result<Command, AppError> {
+    use std::os::windows::process::CommandExt;
+    // Explorer parses its own command line: the path must follow "/select," in quotes. Windows
+    // paths cannot contain a quote, so this cannot break out.
+    let mut command = Command::new("explorer.exe");
+    command.raw_arg(format!("/select,\"{}\"", path.display()));
+    Ok(command)
+}
+
+#[cfg(not(windows))]
+fn reveal_command(path: &Path) -> Result<Command, AppError> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| AppError::Io(format!("{} has no folder.", path.display())))?;
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(command)
+}
+
 /// How the user gets a missing tool on this system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallRoute {

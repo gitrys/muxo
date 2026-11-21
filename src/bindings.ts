@@ -10,10 +10,15 @@ export const commands = {
 	/**  The current file list, for the first render; later changes arrive as `LibraryChanged`. */
 	librarySnapshot: (options?: InvokeOptions) => typedError<LibrarySnapshot_Serialize, AppError>(__TAURI_INVOKE("library_snapshot", undefined, options)),
 	/**
-	 *  Adds files and folders (searched recursively for `.mkv`). Returns once the files are listed;
-	 *  the analysis continues in the background and reports each file with `LibraryChanged`.
+	 *  Adds files and folders (folders searched in all depths for video files, D17). Returns once the
+	 *  files are listed; the analysis continues in the background and reports each file with
+	 *  `LibraryChanged`.
 	 */
-	addPaths: (paths: string[], options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
+	addPaths: (paths: string[], options?: InvokeOptions) => typedError<AddPathsResult, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
+	/**  Removes files from the list (not from the disk). Returns how many were listed. */
+	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
+	/**  Shows a listed file in the system's file manager. */
+	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
 	 *  Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
 	 *  reports, with a hint for what is missing.
@@ -41,7 +46,18 @@ export const events = {
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
 };
 
+/* Constants */
+export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
+
 /* Types */
+/**  What adding files and folders did. */
+export type AddPathsResult = {
+	added: number,
+	alreadyListed: number,
+	/**  Folders or paths that could not be searched; the rest was added. */
+	skipped: SkippedPath[],
+};
+
 /**
  *  Error type of every Tauri command (`Result<T, AppError>`, see AGENTS.md).
  * 
@@ -76,11 +92,15 @@ export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
 
 export type FileStatus_Deserialize = 
 /**  Added, not analysed yet. */
-{ status: "pending" } | { status: "ready"; tracks: Track_Deserialize[] } | { status: "failed"; error: AppError };
+{ status: "pending" } | { status: "ready"; tracks: Track_Deserialize[] } | { status: "failed"; error: AppError } | 
+/**  The file no longer exists at its path (found on start); it stays until the user removes it. */
+{ status: "missing" };
 
 export type FileStatus_Serialize = 
 /**  Added, not analysed yet. */
-{ status: "pending" } | { status: "ready"; tracks: Track_Serialize[] } | { status: "failed"; error: AppError };
+{ status: "pending" } | { status: "ready"; tracks: Track_Serialize[] } | { status: "failed"; error: AppError } | 
+/**  The file no longer exists at its path (found on start); it stays until the user removes it. */
+{ status: "missing" };
 
 export type Job = Job_Serialize | Job_Deserialize;
 
@@ -182,10 +202,14 @@ export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deseri
 
 export type LibrarySnapshot_Deserialize = {
 	files: LibraryFile_Deserialize[],
+	/**  Set when the list could not be saved; it then only lives until the app closes. */
+	warning?: string | null,
 };
 
 export type LibrarySnapshot_Serialize = {
 	files: LibraryFile_Serialize[],
+	/**  Set when the list could not be saved; it then only lives until the app closes. */
+	warning: string | null,
 };
 
 export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
@@ -248,6 +272,12 @@ export type ProgramStatus_Deserialize = {
 export type ProgramStatus_Serialize = {
 	name: string,
 	state: ProgramState_Serialize,
+};
+
+/**  A path that could not be searched, and why. */
+export type SkippedPath = {
+	path: string,
+	reason: string,
 };
 
 /**  A package of programs that is installed as a whole. */

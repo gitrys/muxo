@@ -24,13 +24,17 @@ fn mkvmerge_path() -> PathBuf {
 }
 
 #[test]
-fn scan_finds_mkv_files_recursively_sorted_and_without_duplicates() {
+fn scan_finds_video_files_recursively_sorted_and_without_duplicates() {
     let edge = fixture("edge");
     // The same folder twice and a file inside it: every file must appear once.
-    let files =
-        scan::collect_mkv_files(&[edge.clone(), edge.clone(), edge.join("anime-ja.mkv")]).unwrap();
+    let result =
+        scan::collect_video_files(&[edge.clone(), edge.clone(), edge.join("anime-ja.mkv")]);
+    assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+    let files = result.files;
 
     assert!(files.contains(&edge.join("anime-ja.mkv")));
+    // Other formats than MKV are found too (D17).
+    assert!(files.contains(&edge.join("formats").join("sample.mp4")));
     assert!(
         files.contains(
             &edge
@@ -41,7 +45,7 @@ fn scan_finds_mkv_files_recursively_sorted_and_without_duplicates() {
         )
     );
     assert!(files.contains(&edge.join("broken").join("not-a-video.mkv")));
-    assert!(files.iter().all(|f| f.extension().unwrap() == "mkv"));
+    assert!(files.iter().all(|f| scan::is_video(f)));
     let mut sorted = files.clone();
     sorted.sort();
     sorted.dedup();
@@ -49,12 +53,39 @@ fn scan_finds_mkv_files_recursively_sorted_and_without_duplicates() {
 }
 
 #[test]
-fn scan_ignores_other_files_and_reports_missing_paths() {
-    let subs = scan::collect_mkv_files(&[fixture("subs")]).unwrap();
-    assert!(subs.is_empty(), "subs/ only holds subtitle files");
+fn scan_ignores_other_files_and_skips_missing_paths() {
+    let subs = scan::collect_video_files(&[fixture("subs")]);
+    assert!(subs.files.is_empty(), "subs/ only holds subtitle files");
 
-    let missing = scan::collect_mkv_files(&[fixture("does-not-exist")]);
-    assert!(matches!(missing, Err(AppError::Io(_))));
+    // A missing path is reported, and the other paths are still searched.
+    let result = scan::collect_video_files(&[fixture("does-not-exist"), fixture("movies")]);
+    assert_eq!(result.skipped.len(), 1, "{:?}", result.skipped);
+    assert!(result.skipped[0].path.ends_with("does-not-exist"));
+    assert!(!result.files.is_empty());
+}
+
+/// Only on Unix: Windows has no simple way to make a folder unreadable for its own user.
+#[cfg(unix)]
+#[test]
+fn scan_skips_an_unreadable_folder_and_keeps_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!("muxo-scan-locked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let locked = root.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::create_dir_all(root.join("open")).unwrap();
+    std::fs::write(locked.join("a.mkv"), b"x").unwrap();
+    std::fs::write(root.join("open").join("b.mp4"), b"x").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = scan::collect_video_files(std::slice::from_ref(&root));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert_eq!(result.files, vec![root.join("open").join("b.mp4")]);
+    assert_eq!(result.skipped.len(), 1, "{:?}", result.skipped);
+    assert!(result.skipped[0].path.ends_with("locked"));
 }
 
 #[test]
@@ -108,6 +139,14 @@ fn identify_reads_the_stress_file_with_251_tracks() {
 }
 
 #[test]
+fn identify_reads_an_mp4_file() {
+    let tracks = mkvmerge::identify(&mkvmerge_path(), &fixture("edge/formats/sample.mp4")).unwrap();
+    let kinds: Vec<_> = tracks.iter().map(|t| t.kind).collect();
+    assert_eq!(kinds, vec![TrackKind::Video, TrackKind::Audio]);
+    assert_eq!(tracks[1].language.as_deref(), Some("eng"));
+}
+
+#[test]
 fn identify_reads_a_truncated_file_and_rejects_a_text_file() {
     let truncated =
         mkvmerge::identify(&mkvmerge_path(), &fixture("edge/broken/truncated.mkv")).unwrap();
@@ -122,20 +161,19 @@ fn identify_reads_a_truncated_file_and_rejects_a_text_file() {
 
 #[test]
 fn library_adds_each_file_once_and_stores_results() {
-    let library = Mutex::new(Library::default());
+    let library = Mutex::new(Library::in_memory());
     let good = fixture("movies/test-de-movie.mkv");
     let bad = fixture("edge/broken/not-a-video.mkv");
 
     let added = library::lock(&library).add_pending(vec![good.clone(), bad.clone(), good.clone()]);
-    assert_eq!(added, vec![good.clone(), bad.clone()]);
-    assert!(
-        library::lock(&library)
-            .add_pending(vec![good.clone()])
-            .is_empty()
-    );
+    assert_eq!(added.to_analyze, vec![good.clone(), bad.clone()]);
+    assert_eq!((added.added, added.already_listed), (2, 1));
+    let again = library::lock(&library).add_pending(vec![good.clone()]);
+    assert!(again.to_analyze.is_empty());
+    assert_eq!(again.already_listed, 1);
 
     let snapshots = Mutex::new(Vec::new());
-    library::analyze_files(&library, &added, &Ok(mkvmerge_path()), |s| {
+    library::analyze_files(&library, &added.to_analyze, &Ok(mkvmerge_path()), |s| {
         snapshots.lock().unwrap().push(s)
     });
 
@@ -153,11 +191,11 @@ fn library_adds_each_file_once_and_stores_results() {
 
 #[test]
 fn library_marks_every_file_failed_when_mkvmerge_is_missing() {
-    let library = Mutex::new(Library::default());
+    let library = Mutex::new(Library::in_memory());
     let files = library::lock(&library).add_pending(vec![fixture("movies/test-en-movie.mkv")]);
     let missing = Err(AppError::ToolNotFound("mkvmerge was not found.".to_owned()));
 
-    library::analyze_files(&library, &files, &missing, |_| {});
+    library::analyze_files(&library, &files.to_analyze, &missing, |_| {});
 
     let snapshot = library::lock(&library).snapshot();
     assert!(matches!(

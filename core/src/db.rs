@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::AppError;
-use crate::jobs;
+use crate::{jobs, library};
 
 /// File name of the database inside the data folder.
 pub const FILE_NAME: &str = "muxo.db";
@@ -21,7 +21,7 @@ pub struct TableMigrations {
 }
 
 /// Every table of the app, in the order they are migrated.
-const TABLES: &[&TableMigrations] = &[&jobs::MIGRATIONS];
+const TABLES: &[&TableMigrations] = &[&jobs::MIGRATIONS, &library::MIGRATIONS];
 
 /// How long a statement waits for a lock held by another connection (e.g. a second app instance).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -30,6 +30,12 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Db {
     path: PathBuf,
     connection: Mutex<Connection>,
+}
+
+impl std::fmt::Debug for Db {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Db").field("path", &self.path).finish()
+    }
 }
 
 impl Db {

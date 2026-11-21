@@ -1,12 +1,13 @@
 //! Tauri layer of Muxo: takes commands from the frontend, calls `muxo_core`, sends events back.
 //! No application logic lives here (see AGENTS.md).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use muxo_core::db::Db;
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::library::{self, Library, LibrarySnapshot};
+use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, mkvmerge, platform, scan};
@@ -35,6 +36,16 @@ pub struct LibraryChanged(LibrarySnapshot);
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct JobsChanged(JobsSnapshot);
 
+/// What adding files and folders did.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AddPathsResult {
+    pub added: u32,
+    pub already_listed: u32,
+    /// Folders or paths that could not be searched; the rest was added.
+    pub skipped: Vec<SkippedPath>,
+}
+
 #[tauri::command]
 #[specta::specta]
 fn app_info() -> Result<AppInfo, AppError> {
@@ -48,36 +59,66 @@ fn library_snapshot(library: State<'_, SharedLibrary>) -> Result<LibrarySnapshot
     Ok(library::lock(&library).snapshot())
 }
 
-/// Adds files and folders (searched recursively for `.mkv`). Returns once the files are listed;
-/// the analysis continues in the background and reports each file with `LibraryChanged`.
+/// Adds files and folders (folders searched in all depths for video files, D17). Returns once the
+/// files are listed; the analysis continues in the background and reports each file with
+/// `LibraryChanged`.
 #[tauri::command]
 #[specta::specta]
 async fn add_paths(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
     paths: Vec<String>,
-) -> Result<(), AppError> {
+) -> Result<AddPathsResult, AppError> {
     let library = Arc::clone(&library);
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
 
-    let files = tauri::async_runtime::spawn_blocking(move || scan::collect_mkv_files(&paths))
+    let found = tauri::async_runtime::spawn_blocking(move || scan::collect_video_files(&paths))
         .await
-        .map_err(|e| AppError::Internal(format!("Searching the folders failed: {e}.")))??;
+        .map_err(|e| AppError::Internal(format!("Searching the folders failed: {e}.")))?;
 
     let (added, snapshot) = {
         let mut guard = library::lock(&library);
-        let added = guard.add_pending(files);
+        let added = guard.add_pending(found.files);
         (added, guard.snapshot())
     };
     emit_library(&app, snapshot);
+    let result = AddPathsResult {
+        added: count(added.added),
+        already_listed: count(added.already_listed),
+        skipped: found.skipped,
+    };
+    spawn_analysis(app, library, added.to_analyze);
+    Ok(result)
+}
 
-    let mkvmerge_path = platform::find_tool(&mkvmerge::TOOL, &platform::default_tool_roots());
-    std::thread::spawn(move || {
-        library::analyze_files(&library, &added, &mkvmerge_path, |snapshot| {
-            emit_library(&app, snapshot);
-        });
-    });
-    Ok(())
+/// Removes files from the list (not from the disk). Returns how many were listed.
+#[tauri::command]
+#[specta::specta]
+fn remove_files(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    paths: Vec<String>,
+) -> Result<u32, AppError> {
+    let (removed, snapshot) = {
+        let mut guard = library::lock(&library);
+        let removed = guard.remove(&paths);
+        (removed, guard.snapshot())
+    };
+    emit_library(&app, snapshot);
+    Ok(count(removed))
+}
+
+/// Shows a listed file in the system's file manager.
+#[tauri::command]
+#[specta::specta]
+fn reveal_file(library: State<'_, SharedLibrary>, path: String) -> Result<(), AppError> {
+    // Only files from the list: the path comes from the frontend.
+    if !library::lock(&library).contains(&path) {
+        return Err(AppError::InvalidState(format!(
+            "{path} is not in the file list."
+        )));
+    }
+    platform::reveal_in_file_manager(Path::new(&path))
 }
 
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
@@ -122,21 +163,39 @@ fn install_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppErro
     tool_install::enqueue_install(jobs.manager()?, tool)
 }
 
-/// Opens the database in the data folder and starts the job system with every job kind.
-fn start_jobs(app: &AppHandle) -> Result<JobManager, AppError> {
+/// Opens the database in the data folder; jobs and the file list share it.
+fn open_db() -> Result<(Arc<Db>, PathBuf), AppError> {
     let data_dir = platform::data_dir()?;
     let db = Db::open_in(&data_dir)?;
+    Ok((Arc::new(db), data_dir))
+}
+
+/// Starts the job system with every job kind.
+fn start_jobs(app: &AppHandle, db: Arc<Db>, data_dir: &Path) -> Result<JobManager, AppError> {
     let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ToolInstallKind::new(
         Arc::new(HttpTransport::default()),
         platform::tools_root()?,
         data_dir.join("temp").join("tool-install"),
     ))];
     let app = app.clone();
-    JobManager::start(Arc::new(db), kinds, move |snapshot| {
+    JobManager::start(db, kinds, move |snapshot| {
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
             eprintln!("Sending JobsChanged failed: {e}");
         }
     })
+}
+
+/// Analyses `files` on a background thread, reporting each one with `LibraryChanged`.
+fn spawn_analysis(app: AppHandle, library: SharedLibrary, files: Vec<PathBuf>) {
+    if files.is_empty() {
+        return;
+    }
+    let mkvmerge_path = platform::find_tool(&mkvmerge::TOOL, &platform::default_tool_roots());
+    std::thread::spawn(move || {
+        library::analyze_files(&library, &files, &mkvmerge_path, |snapshot| {
+            emit_library(&app, snapshot);
+        });
+    });
 }
 
 fn emit_library(app: &AppHandle, snapshot: LibrarySnapshot) {
@@ -144,6 +203,11 @@ fn emit_library(app: &AppHandle, snapshot: LibrarySnapshot) {
         // No log file yet (comes with the logging setting); stderr shows it during development.
         eprintln!("Sending LibraryChanged failed: {e}");
     }
+}
+
+/// Counts for the frontend; a list never holds more than `u32::MAX` files.
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// All commands and events known to the frontend. The same builder serves Tauri and the
@@ -156,6 +220,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             app_info,
             library_snapshot,
             add_paths,
+            remove_files,
+            reveal_file,
             tool_status,
             jobs_snapshot,
             cancel_job,
@@ -163,6 +229,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             install_tool
         ])
         .events(collect_events![LibraryChanged, JobsChanged])
+        // The file dialog filters with the same endings the folder search uses (D17).
+        .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -171,16 +239,29 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(SharedLibrary::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
-            let jobs = start_jobs(app.handle());
+            let handle = app.handle();
+
+            let (jobs, library, to_analyze) = match open_db() {
+                Ok((db, data_dir)) => {
+                    let jobs = start_jobs(handle, Arc::clone(&db), &data_dir);
+                    let (library, to_analyze) =
+                        Library::load(db).unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
+                    (jobs, library, to_analyze)
+                }
+                Err(e) => (Err(e.clone()), Library::unsaved(&e), Vec::new()),
+            };
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.
                 eprintln!("The job system could not start: {e}");
             }
             app.manage(Jobs(jobs));
+            let library: SharedLibrary = Arc::new(Mutex::new(library));
+            app.manage(Arc::clone(&library));
+            // Files that changed or were not finished before the last close.
+            spawn_analysis(handle.clone(), library, to_analyze);
             Ok(())
         })
         .run(tauri::generate_context!())

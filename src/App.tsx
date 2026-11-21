@@ -1,21 +1,35 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
-import { commands, type Job_Serialize } from "@/bindings";
+import {
+  CircleAlert,
+  FilePlus,
+  FileQuestion,
+  FolderOpen,
+  FolderPlus,
+  Info,
+  LoaderCircle,
+  TriangleAlert,
+  Wrench,
+  X,
+} from "lucide-react";
+import { commands, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
 import { FileList } from "@/components/file-list";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
+import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useTools } from "@/hooks/use-tools";
 import { cn } from "@/lib/utils";
 
 /**
- * Main window, first stage: file list and track table (setup step 12, feasibility test).
- * The footer shows measurements for the test; they stay until the test is decided.
+ * Main window: file list (added by dialog or drop, kept across restarts) and track table.
+ * The footer still shows the measurements of the feasibility test (D14).
  */
 export default function App() {
-  const { files, error, analysisMs, addFolder } = useLibrary();
+  const library = useLibrary();
+  const { files, error, analysisMs } = library;
+  const drop = useFileDrop(library.addPaths);
   const tools = useTools();
   const jobs = useJobs();
   useRecheckAfterInstall(jobs.jobs, tools.check);
@@ -39,7 +53,19 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="relative flex h-screen flex-col">
+      {drop.dragging && (
+        <div
+          className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/85"
+          aria-hidden
+        >
+          <span className="flex items-center gap-2 text-base font-semibold text-primary">
+            <FolderPlus className="h-5 w-5" />
+            Drop files or folders to add them
+          </span>
+        </div>
+      )}
+
       <header className="flex items-center gap-3 border-b bg-card px-4 py-2.5">
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
         {version && <span className="text-xs text-muted-foreground tabular-nums">{version}</span>}
@@ -54,12 +80,55 @@ export default function App() {
             <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
             {tools.missing.length > 0 ? "Tools missing" : "Tools"}
           </Button>
-          <Button size="sm" onClick={() => void addFolder()}>
+          <Button size="sm" variant="outline" onClick={() => void library.addFiles()}>
+            <FilePlus aria-hidden />
+            Add files
+          </Button>
+          <Button size="sm" onClick={() => void library.addFolder()}>
             <FolderPlus aria-hidden />
             Add folder
           </Button>
         </div>
       </header>
+
+      {library.warning && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span className="select-text">{library.warning}</span>
+        </div>
+      )}
+
+      {drop.error && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="select-text">{drop.error}</span>
+        </div>
+      )}
+
+      {library.notice && (
+        <div
+          role="status"
+          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <span className="min-w-0 flex-1 select-text break-words">{library.notice}</span>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="-my-1 size-7 shrink-0"
+            onClick={library.dismissNotice}
+            aria-label="Dismiss"
+          >
+            <X aria-hidden />
+          </Button>
+        </div>
+      )}
 
       {jobs.error && (
         <div
@@ -103,7 +172,12 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1">
         <aside className="w-80 shrink-0 overflow-y-auto border-r" aria-label="File list">
-          <FileList files={files} selectedPath={selectedPath} onSelect={selectFile} />
+          <FileList
+            files={files}
+            selectedPath={selectedPath}
+            onSelect={selectFile}
+            onRemove={(path) => void library.removeFiles([path])}
+          />
         </aside>
         <main className="min-w-0 flex-1 overflow-auto" aria-label={view === "tools" ? "Tools" : "File details"}>
           {view === "tools" ? (
@@ -119,7 +193,11 @@ export default function App() {
               onRetry={(id) => void jobs.retryJob(id)}
             />
           ) : (
-            <FileDetails file={selected} />
+            <FileDetails
+              file={selected}
+              onReveal={(path) => void library.revealFile(path)}
+              onRemove={(path) => void library.removeFiles([path])}
+            />
           )}
         </main>
       </div>
@@ -137,7 +215,14 @@ export default function App() {
   );
 }
 
-function FileDetails({ file }: { file: ReturnType<typeof useLibrary>["files"][number] | null }) {
+type FileDetailsProps = {
+  file: LibraryFile_Serialize | null;
+  onReveal: (path: string) => void;
+  onRemove: (path: string) => void;
+};
+
+/** The selected file: its path with actions, then its tracks or why there are none. */
+function FileDetails({ file, onReveal, onRemove }: FileDetailsProps) {
   if (!file) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -145,7 +230,49 @@ function FileDetails({ file }: { file: ReturnType<typeof useLibrary>["files"][nu
       </p>
     );
   }
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-center gap-2 border-b px-4 py-2">
+        <span className="min-w-0 flex-1 truncate select-text text-xs text-muted-foreground" title={file.path}>
+          {file.path}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => onReveal(file.path)}
+          disabled={file.status.status === "missing"}
+        >
+          <FolderOpen aria-hidden />
+          Show in folder
+        </Button>
+        <Button size="sm" variant="outline" className="shrink-0" onClick={() => onRemove(file.path)}>
+          <X aria-hidden />
+          Remove from list
+        </Button>
+      </div>
+      <FileContent file={file} />
+    </div>
+  );
+}
+
+function FileContent({ file }: { file: LibraryFile_Serialize }) {
   switch (file.status.status) {
+    case "missing":
+      return (
+        <div
+          role="status"
+          className="m-4 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <FileQuestion className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-semibold">{file.name} was not found</span>
+            <span className="text-muted-foreground">
+              It is no longer at this path. Put it back and add it again, or remove it from the list.
+            </span>
+          </span>
+        </div>
+      );
     case "pending":
       return (
         <p className="flex items-center gap-2 px-4 py-10 text-sm text-muted-foreground">
