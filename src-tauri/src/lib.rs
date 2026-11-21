@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use muxo_core::db::Db;
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::library::{self, Library, LibrarySnapshot};
-use muxo_core::tools::{self, ToolsStatus};
+use muxo_core::tool_install::{self, HttpTransport, ToolInstallKind};
+use muxo_core::tools::{self, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, mkvmerge, platform, scan};
 use serde::Serialize;
 use specta::Type;
@@ -111,11 +112,25 @@ fn retry_job(jobs: State<'_, Jobs>, id: u32) -> Result<(), AppError> {
     jobs.manager()?.retry(id)
 }
 
-/// Opens the database in the data folder and starts the job system. No job kinds yet: the first
-/// one (tool installation) comes with the next stage of the tool system (D15).
+/// Queues the download and installation of a tool package (Windows only, D15). Returns the job id;
+/// progress arrives with `JobsChanged`.
+#[tauri::command]
+#[specta::specta]
+fn install_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppError> {
+    // Named `tool`, not `package`: the bindings use the name as is, and `package` is a reserved
+    // word in TypeScript's strict mode.
+    tool_install::enqueue_install(jobs.manager()?, tool)
+}
+
+/// Opens the database in the data folder and starts the job system with every job kind.
 fn start_jobs(app: &AppHandle) -> Result<JobManager, AppError> {
-    let db = Db::open_in(&platform::data_dir()?)?;
-    let kinds: Vec<Arc<dyn JobKind>> = Vec::new();
+    let data_dir = platform::data_dir()?;
+    let db = Db::open_in(&data_dir)?;
+    let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ToolInstallKind::new(
+        Arc::new(HttpTransport::default()),
+        platform::tools_root()?,
+        data_dir.join("temp").join("tool-install"),
+    ))];
     let app = app.clone();
     JobManager::start(Arc::new(db), kinds, move |snapshot| {
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
@@ -144,7 +159,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             tool_status,
             jobs_snapshot,
             cancel_job,
-            retry_job
+            retry_job,
+            install_tool
         ])
         .events(collect_events![LibraryChanged, JobsChanged])
 }

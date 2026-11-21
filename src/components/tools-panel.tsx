@@ -1,14 +1,38 @@
-import { CircleAlert, CircleCheck, CircleX, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  Download,
+  LoaderCircle,
+  RefreshCw,
+  RotateCcw,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import type {
+  Job_Serialize,
   PackageStatus_Serialize,
   ProgramStatus_Serialize,
+  ToolPackage,
   ToolSource,
   ToolsStatus_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type ToolsPanelProps = {
+/** Job kind of tool installations (core: tool_install::JOB_KIND); the subject is the package. */
+const TOOL_INSTALL_KIND = "tool-install";
+
+type JobActions = {
+  /** Newest first, as the backend sends them. */
+  jobs: Job_Serialize[];
+  actionError: string | null;
+  onInstall: (pkg: ToolPackage) => void;
+  onCancel: (id: number) => void;
+  onRetry: (id: number) => void;
+};
+
+type ToolsPanelProps = JobActions & {
   status: ToolsStatus_Serialize | null;
   checking: boolean;
   error: string | null;
@@ -22,7 +46,7 @@ const SOURCE_LABELS: Record<ToolSource, string> = {
 };
 
 /** The external tools Muxo needs: per package each program with state, version and location. */
-export function ToolsPanel({ status, checking, error, onCheck }: ToolsPanelProps) {
+export function ToolsPanel({ status, checking, error, onCheck, ...jobActions }: ToolsPanelProps) {
   return (
     <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
       <div className="flex items-center gap-3">
@@ -45,6 +69,16 @@ export function ToolsPanel({ status, checking, error, onCheck }: ToolsPanelProps
         </div>
       )}
 
+      {jobActions.actionError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="select-text">{jobActions.actionError}</span>
+        </div>
+      )}
+
       {status === null && !error && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
@@ -52,12 +86,14 @@ export function ToolsPanel({ status, checking, error, onCheck }: ToolsPanelProps
         </p>
       )}
 
-      {status?.packages.map((pkg) => <PackageCard key={pkg.package} pkg={pkg} />)}
+      {status?.packages.map((pkg) => (
+        <PackageCard key={pkg.package} pkg={pkg} {...jobActions} />
+      ))}
     </section>
   );
 }
 
-function PackageCard({ pkg }: { pkg: PackageStatus_Serialize }) {
+function PackageCard({ pkg, ...jobActions }: { pkg: PackageStatus_Serialize } & JobActions) {
   const headingId = `tools-${pkg.package}`;
   return (
     <section className="flex flex-col gap-3 rounded-lg border bg-card p-3" aria-labelledby={headingId}>
@@ -89,6 +125,8 @@ function PackageCard({ pkg }: { pkg: PackageStatus_Serialize }) {
         <p className="select-text rounded-md bg-muted px-2.5 py-2 text-sm">{pkg.hint}</p>
       )}
 
+      <InstallArea pkg={pkg} {...jobActions} />
+
       <div role="table" aria-label={`${pkg.displayName} programs`} className="text-sm">
         <div role="row" className="grid grid-cols-[8rem_7rem_6rem_1fr] gap-3 border-b pb-1.5 text-xs text-muted-foreground">
           <span role="columnheader">Program</span>
@@ -101,6 +139,96 @@ function PackageCard({ pkg }: { pkg: PackageStatus_Serialize }) {
         ))}
       </div>
     </section>
+  );
+}
+
+/**
+ * Install button, progress of a running installation, or the outcome of the last one that did not
+ * succeed. Nothing when the package is ready and no installation runs.
+ */
+function InstallArea({
+  pkg,
+  jobs,
+  onInstall,
+  onCancel,
+  onRetry,
+}: { pkg: PackageStatus_Serialize } & JobActions) {
+  const job = jobs.find((j) => j.kind === TOOL_INSTALL_KIND && j.subject === pkg.package);
+  const active = job && (job.state === "queued" || job.state === "running");
+
+  if (job && active) {
+    const percent = job.progress === null ? null : Math.round(job.progress * 100);
+    return (
+      <div className="flex flex-col gap-2 rounded-md border px-3 py-2.5" aria-live="polite">
+        <div className="flex items-center gap-2 text-sm">
+          <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden />
+          <span className="font-medium">{job.title}</span>
+          <span className="text-muted-foreground">
+            {job.state === "queued" ? "Waiting…" : (job.message ?? "Starting…")}
+          </span>
+          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(job.id)}>
+            <X aria-hidden />
+            Cancel
+          </Button>
+        </div>
+        <div
+          role="progressbar"
+          aria-label={`${job.title} progress`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent ?? undefined}
+          className="h-1.5 overflow-hidden rounded-pill bg-muted"
+        >
+          <div
+            className={cn("h-full bg-primary transition-[width]", percent === null && "w-1/3 animate-pulse")}
+            style={percent === null ? undefined : { width: `${percent}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (pkg.ready) return null;
+
+  const failed =
+    job && (job.state === "failed" || job.state === "cancelled" || job.state === "interrupted");
+  if (job && failed) {
+    const outcome =
+      job.state === "failed"
+        ? "Installation failed"
+        : job.state === "cancelled"
+          ? "Installation cancelled"
+          : "Installation interrupted";
+    return (
+      <div
+        role="alert"
+        className="flex items-start gap-2.5 rounded-md border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+      >
+        <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="font-semibold">{outcome}</span>
+          {(job.error ?? job.message) && (
+            <span className="select-text text-muted-foreground">{job.error ?? job.message}</span>
+          )}
+        </span>
+        {pkg.installable && (
+          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onRetry(job.id)}>
+            <RotateCcw aria-hidden />
+            Retry
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  if (!pkg.installable) return null;
+  return (
+    <div>
+      <Button size="sm" onClick={() => onInstall(pkg.package)}>
+        <Download aria-hidden />
+        Install {pkg.displayName}
+      </Button>
+    </div>
   );
 }
 

@@ -154,6 +154,42 @@ pub fn data_dir() -> Result<PathBuf, AppError> {
         })
 }
 
+/// Where Muxo installs tools itself (Windows, D15): `tools/` next to the executable; in development
+/// builds the repository's `tools/`. Both are found again by [`default_tool_roots`].
+pub fn tools_root() -> Result<PathBuf, AppError> {
+    if cfg!(debug_assertions) {
+        return Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("tools"));
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| AppError::Io(format!("The folder of Muxo could not be determined: {e}.")))?;
+    exe.parent()
+        .map(|dir| dir.join("tools"))
+        .ok_or_else(|| AppError::Io("The folder of Muxo could not be determined.".to_owned()))
+}
+
+/// Lets an installed program run. On Unix a file written from an archive has no execute
+/// permission; Windows has none to set.
+pub fn make_executable(path: &Path) -> Result<(), AppError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fail = |e: std::io::Error| {
+            AppError::Io(format!(
+                "{} cannot be made executable: {e}.",
+                path.display()
+            ))
+        };
+        let mut permissions = std::fs::metadata(path).map_err(fail)?.permissions();
+        permissions.set_mode(permissions.mode() | 0o755);
+        std::fs::set_permissions(path, permissions).map_err(fail)?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// How the user gets a missing tool on this system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallRoute {

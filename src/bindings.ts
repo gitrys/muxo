@@ -28,6 +28,11 @@ export const commands = {
 	cancelJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_job", { id }, options)),
 	/**  Queues a failed, cancelled or interrupted job again. */
 	retryJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_job", { id }, options)),
+	/**
+	 *  Queues the download and installation of a tool package (Windows only, D15). Returns the job id;
+	 *  progress arrives with `JobsChanged`.
+	 */
+	installTool: (tool: ToolPackage, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("install_tool", { tool }, options)),
 };
 
 /** Events */
@@ -87,8 +92,10 @@ export type Job_Deserialize = {
 	id: number,
 	/**  Which [`JobKind`] runs it, e.g. `tool-install`. */
 	kind: string,
-	/**  Shown to the user, e.g. "Install MKVToolNix 103.0". */
+	/**  Shown to the user, e.g. "Install MKVToolNix". */
 	title: string,
+	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
+	subject?: string | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
 	progress?: number | null,
@@ -107,8 +114,10 @@ export type Job_Serialize = {
 	id: number,
 	/**  Which [`JobKind`] runs it, e.g. `tool-install`. */
 	kind: string,
-	/**  Shown to the user, e.g. "Install MKVToolNix 103.0". */
+	/**  Shown to the user, e.g. "Install MKVToolNix". */
 	title: string,
+	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
+	subject: string | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
 	progress: number | null,
@@ -191,6 +200,8 @@ export type PackageStatus_Deserialize = {
 	hint?: string | null,
 	/**  Set when the package works but should be updated. */
 	warning?: string | null,
+	/**  Muxo can download and install it itself (Windows, D15). */
+	installable: boolean,
 };
 
 export type PackageStatus_Serialize = {
@@ -203,6 +214,8 @@ export type PackageStatus_Serialize = {
 	hint: string | null,
 	/**  Set when the package works but should be updated. */
 	warning: string | null,
+	/**  Muxo can download and install it itself (Windows, D15). */
+	installable: boolean,
 };
 
 export type ProgramState = ProgramState_Serialize | ProgramState_Deserialize;

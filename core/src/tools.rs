@@ -1,12 +1,13 @@
 //! The external programs Muxo needs (D15): where they are, which version they report and what the
 //! user can do when one is missing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::AppError;
 use crate::mkvmerge;
 use crate::platform::{self, InstallRoute, Tool, ToolSource};
 
@@ -36,12 +37,26 @@ pub const FFMPEG: Tool = Tool {
 };
 
 /// A package of programs that is installed as a whole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum ToolPackage {
     #[serde(rename = "mkvtoolnix")]
     MkvToolNix,
     #[serde(rename = "ffmpeg")]
     Ffmpeg,
+}
+
+impl ToolPackage {
+    /// Stable name for folders and job subjects, the same as its JSON form.
+    pub fn key(self) -> &'static str {
+        match self {
+            ToolPackage::MkvToolNix => "mkvtoolnix",
+            ToolPackage::Ffmpeg => "ffmpeg",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        package_info(self).display_name
+    }
 }
 
 /// How a program prints its version.
@@ -75,6 +90,8 @@ struct PackageInfo {
     programs: &'static [Program],
     /// Debian/Ubuntu package that contains the programs.
     apt_package: &'static str,
+    /// Folder of the programs inside the Windows archive, below its top folder ("" or "bin").
+    archive_dir: &'static str,
 }
 
 const PACKAGES: [PackageInfo; 2] = [
@@ -92,6 +109,7 @@ const PACKAGES: [PackageInfo; 2] = [
             },
         ],
         apt_package: "mkvtoolnix",
+        archive_dir: "",
     },
     PackageInfo {
         package: ToolPackage::Ffmpeg,
@@ -107,8 +125,36 @@ const PACKAGES: [PackageInfo; 2] = [
             },
         ],
         apt_package: "ffmpeg",
+        archive_dir: "bin",
     },
 ];
+
+fn package_info(package: ToolPackage) -> &'static PackageInfo {
+    PACKAGES
+        .iter()
+        .find(|info| info.package == package)
+        .expect("every ToolPackage has an entry in PACKAGES")
+}
+
+/// What installing a package means: which programs, where they sit in the archive.
+#[derive(Debug, Clone)]
+pub struct InstallSpec {
+    pub package: ToolPackage,
+    pub display_name: String,
+    pub programs: Vec<Program>,
+    /// Folder of the programs inside the archive, below its top folder ("" or "bin").
+    pub archive_dir: String,
+}
+
+pub fn install_spec(package: ToolPackage) -> InstallSpec {
+    let info = package_info(package);
+    InstallSpec {
+        package,
+        display_name: info.display_name.to_owned(),
+        programs: info.programs.to_vec(),
+        archive_dir: info.archive_dir.to_owned(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -147,6 +193,8 @@ pub struct PackageStatus {
     pub hint: Option<String>,
     /// Set when the package works but should be updated.
     pub warning: Option<String>,
+    /// Muxo can download and install it itself (Windows, D15).
+    pub installable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -186,6 +234,7 @@ fn check_package(info: &PackageInfo, roots: &[PathBuf], route: InstallRoute) -> 
         ready,
         hint: (!ready).then(|| install_hint(info, route)),
         warning,
+        installable: route == InstallRoute::ToolsFolder,
         programs,
     }
 }
@@ -200,34 +249,42 @@ pub fn check_program(program: &Program, roots: &[PathBuf]) -> ProgramStatus {
         };
     };
     let shown_path = path.display().to_string();
-    let argument = program.style.argument();
-
-    let state = match platform::run(&path, [argument], VERSION_TIMEOUT) {
+    let state = match read_version(program, &path) {
+        Ok(version) => ProgramState::Found {
+            path: shown_path,
+            source,
+            version,
+        },
         Err(error) => ProgramState::Broken {
             path: shown_path,
             error: error.to_string(),
         },
-        Ok(output) if output.exit_code != Some(0) => ProgramState::Broken {
-            path: shown_path,
-            error: format!(
+    };
+    ProgramStatus { name, state }
+}
+
+/// Runs the program at `path` with its version argument. `Ok(None)` when it answered without a
+/// version number; an error when it did not start or ended with an error.
+pub fn read_version(program: &Program, path: &Path) -> Result<Option<String>, AppError> {
+    let name = program.tool.name;
+    let argument = program.style.argument();
+    let output = platform::run(path, [argument], VERSION_TIMEOUT)?;
+    if output.exit_code != Some(0) {
+        return Err(AppError::ToolFailed(
+            format!(
                 "{name} {argument} ended with exit code {:?}. {}",
                 output.exit_code,
                 output.messages()
             )
             .trim_end()
             .to_owned(),
-        },
-        Ok(output) => ProgramState::Found {
-            path: shown_path,
-            source,
-            version: parse_version(
-                program.style,
-                &name,
-                &String::from_utf8_lossy(&output.stdout),
-            ),
-        },
-    };
-    ProgramStatus { name, state }
+        ));
+    }
+    Ok(parse_version(
+        program.style,
+        name,
+        &String::from_utf8_lossy(&output.stdout),
+    ))
 }
 
 /// Reads the version number from a program's version output, e.g. `103.0` or `9.0.2`.

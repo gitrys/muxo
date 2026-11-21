@@ -179,6 +179,8 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Die alte App ist Vorlage für Quellen und Ablauf (`electron/tool-updates/`): MKVToolNix von `mkvtoolnix.download` (ZIP und `sha256sums.txt`), ffmpeg von `gyan.dev` (nur die aktuelle Version abrufbar, Programme in `bin/`).
   - MKVToolNix unter 102.0 bekommt eine Warnung (Sicherheitskorrekturen in 101.0 und 102.0, laut alter App), ohne etwas zu blockieren.
+  - Abweichend von der alten App (Stufe 2b): Muxo installiert nur die Programme, die es braucht (`mkvmerge.exe`, `mkvpropedit.exe`, `bin/ffprobe.exe`, `bin/ffmpeg.exe`), nicht das ganze Paket mit GUI und Dokumentation; diese laufen einzeln (in Stufe 1 geprüft). Die Sicherung der ersetzten Dateien wird nach erfolgreicher Installation gelöscht; zu einer älteren Version zurückkehren gehört zu Später 4.
+  - Kontaktiert werden nur `mkvtoolnix.download` und `www.gyan.dev`, über HTTPS, auch nach Weiterleitungen (selbst verfolgt und je Schritt geprüft). Ohne passende veröffentlichte SHA-256 wird nichts installiert.
 
 ## D16 – Speicherort der Daten, Datenbank und Jobs
 

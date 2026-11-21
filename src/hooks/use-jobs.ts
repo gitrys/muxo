@@ -1,13 +1,23 @@
-import { useEffect, useState } from "react";
-import { commands, events, type JobsSnapshot_Serialize } from "@/bindings";
+import { useCallback, useEffect, useState } from "react";
+import {
+  commands,
+  events,
+  type AppError,
+  type JobsSnapshot_Serialize,
+  type ToolPackage,
+} from "@/bindings";
+
+type CommandResult = { status: "ok" } | { status: "error"; error: AppError };
 
 /**
- * The jobs as the backend reports them (first the snapshot, then `JobsChanged`). `error` is set
- * when the job system could not start, e.g. because the database could not be opened.
+ * The jobs as the backend reports them (first the snapshot, then `JobsChanged`), and the intents
+ * the UI may send. `error` is set when the job system could not start (e.g. the database could not
+ * be opened); `actionError` when the last install, cancel or retry was refused.
  */
 export function useJobs() {
   const [snapshot, setSnapshot] = useState<JobsSnapshot_Serialize | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -43,5 +53,30 @@ export function useJobs() {
     };
   }, []);
 
-  return { snapshot, error };
+  // The new state arrives with JobsChanged; here only a refusal needs to be shown.
+  const send = useCallback(async (call: () => Promise<CommandResult>) => {
+    setActionError(null);
+    try {
+      const result = await call();
+      if (result.status === "error") setActionError(result.error.message);
+    } catch (e: unknown) {
+      setActionError(`The request could not be sent: ${String(e)}`);
+    }
+  }, []);
+
+  const installTool = useCallback(
+    (pkg: ToolPackage) => send(() => commands.installTool(pkg)),
+    [send],
+  );
+  const cancelJob = useCallback((id: number) => send(() => commands.cancelJob(id)), [send]);
+  const retryJob = useCallback((id: number) => send(() => commands.retryJob(id)), [send]);
+
+  return {
+    jobs: snapshot?.jobs ?? [],
+    error,
+    actionError,
+    installTool,
+    cancelJob,
+    retryJob,
+  };
 }

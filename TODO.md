@@ -28,7 +28,7 @@
 - [ ] 9. Tools (D15), zuerst umsetzen:
   - [x] Stufe 1: MKVToolNix und ffmpeg finden, Version prüfen, Status und Hinweise anzeigen
   - [x] Stufe 2a: SQLite-Grundlage und Job-System (D16)
-  - [ ] Stufe 2b: Download und Installation unter Windows als erster Job, mit Anzeige in der Oberfläche
+  - [x] Stufe 2b: Download und Installation unter Windows als erster Job, mit Anzeige in der Oberfläche
 
 ## Nach dem MVP
 

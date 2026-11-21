@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
-import { commands } from "@/bindings";
+import { commands, type Job_Serialize } from "@/bindings";
 import { FileList } from "@/components/file-list";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
@@ -18,6 +18,7 @@ export default function App() {
   const { files, error, analysisMs, addFolder } = useLibrary();
   const tools = useTools();
   const jobs = useJobs();
+  useRecheckAfterInstall(jobs.jobs, tools.check);
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [renderMs, setRenderMs] = useState<number | null>(null);
@@ -111,6 +112,11 @@ export default function App() {
               checking={tools.checking}
               error={tools.error}
               onCheck={() => void tools.check()}
+              jobs={jobs.jobs}
+              actionError={jobs.actionError}
+              onInstall={(pkg) => void jobs.installTool(pkg)}
+              onCancel={(id) => void jobs.cancelJob(id)}
+              onRetry={(id) => void jobs.retryJob(id)}
             />
           ) : (
             <FileDetails file={selected} />
@@ -163,6 +169,22 @@ function FileDetails({ file }: { file: ReturnType<typeof useLibrary>["files"][nu
     case "ready":
       return <TrackTable fileName={file.name} tracks={file.status.tracks} />;
   }
+}
+
+/** Checks the tools again whenever a tool installation job newly succeeds. */
+function useRecheckAfterInstall(jobs: Job_Serialize[], check: () => void) {
+  const succeeded = jobs
+    .filter((job) => job.kind === "tool-install" && job.state === "succeeded")
+    .map((job) => job.id);
+  const key = succeeded.join(",");
+  const seen = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const ids = key === "" ? [] : key.split(",").map(Number);
+    const fresh = ids.some((id) => !seen.current.has(id));
+    seen.current = new Set(ids);
+    if (fresh) check();
+  }, [key, check]);
 }
 
 /** Tool state at a glance; the button text says the same in words. */

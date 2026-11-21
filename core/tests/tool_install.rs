@@ -1,0 +1,457 @@
+//! Tool installation without network: a test transport serves a zip built here from the real
+//! mkvmerge (tools/ on Windows, the PATH on Linux) and its checksum.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use muxo_core::AppError;
+use muxo_core::db::Db;
+use muxo_core::jobs::{JobKind, JobManager, JobState};
+use muxo_core::mkvmerge;
+use muxo_core::platform;
+use muxo_core::tool_install::{self, InstallEnv, JOB_KIND, Release, ToolInstallKind, Transport};
+use muxo_core::tools::{self, InstallSpec, Program, ToolPackage, VersionStyle};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Serves texts and files from memory; `gate` (if set) holds every request until it is opened.
+#[derive(Default)]
+struct FakeTransport {
+    texts: HashMap<String, String>,
+    files: HashMap<String, PathBuf>,
+    gate: Option<Arc<AtomicBool>>,
+}
+
+impl FakeTransport {
+    fn wait_for_gate(&self) {
+        if let Some(gate) = &self.gate {
+            let start = Instant::now();
+            while !gate.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+impl Transport for FakeTransport {
+    fn text(&self, url: &str) -> Result<String, AppError> {
+        self.wait_for_gate();
+        tool_install::check_url(url)?;
+        self.texts
+            .get(url)
+            .cloned()
+            .ok_or_else(|| AppError::ToolFailed(format!("{url} answered HTTP 404.")))
+    }
+
+    fn download(
+        &self,
+        url: &str,
+        destination: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), AppError> {
+        self.wait_for_gate();
+        tool_install::check_url(url)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AppError::Cancelled(
+                "The installation was cancelled.".to_owned(),
+            ));
+        }
+        let source = self
+            .files
+            .get(url)
+            .ok_or_else(|| AppError::ToolFailed(format!("{url} answered HTTP 404.")))?;
+        let length = fs::copy(source, destination).unwrap();
+        progress(length / 2, Some(length));
+        progress(length, Some(length));
+        Ok(())
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+const MKVMERGE: Program = Program {
+    tool: mkvmerge::TOOL,
+    style: VersionStyle::MkvToolNix,
+};
+
+/// The real mkvmerge and the version it reports.
+fn real_mkvmerge() -> (PathBuf, String) {
+    let path = platform::find_tool(&mkvmerge::TOOL, &[repo_root()])
+        .unwrap_or_else(|e| panic!("{e} These tests need mkvmerge, see tests/fixtures/README.md."));
+    let version = tools::read_version(&MKVMERGE, &path).unwrap().unwrap();
+    (path, version)
+}
+
+/// An installation of only mkvmerge, laid out like the MKVToolNix archive.
+fn spec() -> InstallSpec {
+    InstallSpec {
+        package: ToolPackage::MkvToolNix,
+        display_name: "MKVToolNix".to_owned(),
+        programs: vec![MKVMERGE],
+        archive_dir: String::new(),
+    }
+}
+
+fn exe() -> String {
+    platform::executable_name("mkvmerge")
+}
+
+/// `mkvtoolnix/<mkvmerge>` plus an unrelated file, like the real archive; returns path and SHA-256.
+fn build_archive(dir: &Path, program: &Path) -> (PathBuf, String) {
+    let path = dir.join("mkvtoolnix-test.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("mkvtoolnix/doc/README.txt", options)
+        .unwrap();
+    zip.write_all(b"not installed").unwrap();
+    zip.start_file(format!("mkvtoolnix/{}", exe()), options)
+        .unwrap();
+    zip.write_all(&fs::read(program).unwrap()).unwrap();
+    zip.finish().unwrap();
+    let hash = Sha256::digest(fs::read(&path).unwrap());
+    let hex = hash.iter().map(|b| format!("{b:02x}")).collect();
+    (path, hex)
+}
+
+const ARCHIVE_URL: &str = "https://mkvtoolnix.download/windows/releases/test/mkvtoolnix-test.zip";
+
+struct Setup {
+    dir: TempDir,
+    transport: FakeTransport,
+    release: Release,
+    program: PathBuf,
+}
+
+impl Setup {
+    fn new(name: &str) -> Setup {
+        let dir = TempDir::new(name);
+        let (program, version) = real_mkvmerge();
+        let (archive, sha256) = build_archive(&dir.0, &program);
+        let mut transport = FakeTransport::default();
+        transport.files.insert(ARCHIVE_URL.to_owned(), archive);
+        Setup {
+            release: Release {
+                version,
+                archive_url: ARCHIVE_URL.to_owned(),
+                archive_name: "mkvtoolnix-test.zip".to_owned(),
+                sha256,
+            },
+            dir,
+            transport,
+            program,
+        }
+    }
+
+    fn tools_root(&self) -> PathBuf {
+        self.dir.0.join("tools")
+    }
+
+    fn target(&self) -> PathBuf {
+        self.tools_root().join("mkvtoolnix").join(exe())
+    }
+
+    fn backup(&self) -> PathBuf {
+        self.tools_root().join("_backup").join("mkvtoolnix")
+    }
+
+    fn work_dir(&self) -> PathBuf {
+        self.dir.0.join("work")
+    }
+
+    fn install(&self, release: &Release, cancel: bool) -> (Result<(), AppError>, Vec<String>) {
+        let messages = Mutex::new(Vec::new());
+        let cancel = AtomicBool::new(cancel);
+        let progress = |_: Option<f64>, message: &str| {
+            messages.lock().unwrap().push(message.to_owned());
+        };
+        let result = tool_install::install(
+            &spec(),
+            release,
+            &InstallEnv {
+                transport: &self.transport,
+                tools_root: &self.tools_root(),
+                work_dir: &self.work_dir(),
+                cancel: &cancel,
+                progress: &progress,
+            },
+        );
+        (result, messages.into_inner().unwrap())
+    }
+
+    fn write_old_program(&self) {
+        fs::create_dir_all(self.target().parent().unwrap()).unwrap();
+        fs::write(self.target(), b"old program").unwrap();
+    }
+}
+
+#[test]
+fn installs_into_an_empty_tools_folder() {
+    let setup = Setup::new("install-empty");
+    let (result, messages) = setup.install(&setup.release, false);
+    result.unwrap();
+
+    assert_eq!(
+        fs::read(setup.target()).unwrap(),
+        fs::read(&setup.program).unwrap()
+    );
+    // Only the planned program is installed, nothing else from the archive.
+    assert!(!setup.tools_root().join("mkvtoolnix").join("doc").exists());
+    assert!(!setup.backup().exists());
+    // No empty tools/_backup is left behind either.
+    assert!(!setup.tools_root().join("_backup").exists());
+    assert!(!setup.work_dir().exists());
+    assert!(messages.iter().any(|m| m.contains("100 %")), "{messages:?}");
+    assert!(
+        messages.iter().any(|m| m.starts_with("Testing")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn replaces_an_existing_program_and_drops_the_backup() {
+    let setup = Setup::new("install-replace");
+    setup.write_old_program();
+    setup.install(&setup.release, false).0.unwrap();
+
+    assert_eq!(
+        fs::read(setup.target()).unwrap(),
+        fs::read(&setup.program).unwrap()
+    );
+    assert!(!setup.backup().exists());
+}
+
+#[test]
+fn a_wrong_checksum_changes_nothing() {
+    let setup = Setup::new("install-checksum");
+    setup.write_old_program();
+    let release = Release {
+        sha256: "0".repeat(64),
+        ..setup.release.clone()
+    };
+    let error = setup.install(&release, false).0.unwrap_err();
+
+    assert!(
+        matches!(&error, AppError::ToolFailed(m) if m.contains("checksum") && m.contains("Nothing was installed")),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(setup.target()).unwrap(), b"old program");
+    assert!(!setup.backup().exists());
+}
+
+#[test]
+fn a_failed_probe_restores_the_previous_program() {
+    let setup = Setup::new("install-probe");
+    setup.write_old_program();
+    // The archive holds the real mkvmerge, which does not report this version.
+    let release = Release {
+        version: "999.0".to_owned(),
+        ..setup.release.clone()
+    };
+    let error = setup.install(&release, false).0.unwrap_err();
+
+    assert!(
+        matches!(&error, AppError::ToolFailed(m) if m.contains("instead of 999.0") && m.contains("restored")),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(setup.target()).unwrap(), b"old program");
+    assert!(!setup.backup().exists());
+}
+
+#[test]
+fn a_failed_probe_removes_a_program_that_was_not_there_before() {
+    let setup = Setup::new("install-probe-new");
+    let release = Release {
+        version: "999.0".to_owned(),
+        ..setup.release.clone()
+    };
+    assert!(setup.install(&release, false).0.is_err());
+    assert!(!setup.target().exists());
+}
+
+#[test]
+fn a_cancelled_installation_changes_nothing() {
+    let setup = Setup::new("install-cancel");
+    setup.write_old_program();
+    let error = setup.install(&setup.release, true).0.unwrap_err();
+
+    assert!(matches!(error, AppError::Cancelled(_)), "{error:?}");
+    assert_eq!(fs::read(setup.target()).unwrap(), b"old program");
+    assert!(!setup.work_dir().exists());
+}
+
+/// What a crash between "copy" and "drop the marker" leaves behind.
+fn leave_pending_marker(setup: &Setup, marker: serde_json::Value) {
+    fs::create_dir_all(setup.target().parent().unwrap()).unwrap();
+    fs::write(setup.target(), b"half installed").unwrap();
+    fs::write(
+        setup.tools_root().join("mkvtoolnix").join("added.txt"),
+        b"x",
+    )
+    .unwrap();
+    let saved = setup.backup().join("mkvtoolnix").join(exe());
+    fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    fs::write(&saved, b"old program").unwrap();
+    fs::write(setup.backup().join("install.json"), marker.to_string()).unwrap();
+}
+
+#[test]
+fn a_pending_installation_is_restored() {
+    let setup = Setup::new("install-pending");
+    leave_pending_marker(
+        &setup,
+        json!({
+            "overwritten": [format!("mkvtoolnix/{}", exe())],
+            "created": ["mkvtoolnix/added.txt"]
+        }),
+    );
+
+    assert!(tool_install::restore_pending(&setup.tools_root(), ToolPackage::MkvToolNix).unwrap());
+    assert_eq!(fs::read(setup.target()).unwrap(), b"old program");
+    assert!(
+        !setup
+            .tools_root()
+            .join("mkvtoolnix")
+            .join("added.txt")
+            .exists()
+    );
+    assert!(!setup.backup().exists());
+    assert!(!setup.tools_root().join("_backup").exists());
+    // Nothing pending any more.
+    assert!(!tool_install::restore_pending(&setup.tools_root(), ToolPackage::MkvToolNix).unwrap());
+}
+
+#[test]
+fn a_marker_with_a_path_outside_the_tools_folder_is_refused() {
+    let setup = Setup::new("install-marker-path");
+    leave_pending_marker(
+        &setup,
+        json!({ "overwritten": [], "created": ["../../outside.txt"] }),
+    );
+    let outside = setup.dir.0.join("outside.txt");
+    fs::write(&outside, b"keep me").unwrap();
+
+    assert!(tool_install::restore_pending(&setup.tools_root(), ToolPackage::MkvToolNix).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep me");
+}
+
+#[test]
+fn the_job_kind_restores_an_interrupted_installation() {
+    let setup = Setup::new("install-recover");
+    leave_pending_marker(
+        &setup,
+        json!({ "overwritten": [format!("mkvtoolnix/{}", exe())], "created": [] }),
+    );
+    let kind = ToolInstallKind::new(
+        Arc::new(FakeTransport::default()),
+        setup.tools_root(),
+        setup.dir.0.join("temp"),
+    );
+
+    kind.recover(&json!({ "package": "mkvtoolnix" })).unwrap();
+    assert_eq!(fs::read(setup.target()).unwrap(), b"old program");
+}
+
+#[test]
+fn installation_jobs_are_refused_on_linux_and_not_queued_twice_on_windows() {
+    let dir = TempDir::new("install-enqueue");
+    let gate = Arc::new(AtomicBool::new(false));
+    let transport = FakeTransport {
+        gate: Some(Arc::clone(&gate)),
+        ..FakeTransport::default()
+    };
+    let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ToolInstallKind::new(
+        Arc::new(transport),
+        dir.0.join("tools"),
+        dir.0.join("temp"),
+    ))];
+    let (sender, snapshots) = mpsc::channel();
+    let jobs = JobManager::start(Arc::new(Db::open_in(&dir.0).unwrap()), kinds, move |s| {
+        let _ = sender.send(s);
+    })
+    .unwrap();
+
+    let first = tool_install::enqueue_install(&jobs, ToolPackage::MkvToolNix);
+    if cfg!(windows) {
+        let id = first.unwrap();
+        let second = tool_install::enqueue_install(&jobs, ToolPackage::MkvToolNix);
+        assert!(
+            matches!(&second, Err(AppError::InvalidState(m)) if m.contains("already being installed")),
+            "{second:?}"
+        );
+        // Another package is not blocked.
+        assert!(tool_install::enqueue_install(&jobs, ToolPackage::Ffmpeg).is_ok());
+        let job = jobs
+            .snapshot()
+            .unwrap()
+            .jobs
+            .into_iter()
+            .find(|j| j.id == id)
+            .unwrap();
+        assert_eq!(job.kind, JOB_KIND);
+        assert_eq!(job.subject.as_deref(), Some("mkvtoolnix"));
+
+        // Cancel while the job waits for the network; it ends as cancelled, not failed.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while jobs
+            .snapshot()
+            .unwrap()
+            .jobs
+            .iter()
+            .find(|j| j.id == id)
+            .unwrap()
+            .state
+            != JobState::Running
+        {
+            assert!(Instant::now() < deadline, "the job never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        jobs.cancel(id).unwrap();
+        gate.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = snapshots.recv_timeout(Duration::from_secs(10)).unwrap();
+            if snapshot
+                .jobs
+                .iter()
+                .any(|j| j.id == id && j.state == JobState::Cancelled)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the job was not cancelled");
+        }
+    } else {
+        assert!(
+            matches!(&first, Err(AppError::InvalidState(m)) if m.contains("only on Windows")),
+            "{first:?}"
+        );
+        assert!(jobs.snapshot().unwrap().jobs.is_empty());
+    }
+    gate.store(true, Ordering::Relaxed);
+    jobs.shutdown();
+}

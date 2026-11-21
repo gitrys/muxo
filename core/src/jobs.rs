@@ -22,7 +22,8 @@ use crate::db::{Db, TableMigrations};
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "jobs",
-    steps: &["CREATE TABLE jobs (
+    steps: &[
+        "CREATE TABLE jobs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL,
         title TEXT NOT NULL,
@@ -34,7 +35,10 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         attempts INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
-    );"],
+    );",
+        // What the job works on, e.g. the tool package; lets the UI and duplicate checks find it.
+        "ALTER TABLE jobs ADD COLUMN subject TEXT;",
+    ],
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -81,8 +85,10 @@ pub struct Job {
     pub id: u32,
     /// Which [`JobKind`] runs it, e.g. `tool-install`.
     pub kind: String,
-    /// Shown to the user, e.g. "Install MKVToolNix 103.0".
+    /// Shown to the user, e.g. "Install MKVToolNix".
     pub title: String,
+    /// What the job works on, e.g. `mkvtoolnix` for a tool installation.
+    pub subject: Option<String>,
     pub state: JobState,
     /// 0.0 to 1.0 while running, when the kind knows it.
     pub progress: Option<f64>,
@@ -234,6 +240,7 @@ impl JobManager {
         &self,
         kind: &str,
         title: &str,
+        subject: Option<&str>,
         params: &impl Serialize,
     ) -> Result<u32, AppError> {
         if !self.inner.kinds.contains_key(kind) {
@@ -244,9 +251,9 @@ impl JobManager {
         let now = now_ms();
         let id = self.inner.db.write(|t| {
             t.execute(
-                "INSERT INTO jobs (kind, title, params, state, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![kind, title, params, JobState::Queued.as_str(), now],
+                "INSERT INTO jobs (kind, title, subject, params, state, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![kind, title, subject, params, JobState::Queued.as_str(), now],
             )?;
             Ok(t.last_insert_rowid())
         })?;
@@ -321,6 +328,24 @@ impl JobManager {
         self.inner.snapshot()
     }
 
+    /// The id of a queued or running job of `kind` for `subject`, if there is one.
+    pub fn find_active(&self, kind: &str, subject: &str) -> Result<Option<u32>, AppError> {
+        self.inner.db.read(|c| {
+            c.query_row(
+                "SELECT id FROM jobs WHERE kind = ?1 AND subject = ?2 AND state IN (?3, ?4)
+                 ORDER BY id LIMIT 1",
+                params![
+                    kind,
+                    subject,
+                    JobState::Queued.as_str(),
+                    JobState::Running.as_str()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
     /// Stops the worker after the running job (if any) has ended, and waits for it.
     pub fn shutdown(&self) {
         {
@@ -354,7 +379,7 @@ impl Inner {
         let jobs = self.db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT id, kind, title, state, progress, message, error, attempts, created_at,
-                        updated_at
+                        updated_at, subject
                  FROM jobs ORDER BY id DESC",
             )?;
             statement
@@ -580,6 +605,7 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         id: row.get(0)?,
         kind: row.get(1)?,
         title: row.get(2)?,
+        subject: row.get(10)?,
         state,
         progress: row.get(4)?,
         message: row.get(5)?,

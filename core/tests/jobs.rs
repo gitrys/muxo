@@ -150,11 +150,76 @@ fn database_is_created_migrated_and_reopened() {
     let dir = TempDir::new("db-open");
     let db = Db::open_in(&dir.0).unwrap();
     assert!(dir.0.join(db::FILE_NAME).is_file());
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 1);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 2);
     drop(db);
 
     let db = Db::open_in(&dir.0).unwrap();
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 1);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 2);
+}
+
+#[test]
+fn database_from_stage_2a_is_migrated_and_keeps_its_jobs() {
+    let dir = TempDir::new("db-migrate");
+    // Exactly what stage 2a created: jobs at version 1, with one finished job.
+    {
+        let c = rusqlite::Connection::open(dir.0.join(db::FILE_NAME)).unwrap();
+        c.execute_batch(
+            "CREATE TABLE schema_versions (table_name TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL);
+             INSERT INTO schema_versions VALUES ('jobs', 1);",
+        )
+        .unwrap();
+        c.execute_batch(muxo_core::jobs::MIGRATIONS.steps[0])
+            .unwrap();
+        c.execute(
+            "INSERT INTO jobs (kind, title, params, state, attempts, created_at, updated_at)
+             VALUES ('succeed', 'Old job', '{}', 'succeeded', 1, 5, 6)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 2);
+    let jobs = start(Arc::clone(&db));
+    let snapshot = jobs.manager.snapshot().unwrap();
+    assert_eq!(snapshot.jobs.len(), 1);
+    assert_eq!(snapshot.jobs[0].title, "Old job");
+    assert_eq!(snapshot.jobs[0].subject, None);
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn find_active_finds_queued_and_running_jobs_by_subject() {
+    let dir = TempDir::new("job-find-active");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let running = jobs
+        .manager
+        .enqueue("wait", "Long job", Some("a"), &json!({}))
+        .unwrap();
+    let queued = jobs
+        .manager
+        .enqueue("succeed", "Next job", Some("b"), &json!({}))
+        .unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Running)
+    });
+
+    assert_eq!(
+        jobs.manager.find_active("wait", "a").unwrap(),
+        Some(running)
+    );
+    assert_eq!(
+        jobs.manager.find_active("succeed", "b").unwrap(),
+        Some(queued)
+    );
+    assert_eq!(jobs.manager.find_active("wait", "b").unwrap(), None);
+
+    jobs.manager.cancel(running).unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Cancelled)
+    });
+    assert_eq!(jobs.manager.find_active("wait", "a").unwrap(), None);
+    jobs.manager.shutdown();
 }
 
 #[test]
@@ -196,7 +261,7 @@ fn job_runs_to_success_and_reports_progress() {
     let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
     let id = jobs
         .manager
-        .enqueue("succeed", "Test job", &json!({ "file": "a.mkv" }))
+        .enqueue("succeed", "Test job", None, &json!({ "file": "a.mkv" }))
         .unwrap();
 
     let (done, seen) = wait_for(&jobs.snapshots, |s| {
@@ -220,7 +285,7 @@ fn failed_job_keeps_its_error_and_can_be_retried() {
     let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
     let id = jobs
         .manager
-        .enqueue("fail", "Failing job", &json!({}))
+        .enqueue("fail", "Failing job", None, &json!({}))
         .unwrap();
 
     let (failed, _) = wait_for(&jobs.snapshots, |s| {
@@ -255,11 +320,11 @@ fn running_and_queued_jobs_can_be_cancelled() {
     let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
     let running = jobs
         .manager
-        .enqueue("wait", "Long job", &json!({}))
+        .enqueue("wait", "Long job", None, &json!({}))
         .unwrap();
     let queued = jobs
         .manager
-        .enqueue("succeed", "Next job", &json!({}))
+        .enqueue("succeed", "Next job", None, &json!({}))
         .unwrap();
     wait_for(&jobs.snapshots, |s| {
         state_of(s, running) == Some(JobState::Running)
@@ -291,11 +356,11 @@ fn a_panicking_job_fails_and_the_worker_goes_on() {
     let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
     let panics = jobs
         .manager
-        .enqueue("panic", "Panicking job", &json!({}))
+        .enqueue("panic", "Panicking job", None, &json!({}))
         .unwrap();
     let next = jobs
         .manager
-        .enqueue("succeed", "Next job", &json!({}))
+        .enqueue("succeed", "Next job", None, &json!({}))
         .unwrap();
 
     let (done, _) = wait_for(&jobs.snapshots, |s| {
@@ -318,7 +383,7 @@ fn unknown_job_kind_is_refused() {
     let dir = TempDir::new("job-unknown");
     let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
     assert!(matches!(
-        jobs.manager.enqueue("no-such-kind", "x", &json!({})),
+        jobs.manager.enqueue("no-such-kind", "x", None, &json!({})),
         Err(AppError::Internal(_))
     ));
     jobs.manager.shutdown();
