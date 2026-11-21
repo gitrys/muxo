@@ -135,3 +135,29 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Unter Windows linkt `src-tauri/build.rs` Tauris App-Manifest in alle Ziele (auch Test-Binaries), sonst starten Tests mit `STATUS_ENTRYPOINT_NOT_FOUND` nicht.
   - Der Build bestätigt die Token-Übersetzung aus D11 (`rounded-lg` → `var(--radius)`, Farben → `hsl(var(--…))`); die Sichtkontrolle im Fenster steht noch aus.
   - `cn()` kennt `rounded-pill` als Radius-Klasse (in der alten App fehlte das, dort blieben `rounded-md` und `rounded-pill` beide stehen).
+
+## D14 – Tauri bleibt (Ergebnis des Machbarkeitstests)
+
+*2026-11-21*
+
+- **Entscheidung:** Muxo bleibt bei Tauri; Avalonia (D3) wird nicht weiterverfolgt. Der Test auf einem echten Linux-Desktop wird verschoben und muss vor der ersten Linux-Veröffentlichung stattfinden. Das ersetzt den Satz in D9, nach dem dieser Test vor der endgültigen Entscheidung über Tauri kommt.
+- **Begründung:**
+  - Gemessen mit der Dateiliste und Spurtabelle aus dem Machbarkeitstest (Commit `a4a14e9`), Ordner `tests/fixtures/` mit 26 Dateien und 413 Spuren, Werte aus der Fußzeile der App:
+
+    | | Windows 11 | Linux (WSL2, Ubuntu 26.04, WSLg/Wayland) |
+    |---|---|---|
+    | Analyse aller Dateien (`mkvmerge -J`, nacheinander) | 1203 ms | 657 ms und 639 ms |
+    | Tabelle sichtbar nach Klick auf eine Datei | 4 ms (Datei nicht festgehalten) | 55 ms (`many-tracks.mkv`, 251 Zeilen) |
+    | Darstellung, Ordnerdialog, Icons | keine Mängel gemeldet | gut (hell, WSLg hat keine Hell/Dunkel-Einstellung) |
+    | Fenstergröße ändern | keine Mängel gemeldet | Fenster wird schwarz; mit `WEBKIT_DISABLE_DMABUF_RENDERER=1` gut |
+    | Scrollen | nicht gesondert bewertet | zäh, auch ohne DMA-BUF-Renderer |
+    | Fensterrahmen | keine Mängel gemeldet | schwarzer Rand um das Fenster |
+
+  - Die Linux-Mängel sind unter WSLg nicht von WSL zu trennen: Mesa findet dort keinen GPU-Treiber für WebKit (`failed to create dri2 screen`, auch nachdem der Nutzer in den Gruppen `video` und `render` ist), und WSLg überträgt jedes Bild per RDP an Windows. Ein Headless-Server oder eine VM hätte dieselben Störfaktoren.
+  - Windows ist die Hauptplattform des Nutzers; dort wurden keine Mängel gemeldet. Auch unter WSLg bleibt die Tabelle unter 100 ms.
+  - Fällt Linux später durch, ist nur die Oberfläche betroffen: `core` hängt nicht von Tauri ab (D3).
+- **Folgen:**
+  - Der Test auf einem echten Linux-Desktop (Live-USB reicht) steht in `TODO.md`. Er prüft Scrollen, Fenstergröße mit dem normalen Renderer und den Fensterrahmen. Ist das Scrollen dort zäh oder wird das Fenster schwarz, wird D3 neu bewertet.
+  - **[OFFEN]** Ob Muxo `WEBKIT_DISABLE_DMABUF_RENDERER=1` selbst setzt (immer unter Linux, nur unter WSL oder gar nicht), entscheidet der Test auf dem echten Desktop.
+  - Plattform-Unterschiede zeigen sich schon bei den Tools: MKVToolNix nennt seine Übersetzungen unter Windows `en`, unter Linux `en_US` (geprüft mit v103 auf beiden, v97 unter Linux; Commit `ee6a590`). `core` und seine Tests laufen auf beiden Systemen.
+  - `npm ci` scheitert unter Linux mit npm 11.19.1 an der unter Windows mit npm 11.6.2 erzeugten `package-lock.json` (`Missing: @emnapi/core`); mit npm 11.6.2 läuft es durch. Die npm-Version ist noch nicht festgelegt.

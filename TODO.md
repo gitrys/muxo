@@ -13,12 +13,12 @@
 - [x] 9. `.gitignore` ergänzt; privates GitHub-Repo `gitrys/muxo`
 - [x] 10. Testdateien in `tests/fixtures/`
 - [x] 11. Tauri-Grundgerüst mit `core/` und `src-tauri/`, Commands über `tauri-specta`; Fenster unter Windows geprüft
-- [ ] 12. Machbarkeitstest: Dateiliste und Spurtabelle (`mkvmerge -J`, 200+ Zeilen) unter Windows und Linux (WSL, Wayland), danach kurz auf einem echten Linux-Desktop; Entscheidung Tauri oder Avalonia (D3)
+- [x] 12. Machbarkeitstest: Dateiliste und Spurtabelle (`mkvmerge -J`, 200+ Zeilen) unter Windows und Linux (WSL, Wayland); Tauri bleibt (D14)
 
 ## MVP (`PROJECT_BRIEF.md`, Abschnitt 2)
 
 - [ ] 1. Ordner und Dateien einlesen
-- [ ] 2. Spuren analysieren (`mkvmerge -J` und `ffprobe`)
+- [ ] 2. Spuren analysieren (`mkvmerge -J` und `ffprobe`); dabei mehrere Dateien parallel analysieren (Windows-Test: 26 Dateien in 1203 ms, ca. 46 ms je Datei, nacheinander)
 - [ ] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
 - [ ] 4. Remux als Job im Backend
 - [ ] 5. Quick-Edit mit `mkvpropedit`
@@ -31,4 +31,5 @@
 - [ ] ta_01 UX-Flows prüfen
 - [ ] ta_06 Code-Architektur-Audit
 - [ ] ta_07 Performance-Check
+- [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - [ ] Changelog ab dem ersten nutzbaren Build: aus den Commit-Nachrichten erzeugen (z. B. `git-cliff`), nicht von Hand pflegen
