@@ -341,6 +341,47 @@ foreach ($name in @("Another Show 1x01.mkv", "another.show.s01e02.mkv")) {
   )
 }
 
+# 7d. Language variants for freely defined language profiles (docs/decisions.md, D12): IETF tags with region
+#     and script, a language without an ISO 639-2 code (yue), track titles in their own script.
+Invoke-Mkv (Join-Path $Edge "language-variants.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:pt-BR", "--track-name", "0:Português (Brasil)", $audEn20,
+  "--language", "0:pt", "--track-name", "0:Português (Portugal)", "--default-track-flag", "0:no", $audDe20,
+  "--language", "0:es-419", "--track-name", "0:Español (Latinoamérica)", "--default-track-flag", "0:no", $audFr20,
+  "--language", "0:es-ES", "--track-name", "0:Español (España)", "--default-track-flag", "0:no", $audEn20,
+  "--language", "0:pt-BR", "--track-name", "0:Português (Brasil)", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-pt-br" "Legenda em português"),
+  "--language", "0:es-419", "--track-name", "0:Español (Latinoamérica)", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-es-419" "Subtítulo latino"),
+  "--language", "0:zh-Hans", "--track-name", "0:中文（简体）", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-zh-hans" "简体中文字幕"),
+  "--language", "0:zh-Hant", "--track-name", "0:中文（繁體）", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-zh-hant" "繁體中文字幕"),
+  "--language", "0:yue", "--track-name", "0:粵語", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-yue" "粵語字幕"),
+  "--language", "0:de-CH", "--track-name", "0:Deutsch (Schweiz)", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-de-ch" "Schweizer Untertitel"),
+  "--language", "0:ar", "--track-name", "0:العربية", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-ar" "ترجمة عربية"),
+  "--language", "0:ja", "--track-name", "0:日本語", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-ja" "日本語字幕"),
+  "--language", "0:ko", "--track-name", "0:한국어", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-ko" "한국어 자막"),
+  "--language", "0:ru", "--track-name", "0:Русский", "--default-track-flag", "0:no", (New-WorkSrt "e-lv-ru" "Русские субтитры")
+)
+
+# 7e. Original language (French) not present in the file: only English and German tracks.
+Invoke-Mkv (Join-Path $Edge "original-missing.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:ger", "--track-name", "0:Deutsch 2.0", "--default-track-flag", "0:no", $audDe20,
+  "--language", "0:eng", "--track-name", "0:English", "--default-track-flag", "0:no", (New-WorkSrt "e-om-en" "Dubbed from French"),
+  "--language", "0:ger", "--track-name", "0:Deutsch", "--default-track-flag", "0:no", (New-WorkSrt "e-om-de" "Aus dem Französischen")
+)
+
+# 7f. Chinese original: Mandarin audio with original flag, Cantonese and English dubs, subtitles in
+#     Simplified and Traditional script. (zh-Hans/zh-Hant name a script, so they fit subtitles, not audio.)
+Invoke-Mkv (Join-Path $Edge "original-zh.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:zh", "--track-name", "0:普通话", "--original-flag", "0:yes", $audEn20,
+  "--language", "0:yue", "--track-name", "0:粵語", "--default-track-flag", "0:no", $audDe20,
+  "--language", "0:eng", "--track-name", "0:English 2.0", "--default-track-flag", "0:no", $audFr20,
+  "--language", "0:zh-Hans", "--track-name", "0:简体中文", "--default-track-flag", "0:no", (New-WorkSrt "e-ozh-hans" "简体中文字幕"),
+  "--language", "0:zh-Hant", "--track-name", "0:繁體中文", "--default-track-flag", "0:no", (New-WorkSrt "e-ozh-hant" "繁體中文字幕"),
+  "--language", "0:eng", "--track-name", "0:English", "--default-track-flag", "0:no", (New-WorkSrt "e-ozh-en" "English subtitle")
+)
+
 # 8. Broken files: an MKV cut off halfway (interrupted copy) and a text file with .mkv extension.
 $Broken = Join-Path $Edge "broken"
 New-Item -ItemType Directory -Force -Path $Broken | Out-Null
@@ -381,6 +422,11 @@ $sidecars = [ordered]@{
   "patterns/Movie.de.full.srt"   = @("German full via filename", 1)
   "patterns/Movie.eng.srt"       = @("English eng code in filename", 1)
   "patterns/Movie.sub"           = @("Sub extension without language tag", 1)
+  "patterns/Movie.de.srt"        = @("German, ISO 639-1 code de", 1)
+  "patterns/Movie.ger.srt"       = @("German, ISO 639-2/B code ger", 1)
+  "patterns/Movie.deu.srt"       = @("German, ISO 639-2/T code deu", 1)
+  "patterns/Movie.pt-BR.srt"     = @("Português do Brasil, IETF tag pt-BR", 1)
+  "patterns/Movie.zh-Hant.srt"   = @("繁體中文, IETF tag zh-Hant", 1)
   "batch/batch-en-01.srt" = @("Batch English subtitle 1", 1)
   "batch/batch-en-02.srt" = @("Batch English subtitle 2", 1)
   "batch/batch-de-01.srt" = @("Batch German subtitle 1", 1)

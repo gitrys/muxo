@@ -13,7 +13,7 @@ pwsh tests/fixtures/build-fixtures.ps1 -Clean
 - Braucht **ffmpeg** und **mkvmerge**: aus `$env:FFMPEG` / `$env:MKVMERGE`, sonst aus dem PATH, sonst aus `tools/` im Repository.
 - Dauer: wenige Sekunden. `-Clean` löscht vorher Zwischendateien (`.work/`) und alle erzeugten Dateien.
 - **Byte-gleiche Ausgabe** bei gleichen Werkzeug-Versionen (ffmpeg `-bitexact`, mkvmerge `--deterministic`). Ein erneuter Lauf ändert also nichts in Git. Mit anderen Versionen ändern sich die Bytes, nicht der Inhalt.
-- Erzeugt und geprüft am 2026-11-21 mit ffmpeg 7.1.1 und mkvmerge v103.0: 42 Dateien, 4,37 MB.
+- Erzeugt und geprüft am 2026-11-21 mit ffmpeg 7.1.1 und mkvmerge v103.0: 61 Dateien, 6,77 MB.
 
 Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge laufen (auch in CI). Wer eine Datei ändert, ändert das Skript und erzeugt neu, nie die Datei von Hand.
 
@@ -43,18 +43,23 @@ Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge lauf
 | `series/Test Show/Season 01/…S01E03 - Third Episode.mkv` | Folge **ohne deutsche Tonspur** (weicht innerhalb der Staffel ab) |
 | `series/Test Show/Season 02/…S02E01`, `…S02E02-E03 - Double Feature.mkv` | zweite Staffel; **Doppelfolge** |
 | `series/Another Show (2019)/Another Show 1x01.mkv`, `another.show.s01e02.mkv` | zweite Serie **ohne Staffelordner**; Namensmuster `1x01` und klein mit Punkten; Englisch zuerst, Deutsch als Zweitsprache |
+| `language-variants.mkv` | Sprachvarianten für frei festlegbare Profile (D12): Audio `pt-BR`/`pt`, `es-419`/`es-ES`; Untertitel `pt-BR`, `es-419`, `zh-Hans`, `zh-Hant`, `yue`, `de-CH`, `ar`, `ja`, `ko`, `ru` mit Titeln in eigener Schrift |
+| `original-missing.mkv` | Originalsprache (gedacht: Französisch) **fehlt in der Datei**; nur Englisch und Deutsch |
+| `original-zh.mkv` | chinesisches Original: Mandarin (`zh`, Original-Flag), Kantonesisch (`yue`), Englisch; Untertitel `zh-Hans`, `zh-Hant`, Englisch |
 | `broken/truncated.mkv` | nach der Hälfte abgeschnitten (abgebrochene Kopie): Kopf lesbar, Daten unvollständig |
 | `broken/not-a-video.mkv` | Textdatei mit `.mkv`-Endung |
 | `bitmap-subs.mkv` | nur mit eigenen Quellen, siehe unten |
 
 Hinweis zu den Flags: Wo das Skript kein Default-Flag setzt, setzt mkvmerge es selbst auf „ja“. Das entspricht echten Dateien und ist gewollt.
 
+Hinweis zu den Sprachcodes: Matroska speichert je Spur einen alten Code (ISO 639-2, `language`) und einen IETF-Tag (`language_ietf`). Der alte Code verliert Region und Schrift (`pt-BR` → `por`, `zh-Hant` → `chi`) und kennt manche Sprachen gar nicht: Kantonesisch (`yue`) wird dort zu `chi`, also nicht von Mandarin unterscheidbar. Geprüft mit `mkvmerge -J`. Sprachprofile müssen deshalb den IETF-Tag auswerten und den alten Code nur als Rückfall nehmen.
+
 ## `subs/`: Untertitel zum Hinzufügen von außen
 
 | Pfad | Prüft |
 |---|---|
 | `en/`, `de/`, `fr/`, `es/` | Full, Forced, SDH, Commentary je Sprache; `en/multi-cue.srt` mit 5 Einträgen; `en/no-hi.srt` für HI-Entfernung |
-| `patterns/` | Sprache und Art aus dem Dateinamen (`Movie.en.forced.srt`, `Movie.eng.srt` …), `.sub` ohne Sprache, UTF-8 mit BOM |
+| `patterns/` | Sprache und Art aus dem Dateinamen (`Movie.en.forced.srt`, `Movie.eng.srt` …), `.sub` ohne Sprache, UTF-8 mit BOM; dieselbe Sprache als `de`, `ger` und `deu`; IETF-Tags `pt-BR` und `zh-Hant` im Namen |
 | `batch/` | mehrere Dateien auf einmal |
 | `series/` | Folgen-Namen passend zu den Serien in `edge/series/` (`S01E01`, `S02E02-E03`, `1x01`, `s01e02`); `S01E04` hat absichtlich kein passendes Video |
 | `duplicates/` | gleicher Name als SRT und ASS |
