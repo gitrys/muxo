@@ -1,0 +1,366 @@
+# Builds the test media in tests/fixtures: short MKVs (5 s black video, silent audio, text subtitles) and
+# sidecar subtitle files. Ported from MKV Track Worker (test-media/build-*.ps1) and merged into one script.
+#
+#   movies/  track layouts for the proposal rules (language columns, subtitle kinds, channels, formats)
+#   edge/    edge cases (other original language, wrong tags, codecs, flags, attachment + chapters,
+#            real-world titles, many languages, non-ASCII name, series, broken files)
+#   subs/    sidecar subtitles for "add external subtitles"
+#
+# Output is byte-identical for the same ffmpeg and mkvmerge versions (ffmpeg -bitexact, mkvmerge
+# --deterministic), so re-running does not change the committed files.
+#
+# Tools: $env:FFMPEG / $env:MKVMERGE, otherwise PATH, otherwise the repository's tools/ folder.
+# Bitmap subtitles (PGS/VobSub) cannot be generated from text: put your own *.sup or *.idx + *.sub into
+# tests/fixtures/sources/ (never committed) to get edge/bitmap-subs.mkv.
+#
+# Usage:  pwsh tests/fixtures/build-fixtures.ps1 [-Clean]
+#         -Clean deletes the intermediate files and all generated output before building.
+param([switch]$Clean)
+
+$ErrorActionPreference = "Stop"
+
+$Root     = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $Root)
+$Movies   = Join-Path $Root "movies"
+$Edge     = Join-Path $Root "edge"
+$Subs     = Join-Path $Root "subs"
+$Sources  = Join-Path $Root "sources"
+$Work     = Join-Path $Root ".work"
+$Seed     = "muxo-fixtures"
+
+if ($Clean) {
+  foreach ($dir in @($Work, $Movies, $Edge, $Subs)) {
+    if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+  }
+}
+New-Item -ItemType Directory -Force -Path $Movies, $Edge, $Subs, $Work | Out-Null
+
+function Resolve-Tool([string]$Name, [string[]]$Candidates) {
+  $fromEnv = (Get-Item "env:$($Name.ToUpper())" -ErrorAction SilentlyContinue).Value
+  if ($fromEnv -and (Test-Path $fromEnv)) { return $fromEnv }
+
+  $onPath = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($onPath) { return $onPath.Source }
+
+  foreach ($c in $Candidates) {
+    $p = Join-Path $RepoRoot $c
+    if (Test-Path $p) { return $p }
+  }
+  throw "Could not find $Name. Set `$env:$($Name.ToUpper()) or put it on PATH."
+}
+
+$Ffmpeg   = Resolve-Tool "ffmpeg"   @("tools/ffmpeg/bin/ffmpeg.exe", "tools/ffmpeg/bin/ffmpeg")
+$Mkvmerge = Resolve-Tool "mkvmerge" @("tools/mkvtoolnix/mkvmerge.exe", "tools/mkvtoolnix/mkvmerge")
+Write-Host "ffmpeg:   $Ffmpeg"
+Write-Host "mkvmerge: $Mkvmerge"
+
+# --- Text files: UTF-8 without BOM (unless asked), CRLF line endings, identical on every OS ---
+
+$Utf8NoBom = New-Object System.Text.UTF8Encoding $false
+$Utf8Bom   = New-Object System.Text.UTF8Encoding $true
+
+function Write-TextFile([string]$Path, [string[]]$Lines, [switch]$Bom) {
+  $dir = Split-Path -Parent $Path
+  if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+  $text = ($Lines -join "`r`n") + "`r`n"
+  $encoding = if ($Bom) { $Utf8Bom } else { $Utf8NoBom }
+  [System.IO.File]::WriteAllText($Path, $text, $encoding)
+}
+
+function Write-Srt([string]$Path, [string]$Text, [int]$CueCount = 1, [switch]$Bom) {
+  $lines = @()
+  for ($i = 1; $i -le $CueCount; $i++) {
+    $start = [TimeSpan]::FromSeconds(($i - 1) * 4 + 1).ToString("hh\:mm\:ss\,fff")
+    $end   = [TimeSpan]::FromSeconds(($i - 1) * 4 + 4).ToString("hh\:mm\:ss\,fff")
+    $cue   = if ($CueCount -eq 1) { $Text } else { "$Text (cue $i)" }
+    $lines += @("$i", "$start --> $end", $cue, "")
+  }
+  Write-TextFile $Path $lines -Bom:$Bom
+}
+
+function Write-Ass([string]$Path, [string]$Text) {
+  Write-TextFile $Path @(
+    "[Script Info]"
+    "ScriptType: v4.00+"
+    ""
+    "[V4+ Styles]"
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
+    "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1"
+    ""
+    "[Events]"
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+    "Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,$Text"
+  )
+}
+
+function New-WorkSrt([string]$Name, [string]$Text) {
+  $path = Join-Path $Work "$Name.srt"
+  Write-Srt $path $Text
+  return $path
+}
+
+# --- Media sources (ffmpeg, bit-exact) ---
+
+function Invoke-Ffmpeg([string]$Out, [string[]]$FfArgs) {
+  if (Test-Path $Out) { return }
+  & $Ffmpeg -hide_banner -loglevel error -y @FfArgs -fflags +bitexact -flags +bitexact $Out
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Out)) { throw "ffmpeg failed: $Out" }
+}
+
+$Video = Join-Path $Work "black.h264"
+Invoke-Ffmpeg $Video @("-f", "lavfi", "-i", "color=c=black:s=640x360:d=5", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-t", "5")
+
+# Small cover image as attachment (instead of a system font, which may not be redistributed).
+$Cover = Join-Path $Work "cover.png"
+Invoke-Ffmpeg $Cover @("-f", "lavfi", "-i", "color=c=gray:s=64x64", "-frames:v", "1")
+
+# Silent 5 s audio as a raw elementary stream: no container means no track UIDs that would collide when
+# mkvmerge combines several sources. Opus has no raw format and stays in .mka (one per output file).
+# DTS and TrueHD are experimental encoders in ffmpeg.
+$AudioExtension = @{ ac3 = "ac3"; eac3 = "eac3"; dca = "dts"; truehd = "thd"; flac = "flac"; aac = "aac"; libopus = "mka" }
+
+function New-Audio([string]$Name, [string]$Codec, [string]$Layout, [string[]]$Extra = @()) {
+  $path = Join-Path $Work "$Name.$($AudioExtension[$Codec])"
+  Invoke-Ffmpeg $path (@("-f", "lavfi", "-i", "anullsrc=r=48000:cl=$Layout", "-t", "5", "-c:a", $Codec) + $Extra)
+  return $path
+}
+
+$audEn51   = New-Audio "en-51-ac3"    "ac3"     "5.1"    @("-b:a", "192k")
+$audDe51   = New-Audio "de-51-ac3"    "ac3"     "5.1"    @("-b:a", "192k")
+$audEn20   = New-Audio "en-20-ac3"    "ac3"     "stereo" @("-b:a", "192k")
+$audDe20   = New-Audio "de-20-ac3"    "ac3"     "stereo" @("-b:a", "192k")
+$audFr20   = New-Audio "fr-20-ac3"    "ac3"     "stereo" @("-b:a", "192k")
+$audEn10   = New-Audio "en-10-aac"    "aac"     "mono"   @("-b:a", "128k")
+$audJa20   = New-Audio "ja-20-opus"   "libopus" "stereo" @("-b:a", "96k")
+$audDts51  = New-Audio "en-51-dts"    "dca"     "5.1"    @("-strict", "-2")
+# ffmpeg's TrueHD encoder supports at most 5.1(side); FLAC is the 7.1 source.
+$audThd51  = New-Audio "en-51-truehd" "truehd"  "5.1(side)" @("-strict", "-2")
+$audEac351 = New-Audio "en-51-eac3"   "eac3"    "5.1"    @("-b:a", "384k")
+$audFlac20 = New-Audio "en-20-flac"   "flac"    "stereo"
+$audFlac71 = New-Audio "en-71-flac"   "flac"    "7.1"
+$audAac20  = New-Audio "en-20-aac"    "aac"     "stereo" @("-b:a", "128k")
+
+# --- Muxing (mkvmerge, deterministic) ---
+
+function Invoke-Mkv([string]$Out, [string[]]$MkvArgs) {
+  $dir = Split-Path -Parent $Out
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Write-Host ">> $($Out.Substring($Root.Length + 1))"
+  & $Mkvmerge -q --deterministic $Seed -o $Out @MkvArgs
+  # Exit code 1 means warnings; 2 means error.
+  if ($LASTEXITCODE -ge 2 -or -not (Test-Path $Out)) { throw "mkvmerge failed: $Out (exit $LASTEXITCODE)" }
+}
+
+# ===== movies/: track layouts for the proposal rules =====
+
+$enForced = New-WorkSrt "m-en-forced" "Forced line"
+$enFull   = New-WorkSrt "m-en-full"   "Full English"
+$deForced = New-WorkSrt "m-de-forced" "Forced German line"
+$deFull   = New-WorkSrt "m-de-full"   "Full German"
+$frFull   = New-WorkSrt "m-fr-full"   "Full French"
+
+Invoke-Mkv (Join-Path $Movies "test-en-movie.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English 5.1", "--default-track-flag", "0:no", $audEn51,
+  "--language", "0:deu", "--track-name", "0:German 5.1", "--default-track-flag", "0:no", $audDe51,
+  "--language", "0:fra", "--track-name", "0:French 2.0", "--default-track-flag", "0:no", $audFr20,
+  "--language", "0:eng", "--track-name", "0:Forced", "--forced-display-flag", "0:yes", "--default-track-flag", "0:no", $enForced,
+  "--language", "0:eng", "--track-name", "0:Full", "--default-track-flag", "0:no", $enFull,
+  "--language", "0:deu", "--track-name", "0:Full", "--default-track-flag", "0:no", $deFull,
+  "--language", "0:fra", "--track-name", "0:Full", "--default-track-flag", "0:no", $frFull
+)
+
+Invoke-Mkv (Join-Path $Movies "test-de-movie.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:deu", "--track-name", "0:German 5.1", "--default-track-flag", "0:no", $audDe51,
+  "--language", "0:eng", "--track-name", "0:English 5.1", "--default-track-flag", "0:no", $audEn51,
+  "--language", "0:deu", "--track-name", "0:German 2.0", "--default-track-flag", "0:no", $audDe20,
+  "--language", "0:deu", "--track-name", "0:Forced", "--forced-display-flag", "0:yes", "--default-track-flag", "0:no", $deForced,
+  "--language", "0:deu", "--track-name", "0:Full", $deFull,
+  "--language", "0:eng", "--track-name", "0:Full", $enFull
+)
+
+Invoke-Mkv (Join-Path $Movies "test-fr-movie.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:fra", "--track-name", "0:French 2.0", "--default-track-flag", "0:no", $audFr20,
+  "--language", "0:eng", "--track-name", "0:English 2.0", "--default-track-flag", "0:no", $audEn20,
+  "--language", "0:deu", "--track-name", "0:German 2.0", "--default-track-flag", "0:no", $audDe20,
+  "--language", "0:deu", "--track-name", "0:Full", $deFull,
+  "--language", "0:eng", "--track-name", "0:Full", $enFull,
+  "--language", "0:fra", "--track-name", "0:Full", $frFull
+)
+
+Invoke-Mkv (Join-Path $Movies "test-subtitle-types.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:eng", "--track-name", "0:Forced", "--forced-display-flag", "0:yes", (New-WorkSrt "st-forced-en" "Forced"),
+  "--language", "0:deu", "--track-name", "0:Forced", "--forced-display-flag", "0:yes", (New-WorkSrt "st-forced-de" "Forced"),
+  "--language", "0:fra", "--track-name", "0:Forced", "--forced-display-flag", "0:yes", (New-WorkSrt "st-forced-fr" "Forced"),
+  "--language", "0:eng", "--track-name", "0:Full", (New-WorkSrt "st-full-en" "Full"),
+  "--language", "0:deu", "--track-name", "0:Full", (New-WorkSrt "st-full-de" "Full"),
+  "--language", "0:fra", "--track-name", "0:Full", (New-WorkSrt "st-full-fr" "Full"),
+  "--language", "0:eng", "--track-name", "0:SDH English", (New-WorkSrt "st-sdh-en" "SDH English line"),
+  "--language", "0:deu", "--track-name", "0:SDH German", (New-WorkSrt "st-sdh-de" "SDH German line"),
+  "--language", "0:eng", "--track-name", "0:Commentary English", (New-WorkSrt "st-comm-en" "Commentary English"),
+  "--language", "0:deu", "--track-name", "0:Commentary German", (New-WorkSrt "st-comm-de" "Commentary German")
+)
+
+# The old script labelled 5.1 sources as "7.1"; here every title matches the real channel count.
+Invoke-Mkv (Join-Path $Movies "test-multi-channel-en.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English FLAC 7.1", $audFlac71,
+  "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:eng", "--track-name", "0:English 2.0", $audEn20,
+  "--language", "0:eng", "--track-name", "0:English 1.0", $audEn10
+)
+
+$fmtAss = Join-Path $Work "m-fmt-full.ass"
+Write-Ass $fmtAss "Full English ASS"
+Invoke-Mkv (Join-Path $Movies "test-formats.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:eng", "--track-name", "0:Full English", (New-WorkSrt "m-fmt-full" "Full English SRT"),
+  "--language", "0:eng", "--track-name", "0:Full English", $fmtAss
+)
+
+# ===== edge/: edge cases =====
+
+$assEnFull  = Join-Path $Work "e-en-full.ass";  Write-Ass $assEnFull  "Full English ASS"
+$assEnSigns = Join-Path $Work "e-en-signs.ass"; Write-Ass $assEnSigns "SIGN: Tokyo Station"
+$Chapters   = Join-Path $Work "chapters.txt"
+Write-TextFile $Chapters @("CHAPTER01=00:00:00.000", "CHAPTER01NAME=Intro", "CHAPTER02=00:00:02.500", "CHAPTER02NAME=Main")
+
+# 1. Japanese original (anime style): original flag, attachment, chapters.
+Invoke-Mkv (Join-Path $Edge "anime-ja.mkv") @(
+  "--chapters", $Chapters,
+  "--attachment-name", "cover.png", "--attachment-mime-type", "image/png", "--attach-file", $Cover,
+  "--language", "0:und", $Video,
+  "--language", "0:jpn", "--track-name", "0:Japanese 2.0", "--original-flag", "0:yes", "--default-track-flag", "0:yes", $audJa20,
+  "--language", "0:eng", "--track-name", "0:English 2.0", "--default-track-flag", "0:no", $audEn20,
+  "--language", "0:eng", "--track-name", "0:Full English", "--default-track-flag", "0:yes", $assEnFull,
+  "--language", "0:eng", "--track-name", "0:Signs & Songs", "--forced-display-flag", "0:yes", "--default-track-flag", "0:no", $assEnSigns,
+  "--language", "0:ger", "--track-name", "0:Deutsch", "--default-track-flag", "0:no", (New-WorkSrt "e-de-full" "Vollständige Untertitel")
+)
+
+# 2. Missing and wrong language tags (language correction rules).
+Invoke-Mkv (Join-Path $Edge "untagged.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:und", "--track-name", "0:English 5.1", $audEn51,
+  "--language", "0:ger", "--track-name", "0:English 2.0", $audEn20,
+  "--language", "0:und", "--track-name", "0:Deutsch", (New-WorkSrt "e-und-deutsch" "Deutsch ohne Sprach-Tag"),
+  "--language", "0:eng", "--track-name", "0:Deutsch Full", (New-WorkSrt "e-eng-but-german" "Falsch markiert: eng, Inhalt deutsch"),
+  "--language", "0:und", (New-WorkSrt "e-und-no-title" "Weder Sprache noch Titel")
+)
+
+# 3. Audio codecs, commentary and audio description.
+Invoke-Mkv (Join-Path $Edge "audio-codecs.mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English DTS 5.1", $audDts51,
+  "--language", "0:eng", "--track-name", "0:English TrueHD 5.1", $audThd51,
+  "--language", "0:eng", "--track-name", "0:English E-AC-3 5.1", $audEac351,
+  "--language", "0:eng", "--track-name", "0:English FLAC 2.0", $audFlac20,
+  "--language", "0:eng", "--track-name", "0:English AAC 2.0", $audAac20,
+  "--language", "0:eng", "--track-name", "0:Director's Commentary", "--commentary-flag", "0:yes", "--default-track-flag", "0:no", $audEn20,
+  "--language", "0:eng", "--track-name", "0:Audio Description", "--visual-impaired-flag", "0:yes", "--default-track-flag", "0:no", $audAac20,
+  "--language", "0:ger", "--track-name", "0:Deutsch 2.0", "--default-track-flag", "0:no", $audDe20
+)
+
+# 4. Real-world subtitle titles and flags; exactly one default subtitle.
+$RealWorld = Join-Path $Edge "real-world-titles.mkv"
+Invoke-Mkv $RealWorld @(
+  "--language", "0:und", $Video,
+  "--language", "0:eng", "--track-name", "0:English", $audEn51,
+  "--language", "0:eng", "--default-track-flag", "0:no", (New-WorkSrt "e-rw-empty-title" "No title at all"),
+  "--language", "0:eng", "--track-name", "0:English (SDH)", "--hearing-impaired-flag", "0:yes", "--default-track-flag", "0:no", (New-WorkSrt "e-rw-sdh" "[door creaks] SDH line"),
+  "--language", "0:eng", "--track-name", "0:English [Forced]", "--forced-display-flag", "0:yes", "--default-track-flag", "0:yes", (New-WorkSrt "e-rw-forced" "Forced English"),
+  "--language", "0:ger", "--track-name", "0:Deutsch (Erzwungen)", "--forced-display-flag", "0:yes", "--default-track-flag", "0:no", (New-WorkSrt "e-rw-de-forced" "Erzwungen"),
+  "--language", "0:ger", "--track-name", "0:Deutsch", "--hearing-impaired-flag", "0:yes", "--default-track-flag", "0:no", (New-WorkSrt "e-rw-de-hi-flag-only" "HI nur per Flag, nicht im Titel"),
+  "--language", "0:spa", "--track-name", "0:Español (Latinoamérica)", "--default-track-flag", "0:no", (New-WorkSrt "e-rw-es-419" "Español latino")
+)
+
+# 5. Many subtitle languages, incl. ISO 639-2/T codes that mkvmerge stores as 639-2/B (deu -> ger ...).
+$manyArgs = @("--language", "0:und", $Video, "--language", "0:eng", "--track-name", "0:English", $audEn20)
+foreach ($l in @("eng", "deu", "fra", "spa", "ita", "por", "pol", "rus", "jpn", "kor", "zho", "ara", "tur", "nld", "swe")) {
+  $manyArgs += @("--language", "0:$l", "--default-track-flag", "0:no", (New-WorkSrt "e-many-$l" "Subtitle $l"))
+}
+Invoke-Mkv (Join-Path $Edge "many-languages.mkv") $manyArgs
+
+# 6. Non-ASCII file name and track title.
+Invoke-Mkv (Join-Path $Edge "Über die Brücke (2020).mkv") @(
+  "--language", "0:und", $Video,
+  "--language", "0:ger", "--track-name", "0:Deutsch 2.0", $audDe20,
+  "--language", "0:ger", "--track-name", "0:Untertitel für Hörgeschädigte", "--hearing-impaired-flag", "0:yes", (New-WorkSrt "e-umlaut-hi" "Für Hörgeschädigte")
+)
+
+# 7. Series episodes in a typical library layout.
+$Season = Join-Path $Edge (Join-Path "series" (Join-Path "Test Show" "Season 01"))
+foreach ($ep in @(@("S01E01", "Pilot"), @("S01E02", "Second Episode"))) {
+  Invoke-Mkv (Join-Path $Season "Test Show - $($ep[0]) - $($ep[1]).mkv") @(
+    "--language", "0:und", $Video,
+    "--language", "0:ger", "--track-name", "0:Deutsch 2.0", $audDe20,
+    "--language", "0:eng", "--track-name", "0:English 5.1", $audEn51,
+    "--language", "0:ger", "--track-name", "0:Deutsch", (New-WorkSrt "e-series-de-$($ep[0])" "Folge $($ep[0])"),
+    "--language", "0:eng", "--track-name", "0:English", (New-WorkSrt "e-series-en-$($ep[0])" "Episode $($ep[0])")
+  )
+}
+
+# 8. Broken files: an MKV cut off halfway (interrupted copy) and a text file with .mkv extension.
+$Broken = Join-Path $Edge "broken"
+New-Item -ItemType Directory -Force -Path $Broken | Out-Null
+$full = [System.IO.File]::ReadAllBytes($RealWorld)
+[System.IO.File]::WriteAllBytes((Join-Path $Broken "truncated.mkv"), $full[0..([int]($full.Length / 2))])
+Write-TextFile (Join-Path $Broken "not-a-video.mkv") @("This is a text file, not a Matroska file.")
+
+# 9. Bitmap subtitles, only from your own sources (never committed).
+$bitmapInputs = @()
+if (Test-Path $Sources) {
+  $bitmapInputs += Get-ChildItem $Sources -Filter *.sup | Sort-Object Name | ForEach-Object { @("--track-name", "0:PGS $($_.BaseName)", $_.FullName) }
+  $bitmapInputs += Get-ChildItem $Sources -Filter *.idx | Sort-Object Name | ForEach-Object { @("--track-name", "0:VobSub $($_.BaseName)", $_.FullName) }
+}
+$bitmapOut = Join-Path $Edge "bitmap-subs.mkv"
+if ($bitmapInputs.Count -gt 0) {
+  Invoke-Mkv $bitmapOut (@("--language", "0:und", $Video, "--language", "0:eng", "--track-name", "0:English", $audEn20) + $bitmapInputs)
+} else {
+  if (Test-Path $bitmapOut) { Remove-Item $bitmapOut }
+  Write-Warning "No bitmap subtitle sources in $Sources (*.sup, or *.idx with *.sub): bitmap-subs.mkv skipped."
+}
+
+# ===== subs/: sidecar subtitles =====
+
+$sidecars = [ordered]@{
+  "en/full.srt"       = @("Full English external subtitle", 1)
+  "en/forced.srt"     = @("Forced English line", 1)
+  "en/sdh.srt"        = @("SDH English - [door slams]", 1)
+  "en/commentary.srt" = @("Commentary English track", 1)
+  "en/no-hi.srt"      = @("Hello (music) world", 1)
+  "en/multi-cue.srt"  = @("English cue", 5)
+  "de/full.srt"       = @("Voller deutscher Untertitel", 1)
+  "de/forced.srt"     = @("Erzwungene deutsche Zeile", 1)
+  "de/sdh.srt"        = @("SDH Deutsch - [Tür fällt zu]", 1)
+  "fr/full.srt"       = @("Sous-titres français complets", 1)
+  "fr/forced.srt"     = @("Ligne française forcée", 1)
+  "es/full.srt"       = @("Subtítulos españoles completos", 1)
+  "patterns/Movie.en.forced.srt" = @("Forced via filename pattern", 1)
+  "patterns/Movie.de.full.srt"   = @("German full via filename", 1)
+  "patterns/Movie.eng.srt"       = @("English eng code in filename", 1)
+  "patterns/Movie.sub"           = @("Sub extension without language tag", 1)
+  "batch/batch-en-01.srt" = @("Batch English subtitle 1", 1)
+  "batch/batch-en-02.srt" = @("Batch English subtitle 2", 1)
+  "batch/batch-de-01.srt" = @("Batch German subtitle 1", 1)
+  "series/Test Show - S01E01.en.srt" = @("Episode 1 English sub", 1)
+  "series/Test Show - S01E02.en.srt" = @("Episode 2 English sub", 1)
+  "series/Test Show - S01E01.de.srt" = @("Episode 1 German sub", 1)
+  "series/Test Show - S01E03.en.srt" = @("Episode 3 English sub (no matching mkv in fixtures)", 1)
+  "duplicates/Full English.srt" = @("External SRT duplicate name", 1)
+}
+foreach ($rel in $sidecars.Keys) {
+  $path = Join-Path $Subs ($rel -replace "/", [System.IO.Path]::DirectorySeparatorChar)
+  Write-Srt $path $sidecars[$rel][0] ([int]$sidecars[$rel][1])
+}
+Write-Srt (Join-Path $Subs (Join-Path "patterns" "Movie.utf8-bom.srt")) "UTF-8 BOM encoded subtitle" -Bom
+Write-Ass (Join-Path $Subs (Join-Path "duplicates" "Full English.ass")) "External ASS duplicate name"
+
+Write-Host ""
+Write-Host "Done: $Root"
+# mkvmerge warnings leave $LASTEXITCODE at 1; reaching this line means every step succeeded.
+exit 0

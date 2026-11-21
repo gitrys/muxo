@@ -1,0 +1,3 @@
+# Test fixtures are stored byte for byte (no line-ending conversion), so tests see the same bytes on
+# Windows and Linux and a rebuild with tests/fixtures/build-fixtures.ps1 shows no changes.
+tests/fixtures/** -text

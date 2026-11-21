@@ -1,0 +1,67 @@
+# Testdateien
+
+Kleine, echte MKV-Dateien und Untertitel-Dateien für die Tests von `core`. Alle sind synthetisch erzeugt: 5 Sekunden schwarzes Bild, stiller Ton, Text-Untertitel. Kein Filmmaterial, keine Rechtefrage.
+
+Übernommen aus MKV Track Worker (`../_dev_trackworker/test-media/`): die drei Skripte dort sind hier in [`build-fixtures.ps1`](build-fixtures.ps1) zusammengefasst.
+
+## Neu erzeugen
+
+```powershell
+pwsh tests/fixtures/build-fixtures.ps1 -Clean
+```
+
+- Braucht **ffmpeg** und **mkvmerge**: aus `$env:FFMPEG` / `$env:MKVMERGE`, sonst aus dem PATH, sonst aus `tools/` im Repository.
+- Dauer: wenige Sekunden. `-Clean` löscht vorher Zwischendateien (`.work/`) und alle erzeugten Dateien.
+- **Byte-gleiche Ausgabe** bei gleichen Werkzeug-Versionen (ffmpeg `-bitexact`, mkvmerge `--deterministic`). Ein erneuter Lauf ändert also nichts in Git. Mit anderen Versionen ändern sich die Bytes, nicht der Inhalt.
+- Erzeugt und geprüft am 2026-11-21 mit ffmpeg 7.1.1 und mkvmerge v103.0: 42 Dateien, 4,37 MB.
+
+Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge laufen (auch in CI). Wer eine Datei ändert, ändert das Skript und erzeugt neu, nie die Datei von Hand.
+
+## `movies/`: Spurkombinationen für die Vorschlagsregeln
+
+| Datei | Originalsprache | Prüft |
+|---|---|---|
+| `test-en-movie.mkv` | Englisch | Englisch-Spalte; Audio EN 5.1, DE 5.1, FR 2.0; Untertitel EN Forced/Full, DE Full, FR Full |
+| `test-de-movie.mkv` | Deutsch | Deutsch-Spalte; zwei deutsche Audiospuren (5.1, 2.0); deutscher Forced-Untertitel |
+| `test-fr-movie.mkv` | Französisch | Spalte „andere Sprache“; FR-Audio vor EN/DE |
+| `test-subtitle-types.mkv` | Englisch | Untertitelarten über den Titel: Forced, Full, SDH, Commentary in EN/DE/FR |
+| `test-multi-channel-en.mkv` | Englisch | gleiche Sprache, verschiedene Kanalzahlen: FLAC 7.1, AC-3 5.1, AC-3 2.0, AAC 1.0 |
+| `test-formats.mkv` | Englisch | gleicher Name „Full English“ als SRT und ASS (Format-Priorität) |
+
+## `edge/`: Sonderfälle
+
+| Datei | Prüft |
+|---|---|
+| `anime-ja.mkv` | Japanisches Original (Opus, Original-Flag); englische ASS-Untertitel, „Signs & Songs“ als Forced; **Anhang** (`cover.png`) und **Kapitel** |
+| `untagged.mkv` | Sprache `und` und **falsche Tags** („English 2.0“ als `ger`, „Deutsch Full“ als `eng`); ein Untertitel ohne Sprache und Titel |
+| `audio-codecs.mkv` | DTS 5.1, TrueHD 5.1, E-AC-3 5.1, FLAC 2.0, AAC 2.0; Commentary-Flag; Audiodeskription (Visual-Impaired-Flag) |
+| `real-world-titles.mkv` | typische Spurtitel: leerer Titel, „English (SDH)“ mit HI-Flag, „English [Forced]“, „Deutsch (Erzwungen)“, HI nur per Flag, „Español (Latinoamérica)“; genau ein Default-Untertitel |
+| `many-languages.mkv` | 15 Untertitelsprachen; erzeugt mit ISO-639-2/T-Codes (`deu`, `fra`, `zho`, `nld`), die mkvmerge als `ger`, `fre`, `chi`, `dut` speichert |
+| `Über die Brücke (2020).mkv` | Umlaute im Dateinamen und im Spurtitel |
+| `series/Test Show/Season 01/*.mkv` | zwei Folgen (S01E01, S01E02) in typischer Ordnerstruktur, Deutsch und Englisch |
+| `broken/truncated.mkv` | nach der Hälfte abgeschnitten (abgebrochene Kopie): Kopf lesbar, Daten unvollständig |
+| `broken/not-a-video.mkv` | Textdatei mit `.mkv`-Endung |
+| `bitmap-subs.mkv` | nur mit eigenen Quellen, siehe unten |
+
+Hinweis zu den Flags: Wo das Skript kein Default-Flag setzt, setzt mkvmerge es selbst auf „ja“. Das entspricht echten Dateien und ist gewollt.
+
+## `subs/`: Untertitel zum Hinzufügen von außen
+
+| Pfad | Prüft |
+|---|---|
+| `en/`, `de/`, `fr/`, `es/` | Full, Forced, SDH, Commentary je Sprache; `en/multi-cue.srt` mit 5 Einträgen; `en/no-hi.srt` für HI-Entfernung |
+| `patterns/` | Sprache und Art aus dem Dateinamen (`Movie.en.forced.srt`, `Movie.eng.srt` …), `.sub` ohne Sprache, UTF-8 mit BOM |
+| `batch/` | mehrere Dateien auf einmal |
+| `series/` | Folgen-Namen (`S01E01` …); `S01E03` hat absichtlich kein passendes Video |
+| `duplicates/` | gleicher Name als SRT und ASS |
+
+## Bildbasierte Untertitel (PGS, VobSub)
+
+ffmpeg kann Text-Untertitel nicht in Bildformate umwandeln, deshalb lassen sie sich nicht erzeugen. Eigene Quellen nach `tests/fixtures/sources/` legen (`*.sup`, oder `*.idx` mit passender `*.sub`, z. B. mit mkvextract aus einer eigenen Blu-ray-Sicherung). Das Skript baut daraus `edge/bitmap-subs.mkv`; ohne Quellen überspringt es die Datei mit einer Warnung. **Quellen und `bitmap-subs.mkv` nie committen** (beide stehen in `.gitignore`). Tests, die PGS brauchen, müssen ohne die Datei übersprungen werden.
+
+## Abweichungen von der alten App
+
+- Anhang ist ein erzeugtes Coverbild statt `arial.ttf` (Systemschrift, darf nicht weitergegeben werden).
+- Spurtitel stimmen mit der echten Kanalzahl überein: „German 7.1“, „English 7.1“ (in Wahrheit 5.1-AC-3) und „French 5.1“ (in Wahrheit Stereo) sind korrigiert. ffmpegs TrueHD-Encoder kann höchstens 5.1, deshalb heißt die TrueHD-Spur jetzt „TrueHD 5.1“, und 7.1 kommt aus FLAC.
+- `subs/duplicates/Full English.ass` ist eine echte ASS-Datei statt eines Platzhalters.
+- Audio wird als roher Stream statt als `.mka` erzeugt; sonst kollidieren beim Muxen die Spur-IDs und mkvmerge vergibt zufällige.
