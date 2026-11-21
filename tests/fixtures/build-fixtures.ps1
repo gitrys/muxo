@@ -146,7 +146,12 @@ function Invoke-Mkv([string]$Out, [string[]]$MkvArgs) {
   $dir = Split-Path -Parent $Out
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   Write-Host ">> $($Out.Substring($Root.Length + 1))"
-  & $Mkvmerge -q --deterministic $Seed -o $Out @MkvArgs
+  # Arguments go through a JSON option file (mkvmerge @file.json): files with hundreds of tracks would exceed
+  # the Windows command-line limit of 32,767 characters, and non-ASCII paths stay plain UTF-8.
+  $optionFile = Join-Path $Work "mkvmerge-options.json"
+  $options = @("-q", "--deterministic", $Seed, "-o", $Out) + $MkvArgs
+  [System.IO.File]::WriteAllText($optionFile, (ConvertTo-Json -InputObject $options -Compress), $Utf8NoBom)
+  & $Mkvmerge "@$optionFile"
   # Exit code 1 means warnings; 2 means error.
   if ($LASTEXITCODE -ge 2 -or -not (Test-Path $Out)) { throw "mkvmerge failed: $Out (exit $LASTEXITCODE)" }
 }
@@ -381,6 +386,19 @@ Invoke-Mkv (Join-Path $Edge "original-zh.mkv") @(
   "--language", "0:zh-Hant", "--track-name", "0:繁體中文", "--default-track-flag", "0:no", (New-WorkSrt "e-ozh-hant" "繁體中文字幕"),
   "--language", "0:eng", "--track-name", "0:English", "--default-track-flag", "0:no", (New-WorkSrt "e-ozh-en" "English subtitle")
 )
+
+# 7g. Stress test for the track table: 251 tracks (1 video, 10 audio, 240 subtitles) in rotating languages.
+$stressLangs = @("eng", "ger", "fre", "spa", "ita", "jpn")
+$stressAudio = @($audEn20, $audDe20, $audFr20)
+$stressSrt = New-WorkSrt "e-stress" "Stress test subtitle"
+$stressArgs = @("--language", "0:und", $Video)
+for ($i = 1; $i -le 10; $i++) {
+  $stressArgs += @("--language", "0:$($stressLangs[($i - 1) % 6])", "--track-name", "0:Audio $i", "--default-track-flag", "0:no", $stressAudio[($i - 1) % 3])
+}
+for ($i = 1; $i -le 240; $i++) {
+  $stressArgs += @("--language", "0:$($stressLangs[($i - 1) % 6])", "--track-name", "0:Subtitle $i", "--default-track-flag", "0:no", $stressSrt)
+}
+Invoke-Mkv (Join-Path $Edge "many-tracks.mkv") $stressArgs
 
 # 8. Broken files: an MKV cut off halfway (interrupted copy) and a text file with .mkv extension.
 $Broken = Join-Path $Edge "broken"

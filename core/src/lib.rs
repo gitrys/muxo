@@ -3,6 +3,10 @@
 //! This crate never depends on Tauri (see AGENTS.md); the Tauri layer in `src-tauri` only calls into it.
 
 mod error;
+pub mod library;
+pub mod mkvmerge;
+pub mod platform;
+pub mod scan;
 
 pub use error::AppError;
 

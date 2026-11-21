@@ -17,6 +17,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 muxo-core = { path = "../core" }
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
 specta.workspace = true
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.15"

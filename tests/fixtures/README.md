@@ -13,7 +13,8 @@ pwsh tests/fixtures/build-fixtures.ps1 -Clean
 - Braucht **ffmpeg** und **mkvmerge**: aus `$env:FFMPEG` / `$env:MKVMERGE`, sonst aus dem PATH, sonst aus `tools/` im Repository.
 - Dauer: wenige Sekunden. `-Clean` löscht vorher Zwischendateien (`.work/`) und alle erzeugten Dateien.
 - **Byte-gleiche Ausgabe** bei gleichen Werkzeug-Versionen (ffmpeg `-bitexact`, mkvmerge `--deterministic`). Ein erneuter Lauf ändert also nichts in Git. Mit anderen Versionen ändern sich die Bytes, nicht der Inhalt.
-- Erzeugt und geprüft am 2026-11-21 mit ffmpeg 7.1.1 und mkvmerge v103.0: 61 Dateien, 6,77 MB.
+- Erzeugt und geprüft am 2026-11-21 mit ffmpeg 7.1.1 und mkvmerge v103.0: 62 Dateien, 8,03 MB.
+- mkvmerge bekommt seine Argumente über eine JSON-Optionsdatei (`.work/mkvmerge-options.json`), weil `many-tracks.mkv` sonst die Längengrenze der Windows-Kommandozeile (32.767 Zeichen) überschreiten würde.
 
 Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge laufen (auch in CI). Wer eine Datei ändert, ändert das Skript und erzeugt neu, nie die Datei von Hand.
 
@@ -46,6 +47,7 @@ Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge lauf
 | `language-variants.mkv` | Sprachvarianten für frei festlegbare Profile (D12): Audio `pt-BR`/`pt`, `es-419`/`es-ES`; Untertitel `pt-BR`, `es-419`, `zh-Hans`, `zh-Hant`, `yue`, `de-CH`, `ar`, `ja`, `ko`, `ru` mit Titeln in eigener Schrift |
 | `original-missing.mkv` | Originalsprache (gedacht: Französisch) **fehlt in der Datei**; nur Englisch und Deutsch |
 | `original-zh.mkv` | chinesisches Original: Mandarin (`zh`, Original-Flag), Kantonesisch (`yue`), Englisch; Untertitel `zh-Hans`, `zh-Hant`, Englisch |
+| `many-tracks.mkv` | **Stresstest** für die Spurtabelle: 251 Spuren (1 Video, 10 Audio, 240 Untertitel) in wechselnden Sprachen |
 | `broken/truncated.mkv` | nach der Hälfte abgeschnitten (abgebrochene Kopie): Kopf lesbar, Daten unvollständig |
 | `broken/not-a-video.mkv` | Textdatei mit `.mkv`-Endung |
 | `bitmap-subs.mkv` | nur mit eigenen Quellen, siehe unten |

@@ -184,7 +184,7 @@ Alle Befehle laufen im Repository-Hauptverzeichnis (dort liegt auch der Cargo-Wo
 
 - **Installieren:** `npm install`
 - **Entwicklungsserver:** `npm run tauri dev`
-- **Tests:** `cargo test --workspace` und `npm test`. `cargo test` schreibt dabei auch `src/bindings.ts` neu.
+- **Tests:** `cargo test --workspace` und `npm test`. `cargo test` schreibt dabei auch `src/bindings.ts` neu. Die Tests in `core/tests/` brauchen `mkvmerge`: in `tools/mkvtoolnix/`, im PATH oder über `MUXO_MKVMERGE` (ohne schlagen sie mit Hinweis fehl).
 - **Linter:** `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` und `npm run lint`
 - **Typecheck:** `npm run typecheck`
 - **Build:** `npm run build` (nur Frontend), `npm run tauri build` (App mit Installer)
