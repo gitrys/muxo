@@ -29,6 +29,13 @@ pub fn executable_name(name: &str) -> String {
     }
 }
 
+/// Value for `--ui-language` that makes MKVToolNix print English messages. The names of its
+/// translations differ by platform, and each side rejects the other's name: on Windows they are
+/// short codes (`en`), on Linux locale names (`en_US`). Checked with v103 on both and v97 on Linux.
+pub fn mkvtoolnix_english() -> &'static str {
+    if cfg!(windows) { "en" } else { "en_US" }
+}
+
 /// Folders searched for `tools/<folder>/`: the directory of the running binary and up to two
 /// parents. That finds the portable layout (`tools/` next to the app) and, during development,
 /// the repository's `tools/` from `target/debug/`.

@@ -62,7 +62,7 @@ pub fn identify(mkvmerge: &Path, file: &Path) -> Result<Vec<Track>, AppError> {
         mkvmerge,
         [
             "--ui-language".as_ref(),
-            "en".as_ref(),
+            platform::mkvtoolnix_english().as_ref(),
             "-J".as_ref(),
             file.as_os_str(),
         ],
@@ -71,11 +71,12 @@ pub fn identify(mkvmerge: &Path, file: &Path) -> Result<Vec<Track>, AppError> {
     let file_display = file.display();
 
     // mkvmerge -J also prints JSON for files it rejects (exit code 2), so the JSON comes first.
+    // Errors before the identification (e.g. an unknown option) go to stdout as plain text.
     let identification: Identification = serde_json::from_slice(&output.stdout).map_err(|e| {
         AppError::ToolFailed(format!(
             "mkvmerge wrote no readable result for {file_display} (exit code {:?}): {e}. {}",
             output.exit_code,
-            String::from_utf8_lossy(&output.stderr).trim()
+            tool_messages(&output)
         ))
     })?;
 
@@ -95,6 +96,24 @@ pub fn identify(mkvmerge: &Path, file: &Path) -> Result<Vec<Track>, AppError> {
     }
 
     Ok(identification.tracks.into_iter().map(Track::from).collect())
+}
+
+/// Longest tool text taken into an error message; a broken-off JSON can be hundreds of KB.
+const MAX_MESSAGE_CHARS: usize = 500;
+
+/// What the tool printed on stdout and stderr, trimmed and shortened for an error message.
+fn tool_messages(output: &platform::ProcessOutput) -> String {
+    let text = [&output.stdout, &output.stderr]
+        .iter()
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.chars().count() <= MAX_MESSAGE_CHARS {
+        return text;
+    }
+    let shortened: String = text.chars().take(MAX_MESSAGE_CHARS).collect();
+    format!("{shortened} …")
 }
 
 // --- Subset of the mkvmerge JSON output (schema: mkvmerge-identification-output-schema) ---
@@ -166,5 +185,35 @@ impl From<RawTrack> for Track {
                 original: p.flag_original.unwrap_or(false),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(stdout: &str, stderr: &str) -> platform::ProcessOutput {
+        platform::ProcessOutput {
+            exit_code: Some(2),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn tool_messages_joins_stdout_and_stderr_and_skips_empty_parts() {
+        assert_eq!(
+            tool_messages(&output("Error: unknown option.\n", "")),
+            "Error: unknown option."
+        );
+        assert_eq!(tool_messages(&output(" a ", " b ")), "a b");
+        assert_eq!(tool_messages(&output("", "")), "");
+    }
+
+    #[test]
+    fn tool_messages_shortens_long_output_on_a_character_boundary() {
+        let long = "ü".repeat(MAX_MESSAGE_CHARS + 10);
+        let text = tool_messages(&output(&long, ""));
+        assert_eq!(text, format!("{} …", "ü".repeat(MAX_MESSAGE_CHARS)));
     }
 }
