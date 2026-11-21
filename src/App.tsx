@@ -5,6 +5,7 @@ import { FileList } from "@/components/file-list";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
+import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useTools } from "@/hooks/use-tools";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 export default function App() {
   const { files, error, analysisMs, addFolder } = useLibrary();
   const tools = useTools();
+  const jobs = useJobs();
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [renderMs, setRenderMs] = useState<number | null>(null);
@@ -57,6 +59,19 @@ export default function App() {
           </Button>
         </div>
       </header>
+
+      {jobs.error && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-semibold">Jobs are unavailable</span>
+            <span className="select-text text-muted-foreground">{jobs.error}</span>
+          </span>
+        </div>
+      )}
 
       {tools.missing.length > 0 && view !== "tools" && (
         <div

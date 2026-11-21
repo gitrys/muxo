@@ -1,0 +1,399 @@
+//! Database and job system against a real SQLite file in a temporary folder. The job kinds here
+//! exist only for the tests; the app registers its real kinds (tool installation, later remux).
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use muxo_core::AppError;
+use muxo_core::db::{self, Db};
+use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
+use muxo_core::platform;
+use rusqlite::params;
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A fresh folder per test; removed when dropped (best effort: Windows keeps open files).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Succeed;
+impl JobKind for Succeed {
+    fn kind(&self) -> &'static str {
+        "succeed"
+    }
+    fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        context.progress(Some(0.5), "Half")
+    }
+}
+
+struct Fail;
+impl JobKind for Fail {
+    fn kind(&self) -> &'static str {
+        "fail"
+    }
+    fn run(&self, _: &Value, _: &JobContext<'_>) -> Result<(), AppError> {
+        Err(AppError::ToolFailed("boom".to_owned()))
+    }
+}
+
+/// Runs until cancelled (at most WAIT, so a broken cancel fails the test instead of hanging).
+struct WaitForCancel;
+impl JobKind for WaitForCancel {
+    fn kind(&self) -> &'static str {
+        "wait"
+    }
+    fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        let start = Instant::now();
+        while start.elapsed() < WAIT {
+            context.check_cancelled()?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err(AppError::Internal("never cancelled".to_owned()))
+    }
+}
+
+struct Panics;
+impl JobKind for Panics {
+    fn kind(&self) -> &'static str {
+        "panic"
+    }
+    fn run(&self, _: &Value, _: &JobContext<'_>) -> Result<(), AppError> {
+        panic!("job panicked on purpose");
+    }
+}
+
+/// Remembers the parameters `recover` was called with.
+struct Recoverable(Arc<Mutex<Vec<Value>>>);
+impl JobKind for Recoverable {
+    fn kind(&self) -> &'static str {
+        "recoverable"
+    }
+    fn run(&self, _: &Value, _: &JobContext<'_>) -> Result<(), AppError> {
+        Ok(())
+    }
+    fn recover(&self, params: &Value) -> Result<(), AppError> {
+        self.0.lock().unwrap().push(params.clone());
+        Ok(())
+    }
+}
+
+struct Started {
+    manager: JobManager,
+    snapshots: Receiver<JobsSnapshot>,
+    recovered: Arc<Mutex<Vec<Value>>>,
+}
+
+fn start(db: Arc<Db>) -> Started {
+    let recovered = Arc::new(Mutex::new(Vec::new()));
+    let kinds: Vec<Arc<dyn JobKind>> = vec![
+        Arc::new(Succeed),
+        Arc::new(Fail),
+        Arc::new(WaitForCancel),
+        Arc::new(Panics),
+        Arc::new(Recoverable(Arc::clone(&recovered))),
+    ];
+    let (sender, snapshots) = mpsc::channel();
+    let manager = JobManager::start(db, kinds, move |snapshot| {
+        let _ = sender.send(snapshot);
+    })
+    .unwrap();
+    Started {
+        manager,
+        snapshots,
+        recovered,
+    }
+}
+
+/// Waits for a snapshot that matches; returns it and every snapshot seen on the way.
+fn wait_for(
+    snapshots: &Receiver<JobsSnapshot>,
+    matches: impl Fn(&JobsSnapshot) -> bool,
+) -> (JobsSnapshot, Vec<JobsSnapshot>) {
+    let deadline = Instant::now() + WAIT;
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let snapshot = snapshots
+            .recv_timeout(left)
+            .unwrap_or_else(|_| panic!("no matching snapshot; last: {:?}", seen.last()));
+        if matches(&snapshot) {
+            return (snapshot, seen);
+        }
+        seen.push(snapshot);
+    }
+}
+
+fn state_of(snapshot: &JobsSnapshot, id: u32) -> Option<JobState> {
+    snapshot.jobs.iter().find(|j| j.id == id).map(|j| j.state)
+}
+
+#[test]
+fn database_is_created_migrated_and_reopened() {
+    let dir = TempDir::new("db-open");
+    let db = Db::open_in(&dir.0).unwrap();
+    assert!(dir.0.join(db::FILE_NAME).is_file());
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 1);
+    drop(db);
+
+    let db = Db::open_in(&dir.0).unwrap();
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 1);
+}
+
+#[test]
+fn database_written_by_a_newer_app_is_rejected_unchanged() {
+    let dir = TempDir::new("db-newer");
+    let db = Db::open_in(&dir.0).unwrap();
+    db.write(|t| {
+        t.execute(
+            "UPDATE schema_versions SET version = 99 WHERE table_name = 'jobs'",
+            [],
+        )
+    })
+    .unwrap();
+    drop(db);
+
+    let error = Db::open_in(&dir.0)
+        .err()
+        .expect("a newer database must be rejected");
+    assert!(
+        matches!(&error, AppError::Database(m) if m.contains("newer Muxo")),
+        "{error:?}"
+    );
+
+    // Nothing was changed: the version is still 99.
+    let connection = rusqlite::Connection::open(dir.0.join(db::FILE_NAME)).unwrap();
+    let version: i64 = connection
+        .query_row(
+            "SELECT version FROM schema_versions WHERE table_name = 'jobs'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 99);
+}
+
+#[test]
+fn job_runs_to_success_and_reports_progress() {
+    let dir = TempDir::new("job-success");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let id = jobs
+        .manager
+        .enqueue("succeed", "Test job", &json!({ "file": "a.mkv" }))
+        .unwrap();
+
+    let (done, seen) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, id) == Some(JobState::Succeeded)
+    });
+    let job = done.jobs.iter().find(|j| j.id == id).unwrap();
+    assert_eq!(job.title, "Test job");
+    assert_eq!(job.progress, Some(1.0));
+    assert_eq!(job.attempts, 1);
+    assert!(job.error.is_none());
+    assert!(seen.iter().any(|s| s.jobs.iter().any(|j| j.id == id
+        && j.state == JobState::Running
+        && j.progress == Some(0.5)
+        && j.message.as_deref() == Some("Half"))));
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn failed_job_keeps_its_error_and_can_be_retried() {
+    let dir = TempDir::new("job-fail");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let id = jobs
+        .manager
+        .enqueue("fail", "Failing job", &json!({}))
+        .unwrap();
+
+    let (failed, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, id) == Some(JobState::Failed)
+    });
+    let job = failed.jobs.iter().find(|j| j.id == id).unwrap();
+    assert_eq!(job.error.as_deref(), Some("boom"));
+
+    jobs.manager.retry(id).unwrap();
+    let (failed, _) = wait_for(&jobs.snapshots, |s| {
+        s.jobs
+            .iter()
+            .any(|j| j.id == id && j.state == JobState::Failed && j.attempts == 2)
+    });
+    assert_eq!(state_of(&failed, id), Some(JobState::Failed));
+
+    // A finished job cannot be cancelled; an unknown one neither.
+    assert!(matches!(
+        jobs.manager.cancel(id),
+        Err(AppError::InvalidState(_))
+    ));
+    assert!(matches!(
+        jobs.manager.cancel(9999),
+        Err(AppError::InvalidState(m)) if m.contains("does not exist")
+    ));
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn running_and_queued_jobs_can_be_cancelled() {
+    let dir = TempDir::new("job-cancel");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let running = jobs
+        .manager
+        .enqueue("wait", "Long job", &json!({}))
+        .unwrap();
+    let queued = jobs
+        .manager
+        .enqueue("succeed", "Next job", &json!({}))
+        .unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Running)
+    });
+
+    // The queued job is cancelled at once, without running.
+    jobs.manager.cancel(queued).unwrap();
+    let snapshot = jobs.manager.snapshot().unwrap();
+    let job = snapshot.jobs.iter().find(|j| j.id == queued).unwrap();
+    assert_eq!(job.state, JobState::Cancelled);
+    assert_eq!(job.attempts, 0);
+
+    jobs.manager.cancel(running).unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Cancelled)
+    });
+
+    // Retrying the cancelled queued job runs it.
+    jobs.manager.retry(queued).unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, queued) == Some(JobState::Succeeded)
+    });
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn a_panicking_job_fails_and_the_worker_goes_on() {
+    let dir = TempDir::new("job-panic");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let panics = jobs
+        .manager
+        .enqueue("panic", "Panicking job", &json!({}))
+        .unwrap();
+    let next = jobs
+        .manager
+        .enqueue("succeed", "Next job", &json!({}))
+        .unwrap();
+
+    let (done, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, next) == Some(JobState::Succeeded)
+    });
+    let job = done.jobs.iter().find(|j| j.id == panics).unwrap();
+    assert_eq!(job.state, JobState::Failed);
+    assert!(
+        job.error
+            .as_deref()
+            .unwrap()
+            .contains("stopped unexpectedly"),
+        "{job:?}"
+    );
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn unknown_job_kind_is_refused() {
+    let dir = TempDir::new("job-unknown");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    assert!(matches!(
+        jobs.manager.enqueue("no-such-kind", "x", &json!({})),
+        Err(AppError::Internal(_))
+    ));
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn after_a_restart_running_jobs_are_interrupted_and_queued_jobs_run() {
+    let dir = TempDir::new("job-restart");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    // The state a crash leaves behind: one job running, one waiting.
+    let (running, queued) = db
+        .write(|t| {
+            let insert =
+                "INSERT INTO jobs (kind, title, params, state, attempts, created_at, updated_at)
+                          VALUES (?1, ?2, ?3, ?4, ?5, 0, 0)";
+            t.execute(
+                insert,
+                params!["recoverable", "Was running", r#"{"n":1}"#, "running", 1],
+            )?;
+            let running = t.last_insert_rowid();
+            t.execute(insert, params!["succeed", "Was waiting", "{}", "queued", 0])?;
+            Ok((running as u32, t.last_insert_rowid() as u32))
+        })
+        .unwrap();
+
+    let jobs = start(Arc::clone(&db));
+    let (done, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, queued) == Some(JobState::Succeeded)
+    });
+    let interrupted = done.jobs.iter().find(|j| j.id == running).unwrap();
+    assert_eq!(interrupted.state, JobState::Interrupted);
+    assert!(interrupted.message.as_deref().unwrap().contains("closed"));
+    assert_eq!(*jobs.recovered.lock().unwrap(), vec![json!({ "n": 1 })]);
+
+    jobs.manager.retry(running).unwrap();
+    let (done, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Succeeded)
+    });
+    assert_eq!(
+        done.jobs.iter().find(|j| j.id == running).unwrap().attempts,
+        2
+    );
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn run_cancellable_stops_a_running_program() {
+    // A program that runs for about 30 seconds on each system.
+    let (program, args): (PathBuf, Vec<&str>) = if cfg!(windows) {
+        (
+            PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))
+                .join("System32")
+                .join("PING.EXE"),
+            vec!["-n", "30", "127.0.0.1"],
+        )
+    } else {
+        (PathBuf::from("sleep"), vec!["30"])
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let canceller = {
+        let cancel = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            cancel.store(true, Ordering::Relaxed);
+        })
+    };
+
+    let start = Instant::now();
+    let result = platform::run_cancellable(&program, &args, Duration::from_secs(60), Some(&cancel));
+    canceller.join().unwrap();
+
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+}

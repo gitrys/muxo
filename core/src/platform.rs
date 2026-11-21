@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -110,6 +111,49 @@ fn tools_dir(root: &Path, tool: &Tool) -> PathBuf {
         .fold(root.join("tools"), |dir, part| dir.join(part))
 }
 
+/// Folder for the database and other runtime data (D16):
+/// - `MUXO_DATA_DIR` if set;
+/// - development builds: `portable_data/` in the repository, so `cargo clean` keeps it;
+/// - Windows: `portable_data/` next to the executable (portable app);
+/// - Linux: `$XDG_DATA_HOME/muxo`, else `~/.local/share/muxo` (an installed app cannot write
+///   next to itself).
+pub fn data_dir() -> Result<PathBuf, AppError> {
+    if let Some(dir) = std::env::var_os("MUXO_DATA_DIR").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+    if cfg!(debug_assertions) {
+        return Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("portable_data"));
+    }
+    if cfg!(windows) {
+        let exe = std::env::current_exe().map_err(|e| {
+            AppError::Io(format!("The folder of Muxo could not be determined: {e}."))
+        })?;
+        return exe
+            .parent()
+            .map(|dir| dir.join("portable_data"))
+            .ok_or_else(|| AppError::Io("The folder of Muxo could not be determined.".to_owned()));
+    }
+    let xdg = std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from);
+    let home = || {
+        std::env::var_os("HOME")
+            .filter(|d| !d.is_empty())
+            .map(|home| PathBuf::from(home).join(".local").join("share"))
+    };
+    xdg.or_else(home)
+        .map(|dir| dir.join("muxo"))
+        .ok_or_else(|| {
+            AppError::Io(
+                "Neither XDG_DATA_HOME nor HOME is set, so Muxo has no folder for its data. \
+                 Set MUXO_DATA_DIR."
+                    .to_owned(),
+            )
+        })
+}
+
 /// How the user gets a missing tool on this system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallRoute {
@@ -179,6 +223,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_cancellable(program, args, timeout, None)
+}
+
+/// Like [`run`], and also stops the program as soon as `cancel` is set (`AppError::Cancelled`).
+pub fn run_cancellable<I, S>(
+    program: &Path,
+    args: I,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<ProcessOutput, AppError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let display = program.display().to_string();
     let mut command = Command::new(program);
     command
@@ -200,6 +258,12 @@ where
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) => {
+                // As with the timeout: ending a child that just finished can fail; cancel wins.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AppError::Cancelled(format!("{display} was cancelled.")));
+            }
             Ok(None) if started.elapsed() >= timeout => {
                 // Ending an already finished child can fail; the timeout error is what matters.
                 let _ = child.kill();

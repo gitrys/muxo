@@ -179,3 +179,25 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Die alte App ist Vorlage für Quellen und Ablauf (`electron/tool-updates/`): MKVToolNix von `mkvtoolnix.download` (ZIP und `sha256sums.txt`), ffmpeg von `gyan.dev` (nur die aktuelle Version abrufbar, Programme in `bin/`).
   - MKVToolNix unter 102.0 bekommt eine Warnung (Sicherheitskorrekturen in 101.0 und 102.0, laut alter App), ohne etwas zu blockieren.
+
+## D16 – Speicherort der Daten, Datenbank und Jobs
+
+*2026-11-21*
+
+- **Entscheidung:**
+  - Die Datenbank `muxo.db` liegt im Datenordner (`platform::data_dir`):
+    - `MUXO_DATA_DIR`, wenn gesetzt;
+    - Entwicklungs-Builds: `portable_data/` im Repository;
+    - Windows: `portable_data/` neben der `.exe` (portable App);
+    - Linux: `$XDG_DATA_HOME/muxo`, sonst `~/.local/share/muxo`.
+  - Jede Tabelle hat ihre eigene Schema-Version in `schema_versions`; Migrationen werden nur angehängt und laufen beim Öffnen zusammen in einer Transaktion. Ist eine Tabelle neuer, als die App kennt, öffnet Muxo die Datenbank nicht und ändert nichts.
+  - Jobs liegen in der Tabelle `jobs`. Ein Worker arbeitet sie nacheinander ab. Was beim Beenden lief, wird beim nächsten Start „unterbrochen“ (nach dem Aufräumen der Job-Art) und kann wiederholt werden; wartende Jobs laufen weiter.
+  - Kann die Datenbank beim Start nicht geöffnet werden, läuft die App ohne Jobs weiter und zeigt den Grund an.
+- **Begründung:**
+  - Ein unter Linux installiertes Programm (Paket oder AppImage) kann nicht neben sich schreiben; unter Windows bleibt Muxo portabel wie die alte App.
+  - Im Repository überstehen die Entwicklungsdaten `cargo clean`.
+  - Eine laufende Aktion kann nach einem Absturz nicht an derselben Stelle weiterlaufen; „unterbrochen“ mit Wiederholen ist ehrlicher als ein stiller Neustart.
+- **Folgen:**
+  - Jobs laufen vorerst nur nacheinander; parallele Jobs kommen, wenn sie gebraucht werden.
+  - Ein Job bricht an den Stellen ab, an denen er die Markierung prüft; externe Programme werden über `platform::run_cancellable` sofort beendet.
+  - Das Linux-Paketformat ist noch offen (`PROJECT_BRIEF.md`); der Datenordner hängt nicht davon ab.

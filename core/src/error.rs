@@ -23,4 +23,13 @@ pub enum AppError {
     /// A file or folder could not be read.
     #[error("{0}")]
     Io(String),
+    /// The database could not be opened, read or written.
+    #[error("{0}")]
+    Database(String),
+    /// The user cancelled the action (e.g. a job).
+    #[error("{0}")]
+    Cancelled(String),
+    /// The request does not fit the current state (e.g. cancelling a job that has finished).
+    #[error("{0}")]
+    InvalidState(String),
 }

@@ -1,0 +1,619 @@
+//! Long-running actions as jobs in the backend (AGENTS.md): state, progress, cancel, retry, and
+//! nothing is lost when the app restarts.
+//!
+//! Jobs live in the `jobs` table. One worker thread runs queued jobs one after the other. A job
+//! that was running when the app stopped is marked `interrupted` on the next start (its kind may
+//! clean up first); queued jobs simply run then.
+
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::types::Type as SqlType;
+use rusqlite::{OptionalExtension, Row, params};
+use serde::Serialize;
+use specta::Type;
+
+use crate::AppError;
+use crate::db::{Db, TableMigrations};
+
+pub const MIGRATIONS: TableMigrations = TableMigrations {
+    table: "jobs",
+    steps: &["CREATE TABLE jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        params TEXT NOT NULL,
+        state TEXT NOT NULL,
+        progress REAL,
+        message TEXT,
+        error TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );"],
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    /// The app stopped while the job was running; it can be retried.
+    Interrupted,
+}
+
+impl JobState {
+    fn as_str(self) -> &'static str {
+        match self {
+            JobState::Queued => "queued",
+            JobState::Running => "running",
+            JobState::Succeeded => "succeeded",
+            JobState::Failed => "failed",
+            JobState::Cancelled => "cancelled",
+            JobState::Interrupted => "interrupted",
+        }
+    }
+
+    fn parse(text: &str) -> Option<JobState> {
+        [
+            JobState::Queued,
+            JobState::Running,
+            JobState::Succeeded,
+            JobState::Failed,
+            JobState::Cancelled,
+            JobState::Interrupted,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == text)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub id: u32,
+    /// Which [`JobKind`] runs it, e.g. `tool-install`.
+    pub kind: String,
+    /// Shown to the user, e.g. "Install MKVToolNix 103.0".
+    pub title: String,
+    pub state: JobState,
+    /// 0.0 to 1.0 while running, when the kind knows it.
+    pub progress: Option<f64>,
+    /// What the job is doing right now, or why it ended.
+    pub message: Option<String>,
+    /// Set when the job failed.
+    pub error: Option<String>,
+    /// How often the job was started.
+    pub attempts: u32,
+    /// Milliseconds since 1970-01-01 UTC.
+    pub created_at: f64,
+    pub updated_at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobsSnapshot {
+    /// Newest first.
+    pub jobs: Vec<Job>,
+}
+
+/// A kind of job, e.g. installing a tool. Registered once when the job system starts.
+pub trait JobKind: Send + Sync {
+    /// Stored with each job; must stay the same across versions of the app.
+    fn kind(&self) -> &'static str;
+
+    /// Does the work. Reports progress through `context` and checks `context.is_cancelled()`
+    /// between steps; returning an error after a cancel counts as cancelled, not failed.
+    fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError>;
+
+    /// Called on start for a job of this kind that was running when the app stopped, before it
+    /// is marked interrupted: undo half-done work here.
+    fn recover(&self, _params: &serde_json::Value) -> Result<(), AppError> {
+        Ok(())
+    }
+}
+
+/// Handed to a running job.
+pub struct JobContext<'a> {
+    id: u32,
+    cancel: &'a AtomicBool,
+    inner: &'a Inner,
+}
+
+impl JobContext<'_> {
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// For `platform::run_cancellable`, so an external program stops on cancel.
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        self.cancel
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// `Err(Cancelled)` once the user cancelled; use it with `?` between steps.
+    pub fn check_cancelled(&self) -> Result<(), AppError> {
+        if self.is_cancelled() {
+            Err(AppError::Cancelled("The job was cancelled.".to_owned()))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Stores and announces the progress (`0.0` to `1.0`, `None` when unknown) and what the job
+    /// is doing. Call it at a sensible rate (e.g. per percent), every call writes the database.
+    pub fn progress(&self, fraction: Option<f64>, message: &str) -> Result<(), AppError> {
+        let fraction = fraction.map(|f| f.clamp(0.0, 1.0));
+        self.inner.db.write(|t| {
+            t.execute(
+                "UPDATE jobs SET progress = ?2, message = ?3, updated_at = ?4 WHERE id = ?1",
+                params![self.id, fraction, message, now_ms()],
+            )
+        })?;
+        self.inner.publish();
+        Ok(())
+    }
+}
+
+/// The job system: one worker thread and the `jobs` table.
+pub struct JobManager {
+    inner: Arc<Inner>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct Inner {
+    db: Arc<Db>,
+    kinds: HashMap<&'static str, Arc<dyn JobKind>>,
+    notify: Box<dyn Fn(JobsSnapshot) + Send + Sync>,
+    wake: Condvar,
+    worker: Mutex<WorkerState>,
+}
+
+struct WorkerState {
+    /// Set when there may be new work; the worker clears it before looking.
+    pending: bool,
+    shutdown: bool,
+    /// The running job and its cancel flag.
+    running: Option<(u32, Arc<AtomicBool>)>,
+}
+
+struct Claimed {
+    id: u32,
+    kind: String,
+    params: String,
+    cancel: Arc<AtomicBool>,
+}
+
+impl JobManager {
+    /// Marks jobs that were running when the app stopped as interrupted (after their kind's
+    /// `recover`), starts the worker for queued jobs and announces the first snapshot.
+    pub fn start(
+        db: Arc<Db>,
+        kinds: Vec<Arc<dyn JobKind>>,
+        notify: impl Fn(JobsSnapshot) + Send + Sync + 'static,
+    ) -> Result<JobManager, AppError> {
+        let inner = Arc::new(Inner {
+            db,
+            kinds: kinds.into_iter().map(|k| (k.kind(), k)).collect(),
+            notify: Box::new(notify),
+            wake: Condvar::new(),
+            worker: Mutex::new(WorkerState {
+                pending: true,
+                shutdown: false,
+                running: None,
+            }),
+        });
+        inner.recover_interrupted()?;
+
+        let worker = thread::Builder::new()
+            .name("muxo-jobs".to_owned())
+            .spawn({
+                let inner = Arc::clone(&inner);
+                move || inner.work()
+            })
+            .map_err(|e| AppError::Internal(format!("The job worker could not start: {e}.")))?;
+        inner.publish();
+        Ok(JobManager {
+            inner,
+            worker: Mutex::new(Some(worker)),
+        })
+    }
+
+    /// Queues a job and returns its id. `kind` must be registered.
+    pub fn enqueue(
+        &self,
+        kind: &str,
+        title: &str,
+        params: &impl Serialize,
+    ) -> Result<u32, AppError> {
+        if !self.inner.kinds.contains_key(kind) {
+            return Err(AppError::Internal(format!("Unknown job kind {kind}.")));
+        }
+        let params = serde_json::to_string(params)
+            .map_err(|e| AppError::Internal(format!("The job parameters are invalid: {e}.")))?;
+        let now = now_ms();
+        let id = self.inner.db.write(|t| {
+            t.execute(
+                "INSERT INTO jobs (kind, title, params, state, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![kind, title, params, JobState::Queued.as_str(), now],
+            )?;
+            Ok(t.last_insert_rowid())
+        })?;
+        self.inner.wake_worker();
+        self.inner.publish();
+        u32::try_from(id).map_err(|_| AppError::Internal(format!("Job id {id} is too large.")))
+    }
+
+    /// Cancels a queued job at once; a running job is asked to stop and ends as cancelled.
+    pub fn cancel(&self, id: u32) -> Result<(), AppError> {
+        // Same lock order as the worker (worker state, then database), so a job cannot switch
+        // from queued to running between the two checks below.
+        let worker = self.inner.lock_worker();
+        let now = now_ms();
+        let cancelled_queued = self.inner.db.write(|t| {
+            t.execute(
+                "UPDATE jobs SET state = ?2, message = ?3, updated_at = ?4
+                 WHERE id = ?1 AND state = ?5",
+                params![
+                    id,
+                    JobState::Cancelled.as_str(),
+                    "Cancelled before it started.",
+                    now,
+                    JobState::Queued.as_str()
+                ],
+            )
+        })?;
+        if cancelled_queued == 0 {
+            match &worker.running {
+                Some((running, flag)) if *running == id => {
+                    flag.store(true, Ordering::Relaxed);
+                    self.inner.db.write(|t| {
+                        t.execute(
+                            "UPDATE jobs SET message = ?2, updated_at = ?3 WHERE id = ?1",
+                            params![id, "Cancelling…", now],
+                        )
+                    })?;
+                }
+                _ => return Err(self.inner.not_in_state(id, "cancelled")),
+            }
+        }
+        drop(worker);
+        self.inner.publish();
+        Ok(())
+    }
+
+    /// Queues a failed, cancelled or interrupted job again.
+    pub fn retry(&self, id: u32) -> Result<(), AppError> {
+        let changed = self.inner.db.write(|t| {
+            t.execute(
+                "UPDATE jobs SET state = ?2, progress = NULL, message = NULL, error = NULL,
+                 updated_at = ?3 WHERE id = ?1 AND state IN (?4, ?5, ?6)",
+                params![
+                    id,
+                    JobState::Queued.as_str(),
+                    now_ms(),
+                    JobState::Failed.as_str(),
+                    JobState::Cancelled.as_str(),
+                    JobState::Interrupted.as_str()
+                ],
+            )
+        })?;
+        if changed == 0 {
+            return Err(self.inner.not_in_state(id, "retried"));
+        }
+        self.inner.wake_worker();
+        self.inner.publish();
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Result<JobsSnapshot, AppError> {
+        self.inner.snapshot()
+    }
+
+    /// Stops the worker after the running job (if any) has ended, and waits for it.
+    pub fn shutdown(&self) {
+        {
+            let mut worker = self.inner.lock_worker();
+            worker.shutdown = true;
+        }
+        self.inner.wake.notify_all();
+        let handle = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(handle) = handle {
+            // The worker catches panics of jobs; a panic here would be a bug in the loop itself.
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Inner {
+    fn lock_worker(&self) -> MutexGuard<'_, WorkerState> {
+        self.worker.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wake_worker(&self) {
+        self.lock_worker().pending = true;
+        self.wake.notify_all();
+    }
+
+    fn snapshot(&self) -> Result<JobsSnapshot, AppError> {
+        let jobs = self.db.read(|c| {
+            let mut statement = c.prepare(
+                "SELECT id, kind, title, state, progress, message, error, attempts, created_at,
+                        updated_at
+                 FROM jobs ORDER BY id DESC",
+            )?;
+            statement
+                .query_map([], job_from_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        Ok(JobsSnapshot { jobs })
+    }
+
+    /// Sends the current snapshot. A failed read is only printed: the next change sends again.
+    fn publish(&self) {
+        match self.snapshot() {
+            Ok(snapshot) => (self.notify)(snapshot),
+            // No log file yet (comes with the logging setting); stderr shows it in development.
+            Err(e) => eprintln!("Reading the jobs failed: {e}"),
+        }
+    }
+
+    fn not_in_state(&self, id: u32, action: &str) -> AppError {
+        let state: Result<Option<String>, AppError> = self.db.read(|c| {
+            c.query_row("SELECT state FROM jobs WHERE id = ?1", [id], |r| r.get(0))
+                .optional()
+        });
+        match state {
+            Ok(None) => AppError::InvalidState(format!("Job {id} does not exist.")),
+            Ok(Some(state)) => {
+                AppError::InvalidState(format!("Job {id} cannot be {action}: it is {state}."))
+            }
+            Err(e) => e,
+        }
+    }
+
+    fn recover_interrupted(&self) -> Result<(), AppError> {
+        let running: Vec<(u32, String, String)> = self.db.read(|c| {
+            let mut statement =
+                c.prepare("SELECT id, kind, params FROM jobs WHERE state = ?1 ORDER BY id")?;
+            statement
+                .query_map([JobState::Running.as_str()], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect()
+        })?;
+
+        for (id, kind, params) in running {
+            let recovered = match (self.kinds.get(kind.as_str()), parse_params(&params)) {
+                (Some(kind), Ok(params)) => {
+                    catch_unwind(AssertUnwindSafe(|| kind.recover(&params))).unwrap_or_else(|_| {
+                        Err(AppError::Internal(
+                            "Cleaning up after the interruption stopped unexpectedly.".to_owned(),
+                        ))
+                    })
+                }
+                (Some(_), Err(e)) => Err(e),
+                // Unknown kind (e.g. from a newer app): nothing to clean up here.
+                (None, _) => Ok(()),
+            };
+            let error = recovered.err().map(|e| e.to_string());
+            self.db.write(|t| {
+                t.execute(
+                    "UPDATE jobs SET state = ?2, message = ?3, error = ?4, updated_at = ?5
+                     WHERE id = ?1",
+                    params![
+                        id,
+                        JobState::Interrupted.as_str(),
+                        "Muxo was closed while this job was running.",
+                        error,
+                        now_ms()
+                    ],
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    fn work(&self) {
+        loop {
+            {
+                let mut worker = self.lock_worker();
+                while !worker.pending && !worker.shutdown {
+                    worker = self
+                        .wake
+                        .wait(worker)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                if worker.shutdown {
+                    return;
+                }
+                worker.pending = false;
+            }
+            loop {
+                match self.claim_next() {
+                    Ok(Some(job)) => self.run(job),
+                    Ok(None) => break,
+                    Err(e) => {
+                        // Retried on the next wake (new job, retry); the job stays queued.
+                        eprintln!("Starting the next job failed: {e}");
+                        break;
+                    }
+                }
+                if self.lock_worker().shutdown {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Switches the oldest queued job to running and registers it as the running one.
+    fn claim_next(&self) -> Result<Option<Claimed>, AppError> {
+        let mut worker = self.lock_worker();
+        let claimed = self.db.write(|t| {
+            let next: Option<(u32, String, String)> = t
+                .query_row(
+                    "SELECT id, kind, params FROM jobs WHERE state = ?1 ORDER BY id LIMIT 1",
+                    [JobState::Queued.as_str()],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((id, _, _)) = &next {
+                t.execute(
+                    "UPDATE jobs SET state = ?2, attempts = attempts + 1, progress = NULL,
+                     message = NULL, error = NULL, updated_at = ?3 WHERE id = ?1",
+                    params![id, JobState::Running.as_str(), now_ms()],
+                )?;
+            }
+            Ok(next)
+        })?;
+        let claimed = claimed.map(|(id, kind, params)| Claimed {
+            id,
+            kind,
+            params,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        worker.running = claimed.as_ref().map(|c| (c.id, Arc::clone(&c.cancel)));
+        drop(worker);
+        if claimed.is_some() {
+            self.publish();
+        }
+        Ok(claimed)
+    }
+
+    fn run(&self, job: Claimed) {
+        let context = JobContext {
+            id: job.id,
+            cancel: &job.cancel,
+            inner: self,
+        };
+        let result = match (self.kinds.get(job.kind.as_str()), parse_params(&job.params)) {
+            (None, _) => Err(AppError::Internal(format!(
+                "Unknown job kind {}; it may come from a newer Muxo.",
+                job.kind
+            ))),
+            (Some(_), Err(e)) => Err(e),
+            (Some(kind), Ok(params)) => {
+                catch_unwind(AssertUnwindSafe(|| kind.run(&params, &context))).unwrap_or_else(
+                    |_| {
+                        Err(AppError::Internal(
+                            "The job stopped unexpectedly.".to_owned(),
+                        ))
+                    },
+                )
+            }
+        };
+
+        let cancelled = job.cancel.load(Ordering::Relaxed);
+        let (state, progress, message, error) = match result {
+            Ok(()) => (
+                JobState::Succeeded,
+                Some(1.0),
+                Some("Done.".to_owned()),
+                None,
+            ),
+            Err(_) if cancelled => (
+                JobState::Cancelled,
+                None,
+                Some("Cancelled.".to_owned()),
+                None,
+            ),
+            Err(AppError::Cancelled(_)) => (
+                JobState::Cancelled,
+                None,
+                Some("Cancelled.".to_owned()),
+                None,
+            ),
+            Err(e) => (JobState::Failed, None, None, Some(e.to_string())),
+        };
+
+        let mut worker = self.lock_worker();
+        let stored = self.db.write(|t| {
+            // Keep the last progress when the job did not succeed.
+            t.execute(
+                "UPDATE jobs SET state = ?2, progress = COALESCE(?3, progress), message = ?4,
+                 error = ?5, updated_at = ?6 WHERE id = ?1",
+                params![job.id, state.as_str(), progress, message, error, now_ms()],
+            )
+        });
+        worker.running = None;
+        drop(worker);
+        if let Err(e) = stored {
+            // The job stays "running" in the database and becomes "interrupted" on the next start.
+            eprintln!("Storing the result of job {} failed: {e}", job.id);
+        }
+        self.publish();
+    }
+}
+
+fn parse_params(params: &str) -> Result<serde_json::Value, AppError> {
+    serde_json::from_str(params)
+        .map_err(|e| AppError::Internal(format!("The stored job parameters are invalid: {e}.")))
+}
+
+fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
+    let state: String = row.get(3)?;
+    let state = JobState::parse(&state).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            3,
+            SqlType::Text,
+            format!("unknown job state {state}").into(),
+        )
+    })?;
+    let created_at: i64 = row.get(8)?;
+    let updated_at: i64 = row.get(9)?;
+    Ok(Job {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        title: row.get(2)?,
+        state,
+        progress: row.get(4)?,
+        message: row.get(5)?,
+        error: row.get(6)?,
+        attempts: row.get(7)?,
+        created_at: created_at as f64,
+        updated_at: updated_at as f64,
+    })
+}
+
+/// Milliseconds since 1970-01-01 UTC.
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_state_round_trips_through_its_stored_name() {
+        for state in [
+            JobState::Queued,
+            JobState::Running,
+            JobState::Succeeded,
+            JobState::Failed,
+            JobState::Cancelled,
+            JobState::Interrupted,
+        ] {
+            assert_eq!(JobState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(JobState::parse("paused"), None);
+    }
+}

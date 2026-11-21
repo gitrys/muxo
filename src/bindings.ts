@@ -19,10 +19,20 @@ export const commands = {
 	 *  reports, with a hint for what is missing.
 	 */
 	toolStatus: (options?: InvokeOptions) => typedError<ToolsStatus_Serialize, AppError>(__TAURI_INVOKE("tool_status", undefined, options)),
+	/**
+	 *  All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
+	 *  when the database could not be opened at start.
+	 */
+	jobsSnapshot: (options?: InvokeOptions) => typedError<JobsSnapshot_Serialize, AppError>(__TAURI_INVOKE("jobs_snapshot", undefined, options)),
+	/**  Cancels a queued job, or asks a running one to stop. */
+	cancelJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_job", { id }, options)),
+	/**  Queues a failed, cancelled or interrupted job again. */
+	retryJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_job", { id }, options)),
 };
 
 /** Events */
 export const events = {
+	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
 };
 
@@ -43,7 +53,13 @@ export type AppError =
 /**  The file is not a Matroska file the app can read. */
 { kind: "unsupportedFile"; message: string } | 
 /**  A file or folder could not be read. */
-{ kind: "io"; message: string };
+{ kind: "io"; message: string } | 
+/**  The database could not be opened, read or written. */
+{ kind: "database"; message: string } | 
+/**  The user cancelled the action (e.g. a job). */
+{ kind: "cancelled"; message: string } | 
+/**  The request does not fit the current state (e.g. cancelling a job that has finished). */
+{ kind: "invalidState"; message: string };
 
 /**  Name and version of the application. */
 export type AppInfo = {
@@ -60,6 +76,73 @@ export type FileStatus_Deserialize =
 export type FileStatus_Serialize = 
 /**  Added, not analysed yet. */
 { status: "pending" } | { status: "ready"; tracks: Track_Serialize[] } | { status: "failed"; error: AppError };
+
+export type Job = Job_Serialize | Job_Deserialize;
+
+export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | 
+/**  The app stopped while the job was running; it can be retried. */
+"interrupted";
+
+export type Job_Deserialize = {
+	id: number,
+	/**  Which [`JobKind`] runs it, e.g. `tool-install`. */
+	kind: string,
+	/**  Shown to the user, e.g. "Install MKVToolNix 103.0". */
+	title: string,
+	state: JobState,
+	/**  0.0 to 1.0 while running, when the kind knows it. */
+	progress?: number | null,
+	/**  What the job is doing right now, or why it ended. */
+	message?: string | null,
+	/**  Set when the job failed. */
+	error?: string | null,
+	/**  How often the job was started. */
+	attempts: number,
+	/**  Milliseconds since 1970-01-01 UTC. */
+	createdAt: number | null,
+	updatedAt: number | null,
+};
+
+export type Job_Serialize = {
+	id: number,
+	/**  Which [`JobKind`] runs it, e.g. `tool-install`. */
+	kind: string,
+	/**  Shown to the user, e.g. "Install MKVToolNix 103.0". */
+	title: string,
+	state: JobState,
+	/**  0.0 to 1.0 while running, when the kind knows it. */
+	progress: number | null,
+	/**  What the job is doing right now, or why it ended. */
+	message: string | null,
+	/**  Set when the job failed. */
+	error: string | null,
+	/**  How often the job was started. */
+	attempts: number,
+	/**  Milliseconds since 1970-01-01 UTC. */
+	createdAt: number | null,
+	updatedAt: number | null,
+};
+
+/**  Sent after every change of a job, with all jobs. */
+export type JobsChanged = JobsChanged_Serialize | JobsChanged_Deserialize;
+
+/**  Sent after every change of a job, with all jobs. */
+export type JobsChanged_Deserialize = JobsSnapshot_Deserialize;
+
+/**  Sent after every change of a job, with all jobs. */
+export type JobsChanged_Serialize = JobsSnapshot_Serialize;
+
+export type JobsSnapshot = JobsSnapshot_Serialize | JobsSnapshot_Deserialize;
+
+export type JobsSnapshot_Deserialize = {
+	/**  Newest first. */
+	jobs: Job_Deserialize[],
+};
+
+export type JobsSnapshot_Serialize = {
+	/**  Newest first. */
+	jobs: Job_Serialize[],
+};
 
 /**  Sent after every change of the file list, with the complete list. */
 export type LibraryChanged = LibraryChanged_Serialize | LibraryChanged_Deserialize;
