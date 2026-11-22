@@ -12,7 +12,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { commands, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { commands, type Job_Serialize, type LibraryFile_Serialize, type TrackChange_Deserialize } from "@/bindings";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
@@ -231,6 +231,8 @@ export default function App() {
               analysing={analysing}
               onSetOriginal={library.setOriginalLanguage}
               onSetSeriesOriginal={library.setSeriesOriginalLanguage}
+              onEditTrack={(path, trackId, change) => void library.editTrack(path, trackId, change)}
+              onRevertEdits={(path, trackId) => void library.revertEdits(path, trackId)}
               onReanalyze={(path) => void library.reanalyzeFiles([path])}
               onReveal={(path) => void library.revealFile(path)}
               onRemove={(path) => void library.removeFiles([path])}
@@ -306,6 +308,8 @@ type FileDetailsProps = {
   analysing: boolean;
   onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
+  onEditTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => void;
+  onRevertEdits: (path: string, trackId: number | null) => void;
   onReanalyze: (path: string) => void;
   onReveal: (path: string) => void;
   onRemove: (path: string) => void;
@@ -317,6 +321,8 @@ function FileDetails({
   analysing,
   onSetOriginal,
   onSetSeriesOriginal,
+  onEditTrack,
+  onRevertEdits,
   onReanalyze,
   onReveal,
   onRemove,
@@ -367,12 +373,33 @@ function FileDetails({
         onSetFile={onSetOriginal}
         onSetSeries={onSetSeriesOriginal}
       />
-      <FileContent file={file} analysing={analysing} />
+      {file.editNotice && (
+        <div
+          role="status"
+          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span>{file.editNotice}</span>
+        </div>
+      )}
+      <FileContent
+        file={file}
+        analysing={analysing}
+        onEdit={(trackId, change) => onEditTrack(file.path, trackId, change)}
+        onRevert={(trackId) => onRevertEdits(file.path, trackId)}
+      />
     </div>
   );
 }
 
-function FileContent({ file, analysing }: { file: LibraryFile_Serialize; analysing: boolean }) {
+type FileContentProps = {
+  file: LibraryFile_Serialize;
+  analysing: boolean;
+  onEdit: (trackId: number, change: TrackChange_Deserialize) => void;
+  onRevert: (trackId: number | null) => void;
+};
+
+function FileContent({ file, analysing, onEdit, onRevert }: FileContentProps) {
   switch (file.status.status) {
     case "missing":
       return (
@@ -421,6 +448,8 @@ function FileContent({ file, analysing }: { file: LibraryFile_Serialize; analysi
           fileName={file.name}
           tracks={file.status.tracks}
           proposal={file.status.proposal}
+          onChange={onEdit}
+          onRevert={onRevert}
         />
       );
   }

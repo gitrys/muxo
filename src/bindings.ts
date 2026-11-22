@@ -32,6 +32,13 @@ export const commands = {
 	 *  applies to episodes added later. Returns how many listed files belong to the series.
 	 */
 	setSeriesOriginalLanguage: (seriesKey: string, language: string | null, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_series_original_language", { seriesKey, language }, options)),
+	/**
+	 *  Applies one change of the user to a track of a listed, analysed file (`value: null` returns it
+	 *  to the proposal); the new proposal arrives with `LibraryChanged`.
+	 */
+	editTrack: (path: string, trackId: number, change: TrackChange_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { path, trackId, change }, options)),
+	/**  Drops the user's changes to one track (`trackId`) or to the whole file (`null`). */
+	revertEdits: (path: string, trackId: number | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("revert_edits", { path, trackId }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -118,6 +125,8 @@ export type Decision = Decision_Serialize | Decision_Deserialize;
 export type Decision_Deserialize = {
 	value: boolean,
 	reason?: string | null,
+	/**  Set by the user (D23), not by a rule. */
+	manual: boolean,
 };
 
 /**
@@ -127,6 +136,8 @@ export type Decision_Deserialize = {
 export type Decision_Serialize = {
 	value: boolean,
 	reason: string | null,
+	/**  Set by the user (D23), not by a rule. */
+	manual: boolean,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -256,6 +267,8 @@ export type LibraryFile_Deserialize = {
 	originalLanguage?: LanguageTag | null,
 	/**  Original language set by hand for the file's series, if it is an episode. */
 	seriesLanguage?: LanguageTag | null,
+	/**  Why the user's changes were dropped (the tracks changed); until the next change. */
+	editNotice?: string | null,
 };
 
 export type LibraryFile_Serialize = {
@@ -272,6 +285,8 @@ export type LibraryFile_Serialize = {
 	originalLanguage: LanguageTag | null,
 	/**  Original language set by hand for the file's series, if it is an episode. */
 	seriesLanguage: LanguageTag | null,
+	/**  Why the user's changes were dropped (the tracks changed); until the next change. */
+	editNotice: string | null,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;
@@ -358,6 +373,10 @@ export type Proposal_Deserialize = {
 	profileReason: string,
 	originalLanguage?: LanguageTag | null,
 	originalLanguageReason: string,
+	/**  How many values the user set (D23). */
+	editCount: number,
+	/**  Things to look at before the remux, e.g. that no audio track is kept. */
+	warnings: string[],
 	/**
 	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
 	 *  the removed ones in the same order.
@@ -371,6 +390,10 @@ export type Proposal_Serialize = {
 	profileReason: string,
 	originalLanguage: LanguageTag | null,
 	originalLanguageReason: string,
+	/**  How many values the user set (D23). */
+	editCount: number,
+	/**  Things to look at before the remux, e.g. that no audio track is kept. */
+	warnings: string[],
 	/**
 	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
 	 *  the removed ones in the same order.
@@ -444,6 +467,15 @@ export type ToolsStatus_Serialize = {
 
 export type Track = Track_Serialize | Track_Deserialize;
 
+/**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
+export type TrackChange = TrackChange_Serialize | TrackChange_Deserialize;
+
+/**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
+export type TrackChange_Deserialize = { flag: "keep"; value?: boolean | null } | { flag: "default"; value?: boolean | null } | { flag: "forced"; value?: boolean | null } | { flag: "hearingImpaired"; value?: boolean | null } | { flag: "commentary"; value?: boolean | null } | { flag: "original"; value?: boolean | null } | { flag: "enabled"; value?: boolean | null };
+
+/**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
+export type TrackChange_Serialize = { flag: "keep"; value: boolean | null } | { flag: "default"; value: boolean | null } | { flag: "forced"; value: boolean | null } | { flag: "hearingImpaired"; value: boolean | null } | { flag: "commentary"; value: boolean | null } | { flag: "original"; value: boolean | null } | { flag: "enabled"; value: boolean | null };
+
 /**  Matroska track flags. Absent flags take the Matroska defaults (default and enabled: yes). */
 export type TrackFlags = {
 	default: boolean,
@@ -466,6 +498,8 @@ export type TrackProposal_Deserialize = {
 	id: number,
 	keep: boolean,
 	keepReason: string,
+	/**  Kept or removed by the user (D23), not by a rule. */
+	keepManual: boolean,
 	/**  Subtitles: the kind Muxo takes the track for. */
 	subtitleKind?: SubtitleKind | null,
 	subtitleKindReason?: string | null,
@@ -474,6 +508,7 @@ export type TrackProposal_Deserialize = {
 	hearingImpaired: Decision_Deserialize,
 	commentary: Decision_Deserialize,
 	original: Decision_Deserialize,
+	enabled: Decision_Deserialize,
 };
 
 export type TrackProposal_Serialize = {
@@ -481,6 +516,8 @@ export type TrackProposal_Serialize = {
 	id: number,
 	keep: boolean,
 	keepReason: string,
+	/**  Kept or removed by the user (D23), not by a rule. */
+	keepManual: boolean,
 	/**  Subtitles: the kind Muxo takes the track for. */
 	subtitleKind: SubtitleKind | null,
 	subtitleKindReason: string | null,
@@ -489,6 +526,7 @@ export type TrackProposal_Serialize = {
 	hearingImpaired: Decision_Serialize,
 	commentary: Decision_Serialize,
 	original: Decision_Serialize,
+	enabled: Decision_Serialize,
 };
 
 export type Track_Deserialize = {

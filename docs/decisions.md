@@ -321,3 +321,22 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Reihenfolge der Quellen: von Hand für die Datei, von Hand für die Serie, Original-Flag, sonst unbekannt; TMDB (MVP 6) kommt zwischen Serie und Flag. Die Begründung im Vorschlag nennt die Quelle („Set by you for the series Test Show“).
   - Gespeichert in `library_files.original_language` (Tabelle v2) und in der neuen Tabelle `series_languages` (Serienschlüssel aus D18 → Sprache). Die Serieneinstellung bleibt, wenn alle Folgen entfernt werden, und gilt für später hinzugefügte Folgen. Ändert sich der Showname im Dateinamen, ist das ein anderer Schlüssel.
   - Eingaben prüft `LanguageTag::from_input` strenger als das Lesen aus der Datei (2–3 Buchstaben, dann Teile aus 1–8 Buchstaben oder Ziffern; „German“ und `und` werden abgelehnt); Fehlerart `InvalidInput`. Ein gespeicherter Code, der sich nicht mehr lesen lässt, wird ignoriert und als Warnung gemeldet.
+
+## D23 – Änderungen je Spur von Hand (MVP 3c-2a)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Der Nutzer kann je Spur Behalten/Entfernen und die Flags Default, Forced, HI, Commentary, Original und aktiviert setzen oder auf den Vorschlag zurücksetzen (Revert je Spur, je Datei). Die Änderungen stehen in `core/src/edits.rs` (`FileEdits`), gespeichert als JSON in `library_files.edits` (Tabelle v3), sofort bei jeder Änderung.
+  - **Die Änderung gewinnt, die Regeln rechnen um sie herum:** `propose_with` bekommt die Änderungen. Forced, HI und Commentary von Hand bestimmen auch die Art eines Untertitels; ausgeschaltet zählen Flag, Schlüsselwort und (bei Forced) die Cue-Regel für diese Spur nicht mehr. Damit folgen Platz, Behalten und Reihenfolge. Ein Default von Hand räumt das automatische Default seiner Art ab (wie in der alten App für Audio, `track-default-flags.ts`); ein ausgeschaltetes Default gibt es an die nächste passende Spur weiter.
+  - **Default einmal je Art:** Ein Player nimmt je Art (Audio, Untertitel) eine Default-Spur. Setzt der Nutzer Default auf eine Spur, entfällt ein von ihm gesetztes Default einer anderen Spur derselben Art (`FileEdits::change`); das Default der Regeln weicht ohnehin. In der Tabelle ist Default deshalb ein runder Auswahlknopf, die übrigen Flags sind Häkchen.
+  - **Zurück zum Vorschlag durch Zurückklicken:** Ein Wert, den die Regeln an dieser Stelle ohnehin setzen würden, ist keine Änderung des Nutzers. `Library::edit_track` rechnet den Vorschlag dafür einmal ohne diese Änderung (mit allen anderen Änderungen) und verwirft sie, wenn der Wert gleich ist. Sonst blieb nach „an, wieder aus“ ein Wert „aus von Hand“ stehen, gezählt als Änderung, obwohl die Tabelle aussah wie vorher (Fenstertest 3c-2a).
+  - **Audio-Schutz nur für die Regeln:** Entfernt der Nutzer alle Audiospuren selbst, bleibt es dabei; der Vorschlag warnt („No audio track is kept.“). Der Schutz wählt nur unter Spuren, die der Nutzer den Regeln überlassen hat.
+  - **Fingerabdruck:** Die Änderungen merken sich Spur-ID, Art, Codec und Sprache der Spuren, auf denen sie gemacht wurden. Findet eine neue Analyse andere Spuren, verwirft Muxo die Änderungen und zeigt bei der Datei einen Hinweis (nur bis zur nächsten Änderung, nicht gespeichert). Gleiche Spuren (z. B. „Re-analyse“) behalten sie. Unlesbare gespeicherte Änderungen werden verworfen und als Warnung gemeldet.
+  - Jeder Wert des Vorschlags trägt `manual`; die Oberfläche zeigt ihn mit einem Punkt (Style-Guide „Flag-Spalten“, „Keep-Schalter“). Der Unterschied zur Datei („+“/„−“) steht nicht in der Tabelle, sondern kommt mit dem Vergleich in 3c-2b. Die Änderungen selbst gehen nicht an die Oberfläche (`#[serde(skip)]`), nur ihre Wirkung im Vorschlag.
+- **Begründung:**
+  - Brief, Flow 2 („Einzelne Werte kann er überschreiben. Das Backend speichert die Änderungen sofort.“) und Flow 5 (Änderungen bleiben, wenn die Regeln sich ändern): Änderungen sind Eingaben des Vorschlags, kein nachträgliches Überschreiben seines Ergebnisses.
+  - Der Fingerabdruck ist bewusst grob, damit eine neue Analyse derselben Datei (andere Flags oder Namen) nichts verwirft.
+- **Folgen:**
+  - Sprache, Name und Reihenfolge von Hand, Tastaturbedienung und der Vergleich mit der Datei folgen in 3c-2b und nutzen dasselbe Modell.
+  - Jede Änderung schickt die ganze Liste (`LibraryChanged`); bei sehr großen Listen ist das Teil des Performance-Checks.

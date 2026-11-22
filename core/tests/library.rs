@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::analysis;
 use muxo_core::db::{self, Db};
+use muxo_core::edits::TrackChange;
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, FileStatus, Library, LibraryFile};
 use muxo_core::proposal::Proposal;
@@ -120,7 +121,7 @@ fn the_list_and_its_results_survive_a_restart() {
     add_and_analyze(&dir.0, &files);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 2);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 3);
     let (library, to_analyze) = Library::load(db).unwrap();
 
     assert!(
@@ -550,7 +551,7 @@ fn a_list_saved_before_the_original_language_column_is_migrated() {
     drop(connection);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 2);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 3);
     assert_eq!(db::schema_version(&db, "series_languages").unwrap(), 1);
     let (library, to_analyze) = Library::load(db).unwrap();
     assert_eq!(to_analyze, vec![files[0].clone()]);
@@ -558,4 +559,201 @@ fn a_list_saved_before_the_original_language_column_is_migrated() {
     assert_eq!(file.name, "a.mkv");
     assert_eq!(file.original_language, None);
     assert_eq!(library.snapshot().warning, None);
+}
+
+// --- The user's changes to the proposal (MVP 3c-2a) ----------------------------------------------
+
+fn edit_count(library: &Library, path: &Path) -> u32 {
+    proposal_of(library, path).edit_count
+}
+
+#[test]
+fn changes_by_hand_survive_a_restart_and_can_be_reverted() {
+    let dir = TempDir::new("library-edits");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library
+        .edit_track(&a, 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&a, 3, TrackChange::Default(Some(true)))
+        .unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 2);
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let proposal = proposal_of(&library, &files[0]);
+    assert_eq!(proposal.edit_count, 2);
+    let track = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
+    // The English audio track, which the rules remove, is kept by hand.
+    assert!(track.keep && track.keep_manual);
+
+    library.revert_edits(&a, Some(2)).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    library.revert_edits(&a, None).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+}
+
+#[test]
+fn changes_stay_when_a_new_analysis_finds_the_same_tracks() {
+    let dir = TempDir::new("library-edits-same");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library
+        .edit_track(&key(&files[0]), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    let to_analyze = library.reanalyze(&[key(&files[0])]);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    let library = library.into_inner().unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    assert_eq!(file_of(&library, &files[0]).edit_notice, None);
+}
+
+#[test]
+fn changes_are_dropped_with_a_notice_when_the_tracks_change() {
+    let dir = TempDir::new("library-edits-other");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library
+        .edit_track(&key(&files[0]), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    drop(library);
+
+    // Another file at the same path: other track languages.
+    fs::copy(fixture("movies/test-fr-movie.mkv"), &files[0]).unwrap();
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(to_analyze, vec![files[0].clone()]);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    let library = library.into_inner().unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+    let notice = file_of(&library, &files[0]).edit_notice.unwrap();
+    assert!(notice.contains("tracks of the file changed"), "{notice}");
+    drop(library);
+
+    // Dropped for good, and the notice was only for that moment.
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+    assert_eq!(file_of(&library, &files[0]).edit_notice, None);
+}
+
+#[test]
+fn changes_need_a_listed_analysed_file_and_an_existing_track() {
+    let dir = TempDir::new("library-edits-refused");
+    let files = media(&dir.0);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.add_pending(vec![files[0].clone()]);
+    let change = TrackChange::Keep(Some(false));
+    let refused = |r: Result<(), AppError>| matches!(r, Err(AppError::InvalidState(_)));
+    assert!(
+        refused(library.edit_track(&key(&files[0]), 1, change)),
+        "pending"
+    );
+    assert!(refused(library.edit_track("not listed", 1, change)));
+    assert!(refused(library.revert_edits("not listed", None)));
+    drop(library);
+
+    // Analysed now: the pending file comes back from the start.
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    let mut library = library.into_inner().unwrap();
+    assert!(refused(library.edit_track(&key(&files[0]), 99, change)));
+    assert!(library.edit_track(&key(&files[0]), 1, change).is_ok());
+}
+
+#[test]
+fn unreadable_stored_changes_are_dropped_and_reported() {
+    let dir = TempDir::new("library-edits-broken");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let db = open(&dir.0);
+    db.write(|t| {
+        t.execute(
+            "UPDATE library_files SET edits = '{\"tracks\": 3}' WHERE path = ?1",
+            [key(&files[0])],
+        )
+    })
+    .unwrap();
+    let (library, _) = Library::load(db).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+    let warning = library.snapshot().warning.unwrap();
+    assert!(
+        warning.contains("could not be read") && warning.contains("a.mkv"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn switching_back_to_the_rules_value_drops_the_change() {
+    // a.mkv: no Original flag, so "Other original" applies: the rules give no audio track the
+    // default flag, but make the German full subtitle (5) default.
+    let dir = TempDir::new("library-edits-back");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+
+    // On and off again, as in the window: back to the proposal, nothing left to count.
+    library
+        .edit_track(&a, 1, TrackChange::Default(Some(true)))
+        .unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    library
+        .edit_track(&a, 1, TrackChange::Default(Some(false)))
+        .unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    // Setting what the rules set anyway is no change either.
+    library
+        .edit_track(&a, 3, TrackChange::Default(Some(false)))
+        .unwrap();
+    library
+        .edit_track(&a, 1, TrackChange::Keep(Some(true)))
+        .unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    // A value the rules would not set stays, with its dot.
+    library
+        .edit_track(&a, 5, TrackChange::Default(Some(false)))
+        .unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    let proposal = proposal_of(&library, &files[0]);
+    let subtitle = proposal.tracks.iter().find(|t| t.id == 5).unwrap();
+    assert!(!subtitle.default.value && subtitle.default.manual);
+}
+
+#[test]
+fn a_default_set_by_hand_moves_between_tracks_of_a_kind() {
+    // As in the window: default on one audio track, then on the other.
+    let dir = TempDir::new("library-edits-default");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library
+        .edit_track(&a, 1, TrackChange::Default(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&a, 3, TrackChange::Default(Some(true)))
+        .unwrap();
+
+    let proposal = proposal_of(&library, &files[0]);
+    let default_audio: Vec<u32> = proposal
+        .tracks
+        .iter()
+        .filter(|t| t.id == 1 || t.id == 3)
+        .filter(|t| t.default.value)
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(default_audio, [3]);
+    assert_eq!(proposal.edit_count, 1);
 }

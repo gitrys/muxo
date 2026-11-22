@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod crash_log;
 pub mod db;
+pub mod edits;
 mod error;
 pub mod ffprobe;
 pub mod jobs;

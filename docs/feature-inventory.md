@@ -47,10 +47,10 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 3.2 | Spurtabelle mit Typ, Sprache, Titel, Codec und Flags | `track-table/` | MVP | |
 | 3.3 | Vergleich mit der Datei: was sich ändert, die ursprünglichen Werte | `original-track-list.tsx`, `track-original-diff.ts`, `track-changes.ts` | MVP | |
 | 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | |
-| 3.5 | Titel umbenennen (F2), Sprache ändern, Flags umschalten, Spur aktivieren/deaktivieren | `track-row.tsx`, `use-track-table-edit.ts` | MVP | |
-| 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | |
+| 3.5 | Titel umbenennen (F2), Sprache ändern, Flags umschalten, Spur aktivieren/deaktivieren | `track-row.tsx`, `use-track-table-edit.ts` | MVP | Flags und aktivieren/deaktivieren in 3c-2a (D23); Titel und Sprache in 3c-2b |
+| 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | Behalten/Entfernen in 3c-2a (D23); Reihenfolge in 3c-2b |
 | 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Umgesetzt in 3a: Jede Entscheidung trägt ihre Begründung, „Why“ je Spurzeile (D22) |
-| 3.8 | Alle Änderungen einer Datei zurücksetzen (Revert) | `queue-row-menu.tsx`, `use-session-revert-handler.ts` | MVP | |
+| 3.8 | Alle Änderungen einer Datei zurücksetzen (Revert) | `queue-row-menu.tsx`, `use-session-revert-handler.ts` | MVP | Revert je Datei und je Spur in 3c-2a (D23) |
 | 3.9 | Undo/Redo von Spuränderungen (Strg+Z, Strg+Y) | `undo-last-mutation`, `redo-last-mutation` | Später | Ohne Undo bleibt nur Revert der ganzen Datei |
 | 3.10 | Spuränderungen gesperrt, solange die Datei geremuxt wird | `video-inspector.tsx` | MVP | |
 

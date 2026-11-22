@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::db::Db;
+use muxo_core::edits::TrackChange;
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
@@ -189,6 +190,44 @@ fn set_series_original_language(
     Ok(count(episodes))
 }
 
+/// Applies one change of the user to a track of a listed, analysed file (`value: null` returns it
+/// to the proposal); the new proposal arrives with `LibraryChanged`.
+#[tauri::command]
+#[specta::specta]
+fn edit_track(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+    track_id: u32,
+    change: TrackChange,
+) -> Result<(), AppError> {
+    let snapshot = {
+        let mut guard = library::lock(&library);
+        guard.edit_track(&path, track_id, change)?;
+        guard.snapshot()
+    };
+    emit_library(&app, snapshot);
+    Ok(())
+}
+
+/// Drops the user's changes to one track (`trackId`) or to the whole file (`null`).
+#[tauri::command]
+#[specta::specta]
+fn revert_edits(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+    track_id: Option<u32>,
+) -> Result<(), AppError> {
+    let snapshot = {
+        let mut guard = library::lock(&library);
+        guard.revert_edits(&path, track_id)?;
+        guard.snapshot()
+    };
+    emit_library(&app, snapshot);
+    Ok(())
+}
+
 /// Shows a listed file in the system's file manager.
 #[tauri::command]
 #[specta::specta]
@@ -361,6 +400,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             reanalyze_files,
             set_original_language,
             set_series_original_language,
+            edit_track,
+            revert_edits,
             reveal_file,
             tool_status,
             jobs_snapshot,

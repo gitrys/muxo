@@ -10,6 +10,7 @@ function file(name: string, series: SeriesInfo_Serialize | null = null): Library
     series,
     originalLanguage: null,
     seriesLanguage: null,
+    editNotice: null,
   };
 }
 

@@ -15,6 +15,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::edits::{FileEdits, TrackChange};
 use crate::ffprobe;
 use crate::language::LanguageTag;
 use crate::mkvmerge::Track;
@@ -41,6 +42,8 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
     );",
         // v2: original language set by hand (MVP 3c-1).
         "ALTER TABLE library_files ADD COLUMN original_language TEXT;",
+        // v3: the user's changes to the proposal, as JSON (MVP 3c-2a, D23).
+        "ALTER TABLE library_files ADD COLUMN edits TEXT;",
     ],
 };
 
@@ -78,8 +81,8 @@ pub enum FileStatus {
 
 impl FileStatus {
     /// An analysed file with its tracks and the proposal for them.
-    fn ready(tracks: Vec<Track>, given: Option<GivenOriginal>) -> FileStatus {
-        let proposal = proposal::propose_with(&tracks, &RULES, given);
+    fn ready(tracks: Vec<Track>, given: Option<GivenOriginal>, edits: &FileEdits) -> FileStatus {
+        let proposal = proposal::propose_with(&tracks, &RULES, given, edits);
         FileStatus::Ready { tracks, proposal }
     }
 
@@ -107,6 +110,11 @@ pub struct LibraryFile {
     pub original_language: Option<LanguageTag>,
     /// Original language set by hand for the file's series, if it is an episode.
     pub series_language: Option<LanguageTag>,
+    /// The user's changes to the proposal (D23); the proposal shows their effect.
+    #[serde(skip)]
+    pub(crate) edits: FileEdits,
+    /// Why the user's changes were dropped (the tracks changed); until the next change.
+    pub edit_notice: Option<String>,
 }
 
 impl LibraryFile {
@@ -125,11 +133,11 @@ impl LibraryFile {
         })
     }
 
-    /// Makes the proposal again, after the original language changed.
+    /// Makes the proposal again, after the original language or the user's changes changed.
     fn refresh_proposal(&mut self) {
         let given = self.given_original();
         if let FileStatus::Ready { tracks, proposal } = &mut self.status {
-            *proposal = proposal::propose_with(tracks, &RULES, given);
+            *proposal = proposal::propose_with(tracks, &RULES, given, &self.edits);
         }
     }
 }
@@ -222,7 +230,7 @@ impl Library {
         let (rows, stored_series) = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT path, name, status, tracks, error, file_size, file_modified,
-                        original_language
+                        original_language, edits
                  FROM library_files ORDER BY position",
             )?;
             let rows = statement
@@ -236,6 +244,7 @@ impl Library {
                         size: r.get(5)?,
                         modified_ms: r.get(6)?,
                         original_language: r.get(7)?,
+                        edits: r.get(8)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -261,9 +270,19 @@ impl Library {
         let mut files = Vec::with_capacity(rows.len());
         let mut to_analyze = Vec::new();
         let mut changed = Vec::new();
+        let mut dropped_edits = Vec::new();
         for row in rows {
             let path = PathBuf::from(&row.path);
             let series = series::detect(&path);
+            // Changes that cannot be read are dropped and reported, never applied half.
+            let edits = match row.edits.as_deref().map(FileEdits::from_json) {
+                None => FileEdits::default(),
+                Some(Ok(edits)) => edits,
+                Some(Err(_)) => {
+                    dropped_edits.push(row.name.clone());
+                    FileEdits::default()
+                }
+            };
             let original_language = row.original_language.as_deref().and_then(|code| {
                 let language = LanguageTag::parse(code);
                 if language.is_none() {
@@ -281,10 +300,12 @@ impl Library {
                 status: FileStatus::Pending,
                 original_language,
                 series_language,
+                edits,
+                edit_notice: None,
             };
             file.status = match FileStamp::of(&path) {
                 None => FileStatus::Missing,
-                Some(now) => match row.stored_status(now, file.given_original()) {
+                Some(now) => match row.stored_status(now, file.given_original(), &file.edits) {
                     Some(status) => status,
                     None => {
                         to_analyze.push(path.clone());
@@ -305,12 +326,20 @@ impl Library {
             Ok(())
         })?;
 
-        let warning = (!unreadable.is_empty()).then(|| {
-            format!(
+        let mut warnings = Vec::new();
+        if !unreadable.is_empty() {
+            warnings.push(format!(
                 "Stored original languages could not be read and are ignored: {}.",
                 unreadable.join(", ")
-            )
-        });
+            ));
+        }
+        if !dropped_edits.is_empty() {
+            warnings.push(format!(
+                "Your changes to these files could not be read and are ignored: {}.",
+                dropped_edits.join(", ")
+            ));
+        }
+        let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
         Ok((
             Library {
                 files,
@@ -361,6 +390,8 @@ impl Library {
                 series,
                 original_language: None,
                 series_language,
+                edits: FileEdits::default(),
+                edit_notice: None,
             });
             new_rows.push((key, name));
             added.added += 1;
@@ -405,7 +436,17 @@ impl Library {
             return false;
         };
         file.status = match result {
-            Ok(tracks) => FileStatus::ready(tracks, file.given_original()),
+            Ok(tracks) => {
+                // Changes made on other tracks would hit the wrong ones: drop them and say so.
+                if !file.edits.fits(&tracks) {
+                    file.edits = FileEdits::default();
+                    file.edit_notice = Some(
+                        "Your changes were dropped because the tracks of the file changed."
+                            .to_owned(),
+                    );
+                }
+                FileStatus::ready(tracks, file.given_original(), &file.edits)
+            }
             Err(error) => FileStatus::Failed { error },
         };
         let (tracks, error) = match &file.status {
@@ -414,21 +455,89 @@ impl Library {
             _ => (None, None),
         };
         let status = file.status.key();
+        let edits = file.edits.to_json();
         self.save(|t| {
             t.execute(
                 "UPDATE library_files SET status = ?2, tracks = ?3, error = ?4, file_size = ?5,
-                 file_modified = ?6 WHERE path = ?1",
+                 file_modified = ?6, edits = ?7 WHERE path = ?1",
                 params![
                     key,
                     status,
                     tracks,
                     error,
                     stamp.map(|s| s.size as i64),
-                    stamp.map(|s| s.modified_ms)
+                    stamp.map(|s| s.modified_ms),
+                    edits
                 ],
             )
         });
         true
+    }
+
+    /// Applies one change of the user to track `id` of the listed, analysed file `path` and makes
+    /// its proposal again.
+    pub fn edit_track(&mut self, path: &str, id: u32, change: TrackChange) -> Result<(), AppError> {
+        let file = self.listed_mut(path)?;
+        let FileStatus::Ready { tracks, .. } = &file.status else {
+            return Err(AppError::InvalidState(format!(
+                "{} is not analysed yet; its tracks can be changed once they are known.",
+                file.name
+            )));
+        };
+        if !tracks.iter().any(|t| t.id == id) {
+            return Err(AppError::InvalidState(format!(
+                "{} has no track {id}.",
+                file.name
+            )));
+        }
+        file.edits.change(tracks, id, change);
+        // A value the rules set there anyway is no change of the user's: switching back to it
+        // returns to the proposal instead of fixing the value.
+        if let Some(value) = change.value() {
+            let mut without = file.edits.clone();
+            without.change(tracks, id, change.cleared());
+            let proposal = proposal::propose_with(tracks, &RULES, file.given_original(), &without);
+            let by_rules = proposal.tracks.iter().find(|t| t.id == id);
+            if by_rules.is_some_and(|t| t.value_of(change) == value) {
+                file.edits = without;
+            }
+        }
+        self.after_edit(path);
+        Ok(())
+    }
+
+    /// Drops the user's changes to track `id` of `path`, or to the whole file (`None`).
+    pub fn revert_edits(&mut self, path: &str, id: Option<u32>) -> Result<(), AppError> {
+        let file = self.listed_mut(path)?;
+        match id {
+            Some(id) => file.edits.revert_track(id),
+            None => file.edits = FileEdits::default(),
+        }
+        self.after_edit(path);
+        Ok(())
+    }
+
+    fn listed_mut(&mut self, path: &str) -> Result<&mut LibraryFile, AppError> {
+        self.files
+            .iter_mut()
+            .find(|f| f.path == path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))
+    }
+
+    /// After the changes of a listed file changed: new proposal, notice cleared, saved.
+    fn after_edit(&mut self, path: &str) {
+        let Some(file) = self.files.iter_mut().find(|f| f.path == path) else {
+            return;
+        };
+        file.edit_notice = None;
+        file.refresh_proposal();
+        let edits = file.edits.to_json();
+        self.save(|t| {
+            t.execute(
+                "UPDATE library_files SET edits = ?2 WHERE path = ?1",
+                params![path, edits],
+            )
+        });
     }
 
     /// True if a listed file belongs to the series with this key.
@@ -598,12 +707,18 @@ struct StoredRow {
     size: Option<i64>,
     modified_ms: Option<i64>,
     original_language: Option<String>,
+    edits: Option<String>,
 }
 
 impl StoredRow {
     /// The stored result if it is complete, the file is unchanged and the result is not a failure
     /// worth another try; `None` means "analyse again".
-    fn stored_status(&self, now: FileStamp, given: Option<GivenOriginal>) -> Option<FileStatus> {
+    fn stored_status(
+        &self,
+        now: FileStamp,
+        given: Option<GivenOriginal>,
+        edits: &FileEdits,
+    ) -> Option<FileStatus> {
         let stored = FileStamp {
             size: u64::try_from(self.size?).ok()?,
             modified_ms: self.modified_ms?,
@@ -615,6 +730,7 @@ impl StoredRow {
             "ready" => Some(FileStatus::ready(
                 serde_json::from_str(self.tracks.as_deref()?).ok()?,
                 given,
+                edits,
             )),
             "failed" => {
                 let error: AppError = serde_json::from_str(self.error.as_deref()?).ok()?;

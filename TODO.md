@@ -27,7 +27,9 @@
   - [ ] 3b: Spurnamen (Vorlagen, Audio-Bezeichnungen, Sprachnamen), Sprachkorrektur, Dub-Filter, doppelte Formate
   - [ ] 3c: Manuelle Änderungen
     - [x] 3c-1: Originalsprache von Hand für Datei, Serie und Auswahl (D22, Nachtrag)
-    - [ ] 3c-2: Änderungen je Spur (Behalten, Reihenfolge, Flags, Sprache, Name, aktiviert), Vergleich mit der Datei, Revert, Tastaturbedienung
+    - [ ] 3c-2: Änderungen je Spur
+      - [x] 3c-2a: Behalten/Entfernen, Flags (Default, Forced, HI, Commentary, Original, aktiviert), Revert je Spur und Datei (D23)
+      - [ ] 3c-2b: Sprache und Name von Hand, Reihenfolge, Tastaturbedienung, Vergleich mit der Datei (auch Flags: was der Vorschlag gegenüber der Datei setzt oder entfernt)
   - [ ] 3d: Regel-Editor in den Einstellungen; Regeln in SQLite, Vorschläge danach neu berechnet
 - [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
 - [ ] 5. Quick-Edit mit `mkvpropedit`

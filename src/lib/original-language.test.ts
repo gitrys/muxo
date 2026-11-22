@@ -40,12 +40,15 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
               profileReason: "",
               originalLanguage: null,
               originalLanguageReason: "",
+              editCount: 0,
+              warnings: [],
               tracks: [],
             },
           },
     series: null,
     originalLanguage,
     seriesLanguage: null,
+    editNotice: null,
   };
 }
 

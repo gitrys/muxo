@@ -1,0 +1,316 @@
+//! Changes the user makes to the proposal of a file (D23): keep or remove a track, set or clear
+//! its flags. They win over the rules; the proposal is made around them. Stored per file with
+//! the tracks they were made on, so a new analysis with other tracks drops them instead of
+//! applying them to the wrong tracks.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::mkvmerge::{Track, TrackKind};
+
+/// One change to one track, as the frontend sends it; `None` returns the value to the proposal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "flag", content = "value", rename_all = "camelCase")]
+pub enum TrackChange {
+    Keep(Option<bool>),
+    Default(Option<bool>),
+    Forced(Option<bool>),
+    HearingImpaired(Option<bool>),
+    Commentary(Option<bool>),
+    Original(Option<bool>),
+    Enabled(Option<bool>),
+}
+
+impl TrackChange {
+    /// The value set; `None` returns to the proposal.
+    pub fn value(self) -> Option<bool> {
+        match self {
+            TrackChange::Keep(v)
+            | TrackChange::Default(v)
+            | TrackChange::Forced(v)
+            | TrackChange::HearingImpaired(v)
+            | TrackChange::Commentary(v)
+            | TrackChange::Original(v)
+            | TrackChange::Enabled(v) => v,
+        }
+    }
+
+    /// The same field, back to the proposal.
+    pub fn cleared(self) -> TrackChange {
+        match self {
+            TrackChange::Keep(_) => TrackChange::Keep(None),
+            TrackChange::Default(_) => TrackChange::Default(None),
+            TrackChange::Forced(_) => TrackChange::Forced(None),
+            TrackChange::HearingImpaired(_) => TrackChange::HearingImpaired(None),
+            TrackChange::Commentary(_) => TrackChange::Commentary(None),
+            TrackChange::Original(_) => TrackChange::Original(None),
+            TrackChange::Enabled(_) => TrackChange::Enabled(None),
+        }
+    }
+}
+
+/// What the user set for one track; `None` follows the proposal.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TrackEdits {
+    pub keep: Option<bool>,
+    pub default: Option<bool>,
+    pub forced: Option<bool>,
+    pub hearing_impaired: Option<bool>,
+    pub commentary: Option<bool>,
+    pub original: Option<bool>,
+    pub enabled: Option<bool>,
+}
+
+impl TrackEdits {
+    fn values(&self) -> [Option<bool>; 7] {
+        [
+            self.keep,
+            self.default,
+            self.forced,
+            self.hearing_impaired,
+            self.commentary,
+            self.original,
+            self.enabled,
+        ]
+    }
+
+    fn apply(&mut self, change: TrackChange) {
+        let (slot, value) = match change {
+            TrackChange::Keep(v) => (&mut self.keep, v),
+            TrackChange::Default(v) => (&mut self.default, v),
+            TrackChange::Forced(v) => (&mut self.forced, v),
+            TrackChange::HearingImpaired(v) => (&mut self.hearing_impaired, v),
+            TrackChange::Commentary(v) => (&mut self.commentary, v),
+            TrackChange::Original(v) => (&mut self.original, v),
+            TrackChange::Enabled(v) => (&mut self.enabled, v),
+        };
+        *slot = value;
+    }
+
+    /// How many values the user set.
+    pub fn count(&self) -> u32 {
+        self.values().iter().filter(|v| v.is_some()).count() as u32
+    }
+}
+
+/// What identifies a track across analyses: if any of it differs, edits no longer fit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TrackPrint {
+    id: u32,
+    kind: TrackKind,
+    codec: String,
+    language: Option<String>,
+    language_ietf: Option<String>,
+}
+
+fn fingerprint(tracks: &[Track]) -> Vec<TrackPrint> {
+    tracks
+        .iter()
+        .map(|t| TrackPrint {
+            id: t.id,
+            kind: t.kind,
+            codec: t.codec.clone(),
+            language: t.language.clone(),
+            language_ietf: t.language_ietf.clone(),
+        })
+        .collect()
+}
+
+/// All changes to one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileEdits {
+    tracks: BTreeMap<u32, TrackEdits>,
+    /// The tracks the changes were made on.
+    fingerprint: Vec<TrackPrint>,
+}
+
+impl FileEdits {
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
+    /// The changes to track `id`, if any.
+    pub fn track(&self, id: u32) -> Option<&TrackEdits> {
+        self.tracks.get(&id)
+    }
+
+    /// How many values the user set in the file.
+    pub fn count(&self) -> u32 {
+        self.tracks.values().map(TrackEdits::count).sum()
+    }
+
+    /// Applies `change` to track `id` of `tracks` (the file's tracks now). A player takes one
+    /// default track per kind, so making a track default drops a default the user set on another
+    /// track of the same kind.
+    pub fn change(&mut self, tracks: &[Track], id: u32, change: TrackChange) {
+        if self.tracks.is_empty() {
+            self.fingerprint = fingerprint(tracks);
+        }
+        if change == TrackChange::Default(Some(true)) {
+            let kind = tracks.iter().find(|t| t.id == id).map(|t| t.kind);
+            let others: Vec<u32> = tracks
+                .iter()
+                .filter(|t| t.id != id && Some(t.kind) == kind)
+                .map(|t| t.id)
+                .collect();
+            for other in others {
+                self.set(other, TrackChange::Default(None));
+            }
+        }
+        self.set(id, change);
+        if self.tracks.is_empty() {
+            self.fingerprint.clear();
+        }
+    }
+
+    fn set(&mut self, id: u32, change: TrackChange) {
+        let edits = self.tracks.entry(id).or_default();
+        edits.apply(change);
+        if edits.count() == 0 {
+            self.tracks.remove(&id);
+        }
+    }
+
+    /// Drops the changes to track `id`; returns the value to the proposal.
+    pub fn revert_track(&mut self, id: u32) {
+        self.tracks.remove(&id);
+        if self.tracks.is_empty() {
+            self.fingerprint.clear();
+        }
+    }
+
+    /// True if the changes were made on tracks like `tracks` (or there are none).
+    pub fn fits(&self, tracks: &[Track]) -> bool {
+        self.is_empty() || self.fingerprint == fingerprint(tracks)
+    }
+
+    /// The form stored in the database; `None` when there are no changes.
+    pub fn to_json(&self) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        serde_json::to_string(self).ok()
+    }
+
+    pub fn from_json(json: &str) -> Result<FileEdits, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mkvmerge::TrackFlags;
+
+    fn track(id: u32, kind: TrackKind, language: &str) -> Track {
+        Track {
+            id,
+            kind,
+            codec: "AC-3".to_owned(),
+            language: Some(language.to_owned()),
+            language_ietf: None,
+            name: None,
+            channels: None,
+            flags: TrackFlags {
+                default: false,
+                forced: false,
+                enabled: true,
+                hearing_impaired: false,
+                visual_impaired: false,
+                commentary: false,
+                original: false,
+            },
+            cues: None,
+            cues_estimated: false,
+        }
+    }
+
+    fn tracks() -> Vec<Track> {
+        vec![
+            track(0, TrackKind::Video, "und"),
+            track(1, TrackKind::Audio, "eng"),
+        ]
+    }
+
+    #[test]
+    fn changes_add_up_and_clear_again() {
+        let mut edits = FileEdits::default();
+        edits.change(&tracks(), 1, TrackChange::Keep(Some(false)));
+        edits.change(&tracks(), 1, TrackChange::Default(Some(true)));
+        assert_eq!(edits.count(), 2);
+        assert_eq!(edits.track(1).and_then(|t| t.keep), Some(false));
+
+        edits.change(&tracks(), 1, TrackChange::Keep(None));
+        edits.change(&tracks(), 1, TrackChange::Default(None));
+        assert!(edits.is_empty());
+        assert_eq!(edits.to_json(), None);
+    }
+
+    #[test]
+    fn a_default_moves_within_its_kind() {
+        let mut tracks = tracks();
+        tracks.push(track(2, TrackKind::Audio, "ger"));
+        tracks.push(track(3, TrackKind::Subtitles, "ger"));
+        let mut edits = FileEdits::default();
+        edits.change(&tracks, 1, TrackChange::Default(Some(true)));
+        edits.change(&tracks, 3, TrackChange::Default(Some(true)));
+        edits.change(&tracks, 2, TrackChange::Default(Some(true)));
+        // Audio 2 took it from audio 1; the subtitle keeps its own.
+        assert!(edits.track(1).is_none());
+        assert_eq!(edits.track(2).and_then(|t| t.default), Some(true));
+        assert_eq!(edits.track(3).and_then(|t| t.default), Some(true));
+        // Switching a default off leaves the others alone.
+        edits.change(&tracks, 2, TrackChange::Default(Some(false)));
+        assert_eq!(edits.track(3).and_then(|t| t.default), Some(true));
+    }
+
+    #[test]
+    fn reverting_a_track_drops_only_its_changes() {
+        let mut edits = FileEdits::default();
+        edits.change(&tracks(), 0, TrackChange::Original(Some(true)));
+        edits.change(&tracks(), 1, TrackChange::Forced(Some(false)));
+        edits.revert_track(1);
+        assert_eq!(edits.count(), 1);
+        assert!(edits.track(1).is_none());
+    }
+
+    #[test]
+    fn they_fit_the_same_tracks_only() {
+        let mut edits = FileEdits::default();
+        assert!(edits.fits(&[]), "no changes fit anything");
+        edits.change(&tracks(), 1, TrackChange::Keep(Some(true)));
+        assert!(edits.fits(&tracks()));
+
+        let mut other_language = tracks();
+        other_language[1].language = Some("ger".to_owned());
+        assert!(!edits.fits(&other_language));
+        let mut one_more = tracks();
+        one_more.push(track(2, TrackKind::Subtitles, "eng"));
+        assert!(!edits.fits(&one_more));
+        // Flags and names may differ: a new analysis of the same file still fits.
+        let mut renamed = tracks();
+        renamed[1].name = Some("English".to_owned());
+        renamed[1].flags.default = true;
+        assert!(edits.fits(&renamed));
+    }
+
+    #[test]
+    fn the_stored_form_reads_back() {
+        let mut edits = FileEdits::default();
+        edits.change(&tracks(), 1, TrackChange::HearingImpaired(Some(true)));
+        let json = edits.to_json().unwrap();
+        assert_eq!(FileEdits::from_json(&json).unwrap(), edits);
+        assert!(FileEdits::from_json("{\"tracks\": 3}").is_err());
+    }
+
+    #[test]
+    fn the_frontend_form_of_a_change() {
+        let change: TrackChange =
+            serde_json::from_str(r#"{"flag":"hearingImpaired","value":null}"#).unwrap();
+        assert_eq!(change, TrackChange::HearingImpaired(None));
+    }
+}

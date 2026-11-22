@@ -1,15 +1,19 @@
 //! Track proposals (D22): which tracks of a file to keep, in which order, with which flags, and
-//! why. A pure function of the analysed tracks and the rules; it reads no file and keeps no state,
-//! so it can be computed again whenever the rules change.
+//! why. A pure function of the analysed tracks, the rules and the user's changes (D23); it reads
+//! no file and keeps no state, so it can be computed again whenever the rules change.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 use specta::Type;
 
+use crate::edits::{FileEdits, TrackChange, TrackEdits};
 use crate::language::{self, LanguageTag};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::rules::{self, ForcedByCues, Keywords, LanguageRef, Profile, RuleSet, SubtitleKind};
+
+/// The reason of every value the user set.
+const BY_YOU: &str = "Set by you";
 
 /// A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
 /// without a rule having a say.
@@ -18,6 +22,8 @@ use crate::rules::{self, ForcedByCues, Keywords, LanguageRef, Profile, RuleSet, 
 pub struct Decision {
     pub value: bool,
     pub reason: Option<String>,
+    /// Set by the user (D23), not by a rule.
+    pub manual: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -27,6 +33,8 @@ pub struct TrackProposal {
     pub id: u32,
     pub keep: bool,
     pub keep_reason: String,
+    /// Kept or removed by the user (D23), not by a rule.
+    pub keep_manual: bool,
     /// Subtitles: the kind Muxo takes the track for.
     pub subtitle_kind: Option<SubtitleKind>,
     pub subtitle_kind_reason: Option<String>,
@@ -35,6 +43,7 @@ pub struct TrackProposal {
     pub hearing_impaired: Decision,
     pub commentary: Decision,
     pub original: Decision,
+    pub enabled: Decision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -45,9 +54,28 @@ pub struct Proposal {
     pub profile_reason: String,
     pub original_language: Option<LanguageTag>,
     pub original_language_reason: String,
+    /// How many values the user set (D23).
+    pub edit_count: u32,
+    /// Things to look at before the remux, e.g. that no audio track is kept.
+    pub warnings: Vec<String>,
     /// Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
     /// the removed ones in the same order.
     pub tracks: Vec<TrackProposal>,
+}
+
+impl TrackProposal {
+    /// The proposed value of the field `change` names.
+    pub fn value_of(&self, change: TrackChange) -> bool {
+        match change {
+            TrackChange::Keep(_) => self.keep,
+            TrackChange::Default(_) => self.default.value,
+            TrackChange::Forced(_) => self.forced.value,
+            TrackChange::HearingImpaired(_) => self.hearing_impaired.value,
+            TrackChange::Commentary(_) => self.commentary.value,
+            TrackChange::Original(_) => self.original.value,
+            TrackChange::Enabled(_) => self.enabled.value,
+        }
+    }
 }
 
 /// An original language from outside the file (set by hand; later TMDB) and where it comes from,
@@ -61,11 +89,17 @@ pub struct GivenOriginal {
 /// Proposes what to do with `tracks` (in file order) under `rules`; the original language comes
 /// from the file's Original flag.
 pub fn propose(tracks: &[Track], rules: &RuleSet) -> Proposal {
-    propose_with(tracks, rules, None)
+    propose_with(tracks, rules, None, &FileEdits::default())
 }
 
-/// Like [`propose`]; a `given` original language wins over the file's Original flag.
-pub fn propose_with(tracks: &[Track], rules: &RuleSet, given: Option<GivenOriginal>) -> Proposal {
+/// Like [`propose`]; a `given` original language wins over the file's Original flag, and the
+/// user's `edits` win over the rules, which decide everything else around them.
+pub fn propose_with(
+    tracks: &[Track],
+    rules: &RuleSet,
+    given: Option<GivenOriginal>,
+    edits: &FileEdits,
+) -> Proposal {
     let (original, original_reason) = match given {
         Some(given) => (Some(given.language), given.reason),
         None => original_language(tracks),
@@ -73,58 +107,111 @@ pub fn propose_with(tracks: &[Track], rules: &RuleSet, given: Option<GivenOrigin
     let (profile, profile_reason) = choose_profile(rules, original.as_ref());
     let cue_hints = forced_by_cues(tracks, rules.forced_by_cues);
 
+    let no_edits = TrackEdits::default();
     let mut infos: Vec<Info<'_>> = tracks
         .iter()
         .enumerate()
         .map(|(index, track)| {
-            Info::new(track, index, original.as_ref(), &rules.keywords, &cue_hints)
+            let manual = edits.track(track.id).unwrap_or(&no_edits);
+            Info::new(
+                track,
+                index,
+                original.as_ref(),
+                &rules.keywords,
+                &cue_hints,
+                manual,
+            )
         })
         .collect();
 
-    let Some(profile) = profile else {
-        return Proposal {
-            profile: None,
-            profile_reason,
-            original_language: original,
-            original_language_reason: original_reason,
-            tracks: infos
-                .iter()
-                .map(|info| info.unchanged(true, "Kept: no profile applies"))
-                .collect(),
-        };
+    let keep = match profile {
+        Some(profile) => {
+            for info in &mut infos {
+                info.slot = match info.track.kind {
+                    TrackKind::Audio => audio_slot(profile, info, original.as_ref()),
+                    TrackKind::Subtitles => subtitle_slot(profile, info, original.as_ref()),
+                    TrackKind::Video | TrackKind::Other => None,
+                };
+            }
+            decide_keep(&infos, profile, rules.remove_unlisted)
+        }
+        // Without a profile the tracks stay as they are, apart from the user's changes.
+        None => infos
+            .iter()
+            .map(|info| match info.manual.keep {
+                Some(keep) => Keep::by_you(keep),
+                None => Keep::rule(true, "Kept: no profile applies".to_owned()),
+            })
+            .collect(),
     };
 
-    for info in &mut infos {
-        info.slot = match info.track.kind {
-            TrackKind::Audio => audio_slot(profile, info, original.as_ref()),
-            TrackKind::Subtitles => subtitle_slot(profile, info, original.as_ref()),
-            TrackKind::Video | TrackKind::Other => None,
-        };
+    let mut warnings = Vec::new();
+    let mut audio = infos
+        .iter()
+        .zip(&keep)
+        .filter(|(info, _)| info.track.kind == TrackKind::Audio);
+    if audio.clone().next().is_some() && audio.all(|(_, k)| !k.keep) {
+        warnings.push("No audio track is kept.".to_owned());
     }
-    let keep = decide_keep(&infos, profile, rules.remove_unlisted);
 
     let mut order: Vec<usize> = (0..infos.len()).collect();
-    order.sort_by_key(|&i| (!keep[i].0, infos[i].sort_key()));
+    order.sort_by_key(|&i| (!keep[i].keep, infos[i].sort_key()));
 
     let defaults = choose_defaults(&infos, &order, &keep, profile);
     let tracks = order
         .iter()
         .map(|&i| {
             let info = &infos[i];
-            let (kept, keep_reason) = &keep[i];
-            if !kept {
-                return info.unchanged(false, keep_reason);
+            if !keep[i].keep {
+                return info.unchanged(&keep[i]);
             }
-            info.kept(keep_reason, defaults.get(&i).cloned(), original.as_ref())
+            info.kept(
+                &keep[i],
+                defaults.get(&i).cloned(),
+                original.as_ref(),
+                profile.is_some(),
+            )
         })
         .collect();
 
     Proposal {
-        profile: Some(profile.name.clone()),
+        profile: profile.map(|p| p.name.clone()),
         profile_reason,
         original_language: original,
         original_language_reason: original_reason,
+        edit_count: edits.count(),
+        warnings,
         tracks,
+    }
+}
+
+/// Kept or removed, why, and whether the user decided it.
+struct Keep {
+    keep: bool,
+    reason: String,
+    manual: bool,
+}
+
+impl Keep {
+    fn rule(keep: bool, reason: String) -> Keep {
+        Keep {
+            keep,
+            reason,
+            manual: false,
+        }
+    }
+
+    fn by_you(keep: bool) -> Keep {
+        let reason = if keep {
+            "Kept: set by you"
+        } else {
+            "Removed: set by you"
+        };
+        Keep {
+            keep,
+            reason: reason.to_owned(),
+            manual: true,
+        }
     }
 }
 
@@ -133,11 +220,14 @@ struct Info<'a> {
     track: &'a Track,
     /// Position in the file.
     index: usize,
+    /// What the user set for the track; empty when nothing.
+    manual: &'a TrackEdits,
     /// The track's language; an audio track without one counts as the original language.
     language: Option<LanguageTag>,
     /// Subtitles: kind and why.
     subtitle_kind: Option<(SubtitleKind, String)>,
-    /// Keyword or flag that marks the track as hearing impaired or commentary.
+    /// Keyword or flag that marks the track as hearing impaired or commentary (the rules' view,
+    /// before the user's changes).
     sdh_hint: Option<String>,
     commentary_hint: Option<String>,
     /// Index of the profile slot the track matches, and whether that slot may become default.
@@ -151,6 +241,7 @@ impl<'a> Info<'a> {
         original: Option<&LanguageTag>,
         keywords: &Keywords,
         cue_hints: &HashMap<u32, String>,
+        manual: &'a TrackEdits,
     ) -> Info<'a> {
         let own_language = language::of_track(track);
         let language = match (&own_language, track.kind) {
@@ -167,10 +258,11 @@ impl<'a> Info<'a> {
                 .map(|k| format!("Title contains \"{k}\""))
         };
         let subtitle_kind = (track.kind == TrackKind::Subtitles)
-            .then(|| subtitle_kind(track, keywords, cue_hints.get(&track.id)));
+            .then(|| subtitle_kind(track, keywords, cue_hints.get(&track.id), manual));
         Info {
             track,
             index,
+            manual,
             language,
             subtitle_kind,
             sdh_hint,
@@ -180,7 +272,9 @@ impl<'a> Info<'a> {
     }
 
     fn is_commentary(&self) -> bool {
-        self.commentary_hint.is_some()
+        self.manual
+            .commentary
+            .unwrap_or(self.commentary_hint.is_some())
     }
 
     /// Kind first (video, audio, subtitles, other), then slot, then within a slot: main audio
@@ -201,90 +295,111 @@ impl<'a> Info<'a> {
         }
     }
 
-    /// The track's flags as they are in the file, with the decision to keep or remove it.
-    fn unchanged(&self, keep: bool, keep_reason: &str) -> TrackProposal {
-        let flags = &self.track.flags;
-        let same = |value: bool| Decision {
-            value,
-            reason: None,
-        };
-        TrackProposal {
-            id: self.track.id,
-            keep,
-            keep_reason: keep_reason.to_owned(),
-            subtitle_kind: self.subtitle_kind.as_ref().map(|(k, _)| *k),
-            subtitle_kind_reason: self.subtitle_kind.as_ref().map(|(_, r)| r.clone()),
-            default: same(flags.default),
-            forced: same(flags.forced),
-            hearing_impaired: same(flags.hearing_impaired),
-            commentary: same(flags.commentary),
-            original: same(flags.original),
+    fn subtitle_kind_parts(&self) -> (Option<SubtitleKind>, Option<String>) {
+        match &self.subtitle_kind {
+            Some((kind, reason)) => (Some(*kind), Some(reason.clone())),
+            None => (None, None),
         }
     }
 
-    /// The proposal for a kept track. `default` is `None` for tracks the default rule does not
-    /// cover (kind "other").
+    /// A removed track: its flags as they are in the file (they do not reach the new file).
+    fn unchanged(&self, keep: &Keep) -> TrackProposal {
+        let flags = &self.track.flags;
+        let (subtitle_kind, subtitle_kind_reason) = self.subtitle_kind_parts();
+        TrackProposal {
+            id: self.track.id,
+            keep: keep.keep,
+            keep_reason: keep.reason.clone(),
+            keep_manual: keep.manual,
+            subtitle_kind,
+            subtitle_kind_reason,
+            default: keep_flag(flags.default),
+            forced: keep_flag(flags.forced),
+            hearing_impaired: keep_flag(flags.hearing_impaired),
+            commentary: keep_flag(flags.commentary),
+            original: keep_flag(flags.original),
+            enabled: keep_flag(flags.enabled),
+        }
+    }
+
+    /// The proposal for a kept track: the user's values, else the rules' (`automatic`, false
+    /// without a profile), else the file's. `default` is `None` for kind "other".
     fn kept(
         &self,
-        keep_reason: &str,
+        keep: &Keep,
         default: Option<Decision>,
         original: Option<&LanguageTag>,
+        automatic: bool,
     ) -> TrackProposal {
         let flags = &self.track.flags;
         let kind = self.track.kind;
-        let subtitle_kind = self.subtitle_kind.as_ref().map(|(k, _)| *k);
-        let media = matches!(kind, TrackKind::Audio | TrackKind::Subtitles);
+        let manual = self.manual;
+        let media = automatic && matches!(kind, TrackKind::Audio | TrackKind::Subtitles);
+        let (subtitle_kind, subtitle_kind_reason) = self.subtitle_kind_parts();
 
-        let forced = match kind {
+        let forced = by_you(manual.forced).unwrap_or_else(|| match kind {
+            _ if !automatic => keep_flag(flags.forced),
             TrackKind::Subtitles => add_flag(
                 flags.forced,
                 subtitle_kind == Some(SubtitleKind::Forced),
-                self.subtitle_kind.as_ref().map(|(_, r)| r.as_str()),
+                subtitle_kind_reason.as_deref(),
             ),
             TrackKind::Audio | TrackKind::Video if flags.forced => Decision {
                 value: false,
                 reason: Some("Forced applies to subtitles only".to_owned()),
+                manual: false,
             },
             _ => keep_flag(flags.forced),
-        };
-        let hearing_impaired = if media {
-            add_flag(
-                flags.hearing_impaired,
-                self.sdh_hint.is_some(),
-                self.sdh_hint.as_deref(),
-            )
-        } else {
-            keep_flag(flags.hearing_impaired)
-        };
-        let commentary = if media {
-            add_flag(
-                flags.commentary,
-                self.is_commentary(),
-                self.commentary_hint.as_deref(),
-            )
-        } else {
-            keep_flag(flags.commentary)
-        };
-        let own_language = language::of_track(self.track);
-        let in_original = match (original, &own_language) {
-            (Some(original), Some(language)) => original.covers(language),
-            _ => false,
-        };
-        let original_reason =
-            original.map(|o| format!("The track is in the original language ({o})"));
-        let original = add_flag(flags.original, in_original, original_reason.as_deref());
+        });
+        let hearing_impaired = by_you(manual.hearing_impaired).unwrap_or_else(|| {
+            if media {
+                add_flag(
+                    flags.hearing_impaired,
+                    self.sdh_hint.is_some(),
+                    self.sdh_hint.as_deref(),
+                )
+            } else {
+                keep_flag(flags.hearing_impaired)
+            }
+        });
+        let commentary = by_you(manual.commentary).unwrap_or_else(|| {
+            if media {
+                add_flag(
+                    flags.commentary,
+                    self.commentary_hint.is_some(),
+                    self.commentary_hint.as_deref(),
+                )
+            } else {
+                keep_flag(flags.commentary)
+            }
+        });
+        let original = by_you(manual.original).unwrap_or_else(|| {
+            if !automatic {
+                return keep_flag(flags.original);
+            }
+            let own_language = language::of_track(self.track);
+            let in_original = match (original, &own_language) {
+                (Some(original), Some(language)) => original.covers(language),
+                _ => false,
+            };
+            let reason = original.map(|o| format!("The track is in the original language ({o})"));
+            add_flag(flags.original, in_original, reason.as_deref())
+        });
 
         TrackProposal {
             id: self.track.id,
             keep: true,
-            keep_reason: keep_reason.to_owned(),
+            keep_reason: keep.reason.clone(),
+            keep_manual: keep.manual,
             subtitle_kind,
-            subtitle_kind_reason: self.subtitle_kind.as_ref().map(|(_, r)| r.clone()),
-            default: default.unwrap_or_else(|| keep_flag(flags.default)),
+            subtitle_kind_reason,
+            default: default
+                .unwrap_or_else(|| by_you(manual.default).unwrap_or(keep_flag(flags.default))),
             forced,
             hearing_impaired,
             commentary,
             original,
+            enabled: by_you(manual.enabled).unwrap_or(keep_flag(flags.enabled)),
         }
     }
 }
@@ -293,7 +408,17 @@ fn keep_flag(value: bool) -> Decision {
     Decision {
         value,
         reason: None,
+        manual: false,
     }
+}
+
+/// The user's value as a decision, if they set one.
+fn by_you(value: Option<bool>) -> Option<Decision> {
+    value.map(|value| Decision {
+        value,
+        reason: Some(BY_YOU.to_owned()),
+        manual: true,
+    })
 }
 
 /// A flag the rules may set but never take away: a flag set in the file stays.
@@ -302,6 +427,7 @@ fn add_flag(in_file: bool, suggested: bool, reason: Option<&str>) -> Decision {
         Decision {
             value: true,
             reason: reason.map(str::to_owned),
+            manual: false,
         }
     } else {
         keep_flag(in_file)
@@ -363,44 +489,65 @@ fn choose_profile<'r>(
     }
 }
 
+/// The kind of a subtitle. A flag the user set decides; one they cleared rules out that kind
+/// (its flag, keyword and, for Forced, the cue count no longer count).
 fn subtitle_kind(
     track: &Track,
     keywords: &Keywords,
     cue_hint: Option<&String>,
+    manual: &TrackEdits,
 ) -> (SubtitleKind, String) {
     let title = track.name.as_deref().unwrap_or("");
     let keyword = |list: &[String]| {
         rules::find_keyword(title, list).map(|k| format!("Title contains \"{k}\""))
     };
-    if track.flags.forced {
-        return (
-            SubtitleKind::Forced,
-            "Forced flag set in the file".to_owned(),
-        );
+    match manual.forced {
+        Some(true) => return (SubtitleKind::Forced, BY_YOU.to_owned()),
+        Some(false) => {}
+        None => {
+            if track.flags.forced {
+                return (
+                    SubtitleKind::Forced,
+                    "Forced flag set in the file".to_owned(),
+                );
+            }
+            if let Some(reason) = keyword(&keywords.forced) {
+                return (SubtitleKind::Forced, reason);
+            }
+            if let Some(reason) = cue_hint {
+                return (SubtitleKind::Forced, reason.clone());
+            }
+        }
     }
-    if let Some(reason) = keyword(&keywords.forced) {
-        return (SubtitleKind::Forced, reason);
+    match manual.hearing_impaired {
+        Some(true) => return (SubtitleKind::Sdh, BY_YOU.to_owned()),
+        Some(false) => {}
+        None => {
+            if track.flags.hearing_impaired {
+                return (
+                    SubtitleKind::Sdh,
+                    "Hearing-impaired flag set in the file".to_owned(),
+                );
+            }
+            if let Some(reason) = keyword(&keywords.sdh) {
+                return (SubtitleKind::Sdh, reason);
+            }
+        }
     }
-    if let Some(reason) = cue_hint {
-        return (SubtitleKind::Forced, reason.clone());
-    }
-    if track.flags.hearing_impaired {
-        return (
-            SubtitleKind::Sdh,
-            "Hearing-impaired flag set in the file".to_owned(),
-        );
-    }
-    if let Some(reason) = keyword(&keywords.sdh) {
-        return (SubtitleKind::Sdh, reason);
-    }
-    if track.flags.commentary {
-        return (
-            SubtitleKind::Commentary,
-            "Commentary flag set in the file".to_owned(),
-        );
-    }
-    if let Some(reason) = keyword(&keywords.commentary) {
-        return (SubtitleKind::Commentary, reason);
+    match manual.commentary {
+        Some(true) => return (SubtitleKind::Commentary, BY_YOU.to_owned()),
+        Some(false) => {}
+        None => {
+            if track.flags.commentary {
+                return (
+                    SubtitleKind::Commentary,
+                    "Commentary flag set in the file".to_owned(),
+                );
+            }
+            if let Some(reason) = keyword(&keywords.commentary) {
+                return (SubtitleKind::Commentary, reason);
+            }
+        }
     }
     (
         SubtitleKind::Full,
@@ -537,54 +684,59 @@ fn describe(info: &Info<'_>) -> String {
     }
 }
 
-/// Per track: kept or not, and why ("Kept: …" / "Removed: …").
-fn decide_keep(
-    infos: &[Info<'_>],
-    profile: &Profile,
-    remove_unlisted: bool,
-) -> Vec<(bool, String)> {
-    let mut keep: Vec<(bool, String)> = infos
+/// Per track: kept or not, and why ("Kept: …" / "Removed: …"). The user's choice wins.
+fn decide_keep(infos: &[Info<'_>], profile: &Profile, remove_unlisted: bool) -> Vec<Keep> {
+    let mut keep: Vec<Keep> = infos
         .iter()
-        .map(|info| match (info.track.kind, &info.slot) {
-            (TrackKind::Video, _) => (true, "Kept: video tracks are always kept".to_owned()),
-            (TrackKind::Other, _) => (
-                true,
-                "Kept: not a video, audio or subtitle track".to_owned(),
-            ),
-            (_, Some((i, _, label))) => (
-                true,
-                format!("Kept: slot {} of {} ({label})", i + 1, profile.name),
-            ),
-            (_, None) if remove_unlisted => (
-                false,
-                format!(
-                    "Removed: no slot of {} takes {}",
-                    profile.name,
-                    describe(info)
+        .map(|info| {
+            if let Some(keep) = info.manual.keep {
+                return Keep::by_you(keep);
+            }
+            match (info.track.kind, &info.slot) {
+                (TrackKind::Video, _) => {
+                    Keep::rule(true, "Kept: video tracks are always kept".to_owned())
+                }
+                (TrackKind::Other, _) => Keep::rule(
+                    true,
+                    "Kept: not a video, audio or subtitle track".to_owned(),
                 ),
-            ),
-            (_, None) => (
-                true,
-                format!(
-                    "Kept: no slot of {} takes {}, but unlisted tracks are not removed",
-                    profile.name,
-                    describe(info)
+                (_, Some((i, _, label))) => Keep::rule(
+                    true,
+                    format!("Kept: slot {} of {} ({label})", i + 1, profile.name),
                 ),
-            ),
+                (_, None) if remove_unlisted => Keep::rule(
+                    false,
+                    format!(
+                        "Removed: no slot of {} takes {}",
+                        profile.name,
+                        describe(info)
+                    ),
+                ),
+                (_, None) => Keep::rule(
+                    true,
+                    format!(
+                        "Kept: no slot of {} takes {}, but unlisted tracks are not removed",
+                        profile.name,
+                        describe(info)
+                    ),
+                ),
+            }
         })
         .collect();
 
-    // Never remove every audio track: keep the best one (most channels, then file order).
+    // Never remove every audio track by rule: keep the best one the user left to the rules (most
+    // channels, then file order). Removing all of them by hand stays possible.
     let audio: Vec<usize> = (0..infos.len())
         .filter(|&i| infos[i].track.kind == TrackKind::Audio)
         .collect();
-    if !audio.is_empty() && audio.iter().all(|&i| !keep[i].0) {
+    if audio.iter().all(|&i| !keep[i].keep) {
         let best = audio
             .iter()
             .copied()
+            .filter(|&i| !keep[i].manual)
             .max_by_key(|&i| (audio_score(infos[i].track), std::cmp::Reverse(i)));
         if let Some(best) = best {
-            keep[best] = (
+            keep[best] = Keep::rule(
                 true,
                 format!(
                     "Kept: no slot of {} takes {}, but otherwise no audio track would remain",
@@ -597,27 +749,39 @@ fn decide_keep(
     keep
 }
 
-/// Default flags of kept video, audio and subtitle tracks, by index into `infos`: the first kept
-/// video track, and the first kept audio and subtitle track on a default slot.
+/// Default flags of kept video, audio and subtitle tracks, by index into `infos`. A default the
+/// user set wins and clears the rules' choice of that kind; otherwise the first kept video track,
+/// and the first kept audio and subtitle track on a default slot. Without a profile only the
+/// user's values change anything.
 fn choose_defaults(
     infos: &[Info<'_>],
     order: &[usize],
-    keep: &[(bool, String)],
-    profile: &Profile,
+    keep: &[Keep],
+    profile: Option<&Profile>,
 ) -> HashMap<usize, Decision> {
     let mut defaults = HashMap::new();
     for kind in [TrackKind::Video, TrackKind::Audio, TrackKind::Subtitles] {
         let kept: Vec<usize> = order
             .iter()
             .copied()
-            .filter(|&i| keep[i].0 && infos[i].track.kind == kind)
+            .filter(|&i| keep[i].keep && infos[i].track.kind == kind)
             .collect();
-        let chosen = kept.iter().copied().find(|&i| match kind {
-            TrackKind::Video => true,
-            _ => infos[i]
-                .slot
-                .as_ref()
-                .is_some_and(|(_, default, _)| *default),
+        let by_hand = kept
+            .iter()
+            .copied()
+            .find(|&i| infos[i].manual.default == Some(true));
+        let chosen = by_hand.or_else(|| {
+            profile?;
+            kept.iter().copied().find(|&i| {
+                infos[i].manual.default != Some(false)
+                    && match kind {
+                        TrackKind::Video => true,
+                        _ => infos[i]
+                            .slot
+                            .as_ref()
+                            .is_some_and(|(_, default, _)| *default),
+                    }
+            })
         });
         let noun = match kind {
             TrackKind::Video => "video",
@@ -626,31 +790,42 @@ fn choose_defaults(
         };
         for i in kept {
             let in_file = infos[i].track.flags.default;
-            let decision = if Some(i) == chosen {
-                let reason = match &infos[i].slot {
-                    Some((_, _, label)) => {
-                        format!(
-                            "First kept {noun} track on a default slot of {} ({label})",
-                            profile.name
-                        )
-                    }
-                    None => format!("First kept {noun} track"),
+            let decision = if let Some(decision) = by_you(infos[i].manual.default) {
+                decision
+            } else if profile.is_none() {
+                keep_flag(in_file)
+            } else if Some(i) == chosen {
+                let reason = match (&infos[i].slot, profile) {
+                    (Some((_, _, label)), Some(profile)) => format!(
+                        "First kept {noun} track on a default slot of {} ({label})",
+                        profile.name
+                    ),
+                    _ => format!("First kept {noun} track"),
                 };
                 Decision {
                     value: true,
                     reason: Some(reason),
+                    manual: false,
                 }
             } else if in_file {
-                let reason = match chosen {
-                    Some(c) => format!("Track {} is the default {noun} track", infos[c].track.id),
-                    None => format!(
+                let reason = match (chosen, profile) {
+                    (Some(c), _) if by_hand.is_some() => format!(
+                        "Track {} is the default {noun} track (set by you)",
+                        infos[c].track.id
+                    ),
+                    (Some(c), _) => {
+                        format!("Track {} is the default {noun} track", infos[c].track.id)
+                    }
+                    (None, Some(profile)) => format!(
                         "No kept {noun} track is on a default slot of {}",
                         profile.name
                     ),
+                    (None, None) => format!("No kept {noun} track is the default"),
                 };
                 Decision {
                     value: false,
                     reason: Some(reason),
+                    manual: false,
                 }
             } else {
                 keep_flag(false)
@@ -1040,7 +1215,12 @@ mod tests {
             reason: "Set by you for this file".to_owned(),
         };
         let tracks = [video(), original_audio(1, "en"), audio(2, "de")];
-        let p = propose_with(&tracks, &RuleSet::default(), Some(given));
+        let p = propose_with(
+            &tracks,
+            &RuleSet::default(),
+            Some(given),
+            &FileEdits::default(),
+        );
         assert_eq!(
             p.original_language.as_ref().map(LanguageTag::as_str),
             Some("de")
@@ -1061,7 +1241,12 @@ mod tests {
         };
         // No Original flag: without the given language the fallback would keep German only.
         let tracks = [video(), audio(1, "en"), audio(2, "de")];
-        let p = propose_with(&tracks, &RuleSet::default(), Some(given));
+        let p = propose_with(
+            &tracks,
+            &RuleSet::default(),
+            Some(given),
+            &FileEdits::default(),
+        );
         assert_eq!(p.profile.as_deref(), Some("English original"));
         assert_eq!(kept_ids(&p), [0, 1, 2]);
         assert!(get(&p, 1).original.value);
@@ -1069,5 +1254,170 @@ mod tests {
             get(&p, 1).original.reason.as_deref(),
             Some("The track is in the original language (en)")
         );
+    }
+
+    // --- The user's changes (D23) ------------------------------------------------------------
+
+    use crate::edits::TrackChange;
+
+    fn edited(tracks: &[Track], changes: &[(u32, TrackChange)]) -> FileEdits {
+        let mut edits = FileEdits::default();
+        for (id, change) in changes {
+            edits.change(tracks, *id, *change);
+        }
+        edits
+    }
+
+    fn propose_edited(tracks: &[Track], changes: &[(u32, TrackChange)]) -> Proposal {
+        propose_with(tracks, &RuleSet::default(), None, &edited(tracks, changes))
+    }
+
+    #[test]
+    fn keeping_and_removing_by_hand_win_over_the_rules() {
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            audio(2, "de"),
+            sub(3, "fr", ""),
+            sub(4, "de", ""),
+        ];
+        let p = propose_edited(
+            &tracks,
+            &[
+                (2, TrackChange::Keep(Some(false))),
+                (3, TrackChange::Keep(Some(true))),
+            ],
+        );
+        assert_eq!(kept_ids(&p), [0, 1, 4, 3], "the French subtitle comes last");
+        assert_eq!(removed_ids(&p), [2]);
+        let german = get(&p, 2);
+        assert_eq!(german.keep_reason, "Removed: set by you");
+        assert!(german.keep_manual);
+        assert_eq!(get(&p, 3).keep_reason, "Kept: set by you");
+        assert!(!get(&p, 4).keep_manual);
+        assert_eq!(p.edit_count, 2);
+    }
+
+    #[test]
+    fn a_default_set_by_hand_clears_the_rules_choice() {
+        let mut english = original_audio(1, "en");
+        english.flags.default = true;
+        let tracks = [video(), english, audio(2, "de")];
+        let p = propose_edited(&tracks, &[(2, TrackChange::Default(Some(true)))]);
+        let german = get(&p, 2);
+        assert!(german.default.value && german.default.manual);
+        assert_eq!(german.default.reason.as_deref(), Some("Set by you"));
+        let english = get(&p, 1);
+        assert!(!english.default.value);
+        assert_eq!(
+            english.default.reason.as_deref(),
+            Some("Track 2 is the default audio track (set by you)")
+        );
+        assert!(!english.default.manual);
+    }
+
+    #[test]
+    fn a_default_cleared_by_hand_passes_to_the_next_track() {
+        let mut surround = audio(2, "en");
+        surround.channels = Some(6);
+        let tracks = [video(), original_audio(1, "en"), surround];
+        // The 5.1 track comes first and would be default.
+        let p = propose_edited(&tracks, &[(2, TrackChange::Default(Some(false)))]);
+        assert_eq!(kept_ids(&p), [0, 2, 1]);
+        assert!(!get(&p, 2).default.value && get(&p, 2).default.manual);
+        assert!(get(&p, 1).default.value && !get(&p, 1).default.manual);
+    }
+
+    #[test]
+    fn clearing_forced_by_hand_changes_kind_slot_and_keeping() {
+        // Unknown original: the fallback profile has no forced slot, so the forced English
+        // subtitle goes; cleared by hand it is a full one, which the profile keeps.
+        let tracks = [video(), audio(1, "de"), sub(2, "en", "English [Forced]")];
+        let before = propose_default(&tracks);
+        assert_eq!(removed_ids(&before), [2]);
+
+        let p = propose_edited(&tracks, &[(2, TrackChange::Forced(Some(false)))]);
+        let t = get(&p, 2);
+        assert_eq!(t.subtitle_kind, Some(SubtitleKind::Full));
+        assert!(t.keep);
+        assert!(!t.forced.value && t.forced.manual);
+    }
+
+    #[test]
+    fn hearing_impaired_and_commentary_by_hand() {
+        let mut commentary = audio(3, "en");
+        commentary.channels = Some(8);
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            sub(2, "en", "English"),
+            commentary,
+        ];
+        let p = propose_edited(
+            &tracks,
+            &[
+                (2, TrackChange::HearingImpaired(Some(true))),
+                (3, TrackChange::Commentary(Some(true))),
+            ],
+        );
+        let sdh = get(&p, 2);
+        assert_eq!(sdh.subtitle_kind, Some(SubtitleKind::Sdh));
+        assert_eq!(sdh.subtitle_kind_reason.as_deref(), Some("Set by you"));
+        assert!(sdh.hearing_impaired.value && sdh.hearing_impaired.manual);
+        // Commentary audio goes behind the main track despite more channels.
+        assert_eq!(kept_ids(&p)[1..3], [1, 3]);
+        assert!(get(&p, 3).commentary.manual);
+    }
+
+    #[test]
+    fn removing_every_audio_track_by_hand_stays_with_a_warning() {
+        let tracks = [video(), original_audio(1, "en"), audio(2, "de")];
+        let p = propose_edited(
+            &tracks,
+            &[
+                (1, TrackChange::Keep(Some(false))),
+                (2, TrackChange::Keep(Some(false))),
+            ],
+        );
+        assert_eq!(kept_ids(&p), [0]);
+        assert_eq!(p.warnings, ["No audio track is kept."]);
+    }
+
+    #[test]
+    fn the_audio_safety_net_uses_tracks_the_user_left_to_the_rules() {
+        // Unknown original, no German audio: the rules would keep the best track (6 channels).
+        let mut surround = audio(2, "fr");
+        surround.channels = Some(6);
+        let tracks = [video(), audio(1, "en"), surround];
+        let p = propose_edited(&tracks, &[(2, TrackChange::Keep(Some(false)))]);
+        assert_eq!(kept_ids(&p), [0, 1]);
+        assert!(p.warnings.is_empty());
+    }
+
+    #[test]
+    fn original_and_enabled_by_hand() {
+        let tracks = [video(), original_audio(1, "en"), audio(2, "de")];
+        let p = propose_edited(
+            &tracks,
+            &[
+                (1, TrackChange::Original(Some(false))),
+                (2, TrackChange::Enabled(Some(false))),
+            ],
+        );
+        assert!(!get(&p, 1).original.value && get(&p, 1).original.manual);
+        assert!(!get(&p, 2).enabled.value && get(&p, 2).enabled.manual);
+        assert!(get(&p, 0).enabled.value && !get(&p, 0).enabled.manual);
+    }
+
+    #[test]
+    fn without_a_profile_only_the_users_changes_apply() {
+        let mut rules = RuleSet::default();
+        rules.profiles.retain(|p| !p.original_languages.is_empty());
+        let tracks = [video(), audio(1, "fr"), sub(2, "fr", "SDH")];
+        let edits = edited(&tracks, &[(1, TrackChange::Keep(Some(false)))]);
+        let p = propose_with(&tracks, &rules, None, &edits);
+        assert_eq!(kept_ids(&p), [0, 2]);
+        // No rule adds the HI flag the title suggests.
+        assert!(!get(&p, 2).hearing_impaired.value);
     }
 }

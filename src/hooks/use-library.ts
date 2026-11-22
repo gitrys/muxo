@@ -6,6 +6,7 @@ import {
   VIDEO_EXTENSIONS,
   type AddPathsResult,
   type LibrarySnapshot_Serialize,
+  type TrackChange_Deserialize,
 } from "@/bindings";
 
 const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null };
@@ -202,6 +203,28 @@ export function useLibrary() {
     }
   }, []);
 
+  /** One change of the user to a track (D23); the new proposal arrives with `LibraryChanged`. */
+  const editTrack = useCallback(async (path: string, trackId: number, change: TrackChange_Deserialize) => {
+    setError(null);
+    try {
+      const result = await commands.editTrack(path, trackId, change);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Changing the track failed: ${String(e)}`);
+    }
+  }, []);
+
+  /** Drops the user's changes to a track, or to the whole file (`trackId` null). */
+  const revertEdits = useCallback(async (path: string, trackId: number | null) => {
+    setError(null);
+    try {
+      const result = await commands.revertEdits(path, trackId);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Reverting the changes failed: ${String(e)}`);
+    }
+  }, []);
+
   const revealFile = useCallback(async (path: string) => {
     setError(null);
     try {
@@ -226,6 +249,8 @@ export function useLibrary() {
     reanalyzeFiles,
     setOriginalLanguage,
     setSeriesOriginalLanguage,
+    editTrack,
+    revertEdits,
     revealFile,
   };
 }

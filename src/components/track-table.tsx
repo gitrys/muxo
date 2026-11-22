@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { AudioLines, Captions, Check, FileQuestion, Film, X } from "lucide-react";
+import { AudioLines, Captions, Check, FileQuestion, Film, RotateCcw, TriangleAlert } from "lucide-react";
 import type {
   Decision_Serialize,
   Proposal_Serialize,
   SubtitleKind,
+  TrackChange_Deserialize,
   TrackKind,
   TrackProposal_Serialize,
   Track_Serialize,
@@ -12,9 +13,11 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 // new position, action, file position, type, language, IETF tag, title, codec, channels, cues,
-// flags, why
+// six flags, why
 const COLUMNS =
-  "grid-cols-[2.5rem_5.5rem_2.5rem_7.5rem_4.5rem_6rem_minmax(12rem,1fr)_10rem_4.5rem_4.5rem_17rem_4rem]";
+  "grid-cols-[2.5rem_7rem_2.5rem_7.5rem_4.5rem_6rem_minmax(12rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,4.25rem)_4rem]";
+
+const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 const KIND: Record<TrackKind, { label: string; icon: typeof Film; className: string }> = {
   video: { label: "Video", icon: Film, className: "text-category-video" },
@@ -30,17 +33,68 @@ const SUBTITLE_KIND: Record<SubtitleKind, string> = {
   commentary: "Commentary",
 };
 
+export type FlagKey = "default" | "forced" | "hearingImpaired" | "commentary" | "original" | "enabled";
+
+const FLAGS: Record<FlagKey, { label: string; title: string }> = {
+  default: { label: "Default", title: "Default track" },
+  forced: { label: "Forced", title: "Forced display" },
+  hearingImpaired: { label: "HI", title: "Hearing impaired" },
+  commentary: { label: "Comm.", title: "Commentary" },
+  original: { label: "Orig.", title: "Original language" },
+  enabled: { label: "Enabled", title: "Track is enabled" },
+};
+
+/** Every flag column, in the order shown. */
+const FLAG_KEYS = Object.keys(FLAGS) as FlagKey[];
+
+/** The flags a track of this kind can carry, in the order they are shown. */
+export function flagsFor(kind: TrackKind): FlagKey[] {
+  switch (kind) {
+    case "video":
+      return ["default", "original", "enabled"];
+    case "audio":
+      return ["default", "hearingImpaired", "commentary", "original", "enabled"];
+    case "subtitles":
+      return ["default", "forced", "hearingImpaired", "commentary", "original", "enabled"];
+    case "other":
+      return [];
+  }
+}
+
+/** True if the user set anything for this track. */
+export function hasManual(proposal: TrackProposal_Serialize): boolean {
+  return proposal.keepManual || FLAG_KEYS.some((key) => proposal[key].manual);
+}
+
+/** Every line of "Why" for one track. */
+export function reasons(proposal: TrackProposal_Serialize): string[] {
+  const lines = [proposal.keepReason];
+  if (proposal.subtitleKind && proposal.subtitleKindReason) {
+    lines.push(`Kind ${SUBTITLE_KIND[proposal.subtitleKind]}: ${proposal.subtitleKindReason}`);
+  }
+  for (const key of FLAG_KEYS) {
+    const decision: Decision_Serialize = proposal[key];
+    if (decision.reason) lines.push(`${FLAGS[key].label} ${decision.value ? "on" : "off"}: ${decision.reason}`);
+  }
+  return lines;
+}
+
 type TrackTableProps = {
   fileName: string;
   tracks: Track_Serialize[];
   proposal: Proposal_Serialize;
+  /** One change of the user to a track (D23). */
+  onChange: (trackId: number, change: TrackChange_Deserialize) => void;
+  /** Drops the user's changes to a track, or to the whole file (`null`). */
+  onRevert: (trackId: number | null) => void;
 };
 
 /**
  * Tracks of one file in the proposed order (D22): kept tracks first, then the removed ones, each
- * with the proposed flags and, on request, why. Rows as a grid with table roles (style guide 6).
+ * with the proposed flags and, on request, why. Keeping and flags can be changed per track (D23).
+ * Rows as a grid with table roles (style guide 6).
  */
-export function TrackTable({ fileName, tracks, proposal }: TrackTableProps) {
+export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const kept = proposal.tracks.filter((p) => p.keep);
@@ -65,13 +119,15 @@ export function TrackTable({ fileName, tracks, proposal }: TrackTableProps) {
         position={position}
         expanded={open.has(p.id)}
         onToggle={() => toggle(p.id)}
+        onChange={(change) => onChange(p.id, change)}
+        onRevert={() => onRevert(p.id)}
       />
     );
   };
 
   return (
     <div className="flex min-w-max flex-col">
-      <ProposalSummary proposal={proposal} />
+      <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} />
       <div role="table" aria-label={`Tracks of ${fileName}`} className="min-w-max">
         <div
           role="row"
@@ -97,9 +153,19 @@ export function TrackTable({ fileName, tracks, proposal }: TrackTableProps) {
           <span role="columnheader" title="Entries of a subtitle track; few entries usually mean forced subtitles">
             Cues
           </span>
-          <span role="columnheader" title="Proposed flags; + set by the proposal, − cleared">
-            Flags
-          </span>
+          {FLAG_KEYS.map((key) => (
+            <span
+              key={key}
+              role="columnheader"
+              title={
+                key === "default"
+                  ? "Default track: one per kind (audio, subtitles). Click to choose; click again to clear."
+                  : `${FLAGS[key].title}. Click to switch.`
+              }
+            >
+              {FLAGS[key].label}
+            </span>
+          ))}
           <span role="columnheader">
             <span className="sr-only">Reasons</span>
           </span>
@@ -118,8 +184,8 @@ export function TrackTable({ fileName, tracks, proposal }: TrackTableProps) {
   );
 }
 
-/** Which profile applies and where the original language comes from. */
-function ProposalSummary({ proposal }: { proposal: Proposal_Serialize }) {
+/** Which profile applies, where the original language comes from, warnings and the user's changes. */
+function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Serialize; onRevertAll: () => void }) {
   return (
     <div className="flex flex-col gap-1 border-b px-4 py-2 text-xs">
       <p>
@@ -130,6 +196,48 @@ function ProposalSummary({ proposal }: { proposal: Proposal_Serialize }) {
         <span className="font-semibold">Original language:</span>
         {proposal.originalLanguage ? <LanguageBadge code={proposal.originalLanguage} /> : "unknown"}
         <span className="text-muted-foreground">· {proposal.originalLanguageReason}</span>
+      </p>
+      {proposal.warnings.map((warning) => (
+        <p key={warning} role="status" className="flex items-center gap-1.5 text-warning">
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {warning}
+        </p>
+      ))}
+      <p className="flex items-center gap-2">
+        <span className="tabular-nums text-muted-foreground">
+          {proposal.editCount === 0
+            ? "No changes by you"
+            : `${proposal.editCount} ${proposal.editCount === 1 ? "change" : "changes"} by you`}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 px-2 text-xs"
+          disabled={proposal.editCount === 0}
+          onClick={onRevertAll}
+        >
+          <RotateCcw aria-hidden />
+          Revert all changes
+        </Button>
+      </p>
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+        <span className="flex items-center gap-1">
+          <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm border border-primary bg-primary text-primary-foreground">
+            <Check className="h-2.5 w-2.5" aria-hidden />
+          </span>
+          on
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-primary">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+          </span>
+          default track (one per kind)
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+          set by you
+        </span>
+        <span>Click a value you set again to return to the proposal.</span>
       </p>
     </div>
   );
@@ -142,9 +250,11 @@ type TrackRowProps = {
   position: number | null;
   expanded: boolean;
   onToggle: () => void;
+  onChange: (change: TrackChange_Deserialize) => void;
+  onRevert: () => void;
 };
 
-function TrackRow({ track, proposal, position, expanded, onToggle }: TrackRowProps) {
+function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onRevert }: TrackRowProps) {
   const kind = KIND[track.kind];
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
@@ -161,18 +271,12 @@ function TrackRow({ track, proposal, position, expanded, onToggle }: TrackRowPro
         <span role="cell" className="tabular-nums">
           {position ?? <span className="text-muted-foreground">–</span>}
         </span>
-        <span role="cell" className="flex items-center gap-1">
-          {proposal.keep ? (
-            <>
-              <Check className="h-4 w-4 shrink-0 text-success" aria-hidden />
-              Keep
-            </>
-          ) : (
-            <>
-              <X className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-              Remove
-            </>
-          )}
+        <span role="cell">
+          <KeepSwitch
+            track={track}
+            proposal={proposal}
+            onSwitch={() => onChange({ flag: "keep", value: !proposal.keep })}
+          />
         </span>
         <span role="cell" className="tabular-nums text-muted-foreground">
           {track.id}
@@ -196,6 +300,14 @@ function TrackRow({ track, proposal, position, expanded, onToggle }: TrackRowPro
               {SUBTITLE_KIND[proposal.subtitleKind]}
             </span>
           )}
+          {track.flags.visualImpaired && (
+            <span
+              title="Visual impaired (audio description)"
+              className="shrink-0 rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
+            >
+              VI
+            </span>
+          )}
         </span>
         <span role="cell" className="truncate text-xs text-muted-foreground" title={track.codec}>
           {track.codec}
@@ -206,9 +318,18 @@ function TrackRow({ track, proposal, position, expanded, onToggle }: TrackRowPro
         <span role="cell" className="tabular-nums text-muted-foreground">
           <CueCount track={track} />
         </span>
-        <span role="cell" className="flex flex-wrap gap-1">
-          <FlagPills track={track} proposal={proposal} />
-        </span>
+        {FLAG_KEYS.map((key) => (
+          <FlagCell
+            key={key}
+            flag={key}
+            trackId={track.id}
+            applicable={flagsFor(track.kind).includes(key)}
+            kept={proposal.keep}
+            inFile={track.flags[key]}
+            decision={proposal[key]}
+            onSwitch={() => onChange({ flag: key, value: !proposal[key].value })}
+          />
+        ))}
         <span role="cell">
           <Button
             size="sm"
@@ -224,89 +345,131 @@ function TrackRow({ track, proposal, position, expanded, onToggle }: TrackRowPro
         </span>
       </div>
       {expanded && (
-        <div role="row" id={reasonsId} className="border-b bg-muted/40 px-4 py-2">
-          <ul role="cell" className="flex list-disc flex-col gap-0.5 pl-5 text-xs select-text">
+        <div role="row" id={reasonsId} className="flex items-start gap-4 border-b bg-muted/40 px-4 py-2">
+          <ul role="cell" className="flex flex-1 list-disc flex-col gap-0.5 pl-5 text-xs select-text">
             {reasons(proposal).map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>
+          {hasManual(proposal) && (
+            <span role="cell">
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onRevert}>
+                <RotateCcw aria-hidden />
+                Reset this track
+              </Button>
+            </span>
+          )}
         </div>
       )}
     </>
   );
 }
 
-const FLAG_LABELS: { key: FlagKey; label: string; title: string }[] = [
-  { key: "default", label: "Default", title: "Default track" },
-  { key: "forced", label: "Forced", title: "Forced display" },
-  { key: "hearingImpaired", label: "HI", title: "Hearing impaired" },
-  { key: "commentary", label: "Comm.", title: "Commentary" },
-  { key: "original", label: "Original", title: "Original language" },
-];
-
-type FlagKey = "default" | "forced" | "hearingImpaired" | "commentary" | "original";
-
-/** Every line of "Why" for one track. */
-export function reasons(proposal: TrackProposal_Serialize): string[] {
-  const lines = [proposal.keepReason];
-  if (proposal.subtitleKind && proposal.subtitleKindReason) {
-    lines.push(`Kind ${SUBTITLE_KIND[proposal.subtitleKind]}: ${proposal.subtitleKindReason}`);
-  }
-  for (const { key, label } of FLAG_LABELS) {
-    const decision: Decision_Serialize = proposal[key];
-    if (decision.reason) lines.push(`${label} ${decision.value ? "on" : "off"}: ${decision.reason}`);
-  }
-  return lines;
+/** Keep or remove the track; a dot marks a choice the user made. */
+function KeepSwitch({
+  track,
+  proposal,
+  onSwitch,
+}: {
+  track: Track_Serialize;
+  proposal: TrackProposal_Serialize;
+  onSwitch: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={proposal.keep}
+      aria-label={`Keep track ${track.id}`}
+      title={proposal.keep ? "Kept – click to remove" : "Removed – click to keep"}
+      onClick={onSwitch}
+      className={cn("inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-accent", FOCUS)}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "relative h-4 w-7 shrink-0 rounded-pill transition-colors",
+          proposal.keep ? "bg-success" : "bg-muted-foreground/40",
+        )}
+      >
+        <span
+          className={cn(
+            "absolute top-0.5 h-3 w-3 rounded-pill bg-background transition-all",
+            proposal.keep ? "left-3.5" : "left-0.5",
+          )}
+        />
+      </span>
+      {proposal.keep ? "Keep" : "Remove"}
+      {proposal.keepManual && <ManualDot />}
+    </button>
+  );
 }
 
-/** Proposed flags: unchanged ones plain, set ones with "+", cleared ones struck through with "−". */
-function FlagPills({ track, proposal }: { track: Track_Serialize; proposal: TrackProposal_Serialize }) {
-  const pills = FLAG_LABELS.flatMap(({ key, label, title }) => {
-    const before = track.flags[key];
-    const after = proposal[key].value;
-    if (!before && !after) return [];
-    const change = before === after ? "same" : after ? "added" : "removed";
-    return [{ key, label, title, change }];
-  });
+type FlagCellProps = {
+  flag: FlagKey;
+  trackId: number;
+  /** False for flags the kind of track cannot carry (e.g. Forced on audio). */
+  applicable: boolean;
+  /** A removed track shows its flags as they are in the file, not to be changed. */
+  kept: boolean;
+  inFile: boolean;
+  decision: Decision_Serialize;
+  onSwitch: () => void;
+};
+
+/**
+ * One flag of one track: a checkbox (ticked = on), for Default a round choice, since a player
+ * takes one default track per kind. A dot beside it if the user set the value (style guide
+ * "Flag-Spalten").
+ */
+function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch }: FlagCellProps) {
+  if (!applicable) {
+    return (
+      <span role="cell" className="text-muted-foreground" aria-label="Not applicable">
+        –
+      </span>
+    );
+  }
+  const { title } = FLAGS[flag];
+  const on = kept ? decision.value : inFile;
+  const choice = flag === "default";
+  return (
+    <span role="cell" className="flex items-center gap-1">
+      <button
+        type="button"
+        // Default is chosen per kind but can also be cleared, so a pressed button, not a radio.
+        {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
+        aria-label={`${title}, track ${trackId}`}
+        disabled={!kept}
+        onClick={onSwitch}
+        title={
+          kept
+            ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
+            : `${title} in the file (the track is removed)`
+        }
+        className={cn(
+          "inline-flex h-4 w-4 shrink-0 items-center justify-center border disabled:opacity-50",
+          choice ? "rounded-full" : "rounded-sm",
+          FOCUS,
+          on && !choice && "border-primary bg-primary text-primary-foreground",
+          on && choice && "border-primary",
+          !on && "border-input bg-background",
+        )}
+      >
+        {on && !choice && <Check className="h-3 w-3" aria-hidden />}
+        {on && choice && <span className="h-2 w-2 rounded-full bg-primary" aria-hidden />}
+      </button>
+      {kept && decision.manual && <ManualDot />}
+    </span>
+  );
+}
+
+/** Style guide "changed value": a dot in the primary colour, named for screen readers. */
+function ManualDot() {
   return (
     <>
-      {pills.map(({ key, label, title, change }) => (
-        <span
-          key={key}
-          title={
-            change === "added"
-              ? `${title}: set by the proposal`
-              : change === "removed"
-                ? `${title}: cleared by the proposal`
-                : title
-          }
-          className={cn(
-            "rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground",
-            change === "same" && key === "default" && "border-primary/50 text-primary",
-            change === "added" && "border-success/50 text-success",
-            change === "removed" && "border-destructive/40 text-destructive line-through",
-          )}
-        >
-          {change === "added" && <span aria-hidden>+</span>}
-          {change === "removed" && <span aria-hidden>−</span>}
-          {label}
-          {change === "added" && <span className="sr-only"> (set by the proposal)</span>}
-          {change === "removed" && <span className="sr-only"> (cleared by the proposal)</span>}
-        </span>
-      ))}
-      {track.flags.visualImpaired && (
-        <span
-          title="Visual impaired (audio description)"
-          className="rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
-        >
-          VI
-        </span>
-      )}
-      {!track.flags.enabled && (
-        <span title="Track is disabled" className="rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground">
-          Disabled
-        </span>
-      )}
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
+      <span className="sr-only"> (set by you)</span>
     </>
   );
 }
