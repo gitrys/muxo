@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, type KeyStatus_Serialize } from "@/bindings";
+import { commands, type KeyStatus_Serialize, type TmdbType } from "@/bindings";
 
 /**
  * The TMDB key from the window's side (D29): where it is (keyring, session, none), saving a new
@@ -62,5 +62,31 @@ export function useTmdb() {
     }
   }, []);
 
-  return { status, error, busy, saveKey, removeKey };
+  return { status, error, busy, saveKey, removeKey, ...matchActions };
 }
+
+type Outcome<T> = { status: "ok"; data: T } | { status: "error"; error: { message: string } };
+
+/** Resolves to the data, or throws the backend's message (for the search panel to show). */
+async function run<T>(call: () => Promise<Outcome<T>>, failed: string): Promise<T> {
+  // A call that could not reach the backend at all becomes an error like the backend's own.
+  const result = await call().catch(
+    (e: unknown): Outcome<T> => ({ status: "error", error: { message: `${failed}: ${String(e)}` } }),
+  );
+  if (result.status === "error") throw new Error(result.error.message);
+  return result.data;
+}
+
+/**
+ * Correcting a file's TMDB match (6b): the search field's start, the search, and the choice
+ * (the backend reads the chosen title from TMDB itself). Each throws the message to show.
+ */
+const matchActions = {
+  queryOf: (path: string) => run(() => commands.tmdbQueryOf(path), "The search could not be prepared"),
+  search: (title: string, year: number | null) =>
+    run(() => commands.tmdbSearch(title, year), "The TMDB search failed"),
+  choose: (path: string, kind: TmdbType, id: number) =>
+    run(() => commands.setTmdbMatch(path, kind, id), "The match could not be taken"),
+  notFound: (path: string) => run(() => commands.setTmdbNotFound(path), "The file could not be marked"),
+  lookUpAgain: (path: string) => run(() => commands.retryTmdbLookup(path), "The lookup could not start"),
+};

@@ -267,3 +267,61 @@ fn answers_are_cached_matches_for_30_days_not_found_for_a_day() {
         .unwrap();
     assert_eq!(fake.asked().len(), 8, "asked again after a day");
 }
+
+#[test]
+fn the_user_search_lists_films_and_series_by_similarity() {
+    let films = r#"{"results":[
+        {"id":1,"title":"Inception: The Cobol Job","release_date":"2010-12-07","original_language":"en"},
+        {"id":27205,"title":"Inception","release_date":"2010-07-15","original_language":"en"}]}"#;
+    let series = r#"{"results":[{"id":5,"name":"Inception","first_air_date":"2020-01-01","original_language":"ko"}]}"#;
+    // Films with the year find nothing, so they are asked without it.
+    let fake = Fake::answering(&[(200, NONE), (200, films), (200, series)]);
+    let tmdb = Tmdb::new(fake.clone(), None);
+    let options = tmdb
+        .search_options(&key(), "Inception", Some(2010))
+        .unwrap();
+    let order: Vec<(u32, TmdbType)> = options.iter().map(|o| (o.id, o.kind)).collect();
+    assert_eq!(
+        order,
+        [
+            (27205, TmdbType::Movie),
+            (5, TmdbType::Tv),
+            (1, TmdbType::Movie)
+        ],
+        "most similar first; with the same similarity films before series"
+    );
+    assert_eq!(options[0].similarity, 1.0);
+    assert_eq!(
+        options[1].original_language.as_ref().unwrap().as_str(),
+        "ko"
+    );
+    assert_eq!(
+        fake.paths(),
+        ["/search/movie", "/search/movie", "/search/tv"]
+    );
+    assert_eq!(
+        value(&fake.asked()[2].1, "first_air_date_year"),
+        Some("2010")
+    );
+}
+
+#[test]
+fn details_come_from_tmdb_by_id() {
+    let film = r#"{"id":11,"title":"Chungking Express","release_date":"1994-07-14","original_language":"cn"}"#;
+    let fake = Fake::answering(&[(200, film), (404, "{}"), (401, "{}")]);
+    let tmdb = Tmdb::new(fake.clone(), None);
+    let found = tmdb.details(&key(), TmdbType::Movie, 11).unwrap();
+    assert_eq!(found.title, "Chungking Express");
+    assert_eq!(found.year, Some(1994));
+    assert_eq!(found.original_language.unwrap().as_str(), "yue");
+    assert!(!found.uncertain);
+    assert!(matches!(
+        tmdb.details(&key(), TmdbType::Tv, 99),
+        Err(AppError::InvalidInput(m)) if m.contains("no series with the id 99")
+    ));
+    assert!(matches!(
+        tmdb.details(&key(), TmdbType::Movie, 11),
+        Err(AppError::InvalidState(_))
+    ));
+    assert_eq!(fake.paths(), ["/movie/11", "/tv/99", "/movie/11"]);
+}

@@ -26,6 +26,7 @@ import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
 import { FileRemuxNotice, QuickEditButton, RemuxBanner, RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
+import { TmdbMatchRow } from "@/components/tmdb-match";
 import { TmdbKeyHint, TmdbStatus } from "@/components/tmdb-status";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
@@ -359,6 +360,11 @@ export default function App() {
               onCancelJob={(id) => void jobs.cancelJob(id)}
               onRetryJob={(id) => void jobs.retryJob(id)}
               onRevealRemuxed={(path) => void remux.revealRemuxed(path)}
+              tmdb={tmdb}
+              onOpenTmdbSettings={() => {
+                setSettingsPage("tmdb");
+                setTab("settings");
+              }}
               analysing={analysing}
               onSetOriginal={library.setOriginalLanguage}
               onSetSeriesOriginal={library.setSeriesOriginalLanguage}
@@ -464,6 +470,9 @@ type FileDetailsProps = {
   onCancelJob: (id: number) => void;
   onRetryJob: (id: number) => void;
   onRevealRemuxed: (path: string) => void;
+  /** The TMDB match and its correction (D29, 6b). */
+  tmdb: ReturnType<typeof useTmdb>;
+  onOpenTmdbSettings: () => void;
   analysing: boolean;
   onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
@@ -484,6 +493,8 @@ function FileDetails({
   onCancelJob,
   onRetryJob,
   onRevealRemuxed,
+  tmdb,
+  onOpenTmdbSettings,
   analysing,
   onSetOriginal,
   onSetSeriesOriginal,
@@ -560,6 +571,7 @@ function FileDetails({
         onSetFile={onSetOriginal}
         onSetSeries={onSetSeriesOriginal}
       />
+      <TmdbMatchRow file={file} tmdb={tmdb} onOpenSettings={onOpenTmdbSettings} />
       {file.editNotice && (
         <div
           role="status"

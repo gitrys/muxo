@@ -89,6 +89,28 @@ export const commands = {
 	/**  Forgets the TMDB key (keyring and session). Answers already found stay. */
 	removeTmdbKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_tmdb_key", undefined, options)),
 	/**
+	 *  What Muxo searches TMDB for with the listed file `path` (series name or title and year), to
+	 *  fill the search field (6b).
+	 */
+	tmdbQueryOf: (path: string, options?: InvokeOptions) => typedError<Query_Serialize, AppError>(__TAURI_INVOKE("tmdb_query_of", { path }, options)),
+	/**  Films and series on TMDB for a title (and year), most similar first, to choose from (6b). */
+	tmdbSearch: (title: string, year: number | null, options?: InvokeOptions) => typedError<TmdbOption_Serialize[], AppError>(__TAURI_INVOKE("tmdb_search", { title, year }, options)),
+	/**
+	 *  Takes the film or series `id` as the TMDB match of the listed file `path` (its series for an
+	 *  episode), chosen by the user (6b). Title, year and language come from TMDB itself.
+	 */
+	setTmdbMatch: (path: string, kind: TmdbType, id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_tmdb_match", { path, kind, id }, options)),
+	/**
+	 *  Marks the listed file `path` (its series for an episode) as "not on TMDB", by the user (6b):
+	 *  the Original flag in the file decides then.
+	 */
+	setTmdbNotFound: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_tmdb_not_found", { path }, options)),
+	/**
+	 *  Drops the TMDB answer of the listed file `path` (its series for an episode), also one chosen
+	 *  by the user, and looks it up again (6b).
+	 */
+	retryTmdbLookup: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_tmdb_lookup", { path }, options)),
+	/**
 	 *  Shows the remuxed file of the listed file `path` in the file manager. The output path comes
 	 *  from the backend's record, not from the frontend.
 	 */
@@ -617,6 +639,32 @@ export type Proposal_Serialize = {
 	tracks: TrackProposal_Serialize[],
 };
 
+/**
+ *  What to look for: a series by its name (TV only), or a film by title and year (as a film,
+ *  then as a series).
+ */
+export type Query = Query_Serialize | Query_Deserialize;
+
+/**
+ *  What to look for: a series by its name (TV only), or a film by title and year (as a film,
+ *  then as a series).
+ */
+export type Query_Deserialize = {
+	title: string,
+	year?: number | null,
+	series: boolean,
+};
+
+/**
+ *  What to look for: a series by its name (TV only), or a film by title and year (as a film,
+ *  then as a series).
+ */
+export type Query_Serialize = {
+	title: string,
+	year: number | null,
+	series: boolean,
+};
+
 export type QuickEdit = QuickEdit_Serialize | QuickEdit_Deserialize;
 
 /**
@@ -840,6 +888,11 @@ export type TmdbFound_Deserialize = {
 	found?: TmdbMatch_Deserialize | null,
 	/**  Milliseconds since 1970-01-01 UTC. */
 	atMs: number | null,
+	/**
+	 *  Chosen by the user (6b): the automatic lookup never replaces it. Missing in answers
+	 *  stored before 6b, which were all automatic.
+	 */
+	byHand?: boolean,
 };
 
 /**  The answer TMDB gave for a file or series: a match, or `None` for "nothing found". */
@@ -847,6 +900,11 @@ export type TmdbFound_Serialize = {
 	found: TmdbMatch_Serialize | null,
 	/**  Milliseconds since 1970-01-01 UTC. */
 	atMs: number | null,
+	/**
+	 *  Chosen by the user (6b): the automatic lookup never replaces it. Missing in answers
+	 *  stored before 6b, which were all automatic.
+	 */
+	byHand: boolean,
 };
 
 /**  The film or series a file was matched with. */
@@ -874,6 +932,31 @@ export type TmdbMatch_Serialize = {
 	originalLanguage: LanguageTag | null,
 	/**  Below the similarity of a sure match: TMDB's first result was taken (D29). */
 	uncertain: boolean,
+};
+
+/**  One result of a search by the user (6b), for the list to choose from. */
+export type TmdbOption = TmdbOption_Serialize | TmdbOption_Deserialize;
+
+/**  One result of a search by the user (6b), for the list to choose from. */
+export type TmdbOption_Deserialize = {
+	id: number,
+	type: TmdbType,
+	title: string,
+	year?: number | null,
+	originalLanguage?: LanguageTag | null,
+	/**  0 to 1: how alike the title is to the searched one. */
+	similarity: number | null,
+};
+
+/**  One result of a search by the user (6b), for the list to choose from. */
+export type TmdbOption_Serialize = {
+	id: number,
+	type: TmdbType,
+	title: string,
+	year: number | null,
+	originalLanguage: LanguageTag | null,
+	/**  0 to 1: how alike the title is to the searched one. */
+	similarity: number | null,
 };
 
 /**  What TMDB knows a title as. */

@@ -109,6 +109,24 @@ pub struct TmdbFound {
     /// Milliseconds since 1970-01-01 UTC.
     #[specta(type = f64)]
     pub at_ms: i64,
+    /// Chosen by the user (6b): the automatic lookup never replaces it. Missing in answers
+    /// stored before 6b, which were all automatic.
+    #[serde(default)]
+    pub by_hand: bool,
+}
+
+/// One result of a search by the user (6b), for the list to choose from.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TmdbOption {
+    pub id: u32,
+    #[serde(rename = "type")]
+    pub kind: TmdbType,
+    pub title: String,
+    pub year: Option<u32>,
+    pub original_language: Option<LanguageTag>,
+    /// 0 to 1: how alike the title is to the searched one.
+    pub similarity: f64,
 }
 
 /// What a lookup is for: a film (by its path) or a whole series (by its series key, D18).
@@ -228,7 +246,8 @@ fn rejected() -> AppError {
 
 /// What to look for: a series by its name (TV only), or a film by title and year (as a film,
 /// then as a series).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct Query {
     pub title: String,
     pub year: Option<u32>,
@@ -307,6 +326,84 @@ impl Tmdb {
         title: &str,
         year: Option<u32>,
     ) -> Result<Option<TmdbMatch>, AppError> {
+        let results = self.fetch_results(key, kind, title, year)?;
+        Ok(best_match(kind, title, &results))
+    }
+
+    /// Films and series for `title` (and `year`, else without), for the user to choose from
+    /// (6b): up to 10 of each type, most similar title first. Not cached: asked for on purpose.
+    pub fn search_options(
+        &self,
+        key: &ApiKey,
+        title: &str,
+        year: Option<u32>,
+    ) -> Result<Vec<TmdbOption>, AppError> {
+        let mut options = Vec::new();
+        for kind in [TmdbType::Movie, TmdbType::Tv] {
+            let mut results = self.fetch_results(key, kind, title, year)?;
+            if results.is_empty() && year.is_some() {
+                results = self.fetch_results(key, kind, title, None)?;
+            }
+            for result in results.iter().take(COMPARED_RESULTS) {
+                let found = to_match(kind, result, false);
+                options.push(TmdbOption {
+                    similarity: similarity(title, &found.title),
+                    id: found.id,
+                    kind,
+                    title: found.title,
+                    year: found.year,
+                    original_language: found.original_language,
+                });
+            }
+        }
+        // Stable: equal similarity keeps TMDB's order, films before series.
+        options.sort_by(|a, b| {
+            b.similarity
+                .partial_cmp(&a.similarity)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        Ok(options)
+    }
+
+    /// The film or series with this id, as TMDB has it (`/movie/{id}`, `/tv/{id}`): what a
+    /// choice of the user stores, so no value comes from the frontend.
+    pub fn details(&self, key: &ApiKey, kind: TmdbType, id: u32) -> Result<TmdbMatch, AppError> {
+        let path = match kind {
+            TmdbType::Movie => format!("/movie/{id}"),
+            TmdbType::Tv => format!("/tv/{id}"),
+        };
+        let (status, body) = self.request(&path, &[], key)?;
+        match status {
+            200 => {}
+            401 => return Err(rejected()),
+            404 => {
+                return Err(AppError::InvalidInput(format!(
+                    "TMDB has no {} with the id {id}.",
+                    match kind {
+                        TmdbType::Movie => "film",
+                        TmdbType::Tv => "series",
+                    }
+                )));
+            }
+            status => {
+                return Err(AppError::ToolFailed(format!(
+                    "TMDB answered HTTP {status}; try again later."
+                )));
+            }
+        }
+        let result: SearchResult = serde_json::from_str(&body).map_err(|e| {
+            AppError::ToolFailed(format!("TMDB sent an answer Muxo cannot read: {e}."))
+        })?;
+        Ok(to_match(kind, &result, false))
+    }
+
+    fn fetch_results(
+        &self,
+        key: &ApiKey,
+        kind: TmdbType,
+        title: &str,
+        year: Option<u32>,
+    ) -> Result<Vec<SearchResult>, AppError> {
         let mut query = vec![
             ("query", title.to_owned()),
             ("include_adult", "false".to_owned()),
@@ -332,7 +429,7 @@ impl Tmdb {
         let page: SearchPage = serde_json::from_str(&body).map_err(|e| {
             AppError::ToolFailed(format!("TMDB sent an answer Muxo cannot read: {e}."))
         })?;
-        Ok(best_match(kind, title, &page.results))
+        Ok(page.results)
     }
 
     fn request(
@@ -455,22 +552,27 @@ fn best_match(kind: TmdbType, title: &str, results: &[SearchResult]) -> Option<T
         Some((score, result)) if score >= SURE_SIMILARITY => (result, false),
         _ => (results.first()?, true),
     };
-    let date = chosen
+    Some(to_match(kind, chosen, uncertain))
+}
+
+/// A search result or a details answer as a match.
+fn to_match(kind: TmdbType, result: &SearchResult, uncertain: bool) -> TmdbMatch {
+    let date = result
         .release_date
         .as_deref()
-        .or(chosen.first_air_date.as_deref());
-    Some(TmdbMatch {
-        id: chosen.id,
+        .or(result.first_air_date.as_deref());
+    TmdbMatch {
+        id: result.id,
         kind,
-        title: chosen
+        title: result
             .title
             .clone()
-            .or_else(|| chosen.name.clone())
+            .or_else(|| result.name.clone())
             .unwrap_or_default(),
         year: date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok()),
-        original_language: chosen.original_language.as_deref().and_then(tmdb_language),
+        original_language: result.original_language.as_deref().and_then(tmdb_language),
         uncertain,
-    })
+    }
 }
 
 /// TMDB's language code as a tag. TMDB writes Cantonese as `cn` (not ISO 639-1) and "no
@@ -568,7 +670,14 @@ impl JobKind for TmdbLookupKind {
             let found = self.tmdb.lookup(&key, query, now)?;
             let snapshot = {
                 let mut library = library::lock(&self.library);
-                library.set_tmdb(target, TmdbFound { found, at_ms: now });
+                library.set_tmdb(
+                    target,
+                    TmdbFound {
+                        found,
+                        at_ms: now,
+                        by_hand: false,
+                    },
+                );
                 library.snapshot()
             };
             (self.notify)(snapshot);
@@ -599,7 +708,8 @@ pub fn enqueue_lookup(
         .map(Some)
 }
 
-fn now_ms() -> i64 {
+/// Milliseconds since 1970-01-01 UTC, for the times of answers.
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))

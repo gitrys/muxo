@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import type { LibraryFile_Serialize } from "@/bindings";
+import { describeMatch, matchLanguage, matchTone, percentOf, tmdbOfFile, yearOf } from "./tmdb-match";
+
+const answer = (id: number) => ({
+  found: { id, type: "movie" as const, title: "T", year: null, originalLanguage: "en", uncertain: false },
+  atMs: 0,
+  byHand: false,
+});
+
+function file(series: boolean): LibraryFile_Serialize {
+  return {
+    path: "a",
+    name: "a",
+    status: { status: "pending" },
+    series: series ? { name: "Dark", key: "dark", season: 1, episode: 1, lastEpisode: null } : null,
+    originalLanguage: null,
+    seriesLanguage: null,
+    editNotice: null,
+    remuxed: null,
+    tmdb: answer(1),
+    seriesTmdb: answer(2),
+  };
+}
+
+describe("TMDB match display", () => {
+  it("takes the series' answer for an episode, the file's for a film", () => {
+    expect(tmdbOfFile(file(false))).toEqual({ answer: answer(1), series: null });
+    expect(tmdbOfFile(file(true))).toEqual({ answer: answer(2), series: "Dark" });
+  });
+
+  it("describes a match and its language", () => {
+    expect(describeMatch({ title: "Inception", year: 2010, type: "movie" })).toBe("Inception (2010) · Movie");
+    expect(describeMatch({ title: "Dark", year: null, type: "tv" })).toBe("Dark · Series");
+    expect(matchLanguage({ originalLanguage: "de" })).toBe("DE");
+    expect(matchLanguage({ originalLanguage: null })).toBe("no language");
+  });
+
+  it("grades the similarity like the old app", () => {
+    expect(matchTone(0.8)).toBe("good");
+    expect(matchTone(0.6)).toBe("fair");
+    expect(matchTone(0.59)).toBe("poor");
+    expect(percentOf(0.923)).toBe(92);
+    expect(percentOf(1.2)).toBe(100);
+    expect(matchTone(null)).toBe("poor");
+    expect(percentOf(null)).toBe(0);
+  });
+
+  it("reads a typed year", () => {
+    expect(yearOf(" 2010 ")).toBe(2010);
+    expect(yearOf("")).toBeNull();
+    expect(yearOf("10")).toBeNull();
+  });
+});

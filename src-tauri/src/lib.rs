@@ -18,7 +18,7 @@ use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::SkippedPath;
 use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
 use muxo_core::settings::Settings;
-use muxo_core::tmdb::{self, ApiKey, Tmdb, TmdbLookupKind};
+use muxo_core::tmdb::{self, ApiKey, Query, Tmdb, TmdbFound, TmdbLookupKind, TmdbOption, TmdbType};
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
@@ -481,6 +481,126 @@ async fn set_tmdb_key(
     Ok(status)
 }
 
+/// What Muxo searches TMDB for with the listed file `path` (series name or title and year), to
+/// fill the search field (6b).
+#[tauri::command]
+#[specta::specta]
+fn tmdb_query_of(library: State<'_, SharedLibrary>, path: String) -> Result<Query, AppError> {
+    library::lock(&library).tmdb_query_of(&path)
+}
+
+/// Films and series on TMDB for a title (and year), most similar first, to choose from (6b).
+#[tauri::command]
+#[specta::specta]
+async fn tmdb_search(
+    secrets: State<'_, SharedSecrets>,
+    tmdb_client: State<'_, SharedTmdb>,
+    title: String,
+    year: Option<u32>,
+) -> Result<Vec<TmdbOption>, AppError> {
+    let key = tmdb_key(&secrets)?;
+    let title = title.trim().to_owned();
+    if title.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Type a title to search for.".to_owned(),
+        ));
+    }
+    let client = Arc::clone(&tmdb_client);
+    tauri::async_runtime::spawn_blocking(move || client.search_options(&key, &title, year))
+        .await
+        .map_err(|e| AppError::Internal(format!("The TMDB search failed: {e}.")))?
+}
+
+/// Takes the film or series `id` as the TMDB match of the listed file `path` (its series for an
+/// episode), chosen by the user (6b). Title, year and language come from TMDB itself.
+#[tauri::command]
+#[specta::specta]
+async fn set_tmdb_match(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    secrets: State<'_, SharedSecrets>,
+    tmdb_client: State<'_, SharedTmdb>,
+    path: String,
+    kind: TmdbType,
+    id: u32,
+) -> Result<(), AppError> {
+    let target = library::lock(&library).tmdb_target_of(&path)?;
+    let key = tmdb_key(&secrets)?;
+    let client = Arc::clone(&tmdb_client);
+    let found = tauri::async_runtime::spawn_blocking(move || client.details(&key, kind, id))
+        .await
+        .map_err(|e| AppError::Internal(format!("Reading the TMDB match failed: {e}.")))??;
+    let snapshot = {
+        let mut guard = library::lock(&library);
+        guard.set_tmdb(
+            &target,
+            TmdbFound {
+                found: Some(found),
+                at_ms: tmdb::now_ms(),
+                by_hand: true,
+            },
+        );
+        guard.snapshot()
+    };
+    emit_library(&app, snapshot);
+    Ok(())
+}
+
+/// Marks the listed file `path` (its series for an episode) as "not on TMDB", by the user (6b):
+/// the Original flag in the file decides then.
+#[tauri::command]
+#[specta::specta]
+fn set_tmdb_not_found(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+) -> Result<(), AppError> {
+    let snapshot = {
+        let mut guard = library::lock(&library);
+        let target = guard.tmdb_target_of(&path)?;
+        guard.set_tmdb(
+            &target,
+            TmdbFound {
+                found: None,
+                at_ms: tmdb::now_ms(),
+                by_hand: true,
+            },
+        );
+        guard.snapshot()
+    };
+    emit_library(&app, snapshot);
+    Ok(())
+}
+
+/// Drops the TMDB answer of the listed file `path` (its series for an episode), also one chosen
+/// by the user, and looks it up again (6b).
+#[tauri::command]
+#[specta::specta]
+fn retry_tmdb_lookup(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    secrets: State<'_, SharedSecrets>,
+    path: String,
+) -> Result<(), AppError> {
+    let snapshot = {
+        let mut guard = library::lock(&library);
+        let target = guard.tmdb_target_of(&path)?;
+        guard.clear_tmdb(&target);
+        guard.snapshot()
+    };
+    emit_library(&app, snapshot);
+    start_tmdb_lookup(&jobs, &library, &secrets);
+    Ok(())
+}
+
+/// The TMDB key, or why there is none.
+fn tmdb_key(secrets: &Secrets) -> Result<ApiKey, AppError> {
+    secrets.tmdb_key().ok_or_else(|| {
+        AppError::InvalidState("No TMDB key: add it under Settings › TMDB.".to_owned())
+    })
+}
+
 /// Forgets the TMDB key (keyring and session). Answers already found stay.
 #[tauri::command]
 #[specta::specta]
@@ -693,6 +813,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             tmdb_status,
             set_tmdb_key,
             remove_tmdb_key,
+            tmdb_query_of,
+            tmdb_search,
+            set_tmdb_match,
+            set_tmdb_not_found,
+            retry_tmdb_lookup,
             reveal_remuxed,
             open_output_dir,
             reveal_file,

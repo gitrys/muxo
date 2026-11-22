@@ -109,6 +109,7 @@ fn found(language: &str) -> TmdbFound {
             uncertain: false,
         }),
         at_ms: 0,
+        by_hand: false,
     }
 }
 
@@ -193,6 +194,7 @@ fn tmdb_wins_over_the_file_flag_and_loses_to_a_language_set_by_hand() {
     let none = TmdbFound {
         found: None,
         at_ms: 0,
+        by_hand: false,
     };
     library.set_original_language(&[key(&film)], None);
     library.set_tmdb(&Target::File(key(&film)), none);
@@ -356,4 +358,100 @@ fn the_job_looks_up_films_and_series_and_sends_no_paths() {
         }
     }
     jobs.shutdown();
+}
+
+fn chosen(language: &str) -> TmdbFound {
+    TmdbFound {
+        by_hand: true,
+        ..found(language)
+    }
+}
+
+#[test]
+fn the_target_and_the_search_come_from_the_listed_file() {
+    let dir = TempDir::new("tmdb-target-of");
+    let (film, episodes) = media(&dir.0);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.add_pending(vec![film.clone(), episodes[0].clone()]);
+
+    assert_eq!(
+        library.tmdb_target_of(&key(&film)).unwrap(),
+        Target::File(key(&film))
+    );
+    assert_eq!(
+        library.tmdb_target_of(&key(&episodes[0])).unwrap(),
+        Target::Series("test show".to_owned())
+    );
+    assert!(matches!(
+        library.tmdb_target_of("not/listed.mkv"),
+        Err(AppError::InvalidState(_))
+    ));
+    assert_eq!(
+        library.tmdb_query_of(&key(&film)).unwrap(),
+        Query {
+            title: "Inception".to_owned(),
+            year: Some(2010),
+            series: false
+        }
+    );
+    assert!(library.tmdb_query_of(&key(&episodes[0])).unwrap().series);
+}
+
+#[test]
+fn a_choice_by_hand_stays_until_looked_up_again() {
+    let dir = TempDir::new("tmdb-by-hand");
+    let (film, episodes) = media(&dir.0);
+    let library = analysed_library(
+        &dir.0,
+        &[film.clone(), episodes[0].clone(), episodes[1].clone()],
+    );
+    {
+        let mut library = library::lock(&library);
+        let series = Target::Series("test show".to_owned());
+        assert!(library.set_tmdb(&series, chosen("ko")));
+        // An automatic answer that arrives later leaves the choice alone.
+        assert!(!library.set_tmdb(&series, found("en")));
+        for episode in &episodes {
+            assert_eq!(original_of(&library, episode).0.as_deref(), Some("ko"));
+        }
+        // "Not on TMDB", chosen by hand, is a choice too.
+        let none = TmdbFound {
+            found: None,
+            at_ms: 0,
+            by_hand: true,
+        };
+        assert!(library.set_tmdb(&Target::File(key(&film)), none));
+        assert!(library.tmdb_targets().is_empty());
+    }
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(original_of(&library, &episodes[0]).0.as_deref(), Some("ko"));
+    let series = library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key(&episodes[0]))
+        .unwrap()
+        .series_tmdb
+        .unwrap();
+    assert!(series.by_hand, "the choice survives a restart");
+
+    // "Look up again" drops the answer: the series is a target again.
+    library.clear_tmdb(&Target::Series("test show".to_owned()));
+    assert_eq!(library.tmdb_targets().len(), 1);
+    let episode = library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key(&episodes[0]))
+        .unwrap();
+    assert_eq!(episode.series_tmdb, None);
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        library.tmdb_targets().len(),
+        1,
+        "dropped in the database too"
+    );
 }

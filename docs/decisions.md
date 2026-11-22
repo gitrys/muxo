@@ -492,3 +492,13 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Gegen das echte TMDB ist das nur im Fenstertest geprüft; die automatischen Tests arbeiten mit einem Ersatz-Transport.
   - Unsichere oder falsche Treffer lassen sich erst mit 6b korrigieren (Suche nach Titel, Treffer wählen); bis dahin hilft die Sprache von Hand.
   - Ein Fehler (Key abgelehnt, TMDB nicht erreichbar, HTTP 429) beendet den Job; was schon gefunden war, bleibt, der Rest folgt mit „Retry“.
+
+**Nachtrag 6b – Treffer korrigieren** (*2026-11-22*):
+
+- **Entscheidung:**
+  - In den Details einer Datei steht unter der Originalsprache die Zeile „TMDB“ mit dem Treffer (bei Episoden der Treffer der Serie, für alle Folgen). „Change…“ / „Search…“ öffnet darunter eine Suche (kein Dialog): Titel und Jahr sind mit dem vorbelegt, was Muxo gesucht hat, die Ergebnisse erscheinen sofort. Die Liste zeigt Filme und Serien gemischt, nach Ähnlichkeit sortiert (je Art höchstens 10, ohne Treffer mit Jahr noch einmal ohne Jahr), mit Sprache und Prozent.
+  - **Wahl:** Die Oberfläche schickt nur Art und TMDB-ID; das Backend liest den Titel bei TMDB selbst nach (`/movie/{id}`, `/tv/{id}`) und speichert ihn als Antwort „von Hand“ (`by_hand`), nie als „unsicher“. „Not on TMDB“ speichert „nicht gefunden“ von Hand; dann entscheidet das Original-Flag der Datei.
+  - Eine Antwort von Hand ersetzt der automatische Job nie. „Look up again“ verwirft die Antwort (auch eine von Hand) und lässt den Job neu suchen; dabei gilt der Cache. Die Suche von Hand fragt TMDB immer direkt, ohne Cache, aber mit derselben Anfragebegrenzung.
+  - Keine Poster (Inventar 4.2, Entscheidung des Nutzers): Titel, Jahr, Art und Sprache reichen zum Unterscheiden, und es gehen keine Bilder von TMDB in die App.
+  - „Sprache direkt wählen“ aus dem alten Dialog bleibt die Originalsprache von Hand (D18), die vor TMDB gilt.
+- **Folgen:** Die Ähnlichkeit kommt aus JSON als `number | null` (specta für `f64`); `null` zählt als 0 %.
