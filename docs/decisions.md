@@ -547,3 +547,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Inventar 1.2; Laufwerke mit Filmen enthalten oft Extras, Samples und Trailer, die nicht bearbeitet werden sollen.
   - Platzhalter versteht man ohne Regex-Kenntnisse, sie brauchen keine neue Dependency und gelten für beide Listen gleich.
 - **Folgen:** Wer aus der alten App Regex-Muster kennt, muss sie umschreiben (`.*sample.*` → `*sample*`); eine Übernahme alter Einstellungen gibt es nicht.
+
+## D32 – Darstellung: Farbschema, Fenster, entfernte Spuren, Tastenkürzel (MVP 7c)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - **Farbschema** System, Light oder Dark (Standard System, wie bisher), gespeichert in `settings` (Schlüssel `appearance`). Die Seite schaltet die Klasse `dark`; das Backend gibt der Titelleiste dasselbe Schema (`set_theme`, bei System keins). Für den ersten Anstrich merkt sich die Seite das letzte Schema in `localStorage` (nur gegen ein Aufblitzen); maßgeblich ist der Wert aus dem Backend.
+  - **Fenster:** Größe, Position und „maximiert“ werden beim Schließen gespeichert (Schlüssel `window`) und beim Start wiederhergestellt, wenn noch mindestens 100 × 30 Pixel der oberen Kante auf einem Bildschirm liegen (`WindowState::fits`); sonst gilt die Größe aus `tauri.conf.json`. Das Fenster startet unsichtbar und wird erst danach gezeigt, damit es nicht springt. Ein maximiertes Fenster behält Größe und Ort von vorher, ein minimiertes wird nicht gespeichert. Eigene Umsetzung statt `tauri-plugin-window-state`, weil das Plugin seine Datei außerhalb des portablen Datenordners ablegt.
+  - **Entfernte Spuren:** Einstellung „Expanded“ (Standard, wie in der alten App) oder „Collapsed“; die Gruppe „Removed N“ ist ein Knopf (`aria-expanded`), der sie je Datei auf- und zuklappt. Zugeklappte Zeilen fallen aus der Tastaturnavigation.
+  - **Tastenkürzel:** eine Liste `src/lib/shortcuts.ts`. Dateiliste und Spurtabelle lesen ihre Tasten daraus (`actionOf`), `aria-keyshortcuts` entsteht aus ihr, und Settings › Keyboard zeigt sie an (Entscheidung des Nutzers: Seite in den Settings). Die Übersicht nennt dazu die Tasten der Felder, Tabs und der TMDB-Suche, die dem üblichen Verhalten solcher Bedienelemente folgen.
+  - Neue Settings-Gruppe „App“ mit den Seiten „Appearance“ und „Keyboard“; Änderungen werden sofort gespeichert.
+- **Begründung:** Inventar 11.1, 11.4, 3.4 und 11.5.
+- **Folgen:**
+  - Die Pfeiltasten der Dateiliste wirken jetzt nur ohne Strg/Alt (vorher auch mit), wie in der Liste beschrieben.
+  - Ob WebKitGTK unter Linux die Titelleiste mit `set_theme` umfärbt, zeigt der Fenstertest; die Seite selbst schaltet unabhängig davon.
+  - Bei Bildschirmen mit verschiedener Skalierung kann ein wiederhergestelltes Fenster etwas anders groß sein; gespeichert wird in physischen Pixeln.

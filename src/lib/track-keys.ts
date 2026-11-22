@@ -1,51 +1,15 @@
-/** What a key does on a focused row of the track table (D23). */
-export type RowAction =
-  | "previous"
-  | "next"
-  | "first"
-  | "last"
-  | "toggleKeep"
-  | "rename"
-  | "language"
-  | "moveUp"
-  | "moveDown"
-  | "toggleWhy";
+import { TRACK_ROW_SHORTCUTS, actionOf, ariaShortcuts, type KeyLike, type RowAction } from "./shortcuts";
 
-type Key = { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+export type { RowAction } from "./shortcuts";
 
 /**
  * The action a key stands for on a focused track row, or `null` for keys the row leaves to the
- * browser. Only for the row itself: fields and buttons in it keep their own keys.
+ * browser. Only for the row itself: fields and buttons in it keep their own keys. The keys are
+ * those of the shortcut list (D32).
  */
-export function rowAction(event: Key): RowAction | null {
-  const ctrl = event.ctrlKey || event.metaKey;
-  if (event.shiftKey) return null;
-  if (event.altKey) {
-    if (ctrl) return null;
-    if (event.key === "ArrowUp") return "moveUp";
-    if (event.key === "ArrowDown") return "moveDown";
-    return null;
-  }
-  if (ctrl) return event.key.toLowerCase() === "l" ? "language" : null;
-  switch (event.key) {
-    case "ArrowUp":
-      return "previous";
-    case "ArrowDown":
-      return "next";
-    case "Home":
-      return "first";
-    case "End":
-      return "last";
-    case " ":
-      return "toggleKeep";
-    case "F2":
-      return "rename";
-    case "Enter":
-      return "toggleWhy";
-    default:
-      return null;
-  }
+export function rowAction(event: KeyLike): RowAction | null {
+  return actionOf(TRACK_ROW_SHORTCUTS, event);
 }
 
 /** The keys above, for `aria-keyshortcuts`. */
-export const ROW_SHORTCUTS = "ArrowUp ArrowDown Home End Space F2 Control+L Alt+ArrowUp Alt+ArrowDown Enter";
+export const ROW_SHORTCUTS = ariaShortcuts(TRACK_ROW_SHORTCUTS);

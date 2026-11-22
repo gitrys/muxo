@@ -4,6 +4,7 @@ import {
   Captions,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   CircleAlert,
   FileQuestion,
@@ -90,6 +91,8 @@ type TrackTableProps = {
   onMove: (trackId: number, direction: MoveDirection) => void;
   /** While the file waits for or is in a remux (Inventar 3.10): shown, but not usable. */
   locked?: boolean;
+  /** The removed tracks start collapsed (setting, D32); a click on their group toggles them. */
+  removedCollapsed?: boolean;
 };
 
 type Field = "name" | "language";
@@ -100,16 +103,30 @@ type Field = "name" | "language";
  * file ("Changes", "was …") and, on request, why. Rows as a grid with table roles (style guide 6).
  * One tab stop: the arrow keys move between rows, other keys act on the focused row (track-keys).
  */
-export function TrackTable({ fileName, tracks, proposal, onChange, onRevert, onMove, locked = false }: TrackTableProps) {
+export function TrackTable({
+  fileName,
+  tracks,
+  proposal,
+  onChange,
+  onRevert,
+  onMove,
+  locked = false,
+  removedCollapsed = false,
+}: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [active, setActive] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ id: number; field: Field } | null>(null);
+  // `null` follows the setting until the user toggles the group of this file.
+  const [removedHidden, setRemovedHidden] = useState<boolean | null>(null);
+  const hideRemoved = removedHidden ?? removedCollapsed;
+  const removedGroupId = useId();
   const rows = useRef(new Map<number, HTMLDivElement>());
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const positions = keptPositions(proposal);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
-  const shown = [...kept, ...removed].map((p) => p.id);
+  // Collapsed rows are not shown, so the arrow keys skip them.
+  const shown = [...kept, ...(hideRemoved ? [] : removed)].map((p) => p.id);
   const tabStop = active !== null && shown.includes(active) ? active : shown[0];
 
   function toggle(id: number) {
@@ -204,13 +221,29 @@ export function TrackTable({ fileName, tracks, proposal, onChange, onRevert, onM
         <TableHeader />
         {kept.map(row)}
         {removed.length > 0 && (
-          <div role="row" className="border-b bg-muted/40 px-4 py-1.5">
-            <span role="cell" className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Removed <span className="tabular-nums opacity-70">{removed.length}</span>
+          <div role="row" className="border-b bg-muted/40 px-2 py-0.5">
+            <span role="cell">
+              <button
+                type="button"
+                aria-expanded={!hideRemoved}
+                aria-controls={removedGroupId}
+                onClick={() => setRemovedHidden(!hideRemoved)}
+                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                {hideRemoved ? (
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                )}
+                Removed <span className="tabular-nums opacity-70">{removed.length}</span>
+                {hideRemoved && <span className="normal-case tracking-normal font-normal">· hidden</span>}
+              </button>
             </span>
           </div>
         )}
-        {removed.map(row)}
+        <div id={removedGroupId} role="rowgroup" className="contents">
+          {!hideRemoved && removed.map(row)}
+        </div>
       </div>
     </div>
   );

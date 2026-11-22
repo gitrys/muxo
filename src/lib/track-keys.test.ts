@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rowAction } from "./track-keys";
+import { ROW_SHORTCUTS, rowAction } from "./track-keys";
 
 const key = (k: string, mods: Partial<{ altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) => ({
   key: k,
@@ -37,5 +37,11 @@ describe("rowAction", () => {
     expect(rowAction(key("ArrowUp", { altKey: true, ctrlKey: true }))).toBeNull();
     expect(rowAction(key("l"))).toBeNull();
     expect(rowAction(key("Delete"))).toBeNull();
+  });
+});
+
+describe("ROW_SHORTCUTS", () => {
+  it("names the keys of the list for screen readers, as before the list", () => {
+    expect(ROW_SHORTCUTS).toBe("ArrowUp ArrowDown Home End Space F2 Control+L Alt+ArrowUp Alt+ArrowDown Enter");
   });
 });

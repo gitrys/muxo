@@ -23,10 +23,14 @@ import {
 } from "@/lib/file-groups";
 import { isDone, remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
+import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 /** How long the first Delete press waits for the second one. */
 const DELETE_CONFIRM_MS = 3000;
+
+/** The keys of a file row, for screen readers. */
+const FILE_LIST_ARIA = ariaShortcuts(FILE_LIST_SHORTCUTS);
 
 type FileListProps = {
   files: LibraryFile_Serialize[];
@@ -100,27 +104,42 @@ export function FileList({
     choose(path, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey });
   }
 
+  // The keys come from the shortcut list (D32), which the overview in the settings shows too.
   function onRowKeyDown(event: KeyboardEvent, path: string) {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      const next = order[order.indexOf(path) + (event.key === "ArrowDown" ? 1 : -1)];
-      event.preventDefault();
-      if (next === undefined) return;
-      choose(next, { ctrl: false, shift: event.shiftKey });
-      rows.current.get(next)?.focus();
-    } else if (event.key === "a" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      onChange(current ?? path, { ids: new Set(order), anchor: current ?? path });
-    } else if (event.key === "Escape") {
-      onChange(current, { ids: new Set(), anchor: selection.anchor });
-    } else if (event.key === "Delete") {
-      event.preventDefault();
-      const targets = targetsFor(selection, path);
-      if (armed?.path === path) {
-        setArmed(null);
-        onRemove(targets);
-      } else {
-        setArmed({ path, count: targets.length });
+    const action = actionOf(FILE_LIST_SHORTCUTS, event);
+    switch (action) {
+      case "previous":
+      case "next":
+      case "extendUp":
+      case "extendDown": {
+        const down = action === "next" || action === "extendDown";
+        const next = order[order.indexOf(path) + (down ? 1 : -1)];
+        event.preventDefault();
+        if (next === undefined) return;
+        choose(next, { ctrl: false, shift: action === "extendUp" || action === "extendDown" });
+        rows.current.get(next)?.focus();
+        return;
       }
+      case "selectAll":
+        event.preventDefault();
+        onChange(current ?? path, { ids: new Set(order), anchor: current ?? path });
+        return;
+      case "clearSelection":
+        onChange(current, { ids: new Set(), anchor: selection.anchor });
+        return;
+      case "remove": {
+        event.preventDefault();
+        const targets = targetsFor(selection, path);
+        if (armed?.path === path) {
+          setArmed(null);
+          onRemove(targets);
+        } else {
+          setArmed({ path, count: targets.length });
+        }
+        return;
+      }
+      case null:
+        return;
     }
   }
 
@@ -154,7 +173,7 @@ export function FileList({
           onBlur={() => setArmed((a) => (a?.path === file.path ? null : a))}
           aria-current={isCurrent ? "true" : undefined}
           aria-pressed={selection.ids.size > 0 ? inSelection : undefined}
-          aria-keyshortcuts="Delete Control+A Escape ArrowUp ArrowDown"
+          aria-keyshortcuts={FILE_LIST_ARIA}
           tabIndex={file.path === tabStop ? 0 : -1}
           title={file.path}
           className={cn(

@@ -1,13 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { applyTheme, cachedTheme } from "./lib/theme";
 import "./index.css";
 
-// Follow the system's light/dark setting; an own setting comes with the appearance settings.
-const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-const applyColorScheme = () => document.documentElement.classList.toggle("dark", darkQuery.matches);
-applyColorScheme();
-darkQuery.addEventListener("change", applyColorScheme);
+// The first paint in the theme of the last start. Following the system is left to useAppearance,
+// which takes over with the setting (D32), so this paint keeps no listener.
+const stopFollowing = applyTheme(cachedTheme());
+stopFollowing();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element in index.html");

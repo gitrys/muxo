@@ -36,6 +36,7 @@ import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useRemux } from "@/hooks/use-remux";
 import { useRules } from "@/hooks/use-rules";
+import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
@@ -66,6 +67,7 @@ export default function App() {
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const rules = useRules();
   const tmdb = useTmdb();
+  const appearance = useAppearance();
   // The hint about a missing TMDB key, until dismissed in this session.
   const [tmdbHintDismissed, setTmdbHintDismissed] = useState(false);
   // Kept here, so the chosen settings page stays when the tab changes.
@@ -328,7 +330,14 @@ export default function App() {
           aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
         >
           {tab === "settings" ? (
-            <SettingsView rules={rules} tmdb={tmdb} tools={tools} page={settingsPage} onPage={setSettingsPage} />
+            <SettingsView
+              rules={rules}
+              tmdb={tmdb}
+              tools={tools}
+              appearance={appearance}
+              page={settingsPage}
+              onPage={setSettingsPage}
+            />
           ) : view === "tools" ? (
             <ToolsPanel
               status={tools.status}
@@ -365,6 +374,7 @@ export default function App() {
               onRetryJob={(id) => void jobs.retryJob(id)}
               onRevealRemuxed={(path) => void remux.revealRemuxed(path)}
               tmdb={tmdb}
+              removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
               onOpenTmdbSettings={() => {
                 setSettingsPage("tmdb");
                 setTab("settings");
@@ -477,6 +487,8 @@ type FileDetailsProps = {
   /** The TMDB match and its correction (D29, 6b). */
   tmdb: ReturnType<typeof useTmdb>;
   onOpenTmdbSettings: () => void;
+  /** The removed tracks start collapsed (D32). */
+  removedCollapsed: boolean;
   analysing: boolean;
   onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
@@ -499,6 +511,7 @@ function FileDetails({
   onRevealRemuxed,
   tmdb,
   onOpenTmdbSettings,
+  removedCollapsed,
   analysing,
   onSetOriginal,
   onSetSeriesOriginal,
@@ -594,6 +607,7 @@ function FileDetails({
       <FileContent
         file={file}
         locked={locked}
+        removedCollapsed={removedCollapsed}
         analysing={analysing}
         onEdit={(trackId, change) => onEditTrack(file.path, trackId, change)}
         onMove={(trackId, direction) => onMoveTrack(file.path, trackId, direction)}
@@ -607,13 +621,14 @@ type FileContentProps = {
   file: LibraryFile_Serialize;
   /** The file waits for or is in a remux: the tracks are shown but not usable. */
   locked: boolean;
+  removedCollapsed: boolean;
   analysing: boolean;
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
 };
 
-function FileContent({ file, locked, analysing, onEdit, onRevert, onMove }: FileContentProps) {
+function FileContent({ file, locked, removedCollapsed, analysing, onEdit, onRevert, onMove }: FileContentProps) {
   switch (file.status.status) {
     case "missing":
       return (
@@ -666,6 +681,7 @@ function FileContent({ file, locked, analysing, onEdit, onRevert, onMove }: File
           onRevert={onRevert}
           onMove={onMove}
           locked={locked}
+          removedCollapsed={removedCollapsed}
         />
       );
   }

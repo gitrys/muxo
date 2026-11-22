@@ -222,3 +222,51 @@ fn exclusions_start_with_the_defaults_and_survive_a_restart() {
     drop(settings);
     assert_eq!(Settings::load(open(&dir.0)).unwrap().exclusions(), &kept);
 }
+
+#[test]
+fn appearance_and_window_survive_a_restart() {
+    use muxo_core::settings::{Appearance, RemovedTracks, Theme};
+    use muxo_core::window_state::WindowState;
+    let dir = TempDir::new("settings-appearance");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.appearance(), Appearance::default());
+    assert_eq!(settings.appearance().theme, Theme::System);
+    assert_eq!(
+        settings.appearance().removed_tracks,
+        RemovedTracks::Expanded
+    );
+    assert_eq!(settings.window(), None);
+
+    let look = Appearance {
+        theme: Theme::Dark,
+        removed_tracks: RemovedTracks::Collapsed,
+    };
+    settings.set_appearance(look).unwrap();
+    let window = WindowState {
+        x: -1200,
+        y: 40,
+        width: 1300,
+        height: 700,
+        maximized: true,
+    };
+    settings.set_window(window).unwrap();
+    drop(settings);
+
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.appearance(), look);
+    assert_eq!(settings.window(), Some(window));
+
+    // A value from a newer or broken version counts as the default.
+    open(&dir.0)
+        .write(|t| {
+            t.execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
+                [r#"{"theme":"sepia","removedTracks":"collapsed"}"#],
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().appearance(),
+        Appearance::default()
+    );
+}

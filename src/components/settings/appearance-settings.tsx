@@ -1,0 +1,84 @@
+import { CircleAlert, LoaderCircle } from "lucide-react";
+import type { RemovedTracks, Theme } from "@/bindings";
+import type { useAppearance } from "@/hooks/use-appearance";
+import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+
+const THEMES: { value: Theme; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+const REMOVED: { value: RemovedTracks; label: string }[] = [
+  { value: "expanded", label: "Expanded" },
+  { value: "collapsed", label: "Collapsed" },
+];
+
+/** Settings › Appearance (D32): theme and how removed tracks show, saved on each change. */
+export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
+  const current = appearance.appearance;
+  if (current === null) {
+    return appearance.error ? (
+      <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
+        <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
+        {appearance.error}
+      </p>
+    ) : (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
+        Loading…
+      </p>
+    );
+  }
+  const busy = appearance.busy;
+  return (
+    <div className="flex flex-col gap-6">
+      {appearance.error && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {appearance.error}
+        </p>
+      )}
+      <SettingsSection title="Look">
+        <SettingRow
+          name="Theme"
+          hint="System follows the light or dark setting of your computer."
+          disabled={busy}
+          onReset={current.theme === "system" ? undefined : () => void appearance.save({ ...current, theme: "system" })}
+        >
+          <SegmentedControl
+            value={current.theme}
+            options={THEMES}
+            label="Theme"
+            disabled={busy}
+            onChange={(theme) => void appearance.save({ ...current, theme })}
+          />
+        </SettingRow>
+        <SettingRow
+          name="Removed tracks"
+          hint="How the track table shows the tracks a remux leaves out; a click on their group shows or hides them."
+          disabled={busy}
+          onReset={
+            current.removedTracks === "expanded"
+              ? undefined
+              : () => void appearance.save({ ...current, removedTracks: "expanded" })
+          }
+        >
+          <SegmentedControl
+            value={current.removedTracks}
+            options={REMOVED}
+            label="Removed tracks"
+            disabled={busy}
+            onChange={(removedTracks) => void appearance.save({ ...current, removedTracks })}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection title="Window">
+        <p className="py-3 text-sm text-muted-foreground">
+          Muxo keeps the size and place of its window when it closes and opens there again, maximized if it was. If that
+          place is no longer on a screen, it opens in the middle.
+        </p>
+      </SettingsSection>
+    </div>
+  );
+}

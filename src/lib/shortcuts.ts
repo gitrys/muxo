@@ -1,0 +1,150 @@
+/**
+ * The keyboard shortcuts of Muxo (Inventar 11.5, D32): one list for what the keys do and for the
+ * overview in Settings › Keyboard, so the two cannot drift apart. The file list and the track
+ * table read their keys from here; the overview also lists keys of fields and tabs, which follow
+ * the usual behaviour of such controls.
+ */
+
+/** A key with its modifiers; Ctrl also stands for Cmd. A missing modifier must not be held. */
+export type KeyCombo = { key: string; ctrl?: boolean; alt?: boolean; shift?: boolean };
+
+export type KeyLike = { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+
+export type Shortcut<A extends string> = {
+  action: A;
+  keys: KeyCombo[];
+  description: string;
+};
+
+/** True if the event is the combination: the same key (any case) and exactly its modifiers. */
+export function matches(event: KeyLike, combo: KeyCombo): boolean {
+  return (
+    event.key.toLowerCase() === combo.key.toLowerCase() &&
+    (event.ctrlKey || event.metaKey) === (combo.ctrl ?? false) &&
+    event.altKey === (combo.alt ?? false) &&
+    event.shiftKey === (combo.shift ?? false)
+  );
+}
+
+/** The action of the first shortcut one of whose combinations the event is, else `null`. */
+export function actionOf<A extends string>(shortcuts: readonly Shortcut<A>[], event: KeyLike): A | null {
+  return shortcuts.find((shortcut) => shortcut.keys.some((combo) => matches(event, combo)))?.action ?? null;
+}
+
+const ARIA_KEY: Record<string, string> = { " ": "Space" };
+
+/** The shortcuts for `aria-keyshortcuts`, e.g. "ArrowUp Control+L". */
+export function ariaShortcuts(shortcuts: readonly Shortcut<string>[]): string {
+  return shortcuts
+    .flatMap((shortcut) => shortcut.keys)
+    .map((combo) => {
+      const key = ARIA_KEY[combo.key] ?? (combo.key.length === 1 ? combo.key.toUpperCase() : combo.key);
+      return [combo.ctrl && "Control", combo.alt && "Alt", combo.shift && "Shift", key].filter(Boolean).join("+");
+    })
+    .join(" ");
+}
+
+const SHOWN_KEY: Record<string, string> = {
+  " ": "Space",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  Escape: "Esc",
+};
+
+/** A combination as shown, as its keys: `["Ctrl", "L"]`. */
+export function shownKeys(combo: KeyCombo): string[] {
+  const key = SHOWN_KEY[combo.key] ?? (combo.key.length === 1 ? combo.key.toUpperCase() : combo.key);
+  return [combo.ctrl ? "Ctrl" : null, combo.alt ? "Alt" : null, combo.shift ? "Shift" : null, key].filter(
+    (part) => part !== null,
+  );
+}
+
+/** What a key does on a focused row of the track table (D23). */
+export type RowAction =
+  | "previous"
+  | "next"
+  | "first"
+  | "last"
+  | "toggleKeep"
+  | "rename"
+  | "language"
+  | "moveUp"
+  | "moveDown"
+  | "toggleWhy";
+
+export const TRACK_ROW_SHORTCUTS: readonly Shortcut<RowAction>[] = [
+  { action: "previous", keys: [{ key: "ArrowUp" }], description: "Previous track" },
+  { action: "next", keys: [{ key: "ArrowDown" }], description: "Next track" },
+  { action: "first", keys: [{ key: "Home" }], description: "First track" },
+  { action: "last", keys: [{ key: "End" }], description: "Last track" },
+  { action: "toggleKeep", keys: [{ key: " " }], description: "Keep or remove the track" },
+  { action: "rename", keys: [{ key: "F2" }], description: "Edit the track name" },
+  { action: "language", keys: [{ key: "l", ctrl: true }], description: "Edit the language" },
+  { action: "moveUp", keys: [{ key: "ArrowUp", alt: true }], description: "Move the track up within its kind" },
+  { action: "moveDown", keys: [{ key: "ArrowDown", alt: true }], description: "Move the track down within its kind" },
+  { action: "toggleWhy", keys: [{ key: "Enter" }], description: "Show or hide why" },
+];
+
+/** What a key does on a focused row of the file list. */
+export type FileListAction =
+  | "previous"
+  | "next"
+  | "extendUp"
+  | "extendDown"
+  | "selectAll"
+  | "clearSelection"
+  | "remove";
+
+export const FILE_LIST_SHORTCUTS: readonly Shortcut<FileListAction>[] = [
+  { action: "previous", keys: [{ key: "ArrowUp" }], description: "Previous file" },
+  { action: "next", keys: [{ key: "ArrowDown" }], description: "Next file" },
+  { action: "extendUp", keys: [{ key: "ArrowUp", shift: true }], description: "Extend the selection up" },
+  { action: "extendDown", keys: [{ key: "ArrowDown", shift: true }], description: "Extend the selection down" },
+  { action: "selectAll", keys: [{ key: "a", ctrl: true }], description: "Select all files" },
+  { action: "clearSelection", keys: [{ key: "Escape" }], description: "Clear the selection" },
+  {
+    action: "remove",
+    keys: [{ key: "Delete" }],
+    description: "Remove the selected files from the list (press twice; the files stay on disk)",
+  },
+];
+
+/** One line of the overview: keys (or a click) and what they do. */
+export type OverviewLine = { keys: string[][]; description: string };
+
+function linesOf(shortcuts: readonly Shortcut<string>[]): OverviewLine[] {
+  return shortcuts.map((shortcut) => ({ keys: shortcut.keys.map(shownKeys), description: shortcut.description }));
+}
+
+/** Everything the overview shows, by area. */
+export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
+  {
+    area: "Tabs",
+    lines: [{ keys: [["←"], ["→"]], description: "Switch between Main and Settings (when a tab has the focus)" }],
+  },
+  {
+    area: "File list",
+    lines: [
+      ...linesOf(FILE_LIST_SHORTCUTS),
+      { keys: [["Ctrl", "Click"]], description: "Add a file to the selection or take it out" },
+      { keys: [["Shift", "Click"]], description: "Select the files from the last one clicked" },
+    ],
+  },
+  { area: "Track table (a row has the focus)", lines: linesOf(TRACK_ROW_SHORTCUTS) },
+  {
+    area: "Fields in the track table",
+    lines: [
+      { keys: [["Enter"]], description: "Save the name or language" },
+      { keys: [["Esc"]], description: "Cancel" },
+    ],
+  },
+  {
+    area: "TMDB search",
+    lines: [
+      { keys: [["Enter"]], description: "Search" },
+      { keys: [["Esc"]], description: "Close the search" },
+    ],
+  },
+];

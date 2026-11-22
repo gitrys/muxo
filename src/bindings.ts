@@ -146,6 +146,10 @@ export const commands = {
 	defaultTmdbLimits: (options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("default_tmdb_limits", undefined, options)),
 	/**  Checks and saves the TMDB limits; they apply from the next request and cache read on. */
 	setTmdbLimits: (limits: TmdbLimits, options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("set_tmdb_limits", { limits }, options)),
+	/**  The look of the app: theme and how removed tracks show (D32). */
+	appearance: (options?: InvokeOptions) => typedError<Appearance, AppError>(__TAURI_INVOKE("appearance", undefined, options)),
+	/**  Saves the look; the theme also goes to the window frame. The page itself switches its colours. */
+	setAppearance: (appearance: Appearance, options?: InvokeOptions) => typedError<Appearance, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
 	/**
 	 *  All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
 	 *  when the database could not be opened at start.
@@ -214,6 +218,12 @@ export type AppError =
 export type AppInfo = {
 	name: string,
 	version: string,
+};
+
+/**  The look of the app (D32). */
+export type Appearance = {
+	theme: Theme,
+	removedTracks: RemovedTracks,
 };
 
 export type AudioSlot = {
@@ -737,6 +747,9 @@ export type QuickEdit_Serialize = {
 	blocker: QuickEditBlocker | null,
 };
 
+/**  How the track table shows the removed tracks at first (Inventar 3.4, D32). */
+export type RemovedTracks = "expanded" | "collapsed";
+
 export type RemuxStarted = {
 	queued: number,
 	skipped: SkippedRemux[],
@@ -914,6 +927,9 @@ export type TextDecision_Serialize = {
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
 };
+
+/**  Light or dark (Inventar 11.1, D32); `System` follows the operating system. */
+export type Theme = "system" | "light" | "dark";
 
 /**
  *  What the rules make of a subtitle title alone: kind and reason (MVP 3d-2, the test field of

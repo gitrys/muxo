@@ -17,12 +17,13 @@ use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::{Exclusions, SkippedPath};
 use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
-use muxo_core::settings::Settings;
+use muxo_core::settings::{Appearance, Settings, Theme};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
 };
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
+use muxo_core::window_state::{Screen, WindowState};
 use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
 use serde::Serialize;
 use specta::Type;
@@ -713,6 +714,117 @@ fn set_tmdb_limits(
     Ok(limits)
 }
 
+/// The look of the app: theme and how removed tracks show (D32).
+#[tauri::command]
+#[specta::specta]
+fn appearance(settings: State<'_, SharedSettings>) -> Result<Appearance, AppError> {
+    Ok(lock_settings(&settings).appearance())
+}
+
+/// Saves the look; the theme also goes to the window frame. The page itself switches its colours.
+#[tauri::command]
+#[specta::specta]
+fn set_appearance(
+    app: AppHandle,
+    settings: State<'_, SharedSettings>,
+    appearance: Appearance,
+) -> Result<Appearance, AppError> {
+    let appearance = lock_settings(&settings).set_appearance(appearance)?;
+    apply_theme(&app, appearance.theme);
+    Ok(appearance)
+}
+
+/// The label of the one window, as in tauri.conf.json.
+const MAIN_WINDOW: &str = "main";
+
+/// Gives the window frame (title bar) the chosen theme; `System` leaves it to the system.
+fn apply_theme(app: &AppHandle, theme: Theme) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let native = match theme {
+        Theme::System => None,
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::Dark => Some(tauri::Theme::Dark),
+    };
+    if let Err(e) = window.set_theme(native) {
+        eprintln!("The window theme could not be set: {e}");
+    }
+}
+
+/// Puts the window where it was last closed, if that still fits a screen, and shows it. Without a
+/// saved or fitting place it keeps the size from tauri.conf.json.
+fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    if let Some(state) = saved {
+        let screens: Vec<Screen> = window
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|monitor| Screen {
+                x: monitor.position().x,
+                y: monitor.position().y,
+                width: monitor.size().width,
+                height: monitor.size().height,
+            })
+            .collect();
+        if state.fits(&screens) {
+            let placed = window
+                .set_size(tauri::PhysicalSize::new(state.width, state.height))
+                .and_then(|()| window.set_position(tauri::PhysicalPosition::new(state.x, state.y)))
+                .and_then(|()| {
+                    if state.maximized {
+                        window.maximize()
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Err(e) = placed {
+                eprintln!("The window could not be put back where it was: {e}");
+            }
+        }
+    }
+    if let Err(e) = window.show() {
+        eprintln!("The window could not be shown: {e}");
+    }
+}
+
+/// Saves where the window is, when it closes. A maximized window keeps the size and place it had
+/// before, to return to; a minimized one is not saved (its position is off screen then).
+fn save_window(window: &tauri::Window) {
+    let Some(settings) = window.try_state::<SharedSettings>() else {
+        return;
+    };
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let mut settings = lock_settings(&settings);
+    let state = match (maximized, settings.window()) {
+        (true, Some(before)) => WindowState {
+            maximized: true,
+            ..before
+        },
+        _ => {
+            let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+                return;
+            };
+            WindowState {
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+                maximized,
+            }
+        }
+    };
+    if let Err(e) = settings.set_window(state) {
+        eprintln!("The window position could not be saved: {e}");
+    }
+}
+
 /// All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
 /// when the database could not be opened at start.
 #[tauri::command]
@@ -936,6 +1048,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             tmdb_limits,
             default_tmdb_limits,
             set_tmdb_limits,
+            appearance,
+            set_appearance,
             jobs_snapshot,
             cancel_job,
             retry_job,
@@ -965,6 +1079,13 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event
+                && window.label() == MAIN_WINDOW
+            {
+                save_window(window);
+            }
+        })
         .setup(move |app| {
             builder.mount_events(app);
             let handle = app.handle();
@@ -1008,6 +1129,9 @@ pub fn run() {
                     Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
                 ),
             };
+            // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
+            apply_theme(handle, settings.appearance().theme);
+            restore_window(handle, settings.window());
             app.manage::<SharedSettings>(Mutex::new(settings));
             app.manage(Arc::clone(&secrets));
             app.manage(tmdb_client);

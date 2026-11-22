@@ -25,6 +25,7 @@ pub mod title;
 pub mod tmdb;
 pub mod tool_install;
 pub mod tools;
+pub mod window_state;
 
 pub use error::AppError;
 

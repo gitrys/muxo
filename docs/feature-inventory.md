@@ -46,7 +46,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 3.1 | Analyse je Datei | `analyze-file` | MVP | `mkvmerge -J` + `ffprobe` statt MediaInfo (D4); als paralleler Job mit Untertitel-Anzahl seit MVP 2 (D19) |
 | 3.2 | Spurtabelle mit Typ, Sprache, Titel, Codec und Flags | `track-table/` | MVP | |
 | 3.3 | Vergleich mit der Datei: was sich ändert, die ursprünglichen Werte | `original-track-list.tsx`, `track-original-diff.ts`, `track-changes.ts` | MVP | In 3c-2b-1 (D23, Nachtrag): Spalte „Changes“ je Spur und „was …“ bei Sprache und Name, alles in einer Tabelle |
-| 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | |
+| 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | In 7c: Settings › Appearance „Expanded“ (Standard) oder „Collapsed“; die Gruppe „Removed N“ klappt per Klick auf und zu (D32) |
 | 3.5 | Titel umbenennen (F2), Sprache ändern, Flags umschalten, Spur aktivieren/deaktivieren | `track-row.tsx`, `use-track-table-edit.ts` | MVP | Flags und aktivieren/deaktivieren in 3c-2a (D23); Titel und Sprache in 3c-2b-1; F2 (Name) und Strg+L (Sprache) in 3c-2b-2 |
 | 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | Behalten/Entfernen in 3c-2a (D23); Reihenfolge von Hand (Pfeile, Alt+↑/↓) in 3c-2b-2; Ziehen mit der Maus später |
 | 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Umgesetzt in 3a: Jede Entscheidung trägt ihre Begründung, „Why“ je Spurzeile (D22) |
@@ -137,11 +137,11 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 11.1 | Dark und Light | `theme`, `night_mode` | MVP | |
+| 11.1 | Dark und Light | `theme`, `night_mode` | MVP | In 7c: System, Light oder Dark, Standard System; auch die Titelleiste (D32) |
 | 11.2 | Theme-Galerie und eigenes Farbschema | `theme-gallery.tsx`, `custom-theme-settings.tsx`, `scheme-picker.tsx` | Später | |
 | 11.3 | UI-Zoom mit Strg+Mausrad und Zoom-Anzeige | `use-ctrl-wheel-zoom.ts`, `zoom-indicator.tsx` | Später | |
-| 11.4 | Fenstergröße und -position merken, Mindestgröße | `ui-window-card.tsx`, `window`-Config | MVP | |
-| 11.5 | Übersicht der Tastenkürzel in den Einstellungen | `keyboard-shortcuts-card.tsx` | MVP | Eine Liste für Anzeige und Verhalten, wie in der alten App |
+| 11.4 | Fenstergröße und -position merken, Mindestgröße | `ui-window-card.tsx`, `window`-Config | MVP | Mindestgröße 800×600 seit dem Grundgerüst; in 7c Größe, Position und „maximiert“ beim Schließen gespeichert, wiederhergestellt nur auf einem vorhandenen Bildschirm (D32) |
+| 11.5 | Übersicht der Tastenkürzel in den Einstellungen | `keyboard-shortcuts-card.tsx` | MVP | Eine Liste für Anzeige und Verhalten, wie in der alten App; in 7c `src/lib/shortcuts.ts`, Seite Settings › Keyboard (D32) |
 | 11.6 | Meldungen in der App (Toasts) mit Fehlertext zum Kopieren | `toast-viewer.tsx`, `toast-copy-text.ts` | MVP | |
 | 11.7 | Meldungsverlauf, Dauer und Größe einstellbar | `notifications-card.tsx`, `notification-db.ts` | Später | |
 | 11.8 | Desktop-Benachrichtigungen des Systems | `enable_native` | Später | |

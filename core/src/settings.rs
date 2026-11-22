@@ -1,20 +1,22 @@
-//! Settings of the app that are not rules (D27, D30, D31): the output folder of the remux, the
-//! folders chosen for the tools, the TMDB limits and the exclusions of the folder search. Kept in
-//! the `settings` table as key and JSON value, so new settings need no migration; without a
-//! database (D16) they live in memory only.
+//! Settings of the app that are not rules (D27, D30–D32): the output folder of the remux, the
+//! folders chosen for the tools, the TMDB limits, the exclusions of the folder search, the look
+//! of the app and the window. Kept in the `settings` table as key and JSON value, so new settings
+//! need no migration; without a database (D16) they live in memory only.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::scan::Exclusions;
 use crate::tmdb::TmdbLimits;
 use crate::tools::{self, ToolFolders, ToolPackage};
+use crate::window_state::WindowState;
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "settings",
@@ -28,6 +30,35 @@ const OUTPUT_DIR: &str = "output_dir";
 const TOOL_FOLDERS: &str = "tool_folders";
 const TMDB_LIMITS: &str = "tmdb_limits";
 const EXCLUSIONS: &str = "exclusions";
+const APPEARANCE: &str = "appearance";
+const WINDOW: &str = "window";
+
+/// Light or dark (Inventar 11.1, D32); `System` follows the operating system.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// How the track table shows the removed tracks at first (Inventar 3.4, D32).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemovedTracks {
+    #[default]
+    Expanded,
+    Collapsed,
+}
+
+/// The look of the app (D32).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Appearance {
+    pub theme: Theme,
+    pub removed_tracks: RemovedTracks,
+}
 
 #[derive(Debug, Default)]
 pub struct Settings {
@@ -36,6 +67,8 @@ pub struct Settings {
     tool_folders: ToolFolders,
     tmdb_limits: TmdbLimits,
     exclusions: Exclusions,
+    appearance: Appearance,
+    window: Option<WindowState>,
 }
 
 impl Settings {
@@ -56,12 +89,16 @@ impl Settings {
         let exclusions = read::<Exclusions>(&db, EXCLUSIONS)?
             .and_then(|lists| lists.checked().ok())
             .unwrap_or_default();
+        let appearance = read::<Appearance>(&db, APPEARANCE)?.unwrap_or_default();
+        let window = read::<WindowState>(&db, WINDOW)?;
         Ok(Settings {
             db: Some(db),
             output_dir,
             tool_folders,
             tmdb_limits,
             exclusions,
+            appearance,
+            window,
         })
     }
 
@@ -135,6 +172,27 @@ impl Settings {
         self.write(EXCLUSIONS, &exclusions)?;
         self.exclusions = exclusions.clone();
         Ok(exclusions)
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
+    pub fn set_appearance(&mut self, appearance: Appearance) -> Result<Appearance, AppError> {
+        self.write(APPEARANCE, &appearance)?;
+        self.appearance = appearance;
+        Ok(appearance)
+    }
+
+    /// The main window as it was last closed (D32); `None` before the first close.
+    pub fn window(&self) -> Option<WindowState> {
+        self.window
+    }
+
+    pub fn set_window(&mut self, window: WindowState) -> Result<(), AppError> {
+        self.write(WINDOW, &window)?;
+        self.window = Some(window);
+        Ok(())
     }
 
     /// Saves one setting; without a database only the memory changes.

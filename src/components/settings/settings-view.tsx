@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { useAppearance } from "@/hooks/use-appearance";
 import type { useRules } from "@/hooks/use-rules";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import type { useTools } from "@/hooks/use-tools";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
+import { AppearanceSettings } from "./appearance-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
 import { ExclusionsSettings } from "./exclusions-settings";
+import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { ProfilesEditor } from "./profiles-editor";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
@@ -17,10 +20,10 @@ import { TrackNamesEditor } from "./track-names-editor";
 
 type Rules = ReturnType<typeof useRules>;
 
-/** A page of the settings: one of the rule pages, or one that saves on its own (D29–D31). */
+/** A page of the settings: one of the rule pages, or one that saves on its own (D29–D32). */
 export type SettingsPage = RulePage | OtherPage;
 
-type OtherPage = "exclusions" | "tmdb" | "tools";
+type OtherPage = "exclusions" | "tmdb" | "tools" | "appearance" | "keyboard";
 
 /** The pages outside the rules, in the order of their groups in the navigation. */
 const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: string }[] = [
@@ -43,6 +46,18 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "Tools",
     description:
       "Where Muxo takes MKVToolNix and ffmpeg from. By default it finds them by itself; choose a folder to use your own.",
+  },
+  {
+    id: "appearance",
+    group: "App",
+    title: "Appearance",
+    description: "Theme, the removed tracks in the track table, and the window.",
+  },
+  {
+    id: "keyboard",
+    group: "App",
+    title: "Keyboard",
+    description: "The keys of the file list, the track table and the fields.",
   },
 ];
 
@@ -91,12 +106,14 @@ export function SettingsView({
   rules,
   tmdb,
   tools,
+  appearance,
   page,
   onPage,
 }: {
   rules: Rules;
   tmdb: ReturnType<typeof useTmdb>;
   tools: ReturnType<typeof useTools>;
+  appearance: ReturnType<typeof useAppearance>;
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
 }) {
@@ -154,7 +171,12 @@ export function SettingsView({
               )}
             </header>
             {rulePage === null ? (
-              <OtherPageContent page={otherPage?.id ?? OTHER_PAGES[0].id} tmdb={tmdb} tools={tools} />
+              <OtherPageContent
+                page={otherPage?.id ?? OTHER_PAGES[0].id}
+                tmdb={tmdb}
+                tools={tools}
+                appearance={appearance}
+              />
             ) : rules.draft === null ? (
               rules.error === null && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -177,10 +199,12 @@ function OtherPageContent({
   page,
   tmdb,
   tools,
+  appearance,
 }: {
   page: OtherPage;
   tmdb: ReturnType<typeof useTmdb>;
   tools: ReturnType<typeof useTools>;
+  appearance: ReturnType<typeof useAppearance>;
 }) {
   switch (page) {
     case "exclusions":
@@ -189,6 +213,10 @@ function OtherPageContent({
       return <TmdbSettings tmdb={tmdb} />;
     case "tools":
       return <ToolsSettings tools={tools} />;
+    case "appearance":
+      return <AppearanceSettings appearance={appearance} />;
+    case "keyboard":
+      return <KeyboardSettings />;
   }
 }
 

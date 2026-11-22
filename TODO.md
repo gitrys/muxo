@@ -48,7 +48,7 @@
 - [ ] 7. Einstellungen
   - [x] 7a: Tool-Ordner je Paket (gilt allein, Prüfung beim Speichern), TMDB-Cache-Alter und Anfragebegrenzung einstellbar (Inventar 9.1, 4.5, D30)
   - [x] 7b: Ausschlüsse für Ordner und Dateinamen beim Einlesen, mit Platzhaltern (Inventar 1.2, D31)
-  - [ ] 7c: Darstellung: Hell/Dunkel/System, Fenstergröße und -position merken, entfernte Spuren einklappen, Übersicht der Tastenkürzel (Inventar 11.1, 11.4, 3.4, 11.5)
+  - [x] 7c: Darstellung: Hell/Dunkel/System, Fenstergröße und -position merken, entfernte Spuren einklappen, Übersicht der Tastenkürzel (Inventar 11.1, 11.4, 3.4, 11.5) (D32)
   - [ ] 7d: Logdatei mit Stufe und Log-Ordner, Meldungen mit Fehlertext zum Kopieren, Rückfragen in der App (Inventar 11.10, 11.6, 11.9)
 - [ ] 8. Externe Untertitel
 - [x] 9. Tools (D15), zuerst umsetzen:
