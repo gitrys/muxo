@@ -17,6 +17,11 @@ export const commands = {
 	addPaths: (paths: string[], options?: InvokeOptions) => typedError<AddPathsResult, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
+	/**
+	 *  Analyses listed files again, e.g. when a result looks wrong. Files waiting for an analysis are
+	 *  skipped. Returns how many files are analysed again; the results arrive with `LibraryChanged`.
+	 */
+	reanalyzeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("reanalyze_files", { paths }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**

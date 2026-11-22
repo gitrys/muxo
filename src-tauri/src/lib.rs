@@ -10,7 +10,7 @@ use muxo_core::db::Db;
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::scan::SkippedPath;
-use muxo_core::tool_install::{self, HttpTransport, ToolInstallKind};
+use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
 use serde::Serialize;
@@ -111,6 +111,27 @@ fn remove_files(
     Ok(count(removed))
 }
 
+/// Analyses listed files again, e.g. when a result looks wrong. Files waiting for an analysis are
+/// skipped. Returns how many files are analysed again; the results arrive with `LibraryChanged`.
+#[tauri::command]
+#[specta::specta]
+fn reanalyze_files(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    paths: Vec<String>,
+) -> Result<u32, AppError> {
+    let library = Arc::clone(&library);
+    let (to_analyze, snapshot) = {
+        let mut guard = library::lock(&library);
+        (guard.reanalyze(&paths), guard.snapshot())
+    };
+    emit_library(&app, snapshot);
+    let queued = count(to_analyze.len());
+    start_analysis(&app, &jobs, library, to_analyze);
+    Ok(queued)
+}
+
 /// Shows a listed file in the system's file manager.
 #[tauri::command]
 #[specta::specta]
@@ -185,6 +206,7 @@ fn start_jobs(
             Arc::new(HttpTransport::default()),
             platform::tools_root()?,
             data_dir.join("temp").join("tool-install"),
+            retry_after_install(app, Arc::clone(&library)),
         )),
         Arc::new(AnalyzeKind::new(
             library,
@@ -198,6 +220,29 @@ fn start_jobs(
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
             eprintln!("Sending JobsChanged failed: {e}");
         }
+    })
+}
+
+/// After a tool was installed: analyses again the files that failed for a reason outside the file
+/// (e.g. the tool was missing) and those whose subtitle counts are unknown.
+fn retry_after_install(app: &AppHandle, library: SharedLibrary) -> OnInstalled {
+    let app = app.clone();
+    Arc::new(move |_package| {
+        // A job left queued by the last session can finish before `setup` has stored the job
+        // system. Skipping is safe then: the start analyses such failures again anyway.
+        let Some(jobs) = app.try_state::<Jobs>() else {
+            eprintln!("Not analysing again after the installation: the job system is not ready.");
+            return;
+        };
+        let (files, snapshot) = {
+            let mut guard = library::lock(&library);
+            (guard.retry_after_tool_install(), guard.snapshot())
+        };
+        if files.is_empty() {
+            return;
+        }
+        emit_library(&app, snapshot);
+        start_analysis(&app, &jobs, Arc::clone(&library), files);
     })
 }
 
@@ -256,6 +301,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             library_snapshot,
             add_paths,
             remove_files,
+            reanalyze_files,
             reveal_file,
             tool_status,
             jobs_snapshot,

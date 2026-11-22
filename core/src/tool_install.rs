@@ -685,20 +685,31 @@ pub struct InstallParams {
     pub package: ToolPackage,
 }
 
+/// Called after a package was installed successfully, on the job's thread (e.g. to analyse files
+/// again that failed because the tool was missing).
+pub type OnInstalled = Arc<dyn Fn(ToolPackage) + Send + Sync>;
+
 /// The `tool-install` job kind.
 pub struct ToolInstallKind {
     transport: Arc<dyn Transport>,
     tools_root: PathBuf,
     /// Downloads go to `<temp_dir>/<package>/`.
     temp_dir: PathBuf,
+    on_installed: OnInstalled,
 }
 
 impl ToolInstallKind {
-    pub fn new(transport: Arc<dyn Transport>, tools_root: PathBuf, temp_dir: PathBuf) -> Self {
+    pub fn new(
+        transport: Arc<dyn Transport>,
+        tools_root: PathBuf,
+        temp_dir: PathBuf,
+        on_installed: OnInstalled,
+    ) -> Self {
         ToolInstallKind {
             transport,
             tools_root,
             temp_dir,
+            on_installed,
         }
     }
 }
@@ -739,7 +750,9 @@ impl JobKind for ToolInstallKind {
                 cancel: context.cancel_flag(),
                 progress: &progress,
             },
-        )
+        )?;
+        (self.on_installed)(package);
+        Ok(())
     }
 
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {

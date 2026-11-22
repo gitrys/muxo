@@ -65,21 +65,39 @@ fn open(dir: &Path) -> Arc<Db> {
 
 /// Adds and analyses `files` in a library loaded from the database in `dir`.
 fn add_and_analyze(dir: &Path, files: &[PathBuf]) {
+    add_and_analyze_with(dir, files, Ok(mkvmerge_path()));
+}
+
+/// Like [`add_and_analyze`] with the given mkvmerge (an error stands for a missing one); always
+/// without ffprobe, so counts mkvmerge cannot give stay unknown.
+fn add_and_analyze_with(dir: &Path, files: &[PathBuf], mkvmerge: Result<PathBuf, AppError>) {
     let (library, _) = Library::load(open(dir)).unwrap();
     let library = Mutex::new(library);
     let added = library::lock(&library).add_pending(files.to_vec());
+    analyze(&library, &added.to_analyze, mkvmerge);
+}
+
+fn analyze(library: &Mutex<Library>, files: &[PathBuf], mkvmerge: Result<PathBuf, AppError>) {
     let tools = analysis::AnalysisTools {
-        mkvmerge: Ok(mkvmerge_path()),
+        mkvmerge,
         ffprobe: None,
     };
     analysis::analyze(
-        &library,
-        &added.to_analyze,
+        library,
+        files,
         &tools,
         2,
         &AtomicBool::new(false),
         |_, _, _| {},
     );
+}
+
+fn no_mkvmerge() -> Result<PathBuf, AppError> {
+    Err(AppError::ToolNotFound("mkvmerge was not found.".to_owned()))
+}
+
+fn key(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 fn status_of(library: &Library, path: &Path) -> FileStatus {
@@ -185,6 +203,103 @@ fn adding_a_missing_file_that_is_back_analyses_it_again() {
     assert_eq!((added.added, added.already_listed), (0, 1));
     assert_eq!(added.to_analyze, vec![files[0].clone()]);
     assert_eq!(status_of(&library, &files[0]), FileStatus::Pending);
+}
+
+#[test]
+fn a_failure_caused_outside_the_file_is_tried_again_on_start() {
+    let dir = TempDir::new("library-retry-start");
+    let files = media(&dir.0);
+    add_and_analyze_with(&dir.0, &files, no_mkvmerge());
+
+    // Every file failed because mkvmerge was missing; none of that is the files' fault.
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(to_analyze, files.to_vec());
+    assert_eq!(status_of(&library, &files[0]), FileStatus::Pending);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    drop(library);
+
+    // Now mkvmerge read every file; the one it rejected stays failed until it changes.
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert!(to_analyze.is_empty(), "{to_analyze:?}");
+    assert!(matches!(
+        status_of(&library, &files[0]),
+        FileStatus::Ready { .. }
+    ));
+    assert!(matches!(
+        status_of(&library, &files[2]),
+        FileStatus::Failed {
+            error: AppError::UnsupportedFile(_)
+        }
+    ));
+}
+
+#[test]
+fn reanalysing_drops_the_results_and_skips_what_it_cannot_analyse() {
+    let dir = TempDir::new("library-reanalyze");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    fs::remove_file(&files[1]).unwrap();
+
+    let to_analyze = library.reanalyze(&[
+        key(&files[2]),
+        key(&files[0]),
+        key(&files[1]),
+        "not listed".to_owned(),
+    ]);
+    // In list order; the deleted file is marked missing instead.
+    assert_eq!(to_analyze, vec![files[0].clone(), files[2].clone()]);
+    assert_eq!(status_of(&library, &files[0]), FileStatus::Pending);
+    assert_eq!(status_of(&library, &files[1]), FileStatus::Missing);
+    assert_eq!(status_of(&library, &files[2]), FileStatus::Pending);
+    // Waiting files are not queued twice.
+    assert!(library.reanalyze(&[key(&files[0])]).is_empty());
+    assert_eq!(library.snapshot().files.len(), 3);
+    drop(library);
+
+    // Saved: on the next start both are still to be analysed, the old results are gone.
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(to_analyze, vec![files[0].clone(), files[2].clone()]);
+    assert_eq!(status_of(&library, &files[1]), FileStatus::Missing);
+}
+
+#[test]
+fn after_a_tool_install_failures_and_unknown_counts_are_tried_again() {
+    let dir = TempDir::new("library-retry-install");
+    let [known, _, rejected] = media(&dir.0);
+    let unknown = dir.0.join("media").join("no-cues.mkv");
+    fs::copy(fixture("edge/formats/no-statistics-no-cues.mkv"), &unknown).unwrap();
+    let failed = dir.0.join("media").join("failed.mkv");
+    fs::copy(fixture("movies/test-de-movie.mkv"), &failed).unwrap();
+    add_and_analyze(&dir.0, &[known.clone(), unknown.clone(), rejected.clone()]);
+    add_and_analyze_with(&dir.0, std::slice::from_ref(&failed), no_mkvmerge());
+
+    // The start retries only the failure from the missing mkvmerge; let it fail again.
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(to_analyze, vec![failed.clone()]);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, no_mkvmerge());
+    let mut library = library.into_inner().unwrap();
+    assert!(matches!(
+        status_of(&library, &failed),
+        FileStatus::Failed {
+            error: AppError::ToolNotFound(_)
+        }
+    ));
+
+    let to_analyze = library.retry_after_tool_install();
+    // Not the complete result and not the file mkvmerge rejected.
+    assert_eq!(to_analyze, vec![unknown.clone(), failed.clone()]);
+    assert!(matches!(
+        status_of(&library, &known),
+        FileStatus::Ready { .. }
+    ));
+    assert!(matches!(
+        status_of(&library, &rejected),
+        FileStatus::Failed { .. }
+    ));
+    assert_eq!(status_of(&library, &unknown), FileStatus::Pending);
 }
 
 #[test]

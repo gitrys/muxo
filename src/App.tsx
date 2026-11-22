@@ -7,6 +7,7 @@ import {
   FolderPlus,
   Info,
   LoaderCircle,
+  RefreshCw,
   TriangleAlert,
   Wrench,
   X,
@@ -217,6 +218,7 @@ export default function App() {
           ) : selection.ids.size > 1 ? (
             <SelectionDetails
               count={selection.ids.size}
+              onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
               onRemove={() => void library.removeFiles([...selection.ids])}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
             />
@@ -224,6 +226,7 @@ export default function App() {
             <FileDetails
               file={selected}
               analysing={analysing}
+              onReanalyze={(path) => void library.reanalyzeFiles([path])}
               onReveal={(path) => void library.revealFile(path)}
               onRemove={(path) => void library.removeFiles([path])}
             />
@@ -247,10 +250,12 @@ export default function App() {
 /** Several files selected: what can be done with all of them. */
 function SelectionDetails({
   count,
+  onReanalyze,
   onRemove,
   onClear,
 }: {
   count: number;
+  onReanalyze: () => void;
   onRemove: () => void;
   onClear: () => void;
 }) {
@@ -260,7 +265,11 @@ function SelectionDetails({
       <p className="text-sm text-muted-foreground">
         Ctrl+click adds or removes a file, Shift+click selects a range, Esc clears the selection.
       </p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={onReanalyze}>
+          <RefreshCw aria-hidden />
+          Re-analyse {count} files
+        </Button>
         <Button size="sm" variant="outline" onClick={onRemove}>
           <X aria-hidden />
           Remove {count} files from list
@@ -276,12 +285,13 @@ function SelectionDetails({
 type FileDetailsProps = {
   file: LibraryFile_Serialize | null;
   analysing: boolean;
+  onReanalyze: (path: string) => void;
   onReveal: (path: string) => void;
   onRemove: (path: string) => void;
 };
 
 /** The selected file: its path with actions, then its tracks or why there are none. */
-function FileDetails({ file, analysing, onReveal, onRemove }: FileDetailsProps) {
+function FileDetails({ file, analysing, onReanalyze, onReveal, onRemove }: FileDetailsProps) {
   if (!file) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -295,6 +305,17 @@ function FileDetails({ file, analysing, onReveal, onRemove }: FileDetailsProps) 
         <span className="min-w-0 flex-1 truncate select-text text-xs text-muted-foreground" title={file.path}>
           {file.path}
         </span>
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => onReanalyze(file.path)}
+          // A pending file waits for its analysis already (a stopped one is retried in the job).
+          disabled={file.status.status === "pending"}
+        >
+          <RefreshCw aria-hidden />
+          Re-analyse
+        </Button>
         <Button
           size="sm"
           variant="outline"
@@ -327,7 +348,7 @@ function FileContent({ file, analysing }: { file: LibraryFile_Serialize; analysi
           <span className="flex flex-col gap-0.5">
             <span className="font-semibold">{file.name} was not found</span>
             <span className="text-muted-foreground">
-              It is no longer at this path. Put it back and add it again, or remove it from the list.
+              It is no longer at this path. Put it back and choose Re-analyse, or remove it from the list.
             </span>
           </span>
         </div>

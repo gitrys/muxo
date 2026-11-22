@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/bindings", () => ({ commands: {}, events: {}, VIDEO_EXTENSIONS: [] }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
-const { describeAdded } = await import("./use-library");
+const { describeAdded, describeReanalysed } = await import("./use-library");
 
 describe("describeAdded", () => {
   it("names added and already listed files", () => {
@@ -28,5 +28,24 @@ describe("describeAdded", () => {
 
   it("says so when nothing was found", () => {
     expect(describeAdded({ added: 0, alreadyListed: 0, skipped: [] })).toBe("No video files found.");
+  });
+});
+
+describe("describeReanalysed", () => {
+  it("counts the files analysed again", () => {
+    expect(describeReanalysed(1, 1)).toBe("Re-analysing 1 file.");
+    expect(describeReanalysed(3, 3)).toBe("Re-analysing 3 files.");
+  });
+
+  it("names the skipped files", () => {
+    expect(describeReanalysed(2, 3)).toBe(
+      "Re-analysing 2 files. 1 file was skipped: waiting for an analysis or not found.",
+    );
+  });
+
+  it("says so when nothing is analysed again", () => {
+    expect(describeReanalysed(0, 2)).toBe(
+      "Nothing to re-analyse: the files wait for an analysis already or were not found.",
+    );
   });
 });

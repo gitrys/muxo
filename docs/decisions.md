@@ -255,6 +255,12 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - ffprobe liest zum Zählen die ganze Datei; das läuft nur, wenn Tags und Index fehlen (z. B. Dateien von ffmpeg oder HandBrake), und lässt sich abbrechen.
   - Jobs laufen nacheinander; eine lange Analyse hält eine wartende Tool-Installation auf. Jeder Analyse-Job bleibt in der Job-Tabelle; Aufräumen kommt später.
   - Die Tests in `core/tests/` brauchen jetzt auch ffprobe.
+- **Nachtrag 2026-11-22: erneut analysieren.**
+  - Ein gespeicherter Fehler zählt nur als endgültig, wenn er an der Datei liegt: `UnsupportedFile` (mkvmerge hat sie gelesen und abgelehnt). Alle anderen Fehler (Tool fehlt, stürzt ab oder überschreitet 30 Sekunden, Datei nicht lesbar) werden beim Start erneut versucht, auch bei unveränderter Datei. Vorher blieb z. B. „mkvmerge not found“ nach der Installation stehen, bis man die Datei entfernte und neu hinzufügte.
+  - Nach einer erfolgreichen Tool-Installation (Windows) werden diese Fehler sowie Dateien mit unbekannter Untertitel-Anzahl neu analysiert (Rückruf `OnInstalled` des Installations-Jobs). Unter Linux installiert Muxo nichts selbst; dort helfen der Neustart oder der Knopf.
+  - Der Knopf „Re-analyse“ (eine Datei oder die Auswahl) verwirft das Ergebnis und analysiert neu. Wartende Dateien überspringt er, fehlende markiert er als „missing“.
+  - Bewusst ohne Zähler für Fehlversuche: Eine Datei, die mkvmerge jedes Mal zu lange braucht, kostet bei jedem Start bis zu 30 Sekunden im Hintergrund (abbrechbar). Ein Zähler wäre eine Schema-Änderung für einen sehr seltenen Fall.
+  - Eine Versionsnummer der Analyse, mit der Muxo veraltete Ergebnisse selbst erkennt, kommt erst, wenn ein MVP Analysedaten braucht, die heute nicht gespeichert werden. Regeländerungen (MVP 3) sollen keine neue Analyse brauchen: Vorschläge sollen aus der gespeicherten Spurliste berechnet werden.
 
 ## D20 – Panics: Unwinding statt Abort, Crash-Log
 

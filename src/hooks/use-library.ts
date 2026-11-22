@@ -33,10 +33,21 @@ export function describeAdded(result: AddPathsResult): string {
   return parts.join(" ");
 }
 
+/** One sentence about what re-analysing did: `queued` of the `requested` files are analysed again. */
+export function describeReanalysed(queued: number, requested: number): string {
+  if (queued === 0) {
+    return "Nothing to re-analyse: the files wait for an analysis already or were not found.";
+  }
+  const sentence = `Re-analysing ${plural(queued, "file", "files")}.`;
+  const skipped = requested - queued;
+  if (skipped <= 0) return sentence;
+  return `${sentence} ${plural(skipped, "file was", "files were")} skipped: waiting for an analysis or not found.`;
+}
+
 /**
- * The file list as the backend reports it. The frontend only sends intents (add, remove, reveal)
- * and shows the snapshots that arrive with the `LibraryChanged` event (AGENTS.md: the backend owns
- * the state).
+ * The file list as the backend reports it. The frontend only sends intents (add, re-analyse,
+ * remove, reveal) and shows the snapshots that arrive with the `LibraryChanged` event (AGENTS.md:
+ * the backend owns the state).
  */
 export function useLibrary() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot_Serialize>(EMPTY);
@@ -150,6 +161,27 @@ export function useLibrary() {
     }
   }, []);
 
+  const reanalyzeFiles = useCallback(async (paths: string[]) => {
+    if (paths.length === 0) return;
+    setError(null);
+    setNotice(null);
+    analysisStart.current = performance.now();
+    setAnalysisMs(null);
+    try {
+      const result = await commands.reanalyzeFiles(paths);
+      if (result.status === "ok") {
+        setNotice(describeReanalysed(result.data, paths.length));
+        if (result.data === 0) analysisStart.current = null;
+      } else {
+        analysisStart.current = null;
+        setError(result.error.message);
+      }
+    } catch (e: unknown) {
+      analysisStart.current = null;
+      setError(`Re-analysing failed: ${String(e)}`);
+    }
+  }, []);
+
   const revealFile = useCallback(async (path: string) => {
     setError(null);
     try {
@@ -171,6 +203,7 @@ export function useLibrary() {
     addFolder,
     addFiles,
     removeFiles,
+    reanalyzeFiles,
     revealFile,
   };
 }

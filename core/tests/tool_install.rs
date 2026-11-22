@@ -137,9 +137,18 @@ fn build_archive(dir: &Path, program: &Path) -> (PathBuf, String) {
         .unwrap();
     zip.write_all(&fs::read(program).unwrap()).unwrap();
     zip.finish().unwrap();
-    let hash = Sha256::digest(fs::read(&path).unwrap());
-    let hex = hash.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = sha256_hex(&path);
     (path, hex)
+}
+
+fn sha256_hex(path: &Path) -> String {
+    let hash = Sha256::digest(fs::read(path).unwrap());
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// For job kinds whose installations the test does not follow.
+fn ignore_installed() -> tool_install::OnInstalled {
+    Arc::new(|_| {})
 }
 
 const ARCHIVE_URL: &str = "https://mkvtoolnix.download/windows/releases/test/mkvtoolnix-test.zip";
@@ -374,6 +383,7 @@ fn the_job_kind_restores_an_interrupted_installation() {
         Arc::new(FakeTransport::default()),
         setup.tools_root(),
         setup.dir.0.join("temp"),
+        ignore_installed(),
     );
 
     kind.recover(&json!({ "package": "mkvtoolnix" })).unwrap();
@@ -392,6 +402,7 @@ fn installation_jobs_are_refused_on_linux_and_not_queued_twice_on_windows() {
         Arc::new(transport),
         dir.0.join("tools"),
         dir.0.join("temp"),
+        ignore_installed(),
     ))];
     let (sender, snapshots) = mpsc::channel();
     let jobs = JobManager::start(Arc::new(Db::open_in(&dir.0).unwrap()), kinds, move |s| {
@@ -457,4 +468,89 @@ fn installation_jobs_are_refused_on_linux_and_not_queued_twice_on_windows() {
     }
     gate.store(true, Ordering::Relaxed);
     jobs.shutdown();
+}
+
+#[test]
+fn the_job_reports_a_successful_installation_and_only_that() {
+    let dir = TempDir::new("install-callback");
+    let (mkvmerge, version) = real_mkvmerge();
+    let mkvpropedit = platform::find_tool(&tools::MKVPROPEDIT, &[repo_root()]).unwrap();
+
+    // Laid out like the real MKVToolNix archive, at the addresses `latest_release` asks.
+    let archive_name = format!("mkvtoolnix-64-bit-{version}.zip");
+    let archive = dir.0.join(&archive_name);
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    for program in [&mkvmerge, &mkvpropedit] {
+        let name = program.file_name().unwrap().to_string_lossy();
+        zip.start_file(
+            format!("mkvtoolnix/{name}"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(&fs::read(program).unwrap()).unwrap();
+    }
+    zip.finish().unwrap();
+    let base = format!("https://mkvtoolnix.download/windows/releases/{version}");
+    let mut transport = FakeTransport::default();
+    transport.texts.insert(
+        "https://mkvtoolnix.download/latest-release.xml".to_owned(),
+        format!(
+            "<mkvtoolnix-releases><latest-source><version>{version}</version></latest-source></mkvtoolnix-releases>"
+        ),
+    );
+    transport.texts.insert(
+        format!("{base}/sha256sums.txt"),
+        format!("{}  {archive_name}\n", sha256_hex(&archive)),
+    );
+    transport
+        .files
+        .insert(format!("{base}/{archive_name}"), archive);
+    // ffmpeg is not served, so its installation fails.
+
+    let installed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&installed);
+    let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ToolInstallKind::new(
+        Arc::new(transport),
+        dir.0.join("tools"),
+        dir.0.join("temp"),
+        Arc::new(move |package| seen.lock().unwrap().push(package)),
+    ))];
+    let jobs = JobManager::start(Arc::new(Db::open_in(&dir.0).unwrap()), kinds, |_| {}).unwrap();
+    // Queued directly: `enqueue_install` refuses on Linux, the job itself works everywhere.
+    let ok = jobs
+        .enqueue(
+            JOB_KIND,
+            "Install MKVToolNix",
+            Some("mkvtoolnix"),
+            &json!({ "package": "mkvtoolnix" }),
+        )
+        .unwrap();
+    let failing = jobs
+        .enqueue(
+            JOB_KIND,
+            "Install ffmpeg",
+            Some("ffmpeg"),
+            &json!({ "package": "ffmpeg" }),
+        )
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let finished = loop {
+        let snapshot = jobs.snapshot().unwrap();
+        if snapshot
+            .jobs
+            .iter()
+            .all(|j| !matches!(j.state, JobState::Queued | JobState::Running))
+        {
+            break snapshot;
+        }
+        assert!(Instant::now() < deadline, "the jobs did not finish");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    jobs.shutdown();
+
+    let state = |id: u32| finished.jobs.iter().find(|j| j.id == id).unwrap().state;
+    assert_eq!(state(ok), JobState::Succeeded, "{finished:?}");
+    assert_eq!(state(failing), JobState::Failed, "{finished:?}");
+    assert_eq!(*installed.lock().unwrap(), vec![ToolPackage::MkvToolNix]);
 }

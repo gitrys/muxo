@@ -4,6 +4,7 @@
 //! Kept in memory and written through to the `library_files` table (D17), so the list and the
 //! analysis results survive a restart. Without a database (D16) it works in memory only.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
@@ -14,6 +15,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::ffprobe;
 use crate::mkvmerge::Track;
 use crate::series::{self, SeriesInfo};
 
@@ -31,6 +33,10 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         added_at INTEGER NOT NULL
     );"],
 };
+
+/// Sets a file to a new status and drops its stored result, so it is analysed again.
+const RESET_STATUS: &str = "UPDATE library_files SET status = ?2, tracks = NULL, error = NULL,
+     file_size = NULL, file_modified = NULL WHERE path = ?1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "status", rename_all = "camelCase")]
@@ -149,8 +155,9 @@ impl Library {
     }
 
     /// Loads the saved list. A stored result counts only if the file's size and modification time
-    /// are unchanged; other files are set to pending and returned for analysis. Files that no
-    /// longer exist become `Missing`. The new states are saved.
+    /// are unchanged and it is not a failure caused outside the file (a missing tool, say); other
+    /// files are set to pending and returned for analysis. Files that no longer exist become
+    /// `Missing`. The new states are saved.
     pub fn load(db: Arc<Db>) -> Result<(Library, Vec<PathBuf>), AppError> {
         let rows = db.read(|c| {
             let mut statement = c.prepare(
@@ -200,11 +207,7 @@ impl Library {
 
         db.write(|t| {
             for (path, status) in &changed {
-                t.execute(
-                    "UPDATE library_files SET status = ?2, tracks = NULL, error = NULL,
-                     file_size = NULL, file_modified = NULL WHERE path = ?1",
-                    params![path, status.key()],
-                )?;
+                t.execute(RESET_STATUS, params![path, status.key()])?;
             }
             Ok(())
         })?;
@@ -322,6 +325,56 @@ impl Library {
         true
     }
 
+    /// Drops the results of the listed files among `paths` and returns those to analyse again, in
+    /// list order. Pending files are skipped (they wait already); a file that is gone becomes
+    /// `Missing`. Paths that are not listed are ignored.
+    pub fn reanalyze(&mut self, paths: &[String]) -> Vec<PathBuf> {
+        let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        self.reset(|file| paths.contains(file.path.as_str()))
+    }
+
+    /// After a tool was installed: returns the files to analyse again, i.e. those that failed for a
+    /// reason outside the file (anything but `UnsupportedFile`) and those whose subtitle counts are
+    /// unknown (ffprobe was missing). Their results are dropped like with [`Library::reanalyze`].
+    pub fn retry_after_tool_install(&mut self) -> Vec<PathBuf> {
+        self.reset(|file| match &file.status {
+            FileStatus::Failed { error } => is_environment_failure(error),
+            FileStatus::Ready { tracks } => ffprobe::needs_counting(tracks),
+            FileStatus::Pending | FileStatus::Missing => false,
+        })
+    }
+
+    /// Sets the selected files that are not pending to pending (or to `Missing` when they are gone)
+    /// and saves that. Returns the files set to pending.
+    fn reset(&mut self, select: impl Fn(&LibraryFile) -> bool) -> Vec<PathBuf> {
+        let mut to_analyze = Vec::new();
+        let mut changed = Vec::new();
+        for file in self.files.iter_mut() {
+            if file.status == FileStatus::Pending || !select(file) {
+                continue;
+            }
+            let path = PathBuf::from(&file.path);
+            if path.exists() {
+                file.status = FileStatus::Pending;
+                to_analyze.push(path);
+            } else if file.status == FileStatus::Missing {
+                continue;
+            } else {
+                file.status = FileStatus::Missing;
+            }
+            changed.push((file.path.clone(), file.status.key()));
+        }
+        if !changed.is_empty() {
+            self.save(|t| {
+                for (path, status) in &changed {
+                    t.execute(RESET_STATUS, params![path, status])?;
+                }
+                Ok(())
+            });
+        }
+        to_analyze
+    }
+
     /// Removes the files from the list (not from the disk). Returns how many were listed.
     pub fn remove(&mut self, paths: &[String]) -> usize {
         let before = self.files.len();
@@ -365,7 +418,8 @@ struct StoredRow {
 }
 
 impl StoredRow {
-    /// The stored result if it is complete and the file is unchanged; `None` means "analyse again".
+    /// The stored result if it is complete, the file is unchanged and the result is not a failure
+    /// worth another try; `None` means "analyse again".
     fn stored_status(&self, now: FileStamp) -> Option<FileStatus> {
         let stored = FileStamp {
             size: u64::try_from(self.size?).ok()?,
@@ -378,12 +432,20 @@ impl StoredRow {
             "ready" => Some(FileStatus::Ready {
                 tracks: serde_json::from_str(self.tracks.as_deref()?).ok()?,
             }),
-            "failed" => Some(FileStatus::Failed {
-                error: serde_json::from_str(self.error.as_deref()?).ok()?,
-            }),
+            "failed" => {
+                let error: AppError = serde_json::from_str(self.error.as_deref()?).ok()?;
+                (!is_environment_failure(&error)).then_some(FileStatus::Failed { error })
+            }
             _ => None,
         }
     }
+}
+
+/// True if an analysis failed for a reason outside the file (tool missing, crashed or too slow,
+/// file busy), so another try may succeed. `UnsupportedFile` means mkvmerge read the file and
+/// rejected it; that only changes when the file does.
+fn is_environment_failure(error: &AppError) -> bool {
+    !matches!(error, AppError::UnsupportedFile(_))
 }
 
 /// Locks the library. A panic while it was held leaves plain data behind, so the lock is reused.
