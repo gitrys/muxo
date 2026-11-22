@@ -62,7 +62,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 4.2 | Auswahldialog: TMDB-Suche nach Titel, Trefferliste mit Poster, Sprache direkt wählen | `language-selection-modal.tsx` | MVP | Korrektur laut Brief; in 6b als Suche in den Details (kein Dialog): Filme und Serien nach Ähnlichkeit, Wahl je Datei oder Serie bleibt von Hand, „Not on TMDB“, „Look up again“; ohne Poster; Sprache direkt wählen = Originalsprache von Hand (D29 Nachtrag 6b) |
 | 4.3 | Originalsprache für eine ganze Serie oder Staffel setzen | `main-inspector.tsx`, `series-language-resolve.ts` | MVP | Von Hand in 3c-1 (D22, Nachtrag); gilt auch für später hinzugefügte Folgen |
 | 4.4 | Originalsprache für die Auswahl setzen (Kontextmenü) | `queue-row-menu.tsx` | MVP | Von Hand für die Mehrfachauswahl in 3c-1 (D22, Nachtrag) |
-| 4.5 | TMDB-Cache mit Höchstalter und Anfragebegrenzung | `tmdb`-Config (`cache_max_age_days`, `max_requests_per_second`) | MVP | Cache in SQLite: in 6a Treffer 30 Tage, „nicht gefunden“ einen Tag, höchstens 10 Anfragen je Sekunde; einstellbar mit MVP 7 (D29) |
+| 4.5 | TMDB-Cache mit Höchstalter und Anfragebegrenzung | `tmdb`-Config (`cache_max_age_days`, `max_requests_per_second`) | MVP | Cache in SQLite: in 6a Treffer 30 Tage, „nicht gefunden“ einen Tag, höchstens 10 Anfragen je Sekunde; seit 7a einstellbar unter Settings › TMDB „Cache and limits“ (D29, D30) |
 | 4.6 | TMDB-API-Key verwalten | `set-tmdb-api-key`, `tmdb-card.tsx` | MVP | über `keyring`: in 6a Settings › TMDB, Prüfung bei TMDB vor dem Speichern, ohne Schlüsselbund nur für die Sitzung (D29) |
 
 ## 5. Regeln für die Spurvorschläge
@@ -119,7 +119,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 9.1 | Pfade der externen Tools einstellen | `binaries-card.tsx` | MVP | Nur noch MKVToolNix, ffmpeg/ffprobe, mpv |
+| 9.1 | Pfade der externen Tools einstellen | `binaries-card.tsx` | MVP | In 7a ein Ordner je Paket (MKVToolNix, ffmpeg) unter Settings › Tools, der allein gilt; mpv mit der Funktion, die es braucht (D30) |
 | 9.2 | Tool-Updater: Versionen, Changelog, Installation, Backups löschen | `tool-update-panel.tsx`, `tool-update-handlers.ts` | MVP (Teil) | D15: Status (Version, Fundort) und Installation fehlender Tools unter Windows im MVP; Versionswahl, Changelog, Verlauf und Sicherungen verwalten später. Unter Linux nur Installationshinweis |
 | 9.3 | assy-cli aktualisieren, Python-Laufzeit installieren | `assy-cli-upgrade-panel.tsx`, `install-python-runtime` | Später | In welcher Form, hängt an 7.6 (D4) |
 | 9.4 | Pfade für MediaInfo, mkvinfo, MKVToolNix-GUI, 7-Zip | `binaries`-Config | Weglassen | Durch D4 ersetzt bzw. nicht mehr gebraucht |

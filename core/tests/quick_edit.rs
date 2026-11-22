@@ -261,7 +261,11 @@ fn all_ended(snapshot: &JobsSnapshot) -> bool {
 fn the_job_edits_analyses_again_and_marks_the_file() {
     let dir = TempDir::new("quick-edit-job");
     let (db, library, path) = library_ready_for_quick_edit(&dir.0);
-    let kind = QuickEditKind::new(Arc::clone(&library), vec![repo_root()], Arc::new(|_| {}));
+    let kind = QuickEditKind::new(
+        Arc::clone(&library),
+        Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
+        Arc::new(|_| {}),
+    );
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
 
     let started = quick_edit::enqueue_quick_edit(

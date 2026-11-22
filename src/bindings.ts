@@ -128,6 +128,17 @@ export const commands = {
 	 */
 	toolStatus: (options?: InvokeOptions) => typedError<ToolsStatus_Serialize, AppError>(__TAURI_INVOKE("tool_status", undefined, options)),
 	/**
+	 *  Chooses the folder of a tool package, or the automatic search with `folder` null (D30). Files
+	 *  that failed for want of a tool are analysed again, as after an installation. Returns the
+	 *  tools checked anew.
+	 */
+	setToolFolder: (tool: ToolPackage, folder: string | null, options?: InvokeOptions) => typedError<ToolsStatus_Serialize, AppError>(__TAURI_INVOKE("set_tool_folder", { tool, folder }, options)),
+	/**  How long TMDB answers are cached and how fast Muxo asks (D30). */
+	tmdbLimits: (options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("tmdb_limits", undefined, options)),
+	defaultTmdbLimits: (options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("default_tmdb_limits", undefined, options)),
+	/**  Checks and saves the TMDB limits; they apply from the next request and cache read on. */
+	setTmdbLimits: (limits: TmdbLimits, options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("set_tmdb_limits", { limits }, options)),
+	/**
 	 *  All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
 	 *  when the database could not be opened at start.
 	 */
@@ -500,8 +511,13 @@ export type PackageStatus_Deserialize = {
 	hint?: string | null,
 	/**  Set when the package works but should be updated. */
 	warning?: string | null,
-	/**  Muxo can download and install it itself (Windows, D15). */
+	/**  Muxo can download and install it itself (Windows, D15); not while a folder is chosen. */
 	installable: boolean,
+	/**
+	 *  The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
+	 *  search.
+	 */
+	folder?: string | null,
 };
 
 export type PackageStatus_Serialize = {
@@ -514,8 +530,13 @@ export type PackageStatus_Serialize = {
 	hint: string | null,
 	/**  Set when the package works but should be updated. */
 	warning: string | null,
-	/**  Muxo can download and install it itself (Windows, D15). */
+	/**  Muxo can download and install it itself (Windows, D15); not while a folder is chosen. */
 	installable: boolean,
+	/**
+	 *  The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
+	 *  search.
+	 */
+	folder: string | null,
 };
 
 /**  Which tracks to keep, in which order, for files of certain original languages. */
@@ -907,6 +928,19 @@ export type TmdbFound_Serialize = {
 	byHand: boolean,
 };
 
+/**
+ *  How long cached answers count and how fast Muxo asks TMDB (D29; set under Settings › TMDB,
+ *  D30). A cached "not found" counts shorter by default, so new titles turn up soon.
+ */
+export type TmdbLimits = {
+	/**  1 to 365. */
+	matchDays: number,
+	/**  0 to 30; 0 asks again every time. */
+	notFoundDays: number,
+	/**  1 to 20; TMDB allows far more. */
+	requestsPerSecond: number,
+};
+
 /**  The film or series a file was matched with. */
 export type TmdbMatch = TmdbMatch_Serialize | TmdbMatch_Deserialize;
 
@@ -967,6 +1001,8 @@ export type ToolPackage = "mkvtoolnix" | "ffmpeg";
 
 /**  Where a tool was found. */
 export type ToolSource = 
+/**  The folder chosen for its package under Settings › Tools (D30). */
+"setting" | 
 /**  The tool's environment variable, e.g. `MUXO_MKVMERGE`. */
 "envVar" | 
 /**  `tools/<folder>/` next to the app (or the repository's `tools/` during development). */

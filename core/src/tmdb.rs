@@ -21,15 +21,66 @@ const BASE_URL: &str = "https://api.themoviedb.org/3";
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(20);
 /// Longest answer read; a search page is a few KB.
 const MAX_ANSWER_BYTES: u64 = 2 * 1024 * 1024;
-/// At most 10 requests a second; TMDB allows far more.
-const MIN_REQUEST_GAP: Duration = Duration::from_millis(100);
 /// How many results of a search are compared with the title.
 const COMPARED_RESULTS: usize = 10;
 /// From this similarity on, a result counts as a sure match (as in the old app).
 const SURE_SIMILARITY: f64 = 0.8;
-/// How long a cached match counts; a cached "not found" only a day, so new titles turn up soon.
-const MATCH_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-const NOT_FOUND_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// How long cached answers count and how fast Muxo asks TMDB (D29; set under Settings › TMDB,
+/// D30). A cached "not found" counts shorter by default, so new titles turn up soon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TmdbLimits {
+    /// 1 to 365.
+    pub match_days: u32,
+    /// 0 to 30; 0 asks again every time.
+    pub not_found_days: u32,
+    /// 1 to 20; TMDB allows far more.
+    pub requests_per_second: u32,
+}
+
+impl Default for TmdbLimits {
+    fn default() -> Self {
+        TmdbLimits {
+            match_days: 30,
+            not_found_days: 1,
+            requests_per_second: 10,
+        }
+    }
+}
+
+impl TmdbLimits {
+    /// Checks limits that come from the frontend or the database.
+    pub fn check(&self) -> Result<(), AppError> {
+        let fields = [
+            ("Days a match is kept", self.match_days, 1, 365),
+            ("Days a \"not found\" is kept", self.not_found_days, 0, 30),
+            ("Requests per second", self.requests_per_second, 1, 20),
+        ];
+        for (name, value, low, high) in fields {
+            if !(low..=high).contains(&value) {
+                return Err(AppError::InvalidInput(format!(
+                    "{name} must be from {low} to {high}, not {value}."
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn max_age_ms(&self, found: bool) -> i64 {
+        let days = if found {
+            self.match_days
+        } else {
+            self.not_found_days
+        };
+        i64::from(days) * DAY_MS
+    }
+
+    fn request_gap(&self) -> Duration {
+        Duration::from_millis(1000 / u64::from(self.requests_per_second.max(1)))
+    }
+}
 
 pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
     table: "tmdb_cache",
@@ -264,15 +315,33 @@ pub struct Tmdb {
     transport: Arc<dyn TmdbTransport>,
     db: Option<Arc<Db>>,
     last_request: Mutex<Option<Instant>>,
+    limits: Mutex<TmdbLimits>,
 }
 
 impl Tmdb {
+    /// A client with the default limits; the saved ones follow with [`Tmdb::set_limits`].
     pub fn new(transport: Arc<dyn TmdbTransport>, db: Option<Arc<Db>>) -> Tmdb {
         Tmdb {
             transport,
             db,
             last_request: Mutex::new(None),
+            limits: Mutex::default(),
         }
+    }
+
+    pub fn limits(&self) -> TmdbLimits {
+        *self
+            .limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Applies from the next request and the next cache read on.
+    pub fn set_limits(&self, limits: TmdbLimits) {
+        *self
+            .limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
     }
 
     /// Asks TMDB whether `key` works (`/configuration`).
@@ -444,14 +513,15 @@ impl Tmdb {
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
         {
+            let gap = self.limits().request_gap();
             let mut last = self
                 .last_request
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(at) = *last {
                 let since = at.elapsed();
-                if since < MIN_REQUEST_GAP {
-                    std::thread::sleep(MIN_REQUEST_GAP - since);
+                if since < gap {
+                    std::thread::sleep(gap - since);
                 }
             }
             *last = Some(Instant::now());
@@ -486,11 +556,7 @@ impl Tmdb {
         let Ok(result) = serde_json::from_str::<Option<TmdbMatch>>(&json) else {
             return Ok(None);
         };
-        let max_age = if result.is_some() {
-            MATCH_MAX_AGE_MS
-        } else {
-            NOT_FOUND_MAX_AGE_MS
-        };
+        let max_age = self.limits().max_age_ms(result.is_some());
         Ok((now_ms - fetched_at < max_age).then_some(result))
     }
 

@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { CircleAlert, CircleCheck, Info, KeyRound, Trash2 } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, KeyRound, Save, Trash2 } from "lucide-react";
+import type { TmdbLimits } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
-import { FIELD, SettingRow, SettingsSection } from "./settings-form";
+import { useTmdbLimits } from "@/hooks/use-tmdb-limits";
+import { FIELD, NumberField, SettingRow, SettingsSection } from "./settings-form";
 
 type Tmdb = ReturnType<typeof useTmdb>;
 
@@ -88,13 +90,110 @@ export function TmdbSettings({ tmdb }: { tmdb: Tmdb }) {
         </SettingRow>
       </SettingsSection>
 
+      <LimitsSection />
+
       <SettingsSection title="What Muxo sends">
         <p className="py-3 text-sm text-muted-foreground">
           Muxo sends only titles and years from file names, and series names, to TMDB, never paths or other data.
-          Answers are kept for 30 days (“nothing found” for a day), so a title is not asked again on every start.
+          Answers are kept as set under “Cache and limits”, so a title is not asked again on every start.
           The original language from TMDB comes after one you set by hand and before the Original flag in the file.
         </p>
       </SettingsSection>
     </div>
+  );
+}
+
+const LIMIT_ROWS = [
+  {
+    field: "matchDays",
+    name: "Keep a match",
+    hint: "Days a found title is kept before Muxo asks TMDB again (1 to 365).",
+    unit: "days",
+    maxLength: 3,
+  },
+  {
+    field: "notFoundDays",
+    name: "Keep “nothing found”",
+    hint: "Days before Muxo asks again for a title TMDB did not know; 0 asks every time (0 to 30).",
+    unit: "days",
+    maxLength: 2,
+  },
+  {
+    field: "requestsPerSecond",
+    name: "Requests per second",
+    hint: "At most this many requests to TMDB a second (1 to 20).",
+    unit: "per second",
+    maxLength: 2,
+  },
+] as const satisfies readonly { field: keyof TmdbLimits; name: string; hint: string; unit: string; maxLength: number }[];
+
+/**
+ * The cache ages and the request rate (D30), changed in a draft and saved with "Save", so the
+ * backend checks the values once, not on each key press.
+ */
+function LimitsSection() {
+  const limits = useTmdbLimits();
+  const [draft, setDraft] = useState<TmdbLimits | null>(null);
+  const { saved, defaults, busy } = limits;
+  const shown = draft ?? saved;
+
+  if (shown === null) {
+    return limits.error ? (
+      <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+        <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        {limits.error}
+      </p>
+    ) : null;
+  }
+  const changed = saved !== null && LIMIT_ROWS.some((row) => shown[row.field] !== saved[row.field]);
+  const save = async () => {
+    if (await limits.save(shown)) setDraft(null);
+  };
+
+  return (
+    <SettingsSection title="Cache and limits">
+      {LIMIT_ROWS.map((row) => (
+        <SettingRow
+          key={row.field}
+          name={row.name}
+          hint={row.hint}
+          disabled={busy}
+          onReset={
+            defaults !== null && shown[row.field] !== defaults[row.field]
+              ? () => setDraft({ ...shown, [row.field]: defaults[row.field] })
+              : undefined
+          }
+        >
+          <NumberField
+            value={shown[row.field]}
+            label={row.name}
+            maxLength={row.maxLength}
+            disabled={busy}
+            onChange={(value) => setDraft({ ...shown, [row.field]: value })}
+          />
+          <span className="w-16 text-xs text-muted-foreground">{row.unit}</span>
+        </SettingRow>
+      ))}
+      <div className="flex flex-col gap-2 py-3">
+        {limits.error && (
+          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {limits.error}
+          </p>
+        )}
+        <div className="flex items-center gap-2">
+          <span role="status" className="text-xs text-muted-foreground">
+            {busy ? "Saving…" : changed ? "Unsaved changes" : "Saved"}
+          </span>
+          <Button size="sm" variant="ghost" className="ml-auto" disabled={!changed || busy} onClick={() => setDraft(null)}>
+            Discard
+          </Button>
+          <Button size="sm" disabled={!changed || busy} onClick={() => void save()}>
+            <Save aria-hidden />
+            Save
+          </Button>
+        </div>
+      </div>
+    </SettingsSection>
   );
 }

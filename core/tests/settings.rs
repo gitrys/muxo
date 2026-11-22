@@ -1,0 +1,190 @@
+//! Settings of MVP 7a (D30): the folders chosen for the tools and the TMDB limits, checked and
+//! kept across a restart.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use muxo_core::db::Db;
+use muxo_core::settings::Settings;
+use muxo_core::tmdb::TmdbLimits;
+use muxo_core::tools::ToolPackage;
+use muxo_core::{AppError, mkvmerge, platform};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn open(dir: &Path) -> Arc<Db> {
+    Arc::new(Db::open_in(&dir.join("data")).unwrap())
+}
+
+/// The folder that holds the MKVToolNix programs the tests use.
+fn mkvtoolnix_folder() -> PathBuf {
+    platform::find_tool(&mkvmerge::TOOL, &[repo_root()])
+        .unwrap_or_else(|e| panic!("The settings tests need mkvmerge: {e}"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn message(result: Result<impl std::fmt::Debug, AppError>) -> String {
+    match result {
+        Err(AppError::InvalidInput(message)) => message,
+        other => panic!("expected InvalidInput, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_tool_folder_must_hold_the_programs_and_survives_a_restart() {
+    let dir = TempDir::new("settings-tool-folder");
+    let empty = dir.0.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.tool_folders().mkvtoolnix, None);
+
+    for refused in [
+        "",
+        "relative/folder",
+        &dir.0.join("missing").to_string_lossy(),
+    ] {
+        message(settings.set_tool_folder(ToolPackage::MkvToolNix, Some(refused)));
+    }
+    let missing =
+        message(settings.set_tool_folder(ToolPackage::MkvToolNix, Some(&empty.to_string_lossy())));
+    assert!(missing.contains("mkvpropedit"), "{missing}");
+    assert_eq!(
+        settings.tool_folders().mkvtoolnix,
+        None,
+        "refused input changes nothing"
+    );
+
+    let folder = mkvtoolnix_folder();
+    let folders = settings
+        .set_tool_folder(
+            ToolPackage::MkvToolNix,
+            Some(&format!(" {} ", folder.display())),
+        )
+        .unwrap();
+    assert_eq!(
+        folders.mkvtoolnix,
+        Some(folder.to_string_lossy().into_owned())
+    );
+    assert_eq!(folders.ffmpeg, None);
+    drop(settings);
+
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        settings.tool_folders().mkvtoolnix,
+        Some(folder.to_string_lossy().into_owned())
+    );
+    settings
+        .set_tool_folder(ToolPackage::MkvToolNix, None)
+        .unwrap();
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        settings.tool_folders().mkvtoolnix,
+        None,
+        "back to the automatic search"
+    );
+}
+
+#[test]
+fn an_ffmpeg_folder_without_its_bin_is_refused_with_a_tip() {
+    let dir = TempDir::new("settings-ffmpeg-bin");
+    let bin = dir.0.join("ffmpeg").join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    for name in ["ffprobe", "ffmpeg"] {
+        fs::write(bin.join(platform::executable_name(name)), b"").unwrap();
+    }
+    let mut settings = Settings::in_memory();
+    let refused = message(settings.set_tool_folder(
+        ToolPackage::Ffmpeg,
+        Some(&dir.0.join("ffmpeg").to_string_lossy()),
+    ));
+    assert!(refused.contains(&bin.display().to_string()), "{refused}");
+    // The bin folder itself is taken (the programs are only looked for here, not run).
+    let folders = settings
+        .set_tool_folder(ToolPackage::Ffmpeg, Some(&bin.to_string_lossy()))
+        .unwrap();
+    assert_eq!(folders.ffmpeg, Some(bin.to_string_lossy().into_owned()));
+}
+
+#[test]
+fn tmdb_limits_are_checked_and_survive_a_restart() {
+    let dir = TempDir::new("settings-tmdb-limits");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.tmdb_limits(), TmdbLimits::default());
+
+    let base = TmdbLimits::default();
+    for refused in [
+        TmdbLimits {
+            match_days: 0,
+            ..base
+        },
+        TmdbLimits {
+            match_days: 366,
+            ..base
+        },
+        TmdbLimits {
+            not_found_days: 31,
+            ..base
+        },
+        TmdbLimits {
+            requests_per_second: 0,
+            ..base
+        },
+        TmdbLimits {
+            requests_per_second: 21,
+            ..base
+        },
+    ] {
+        message(settings.set_tmdb_limits(refused));
+    }
+    assert_eq!(
+        settings.tmdb_limits(),
+        base,
+        "refused input changes nothing"
+    );
+
+    let chosen = TmdbLimits {
+        match_days: 7,
+        not_found_days: 0,
+        requests_per_second: 5,
+    };
+    assert_eq!(settings.set_tmdb_limits(chosen).unwrap(), chosen);
+    drop(settings);
+    assert_eq!(Settings::load(open(&dir.0)).unwrap().tmdb_limits(), chosen);
+
+    // A saved value out of range (e.g. edited by hand) counts as not set.
+    open(&dir.0)
+        .write(|t| {
+            t.execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'tmdb_limits'",
+                [r#"{"matchDays":999,"notFoundDays":1,"requestsPerSecond":10}"#],
+            )
+        })
+        .unwrap();
+    assert_eq!(Settings::load(open(&dir.0)).unwrap().tmdb_limits(), base);
+}

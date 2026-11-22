@@ -13,8 +13,7 @@ use crate::ffprobe;
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::library::{self, FileStamp, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track};
-use crate::platform;
-use crate::tools;
+use crate::tools::{self, ToolLocator};
 
 pub const JOB_KIND: &str = "analyze-files";
 
@@ -29,10 +28,10 @@ pub struct AnalysisTools {
 }
 
 impl AnalysisTools {
-    pub fn find(roots: &[PathBuf]) -> AnalysisTools {
+    pub fn find(locator: &ToolLocator) -> AnalysisTools {
         AnalysisTools {
-            mkvmerge: platform::find_tool(&mkvmerge::TOOL, roots),
-            ffprobe: platform::find_tool(&tools::FFPROBE, roots).ok(),
+            mkvmerge: locator.find(&mkvmerge::TOOL),
+            ffprobe: locator.find(&tools::FFPROBE).ok(),
         }
     }
 }
@@ -125,7 +124,7 @@ pub struct AnalyzeParams {
 /// The `analyze-files` job kind.
 pub struct AnalyzeKind {
     library: Arc<Mutex<Library>>,
-    tool_roots: Vec<PathBuf>,
+    tools: Arc<ToolLocator>,
     notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
     workers: usize,
 }
@@ -133,13 +132,13 @@ pub struct AnalyzeKind {
 impl AnalyzeKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
-        tool_roots: Vec<PathBuf>,
+        tools: Arc<ToolLocator>,
         notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
         workers: usize,
     ) -> Self {
         AnalyzeKind {
             library,
-            tool_roots,
+            tools,
             notify,
             workers,
         }
@@ -155,7 +154,7 @@ impl JobKind for AnalyzeKind {
         let params: AnalyzeParams = serde_json::from_value(params.clone())
             .map_err(|e| AppError::Internal(format!("Invalid analysis parameters: {e}.")))?;
         let files: Vec<PathBuf> = params.paths.iter().map(PathBuf::from).collect();
-        let tools = AnalysisTools::find(&self.tool_roots);
+        let tools = AnalysisTools::find(&self.tools);
         let progress = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {
                 eprintln!("Storing the progress of job {} failed: {e}", context.id());

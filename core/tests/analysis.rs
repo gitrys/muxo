@@ -219,7 +219,7 @@ fn the_analysis_runs_as_a_job_and_reports_progress() {
     let notified = Arc::new(Mutex::new(0));
     let kind = AnalyzeKind::new(
         Arc::clone(&library),
-        vec![repo_root()],
+        Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
         {
             let notified = Arc::clone(&notified);
             Arc::new(move |_| *notified.lock().unwrap() += 1)

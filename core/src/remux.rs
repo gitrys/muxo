@@ -18,6 +18,7 @@ use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
 use crate::proposal::{Proposal, TrackProposal};
+use crate::tools::ToolLocator;
 
 pub const JOB_KIND: &str = "remux-file";
 
@@ -292,19 +293,19 @@ impl RemuxParams {
 /// and retry.
 pub struct RemuxKind {
     library: Arc<Mutex<Library>>,
-    tool_roots: Vec<PathBuf>,
+    tools: Arc<ToolLocator>,
     notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
 }
 
 impl RemuxKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
-        tool_roots: Vec<PathBuf>,
+        tools: Arc<ToolLocator>,
         notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
     ) -> Self {
         RemuxKind {
             library,
-            tool_roots,
+            tools,
             notify,
         }
     }
@@ -342,7 +343,7 @@ impl JobKind for RemuxKind {
                 }
             }
         };
-        let mkvmerge = platform::find_tool(&mkvmerge::TOOL, &self.tool_roots)?;
+        let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let report = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {
                 eprintln!("Storing the progress of job {} failed: {e}", context.id());

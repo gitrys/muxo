@@ -13,7 +13,9 @@ use muxo_core::analysis;
 use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::mkvmerge::{self, TrackKind};
 use muxo_core::platform::{Tool, ToolSource};
-use muxo_core::tools::{self, Program, ProgramState, ToolPackage, VersionStyle};
+use muxo_core::tools::{
+    self, Program, ProgramState, ToolFolders, ToolLocator, ToolPackage, VersionStyle,
+};
 use muxo_core::{AppError, platform, scan};
 
 fn repo_root() -> PathBuf {
@@ -282,7 +284,7 @@ fn find_tool_finds_mkvmerge_in_the_repository_tools_folder() {
 
 #[test]
 fn check_tools_finds_mkvmerge_with_its_version() {
-    let status = tools::check_tools(&[repo_root()]);
+    let status = tools::check_tools(&ToolLocator::new(vec![repo_root()]));
     let mkvtoolnix = status
         .packages
         .iter()
@@ -322,7 +324,10 @@ fn unknown_tool(name: &'static str) -> Program {
 
 #[test]
 fn check_program_reports_a_missing_program() {
-    let status = tools::check_program(&unknown_tool("muxo-no-such-tool"), &[repo_root()]);
+    let status = tools::check_program(
+        &unknown_tool("muxo-no-such-tool"),
+        &ToolLocator::new(vec![repo_root()]),
+    );
     assert_eq!(status.state, ProgramState::Missing);
 }
 
@@ -340,7 +345,7 @@ fn check_program_reports_a_file_that_does_not_run_as_broken() {
 
     let status = tools::check_program(
         &unknown_tool("muxo-broken-tool"),
-        std::slice::from_ref(&root),
+        &ToolLocator::new(vec![root.clone()]),
     );
     std::fs::remove_dir_all(&root).unwrap();
 
@@ -359,4 +364,66 @@ fn locate_tool_tells_where_mkvmerge_was_found() {
         matches!(source, ToolSource::ToolsFolder | ToolSource::Path),
         "{source:?}"
     );
+}
+
+// --- A folder chosen under Settings › Tools (D30) --------------------------------------------------
+
+fn mkvtoolnix_of(status: &tools::ToolsStatus) -> &tools::PackageStatus {
+    status
+        .packages
+        .iter()
+        .find(|p| p.package == ToolPackage::MkvToolNix)
+        .unwrap()
+}
+
+#[test]
+fn a_chosen_folder_is_the_only_place_muxo_looks() {
+    let locator = ToolLocator::new(vec![repo_root()]);
+    let mkvmerge_path = locator.find(&mkvmerge::TOOL).unwrap();
+    let folder = mkvmerge_path
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    locator.set_folders(ToolFolders {
+        mkvtoolnix: Some(folder.clone()),
+        ffmpeg: None,
+    });
+    let (found, source) = locator.locate(&mkvmerge::TOOL).unwrap();
+    assert_eq!(found, mkvmerge_path);
+    assert_eq!(source, ToolSource::Setting);
+    let status = tools::check_tools(&locator);
+    let mkvtoolnix = mkvtoolnix_of(&status);
+    assert_eq!(mkvtoolnix.folder, Some(folder));
+    assert!(mkvtoolnix.ready, "{mkvtoolnix:?}");
+
+    // A folder without the programs: they are missing, even though they exist elsewhere.
+    let empty = std::env::temp_dir().join(format!("muxo-empty-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&empty).unwrap();
+    locator.set_folders(ToolFolders {
+        mkvtoolnix: Some(empty.to_string_lossy().into_owned()),
+        ffmpeg: None,
+    });
+    match locator.find(&mkvmerge::TOOL) {
+        Err(AppError::ToolNotFound(message)) => {
+            assert!(message.contains(&empty.display().to_string()), "{message}");
+        }
+        other => panic!("mkvmerge should be missing in the empty folder: {other:?}"),
+    }
+    let status = tools::check_tools(&locator);
+    std::fs::remove_dir_all(&empty).unwrap();
+    let mkvtoolnix = mkvtoolnix_of(&status);
+    assert!(!mkvtoolnix.ready);
+    assert!(
+        !mkvtoolnix.installable,
+        "installing does not help while a folder is chosen"
+    );
+    let hint = mkvtoolnix.hint.as_deref().unwrap();
+    assert!(hint.contains("looks only in the folder"), "{hint}");
+
+    // The automatic search again.
+    locator.set_folders(ToolFolders::default());
+    let (_, source) = locator.locate(&mkvmerge::TOOL).unwrap();
+    assert_ne!(source, ToolSource::Setting);
 }

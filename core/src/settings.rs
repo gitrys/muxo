@@ -1,14 +1,18 @@
-//! Settings of the app that are not rules (D27): for now the output folder of the remux. Kept in
-//! the `settings` table as key and JSON value, so MVP 7 can add more without a migration; without
-//! a database (D16) they live in memory only.
+//! Settings of the app that are not rules (D27, D30): the output folder of the remux, the folders
+//! chosen for the tools and the TMDB limits. Kept in the `settings` table as key and JSON value,
+//! so new settings need no migration; without a database (D16) they live in memory only.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, params};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::tmdb::TmdbLimits;
+use crate::tools::{self, ToolFolders, ToolPackage};
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "settings",
@@ -19,11 +23,15 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
 };
 
 const OUTPUT_DIR: &str = "output_dir";
+const TOOL_FOLDERS: &str = "tool_folders";
+const TMDB_LIMITS: &str = "tmdb_limits";
 
 #[derive(Debug, Default)]
 pub struct Settings {
     db: Option<Arc<Db>>,
     output_dir: Option<PathBuf>,
+    tool_folders: ToolFolders,
+    tmdb_limits: TmdbLimits,
 }
 
 impl Settings {
@@ -32,22 +40,20 @@ impl Settings {
         Settings::default()
     }
 
-    /// Loads the saved settings. A saved output folder that cannot be read counts as not set.
+    /// Loads the saved settings. A value that cannot be read counts as not set; so do TMDB limits
+    /// out of range. A chosen tool folder that is gone stays chosen: the tools then show as
+    /// missing there, which tells the user, rather than Muxo quietly searching elsewhere.
     pub fn load(db: Arc<Db>) -> Result<Settings, AppError> {
-        let stored: Option<String> = db.read(|c| {
-            c.query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                [OUTPUT_DIR],
-                |r| r.get(0),
-            )
-            .optional()
-        })?;
-        let output_dir = stored
-            .and_then(|json| serde_json::from_str::<String>(&json).ok())
-            .map(PathBuf::from);
+        let output_dir = read::<String>(&db, OUTPUT_DIR)?.map(PathBuf::from);
+        let tool_folders = read::<ToolFolders>(&db, TOOL_FOLDERS)?.unwrap_or_default();
+        let tmdb_limits = read::<TmdbLimits>(&db, TMDB_LIMITS)?
+            .filter(|limits| limits.check().is_ok())
+            .unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
+            tool_folders,
+            tmdb_limits,
         })
     }
 
@@ -71,19 +77,106 @@ impl Settings {
                 dir.display()
             )));
         }
-        if let Some(db) = &self.db {
-            let json = serde_json::to_string(&dir.to_string_lossy()).map_err(|e| {
-                AppError::Internal(format!("The output folder could not be written: {e}."))
-            })?;
-            db.write(|t| {
-                t.execute(
-                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![OUTPUT_DIR, json],
-                )
-            })?;
-        }
+        self.write(OUTPUT_DIR, &dir.to_string_lossy())?;
         self.output_dir = Some(dir.clone());
         Ok(dir)
     }
+
+    pub fn tool_folders(&self) -> &ToolFolders {
+        &self.tool_folders
+    }
+
+    /// Chooses the folder of a tool package, or the automatic search with `None` (D30). A folder
+    /// must be absolute, exist and hold every program of the package. It comes from the frontend
+    /// and is not trusted.
+    pub fn set_tool_folder(
+        &mut self,
+        package: ToolPackage,
+        input: Option<&str>,
+    ) -> Result<ToolFolders, AppError> {
+        let folder = match input {
+            None => None,
+            Some(input) => Some(check_tool_folder(package, input)?),
+        };
+        let mut folders = self.tool_folders.clone();
+        folders.set(package, folder);
+        self.write(TOOL_FOLDERS, &folders)?;
+        self.tool_folders = folders.clone();
+        Ok(folders)
+    }
+
+    pub fn tmdb_limits(&self) -> TmdbLimits {
+        self.tmdb_limits
+    }
+
+    pub fn set_tmdb_limits(&mut self, limits: TmdbLimits) -> Result<TmdbLimits, AppError> {
+        limits.check()?;
+        self.write(TMDB_LIMITS, &limits)?;
+        self.tmdb_limits = limits;
+        Ok(limits)
+    }
+
+    /// Saves one setting; without a database only the memory changes.
+    fn write(&self, key: &str, value: &impl Serialize) -> Result<(), AppError> {
+        let Some(db) = &self.db else {
+            return Ok(());
+        };
+        let json = serde_json::to_string(value).map_err(|e| {
+            AppError::Internal(format!("The setting {key} could not be written: {e}."))
+        })?;
+        db.write(|t| {
+            t.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, json],
+            )
+        })?;
+        Ok(())
+    }
+}
+
+/// One saved setting; `None` when it is not there or cannot be read.
+fn read<T: DeserializeOwned>(db: &Db, key: &str) -> Result<Option<T>, AppError> {
+    let stored: Option<String> = db.read(|c| {
+        c.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+    })?;
+    Ok(stored.and_then(|json| serde_json::from_str(&json).ok()))
+}
+
+fn check_tool_folder(package: ToolPackage, input: &str) -> Result<String, AppError> {
+    let name = package.display_name();
+    let folder = PathBuf::from(input.trim());
+    if folder.as_os_str().is_empty() || !folder.is_absolute() {
+        return Err(AppError::InvalidInput(format!(
+            "\"{input}\" is not a full folder path. Choose the {name} folder with \"Choose folder…\"."
+        )));
+    }
+    if !folder.is_dir() {
+        return Err(AppError::InvalidInput(format!(
+            "The folder {} does not exist.",
+            folder.display()
+        )));
+    }
+    let missing = tools::missing_in_folder(package, &folder);
+    if !missing.is_empty() {
+        // The ffmpeg packages for Windows keep their programs in `bin`.
+        let in_bin = tools::missing_in_folder(package, &folder.join("bin")).is_empty();
+        let tip = if in_bin {
+            format!(
+                " They are in its subfolder {}.",
+                folder.join("bin").display()
+            )
+        } else {
+            String::new()
+        };
+        return Err(AppError::InvalidInput(format!(
+            "{} has no {}. Choose the folder that holds the {name} programs.{tip}",
+            folder.display(),
+            missing.join(", ")
+        )));
+    }
+    Ok(folder.to_string_lossy().into_owned())
 }

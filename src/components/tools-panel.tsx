@@ -3,6 +3,7 @@ import {
   CircleCheck,
   CircleX,
   Download,
+  FolderCog,
   LoaderCircle,
   RefreshCw,
   RotateCcw,
@@ -37,16 +38,19 @@ type ToolsPanelProps = JobActions & {
   checking: boolean;
   error: string | null;
   onCheck: () => void;
+  /** Opens Settings › Tools, where the folders are chosen (D30). */
+  onOpenSettings: () => void;
 };
 
 const SOURCE_LABELS: Record<ToolSource, string> = {
+  setting: "chosen folder",
   envVar: "Environment variable",
   toolsFolder: "tools folder",
   path: "PATH",
 };
 
 /** The external tools Muxo needs: per package each program with state, version and location. */
-export function ToolsPanel({ status, checking, error, onCheck, ...jobActions }: ToolsPanelProps) {
+export function ToolsPanel({ status, checking, error, onCheck, onOpenSettings, ...jobActions }: ToolsPanelProps) {
   return (
     <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
       <div className="flex items-center gap-3">
@@ -58,6 +62,13 @@ export function ToolsPanel({ status, checking, error, onCheck, ...jobActions }: 
           {checking ? "Checking…" : "Check again"}
         </Button>
       </div>
+      <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+        Muxo looks for the tools by itself. To use them from a folder of your own, choose it in the settings.
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onOpenSettings}>
+          <FolderCog aria-hidden />
+          Settings › Tools
+        </Button>
+      </p>
 
       {error && (
         <div
@@ -121,24 +132,37 @@ function PackageCard({ pkg, ...jobActions }: { pkg: PackageStatus_Serialize } & 
         </p>
       )}
 
+      {pkg.folder !== null && (
+        <p className="text-sm text-muted-foreground">
+          Folder chosen in the settings: <span className="select-text text-foreground">{pkg.folder}</span>
+        </p>
+      )}
+
       {pkg.hint && (
         <p className="select-text rounded-md bg-muted px-2.5 py-2 text-sm">{pkg.hint}</p>
       )}
 
       <InstallArea pkg={pkg} {...jobActions} />
 
-      <div role="table" aria-label={`${pkg.displayName} programs`} className="text-sm">
-        <div role="row" className="grid grid-cols-[8rem_7rem_6rem_1fr] gap-3 border-b pb-1.5 text-xs text-muted-foreground">
-          <span role="columnheader">Program</span>
-          <span role="columnheader">State</span>
-          <span role="columnheader">Version</span>
-          <span role="columnheader">Location</span>
-        </div>
-        {pkg.programs.map((program) => (
-          <ProgramRow key={program.name} program={program} />
-        ))}
-      </div>
+      <ProgramTable pkg={pkg} />
     </section>
+  );
+}
+
+/** Each program of a package with state, version and where it was found. */
+export function ProgramTable({ pkg }: { pkg: PackageStatus_Serialize }) {
+  return (
+    <div role="table" aria-label={`${pkg.displayName} programs`} className="text-sm">
+      <div role="row" className="grid grid-cols-[8rem_7rem_6rem_1fr] gap-3 border-b pb-1.5 text-xs text-muted-foreground">
+        <span role="columnheader">Program</span>
+        <span role="columnheader">State</span>
+        <span role="columnheader">Version</span>
+        <span role="columnheader">Location</span>
+      </div>
+      {pkg.programs.map((program) => (
+        <ProgramRow key={program.name} program={program} />
+      ))}
+    </div>
   );
 }
 

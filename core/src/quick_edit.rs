@@ -19,7 +19,7 @@ use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
 use crate::proposal::{self, Proposal};
 use crate::remux::{self, RemuxStarted, SkippedRemux};
-use crate::tools;
+use crate::tools::{self, ToolLocator};
 
 pub const JOB_KIND: &str = "quick-edit-file";
 
@@ -171,19 +171,19 @@ pub struct QuickEditParams {
 /// and marked "edited in place".
 pub struct QuickEditKind {
     library: Arc<Mutex<Library>>,
-    tool_roots: Vec<PathBuf>,
+    tools: Arc<ToolLocator>,
     notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
 }
 
 impl QuickEditKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
-        tool_roots: Vec<PathBuf>,
+        tools: Arc<ToolLocator>,
         notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
     ) -> Self {
         QuickEditKind {
             library,
-            tool_roots,
+            tools,
             notify,
         }
     }
@@ -222,8 +222,8 @@ impl JobKind for QuickEditKind {
                 }
             }
         };
-        let mkvpropedit = platform::find_tool(&tools::MKVPROPEDIT, &self.tool_roots)?;
-        let mkvmerge = platform::find_tool(&mkvmerge::TOOL, &self.tool_roots)?;
+        let mkvpropedit = self.tools.find(&tools::MKVPROPEDIT)?;
+        let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         if let Err(e) = context.progress(None, &format!("Editing {name} in place…")) {
             eprintln!("Storing the progress of job {} failed: {e}", context.id());
         }
@@ -232,7 +232,7 @@ impl JobKind for QuickEditKind {
         let warnings = edit_in_place(&mkvpropedit, &mkvmerge, &file, &tracks, &proposal)?;
 
         // The file changed: analysed again, so its tracks and proposal show what it has now.
-        let tools = AnalysisTools::find(&self.tool_roots);
+        let tools = AnalysisTools::find(&self.tools);
         let stamp = FileStamp::of(&file);
         let result = analysis::analyze_file(&tools, &file, None);
         let analysed = result.is_ok();

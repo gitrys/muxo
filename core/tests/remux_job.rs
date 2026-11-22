@@ -101,7 +101,11 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
     let (db, library, film) = library_with_film(&dir.0);
     let out = dir.0.join("out");
     fs::create_dir_all(&out).unwrap();
-    let kind = RemuxKind::new(Arc::clone(&library), vec![repo_root()], Arc::new(|_| {}));
+    let kind = RemuxKind::new(
+        Arc::clone(&library),
+        Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
+        Arc::new(|_| {}),
+    );
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
 
     assert_eq!(
@@ -228,7 +232,7 @@ fn an_interrupted_remux_leaves_no_partial_file() {
     fs::write(&partial, b"half").unwrap();
     let kind = RemuxKind::new(
         Arc::new(Mutex::new(Library::in_memory())),
-        Vec::new(),
+        Arc::default(),
         Arc::new(|_| {}),
     );
     kind.recover(&serde_json::to_value(&params).unwrap())

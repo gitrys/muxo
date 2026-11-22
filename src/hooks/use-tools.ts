@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { commands, type ToolsStatus_Serialize } from "@/bindings";
+import { open } from "@tauri-apps/plugin-dialog";
+import { commands, type ToolPackage, type ToolsStatus_Serialize } from "@/bindings";
 
 /**
  * Status of the external tools (MKVToolNix, ffmpeg) as the backend reports it. Checked once on
@@ -57,5 +58,53 @@ export function useTools() {
       })) ?? [];
   const hasWarning = status?.packages.some((pkg) => pkg.warning !== null) ?? false;
 
-  return { status, checking, error, missing, hasWarning, check };
+  // Folders chosen under Settings › Tools (D30). The backend checks the folder and answers with
+  // the tools checked anew.
+  const [folderError, setFolderError] = useState<{ package: ToolPackage; message: string } | null>(null);
+  const [savingFolder, setSavingFolder] = useState<ToolPackage | null>(null);
+
+  const setFolder = useCallback(async (pkg: ToolPackage, folder: string | null) => {
+    setFolderError(null);
+    setSavingFolder(pkg);
+    try {
+      const result = await commands.setToolFolder(pkg, folder);
+      if (result.status === "ok") setStatus(result.data);
+      else setFolderError({ package: pkg, message: result.error.message });
+    } catch (e: unknown) {
+      setFolderError({ package: pkg, message: `The folder could not be set: ${String(e)}` });
+    } finally {
+      setSavingFolder(null);
+    }
+  }, []);
+
+  const chooseFolder = useCallback(
+    async (pkg: ToolPackage, displayName: string) => {
+      setFolderError(null);
+      let picked: string | string[] | null;
+      try {
+        picked = await open({ directory: true, multiple: false, title: `Folder with the ${displayName} programs` });
+      } catch (e: unknown) {
+        setFolderError({ package: pkg, message: `The dialog could not be opened: ${String(e)}` });
+        return;
+      }
+      if (picked === null || Array.isArray(picked)) return;
+      await setFolder(pkg, picked);
+    },
+    [setFolder],
+  );
+
+  const searchAutomatically = useCallback((pkg: ToolPackage) => setFolder(pkg, null), [setFolder]);
+
+  return {
+    status,
+    checking,
+    error,
+    missing,
+    hasWarning,
+    check,
+    folderError,
+    savingFolder,
+    chooseFolder,
+    searchAutomatically,
+  };
 }

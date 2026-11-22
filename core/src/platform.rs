@@ -57,6 +57,8 @@ pub fn default_tool_roots() -> Vec<PathBuf> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolSource {
+    /// The folder chosen for its package under Settings › Tools (D30).
+    Setting,
     /// The tool's environment variable, e.g. `MUXO_MKVMERGE`.
     EnvVar,
     /// `tools/<folder>/` next to the app (or the repository's `tools/` during development).

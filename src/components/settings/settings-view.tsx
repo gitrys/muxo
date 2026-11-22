@@ -3,6 +3,7 @@ import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { useRules } from "@/hooks/use-rules";
 import type { useTmdb } from "@/hooks/use-tmdb";
+import type { useTools } from "@/hooks/use-tools";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 import { DuplicatesEditor } from "./duplicates-editor";
@@ -10,18 +11,30 @@ import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { ProfilesEditor } from "./profiles-editor";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
 import { TmdbSettings } from "./tmdb-settings";
+import { ToolsSettings } from "./tools-settings";
 import { TrackNamesEditor } from "./track-names-editor";
 
 type Rules = ReturnType<typeof useRules>;
 
-/** A page of the settings: one of the rule pages, or a service (D29). */
-export type SettingsPage = RulePage | "tmdb";
+/** A page of the settings: one of the rule pages, or a service (D29, D30). */
+export type SettingsPage = RulePage | ServicePage;
 
-const TMDB_PAGE = {
-  title: "TMDB",
-  description:
-    "The Movie Database gives the original language of films and series, for the proposals. It needs your own free API key.",
-};
+type ServicePage = "tmdb" | "tools";
+
+const SERVICE_PAGES: { id: ServicePage; title: string; description: string }[] = [
+  {
+    id: "tmdb",
+    title: "TMDB",
+    description:
+      "The Movie Database gives the original language of films and series, for the proposals. It needs your own free API key.",
+  },
+  {
+    id: "tools",
+    title: "Tools",
+    description:
+      "Where Muxo takes MKVToolNix and ffmpeg from. By default it finds them by itself; choose a folder to use your own.",
+  },
+];
 
 function NavEntry({
   title,
@@ -65,16 +78,19 @@ function NavEntry({
 export function SettingsView({
   rules,
   tmdb,
+  tools,
   page,
   onPage,
 }: {
   rules: Rules;
   tmdb: ReturnType<typeof useTmdb>;
+  tools: ReturnType<typeof useTools>;
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
 }) {
-  const rulePage = page === "tmdb" ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
-  const heading = rulePage ?? TMDB_PAGE;
+  const servicePage = SERVICE_PAGES.find((p) => p.id === page) ?? null;
+  const rulePage = servicePage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
+  const heading = rulePage ?? servicePage ?? SERVICE_PAGES[0];
   return (
     <div className="flex min-h-full">
       <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 border-r px-3 py-4">
@@ -94,7 +110,15 @@ export function SettingsView({
         </ul>
         <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Services</h3>
         <ul className="flex flex-col gap-0.5">
-          <NavEntry title="TMDB" chosen={page === "tmdb"} unsaved={false} onClick={() => onPage("tmdb")} />
+          {SERVICE_PAGES.map((entry) => (
+            <NavEntry
+              key={entry.id}
+              title={entry.title}
+              chosen={entry.id === page}
+              unsaved={false}
+              onClick={() => onPage(entry.id)}
+            />
+          ))}
         </ul>
       </nav>
 
@@ -112,7 +136,11 @@ export function SettingsView({
               )}
             </header>
             {rulePage === null ? (
-              <TmdbSettings tmdb={tmdb} />
+              servicePage?.id === "tools" ? (
+                <ToolsSettings tools={tools} />
+              ) : (
+                <TmdbSettings tmdb={tmdb} />
+              )
             ) : rules.draft === null ? (
               rules.error === null && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">

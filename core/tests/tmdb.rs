@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::AppError;
 use muxo_core::db::Db;
-use muxo_core::tmdb::{ApiKey, Query, Tmdb, TmdbTransport, TmdbType};
+use muxo_core::tmdb::{ApiKey, Query, Tmdb, TmdbLimits, TmdbTransport, TmdbType};
 
 struct TempDir(PathBuf);
 
@@ -387,4 +387,38 @@ fn look_up_again_forgets_the_cached_answer_of_the_title() {
         2,
         "after forgetting, TMDB is asked again"
     );
+}
+
+#[test]
+fn the_limits_set_how_long_answers_are_kept() {
+    let dir = TempDir::new("tmdb-limits");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let fake = Fake::answering(&[
+        (200, INCEPTION),
+        (200, INCEPTION),
+        (200, NONE),
+        (200, NONE),
+        (200, NONE),
+        (200, NONE),
+    ]);
+    let tmdb = Tmdb::new(fake.clone(), Some(db));
+    tmdb.set_limits(TmdbLimits {
+        match_days: 2,
+        not_found_days: 0,
+        requests_per_second: 20,
+    });
+
+    let query = film("Inception", Some(2010));
+    tmdb.lookup(&key(), &query, 0).unwrap();
+    tmdb.lookup(&key(), &query, DAY).unwrap();
+    assert_eq!(fake.paths().len(), 1, "a day later: from the cache");
+    tmdb.lookup(&key(), &query, 2 * DAY).unwrap();
+    assert_eq!(fake.paths().len(), 2, "two days later: asked again");
+
+    // With 0 days, "not found" is asked every time (film, then series: 2 requests each).
+    let nothing = film("Nothing", None);
+    assert_eq!(tmdb.lookup(&key(), &nothing, 0).unwrap(), None);
+    assert_eq!(tmdb.lookup(&key(), &nothing, 1).unwrap(), None);
+    assert_eq!(fake.paths().len(), 6);
 }

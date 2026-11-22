@@ -511,4 +511,24 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Haben gleich ähnliche Treffer (ab 0,8) eine andere Originalsprache als der gewählte, ist der Treffer „unsicher“: Die Zeile „TMDB“ in den Details zeigt „uncertain match“, und der Nutzer kann ihn mit „Change…“ korrigieren.
   - Migrationen: `tmdb_cache` v2 leert den Cache, `library_files` v6 und `series_tmdb` v2 löschen die automatischen Antworten; Antworten von Hand bleiben. Beim nächsten Start sucht der Job sie neu (eine Anfrage je Film bzw. Serie, mit der üblichen Anfragebegrenzung).
   - „Look up again“ löscht vorher den Cache des Titels (`Tmdb::forget`, Film und Serie, mit und ohne Jahr): Wer neu suchen lässt, will die Antwort von TMDB, nicht eine bis zu 30 Tage alte.
-- **Folgen:** Dass TMDBs API den englischen Film vor den koreanischen setzt, ist nur von der Website abgeleitet; der Fenstertest bestätigt es. Liegt er doch hinten, steht der falsche Treffer wenigstens als „uncertain match“ da.
+- **Folgen:** Dass TMDBs API den englischen Film vor den koreanischen setzt, war zuerst nur von der Website abgeleitet; der Fenstertest am 2026-11-22 hat es bestätigt. Läge er doch einmal hinten, steht der falsche Treffer wenigstens als „uncertain match“ da.
+
+## D30 – Tool-Ordner und TMDB-Grenzen einstellbar (MVP 7a)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - **Ein Ordner je Paket** (MKVToolNix, ffmpeg), nicht ein Pfad je Programm wie in der alten App: Die Programme eines Pakets liegen immer zusammen, so gibt es zwei Felder statt vier und weniger Fehler. `mkvextract` und `mpv` sind nicht dabei, bis eine Funktion sie braucht.
+  - **Ein gewählter Ordner gilt allein:** Er geht vor Umgebungsvariable, `tools/` und `PATH`, und fehlt ein Programm darin, sucht Muxo nicht weiter, sondern meldet es mit dem Ordner („mkvpropedit is not in the folder chosen for MKVToolNix …“). Ein stiller Rückfall würde eine falsche Einstellung verdecken. Solange ein Ordner gewählt ist, bietet Muxo keine Installation an (sie landete in `tools/`, wo Muxo dann nicht sucht); der Hinweis nennt den Ordner und die automatische Suche.
+  - **Prüfen beim Speichern:** absoluter, vorhandener Ordner mit allen Programmen des Pakets (`executable_name`, also mit `.exe` nur unter Windows). Liegen die ffmpeg-Programme im Unterordner `bin`, nennt die Meldung ihn. Ein gespeicherter Ordner, der später fehlt (z. B. ein Laufwerk), bleibt gewählt; die Programme stehen dann als „Missing“ da.
+  - **`ToolLocator`** (`core/src/tools.rs`) hält Suchordner und gewählte Ordner und wird von den Jobs (Analyse, Remux, Quick-Edit) und der Tool-Prüfung geteilt; eine Änderung gilt ab ihrem nächsten Lauf. Danach analysiert Muxo Dateien mit Tool-Fehlern neu, wie nach einer Installation. Neue Quelle `ToolSource::Setting` („chosen folder“).
+  - **TMDB-Grenzen** statt Konstanten (`TmdbLimits`): Treffer 1–365 Tage (Standard 30), „nicht gefunden“ 0–30 Tage (Standard 1, 0 = jedes Mal fragen), 1–20 Anfragen je Sekunde (Standard 10). Das Alter wird beim Lesen aus dem Cache geprüft, eine Änderung gilt also sofort, auch für schon gespeicherte Antworten.
+  - **Speichern** in der Tabelle `settings` (Schlüssel `tool_folders`, `tmdb_limits`, JSON), ohne Migration. Unlesbare Werte und Grenzen außerhalb der Bereiche gelten beim Laden als nicht gesetzt.
+  - **Oberfläche:** Settings › Tools (Gruppe „Services“) je Paket mit Ordner, „Choose folder…“ (Systemdialog), „Use automatic search“ und dem Status der Programme; die Tools-Ansicht im Main-Tab zeigt den gewählten Ordner und führt zur Seite. Auf Settings › TMDB der Abschnitt „Cache and limits“ mit Entwurf und „Save“, damit das Backend nicht jeden Tastendruck prüft.
+- **Begründung:**
+  - Brief, Abschnitt 2, Punkt 7: Tool-Pfade gehören zu den Einstellungen. Wer MKVToolNix nicht in `tools/` oder im `PATH` hat (z. B. `C:\Program Files\MKVToolNix`), konnte sonst nicht analysieren.
+  - Inventar 4.5: Cache-Alter und Anfragebegrenzung waren in der alten App einstellbar.
+- **Folgen:**
+  - Die Umgebungsvariablen `MUXO_*` bleiben für Entwicklung und Tests; ein gewählter Ordner geht ihnen vor.
+  - Der Ausgabeordner bleibt in der Remux-Leiste (D27) und steht nicht zusätzlich in den Einstellungen.
+  - Ob der Ordnerdialog unter Linux (Wayland) sauber öffnet, zeigt der Fenstertest; er ist derselbe wie beim Ausgabeordner.

@@ -18,9 +18,11 @@ use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::SkippedPath;
 use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
 use muxo_core::settings::Settings;
-use muxo_core::tmdb::{self, ApiKey, Query, Tmdb, TmdbFound, TmdbLookupKind, TmdbOption, TmdbType};
+use muxo_core::tmdb::{
+    self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
+};
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
-use muxo_core::tools::{self, ToolPackage, ToolsStatus};
+use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
 use serde::Serialize;
 use specta::Type;
@@ -56,6 +58,9 @@ type SharedSecrets = Arc<Secrets>;
 
 /// The TMDB client with its cache, shared with the lookup job.
 type SharedTmdb = Arc<Tmdb>;
+
+/// Where the programs are (D30), shared with the jobs that run them.
+type SharedTools = Arc<ToolLocator>;
 
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
@@ -617,10 +622,61 @@ fn remove_tmdb_key(secrets: State<'_, SharedSecrets>) -> Result<KeyStatus, AppEr
 /// reports, with a hint for what is missing.
 #[tauri::command]
 #[specta::specta]
-async fn tool_status() -> Result<ToolsStatus, AppError> {
-    tauri::async_runtime::spawn_blocking(|| tools::check_tools(&platform::default_tool_roots()))
+async fn tool_status(tools: State<'_, SharedTools>) -> Result<ToolsStatus, AppError> {
+    check_tools(Arc::clone(&tools)).await
+}
+
+async fn check_tools(locator: SharedTools) -> Result<ToolsStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(move || tools::check_tools(&locator))
         .await
         .map_err(|e| AppError::Internal(format!("Checking the tools failed: {e}.")))
+}
+
+/// Chooses the folder of a tool package, or the automatic search with `folder` null (D30). Files
+/// that failed for want of a tool are analysed again, as after an installation. Returns the
+/// tools checked anew.
+#[tauri::command]
+#[specta::specta]
+async fn set_tool_folder(
+    app: AppHandle,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    // Named `tool` like in `install_tool`: `package` is reserved in TypeScript's strict mode.
+    tool: ToolPackage,
+    folder: Option<String>,
+) -> Result<ToolsStatus, AppError> {
+    let folders = lock_settings(&settings).set_tool_folder(tool, folder.as_deref())?;
+    tools.set_folders(folders);
+    analyse_tool_failures_again(&app, &jobs, Arc::clone(&library));
+    check_tools(Arc::clone(&tools)).await
+}
+
+/// How long TMDB answers are cached and how fast Muxo asks (D30).
+#[tauri::command]
+#[specta::specta]
+fn tmdb_limits(settings: State<'_, SharedSettings>) -> Result<TmdbLimits, AppError> {
+    Ok(lock_settings(&settings).tmdb_limits())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn default_tmdb_limits() -> Result<TmdbLimits, AppError> {
+    Ok(TmdbLimits::default())
+}
+
+/// Checks and saves the TMDB limits; they apply from the next request and cache read on.
+#[tauri::command]
+#[specta::specta]
+fn set_tmdb_limits(
+    settings: State<'_, SharedSettings>,
+    tmdb_client: State<'_, SharedTmdb>,
+    limits: TmdbLimits,
+) -> Result<TmdbLimits, AppError> {
+    let limits = lock_settings(&settings).set_tmdb_limits(limits)?;
+    tmdb_client.set_limits(limits);
+    Ok(limits)
 }
 
 /// All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
@@ -670,6 +726,7 @@ fn start_jobs(
     library: SharedLibrary,
     tmdb_client: SharedTmdb,
     secrets: SharedSecrets,
+    tools: SharedTools,
 ) -> Result<JobManager, AppError> {
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ToolInstallKind::new(
@@ -680,18 +737,18 @@ fn start_jobs(
         )),
         Arc::new(AnalyzeKind::new(
             Arc::clone(&library),
-            platform::default_tool_roots(),
+            Arc::clone(&tools),
             library_notifier(app),
             analysis::default_workers(),
         )),
         Arc::new(RemuxKind::new(
             Arc::clone(&library),
-            platform::default_tool_roots(),
+            Arc::clone(&tools),
             library_notifier(app),
         )),
         Arc::new(QuickEditKind::new(
             Arc::clone(&library),
-            platform::default_tool_roots(),
+            tools,
             library_notifier(app),
         )),
         Arc::new(TmdbLookupKind::new(
@@ -720,16 +777,22 @@ fn retry_after_install(app: &AppHandle, library: SharedLibrary) -> OnInstalled {
             eprintln!("Not analysing again after the installation: the job system is not ready.");
             return;
         };
-        let (files, snapshot) = {
-            let mut guard = library::lock(&library);
-            (guard.retry_after_tool_install(), guard.snapshot())
-        };
-        if files.is_empty() {
-            return;
-        }
-        emit_library(&app, snapshot);
-        start_analysis(&app, &jobs, Arc::clone(&library), files);
+        analyse_tool_failures_again(&app, &jobs, Arc::clone(&library));
     })
+}
+
+/// Analyses again the files that failed for a reason outside the file (e.g. a missing tool) and
+/// those whose subtitle counts are unknown: after an installation or a new tool folder.
+fn analyse_tool_failures_again(app: &AppHandle, jobs: &Jobs, library: SharedLibrary) {
+    let (files, snapshot) = {
+        let mut guard = library::lock(&library);
+        (guard.retry_after_tool_install(), guard.snapshot())
+    };
+    if files.is_empty() {
+        return;
+    }
+    emit_library(app, snapshot);
+    start_analysis(app, jobs, library, files);
 }
 
 /// Sends each new state of the file list to the frontend.
@@ -762,8 +825,13 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
     if let Err(e) = queued {
         eprintln!("Analysing without the job system: {e}");
         let notify = library_notifier(app);
+        // Managed before the first analysis in `setup`; the automatic search is the fallback.
+        let locator = app.try_state::<SharedTools>().map_or_else(
+            || Arc::new(ToolLocator::new(platform::default_tool_roots())),
+            |tools| Arc::clone(&tools),
+        );
         std::thread::spawn(move || {
-            let tools = AnalysisTools::find(&platform::default_tool_roots());
+            let tools = AnalysisTools::find(&locator);
             analysis::analyze(
                 &library,
                 &files,
@@ -827,6 +895,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             open_output_dir,
             reveal_file,
             tool_status,
+            set_tool_folder,
+            tmdb_limits,
+            default_tmdb_limits,
+            set_tmdb_limits,
             jobs_snapshot,
             cancel_job,
             retry_job,
@@ -862,6 +934,8 @@ pub fn run() {
 
             // The TMDB key from the system keyring (D29), for the lookup job and the settings.
             let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore)));
+            // The automatic search until the saved tool folders are read (D30).
+            let tools: SharedTools = Arc::new(ToolLocator::new(platform::default_tool_roots()));
             // The list first: the analysis job kind works on it.
             let (jobs, library, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
@@ -871,11 +945,13 @@ pub fn run() {
                         eprintln!("The settings could not be read: {e}");
                         Settings::in_memory()
                     });
+                    tools.set_folders(settings.tool_folders().clone());
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
                         Arc::new(tmdb::HttpTransport::default()),
                         Some(Arc::clone(&db)),
                     ));
+                    tmdb_client.set_limits(settings.tmdb_limits());
                     let jobs = start_jobs(
                         handle,
                         db,
@@ -883,6 +959,7 @@ pub fn run() {
                         Arc::clone(&library),
                         Arc::clone(&tmdb_client),
                         Arc::clone(&secrets),
+                        Arc::clone(&tools),
                     );
                     (jobs, library, to_analyze, settings, tmdb_client)
                 }
@@ -897,6 +974,7 @@ pub fn run() {
             app.manage::<SharedSettings>(Mutex::new(settings));
             app.manage(Arc::clone(&secrets));
             app.manage(tmdb_client);
+            app.manage(tools);
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.
                 eprintln!("The job system could not start: {e}");

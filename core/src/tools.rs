@@ -2,6 +2,7 @@
 //! user can do when one is missing.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -198,8 +199,11 @@ pub struct PackageStatus {
     pub hint: Option<String>,
     /// Set when the package works but should be updated.
     pub warning: Option<String>,
-    /// Muxo can download and install it itself (Windows, D15).
+    /// Muxo can download and install it itself (Windows, D15); not while a folder is chosen.
     pub installable: bool,
+    /// The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
+    /// search.
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -208,23 +212,130 @@ pub struct ToolsStatus {
     pub packages: Vec<PackageStatus>,
 }
 
+/// The folder the user chose for each package (D30); `None` means the automatic search.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolFolders {
+    pub mkvtoolnix: Option<String>,
+    pub ffmpeg: Option<String>,
+}
+
+impl ToolFolders {
+    pub fn get(&self, package: ToolPackage) -> Option<&str> {
+        match package {
+            ToolPackage::MkvToolNix => self.mkvtoolnix.as_deref(),
+            ToolPackage::Ffmpeg => self.ffmpeg.as_deref(),
+        }
+    }
+
+    pub fn set(&mut self, package: ToolPackage, folder: Option<String>) {
+        match package {
+            ToolPackage::MkvToolNix => self.mkvtoolnix = folder,
+            ToolPackage::Ffmpeg => self.ffmpeg = folder,
+        }
+    }
+}
+
+/// Where Muxo looks for its programs (D15, D30): in the folder the user chose for the program's
+/// package, else the automatic search (environment variable, `tools/`, `PATH`). Shared by the
+/// jobs, so a change in the settings applies from their next run on.
+#[derive(Debug, Default)]
+pub struct ToolLocator {
+    roots: Vec<PathBuf>,
+    folders: Mutex<ToolFolders>,
+}
+
+impl ToolLocator {
+    /// The automatic search below `roots` (see [`platform::locate_tool`]), no folder chosen.
+    pub fn new(roots: Vec<PathBuf>) -> ToolLocator {
+        ToolLocator {
+            roots,
+            folders: Mutex::default(),
+        }
+    }
+
+    pub fn folders(&self) -> ToolFolders {
+        self.folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_folders(&self, folders: ToolFolders) {
+        *self.folders.lock().unwrap_or_else(PoisonError::into_inner) = folders;
+    }
+
+    pub fn find(&self, tool: &Tool) -> Result<PathBuf, AppError> {
+        self.locate(tool).map(|(path, _)| path)
+    }
+
+    /// Like [`ToolLocator::find`], and also tells where the tool was found. A chosen folder is the
+    /// only place looked at: a program missing there is missing, so a wrong folder shows.
+    pub fn locate(&self, tool: &Tool) -> Result<(PathBuf, ToolSource), AppError> {
+        let chosen = package_of(tool).and_then(|package| {
+            self.folders()
+                .get(package)
+                .map(|folder| (package, PathBuf::from(folder)))
+        });
+        let Some((package, folder)) = chosen else {
+            return platform::locate_tool(tool, &self.roots);
+        };
+        let path = folder.join(platform::executable_name(tool.name));
+        if path.is_file() {
+            Ok((path, ToolSource::Setting))
+        } else {
+            Err(AppError::ToolNotFound(format!(
+                "{} is not in the folder chosen for {} ({}). Choose another folder or the \
+                 automatic search under Settings › Tools.",
+                tool.name,
+                package.display_name(),
+                folder.display()
+            )))
+        }
+    }
+}
+
+/// The package a program belongs to; `None` for a program of no package.
+fn package_of(tool: &Tool) -> Option<ToolPackage> {
+    PACKAGES
+        .iter()
+        .find(|info| info.programs.iter().any(|p| p.tool.name == tool.name))
+        .map(|info| info.package)
+}
+
+/// The file names of the package's programs that are not in `folder`, e.g. `["mkvpropedit.exe"]`.
+pub fn missing_in_folder(package: ToolPackage, folder: &Path) -> Vec<String> {
+    package_info(package)
+        .programs
+        .iter()
+        .map(|p| platform::executable_name(p.tool.name))
+        .filter(|file| !folder.join(file).is_file())
+        .collect()
+}
+
 /// Checks every program Muxo needs. Runs each found program once to read its version, so it takes
 /// a moment; call it off the UI thread.
-pub fn check_tools(roots: &[PathBuf]) -> ToolsStatus {
+pub fn check_tools(locator: &ToolLocator) -> ToolsStatus {
     let route = platform::install_route();
+    let folders = locator.folders();
     ToolsStatus {
         packages: PACKAGES
             .iter()
-            .map(|info| check_package(info, roots, route))
+            .map(|info| check_package(info, locator, folders.get(info.package), route))
             .collect(),
     }
 }
 
-fn check_package(info: &PackageInfo, roots: &[PathBuf], route: InstallRoute) -> PackageStatus {
+fn check_package(
+    info: &PackageInfo,
+    locator: &ToolLocator,
+    chosen: Option<&str>,
+    route: InstallRoute,
+) -> PackageStatus {
     let programs: Vec<ProgramStatus> = info
         .programs
         .iter()
-        .map(|program| check_program(program, roots))
+        .map(|program| check_program(program, locator))
         .collect();
     let ready = programs
         .iter()
@@ -233,21 +344,31 @@ fn check_package(info: &PackageInfo, roots: &[PathBuf], route: InstallRoute) -> 
         ToolPackage::MkvToolNix => mkvtoolnix_warning(&programs),
         ToolPackage::Ffmpeg => None,
     };
+    let hint = (!ready).then(|| match chosen {
+        // Installing does not help while a folder is chosen: Muxo looks only there.
+        Some(folder) => format!(
+            "Muxo looks only in the folder chosen for {} ({folder}). Choose the folder that holds \
+             its programs, or the automatic search under Settings › Tools.",
+            info.display_name
+        ),
+        None => install_hint(info, route),
+    });
     PackageStatus {
         package: info.package,
         display_name: info.display_name.to_owned(),
         ready,
-        hint: (!ready).then(|| install_hint(info, route)),
+        hint,
         warning,
-        installable: route == InstallRoute::ToolsFolder,
+        installable: route == InstallRoute::ToolsFolder && chosen.is_none(),
         programs,
+        folder: chosen.map(str::to_owned),
     }
 }
 
 /// Finds one program and asks it for its version.
-pub fn check_program(program: &Program, roots: &[PathBuf]) -> ProgramStatus {
+pub fn check_program(program: &Program, locator: &ToolLocator) -> ProgramStatus {
     let name = program.tool.name.to_owned();
-    let Ok((path, source)) = platform::locate_tool(&program.tool, roots) else {
+    let Ok((path, source)) = locator.locate(&program.tool) else {
         return ProgramStatus {
             name,
             state: ProgramState::Missing,

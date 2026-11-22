@@ -328,13 +328,17 @@ export default function App() {
           aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
         >
           {tab === "settings" ? (
-            <SettingsView rules={rules} tmdb={tmdb} page={settingsPage} onPage={setSettingsPage} />
+            <SettingsView rules={rules} tmdb={tmdb} tools={tools} page={settingsPage} onPage={setSettingsPage} />
           ) : view === "tools" ? (
             <ToolsPanel
               status={tools.status}
               checking={tools.checking}
               error={tools.error}
               onCheck={() => void tools.check()}
+              onOpenSettings={() => {
+                setSettingsPage("tools");
+                setTab("settings");
+              }}
               jobs={jobs.jobs}
               actionError={jobs.actionError}
               onInstall={(pkg) => void jobs.installTool(pkg)}
