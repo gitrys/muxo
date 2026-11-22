@@ -1,59 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Captions,
-  CircleAlert,
-  FilePlus,
-  FileQuestion,
-  FolderOpen,
-  FolderPlus,
-  LoaderCircle,
-  RefreshCw,
-  Shuffle,
-  TriangleAlert,
-  Wrench,
-  X,
-} from "lucide-react";
-import {
-  JOB_KINDS,
-  commands,
-  type Job_Serialize,
-  type LibraryFile_Serialize,
-  type MoveDirection,
-  type TrackChange_Deserialize,
-} from "@/bindings";
+import { CircleAlert, FilePlus, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
+import type { LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { CopyButton } from "@/components/copy-button";
+import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
-import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
-import { FileRemuxNotice, QuickEditButton, RemuxBanner, RemuxBar } from "@/components/remux-status";
+import { RemuxBanner, RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
-import { TmdbMatchRow } from "@/components/tmdb-match";
 import { Toaster } from "@/components/toaster";
 import { TmdbKeyHint, TmdbStatus } from "@/components/tmdb-status";
 import { ToolsPanel } from "@/components/tools-panel";
-import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
+import { useAppVersion } from "@/hooks/use-app-version";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
+import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
+import { useRemuxFinished } from "@/hooks/use-remux-finished";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
-import { choicesForFiles, sharedSetting } from "@/lib/original-language";
-import {
-  describeRemuxFinished,
-  isRemuxing,
-  latestRemuxJobs,
-  needsReview,
-  quickEditable,
-  remuxBatch,
-  remuxOf,
-  type FileRemux,
-} from "@/lib/remux-jobs";
-import { showToast } from "@/lib/toasts";
+import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -134,6 +104,27 @@ export default function App() {
     : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f)));
   const remuxCount = remuxSelected ? selection.ids.size : remuxTargets.length;
   const reviewCount = remuxTargets.filter(needsReview).length;
+  const fileActions: FileActions = {
+    remux: (path) => void remux.remux([path]),
+    quickEdit: (path) => void remux.quickEdit([path]),
+    cancelJob: (id) => void jobs.cancelJob(id),
+    retryJob: (id) => void jobs.retryJob(id),
+    revealRemuxed: (path) => void remux.revealRemuxed(path),
+    openTmdbSettings: () => {
+      setSettingsPage("tmdb");
+      setTab("settings");
+    },
+    setOriginal: library.setOriginalLanguage,
+    setSeriesOriginal: library.setSeriesOriginalLanguage,
+    editTrack: library.editTrack,
+    moveTrack: (path, trackId, direction) => void library.moveTrack(path, trackId, direction),
+    revertEdits: (path, trackId) => void library.revertEdits(path, trackId),
+    reanalyze: (path) => void library.reanalyzeFiles([path]),
+    reveal: (path) => void library.revealFile(path),
+    remove: (path) => void library.removeFiles([path]),
+    addSubtitles: (path) => void library.addSubtitles(path),
+    removeSubtitle: (path, trackId) => void library.removeSubtitle(path, trackId),
+  };
 
   function changeSelection(path: string | null, next: MultiSelection) {
     // Time until the next frame is painted with the new table (two frames: commit, then paint).
@@ -367,28 +358,10 @@ export default function App() {
             <FileDetails
               file={selected}
               remux={selected === null ? null : remuxOfFile(selected)}
-              onRemux={(path) => void remux.remux([path])}
-              onQuickEdit={(path) => void remux.quickEdit([path])}
-              onCancelJob={(id) => void jobs.cancelJob(id)}
-              onRetryJob={(id) => void jobs.retryJob(id)}
-              onRevealRemuxed={(path) => void remux.revealRemuxed(path)}
               tmdb={tmdb}
               removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
-              onOpenTmdbSettings={() => {
-                setSettingsPage("tmdb");
-                setTab("settings");
-              }}
               analysing={analysing}
-              onSetOriginal={library.setOriginalLanguage}
-              onSetSeriesOriginal={library.setSeriesOriginalLanguage}
-              onEditTrack={library.editTrack}
-              onMoveTrack={(path, trackId, direction) => void library.moveTrack(path, trackId, direction)}
-              onRevertEdits={(path, trackId) => void library.revertEdits(path, trackId)}
-              onReanalyze={(path) => void library.reanalyzeFiles([path])}
-              onReveal={(path) => void library.revealFile(path)}
-              onRemove={(path) => void library.removeFiles([path])}
-              onAddSubtitles={(path) => void library.addSubtitles(path)}
-              onRemoveSubtitle={(path, trackId) => void library.removeSubtitle(path, trackId)}
+              actions={fileActions}
             />
           )}
         </main>
@@ -426,373 +399,10 @@ export default function App() {
   );
 }
 
-/** Several files selected: what can be done with all of them. */
-function SelectionDetails({
-  files,
-  onSetOriginal,
-  onReanalyze,
-  quickEditCount,
-  onQuickEdit,
-  onRemove,
-  onClear,
-}: {
-  files: LibraryFile_Serialize[];
-  onSetOriginal: (language: string | null) => Promise<string | null>;
-  onReanalyze: () => void;
-  /** Selected files Quick-Edit can write now; the others are skipped with the reason. */
-  quickEditCount: number;
-  onQuickEdit: () => void;
-  onRemove: () => void;
-  onClear: () => void;
-}) {
-  const count = files.length;
-  return (
-    <div className="flex flex-col gap-3 p-4">
-      <h2 className="text-base font-bold tabular-nums">{count} files selected</h2>
-      <p className="text-sm text-muted-foreground">
-        Ctrl+click adds or removes a file, Shift+click selects a range, Esc clears the selection.
-      </p>
-      <section className="flex flex-col gap-1.5">
-        <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Original language of {count} files
-        </h3>
-        <OriginalLanguagePicker
-          label={`Original language of ${count} files`}
-          choices={choicesForFiles(files)}
-          current={sharedSetting(files)}
-          onSet={onSetOriginal}
-        />
-      </section>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={onReanalyze}>
-          <RefreshCw aria-hidden />
-          Re-analyse {count} files
-        </Button>
-        <QuickEditButton quickEdit={null} count={quickEditCount} disabled={false} onConfirm={onQuickEdit} />
-        <Button size="sm" variant="outline" onClick={onRemove}>
-          <X aria-hidden />
-          Remove {count} files from list
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onClear}>
-          Clear selection
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-type FileDetailsProps = {
-  file: LibraryFile_Serialize | null;
-  /** Where the file stands with its remux (D27). */
-  remux: FileRemux;
-  onRemux: (path: string) => void;
-  /** Writes the proposal into the file itself (Quick-Edit, D28). */
-  onQuickEdit: (path: string) => void;
-  onCancelJob: (id: number) => void;
-  onRetryJob: (id: number) => void;
-  onRevealRemuxed: (path: string) => void;
-  /** The TMDB match and its correction (D29, 6b). */
-  tmdb: ReturnType<typeof useTmdb>;
-  onOpenTmdbSettings: () => void;
-  /** The removed tracks start collapsed (D32). */
-  removedCollapsed: boolean;
-  analysing: boolean;
-  onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
-  onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
-  onEditTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
-  onMoveTrack: (path: string, trackId: number, direction: MoveDirection) => void;
-  onRevertEdits: (path: string, trackId: number | null) => void;
-  onReanalyze: (path: string) => void;
-  onReveal: (path: string) => void;
-  onRemove: (path: string) => void;
-  /** Subtitle files added to the video (D34). */
-  onAddSubtitles: (path: string) => void;
-  onRemoveSubtitle: (path: string, trackId: number) => void;
-};
-
-/** The selected file: its path with actions, its original language, then its tracks or why there are none. */
-function FileDetails({
-  file,
-  remux,
-  onRemux,
-  onQuickEdit,
-  onCancelJob,
-  onRetryJob,
-  onRevealRemuxed,
-  tmdb,
-  onOpenTmdbSettings,
-  removedCollapsed,
-  analysing,
-  onSetOriginal,
-  onSetSeriesOriginal,
-  onEditTrack,
-  onMoveTrack,
-  onRevertEdits,
-  onReanalyze,
-  onReveal,
-  onRemove,
-  onAddSubtitles,
-  onRemoveSubtitle,
-}: FileDetailsProps) {
-  if (!file) {
-    return (
-      <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-        Select a file to see its tracks.
-      </p>
-    );
-  }
-  const locked = isRemuxing(remux);
-  return (
-    <div className="flex flex-col">
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <span className="min-w-0 flex-1 truncate select-text text-xs text-muted-foreground" title={file.path}>
-          {file.path}
-        </span>
-        <Button
-          size="sm"
-          className="shrink-0"
-          onClick={() => onRemux(file.path)}
-          disabled={file.status.status !== "ready" || locked}
-        >
-          <Shuffle aria-hidden />
-          {remux?.kind === "done" ? "Remux again" : "Remux"}
-        </Button>
-        {file.status.status === "ready" && (
-          <QuickEditButton
-            // A new file starts without a pending question.
-            key={file.path}
-            quickEdit={file.status.proposal.quickEdit}
-            disabled={locked}
-            onConfirm={() => onQuickEdit(file.path)}
-          />
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => onReanalyze(file.path)}
-          // A pending file waits for its analysis already (a stopped one is retried in the job);
-          // one in a remux is locked until the remux ends.
-          disabled={file.status.status === "pending" || locked}
-        >
-          <RefreshCw aria-hidden />
-          Re-analyse
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => onAddSubtitles(file.path)}
-          // The file is changed by adding: not while it waits for or is in a remux.
-          disabled={file.status.status === "missing" || locked}
-        >
-          <Captions aria-hidden />
-          Add subtitle…
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => onReveal(file.path)}
-          disabled={file.status.status === "missing"}
-        >
-          <FolderOpen aria-hidden />
-          Show in folder
-        </Button>
-        <Button size="sm" variant="outline" className="shrink-0" onClick={() => onRemove(file.path)}>
-          <X aria-hidden />
-          Remove from list
-        </Button>
-      </div>
-      <FileOriginalLanguage
-        // Each file starts with its own scope (this file or its series).
-        key={file.path}
-        file={file}
-        onSetFile={onSetOriginal}
-        onSetSeries={onSetSeriesOriginal}
-      />
-      <TmdbMatchRow file={file} tmdb={tmdb} onOpenSettings={onOpenTmdbSettings} />
-      {file.notice && (
-        <div
-          role="status"
-          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
-        >
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span>{file.notice}</span>
-        </div>
-      )}
-      <FileRemuxNotice
-        remux={remux}
-        onCancel={onCancelJob}
-        onRetry={onRetryJob}
-        onReveal={() => onRevealRemuxed(file.path)}
-      />
-      <FileContent
-        file={file}
-        locked={locked}
-        removedCollapsed={removedCollapsed}
-        analysing={analysing}
-        onEdit={(trackId, change) => onEditTrack(file.path, trackId, change)}
-        onMove={(trackId, direction) => onMoveTrack(file.path, trackId, direction)}
-        onRevert={(trackId) => onRevertEdits(file.path, trackId)}
-        onRemoveExternal={(trackId) => onRemoveSubtitle(file.path, trackId)}
-      />
-    </div>
-  );
-}
-
-type FileContentProps = {
-  file: LibraryFile_Serialize;
-  /** The file waits for or is in a remux: the tracks are shown but not usable. */
-  locked: boolean;
-  removedCollapsed: boolean;
-  analysing: boolean;
-  onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
-  onMove: (trackId: number, direction: MoveDirection) => void;
-  onRevert: (trackId: number | null) => void;
-  onRemoveExternal: (trackId: number) => void;
-};
-
-function FileContent({
-  file,
-  locked,
-  removedCollapsed,
-  analysing,
-  onEdit,
-  onRevert,
-  onMove,
-  onRemoveExternal,
-}: FileContentProps) {
-  switch (file.status.status) {
-    case "missing":
-      return (
-        <div
-          role="status"
-          className="m-4 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
-        >
-          <FileQuestion className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-semibold">{file.name} was not found</span>
-            <span className="text-muted-foreground">
-              It is no longer at this path. Put it back and choose Re-analyse, or remove it from the list.
-            </span>
-          </span>
-        </div>
-      );
-    case "pending":
-      return analysing ? (
-        <p className="flex items-center gap-2 px-4 py-10 text-sm text-muted-foreground">
-          <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
-          Analysing {file.name}…
-        </p>
-      ) : (
-        <p className="px-4 py-10 text-sm text-muted-foreground">
-          {file.name} is not analysed yet. Retry the analysis above, or restart Muxo.
-        </p>
-      );
-    case "failed":
-      return (
-        <div
-          role="alert"
-          className="m-4 flex items-start gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-        >
-          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-semibold">{file.name} could not be analysed</span>
-            <span className="select-text text-muted-foreground">{file.status.error.message}</span>
-          </span>
-          <CopyButton text={file.status.error.message} className="ml-auto" />
-        </div>
-      );
-    case "ready":
-      return (
-        <TrackTable
-          // A new file starts with all reasons collapsed.
-          key={file.path}
-          fileName={file.name}
-          tracks={file.status.tracks}
-          proposal={file.status.proposal}
-          onChange={onEdit}
-          onRevert={onRevert}
-          onMove={onMove}
-          locked={locked}
-          removedCollapsed={removedCollapsed}
-          onRemoveExternal={onRemoveExternal}
-        />
-      );
-  }
-}
-
-/**
- * Tells when a remux batch ended (ta_01): its files leave the list (done ones are hidden), so a
- * message says what was written where, with "Open folder". Only for batches seen running in this
- * session, so a start does not repeat old ones.
- */
-function useRemuxFinished(
-  jobs: Job_Serialize[],
-  files: LibraryFile_Serialize[],
-  outputDir: string | null,
-  onOpen: () => void,
-) {
-  const running = useRef<number[] | null>(null);
-  useEffect(() => {
-    const batch = remuxBatch(jobs);
-    if (batch !== null) {
-      running.current = batch.ids;
-      return;
-    }
-    const ids = running.current;
-    if (ids === null) return;
-    running.current = null;
-    const ended = jobs.filter((job) => ids.includes(job.id));
-    if (ended.length === 0) return;
-    const finished = describeRemuxFinished(ended, files, outputDir);
-    showToast(
-      finished.text,
-      finished.warning ? "warning" : "info",
-      finished.wrote && outputDir !== null ? { label: "Open folder", run: onOpen } : undefined,
-    );
-  }, [jobs, files, outputDir, onOpen]);
-}
-
-/** Checks the tools again whenever a tool installation job newly succeeds. */
-function useRecheckAfterInstall(jobs: Job_Serialize[], check: () => void) {
-  const succeeded = jobs
-    .filter((job) => job.kind === JOB_KINDS.toolInstall && job.state === "succeeded")
-    .map((job) => job.id);
-  const key = succeeded.join(",");
-  const seen = useRef<Set<number>>(new Set());
-
-  useEffect(() => {
-    const ids = key === "" ? [] : key.split(",").map(Number);
-    const fresh = ids.some((id) => !seen.current.has(id));
-    seen.current = new Set(ids);
-    if (fresh) check();
-  }, [key, check]);
-}
-
 /** Tool state at a glance; the button text says the same in words. */
 function ToolsIcon({ checking, missing, warning }: { checking: boolean; missing: boolean; warning: boolean }) {
   if (checking) return <LoaderCircle className="animate-spin" aria-hidden />;
   if (missing) return <CircleAlert className="text-destructive" aria-hidden />;
   if (warning) return <TriangleAlert className="text-warning" aria-hidden />;
   return <Wrench aria-hidden />;
-}
-
-function useAppVersion(): string | null {
-  const [version, setVersion] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    commands
-      .appInfo()
-      .then((result) => {
-        if (active && result.status === "ok") setVersion(result.data.version);
-      })
-      // The version is only informative; the file list reports a missing backend itself.
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-  return version;
 }

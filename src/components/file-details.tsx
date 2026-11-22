@@ -1,0 +1,294 @@
+import { Captions, CircleAlert, FileQuestion, FolderOpen, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
+import type { LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
+import { CopyButton } from "@/components/copy-button";
+import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
+import { FileRemuxNotice, QuickEditButton } from "@/components/remux-status";
+import { TmdbMatchRow } from "@/components/tmdb-match";
+import { TrackTable } from "@/components/track-table";
+import { Button } from "@/components/ui/button";
+import type { useTmdb } from "@/hooks/use-tmdb";
+import { choicesForFiles, sharedSetting } from "@/lib/original-language";
+import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+
+/** Several files selected: what can be done with all of them. */
+export function SelectionDetails({
+  files,
+  onSetOriginal,
+  onReanalyze,
+  quickEditCount,
+  onQuickEdit,
+  onRemove,
+  onClear,
+}: {
+  files: LibraryFile_Serialize[];
+  onSetOriginal: (language: string | null) => Promise<string | null>;
+  onReanalyze: () => void;
+  /** Selected files Quick-Edit can write now; the others are skipped with the reason. */
+  quickEditCount: number;
+  onQuickEdit: () => void;
+  onRemove: () => void;
+  onClear: () => void;
+}) {
+  const count = files.length;
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      <h2 className="text-base font-bold tabular-nums">{count} files selected</h2>
+      <p className="text-sm text-muted-foreground">
+        Ctrl+click adds or removes a file, Shift+click selects a range, Esc clears the selection.
+      </p>
+      <section className="flex flex-col gap-1.5">
+        <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Original language of {count} files
+        </h3>
+        <OriginalLanguagePicker
+          label={`Original language of ${count} files`}
+          choices={choicesForFiles(files)}
+          current={sharedSetting(files)}
+          onSet={onSetOriginal}
+        />
+      </section>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={onReanalyze}>
+          <RefreshCw aria-hidden />
+          Re-analyse {count} files
+        </Button>
+        <QuickEditButton quickEdit={null} count={quickEditCount} disabled={false} onConfirm={onQuickEdit} />
+        <Button size="sm" variant="outline" onClick={onRemove}>
+          <X aria-hidden />
+          Remove {count} files from list
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onClear}>
+          Clear selection
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What can be done with the shown file (ta_06 B6): one object instead of a prop per action, so a
+ * new action changes this type and its two ends, not every component in between.
+ */
+export type FileActions = {
+  remux: (path: string) => void;
+  /** Writes the proposal into the file itself (Quick-Edit, D28). */
+  quickEdit: (path: string) => void;
+  cancelJob: (id: number) => void;
+  retryJob: (id: number) => void;
+  revealRemuxed: (path: string) => void;
+  openTmdbSettings: () => void;
+  setOriginal: (paths: string[], language: string | null) => Promise<string | null>;
+  setSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
+  editTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
+  moveTrack: (path: string, trackId: number, direction: MoveDirection) => void;
+  revertEdits: (path: string, trackId: number | null) => void;
+  reanalyze: (path: string) => void;
+  reveal: (path: string) => void;
+  remove: (path: string) => void;
+  /** Subtitle files added to the video (D34). */
+  addSubtitles: (path: string) => void;
+  removeSubtitle: (path: string, trackId: number) => void;
+};
+
+type FileDetailsProps = {
+  file: LibraryFile_Serialize | null;
+  /** Where the file stands with its remux (D27). */
+  remux: FileRemux;
+  /** The TMDB match and its correction (D29, 6b). */
+  tmdb: ReturnType<typeof useTmdb>;
+  /** The removed tracks start collapsed (D32). */
+  removedCollapsed: boolean;
+  analysing: boolean;
+  actions: FileActions;
+};
+
+/** The selected file: its path with actions, its original language, then its tracks or why there are none. */
+export function FileDetails({ file, remux, tmdb, removedCollapsed, analysing, actions }: FileDetailsProps) {
+  if (!file) {
+    return (
+      <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+        Select a file to see its tracks.
+      </p>
+    );
+  }
+  const locked = isRemuxing(remux);
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-center gap-2 border-b px-4 py-2">
+        <span className="min-w-0 flex-1 truncate select-text text-xs text-muted-foreground" title={file.path}>
+          {file.path}
+        </span>
+        <Button
+          size="sm"
+          className="shrink-0"
+          onClick={() => actions.remux(file.path)}
+          disabled={file.status.status !== "ready" || locked}
+        >
+          <Shuffle aria-hidden />
+          {remux?.kind === "done" ? "Remux again" : "Remux"}
+        </Button>
+        {file.status.status === "ready" && (
+          <QuickEditButton
+            // A new file starts without a pending question.
+            key={file.path}
+            quickEdit={file.status.proposal.quickEdit}
+            disabled={locked}
+            onConfirm={() => actions.quickEdit(file.path)}
+          />
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => actions.reanalyze(file.path)}
+          // A pending file waits for its analysis already (a stopped one is retried in the job);
+          // one in a remux is locked until the remux ends.
+          disabled={file.status.status === "pending" || locked}
+        >
+          <RefreshCw aria-hidden />
+          Re-analyse
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => actions.addSubtitles(file.path)}
+          // The file is changed by adding: not while it waits for or is in a remux.
+          disabled={file.status.status === "missing" || locked}
+        >
+          <Captions aria-hidden />
+          Add subtitle…
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => actions.reveal(file.path)}
+          disabled={file.status.status === "missing"}
+        >
+          <FolderOpen aria-hidden />
+          Show in folder
+        </Button>
+        <Button size="sm" variant="outline" className="shrink-0" onClick={() => actions.remove(file.path)}>
+          <X aria-hidden />
+          Remove from list
+        </Button>
+      </div>
+      <FileOriginalLanguage
+        // Each file starts with its own scope (this file or its series).
+        key={file.path}
+        file={file}
+        onSetFile={actions.setOriginal}
+        onSetSeries={actions.setSeriesOriginal}
+      />
+      <TmdbMatchRow file={file} tmdb={tmdb} onOpenSettings={actions.openTmdbSettings} />
+      {file.notice && (
+        <div
+          role="status"
+          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span>{file.notice}</span>
+        </div>
+      )}
+      <FileRemuxNotice
+        remux={remux}
+        onCancel={actions.cancelJob}
+        onRetry={actions.retryJob}
+        onReveal={() => actions.revealRemuxed(file.path)}
+      />
+      <FileContent
+        file={file}
+        locked={locked}
+        removedCollapsed={removedCollapsed}
+        analysing={analysing}
+        onEdit={(trackId, change) => actions.editTrack(file.path, trackId, change)}
+        onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
+        onRevert={(trackId) => actions.revertEdits(file.path, trackId)}
+        onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
+      />
+    </div>
+  );
+}
+
+type FileContentProps = {
+  file: LibraryFile_Serialize;
+  /** The file waits for or is in a remux: the tracks are shown but not usable. */
+  locked: boolean;
+  removedCollapsed: boolean;
+  analysing: boolean;
+  onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
+  onMove: (trackId: number, direction: MoveDirection) => void;
+  onRevert: (trackId: number | null) => void;
+  onRemoveExternal: (trackId: number) => void;
+};
+
+function FileContent({
+  file,
+  locked,
+  removedCollapsed,
+  analysing,
+  onEdit,
+  onRevert,
+  onMove,
+  onRemoveExternal,
+}: FileContentProps) {
+  switch (file.status.status) {
+    case "missing":
+      return (
+        <div
+          role="status"
+          className="m-4 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <FileQuestion className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-semibold">{file.name} was not found</span>
+            <span className="text-muted-foreground">
+              It is no longer at this path. Put it back and choose Re-analyse, or remove it from the list.
+            </span>
+          </span>
+        </div>
+      );
+    case "pending":
+      return analysing ? (
+        <p className="flex items-center gap-2 px-4 py-10 text-sm text-muted-foreground">
+          <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
+          Analysing {file.name}…
+        </p>
+      ) : (
+        <p className="px-4 py-10 text-sm text-muted-foreground">
+          {file.name} is not analysed yet. Retry the analysis above, or restart Muxo.
+        </p>
+      );
+    case "failed":
+      return (
+        <div
+          role="alert"
+          className="m-4 flex items-start gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-semibold">{file.name} could not be analysed</span>
+            <span className="select-text text-muted-foreground">{file.status.error.message}</span>
+          </span>
+          <CopyButton text={file.status.error.message} className="ml-auto" />
+        </div>
+      );
+    case "ready":
+      return (
+        <TrackTable
+          // A new file starts with all reasons collapsed.
+          key={file.path}
+          fileName={file.name}
+          tracks={file.status.tracks}
+          proposal={file.status.proposal}
+          onChange={onEdit}
+          onRevert={onRevert}
+          onMove={onMove}
+          locked={locked}
+          removedCollapsed={removedCollapsed}
+          onRemoveExternal={onRemoveExternal}
+        />
+      );
+  }
+}
