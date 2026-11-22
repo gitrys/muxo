@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
+use muxo_core::coalesce::Coalescer;
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::external::{self, SubtitleStore};
@@ -68,6 +70,9 @@ type SharedTools = Arc<ToolLocator>;
 /// Where the copies of added subtitles go (D34), shared with the analysis; `None` without a data
 /// folder.
 struct Subtitles(Option<Arc<SubtitleStore>>);
+
+/// Sends `LibraryChanged` (D36): at once for commands, at a bounded rate for background work.
+struct LibrarySender(Arc<Coalescer>);
 
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
@@ -156,12 +161,8 @@ async fn add_paths(
     .await
     .map_err(|e| AppError::Internal(format!("Searching the folders failed: {e}.")))?;
 
-    let (added, snapshot) = {
-        let mut guard = library::lock(&library);
-        let added = guard.add_pending(found.files);
-        (added, guard.snapshot())
-    };
-    emit_library(&app, snapshot);
+    let added = library::lock(&library).add_pending(found.files);
+    send_library(&app);
     let result = AddPathsResult {
         added: count(added.added),
         already_listed: count(added.already_listed),
@@ -211,18 +212,14 @@ fn remove_files(
     subtitles: State<'_, Subtitles>,
     paths: Vec<String>,
 ) -> Result<u32, AppError> {
-    let (removed, snapshot) = {
-        let mut guard = library::lock(&library);
-        let removed = guard.remove(&paths);
-        (removed, guard.snapshot())
-    };
+    let removed = library::lock(&library).remove(&paths);
     // The copies of their added subtitles go with them (D34); the user's files stay.
     if let Some(store) = &subtitles.0 {
         for path in &paths {
             external::remove_folder(store.root(), Path::new(path));
         }
     }
-    emit_library(&app, snapshot);
+    send_library(&app);
     Ok(count(removed))
 }
 
@@ -278,13 +275,8 @@ async fn add_subtitles(
                 .map(|(path, e)| skipped(path, e.to_string())),
         )
         .collect();
-    let added = imported.added;
-    let (added, snapshot) = {
-        let mut guard = library::lock(&library);
-        let added = guard.add_external(&path, added)?;
-        (added, guard.snapshot())
-    };
-    emit_library(&app, snapshot);
+    let added = library::lock(&library).add_external(&path, imported.added)?;
+    send_library(&app);
     Ok(AddSubtitlesResult {
         added: count(added),
         failed,
@@ -303,13 +295,9 @@ fn remove_subtitle(
     track_id: u32,
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
-    let (removed, snapshot) = {
-        let mut guard = library::lock(&library);
-        let removed = guard.remove_external(&path, track_id)?;
-        (removed, guard.snapshot())
-    };
+    let removed = library::lock(&library).remove_external(&path, track_id)?;
     external::remove_copy(&removed);
-    emit_library(&app, snapshot);
+    send_library(&app);
     Ok(())
 }
 
@@ -350,11 +338,8 @@ fn reanalyze_files(
         jobs.ensure_not_remuxing(path)?;
     }
     let library = Arc::clone(&library);
-    let (to_analyze, snapshot) = {
-        let mut guard = library::lock(&library);
-        (guard.reanalyze(&paths), guard.snapshot())
-    };
-    emit_library(&app, snapshot);
+    let to_analyze = library::lock(&library).reanalyze(&paths);
+    send_library(&app);
     let queued = count(to_analyze.len());
     start_analysis(&app, &jobs, library, to_analyze);
     Ok(queued)
@@ -374,14 +359,8 @@ fn set_original_language(
         .as_deref()
         .map(LanguageTag::from_input)
         .transpose()?;
-    let (listed, snapshot) = {
-        let mut guard = library::lock(&library);
-        (
-            guard.set_original_language(&paths, language),
-            guard.snapshot(),
-        )
-    };
-    emit_library(&app, snapshot);
+    let listed = library::lock(&library).set_original_language(&paths, language);
+    send_library(&app);
     Ok(count(listed))
 }
 
@@ -399,7 +378,7 @@ fn set_series_original_language(
         .as_deref()
         .map(LanguageTag::from_input)
         .transpose()?;
-    let (episodes, snapshot) = {
+    let episodes = {
         let mut guard = library::lock(&library);
         // The key comes from the frontend: only series of listed files.
         if !guard.has_series(&series_key) {
@@ -407,12 +386,9 @@ fn set_series_original_language(
                 "No listed file belongs to the series \"{series_key}\"."
             )));
         }
-        (
-            guard.set_series_language(&series_key, language),
-            guard.snapshot(),
-        )
+        guard.set_series_language(&series_key, language)
     };
-    emit_library(&app, snapshot);
+    send_library(&app);
     Ok(count(episodes))
 }
 
@@ -429,12 +405,8 @@ fn edit_track(
     change: TrackChange,
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
-    let snapshot = {
-        let mut guard = library::lock(&library);
-        guard.edit_track(&path, track_id, change)?;
-        guard.snapshot()
-    };
-    emit_library(&app, snapshot);
+    library::lock(&library).edit_track(&path, track_id, change)?;
+    send_library(&app);
     Ok(())
 }
 
@@ -451,12 +423,8 @@ fn move_track(
     direction: MoveDirection,
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
-    let snapshot = {
-        let mut guard = library::lock(&library);
-        guard.move_track(&path, track_id, direction)?;
-        guard.snapshot()
-    };
-    emit_library(&app, snapshot);
+    library::lock(&library).move_track(&path, track_id, direction)?;
+    send_library(&app);
     Ok(())
 }
 
@@ -534,12 +502,12 @@ fn set_rules(
     library: State<'_, SharedLibrary>,
     rules: RuleSet,
 ) -> Result<RuleSet, AppError> {
-    let (saved, snapshot) = {
+    let saved = {
         let mut guard = library::lock(&library);
         guard.set_rules(rules)?;
-        (guard.rules().clone(), guard.snapshot())
+        guard.rules().clone()
     };
-    emit_library(&app, snapshot);
+    send_library(&app);
     Ok(saved)
 }
 
@@ -570,12 +538,12 @@ fn preview_track_names(naming: Naming) -> Result<Vec<NamePreview>, AppError> {
 #[tauri::command]
 #[specta::specta]
 fn reset_rules(app: AppHandle, library: State<'_, SharedLibrary>) -> Result<RuleSet, AppError> {
-    let (saved, snapshot) = {
+    let saved = {
         let mut guard = library::lock(&library);
         guard.reset_rules()?;
-        (guard.rules().clone(), guard.snapshot())
+        guard.rules().clone()
     };
-    emit_library(&app, snapshot);
+    send_library(&app);
     Ok(saved)
 }
 
@@ -590,12 +558,8 @@ fn revert_edits(
     track_id: Option<u32>,
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
-    let snapshot = {
-        let mut guard = library::lock(&library);
-        guard.revert_edits(&path, track_id)?;
-        guard.snapshot()
-    };
-    emit_library(&app, snapshot);
+    library::lock(&library).revert_edits(&path, track_id)?;
+    send_library(&app);
     Ok(())
 }
 
@@ -771,19 +735,15 @@ async fn set_tmdb_match(
     let found = tauri::async_runtime::spawn_blocking(move || client.details(&key, kind, id))
         .await
         .map_err(|e| AppError::Internal(format!("Reading the TMDB match failed: {e}.")))??;
-    let snapshot = {
-        let mut guard = library::lock(&library);
-        guard.set_tmdb(
-            &target,
-            TmdbFound {
-                found: Some(found),
-                at_ms: tmdb::now_ms(),
-                by_hand: true,
-            },
-        );
-        guard.snapshot()
-    };
-    emit_library(&app, snapshot);
+    library::lock(&library).set_tmdb(
+        &target,
+        TmdbFound {
+            found: Some(found),
+            at_ms: tmdb::now_ms(),
+            by_hand: true,
+        },
+    );
+    send_library(&app);
     Ok(())
 }
 
@@ -796,7 +756,7 @@ fn set_tmdb_not_found(
     library: State<'_, SharedLibrary>,
     path: String,
 ) -> Result<(), AppError> {
-    let snapshot = {
+    {
         let mut guard = library::lock(&library);
         let target = guard.tmdb_target_of(&path)?;
         guard.set_tmdb(
@@ -807,9 +767,8 @@ fn set_tmdb_not_found(
                 by_hand: true,
             },
         );
-        guard.snapshot()
-    };
-    emit_library(&app, snapshot);
+    }
+    send_library(&app);
     Ok(())
 }
 
@@ -830,12 +789,8 @@ fn retry_tmdb_lookup(
         (guard.tmdb_target_of(&path)?, guard.tmdb_query_of(&path)?)
     };
     tmdb_client.forget(&query.title)?;
-    let snapshot = {
-        let mut guard = library::lock(&library);
-        guard.clear_tmdb(&target);
-        guard.snapshot()
-    };
-    emit_library(&app, snapshot);
+    library::lock(&library).clear_tmdb(&target);
+    send_library(&app);
     start_tmdb_lookup(&jobs, &library, &secrets);
     Ok(())
 }
@@ -1077,6 +1032,9 @@ struct JobShared {
     secrets: SharedSecrets,
     tools: SharedTools,
     subtitles: Option<Arc<SubtitleStore>>,
+    /// Given here, not found in the app state: a job left queued by the last session can report
+    /// before `setup` has stored anything.
+    library_sender: Arc<Coalescer>,
 }
 
 fn start_jobs(
@@ -1091,11 +1049,12 @@ fn start_jobs(
         secrets,
         tools,
         subtitles,
+        library_sender,
     } = shared;
     let mut analyze = AnalyzeKind::new(
         Arc::clone(&library),
         Arc::clone(&tools),
-        library_notifier(app),
+        library_notifier(&library_sender),
         analysis::default_workers(),
     );
     if let Some(store) = subtitles {
@@ -1112,18 +1071,18 @@ fn start_jobs(
         Arc::new(RemuxKind::new(
             Arc::clone(&library),
             Arc::clone(&tools),
-            library_notifier(app),
+            library_notifier(&library_sender),
         )),
         Arc::new(QuickEditKind::new(
             Arc::clone(&library),
             tools,
-            library_notifier(app),
+            library_notifier(&library_sender),
         )),
         Arc::new(TmdbLookupKind::new(
             library,
             tmdb_client,
             secrets,
-            library_notifier(app),
+            library_notifier(&library_sender),
         )),
     ];
     let app = app.clone();
@@ -1152,21 +1111,19 @@ fn retry_after_install(app: &AppHandle, library: SharedLibrary) -> OnInstalled {
 /// Analyses again the files that failed for a reason outside the file (e.g. a missing tool) and
 /// those whose subtitle counts are unknown: after an installation or a new tool folder.
 fn analyse_tool_failures_again(app: &AppHandle, jobs: &Jobs, library: SharedLibrary) {
-    let (files, snapshot) = {
-        let mut guard = library::lock(&library);
-        (guard.retry_after_tool_install(), guard.snapshot())
-    };
+    let files = library::lock(&library).retry_after_tool_install();
     if files.is_empty() {
         return;
     }
-    emit_library(app, snapshot);
+    send_library(app);
     start_analysis(app, jobs, library, files);
 }
 
-/// Sends each new state of the file list to the frontend.
-fn library_notifier(app: &AppHandle) -> Arc<dyn Fn(LibrarySnapshot) + Send + Sync> {
-    let app = app.clone();
-    Arc::new(move |snapshot| emit_library(&app, snapshot))
+/// For background work: reports each change of the file list, sent at a bounded rate (D36). The
+/// snapshot of the job kind is not used, the sender reads the list when it sends.
+fn library_notifier(sender: &Arc<Coalescer>) -> Arc<dyn Fn(LibrarySnapshot) + Send + Sync> {
+    let sender = Arc::clone(sender);
+    Arc::new(move |_snapshot| sender.soon())
 }
 
 /// Analyses `files` as a job (progress, cancel, retry). Without the job system (D16) it runs on a
@@ -1192,7 +1149,11 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
         .and_then(|manager| analysis::enqueue_analysis(manager, &files));
     if let Err(e) = queued {
         log::warn!("Analysing without the job system: {e}");
-        let notify = library_notifier(app);
+        // Managed in `setup` before the first analysis.
+        let sender = app.try_state::<LibrarySender>().map(|s| Arc::clone(&s.0));
+        if sender.is_none() {
+            log::warn!("The results of this analysis are shown with the next change of the list.");
+        }
         // Managed before the first analysis in `setup`; the automatic search is the fallback.
         let locator = app.try_state::<SharedTools>().map_or_else(
             || Arc::new(ToolLocator::new(platform::default_tool_roots())),
@@ -1208,16 +1169,41 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
                 store.as_deref(),
                 analysis::default_workers(),
                 &AtomicBool::new(false),
-                |snapshot, _, _| notify(snapshot),
+                |_, _, _| {
+                    if let Some(sender) = &sender {
+                        sender.soon();
+                    }
+                },
             );
         });
     }
 }
 
-fn emit_library(app: &AppHandle, snapshot: LibrarySnapshot) {
-    if let Err(e) = LibraryChanged(snapshot).emit(app) {
-        // No log file yet (comes with the logging setting); stderr shows it during development.
-        log::warn!("Sending LibraryChanged failed: {e}");
+/// At most one `LibraryChanged` per interval from background work; enough for a smooth list,
+/// while the window keeps time to parse the snapshots of big lists (audit ta_07, D36).
+const LIBRARY_SEND_INTERVAL: Duration = Duration::from_millis(150);
+
+/// Starts the sender of the file list (D36). It reads the list itself, at the time of sending,
+/// so a newer list is never followed by an older one.
+fn library_sender(app: &AppHandle, library: &SharedLibrary) -> Result<Arc<Coalescer>, AppError> {
+    let app = app.clone();
+    let library = Arc::clone(library);
+    let sender = Coalescer::start("library", LIBRARY_SEND_INTERVAL, move || {
+        let snapshot = library::lock(&library).snapshot();
+        if let Err(e) = LibraryChanged(snapshot).emit(&app) {
+            log::warn!("Sending LibraryChanged failed: {e}");
+        }
+    })?;
+    Ok(Arc::new(sender))
+}
+
+/// For commands: sends the file list before the command returns, as the window expects (D36).
+/// Must not be called while holding the lock of the list.
+fn send_library(app: &AppHandle) {
+    match app.try_state::<LibrarySender>() {
+        Some(sender) => sender.0.now(),
+        // Commands run only after `setup`, which stores the sender.
+        None => log::warn!("The file list was not sent: its sender is not ready."),
     }
 }
 
@@ -1339,7 +1325,7 @@ pub fn run() {
             // The copies of added subtitles go to the data folder (D34); none without one.
             let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
             // The list first: the analysis job kind works on it.
-            let (jobs, library, to_analyze, settings, tmdb_client) = match open_db() {
+            let (jobs, library, sender, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
                     let (library, to_analyze) = Library::load(Arc::clone(&db))
                         .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
@@ -1350,6 +1336,7 @@ pub fn run() {
                     apply_log_level(&settings);
                     apply_tool_folders(&settings, &tools);
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
+                    let sender = library_sender(handle, &library)?;
                     let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
                         Arc::new(tmdb::HttpTransport::default()),
                         Some(Arc::clone(&db)),
@@ -1369,18 +1356,25 @@ pub fn run() {
                             secrets: Arc::clone(&secrets),
                             tools: Arc::clone(&tools),
                             subtitles: Some(store),
+                            library_sender: Arc::clone(&sender),
                         },
                     );
-                    (jobs, library, to_analyze, settings, tmdb_client)
+                    (jobs, library, sender, to_analyze, settings, tmdb_client)
                 }
-                Err(e) => (
-                    Err(e.clone()),
-                    Arc::new(Mutex::new(Library::unsaved(&e))),
-                    Vec::new(),
-                    Settings::in_memory(),
-                    Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
-                ),
+                Err(e) => {
+                    let library: SharedLibrary = Arc::new(Mutex::new(Library::unsaved(&e)));
+                    let sender = library_sender(handle, &library)?;
+                    (
+                        Err(e),
+                        library,
+                        sender,
+                        Vec::new(),
+                        Settings::in_memory(),
+                        Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
+                    )
+                }
             };
+            app.manage(LibrarySender(sender));
             app.manage(Subtitles(subtitle_store));
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);

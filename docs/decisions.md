@@ -612,3 +612,22 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Remux-Knopf:** Ist eine einzelne Datei in den Details offen, heißt er „Remux all N ready“, weil er nicht die offene, sondern alle bereiten Dateien nimmt.
 - **Begründung:** Jeder Punkt betrifft einen häufigen Durchgang (Einlesen, Prüfen, Remux) und spart einen Klick, ein Suchen oder ein Missverständnis; siehe Audit.
 - **Folgen:** Toasts können eine Aktion tragen (`ToastAction`). Übertragen von Spuränderungen auf andere Dateien (Audit-Punkt 4) und die Punkte 6 und 7 sind nicht umgesetzt.
+
+## D36 – Dateiliste gebündelt senden, alte Jobs löschen
+
+*2026-11-23*
+
+- **Anlass:** Audit `audit/2026-11-22_ta07_performance.md`, P1, P2-a und N1. Messung im Fenster mit 451 Dateien: Der Analyse-Job war nach 12,2 s fertig, die Oberfläche hatte den Endstand erst nach 16,3 s.
+- **Entscheidung:**
+  - **`LibraryChanged` über einen Sammler** (`core/src/coalesce.rs`): Hintergrundarbeit (Analyse, Remux, Quick-Edit, TMDB-Abgleich) meldet eine Änderung nur noch mit `soon()`. Ein Sende-Thread schickt nach einer Ruhephase sofort, danach höchstens alle 150 ms, und am Ende immer den letzten Stand. Commands senden mit `now()` weiter sofort, bevor sie antworten.
+  - **Der Stand wird beim Senden gelesen:** Der Sender holt die Liste selbst unter dem Lock, während er die Sende-Sperre hält. Auf einen neueren Stand folgt so nie ein älterer (N1). Die Snapshots, die die Job-Kinds mitgeben, werden nicht mehr gesendet.
+  - **Alte Jobs:** Beim Start bleiben die neuesten 200 Jobs (`KEEP_JOBS`) und alle wartenden. Ältere beendete Jobs werden gelöscht, außer ein fehlgeschlagener oder unterbrochener Job, der der neueste seiner Datei bzw. seines Tool-Pakets ist (`subject`): Die Oberfläche zeigt ihn mit „Retry“.
+- **Begründung:**
+  - Die Webview wertet jedes Event als Skript aus (~15 ms je MB). Bei N Dateien schickte eine Analyse N wachsende Listen, also quadratisch viel. Gebündelt hängt die Zahl der Events von der Dauer ab, nicht von N.
+  - Teil-Events (nur geänderte Dateien, P1-b) wären wirksamer, brauchen aber eine zweite Event-Art und Zusammenführen im Frontend. Erst, wenn die Messung nach dieser Änderung noch Bedarf zeigt.
+  - Alte Jobs nach Alter statt Anzahl zu löschen könnte einen neueren Job einer Datei entfernen und einen älteren „failed“ stehen lassen; die Oberfläche nimmt den neuesten Job einer Datei als ihren Zustand. Gelöscht werden deshalb immer nur die ältesten.
+- **Folgen:**
+  - Zwischenstände der Hintergrundarbeit erscheinen bis zu 150 ms später; die Fußzeile „Analysis“ kann um so viel später enden.
+  - Fertige Jobs jenseits der neuesten 200 verschwinden aus der Jobliste. „Done“ einer Datei bleibt, es steht in der Liste, nicht im Job.
+  - `JobsChanged` sendet weiter bei jedem Fortschrittsschritt alle Jobs; die Tabelle bleibt aber klein.
+  - Die Job-Kinds bauen ihren Snapshot weiter unter dem Lock (einige ms je Datei bei großen Listen); ihn wegzulassen ändert die Schnittstelle von vier Kinds und bleibt offen.

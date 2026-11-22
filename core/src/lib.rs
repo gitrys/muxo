@@ -3,6 +3,7 @@
 //! This crate never depends on Tauri (see AGENTS.md); the Tauri layer in `src-tauri` only calls into it.
 
 pub mod analysis;
+pub mod coalesce;
 pub mod crash_log;
 pub mod db;
 pub mod edits;

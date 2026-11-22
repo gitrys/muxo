@@ -205,3 +205,16 @@ Einordnung je Befund: **nachgewiesen** (gemessen), **wahrscheinlich** (Teilmessu
 1. Messung im Fenster wie unter P1 beschrieben (Nutzer, ~10 Minuten).
 2. Bestätigt sie das Problem: Folgeplan für P1-a (klein, behebt auch N1) und P2-a (klein).
 3. P1-b und P2-b nur, wenn nach P1-a einzelne Events bei realistischen Listen noch spürbar sind.
+
+## Nachtrag 2026-11-23: Messung im Fenster und Umsetzung
+
+- **Messung** (Nutzer, Windows, Ordner mit 451 Dateien und 3436 Spuren):
+  - Fußzeile „Analysis“: 16 330 ms vom Hinzufügen bis zum Endstand in der Oberfläche; „Table shown after“: 30 ms `[VERIFIED: Bildschirmfoto]`.
+  - Analyse-Job 25 im Backend: 12,2 s (23:20:27,37 bis 23:20:39,59) `[VERIFIED: Tabelle jobs, muxo.log]`.
+  - Die Oberfläche lag am Ende also bis zu 4,1 s hinter dem Backend; darin steckt auch die nicht gemessene Zeit vor dem Jobstart (Suchen, Eintragen) `[INFERRED]`.
+  - Mit ~9 kB je Eintrag (7,6 Spuren je Datei, geschätzt) ergibt die Rechnung aus P1 rund 14 s Auswertung im Haupt-Thread, also eine Auslastung von rund 85 % über die ganze Analyse `[INFERRED]`. Ob die Liste bedienbar blieb, ist nicht festgehalten `[UNKNOWN]`.
+  - Das Backend brauchte 27 ms je Datei statt 14 ms bei den Fixtures. Ob das am Senden je Datei auf den Worker-Threads liegt oder an größeren Dateien, ist offen `[HYPOTHESIS]`; prüfbar mit derselben Messung nach P1-a.
+- **Umgesetzt** (D36):
+  - P1-a: `LibraryChanged` gebündelt über `core/src/coalesce.rs`; behebt auch N1.
+  - P2-a: alte Jobs beim Start löschen. Abweichend von der Lösung oben nicht nach Alter, sondern nur nach Anzahl (neueste 200), und ein fehlgeschlagener oder unterbrochener Job bleibt, solange er der neueste seiner Datei ist. Grund: Die Oberfläche nimmt den neuesten Job einer Datei als ihren Zustand.
+- **Offen:** Messung im Fenster nach P1-a mit denselben 451 Dateien; P1-b und P2-b nur, wenn sie danach noch Bedarf zeigt.

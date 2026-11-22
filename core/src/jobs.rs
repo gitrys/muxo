@@ -48,6 +48,10 @@ compile_error!(
     "Muxo needs panic = \"unwind\": the job worker catches job panics with catch_unwind (D20)."
 );
 
+/// How many of the newest jobs the start keeps in any case (D36). Older ended jobs are removed:
+/// every progress step reads and sends all jobs, so the table must not grow without end.
+pub const KEEP_JOBS: usize = 200;
+
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "jobs",
     steps: &[
@@ -230,7 +234,8 @@ struct Claimed {
 
 impl JobManager {
     /// Marks jobs that were running when the app stopped as interrupted (after their kind's
-    /// `recover`), starts the worker for queued jobs and announces the first snapshot.
+    /// `recover`), removes old ended jobs (see [`KEEP_JOBS`]), starts the worker for queued jobs
+    /// and announces the first snapshot.
     pub fn start(
         db: Arc<Db>,
         kinds: Vec<Arc<dyn JobKind>>,
@@ -248,6 +253,12 @@ impl JobManager {
             }),
         });
         inner.recover_interrupted()?;
+        match inner.remove_old_jobs() {
+            Ok(0) => {}
+            Ok(removed) => log::info!("Removed {removed} old jobs from the job list."),
+            // Only the list stays longer; the jobs themselves are not affected.
+            Err(e) => log::warn!("Removing old jobs failed, the job list keeps them: {e}"),
+        }
 
         let worker = thread::Builder::new()
             .name("muxo-jobs".to_owned())
@@ -480,6 +491,40 @@ impl Inner {
             })?;
         }
         Ok(())
+    }
+
+    /// Removes the ended jobs older than the newest [`KEEP_JOBS`]; returns how many. Queued jobs
+    /// stay. So does a failed or interrupted job that is the newest of its subject: the window
+    /// shows it with the file or tool, with "Retry" (D36).
+    ///
+    /// Only old jobs go, never a newer one while an older job of the same subject stays: the
+    /// window takes the newest job of a subject as its state.
+    fn remove_old_jobs(&self) -> Result<usize, AppError> {
+        let keep = i64::try_from(KEEP_JOBS).unwrap_or(i64::MAX);
+        self.db.write(|t| {
+            t.execute(
+                // A failed job followed by an old success goes with it; the test of the start
+                // checks that no stale "failed" stays behind.
+                "DELETE FROM jobs
+                 WHERE id < (SELECT id FROM jobs ORDER BY id DESC LIMIT 1 OFFSET ?1)
+                   AND state IN (?2, ?3, ?4, ?5)
+                   AND NOT (
+                       state IN (?3, ?5)
+                       AND subject IS NOT NULL
+                       AND NOT EXISTS (
+                           SELECT 1 FROM jobs AS newer
+                           WHERE newer.subject = jobs.subject AND newer.id > jobs.id
+                       )
+                   )",
+                params![
+                    keep - 1,
+                    JobState::Succeeded.as_str(),
+                    JobState::Failed.as_str(),
+                    JobState::Cancelled.as_str(),
+                    JobState::Interrupted.as_str()
+                ],
+            )
+        })
     }
 
     fn work(&self) {

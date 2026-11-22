@@ -431,6 +431,99 @@ fn after_a_restart_running_jobs_are_interrupted_and_queued_jobs_run() {
 }
 
 #[test]
+fn the_start_removes_old_ended_jobs_but_keeps_what_the_window_shows() {
+    let dir = TempDir::new("job-prune");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    let insert = |t: &rusqlite::Transaction<'_>,
+                  state: &str,
+                  subject: Option<&str>|
+     -> rusqlite::Result<u32> {
+        t.execute(
+            "INSERT INTO jobs (kind, title, subject, params, state, attempts, created_at, updated_at)
+             VALUES ('succeed', 'Old', ?1, '{}', ?2, 1, 0, 0)",
+            params![subject, state],
+        )?;
+        Ok(t.last_insert_rowid() as u32)
+    };
+    let old = db
+        .write(|t| {
+            let old = [
+                // The newest job of its file: the window shows "failed" with "Retry".
+                insert(t, "failed", Some("a.mkv"))?,
+                // Followed by a success, also old: both go, so no stale "failed" comes back.
+                insert(t, "failed", Some("b.mkv"))?,
+                insert(t, "succeeded", Some("b.mkv"))?,
+                // Followed by a newer job that stays: the older one goes.
+                insert(t, "interrupted", Some("c.mkv"))?,
+                // Without a subject nothing shows it; it goes like a success.
+                insert(t, "failed", None)?,
+                insert(t, "cancelled", None)?,
+                insert(t, "succeeded", None)?,
+                // Waiting jobs always stay (this one runs after the start).
+                insert(t, "queued", None)?,
+            ];
+            insert(t, "succeeded", Some("c.mkv"))?;
+            for _ in 1..muxo_core::jobs::KEEP_JOBS {
+                insert(t, "succeeded", None)?;
+            }
+            Ok(old)
+        })
+        .unwrap();
+    let [
+        a_failed,
+        b_failed,
+        b_succeeded,
+        c_interrupted,
+        failed,
+        cancelled,
+        succeeded,
+        queued,
+    ] = old;
+
+    let jobs = start(Arc::clone(&db));
+    let ids: Vec<u32> = jobs
+        .manager
+        .snapshot()
+        .unwrap()
+        .jobs
+        .iter()
+        .map(|j| j.id)
+        .collect();
+    for kept in [a_failed, queued] {
+        assert!(ids.contains(&kept), "job {kept} was removed");
+    }
+    for removed in [
+        b_failed,
+        b_succeeded,
+        c_interrupted,
+        failed,
+        cancelled,
+        succeeded,
+    ] {
+        assert!(!ids.contains(&removed), "job {removed} was kept");
+    }
+    assert_eq!(ids.len(), muxo_core::jobs::KEEP_JOBS + 2);
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, queued) == Some(JobState::Succeeded)
+    });
+    jobs.manager.shutdown();
+
+    // The next start: the waiting job has ended meanwhile and is old now, so it goes too.
+    let jobs = start(Arc::clone(&db));
+    let ids: Vec<u32> = jobs
+        .manager
+        .snapshot()
+        .unwrap()
+        .jobs
+        .iter()
+        .map(|j| j.id)
+        .collect();
+    assert!(ids.contains(&a_failed) && !ids.contains(&queued));
+    assert_eq!(ids.len(), muxo_core::jobs::KEEP_JOBS + 1);
+    jobs.manager.shutdown();
+}
+
+#[test]
 fn run_cancellable_stops_a_running_program() {
     // A program that runs for about 30 seconds on each system.
     let (program, args): (PathBuf, Vec<&str>) = if cfg!(windows) {
