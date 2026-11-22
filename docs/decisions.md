@@ -532,3 +532,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Umgebungsvariablen `MUXO_*` bleiben für Entwicklung und Tests; ein gewählter Ordner geht ihnen vor.
   - Der Ausgabeordner bleibt in der Remux-Leiste (D27) und steht nicht zusätzlich in den Einstellungen.
   - Ob der Ordnerdialog unter Linux (Wayland) sauber öffnet, zeigt der Fenstertest; er ist derselbe wie beim Ausgabeordner.
+
+## D31 – Ausschlüsse beim Einlesen (MVP 7b)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Zwei Listen in den Einstellungen (Settings › Files › Exclusions): **Ordnernamen** und **Dateinamen**. Ein Eintrag gilt für den ganzen Namen, ohne Groß-/Kleinschreibung; `*` steht für beliebig viele Zeichen, `?` für eines (Entscheidung des Nutzers: Platzhalter statt der regulären Ausdrücke der alten App). Ohne Platzhalter ist ein Eintrag ein genauer Name: „Extras“ trifft nicht „Extras.Collection“ (so auch die alte App seit ihrer Migration der Ordnerliste).
+  - **Standard** aus der alten App: Ordner `Extras`, `Sample`, `samples`, `Behind the Scenes`, `Featurettes`, `bonus disc`, `.recyclebin`, `.trashes`; Dateien `*sample*`, `*trailer*`, `*behindthescenes*`, `._*`, `*extras*`. Ohne „Specials“ (Entscheidung des Nutzers: Muxo erkennt Staffel 0 als Specials, D18) und ohne die Endungen anderer Dateien (`.nfo`, `.txt`, Bilder), weil nur Videos eingelesen werden.
+  - Die Ausschlüsse gelten nur **innerhalb** hinzugefügter Ordner. Was der Nutzer selbst wählt oder hineinzieht, kommt immer in die Liste, auch ein Ordner namens „Extras“ (seine Unterordner dann nach denselben Regeln). Dateien, die schon in der Liste stehen, bleiben.
+  - Die Meldung nach dem Hinzufügen nennt, wie viele Dateien und Ordner ausgelassen wurden („Left out by the exclusions: 2 files and 1 folder.“). Ein ausgelassener Ordner wird nicht betreten, seine Dateien werden also nicht gezählt; eine Datei, die zugleich selbst gewählt wurde, zählt als hinzugefügt.
+  - Speichern in `settings` (Schlüssel `exclusions`), bei jeder Änderung einer Liste; Einträge werden getrimmt, leere und doppelte (ohne Groß-/Kleinschreibung) fallen weg, Einträge mit `/` oder `\` oder über 200 Zeichen werden abgelehnt. Unlesbare gespeicherte Listen gelten als Standard.
+- **Begründung:**
+  - Inventar 1.2; Laufwerke mit Filmen enthalten oft Extras, Samples und Trailer, die nicht bearbeitet werden sollen.
+  - Platzhalter versteht man ohne Regex-Kenntnisse, sie brauchen keine neue Dependency und gelten für beide Listen gleich.
+- **Folgen:** Wer aus der alten App Regex-Muster kennt, muss sie umschreiben (`.*sample.*` → `*sample*`); eine Übernahme alter Einstellungen gibt es nicht.

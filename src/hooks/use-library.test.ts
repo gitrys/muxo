@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { AddPathsResult } from "@/bindings";
 
 // The hook module imports the Tauri bindings; describeAdded itself needs none of them.
 vi.mock("@/bindings", () => ({ commands: {}, events: {}, VIDEO_EXTENSIONS: [] }));
@@ -6,28 +7,38 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const { describeAdded, describeReanalysed } = await import("./use-library");
 
+const result = (fields: Partial<AddPathsResult>): AddPathsResult => ({
+  added: 0,
+  alreadyListed: 0,
+  skipped: [],
+  excludedFiles: 0,
+  excludedFolders: 0,
+  ...fields,
+});
+
 describe("describeAdded", () => {
   it("names added and already listed files", () => {
-    expect(describeAdded({ added: 3, alreadyListed: 1, skipped: [] })).toBe(
-      "Added 3 files. 1 file was already listed.",
-    );
-    expect(describeAdded({ added: 1, alreadyListed: 2, skipped: [] })).toBe(
-      "Added 1 file. 2 files were already listed.",
-    );
+    expect(describeAdded(result({ added: 3, alreadyListed: 1 }))).toBe("Added 3 files. 1 file was already listed.");
+    expect(describeAdded(result({ added: 1, alreadyListed: 2 }))).toBe("Added 1 file. 2 files were already listed.");
   });
 
   it("lists the paths that could not be read", () => {
     expect(
-      describeAdded({
-        added: 2,
-        alreadyListed: 0,
-        skipped: [{ path: "D:\\System Volume Information", reason: "Access is denied." }],
-      }),
+      describeAdded(
+        result({ added: 2, skipped: [{ path: "D:\\System Volume Information", reason: "Access is denied." }] }),
+      ),
     ).toBe("Added 2 files. 1 path could not be read: D:\\System Volume Information (Access is denied.)");
   });
 
+  it("counts what the exclusions left out", () => {
+    expect(describeAdded(result({ added: 4, excludedFiles: 2, excludedFolders: 1 }))).toBe(
+      "Added 4 files. Left out by the exclusions: 2 files and 1 folder.",
+    );
+    expect(describeAdded(result({ excludedFiles: 1 }))).toBe("Left out by the exclusions: 1 file.");
+  });
+
   it("says so when nothing was found", () => {
-    expect(describeAdded({ added: 0, alreadyListed: 0, skipped: [] })).toBe("No video files found.");
+    expect(describeAdded(result({}))).toBe("No video files found.");
   });
 });
 

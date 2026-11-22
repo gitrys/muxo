@@ -15,7 +15,7 @@ use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
-use muxo_core::scan::SkippedPath;
+use muxo_core::scan::{Exclusions, SkippedPath};
 use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
 use muxo_core::settings::Settings;
 use muxo_core::tmdb::{
@@ -85,6 +85,10 @@ pub struct AddPathsResult {
     pub already_listed: u32,
     /// Folders or paths that could not be searched; the rest was added.
     pub skipped: Vec<SkippedPath>,
+    /// Video files left out by the exclusions (D31).
+    pub excluded_files: u32,
+    /// Folders left out by the exclusions, not searched.
+    pub excluded_folders: u32,
 }
 
 #[tauri::command]
@@ -100,24 +104,28 @@ fn library_snapshot(library: State<'_, SharedLibrary>) -> Result<LibrarySnapshot
     Ok(library::lock(&library).snapshot())
 }
 
-/// Adds files and folders (folders searched in all depths for video files, D17). Returns once the
-/// files are listed; the analysis continues in the background and reports each file with
-/// `LibraryChanged`.
+/// Adds files and folders (folders searched in all depths for video files, D17, without what the
+/// exclusions name, D31). Returns once the files are listed; the analysis continues in the
+/// background and reports each file with `LibraryChanged`.
 #[tauri::command]
 #[specta::specta]
 async fn add_paths(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
     jobs: State<'_, Jobs>,
     secrets: State<'_, SharedSecrets>,
     paths: Vec<String>,
 ) -> Result<AddPathsResult, AppError> {
     let library = Arc::clone(&library);
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let exclusions = lock_settings(&settings).exclusions().clone();
 
-    let found = tauri::async_runtime::spawn_blocking(move || scan::collect_video_files(&paths))
-        .await
-        .map_err(|e| AppError::Internal(format!("Searching the folders failed: {e}.")))?;
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        scan::collect_video_files_excluding(&paths, &exclusions)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Searching the folders failed: {e}.")))?;
 
     let (added, snapshot) = {
         let mut guard = library::lock(&library);
@@ -129,10 +137,36 @@ async fn add_paths(
         added: count(added.added),
         already_listed: count(added.already_listed),
         skipped: found.skipped,
+        excluded_files: count(found.excluded_files),
+        excluded_folders: count(found.excluded_folders),
     };
     start_analysis(&app, &jobs, Arc::clone(&library), added.to_analyze);
     start_tmdb_lookup(&jobs, &library, &secrets);
     Ok(result)
+}
+
+/// What the folder search leaves out (D31).
+#[tauri::command]
+#[specta::specta]
+fn exclusions(settings: State<'_, SharedSettings>) -> Result<Exclusions, AppError> {
+    Ok(lock_settings(&settings).exclusions().clone())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn default_exclusions() -> Result<Exclusions, AppError> {
+    Ok(Exclusions::default())
+}
+
+/// Checks and saves the exclusions; returns them as kept (trimmed, without repeats). Files
+/// already in the list stay.
+#[tauri::command]
+#[specta::specta]
+fn set_exclusions(
+    settings: State<'_, SharedSettings>,
+    exclusions: Exclusions,
+) -> Result<Exclusions, AppError> {
+    lock_settings(&settings).set_exclusions(&exclusions)
 }
 
 /// Removes files from the list (not from the disk). Returns how many were listed.
@@ -866,6 +900,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             app_info,
             library_snapshot,
             add_paths,
+            exclusions,
+            default_exclusions,
+            set_exclusions,
             remove_files,
             reanalyze_files,
             set_original_language,

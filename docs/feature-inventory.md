@@ -18,7 +18,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 1.1 | Dateien und Ordner per Dialog oder Drag & Drop hinzufügen | `add-media-buttons.tsx`, `main-drop-surface.tsx`, `scan-directory` | MVP | Dieselben 24 Videoendungen wie die alte App (D17); Ordner in allen Tiefen, unlesbare Ordner werden übersprungen und gemeldet |
-| 1.2 | Ordner rekursiv durchsuchen, mit Ausschlüssen für Ordner und Dateinamenmuster | `exclusions-card.tsx`, `ignored_directories`, `ignored_filename_patterns` | MVP | |
+| 1.2 | Ordner rekursiv durchsuchen, mit Ausschlüssen für Ordner und Dateinamenmuster | `exclusions-card.tsx`, `ignored_directories`, `ignored_filename_patterns` | MVP | Rekursiv seit 1a (D17); Ausschlüsse in 7b mit Platzhaltern statt Regex, ohne „Specials“, nur innerhalb hinzugefügter Ordner (D31) |
 | 1.3 | Warteschlange getrennt nach Filmen und Serien, Serien nach Staffeln gruppiert | `main-queue.tsx`, `group-videos-by-series.ts` | MVP | Nötig für die Originalsprache je Serie (4.3); Erkennung siehe D18 (seit MVP 1b) |
 | 1.4 | Suche in der Warteschlange, erledigte Dateien ein- und ausblenden | `main-queue.tsx` („Search queue“, „Show done“) | MVP | Suche seit MVP 1b; „Show done“/„Clear done“ mit dem Remux (MVP 4), weil es vorher keine erledigten Dateien gibt; umgesetzt in 4b: standardmäßig ausgeblendet, Leiste unter der Liste (D27, Nachtrag 4b) |
 | 1.5 | Mehrfachauswahl: Strg/Umschalt-Klick, Strg+A, Esc, Pfeiltasten | `use-queue-multi-select.ts`, `keyboard-shortcuts.ts` | MVP | Tastaturbedienung laut Brief; seit MVP 1b |

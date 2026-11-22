@@ -1,6 +1,7 @@
-//! Settings of the app that are not rules (D27, D30): the output folder of the remux, the folders
-//! chosen for the tools and the TMDB limits. Kept in the `settings` table as key and JSON value,
-//! so new settings need no migration; without a database (D16) they live in memory only.
+//! Settings of the app that are not rules (D27, D30, D31): the output folder of the remux, the
+//! folders chosen for the tools, the TMDB limits and the exclusions of the folder search. Kept in
+//! the `settings` table as key and JSON value, so new settings need no migration; without a
+//! database (D16) they live in memory only.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use serde::de::DeserializeOwned;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::scan::Exclusions;
 use crate::tmdb::TmdbLimits;
 use crate::tools::{self, ToolFolders, ToolPackage};
 
@@ -25,6 +27,7 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
 const OUTPUT_DIR: &str = "output_dir";
 const TOOL_FOLDERS: &str = "tool_folders";
 const TMDB_LIMITS: &str = "tmdb_limits";
+const EXCLUSIONS: &str = "exclusions";
 
 #[derive(Debug, Default)]
 pub struct Settings {
@@ -32,6 +35,7 @@ pub struct Settings {
     output_dir: Option<PathBuf>,
     tool_folders: ToolFolders,
     tmdb_limits: TmdbLimits,
+    exclusions: Exclusions,
 }
 
 impl Settings {
@@ -49,11 +53,15 @@ impl Settings {
         let tmdb_limits = read::<TmdbLimits>(&db, TMDB_LIMITS)?
             .filter(|limits| limits.check().is_ok())
             .unwrap_or_default();
+        let exclusions = read::<Exclusions>(&db, EXCLUSIONS)?
+            .and_then(|lists| lists.checked().ok())
+            .unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
             tool_folders,
             tmdb_limits,
+            exclusions,
         })
     }
 
@@ -114,6 +122,19 @@ impl Settings {
         self.write(TMDB_LIMITS, &limits)?;
         self.tmdb_limits = limits;
         Ok(limits)
+    }
+
+    /// What the folder search leaves out (D31); the default lists until the user changes them.
+    pub fn exclusions(&self) -> &Exclusions {
+        &self.exclusions
+    }
+
+    /// Cleans, checks and saves the exclusions; returns them as kept.
+    pub fn set_exclusions(&mut self, exclusions: &Exclusions) -> Result<Exclusions, AppError> {
+        let exclusions = exclusions.checked()?;
+        self.write(EXCLUSIONS, &exclusions)?;
+        self.exclusions = exclusions.clone();
+        Ok(exclusions)
     }
 
     /// Saves one setting; without a database only the memory changes.

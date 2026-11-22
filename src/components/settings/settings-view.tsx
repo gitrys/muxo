@@ -7,6 +7,7 @@ import type { useTools } from "@/hooks/use-tools";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 import { DuplicatesEditor } from "./duplicates-editor";
+import { ExclusionsSettings } from "./exclusions-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { ProfilesEditor } from "./profiles-editor";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
@@ -16,25 +17,36 @@ import { TrackNamesEditor } from "./track-names-editor";
 
 type Rules = ReturnType<typeof useRules>;
 
-/** A page of the settings: one of the rule pages, or a service (D29, D30). */
-export type SettingsPage = RulePage | ServicePage;
+/** A page of the settings: one of the rule pages, or one that saves on its own (D29–D31). */
+export type SettingsPage = RulePage | OtherPage;
 
-type ServicePage = "tmdb" | "tools";
+type OtherPage = "exclusions" | "tmdb" | "tools";
 
-const SERVICE_PAGES: { id: ServicePage; title: string; description: string }[] = [
+/** The pages outside the rules, in the order of their groups in the navigation. */
+const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: string }[] = [
+  {
+    id: "exclusions",
+    group: "Files",
+    title: "Exclusions",
+    description: "What Muxo leaves out when you add a folder: folders such as extras and files such as samples.",
+  },
   {
     id: "tmdb",
+    group: "Services",
     title: "TMDB",
     description:
       "The Movie Database gives the original language of films and series, for the proposals. It needs your own free API key.",
   },
   {
     id: "tools",
+    group: "Services",
     title: "Tools",
     description:
       "Where Muxo takes MKVToolNix and ffmpeg from. By default it finds them by itself; choose a folder to use your own.",
   },
 ];
+
+const OTHER_GROUPS = [...new Set(OTHER_PAGES.map((p) => p.group))];
 
 function NavEntry({
   title,
@@ -72,7 +84,7 @@ function NavEntry({
 /**
  * The settings: navigation on the left, the chosen page on the right. Rule pages share one draft
  * and a bar to save it (D26: saved on purpose, since a change makes every proposal again); a dot
- * marks the pages with unsaved changes. Service pages (TMDB, D29) save on their own. The page is
+ * marks the pages with unsaved changes. The other pages (exclusions, services) save on their own. The page is
  * kept by the app, so it stays chosen when the tab changes.
  */
 export function SettingsView({
@@ -88,9 +100,9 @@ export function SettingsView({
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
 }) {
-  const servicePage = SERVICE_PAGES.find((p) => p.id === page) ?? null;
-  const rulePage = servicePage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
-  const heading = rulePage ?? servicePage ?? SERVICE_PAGES[0];
+  const otherPage = OTHER_PAGES.find((p) => p.id === page) ?? null;
+  const rulePage = otherPage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
+  const heading = rulePage ?? otherPage ?? OTHER_PAGES[0];
   return (
     <div className="flex min-h-full">
       <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 border-r px-3 py-4">
@@ -108,18 +120,22 @@ export function SettingsView({
             />
           ))}
         </ul>
-        <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Services</h3>
-        <ul className="flex flex-col gap-0.5">
-          {SERVICE_PAGES.map((entry) => (
-            <NavEntry
-              key={entry.id}
-              title={entry.title}
-              chosen={entry.id === page}
-              unsaved={false}
-              onClick={() => onPage(entry.id)}
-            />
-          ))}
-        </ul>
+        {OTHER_GROUPS.map((group) => (
+          <div key={group} className="contents">
+            <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{group}</h3>
+            <ul className="flex flex-col gap-0.5">
+              {OTHER_PAGES.filter((entry) => entry.group === group).map((entry) => (
+                <NavEntry
+                  key={entry.id}
+                  title={entry.title}
+                  chosen={entry.id === page}
+                  unsaved={false}
+                  onClick={() => onPage(entry.id)}
+                />
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -127,7 +143,9 @@ export function SettingsView({
           <div className="flex max-w-[52rem] flex-col gap-5">
             <header className="flex items-start gap-3">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-xs text-muted-foreground">{rulePage === null ? "Services" : "Rules"}</span>
+                <span className="text-xs text-muted-foreground">
+                  {rulePage === null ? (otherPage ?? OTHER_PAGES[0]).group : "Rules"}
+                </span>
                 <h2 className="text-xl font-bold">{heading.title}</h2>
                 <p className="text-sm text-muted-foreground">{heading.description}</p>
               </div>
@@ -136,11 +154,7 @@ export function SettingsView({
               )}
             </header>
             {rulePage === null ? (
-              servicePage?.id === "tools" ? (
-                <ToolsSettings tools={tools} />
-              ) : (
-                <TmdbSettings tmdb={tmdb} />
-              )
+              <OtherPageContent page={otherPage?.id ?? OTHER_PAGES[0].id} tmdb={tmdb} tools={tools} />
             ) : rules.draft === null ? (
               rules.error === null && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -157,6 +171,25 @@ export function SettingsView({
       </div>
     </div>
   );
+}
+
+function OtherPageContent({
+  page,
+  tmdb,
+  tools,
+}: {
+  page: OtherPage;
+  tmdb: ReturnType<typeof useTmdb>;
+  tools: ReturnType<typeof useTools>;
+}) {
+  switch (page) {
+    case "exclusions":
+      return <ExclusionsSettings />;
+    case "tmdb":
+      return <TmdbSettings tmdb={tmdb} />;
+    case "tools":
+      return <ToolsSettings tools={tools} />;
+  }
 }
 
 /** Resets after a second click, since it replaces every rule. */

@@ -10,11 +10,19 @@ export const commands = {
 	/**  The current file list, for the first render; later changes arrive as `LibraryChanged`. */
 	librarySnapshot: (options?: InvokeOptions) => typedError<LibrarySnapshot_Serialize, AppError>(__TAURI_INVOKE("library_snapshot", undefined, options)),
 	/**
-	 *  Adds files and folders (folders searched in all depths for video files, D17). Returns once the
-	 *  files are listed; the analysis continues in the background and reports each file with
-	 *  `LibraryChanged`.
+	 *  Adds files and folders (folders searched in all depths for video files, D17, without what the
+	 *  exclusions name, D31). Returns once the files are listed; the analysis continues in the
+	 *  background and reports each file with `LibraryChanged`.
 	 */
 	addPaths: (paths: string[], options?: InvokeOptions) => typedError<AddPathsResult, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
+	/**  What the folder search leaves out (D31). */
+	exclusions: (options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("exclusions", undefined, options)),
+	defaultExclusions: (options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("default_exclusions", undefined, options)),
+	/**
+	 *  Checks and saves the exclusions; returns them as kept (trimmed, without repeats). Files
+	 *  already in the list stay.
+	 */
+	setExclusions: (exclusions: Exclusions, options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("set_exclusions", { exclusions }, options)),
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
 	/**
@@ -170,6 +178,10 @@ export type AddPathsResult = {
 	alreadyListed: number,
 	/**  Folders or paths that could not be searched; the rest was added. */
 	skipped: SkippedPath[],
+	/**  Video files left out by the exclusions (D31). */
+	excludedFiles: number,
+	/**  Folders left out by the exclusions, not searched. */
+	excludedFolders: number,
 };
 
 /**
@@ -236,6 +248,17 @@ export type Decision_Serialize = {
 	reason: string | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
+};
+
+/**
+ *  What the folder search leaves out (Inventar 1.2, D31): subfolders and files whose name matches
+ *  an entry. An entry is compared with the whole name, without case; `*` stands for any number of
+ *  characters, `?` for one. Without them an entry is an exact name, so "Extras" does not match
+ *  "Extras.Collection".
+ */
+export type Exclusions = {
+	folders: string[],
+	files: string[],
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;

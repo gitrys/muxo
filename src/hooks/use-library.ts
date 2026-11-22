@@ -27,6 +27,11 @@ export function describeAdded(result: AddPathsResult): string {
   if (result.alreadyListed > 0) {
     parts.push(`${plural(result.alreadyListed, "file was", "files were")} already listed.`);
   }
+  const excluded = [
+    result.excludedFiles > 0 ? plural(result.excludedFiles, "file", "files") : null,
+    result.excludedFolders > 0 ? plural(result.excludedFolders, "folder", "folders") : null,
+  ].filter((part) => part !== null);
+  if (excluded.length > 0) parts.push(`Left out by the exclusions: ${excluded.join(" and ")}.`);
   if (result.skipped.length > 0) {
     const list = result.skipped.map((s) => `${s.path} (${s.reason})`).join("; ");
     parts.push(`${plural(result.skipped.length, "path", "paths")} could not be read: ${list}`);

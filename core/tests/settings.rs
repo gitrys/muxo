@@ -188,3 +188,37 @@ fn tmdb_limits_are_checked_and_survive_a_restart() {
         .unwrap();
     assert_eq!(Settings::load(open(&dir.0)).unwrap().tmdb_limits(), base);
 }
+
+#[test]
+fn exclusions_start_with_the_defaults_and_survive_a_restart() {
+    use muxo_core::scan::Exclusions;
+    let dir = TempDir::new("settings-exclusions");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.exclusions(), &Exclusions::default());
+    assert!(
+        !settings
+            .exclusions()
+            .folders
+            .iter()
+            .any(|f| f == "Specials")
+    );
+
+    let kept = settings
+        .set_exclusions(&Exclusions {
+            folders: vec![" Specials ".into(), "specials".into()],
+            files: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(kept.folders, vec!["Specials".to_owned()]);
+    message(settings.set_exclusions(&Exclusions {
+        folders: vec!["a/b".into()],
+        files: Vec::new(),
+    }));
+    assert_eq!(
+        settings.exclusions(),
+        &kept,
+        "refused input changes nothing"
+    );
+    drop(settings);
+    assert_eq!(Settings::load(open(&dir.0)).unwrap().exclusions(), &kept);
+}

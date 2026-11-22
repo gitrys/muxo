@@ -427,3 +427,57 @@ fn a_chosen_folder_is_the_only_place_muxo_looks() {
     let (_, source) = locator.locate(&mkvmerge::TOOL).unwrap();
     assert_ne!(source, ToolSource::Setting);
 }
+
+// --- Exclusions of the folder search (D31) ---------------------------------------------------------
+
+#[test]
+fn exclusions_leave_out_named_subfolders_and_files_but_never_a_chosen_path() {
+    let root = std::env::temp_dir().join(format!("muxo-exclusions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let file = |relative: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        path
+    };
+    let movie = file("Movie (2020)/Movie (2020).mkv");
+    let sample = file("Movie (2020)/movie-sample.mkv");
+    file("Movie (2020)/Extras/Interview.mkv");
+    file("Movie (2020)/Extras/Deeper/Scene.mkv");
+    let collection = file("Movie (2020)/Extras.Collection/Part.mkv");
+    let special = file("Show/Specials/Show S00E01.mkv");
+    let chosen_sample = file("Trailers/Movie.Trailer.mkv");
+
+    let exclusions = scan::Exclusions::default();
+    let result = scan::collect_video_files_excluding(
+        &[
+            root.clone(),
+            root.join("Movie (2020)/Extras"),
+            chosen_sample.clone(),
+        ],
+        &exclusions,
+    );
+    // The chosen "Extras" folder is searched, its subfolders by the same rules; a chosen file is
+    // added whatever its name. Specials are not left out by default.
+    let mut expected = vec![
+        movie.clone(),
+        collection.clone(),
+        root.join("Movie (2020)/Extras/Interview.mkv"),
+        root.join("Movie (2020)/Extras/Deeper/Scene.mkv"),
+        special.clone(),
+        chosen_sample.clone(),
+    ];
+    expected.sort();
+    assert_eq!(result.files, expected);
+    // "movie-sample.mkv"; the trailer inside the root is chosen itself, so it counts as added.
+    // Left out as a folder: "Extras" inside the root.
+    assert_eq!(result.excluded_files, 1);
+    assert_eq!(result.excluded_folders, 1);
+    assert!(!result.files.contains(&sample));
+
+    // Without exclusions everything is found, as before.
+    let all = scan::collect_video_files(std::slice::from_ref(&root));
+    assert_eq!(all.files.len(), 7);
+    assert_eq!((all.excluded_files, all.excluded_folders), (0, 0));
+    std::fs::remove_dir_all(&root).unwrap();
+}
