@@ -320,3 +320,41 @@ fn subtitles_are_named_by_kind_and_language() {
         ])
     );
 }
+
+// --- Language correction, duplicate formats (D25) --------------------------------------------
+
+#[test]
+fn of_two_formats_with_one_name_the_srt_stays() {
+    // Subtitles 2 (SRT) and 3 (ASS), both "Full English".
+    let p = proposal::propose(
+        &with_original("movies/test-formats.mkv", 1),
+        &RuleSet::default(),
+    );
+    assert!(get(&p, 2).keep);
+    assert!(!get(&p, 3).keep);
+    assert_eq!(
+        get(&p, 3).keep_reason,
+        "Removed: track 2 has the same name and language in a preferred format (SRT)"
+    );
+}
+
+#[test]
+fn titles_name_the_language_of_untagged_tracks() {
+    // 1 und "English 5.1", 2 ger "English 2.0" (wrong tag), 3 und "Deutsch", 4 eng "Deutsch Full",
+    // 5 und without title.
+    let p = proposal::propose(&tracks_of("edge/untagged.mkv"), &RuleSet::default());
+    let language = |id: u32| get(&p, id).language.value.clone();
+    assert_eq!(language(1).as_deref(), Some("en"));
+    assert_eq!(
+        language(2).as_deref(),
+        Some("de"),
+        "a language in the file stays"
+    );
+    assert_eq!(language(3).as_deref(), Some("de"));
+    assert_eq!(language(4).as_deref(), Some("en"));
+    assert_eq!(language(5), None);
+    assert_eq!(
+        get(&p, 3).language.reason.as_deref(),
+        Some("Title contains \"deutsch\"")
+    );
+}

@@ -366,3 +366,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Fast jede Spur bekommt einen neuen Namen; die Spalte „Changes“ zeigt das.
   - Ob mkvmerge bei echten Dateien „DTS-HD Master Audio“ oder „TrueHD Atmos“ meldet, zeigen die synthetischen Testdateien nicht; die Formattabelle enthält diese Namen für den Fall. Sonst folgt eine Erkennung über ffprobe (`profile`).
   - Vorlagen, Tabellen und die Video-Regel werden mit dem Regel-Editor (3d) einstellbar.
+
+## D25 – Sprachkorrektur, Dub-Filter, doppelte Formate (MVP 3b-2)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - **Sprachkorrektur:** Audio- und Untertitelspuren ohne Sprache (`und`) bekommen die Sprache, deren Schlüsselwort der Titel als ganzes Wort enthält; die erste passende Regel gilt, Video nie, eine Sprache in der Datei bleibt (auch eine falsche). Reihenfolge für die eigene Sprache einer Spur: von Hand, Datei, Korrektur (`proposal::own_language_of`). Die korrigierte Sprache zählt für Platz, Behalten, Original-Flag, Cue-Vergleich und Namen; die Begründung nennt das Schlüsselwort.
+  - **Dub-Filter:** Untertitel mit einem Dub-Schlüsselwort im Titel werden entfernt, außer von Hand behalten.
+  - **Doppelte Formate:** Von den Untertiteln, die die Regeln behalten, mit gleichem vorgeschlagenem Namen und gleicher Sprache bleibt einer: das Format mit dem besten Rang, bei gleichem Rang (oder ohne Rang) der erste in der Datei. Von Hand behaltene Spuren bleiben außen vor. Die Begründung unterscheidet „in a preferred format (SRT)“ und „same … format and comes first“ (ein Test hat die irreführende erste Fassung gezeigt).
+  - Standardwerte = die Einstellungen des Nutzers aus der alten App: Schlüsselwörter für en, de, fr, es, it, ja; Dub „(dub)“, „dubbed“, „dubtitle“; Priorität SRT > ASS > PGS > VobSub > SSA; Formatnamen SubRip/SRT → SRT, SubStationAlpha → ASS, HDMV PGS → PGS, VobSub → VobSub.
+- **Begründung:**
+  - Wie in der alten App (Inventar 5.3–5.5), mit ganzen Wörtern überall (D22).
+  - Der SDH-Doppelfilter der alten App war beim Nutzer abgeschaltet und entfällt; „unranked: remove all“ ebenso (der Nutzer hatte „keep first“).
+- **Folgen:**
+  - mkvmerge meldet ASS und SSA beide als „SubStationAlpha“; Muxo zählt beide als ASS. Getrennt ginge es nur mit der Codec-ID in der Analyse.
+  - Zwei verschiedene Untertitel gleicher Sprache und Art (z. B. zwei deutsche Full-SRT aus verschiedenen Quellen) heißen nach den Vorlagen gleich, also bleibt nur der erste – wie in der alten App. Wer beide will, behält den zweiten von Hand.
+  - „HDMV PGS“ und „VobSub“ als mkvmerge-Namen sind nicht mit Testdateien belegt (PGS lässt sich nicht synthetisch erzeugen).

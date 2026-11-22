@@ -24,9 +24,9 @@
   - [x] Erneut analysieren: Umgebungsfehler beim Start und nach einer Tool-Installation, Knopf „Re-analyse“ (D19, Nachtrag)
 - [ ] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
   - [x] 3a: Regel-Engine: Profile, Behalten/Entfernen, Reihenfolge, Flags und Begründungen; Anzeige in der Spurtabelle (D22)
-  - [ ] 3b: Namen und Zusatzregeln
+  - [x] 3b: Namen und Zusatzregeln
     - [x] 3b-1: Spurnamen aus Vorlagen (Video, Audio, Untertitel; Sprach-, Codec- und Kanalnamen) (D24)
-    - [ ] 3b-2: Sprachkorrektur bei `und` aus dem Titel, Dub-Filter, doppelte Formate
+    - [x] 3b-2: Sprachkorrektur bei `und` aus dem Titel, Dub-Filter, doppelte Formate (D25)
   - [x] 3c: Manuelle Änderungen
     - [x] 3c-1: Originalsprache von Hand für Datei, Serie und Auswahl (D22, Nachtrag)
     - [x] 3c-2: Änderungen je Spur

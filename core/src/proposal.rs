@@ -11,7 +11,8 @@ use crate::edits::{FileEdits, TrackChange, TrackEdits};
 use crate::language::{self, LanguageTag};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::rules::{
-    self, ForcedByCues, Keywords, LanguageRef, Naming, Profile, RuleSet, SubtitleKind, VideoNaming,
+    self, Keywords, LanguageCorrection, LanguageRef, Naming, Profile, RuleSet, SubtitleDuplicates,
+    SubtitleKind, VideoNaming,
 };
 
 /// The reason of every value the user set.
@@ -137,7 +138,7 @@ pub fn propose_with(
         None => original_language(tracks),
     };
     let (profile, profile_reason) = choose_profile(rules, original.as_ref());
-    let cue_hints = forced_by_cues(tracks, rules.forced_by_cues, edits);
+    let cue_hints = forced_by_cues(tracks, rules, edits);
 
     let no_edits = TrackEdits::default();
     let mut infos: Vec<Info<'_>> = tracks
@@ -150,6 +151,7 @@ pub fn propose_with(
                 index,
                 original.as_ref(),
                 &rules.keywords,
+                &rules.language_corrections,
                 &cue_hints,
                 manual,
             )
@@ -168,7 +170,7 @@ pub fn propose_with(
                     TrackKind::Video | TrackKind::Other => None,
                 };
             }
-            decide_keep(&infos, profile, rules.remove_unlisted)
+            decide_keep(&infos, profile, rules)
         }
         // Without a profile the tracks stay as they are, apart from the user's changes.
         None => infos
@@ -281,6 +283,10 @@ struct Info<'a> {
     index: usize,
     /// What the user set for the track; empty when nothing.
     manual: &'a TrackEdits,
+    /// The track's own language: the user's, else the file's, else one its title names (D25).
+    own: Option<LanguageTag>,
+    /// Why `own` comes from the title, when it does.
+    corrected: Option<String>,
     /// The track's language; an audio track without one counts as the original language.
     language: Option<LanguageTag>,
     /// Subtitles: kind and why.
@@ -302,16 +308,14 @@ impl<'a> Info<'a> {
         index: usize,
         original: Option<&LanguageTag>,
         keywords: &Keywords,
+        corrections: &[LanguageCorrection],
         cue_hints: &HashMap<u32, String>,
         manual: &'a TrackEdits,
     ) -> Info<'a> {
-        let own_language = manual
-            .language
-            .clone()
-            .or_else(|| language::of_track(track));
-        let language = match (&own_language, track.kind) {
+        let (own, corrected) = own_language_of(track, manual, corrections);
+        let language = match (&own, track.kind) {
             (None, TrackKind::Audio) => original.cloned(),
-            _ => own_language,
+            _ => own.clone(),
         };
         let title = track.name.as_deref().unwrap_or("");
         let sdh_hint =
@@ -328,6 +332,8 @@ impl<'a> Info<'a> {
             track,
             index,
             manual,
+            own,
+            corrected,
             language,
             subtitle_kind,
             sdh_hint,
@@ -401,30 +407,34 @@ impl<'a> Info<'a> {
         }
     }
 
-    /// The track's own language: the user's, else the file's (canonical); unlike `language`
-    /// never the guessed original language of an audio track without one.
+    /// The track's own language (see `own_language_of`); unlike `language` never the guessed
+    /// original language of an audio track without one.
     fn own_language(&self) -> Option<LanguageTag> {
-        self.manual
-            .language
-            .clone()
-            .or_else(|| language::of_track(self.track))
+        self.own.clone()
     }
 
     fn language_decision(&self) -> TextDecision {
         let in_file = language::of_track(self.track).map(|l| l.to_string());
-        match &self.manual.language {
-            Some(language) => TextDecision {
-                value: Some(language.to_string()),
-                in_file,
-                reason: Some(BY_YOU.to_owned()),
-                manual: true,
-            },
-            None => TextDecision {
-                value: in_file.clone(),
-                in_file,
-                reason: None,
-                manual: false,
-            },
+        let reason = if self.manual.language.is_some() {
+            Some(BY_YOU.to_owned())
+        } else {
+            self.corrected.clone()
+        };
+        TextDecision {
+            value: self.own.as_ref().map(LanguageTag::to_string),
+            in_file,
+            reason,
+            manual: self.manual.language.is_some(),
+        }
+    }
+
+    /// The name the proposal gives the track: the user's (empty: no title), else the rules'
+    /// (D24), else the file's.
+    fn proposed_name(&self) -> Option<String> {
+        match (&self.manual.name, &self.rule_name) {
+            (Some(name), _) => (!name.is_empty()).then(|| name.clone()),
+            (None, Some((name, _))) => name.clone(),
+            (None, None) => self.track.name.clone(),
         }
     }
 
@@ -566,6 +576,37 @@ fn add_flag(in_file: bool, suggested: bool, reason: Option<&str>) -> Decision {
     } else {
         keep_flag(in_file)
     }
+}
+
+/// A track's own language: the user's, else the file's, else for audio and subtitles without
+/// one the language a word in the title names (language correction, D25), with the reason then.
+fn own_language_of(
+    track: &Track,
+    manual: &TrackEdits,
+    corrections: &[LanguageCorrection],
+) -> (Option<LanguageTag>, Option<String>) {
+    if let Some(language) = manual
+        .language
+        .clone()
+        .or_else(|| language::of_track(track))
+    {
+        return (Some(language), None);
+    }
+    if !matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
+        return (None, None);
+    }
+    let title = track.name.as_deref().unwrap_or("");
+    corrections
+        .iter()
+        .find_map(|c| {
+            rules::find_keyword(title, &c.keywords).map(|k| {
+                (
+                    Some(c.language.clone()),
+                    Some(format!("Title contains \"{k}\"")),
+                )
+            })
+        })
+        .unwrap_or((None, None))
 }
 
 /// The name the rules give a track (D24), with the reason; `None` when the file's name stays.
@@ -771,11 +812,14 @@ fn cue_value(track: &Track) -> Option<u32> {
 
 /// Which subtitles are compared with each other: same language (the user's, else the file's) and
 /// same codec. A subtitle without a language is not compared.
-fn cue_group(track: &Track, edits: &FileEdits) -> Option<(LanguageTag, String)> {
-    let language = edits
-        .track(track.id)
-        .and_then(|e| e.language.clone())
-        .or_else(|| language::of_track(track))?;
+fn cue_group(
+    track: &Track,
+    edits: &FileEdits,
+    corrections: &[LanguageCorrection],
+) -> Option<(LanguageTag, String)> {
+    let no_edits = TrackEdits::default();
+    let manual = edits.track(track.id).unwrap_or(&no_edits);
+    let language = own_language_of(track, manual, corrections).0?;
     Some((language, track.codec.clone()))
 }
 
@@ -785,11 +829,18 @@ fn cue_text(track: &Track, value: u32) -> String {
 }
 
 /// Subtitles with far fewer entries than the longest one of their group, with the reason.
-fn forced_by_cues(tracks: &[Track], rule: ForcedByCues, edits: &FileEdits) -> HashMap<u32, String> {
+fn forced_by_cues(tracks: &[Track], rules: &RuleSet, edits: &FileEdits) -> HashMap<u32, String> {
+    let rule = rules.forced_by_cues;
     let subtitles: Vec<(&Track, (LanguageTag, String), u32)> = tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Subtitles)
-        .filter_map(|t| Some((t, cue_group(t, edits)?, cue_value(t)?)))
+        .filter_map(|t| {
+            Some((
+                t,
+                cue_group(t, edits, &rules.language_corrections)?,
+                cue_value(t)?,
+            ))
+        })
         .collect();
     let mut hints = HashMap::new();
     for (track, group, value) in &subtitles {
@@ -892,13 +943,25 @@ fn describe(info: &Info<'_>) -> String {
     }
 }
 
-/// Per track: kept or not, and why ("Kept: …" / "Removed: …"). The user's choice wins.
-fn decide_keep(infos: &[Info<'_>], profile: &Profile, remove_unlisted: bool) -> Vec<Keep> {
+/// Per track: kept or not, and why ("Kept: …" / "Removed: …"). The user's choice wins; then
+/// subtitles for a dub go, then slots decide, then duplicate formats go (D25).
+fn decide_keep(infos: &[Info<'_>], profile: &Profile, rules: &RuleSet) -> Vec<Keep> {
+    let remove_unlisted = rules.remove_unlisted;
     let mut keep: Vec<Keep> = infos
         .iter()
         .map(|info| {
             if let Some(keep) = info.manual.keep {
                 return Keep::by_you(keep);
+            }
+            if info.track.kind == TrackKind::Subtitles {
+                let title = info.track.name.as_deref().unwrap_or("");
+                if let Some(k) = rules::find_keyword(title, &rules.subtitle_duplicates.dub_keywords)
+                {
+                    return Keep::rule(
+                        false,
+                        format!("Removed: title contains \"{k}\" (subtitles for a dub)"),
+                    );
+                }
             }
             match (info.track.kind, &info.slot) {
                 (TrackKind::Video, _) => {
@@ -932,6 +995,8 @@ fn decide_keep(infos: &[Info<'_>], profile: &Profile, remove_unlisted: bool) -> 
         })
         .collect();
 
+    remove_duplicate_formats(infos, &mut keep, &rules.subtitle_duplicates);
+
     // Never remove every audio track by rule: keep the best one the user left to the rules (most
     // channels, then file order). Removing all of them by hand stays possible.
     let audio: Vec<usize> = (0..infos.len())
@@ -955,6 +1020,48 @@ fn decide_keep(infos: &[Info<'_>], profile: &Profile, remove_unlisted: bool) -> 
         }
     }
     keep
+}
+
+/// Of the subtitles the rules keep with the same proposed name and language, only one stays: the
+/// best format by priority, else the first in the file (D25). Tracks the user kept by hand are
+/// left alone.
+fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &SubtitleDuplicates) {
+    type Key = (Option<String>, Option<LanguageTag>);
+    let mut groups: Vec<(Key, Vec<usize>)> = Vec::new();
+    for (i, info) in infos.iter().enumerate() {
+        if info.track.kind != TrackKind::Subtitles || !keep[i].keep || keep[i].manual {
+            continue;
+        }
+        let key = (info.proposed_name(), info.own_language());
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, members)) => members.push(i),
+            None => groups.push((key, vec![i])),
+        }
+    }
+    for (_, members) in groups {
+        let best = members
+            .iter()
+            .copied()
+            .min_by_key(|&i| (rules.rank(&infos[i].track.codec).unwrap_or(usize::MAX), i));
+        let Some(best) = best else {
+            continue;
+        };
+        let best_id = infos[best].track.id;
+        let best_rank = rules.rank(&infos[best].track.codec);
+        for i in members.into_iter().filter(|&i| i != best) {
+            let reason = if rules.rank(&infos[i].track.codec) == best_rank {
+                format!(
+                    "Removed: track {best_id} has the same name, language and format and comes first"
+                )
+            } else {
+                format!(
+                    "Removed: track {best_id} has the same name and language in a preferred format ({})",
+                    rules.format_name(&infos[best].track.codec)
+                )
+            };
+            keep[i] = Keep::rule(false, reason);
+        }
+    }
 }
 
 /// Default flags of kept video, audio and subtitle tracks, by index into `infos`. A default the
@@ -1858,5 +1965,119 @@ mod tests {
         rules.naming.video = VideoNaming::Template("Video {language}".to_owned());
         let p = propose_with(&tracks, &rules, None, &FileEdits::default(), "Film");
         assert_eq!(name_of(&p, 0), Some("Video English"));
+    }
+
+    // --- Language correction (D25) -----------------------------------------------------------
+
+    #[test]
+    fn a_title_names_the_language_of_a_track_without_one() {
+        // Unknown original: the fallback keeps German full subtitles.
+        let tracks = [video(), audio(1, "de"), sub(2, "", "Deutsch")];
+        let p = propose_default(&tracks);
+        let t = get(&p, 2);
+        assert!(t.keep, "{}", t.keep_reason);
+        assert_eq!(t.language.value.as_deref(), Some("de"));
+        assert_eq!(t.language.in_file, None);
+        assert_eq!(
+            t.language.reason.as_deref(),
+            Some("Title contains \"deutsch\"")
+        );
+        assert!(!t.language.manual);
+        assert_eq!(name_of(&p, 2), Some("Full German"));
+    }
+
+    #[test]
+    fn the_correction_needs_a_track_without_language_and_a_whole_word() {
+        let mut video_titled = track(0, TrackKind::Video, "", "German Release");
+        video_titled.language = None;
+        let tracks = [
+            video_titled,
+            audio(1, "en"),
+            sub(2, "en", "Deutsch"),
+            sub(3, "", "Germany"),
+        ];
+        let p = propose_default(&tracks);
+        assert_eq!(get(&p, 0).language.value, None, "never the video track");
+        assert_eq!(get(&p, 2).language.value.as_deref(), Some("en"), "has one");
+        assert_eq!(get(&p, 3).language.value, None, "not a whole word");
+    }
+
+    #[test]
+    fn a_language_set_by_hand_wins_over_the_correction() {
+        let tracks = [video(), audio(1, "de"), sub(2, "", "English")];
+        let p = propose_edited(&tracks, &[(2, TrackChange::Language(Some(lang("fr"))))]);
+        let t = get(&p, 2);
+        assert_eq!(t.language.value.as_deref(), Some("fr"));
+        assert_eq!(t.language.reason.as_deref(), Some("Set by you"));
+    }
+
+    // --- Dub filter and duplicate formats (D25) ----------------------------------------------
+
+    fn sub_in(id: u32, language: &str, name: &str, codec: &str) -> Track {
+        let mut t = sub(id, language, name);
+        t.codec = codec.to_owned();
+        t
+    }
+
+    #[test]
+    fn of_the_same_name_and_language_the_preferred_format_stays() {
+        let tracks = [
+            video(),
+            audio(1, "de"),
+            sub_in(2, "de", "Deutsch", "HDMV PGS"),
+            sub_in(3, "de", "Deutsch", "SubRip/SRT"),
+            sub_in(4, "en", "English", "SubStationAlpha"),
+        ];
+        let p = propose_default(&tracks);
+        // Both German ones are "Full German": SRT before PGS. English is another language.
+        assert_eq!(kept_ids(&p), [0, 1, 3, 4]);
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Removed: track 3 has the same name and language in a preferred format (SRT)"
+        );
+    }
+
+    #[test]
+    fn of_the_same_format_the_first_stays() {
+        let tracks = [
+            video(),
+            audio(1, "de"),
+            sub_in(2, "de", "Deutsch", "SubRip/SRT"),
+            sub_in(3, "de", "Deutsch (Quelle 2)", "SubRip/SRT"),
+            sub_in(4, "de", "", "S_TEXT/WEBVTT"),
+            sub_in(5, "de", "", "S_TEXT/WEBVTT"),
+        ];
+        let p = propose_default(&tracks);
+        assert_eq!(removed_ids(&p), [3, 4, 5]);
+        assert_eq!(
+            get(&p, 3).keep_reason,
+            "Removed: track 2 has the same name, language and format and comes first"
+        );
+        // An unranked format loses to a ranked one.
+        assert!(get(&p, 4).keep_reason.contains("preferred format (SRT)"));
+    }
+
+    #[test]
+    fn duplicates_kept_by_hand_stay() {
+        let tracks = [
+            video(),
+            audio(1, "de"),
+            sub_in(2, "de", "Deutsch", "SubRip/SRT"),
+            sub_in(3, "de", "Deutsch", "HDMV PGS"),
+        ];
+        let p = propose_edited(&tracks, &[(3, TrackChange::Keep(Some(true)))]);
+        assert_eq!(kept_ids(&p), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn subtitles_for_a_dub_are_removed_unless_kept_by_hand() {
+        let tracks = [video(), audio(1, "de"), sub(2, "de", "Deutsch (Dubbed)")];
+        let p = propose_default(&tracks);
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Removed: title contains \"dubbed\" (subtitles for a dub)"
+        );
+        let p = propose_edited(&tracks, &[(2, TrackChange::Keep(Some(true)))]);
+        assert!(get(&p, 2).keep);
     }
 }

@@ -88,6 +88,45 @@ pub struct RuleSet {
     pub keywords: Keywords,
     pub forced_by_cues: ForcedByCues,
     pub naming: Naming,
+    /// Languages for audio and subtitle tracks without one, from words in the title (D25); the
+    /// first rule whose keyword the title holds (as a whole word) applies. Empty: off.
+    pub language_corrections: Vec<LanguageCorrection>,
+    pub subtitle_duplicates: SubtitleDuplicates,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageCorrection {
+    pub keywords: Vec<String>,
+    pub language: LanguageTag,
+}
+
+/// Subtitles the rules remove besides those no slot takes (D25).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleDuplicates {
+    /// Words in a title that mark subtitles made for a dub.
+    pub dub_keywords: Vec<String>,
+    /// Format names, best first: of kept subtitles with the same name and language only the best
+    /// format stays (the first in file order when none is ranked).
+    pub format_priority: Vec<String>,
+    /// mkvmerge's codec name → format name; other codecs keep mkvmerge's name.
+    pub formats: Vec<(String, String)>,
+}
+
+impl SubtitleDuplicates {
+    pub fn format_name(&self, codec: &str) -> String {
+        self.formats
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(codec))
+            .map_or_else(|| codec.to_owned(), |(_, format)| format.clone())
+    }
+
+    /// The format's place in the priority (0 is best); `None` when it is not listed.
+    pub fn rank(&self, codec: &str) -> Option<usize> {
+        let format = self.format_name(codec);
+        self.format_priority
+            .iter()
+            .position(|f| f.eq_ignore_ascii_case(&format))
+    }
 }
 
 /// How a video track is named (D24).
@@ -258,6 +297,35 @@ impl Default for RuleSet {
                 .map(|(codec, label)| (codec.to_owned(), label.to_owned()))
                 .collect(),
             },
+            // The user's language correction and duplicate handling in the old app.
+            language_corrections: [
+                ("en", &["english", "eng"][..]),
+                ("de", &["german", "deutsch", "ger", "deu"]),
+                ("fr", &["french", "francais", "français", "fre", "fra"]),
+                ("es", &["spanish", "espanol", "español", "spa"]),
+                ("it", &["italian", "italiano", "ita"]),
+                ("ja", &["japanese", "jpn"]),
+            ]
+            .into_iter()
+            .map(|(language, keywords)| LanguageCorrection {
+                keywords: words(keywords),
+                language: tag(language),
+            })
+            .collect(),
+            subtitle_duplicates: SubtitleDuplicates {
+                dub_keywords: words(&["(dub)", "dubbed", "dubtitle"]),
+                format_priority: words(&["SRT", "ASS", "PGS", "VobSub", "SSA"]),
+                // mkvmerge reports ASS and SSA both as "SubStationAlpha"; both count as ASS.
+                formats: [
+                    ("SubRip/SRT", "SRT"),
+                    ("SubStationAlpha", "ASS"),
+                    ("HDMV PGS", "PGS"),
+                    ("VobSub", "VobSub"),
+                ]
+                .into_iter()
+                .map(|(codec, format)| (codec.to_owned(), format.to_owned()))
+                .collect(),
+            },
         }
     }
 }
@@ -343,6 +411,7 @@ mod tests {
                 LanguageRef::Original => None,
             }));
         }
+        tags.extend(rules.language_corrections.iter().map(|c| &c.language));
         assert!(!tags.is_empty());
         for tag in tags {
             assert_eq!(LanguageTag::parse(tag.as_str()).as_ref(), Some(tag));
