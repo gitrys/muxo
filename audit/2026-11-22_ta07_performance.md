@@ -208,19 +208,21 @@ Einordnung je Befund: **nachgewiesen** (gemessen), **wahrscheinlich** (Teilmessu
 
 ## Nachtrag 2026-11-23: Messung im Fenster und Umsetzung
 
-- **Messung** (Nutzer, Windows, Ordner mit 451 Dateien und 3436 Spuren):
+- **Messung** (Nutzer, Windows): 420 Dateien aus `_111movies` hinzugefügt, zu 31 schon gelisteten; zusammen 451 Dateien mit 3436 Spuren.
+  - Analysiert wurden nur die 420 neuen; Job 25 hat genau diese Pfade `[VERIFIED: params von Job 25]`. Die 31 schon gelisteten waren nach früheren Analyse-Jobs vermutlich die 30 Dateien aus `tests/fixtures/` (darunter `many-tracks.mkv` mit 251 Spuren) und eine echte Datei `[INFERRED: params der Jobs 3–21; die Einträge sind inzwischen entfernt]`. Sie machten jeden Snapshot von Anfang an um rund 0,5 MB größer.
   - Fußzeile „Analysis“: 16 330 ms vom Hinzufügen bis zum Endstand in der Oberfläche; „Table shown after“: 30 ms `[VERIFIED: Bildschirmfoto]`.
   - Analyse-Job 25 im Backend: 12,2 s (23:20:27,37 bis 23:20:39,59) `[VERIFIED: Tabelle jobs, muxo.log]`.
   - Die Oberfläche lag am Ende also bis zu 4,1 s hinter dem Backend; darin steckt auch die nicht gemessene Zeit vor dem Jobstart (Suchen, Eintragen) `[INFERRED]`.
-  - Mit ~9 kB je Eintrag (7,6 Spuren je Datei, geschätzt) ergibt die Rechnung aus P1 rund 14 s Auswertung im Haupt-Thread, also eine Auslastung von rund 85 % über die ganze Analyse `[INFERRED]`. Ob die Liste bedienbar blieb, ist nicht festgehalten `[UNKNOWN]`.
-  - Das Backend brauchte 27 ms je Datei statt 14 ms bei den Fixtures. Ob das am Senden je Datei auf den Worker-Threads liegt oder an größeren Dateien, ist offen `[HYPOTHESIS]`; prüfbar mit derselben Messung nach P1-a.
+  - Mit ~9 kB je neuem Eintrag (geschätzt) und ~0,5 MB für die schon gelisteten Dateien ergibt die Rechnung aus P1 rund 15 s Auswertung im Haupt-Thread, also eine fast durchgehende Auslastung über die ganze Analyse `[INFERRED]`. Ob die Liste bedienbar blieb, ist nicht festgehalten `[UNKNOWN]`.
+  - Das Backend brauchte 29 ms je analysierter Datei (12,2 s / 420) statt 14 ms bei den Fixtures. Ob das am Senden je Datei auf den Worker-Threads liegt oder an größeren Dateien, ist offen `[HYPOTHESIS]`; prüfbar mit derselben Messung nach P1-a.
 - **Umgesetzt** (D36):
   - P1-a: `LibraryChanged` gebündelt über `core/src/coalesce.rs`; behebt auch N1.
   - P2-a: alte Jobs beim Start löschen. Abweichend von der Lösung oben nicht nach Alter, sondern nur nach Anzahl (neueste 200), und ein fehlgeschlagener oder unterbrochener Job bleibt, solange er der neueste seiner Datei ist. Grund: Die Oberfläche nimmt den neuesten Job einer Datei als ihren Zustand.
-- **Messung nach P1-a** (Nutzer, Windows, 420 Dateien und 3010 Spuren, also nicht genau derselbe Ordner):
+- **Messung nach P1-a** (Nutzer, Windows, dieselben 420 Dateien aus `_111movies`, diesmal ohne weitere Dateien in der Liste: 420 Dateien, 3010 Spuren; Job 34 hat dieselben Pfade wie Job 25 `[VERIFIED: params]`):
   - Fußzeile „Analysis“: 6862 ms; „Table shown after“: 52 ms `[VERIFIED: Bildschirmfoto]`.
   - Analyse-Job 34: 6,66 s (23:36:18,63 bis 23:36:25,29) `[VERIFIED: muxo.log]`.
   - Rückstand der Oberfläche am Ende: höchstens 0,2 s statt bis zu 4,1 s `[VERIFIED: Differenz der beiden Werte]`.
-  - Je Datei: Fußzeile 16,3 ms statt 36,2 ms, Backend 15,9 ms statt 27,0 ms `[VERIFIED: Rechnung aus den Werten oben]`. Dass auch das Backend schneller wurde, passt zur Hypothese oben (Senden auf den Worker-Threads), ist aber nicht sauber getrennt: anderer Ordner, und die Dateien lagen beim zweiten Lauf womöglich schon im Cache des Systems `[INFERRED]`.
+  - Je analysierter Datei: Fußzeile 16,3 ms statt 38,9 ms, Backend 15,9 ms statt 29,0 ms `[VERIFIED: Rechnung aus den Werten oben]`.
+  - Dass auch das Backend schneller wurde, passt zur Hypothese oben (Senden auf den Worker-Threads). Zwei Störgrößen sind nicht davon getrennt `[INFERRED]`: Im ersten Lauf waren die Snapshots durch die 31 schon gelisteten Dateien größer, und beim zweiten Lauf lagen die Dateien womöglich schon im Cache des Systems.
   - Bedienbarkeit während der Analyse ist nicht festgehalten `[UNKNOWN]`.
 - **Ergebnis:** P1 ist für Listen dieser Größe behoben. P1-b und P2-b nur, wenn deutlich größere Listen oder Linux (WebKitGTK) noch Bedarf zeigen.
