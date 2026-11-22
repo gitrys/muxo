@@ -25,13 +25,13 @@
 - [ ] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
   - [x] 3a: Regel-Engine: Profile, Behalten/Entfernen, Reihenfolge, Flags und Begründungen; Anzeige in der Spurtabelle (D22)
   - [ ] 3b: Spurnamen (Vorlagen, Audio-Bezeichnungen, Sprachnamen), Sprachkorrektur, Dub-Filter, doppelte Formate
-  - [ ] 3c: Manuelle Änderungen
+  - [x] 3c: Manuelle Änderungen
     - [x] 3c-1: Originalsprache von Hand für Datei, Serie und Auswahl (D22, Nachtrag)
-    - [ ] 3c-2: Änderungen je Spur
+    - [x] 3c-2: Änderungen je Spur
       - [x] 3c-2a: Behalten/Entfernen, Flags (Default, Forced, HI, Commentary, Original, aktiviert), Revert je Spur und Datei (D23)
-      - [ ] 3c-2b: Sprache, Name, Vergleich, Reihenfolge, Tastatur
+      - [x] 3c-2b: Sprache, Name, Vergleich, Reihenfolge, Tastatur
         - [x] 3c-2b-1: Sprache und Name von Hand, Vergleich mit der Datei (Spalte „Changes“, „was …“) (D23, Nachtrag)
-        - [ ] 3c-2b-2: Reihenfolge von Hand, Tastaturbedienung der Spurtabelle (Zeilenfokus, Leertaste, F2, Alt+↑/↓)
+        - [x] 3c-2b-2: Reihenfolge von Hand, Tastaturbedienung der Spurtabelle (Zeilenfokus, Leertaste, F2, Strg+L, Alt+↑/↓) (D23, Nachtrag)
   - [ ] 3d: Regel-Editor in den Einstellungen; Regeln in SQLite, Vorschläge danach neu berechnet
 - [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
 - [ ] 5. Quick-Edit mit `mkvpropedit`

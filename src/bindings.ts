@@ -37,6 +37,11 @@ export const commands = {
 	 *  to the proposal); the new proposal arrives with `LibraryChanged`.
 	 */
 	editTrack: (path: string, trackId: number, change: TrackChange_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { path, trackId, change }, options)),
+	/**
+	 *  Moves a kept track one place up or down among the kept tracks of its kind; at the edge nothing
+	 *  happens. The new proposal arrives with `LibraryChanged`.
+	 */
+	moveTrack: (path: string, trackId: number, direction: MoveDirection, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("move_track", { path, trackId, direction }, options)),
 	/**  Drops the user's changes to one track (`trackId`) or to the whole file (`null`). */
 	revertEdits: (path: string, trackId: number | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("revert_edits", { path, trackId }, options)),
 	/**  Shows a listed file in the system's file manager. */
@@ -303,6 +308,9 @@ export type LibrarySnapshot_Serialize = {
 	warning: string | null,
 };
 
+/**  Which way a track moves among the kept tracks of its kind. */
+export type MoveDirection = "up" | "down";
+
 export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
 
 export type PackageStatus_Deserialize = {
@@ -533,6 +541,8 @@ export type TrackProposal_Deserialize = {
 	keepReason: string,
 	/**  Kept or removed by the user (D23), not by a rule. */
 	keepManual: boolean,
+	/**  Put in its place by the user (D23), not by the rules. */
+	positionManual: boolean,
 	/**  Subtitles: the kind Muxo takes the track for. */
 	subtitleKind?: SubtitleKind | null,
 	subtitleKindReason?: string | null,
@@ -554,6 +564,8 @@ export type TrackProposal_Serialize = {
 	keepReason: string,
 	/**  Kept or removed by the user (D23), not by a rule. */
 	keepManual: boolean,
+	/**  Put in its place by the user (D23), not by the rules. */
+	positionManual: boolean,
 	/**  Subtitles: the kind Muxo takes the track for. */
 	subtitleKind: SubtitleKind | null,
 	subtitleKindReason: string | null,

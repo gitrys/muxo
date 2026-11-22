@@ -6,6 +6,7 @@ import {
   VIDEO_EXTENSIONS,
   type AddPathsResult,
   type LibrarySnapshot_Serialize,
+  type MoveDirection,
   type TrackChange_Deserialize,
 } from "@/bindings";
 
@@ -225,6 +226,17 @@ export function useLibrary() {
     [],
   );
 
+  /** Moves a kept track one place within its kind; a failure goes to the window.s error line. */
+  const moveTrack = useCallback(async (path: string, trackId: number, direction: MoveDirection) => {
+    setError(null);
+    try {
+      const result = await commands.moveTrack(path, trackId, direction);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Moving the track failed: ${String(e)}`);
+    }
+  }, []);
+
   /** Drops the user's changes to a track, or to the whole file (`trackId` null). */
   const revertEdits = useCallback(async (path: string, trackId: number | null) => {
     setError(null);
@@ -261,6 +273,7 @@ export function useLibrary() {
     setOriginalLanguage,
     setSeriesOriginalLanguage,
     editTrack,
+    moveTrack,
     revertEdits,
     revealFile,
   };

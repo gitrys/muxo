@@ -36,6 +36,7 @@ function proposal(id: number, overrides: Partial<TrackProposal_Serialize> = {}):
     keep: true,
     keepReason: "Kept",
     keepManual: false,
+    positionManual: false,
     subtitleKind: "full",
     subtitleKindReason: null,
     default: same(false),

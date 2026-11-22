@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::analysis;
 use muxo_core::db::{self, Db};
-use muxo_core::edits::TrackChange;
+use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, FileStatus, Library, LibraryFile};
 use muxo_core::proposal::Proposal;
@@ -812,4 +812,77 @@ fn language_and_name_by_hand_are_checked_saved_and_reverted() {
     let track = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
     assert_eq!(track.name.value.as_deref(), Some("English 5.1"));
     assert_eq!(proposal.edit_count, 0);
+}
+
+fn kept_ids(library: &Library, path: &Path) -> Vec<u32> {
+    proposal_of(library, path)
+        .tracks
+        .iter()
+        .filter(|t| t.keep)
+        .map(|t| t.id)
+        .collect()
+}
+
+#[test]
+fn tracks_move_within_their_kind_and_back_to_the_rules() {
+    // a.mkv, "Other original": German audio 1 (5.1) before 3 (2.0); subtitles German full (5)
+    // before English full (6); the forced German subtitle (4) is removed.
+    let dir = TempDir::new("library-move");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(kept_ids(&library, &files[0]), [0, 1, 3, 5, 6]);
+
+    // At the edge nothing happens; the subtitles do not take part in an audio move.
+    library.move_track(&a, 1, MoveDirection::Up).unwrap();
+    library.move_track(&a, 3, MoveDirection::Down).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    library.move_track(&a, 3, MoveDirection::Up).unwrap();
+    assert_eq!(kept_ids(&library, &files[0]), [0, 3, 1, 5, 6]);
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    let moved = proposal_of(&library, &files[0]);
+    assert!(
+        moved
+            .tracks
+            .iter()
+            .find(|t| t.id == 3)
+            .unwrap()
+            .position_manual
+    );
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(kept_ids(&library, &files[0]), [0, 3, 1, 5, 6], "saved");
+    // Back to the rules' order: no change left.
+    library.move_track(&a, 3, MoveDirection::Down).unwrap();
+    assert_eq!(kept_ids(&library, &files[0]), [0, 1, 3, 5, 6]);
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    // A removed track cannot move.
+    let refused = library.move_track(&a, 4, MoveDirection::Up);
+    assert!(
+        matches!(refused, Err(AppError::InvalidState(_))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn reverting_takes_a_track_out_of_the_users_order() {
+    let dir = TempDir::new("library-move-revert");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.move_track(&a, 6, MoveDirection::Up).unwrap();
+    assert_eq!(kept_ids(&library, &files[0]), [0, 1, 3, 6, 5]);
+
+    library.revert_edits(&a, Some(6)).unwrap();
+    assert_eq!(kept_ids(&library, &files[0]), [0, 1, 3, 5, 6]);
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    library.move_track(&a, 6, MoveDirection::Up).unwrap();
+    library.revert_edits(&a, None).unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
 }

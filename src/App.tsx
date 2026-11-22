@@ -12,7 +12,13 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { commands, type Job_Serialize, type LibraryFile_Serialize, type TrackChange_Deserialize } from "@/bindings";
+import {
+  commands,
+  type Job_Serialize,
+  type LibraryFile_Serialize,
+  type MoveDirection,
+  type TrackChange_Deserialize,
+} from "@/bindings";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
@@ -232,6 +238,7 @@ export default function App() {
               onSetOriginal={library.setOriginalLanguage}
               onSetSeriesOriginal={library.setSeriesOriginalLanguage}
               onEditTrack={library.editTrack}
+              onMoveTrack={(path, trackId, direction) => void library.moveTrack(path, trackId, direction)}
               onRevertEdits={(path, trackId) => void library.revertEdits(path, trackId)}
               onReanalyze={(path) => void library.reanalyzeFiles([path])}
               onReveal={(path) => void library.revealFile(path)}
@@ -309,6 +316,7 @@ type FileDetailsProps = {
   onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
   onEditTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
+  onMoveTrack: (path: string, trackId: number, direction: MoveDirection) => void;
   onRevertEdits: (path: string, trackId: number | null) => void;
   onReanalyze: (path: string) => void;
   onReveal: (path: string) => void;
@@ -322,6 +330,7 @@ function FileDetails({
   onSetOriginal,
   onSetSeriesOriginal,
   onEditTrack,
+  onMoveTrack,
   onRevertEdits,
   onReanalyze,
   onReveal,
@@ -386,6 +395,7 @@ function FileDetails({
         file={file}
         analysing={analysing}
         onEdit={(trackId, change) => onEditTrack(file.path, trackId, change)}
+        onMove={(trackId, direction) => onMoveTrack(file.path, trackId, direction)}
         onRevert={(trackId) => onRevertEdits(file.path, trackId)}
       />
     </div>
@@ -396,10 +406,11 @@ type FileContentProps = {
   file: LibraryFile_Serialize;
   analysing: boolean;
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
+  onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
 };
 
-function FileContent({ file, analysing, onEdit, onRevert }: FileContentProps) {
+function FileContent({ file, analysing, onEdit, onRevert, onMove }: FileContentProps) {
   switch (file.status.status) {
     case "missing":
       return (
@@ -450,6 +461,7 @@ function FileContent({ file, analysing, onEdit, onRevert }: FileContentProps) {
           proposal={file.status.proposal}
           onChange={onEdit}
           onRevert={onRevert}
+          onMove={onMove}
         />
       );
   }

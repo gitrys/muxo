@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::db::Db;
-use muxo_core::edits::TrackChange;
+use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
@@ -210,6 +210,26 @@ fn edit_track(
     Ok(())
 }
 
+/// Moves a kept track one place up or down among the kept tracks of its kind; at the edge nothing
+/// happens. The new proposal arrives with `LibraryChanged`.
+#[tauri::command]
+#[specta::specta]
+fn move_track(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+    track_id: u32,
+    direction: MoveDirection,
+) -> Result<(), AppError> {
+    let snapshot = {
+        let mut guard = library::lock(&library);
+        guard.move_track(&path, track_id, direction)?;
+        guard.snapshot()
+    };
+    emit_library(&app, snapshot);
+    Ok(())
+}
+
 /// Drops the user's changes to one track (`trackId`) or to the whole file (`null`).
 #[tauri::command]
 #[specta::specta]
@@ -401,6 +421,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_original_language,
             set_series_original_language,
             edit_track,
+            move_track,
             revert_edits,
             reveal_file,
             tool_status,

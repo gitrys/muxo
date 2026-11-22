@@ -13,6 +13,7 @@ function proposal(overrides: Partial<TrackProposal_Serialize>): TrackProposal_Se
     keep: true,
     keepReason: "Kept: slot 1 of English original (Forced en)",
     keepManual: false,
+    positionManual: false,
     subtitleKind: null,
     subtitleKindReason: null,
     default: unchanged(false),

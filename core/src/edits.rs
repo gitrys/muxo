@@ -60,6 +60,14 @@ impl TrackChange {
     }
 }
 
+/// Which way a track moves among the kept tracks of its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveDirection {
+    Up,
+    Down,
+}
+
 /// What the user set for one track; `None` follows the proposal.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -143,13 +151,16 @@ fn fingerprint(tracks: &[Track]) -> Vec<TrackPrint> {
 #[serde(default)]
 pub struct FileEdits {
     tracks: BTreeMap<u32, TrackEdits>,
+    /// Kept tracks the user put in order, by ID; each kind's IDs stand together. Tracks of a
+    /// kind not listed here follow the rules' order behind the listed ones.
+    order: Vec<u32>,
     /// The tracks the changes were made on.
     fingerprint: Vec<TrackPrint>,
 }
 
 impl FileEdits {
     pub fn is_empty(&self) -> bool {
-        self.tracks.is_empty()
+        self.tracks.is_empty() && self.order.is_empty()
     }
 
     /// The changes to track `id`, if any.
@@ -157,18 +168,21 @@ impl FileEdits {
         self.tracks.get(&id)
     }
 
-    /// How many values the user set in the file.
+    /// The tracks the user put in order (see the field).
+    pub fn order(&self) -> &[u32] {
+        &self.order
+    }
+
+    /// How many values the user set in the file; an own order counts as one.
     pub fn count(&self) -> u32 {
-        self.tracks.values().map(TrackEdits::count).sum()
+        self.tracks.values().map(TrackEdits::count).sum::<u32>() + u32::from(!self.order.is_empty())
     }
 
     /// Applies `change` to track `id` of `tracks` (the file's tracks now). A player takes one
     /// default track per kind, so making a track default drops a default the user set on another
     /// track of the same kind.
     pub fn change(&mut self, tracks: &[Track], id: u32, change: TrackChange) {
-        if self.tracks.is_empty() {
-            self.fingerprint = fingerprint(tracks);
-        }
+        self.remember(tracks);
         if change == TrackChange::Default(Some(true)) {
             let kind = tracks.iter().find(|t| t.id == id).map(|t| t.kind);
             let others: Vec<u32> = tracks
@@ -181,9 +195,7 @@ impl FileEdits {
             }
         }
         self.set(id, change);
-        if self.tracks.is_empty() {
-            self.fingerprint.clear();
-        }
+        self.forget_if_empty();
     }
 
     fn set(&mut self, id: u32, change: TrackChange) {
@@ -194,10 +206,33 @@ impl FileEdits {
         }
     }
 
-    /// Drops the changes to track `id`; returns the value to the proposal.
+    /// Puts the tracks of `kind` in the order `ids` (empty: back to the rules' order for that
+    /// kind); the order of other kinds stays.
+    pub fn set_order(&mut self, tracks: &[Track], kind: TrackKind, ids: Vec<u32>) {
+        self.remember(tracks);
+        let kind_of = |id: &u32| tracks.iter().find(|t| t.id == *id).map(|t| t.kind);
+        self.order.retain(|id| kind_of(id) != Some(kind));
+        self.order.extend(ids);
+        self.forget_if_empty();
+    }
+
+    /// Drops the changes to track `id`, its place in the user's order included; returns its
+    /// values to the proposal.
     pub fn revert_track(&mut self, id: u32) {
         self.tracks.remove(&id);
-        if self.tracks.is_empty() {
+        self.order.retain(|other| *other != id);
+        self.forget_if_empty();
+    }
+
+    /// Notes the tracks the first change is made on.
+    fn remember(&mut self, tracks: &[Track]) {
+        if self.is_empty() {
+            self.fingerprint = fingerprint(tracks);
+        }
+    }
+
+    fn forget_if_empty(&mut self) {
+        if self.is_empty() {
             self.fingerprint.clear();
         }
     }
@@ -368,5 +403,40 @@ mod tests {
         assert_eq!(change, TrackChange::Language(LanguageTag::parse("pt-BR")));
         assert!(change.is_set());
         assert_eq!(change.cleared(), TrackChange::Language(None));
+    }
+
+    #[test]
+    fn an_order_is_kept_per_kind_and_counts_as_one_change() {
+        let mut tracks = tracks();
+        tracks.push(track(2, TrackKind::Audio, "ger"));
+        tracks.push(track(3, TrackKind::Subtitles, "ger"));
+        tracks.push(track(4, TrackKind::Subtitles, "eng"));
+        let mut edits = FileEdits::default();
+        edits.set_order(&tracks, TrackKind::Audio, vec![2, 1]);
+        edits.set_order(&tracks, TrackKind::Subtitles, vec![4, 3]);
+        assert_eq!(edits.order(), [2, 1, 4, 3]);
+        assert_eq!(edits.count(), 1);
+        assert!(edits.fits(&tracks));
+
+        // Replacing one kind leaves the other.
+        edits.set_order(&tracks, TrackKind::Audio, vec![1, 2]);
+        assert_eq!(edits.order(), [4, 3, 1, 2]);
+        edits.set_order(&tracks, TrackKind::Audio, Vec::new());
+        assert_eq!(edits.order(), [4, 3]);
+
+        // Reverting a track takes it out of the order; the last one empties everything.
+        edits.revert_track(4);
+        assert_eq!(edits.order(), [3]);
+        edits.revert_track(3);
+        assert!(edits.is_empty());
+        assert_eq!(edits.to_json(), None);
+    }
+
+    #[test]
+    fn changes_stored_without_an_order_still_read() {
+        let json = r#"{"tracks":{"1":{"keep":true}},"fingerprint":[]}"#;
+        let edits = FileEdits::from_json(json).unwrap();
+        assert!(edits.order().is_empty());
+        assert_eq!(edits.count(), 1);
     }
 }

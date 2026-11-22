@@ -15,10 +15,10 @@ use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
-use crate::edits::{FileEdits, TrackChange};
+use crate::edits::{FileEdits, MoveDirection, TrackChange};
 use crate::ffprobe;
 use crate::language::LanguageTag;
-use crate::mkvmerge::Track;
+use crate::mkvmerge::{Track, TrackKind};
 use crate::proposal::{self, GivenOriginal, Proposal};
 use crate::rules::RuleSet;
 use crate::series::{self, SeriesInfo};
@@ -131,6 +131,35 @@ impl LibraryFile {
             language: self.series_language.clone()?,
             reason: format!("Set by you for the series {}", series.name),
         })
+    }
+
+    /// Drops the user's order of a kind where the rules give the same order anyway (after a move
+    /// back, a reset or a change that keeps or removes tracks), so it does not count as a change.
+    fn tidy_order(&mut self) {
+        let FileStatus::Ready { tracks, .. } = &self.status else {
+            return;
+        };
+        if self.edits.order().is_empty() {
+            return;
+        }
+        let given = self.given_original();
+        let now = proposal::propose_with(tracks, &RULES, given.clone(), &self.edits);
+        let mut kinds: Vec<TrackKind> = Vec::new();
+        for id in self.edits.order() {
+            if let Some(kind) = tracks.iter().find(|t| t.id == *id).map(|t| t.kind)
+                && !kinds.contains(&kind)
+            {
+                kinds.push(kind);
+            }
+        }
+        for kind in kinds {
+            let mut without = self.edits.clone();
+            without.set_order(tracks, kind, Vec::new());
+            let by_rules = proposal::propose_with(tracks, &RULES, given.clone(), &without);
+            if kept_of_kind(&by_rules, tracks, kind) == kept_of_kind(&now, tracks, kind) {
+                self.edits = without;
+            }
+        }
     }
 
     /// Makes the proposal again, after the original language or the user's changes changed.
@@ -514,6 +543,48 @@ impl Library {
         Ok(())
     }
 
+    /// Moves the kept track `id` of `path` one place up or down among the kept tracks of its kind
+    /// (D23). At the edge of its kind nothing happens. An order the rules give anyway is no change
+    /// of the user's: moving back to it drops the user's order for that kind.
+    pub fn move_track(
+        &mut self,
+        path: &str,
+        id: u32,
+        direction: MoveDirection,
+    ) -> Result<(), AppError> {
+        let file = self.listed_mut(path)?;
+        let FileStatus::Ready { tracks, proposal } = &file.status else {
+            return Err(AppError::InvalidState(format!(
+                "{} is not analysed yet; its tracks can be moved once they are known.",
+                file.name
+            )));
+        };
+        let Some(kind) = tracks.iter().find(|t| t.id == id).map(|t| t.kind) else {
+            return Err(AppError::InvalidState(format!(
+                "{} has no track {id}.",
+                file.name
+            )));
+        };
+        let mut ids = kept_of_kind(proposal, tracks, kind);
+        let Some(from) = ids.iter().position(|other| *other == id) else {
+            return Err(AppError::InvalidState(format!(
+                "Track {id} is removed; keep it first to move it."
+            )));
+        };
+        let to = match direction {
+            MoveDirection::Up => from.checked_sub(1),
+            MoveDirection::Down => (from + 1 < ids.len()).then_some(from + 1),
+        };
+        let Some(to) = to else {
+            return Ok(());
+        };
+        ids.swap(from, to);
+        file.edits.set_order(tracks, kind, ids);
+        // `after_edit` drops the order again if the rules give it anyway.
+        self.after_edit(path);
+        Ok(())
+    }
+
     /// Drops the user's changes to track `id` of `path`, or to the whole file (`None`).
     pub fn revert_edits(&mut self, path: &str, id: Option<u32>) -> Result<(), AppError> {
         let file = self.listed_mut(path)?;
@@ -538,6 +609,7 @@ impl Library {
             return;
         };
         file.edit_notice = None;
+        file.tidy_order();
         file.refresh_proposal();
         let edits = file.edits.to_json();
         self.save(|t| {
@@ -752,6 +824,16 @@ impl StoredRow {
 /// True if an analysis failed for a reason outside the file (tool missing, crashed or too slow,
 /// file busy), so another try may succeed. `UnsupportedFile` means mkvmerge read the file and
 /// rejected it; that only changes when the file does.
+/// The kept tracks of `kind` in the proposed order.
+fn kept_of_kind(proposal: &Proposal, tracks: &[Track], kind: TrackKind) -> Vec<u32> {
+    proposal
+        .tracks
+        .iter()
+        .filter(|t| t.keep && tracks.iter().any(|s| s.id == t.id && s.kind == kind))
+        .map(|t| t.id)
+        .collect()
+}
+
 /// Matroska takes long names, but a track name is one line; more than this is a typing slip.
 const MAX_NAME_CHARS: usize = 255;
 

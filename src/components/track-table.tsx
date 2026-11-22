@@ -1,7 +1,20 @@
-import { useId, useState, type KeyboardEvent } from "react";
-import { AudioLines, Captions, Check, CircleAlert, FileQuestion, Film, Pencil, RotateCcw, TriangleAlert } from "lucide-react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  AudioLines,
+  Captions,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
+  FileQuestion,
+  Film,
+  Pencil,
+  RotateCcw,
+  TriangleAlert,
+} from "lucide-react";
 import type {
   Decision_Serialize,
+  MoveDirection,
   Proposal_Serialize,
   SubtitleKind,
   TrackChange_Deserialize,
@@ -12,12 +25,13 @@ import type {
 import { Button } from "@/components/ui/button";
 import { changesOf, keptPositions } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
+import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type, language (with "was …"), title, codec, channels, cues, six flags,
 // changes against the file, why
 const COLUMNS =
-  "grid-cols-[2.5rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,4.25rem)_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,4.25rem)_16rem_4rem]";
 
 const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
@@ -39,6 +53,7 @@ const SUBTITLE_KIND: Record<SubtitleKind, string> = {
 export function hasManual(proposal: TrackProposal_Serialize): boolean {
   return (
     proposal.keepManual ||
+    proposal.positionManual ||
     proposal.language.manual ||
     proposal.name.manual ||
     FLAG_KEYS.some((key) => proposal[key].manual)
@@ -71,19 +86,29 @@ type TrackTableProps = {
   onChange: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   /** Drops the user's changes to a track, or to the whole file (`null`). */
   onRevert: (trackId: number | null) => void;
+  /** Moves a kept track one place within its kind. */
+  onMove: (trackId: number, direction: MoveDirection) => void;
 };
+
+type Field = "name" | "language";
 
 /**
  * Tracks of one file as the remux writes them (D22, D23), all at a glance: kept tracks first in
  * the proposed order, then the removed ones; each row with its values, what changes against the
  * file ("Changes", "was …") and, on request, why. Rows as a grid with table roles (style guide 6).
+ * One tab stop: the arrow keys move between rows, other keys act on the focused row (track-keys).
  */
-export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: TrackTableProps) {
+export function TrackTable({ fileName, tracks, proposal, onChange, onRevert, onMove }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
+  const [active, setActive] = useState<number | null>(null);
+  const [editing, setEditing] = useState<{ id: number; field: Field } | null>(null);
+  const rows = useRef(new Map<number, HTMLDivElement>());
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const positions = keptPositions(proposal);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
+  const shown = [...kept, ...removed].map((p) => p.id);
+  const tabStop = active !== null && shown.includes(active) ? active : shown[0];
 
   function toggle(id: number) {
     setOpen((current) => {
@@ -93,18 +118,74 @@ export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: T
     });
   }
 
+  function focusRow(id: number | undefined) {
+    if (id === undefined) return;
+    setActive(id);
+    rows.current.get(id)?.focus();
+  }
+
+  /** Where a kept track stands among the kept tracks of its kind, for the move buttons. */
+  function movable(p: TrackProposal_Serialize): { up: boolean; down: boolean } {
+    const kind = byId.get(p.id)?.kind;
+    const ofKind = kept.filter((k) => byId.get(k.id)?.kind === kind).map((k) => k.id);
+    const index = ofKind.indexOf(p.id);
+    return { up: p.keep && index > 0, down: p.keep && index >= 0 && index < ofKind.length - 1 };
+  }
+
+  function act(p: TrackProposal_Serialize, action: RowAction) {
+    const index = shown.indexOf(p.id);
+    switch (action) {
+      case "previous":
+        return focusRow(shown[index - 1]);
+      case "next":
+        return focusRow(shown[index + 1]);
+      case "first":
+        return focusRow(shown[0]);
+      case "last":
+        return focusRow(shown[shown.length - 1]);
+      case "toggleKeep":
+        return void onChange(p.id, { flag: "keep", value: !p.keep });
+      case "rename":
+        return setEditing({ id: p.id, field: "name" });
+      case "language":
+        return setEditing({ id: p.id, field: "language" });
+      case "moveUp":
+        return movable(p).up ? onMove(p.id, "up") : undefined;
+      case "moveDown":
+        return movable(p).down ? onMove(p.id, "down") : undefined;
+      case "toggleWhy":
+        return toggle(p.id);
+    }
+  }
+
   const row = (p: TrackProposal_Serialize) => {
     const track = byId.get(p.id);
     if (!track) return null;
     const position = positions.get(p.id);
+    const canMove = movable(p);
     return (
       <TrackRow
         key={p.id}
+        rowRef={(element) => {
+          if (element) rows.current.set(p.id, element);
+          else rows.current.delete(p.id);
+        }}
+        tabStop={p.id === tabStop}
         track={track}
         proposal={p}
         position={position?.proposed ?? null}
         changes={changesOf(track, p, position)}
         expanded={open.has(p.id)}
+        editing={editing?.id === p.id ? editing.field : null}
+        canMoveUp={canMove.up}
+        canMoveDown={canMove.down}
+        onFocusRow={() => setActive(p.id)}
+        onAction={(action) => act(p, action)}
+        onEdit={(field, refocus) => {
+          setEditing(field === null ? null : { id: p.id, field });
+          if (field === null && refocus) rows.current.get(p.id)?.focus();
+        }}
+        onMove={(direction) => onMove(p.id, direction)}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -239,11 +320,17 @@ function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Seriali
         </span>
         <span>Click a language or the pencil to change it. Click a value you set again to return to the proposal.</span>
       </p>
+      <p className="text-muted-foreground">
+        Keys on a row: ↑ ↓ row · Space keep / remove · F2 name · Ctrl+L language · Alt+↑ ↓ move · Enter why
+      </p>
     </div>
   );
 }
 
 type TrackRowProps = {
+  rowRef: (element: HTMLDivElement | null) => void;
+  /** The one row Tab reaches (the table is a single tab stop). */
+  tabStop: boolean;
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
   /** Position after the remux; `null` for a removed track. */
@@ -251,32 +338,86 @@ type TrackRowProps = {
   /** What the remux writes differently from the file. */
   changes: string[];
   expanded: boolean;
+  /** The field open for typing, if any. */
+  editing: Field | null;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onFocusRow: () => void;
+  onAction: (action: RowAction) => void;
+  /** Opens a field, or closes it (`null`); `refocus` puts the focus back on the row. */
+  onEdit: (field: Field | null, refocus: boolean) => void;
+  onMove: (direction: MoveDirection) => void;
   onToggle: () => void;
   onChange: OnChange;
   onRevert: () => void;
 };
 
-function TrackRow({ track, proposal, position, changes, expanded, onToggle, onChange, onRevert }: TrackRowProps) {
+function TrackRow({
+  rowRef,
+  tabStop,
+  track,
+  proposal,
+  position,
+  changes,
+  expanded,
+  editing,
+  canMoveUp,
+  canMoveDown,
+  onFocusRow,
+  onAction,
+  onEdit,
+  onMove,
+  onToggle,
+  onChange,
+  onRevert,
+}: TrackRowProps) {
   const kind = KIND[track.kind];
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
+  // The row's controls are reached with Tab only in the active row, so Tab does not walk
+  // through every control of every row (style guide "Tastatur in der Spurtabelle").
+  const inner = tabStop ? 0 : -1;
+
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    // Fields and buttons in the row keep their own keys.
+    if (event.target !== event.currentTarget) return;
+    const action = rowAction(event);
+    if (action === null) return;
+    event.preventDefault();
+    onAction(action);
+  }
+
   return (
     <>
       <div
+        ref={rowRef}
         role="row"
+        tabIndex={tabStop ? 0 : -1}
+        aria-keyshortcuts={ROW_SHORTCUTS}
+        onFocus={onFocusRow}
+        onKeyDown={keyDown}
         className={cn(
-          "grid items-center gap-x-3 border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+          "group grid items-center gap-x-3 border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+          "outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           !proposal.keep && "opacity-70",
           COLUMNS,
         )}
       >
-        <span role="cell" className="tabular-nums">
+        <span role="cell" className="flex items-center gap-1 tabular-nums">
           {position ?? <span className="text-muted-foreground">–</span>}
+          {proposal.positionManual && <ManualDot />}
+          {proposal.keep && (
+            <span className="ml-auto flex flex-col opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+              <MoveButton direction="up" trackId={track.id} disabled={!canMoveUp} onMove={onMove} />
+              <MoveButton direction="down" trackId={track.id} disabled={!canMoveDown} onMove={onMove} />
+            </span>
+          )}
         </span>
         <span role="cell">
           <KeepSwitch
             track={track}
             proposal={proposal}
+            tabIndex={inner}
             onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
           />
         </span>
@@ -288,10 +429,24 @@ function TrackRow({ track, proposal, position, changes, expanded, onToggle, onCh
           {kind.label}
         </span>
         <span role="cell" className="min-w-0">
-          <LanguageCell track={track} proposal={proposal} onChange={onChange} />
+          <LanguageCell
+            track={track}
+            proposal={proposal}
+            editing={editing === "language"}
+            tabIndex={inner}
+            onEdit={(open, refocus) => onEdit(open ? "language" : null, refocus)}
+            onChange={onChange}
+          />
         </span>
         <span role="cell" className="min-w-0">
-          <NameCell track={track} proposal={proposal} onChange={onChange} />
+          <NameCell
+            track={track}
+            proposal={proposal}
+            editing={editing === "name"}
+            tabIndex={inner}
+            onEdit={(open, refocus) => onEdit(open ? "name" : null, refocus)}
+            onChange={onChange}
+          />
         </span>
         <span role="cell" className="truncate text-xs text-muted-foreground" title={track.codec}>
           {track.codec}
@@ -311,6 +466,7 @@ function TrackRow({ track, proposal, position, changes, expanded, onToggle, onCh
             kept={proposal.keep}
             inFile={track.flags[key]}
             decision={proposal[key]}
+            tabIndex={inner}
             onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
           />
         ))}
@@ -326,6 +482,7 @@ function TrackRow({ track, proposal, position, changes, expanded, onToggle, onCh
             size="sm"
             variant="ghost"
             className="h-6 px-2 text-xs"
+            tabIndex={inner}
             aria-expanded={expanded}
             aria-controls={reasonsId}
             aria-label={`Why: reasons for track ${track.id}`}
@@ -356,17 +513,48 @@ function TrackRow({ track, proposal, position, changes, expanded, onToggle, onCh
   );
 }
 
-/** The track's language: click to type another code (Enter saves, Esc cancels, empty: the file's). */
-function LanguageCell({
-  track,
-  proposal,
-  onChange,
+/** One of the two small arrows that move a kept track within its kind (Alt+↑ / Alt+↓). */
+function MoveButton({
+  direction,
+  trackId,
+  disabled,
+  onMove,
 }: {
+  direction: MoveDirection;
+  trackId: number;
+  disabled: boolean;
+  onMove: (direction: MoveDirection) => void;
+}) {
+  const Arrow = direction === "up" ? ChevronUp : ChevronDown;
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      disabled={disabled}
+      onClick={() => onMove(direction)}
+      aria-label={`Move track ${trackId} ${direction}`}
+      title={direction === "up" ? "Move up (Alt+↑)" : "Move down (Alt+↓)"}
+      className="flex h-3 w-4 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
+    >
+      <Arrow className="h-3 w-3" aria-hidden />
+    </button>
+  );
+}
+
+type CellEditProps = {
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
+  /** The field is open (by a click, F2 or Ctrl+L). */
+  editing: boolean;
+  /** 0 in the active row, else -1 (see `TrackRow`). */
+  tabIndex: number;
+  /** Opens or closes the field; `refocus` puts the focus back on the row. */
+  onEdit: (open: boolean, refocus: boolean) => void;
   onChange: OnChange;
-}) {
-  const [editing, setEditing] = useState(false);
+};
+
+/** The track's language: click (or Ctrl+L) to type another code (Enter saves, Esc cancels, empty: the file's). */
+function LanguageCell({ track, proposal, editing, tabIndex, onEdit, onChange }: CellEditProps) {
   const { language } = proposal;
   const was = language.value !== language.inFile ? `was ${(language.inFile ?? "und").toUpperCase()}` : null;
   if (editing) {
@@ -377,7 +565,7 @@ function LanguageCell({
         placeholder="e.g. de"
         mono
         onSave={(value) => onChange({ flag: "language", value: value.trim() === "" ? null : value.trim() })}
-        onDone={() => setEditing(false)}
+        onDone={(refocus) => onEdit(false, refocus)}
       />
     );
   }
@@ -385,9 +573,10 @@ function LanguageCell({
     <span className="flex min-w-0 items-center gap-1.5">
       <button
         type="button"
-        onClick={() => setEditing(true)}
-        aria-label={`Language of track ${track.id}: ${language.value ?? "none"}. Change`}
-        title="Click to change the language"
+        tabIndex={tabIndex}
+        onClick={() => onEdit(true, false)}
+        aria-label={`Language of track ${track.id}: ${language.value ?? "und"}. Change`}
+        title="Click or Ctrl+L to change the language"
         className={cn("flex items-center gap-1 rounded-sm hover:bg-accent", FOCUS)}
       >
         <LanguageBadge code={language.value} />
@@ -398,17 +587,8 @@ function LanguageCell({
   );
 }
 
-/** The track's name: the pencil opens a field (Enter saves, Esc cancels, empty: no title). */
-function NameCell({
-  track,
-  proposal,
-  onChange,
-}: {
-  track: Track_Serialize;
-  proposal: TrackProposal_Serialize;
-  onChange: OnChange;
-}) {
-  const [editing, setEditing] = useState(false);
+/** The track's name: the pencil (or F2) opens a field (Enter saves, Esc cancels, empty: no title). */
+function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: CellEditProps) {
   const { name } = proposal;
   const changed = (name.value ?? "") !== (name.inFile ?? "");
   if (editing) {
@@ -418,7 +598,7 @@ function NameCell({
         initial={name.value ?? ""}
         placeholder="No title"
         onSave={(value) => onChange({ flag: "name", value })}
-        onDone={() => setEditing(false)}
+        onDone={(refocus) => onEdit(false, refocus)}
       />
     );
   }
@@ -452,10 +632,11 @@ function NameCell({
       <Button
         size="sm"
         variant="ghost"
+        tabIndex={tabIndex}
         className="h-6 w-6 shrink-0 p-0"
         aria-label={`Rename track ${track.id}`}
-        title="Rename"
-        onClick={() => setEditing(true)}
+        title="Rename (F2)"
+        onClick={() => onEdit(true, false)}
       >
         <Pencil className="h-3.5 w-3.5" aria-hidden />
       </Button>
@@ -465,7 +646,8 @@ function NameCell({
 
 /**
  * A field typed in a table cell: Enter saves (the backend checks the value and answers with a
- * message shown below), Esc or leaving the field cancels.
+ * message shown below), Esc or leaving the field cancels. After Enter or Esc the focus goes back
+ * to the row (`onDone(true)`); leaving the field leaves it where the user put it.
  */
 function TextEdit({
   label,
@@ -480,7 +662,7 @@ function TextEdit({
   placeholder: string;
   mono?: boolean;
   onSave: (value: string) => Promise<string | null>;
-  onDone: () => void;
+  onDone: (refocus: boolean) => void;
 }) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -491,7 +673,7 @@ function TextEdit({
     setBusy(true);
     const message = await onSave(value);
     setBusy(false);
-    if (message === null) onDone();
+    if (message === null) onDone(true);
     else setError(message);
   }
 
@@ -501,7 +683,7 @@ function TextEdit({
       void save();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      onDone();
+      onDone(true);
     }
   }
 
@@ -510,7 +692,7 @@ function TextEdit({
     // der Tabelle").
     <span className="relative flex min-w-0">
       <input
-        // Opened on purpose by a click; the field is what the user works on now.
+        // Opened on purpose (click, F2, Ctrl+L); the field is what the user works on now.
         autoFocus
         type="text"
         value={value}
@@ -521,7 +703,7 @@ function TextEdit({
         }}
         onKeyDown={keyDown}
         onBlur={() => {
-          if (!busy) onDone();
+          if (!busy) onDone(false);
         }}
         aria-label={`${label}. Enter saves, Escape cancels`}
         title="Enter saves, Esc cancels"
@@ -553,16 +735,19 @@ function TextEdit({
 function KeepSwitch({
   track,
   proposal,
+  tabIndex,
   onSwitch,
 }: {
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
+  tabIndex: number;
   onSwitch: () => void;
 }) {
   return (
     <button
       type="button"
       role="switch"
+      tabIndex={tabIndex}
       aria-checked={proposal.keep}
       aria-label={`Keep track ${track.id}`}
       title={proposal.keep ? "Kept – click to remove" : "Removed – click to keep"}
@@ -598,6 +783,8 @@ type FlagCellProps = {
   kept: boolean;
   inFile: boolean;
   decision: Decision_Serialize;
+  /** 0 in the active row, else -1 (see `TrackRow`). */
+  tabIndex: number;
   onSwitch: () => void;
 };
 
@@ -606,7 +793,7 @@ type FlagCellProps = {
  * takes one default track per kind. A dot beside it if the user set the value (style guide
  * "Flag-Spalten").
  */
-function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch }: FlagCellProps) {
+function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex, onSwitch }: FlagCellProps) {
   if (!applicable) {
     return (
       <span role="cell" className="text-muted-foreground" aria-label="Not applicable">
@@ -622,6 +809,7 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch 
       <button
         type="button"
         // Default is chosen per kind but can also be cleared, so a pressed button, not a radio.
+        tabIndex={tabIndex}
         {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
         aria-label={`${title}, track ${trackId}`}
         disabled={!kept}

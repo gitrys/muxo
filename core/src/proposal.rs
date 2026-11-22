@@ -48,6 +48,8 @@ pub struct TrackProposal {
     pub keep_reason: String,
     /// Kept or removed by the user (D23), not by a rule.
     pub keep_manual: bool,
+    /// Put in its place by the user (D23), not by the rules.
+    pub position_manual: bool,
     /// Subtitles: the kind Muxo takes the track for.
     pub subtitle_kind: Option<SubtitleKind>,
     pub subtitle_kind_reason: Option<String>,
@@ -180,23 +182,47 @@ pub fn propose_with(
         warnings.push("No audio track is kept.".to_owned());
     }
 
+    // Within a kind, the kept tracks the user put in order come first, in that order; the rest
+    // follows the rules. Kinds stay in their blocks, removed tracks at the end.
+    let by_hand_index: HashMap<u32, usize> = edits
+        .order()
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect();
+    let by_hand = |i: usize| {
+        keep[i]
+            .keep
+            .then(|| by_hand_index.get(&infos[i].track.id).copied())
+            .flatten()
+    };
     let mut order: Vec<usize> = (0..infos.len()).collect();
-    order.sort_by_key(|&i| (!keep[i].keep, infos[i].sort_key()));
+    order.sort_by_key(|&i| {
+        (
+            !keep[i].keep,
+            infos[i].kind_rank(),
+            by_hand(i).unwrap_or(usize::MAX),
+            infos[i].sort_key(),
+        )
+    });
 
     let defaults = choose_defaults(&infos, &order, &keep, profile);
     let tracks = order
         .iter()
         .map(|&i| {
             let info = &infos[i];
-            if !keep[i].keep {
-                return info.unchanged(&keep[i]);
-            }
-            info.kept(
-                &keep[i],
-                defaults.get(&i).cloned(),
-                original.as_ref(),
-                profile.is_some(),
-            )
+            let mut proposal = if keep[i].keep {
+                info.kept(
+                    &keep[i],
+                    defaults.get(&i).cloned(),
+                    original.as_ref(),
+                    profile.is_some(),
+                )
+            } else {
+                info.unchanged(&keep[i])
+            };
+            proposal.position_manual = by_hand(i).is_some();
+            proposal
         })
         .collect();
 
@@ -306,6 +332,16 @@ impl<'a> Info<'a> {
             .unwrap_or(self.commentary_hint.is_some())
     }
 
+    /// Video, audio, subtitles, other: the blocks of the proposed order.
+    fn kind_rank(&self) -> u8 {
+        match self.track.kind {
+            TrackKind::Video => 0,
+            TrackKind::Audio => 1,
+            TrackKind::Subtitles => 2,
+            TrackKind::Other => 3,
+        }
+    }
+
     /// Kind first (video, audio, subtitles, other), then slot, then within a slot: main audio
     /// before commentary, more channels and better formats first; last the file order.
     fn sort_key(&self) -> (u8, usize, bool, std::cmp::Reverse<u32>, usize) {
@@ -340,6 +376,7 @@ impl<'a> Info<'a> {
             keep: keep.keep,
             keep_reason: keep.reason.clone(),
             keep_manual: keep.manual,
+            position_manual: false,
             subtitle_kind,
             subtitle_kind_reason,
             default: keep_flag(flags.default),
@@ -469,6 +506,7 @@ impl<'a> Info<'a> {
             keep: true,
             keep_reason: keep.reason.clone(),
             keep_manual: keep.manual,
+            position_manual: false,
             subtitle_kind,
             subtitle_kind_reason,
             default: default
@@ -1574,5 +1612,51 @@ mod tests {
         assert!(t.shows(&TrackChange::Language(Some(lang("en")))));
         assert!(t.shows(&TrackChange::Name(Some("English".to_owned()))));
         assert!(!t.shows(&TrackChange::Name(Some(String::new()))));
+    }
+
+    #[test]
+    fn the_users_order_wins_within_a_kind() {
+        let mut surround = audio(2, "en");
+        surround.channels = Some(6);
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            surround,
+            sub(3, "en", "English"),
+            sub(4, "de", "Deutsch"),
+            audio(5, "fr"),
+        ];
+        // Rules: 5.1 before stereo; German full before English full; French audio removed.
+        assert_eq!(kept_ids(&propose_default(&tracks)), [0, 2, 1, 4, 3]);
+
+        let mut edits = FileEdits::default();
+        edits.set_order(&tracks, TrackKind::Audio, vec![1, 2]);
+        let p = propose_with(&tracks, &RuleSet::default(), None, &edits);
+        assert_eq!(
+            kept_ids(&p),
+            [0, 1, 2, 4, 3],
+            "subtitles keep the rules' order"
+        );
+        assert!(get(&p, 1).position_manual && get(&p, 2).position_manual);
+        assert!(!get(&p, 4).position_manual);
+        // The default follows the order: the first kept English audio track.
+        assert!(get(&p, 1).default.value && !get(&p, 2).default.value);
+
+        // A track kept later stands behind the ordered ones.
+        edits.change(&tracks, 5, TrackChange::Keep(Some(true)));
+        let p = propose_with(&tracks, &RuleSet::default(), None, &edits);
+        assert_eq!(kept_ids(&p), [0, 1, 2, 5, 4, 3]);
+        assert!(!get(&p, 5).position_manual);
+    }
+
+    #[test]
+    fn a_removed_track_in_the_users_order_stays_removed() {
+        let tracks = [video(), original_audio(1, "en"), audio(2, "fr")];
+        let mut edits = FileEdits::default();
+        edits.set_order(&tracks, TrackKind::Audio, vec![2, 1]);
+        let p = propose_with(&tracks, &RuleSet::default(), None, &edits);
+        assert_eq!(kept_ids(&p), [0, 1]);
+        assert_eq!(removed_ids(&p), [2]);
+        assert!(!get(&p, 2).position_manual);
     }
 }
