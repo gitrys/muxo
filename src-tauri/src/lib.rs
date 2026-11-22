@@ -11,8 +11,8 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
-use muxo_core::proposal::{self, TitleKind};
-use muxo_core::rules::{Keywords, RuleSet};
+use muxo_core::proposal::{self, NamePreview, TitleKind};
+use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
@@ -272,6 +272,14 @@ fn explain_subtitle_title(title: String, keywords: Keywords) -> Result<TitleKind
     Ok(proposal::explain_subtitle_title(&title, &keywords))
 }
 
+/// The names `naming` (the editor's draft) gives the tracks of an example file: the preview
+/// of the rule editor, made like every proposal.
+#[tauri::command]
+#[specta::specta]
+fn preview_track_names(naming: Naming) -> Result<Vec<NamePreview>, AppError> {
+    Ok(proposal::preview_track_names(&naming))
+}
+
 /// Goes back to the default rules.
 #[tauri::command]
 #[specta::specta]
@@ -483,6 +491,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             reset_rules,
             default_rules,
             explain_subtitle_title,
+            preview_track_names,
             reveal_file,
             tool_status,
             jobs_snapshot,

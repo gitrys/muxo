@@ -8,6 +8,7 @@ import { DuplicatesEditor } from "./duplicates-editor";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { ProfilesEditor } from "./profiles-editor";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
+import { TrackNamesEditor } from "./track-names-editor";
 
 type Rules = ReturnType<typeof useRules>;
 
@@ -162,5 +163,7 @@ function PageEditor({ page, rules }: { page: RulePage; rules: Rules }) {
       return <LanguageCorrectionEditor {...props} />;
     case "duplicates":
       return <DuplicatesEditor {...props} />;
+    case "track-names":
+      return <TrackNamesEditor {...props} />;
   }
 }

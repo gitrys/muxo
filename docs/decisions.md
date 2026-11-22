@@ -366,6 +366,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Fast jede Spur bekommt einen neuen Namen; die Spalte „Changes“ zeigt das.
   - Ob mkvmerge bei echten Dateien „DTS-HD Master Audio“ oder „TrueHD Atmos“ meldet, zeigen die synthetischen Testdateien nicht; die Formattabelle enthält diese Namen für den Fall. Sonst folgt eine Erkennung über ffprobe (`profile`).
   - Vorlagen, Tabellen und die Video-Regel werden mit dem Regel-Editor (3d) einstellbar.
+- **Nachtrag 3d-3 (2026-11-22):** Vorlagen, Video-Regel, Kanal- und Codec-Namen sind auf der Seite „Track names“ einstellbar. Erlaubte Platzhalter je Spurart stehen in `rules::{VIDEO,AUDIO,SUBTITLE}_PLACEHOLDERS`; `RuleSet::checked` lehnt jeden anderen `{…}` ab, weil er sonst wörtlich in jedem Namen stünde (ein Tippfehler wie `{chanels}`). Leere Vorlagen bleiben erlaubt und bedeuten „kein Name“; eine Option „Namen aus der Datei behalten“ gibt es weiterhin nur für Video.
 
 ## D25 – Sprachkorrektur, Dub-Filter, doppelte Formate (MVP 3b-2)
 
@@ -415,3 +416,10 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Chip-Listen** nehmen mehrere Einträge auf einmal, durch Kommas getrennt, getippt oder eingefügt („sdh, cc, hearing impaired“ → drei Chips).
 - **Testfeld für Titel** auf „Subtitle kinds“: Der Command `explain_subtitle_title(title, keywords)` ruft dieselbe Funktion `subtitle_kind` auf wie die Vorschläge (Untertitel ohne Flags, Cue-Hinweis und Änderung), mit den Schlüsselwörtern des Entwurfs. Ein Test stellt sicher, dass er dasselbe sagt wie `propose`. So sind Reihenfolge (Forced vor SDH vor Commentary) und „ganze Wörter“ sichtbar, ohne die Logik in TypeScript zu wiederholen.
 - Nicht Teil von 3d-2: eine Vorschau, was eine Regeländerung an den geladenen Dateien ändert („ändert 12 Spuren in 4 Dateien“); sie braucht eine Probe-Berechnung aller Vorschläge und ist ein eigener Schritt (GitHub-Ticket `gitrys/muxo#3`).
+
+**Nachtrag 3d-3 (2026-11-22): Spurnamen im Editor, Vorschau**
+
+- Fünfte Seite „Track names“: Video-Regel als Segment-Umschalter (File name / Template / Keep; die zuletzt getippte Vorlage bleibt beim Umschalten erhalten), Audio-Vorlage, vier Untertitel-Vorlagen, Tabellen „Channel names“ und „Codec names“; Reset je Abschnitt wie auf den anderen Seiten.
+- `RuleSet::checked` prüft die Platzhalter (D24, Nachtrag 3d-3), Kanalnamen (Zahl ≥ 1, jede einmal, Name nicht leer) und Codec-Namen (wie die Formatnamen, gemeinsame Prüfung `checked_codec_pairs`).
+- **Vorschau** oben auf der Seite: Der Command `preview_track_names(naming)` berechnet mit `propose_with` die Namen einer festen Beispieldatei („Example Movie (2020)“: Video, drei Audio-, vier Untertitelspuren) mit den Namensregeln des Entwurfs und sonst den Standardregeln. Die Arten der Beispiel-Untertitel kommen aus Flags, hängen also nicht von den Schlüsselwörtern ab. Ein Tippfehler in einer Vorlage ist so vor dem Speichern sichtbar; die Oberfläche rechnet nichts nach.
+- Mit 3d-3 ist der Regel-Editor und MVP 3 vollständig. Offen als eigene Tickets: Profilarchiv (`gitrys/muxo#2`), Vorschau der Wirkung auf die geladenen Dateien (`#3`).

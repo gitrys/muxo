@@ -11,9 +11,11 @@ import {
   moveItem,
   newProfile,
   newProfileName,
+  nextChannelCount,
   pageChanged,
   removeAt,
   replaceAt,
+  videoChoiceOf,
 } from "./rule-draft";
 
 function profile(name: string, originalLanguages: string[] = []): Profile_Serialize {
@@ -135,5 +137,25 @@ describe("number fields", () => {
     expect(digitsOf("")).toBeNull();
     expect(digitsOf("abc")).toBeNull();
     expect(digitsOf("007")).toBe(7);
+  });
+});
+
+describe("track names", () => {
+  it("tells the video choice from the stored naming", () => {
+    expect(videoChoiceOf("fileName")).toBe("fileName");
+    expect(videoChoiceOf("keep")).toBe("keep");
+    expect(videoChoiceOf({ template: "{language}" })).toBe("template");
+  });
+
+  it("offers the next free channel count for a new row", () => {
+    expect(nextChannelCount([])).toBe(1);
+    expect(nextChannelCount([[2, "2.0"], [6, "5.1"], [12, "7.1.4"]])).toBe(13);
+  });
+
+  it("marks the track names page when the naming changed", () => {
+    const saved = rules([profile("Other")]);
+    const changed = { ...saved, naming: { ...saved.naming, audio: "{language}" } };
+    expect(pageChanged("track-names", changed, saved)).toBe(true);
+    expect(pageChanged("duplicates", changed, saved)).toBe(false);
   });
 });

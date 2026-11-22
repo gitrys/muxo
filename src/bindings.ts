@@ -60,6 +60,11 @@ export const commands = {
 	 *  the test field of the rule editor. Only the title counts (no flags, cues or changes).
 	 */
 	explainSubtitleTitle: (title: string, keywords: Keywords, options?: InvokeOptions) => typedError<TitleKind, AppError>(__TAURI_INVOKE("explain_subtitle_title", { title, keywords }, options)),
+	/**
+	 *  The names `naming` (the editor's draft) gives the tracks of an example file: the preview
+	 *  of the rule editor, made like every proposal.
+	 */
+	previewTrackNames: (naming: Naming, options?: InvokeOptions) => typedError<NamePreview_Serialize[], AppError>(__TAURI_INVOKE("preview_track_names", { naming }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -361,6 +366,25 @@ export type LibrarySnapshot_Serialize = {
 
 /**  Which way a track moves among the kept tracks of its kind. */
 export type MoveDirection = "up" | "down";
+
+/**  One track of the name preview: what it is, and the name the rules give it. */
+export type NamePreview = NamePreview_Serialize | NamePreview_Deserialize;
+
+/**  One track of the name preview: what it is, and the name the rules give it. */
+export type NamePreview_Deserialize = {
+	/**  E.g. "Audio · German · AC-3 · 6 ch". */
+	track: string,
+	/**  `None`: the track gets no name. */
+	name?: string | null,
+};
+
+/**  One track of the name preview: what it is, and the name the rules give it. */
+export type NamePreview_Serialize = {
+	/**  E.g. "Audio · German · AC-3 · 6 ch". */
+	track: string,
+	/**  `None`: the track gets no name. */
+	name: string | null,
+};
 
 /**
  *  Track names the rules propose (D24). Templates take `{language}` (English name), and for audio

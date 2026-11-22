@@ -22,7 +22,7 @@
   - [x] 1b: Filme und Serien gruppiert, Suche, Mehrfachauswahl (Inventar 1.3 bis 1.5, D18); Ausschlüsse (1.2) mit den Einstellungen (MVP 7), SRT neben dem Video (1.9) mit MVP 8
 - [x] 2. Spuren analysieren (`mkvmerge -J` und `ffprobe`); dabei mehrere Dateien parallel analysieren (Windows-Test: 26 Dateien in 1203 ms, ca. 46 ms je Datei, nacheinander)
   - [x] Erneut analysieren: Umgebungsfehler beim Start und nach einer Tool-Installation, Knopf „Re-analyse“ (D19, Nachtrag)
-- [ ] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
+- [x] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
   - [x] 3a: Regel-Engine: Profile, Behalten/Entfernen, Reihenfolge, Flags und Begründungen; Anzeige in der Spurtabelle (D22)
   - [x] 3b: Namen und Zusatzregeln
     - [x] 3b-1: Spurnamen aus Vorlagen (Video, Audio, Untertitel; Sprach-, Codec- und Kanalnamen) (D24)
@@ -34,10 +34,10 @@
       - [x] 3c-2b: Sprache, Name, Vergleich, Reihenfolge, Tastatur
         - [x] 3c-2b-1: Sprache und Name von Hand, Vergleich mit der Datei (Spalte „Changes“, „was …“) (D23, Nachtrag)
         - [x] 3c-2b-2: Reihenfolge von Hand, Tastaturbedienung der Spurtabelle (Zeilenfokus, Leertaste, F2, Strg+L, Alt+↑/↓) (D23, Nachtrag)
-  - [ ] 3d: Regel-Editor in den Einstellungen; Regeln in SQLite, Vorschläge danach neu berechnet
+  - [x] 3d: Regel-Editor in den Einstellungen; Regeln in SQLite, Vorschläge danach neu berechnet
     - [x] 3d-1: Regeln in SQLite, Haupt-Tabs Main/Settings, Profil-Editor mit Reset je Profil, ausdrücklich speichern (D26)
     - [x] 3d-2: Schlüsselwörter mit Testfeld, Forced nach Cues, Sprachkorrekturen, doppelte Untertitelformate; Reset je Abschnitt (D26, Nachtrag 3d-2)
-    - [ ] 3d-3: Namensgebung (Vorlagen, Videotitel, Kanal- und Codec-Namen)
+    - [x] 3d-3: Namensgebung (Vorlagen, Videotitel, Kanal- und Codec-Namen) mit Vorschau; Platzhalter geprüft (D24, D26, Nachträge 3d-3)
 - [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
 - [ ] 5. Quick-Edit mit `mkvpropedit`
 - [ ] 6. TMDB-Originalsprache

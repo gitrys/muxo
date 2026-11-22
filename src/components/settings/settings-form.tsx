@@ -196,3 +196,63 @@ export function NumberField({
     />
   );
 }
+
+/**
+ * A choice among a few short options (style guide "Segment-Umschalter"): a radio group, ← / →
+ * move the choice, only the chosen segment is a tab stop.
+ */
+export function SegmentedControl<T extends string>({
+  value,
+  options,
+  label,
+  disabled,
+  onChange,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  label: string;
+  disabled?: boolean;
+  onChange: (value: T) => void;
+}) {
+  const choose = (next: T, target: HTMLElement) => {
+    onChange(next);
+    const buttons = target.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]");
+    buttons?.[options.findIndex((o) => o.value === next)]?.focus();
+  };
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex rounded-lg bg-muted p-0.5"
+      onKeyDown={(event) => {
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        if (step === 0 || disabled) return;
+        event.preventDefault();
+        const index = options.findIndex((o) => o.value === value);
+        const next = options[(index + step + options.length) % options.length].value;
+        choose(next, event.target as HTMLElement);
+      }}
+    >
+      {options.map((option) => {
+        const chosen = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={chosen}
+            tabIndex={chosen ? 0 : -1}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "h-7 rounded-md px-3 text-xs outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+              chosen ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

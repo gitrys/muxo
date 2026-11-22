@@ -1,21 +1,11 @@
-/**
- * The list with the entries of `input` added: split at commas, trimmed, empty parts skipped, and
- * entries already listed (ignoring case) skipped.
- */
-export function addWords(list: readonly string[], input: string): string[] {
-  const next = [...list];
-  for (const part of input.split(",")) {
-    const word = part.trim();
-    if (word !== "" && !next.some((w) => w.toLowerCase() === word.toLowerCase())) next.push(word);
-  }
-  return next;
-}import type {
+import type {
   AudioSlot,
   LanguageRef,
   Profile_Serialize,
   RuleSet_Serialize,
   SubtitleKind,
   SubtitleSlot,
+  VideoNaming,
 } from "@/bindings";
 
 /**
@@ -47,11 +37,17 @@ export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
   return list.map((old, i) => (i === index ? item : old));
 }
 
-/** The codes with `code` added (trimmed), unless it is empty or listed already (ignoring case). */
-export function addCode(codes: readonly string[], code: string): string[] {
-  const trimmed = code.trim();
-  if (trimmed === "" || codes.some((c) => c.toLowerCase() === trimmed.toLowerCase())) return [...codes];
-  return [...codes, trimmed];
+/**
+ * The list with the entries of `input` added: split at commas, trimmed, empty parts skipped, and
+ * entries already listed (ignoring case) skipped.
+ */
+export function addWords(list: readonly string[], input: string): string[] {
+  const next = [...list];
+  for (const part of input.split(",")) {
+    const word = part.trim();
+    if (word !== "" && !next.some((w) => w.toLowerCase() === word.toLowerCase())) next.push(word);
+  }
+  return next;
 }
 
 /** "New profile", or "New profile 2", 3, … when the name is taken (names compare ignoring case). */
@@ -114,7 +110,7 @@ export function differsFromDefault(profile: Profile_Serialize, defaults: RuleSet
 }
 
 /** The pages of Settings > Rules, each with the part of the rules it edits. */
-export type RulePage = "profiles" | "subtitle-kinds" | "language-correction" | "duplicates";
+export type RulePage = "profiles" | "subtitle-kinds" | "language-correction" | "duplicates" | "track-names";
 
 export const RULE_PAGES: { id: RulePage; title: string; description: string }[] = [
   {
@@ -141,6 +137,12 @@ export const RULE_PAGES: { id: RulePage; title: string; description: string }[] 
     description:
       "Subtitles the rules remove besides those no slot takes: subtitles made for a dub, and the same subtitle in a worse format.",
   },
+  {
+    id: "track-names",
+    title: "Track names",
+    description:
+      "The names the rules give tracks: the video title, templates for audio and subtitles, and the names of channel counts and codecs in them.",
+  },
 ];
 
 /** The part of the rules a page edits. */
@@ -154,6 +156,8 @@ export function partOf(page: RulePage, rules: RuleSet_Serialize): unknown {
       return rules.languageCorrections;
     case "duplicates":
       return rules.subtitleDuplicates;
+    case "track-names":
+      return rules.naming;
   }
 }
 
@@ -174,4 +178,16 @@ export function pageChanged(page: RulePage, draft: RuleSet_Serialize, saved: Rul
 export function digitsOf(input: string): number | null {
   const digits = input.replace(/\D/g, "");
   return digits === "" ? null : Number(digits);
+}
+
+/** How the video track is named, as one word for the segmented control. */
+export type VideoChoice = "fileName" | "template" | "keep";
+
+export function videoChoiceOf(video: VideoNaming): VideoChoice {
+  return typeof video === "string" ? video : "template";
+}
+
+/** The next free channel count for a new row of the channel names (one more than the largest). */
+export function nextChannelCount(channels: readonly [number, string][]): number {
+  return channels.reduce((max, [count]) => Math.max(max, count), 0) + 1;
 }

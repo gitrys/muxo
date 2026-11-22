@@ -813,14 +813,28 @@ pub struct TitleKind {
 /// ([`subtitle_kind`]): for a subtitle without flags, cue hint or change by hand, so only the
 /// title counts.
 pub fn explain_subtitle_title(title: &str, keywords: &Keywords) -> TitleKind {
-    let track = Track {
-        id: 0,
-        kind: TrackKind::Subtitles,
-        codec: String::new(),
+    let track = sample_track(0, TrackKind::Subtitles, "", None, Some(title), None);
+    let (kind, reason) = subtitle_kind(&track, keywords, None, &TrackEdits::default());
+    TitleKind { kind, reason }
+}
+
+/// A track as mkvmerge would report it, without flags (enabled, as Matroska assumes).
+fn sample_track(
+    id: u32,
+    kind: TrackKind,
+    codec: &str,
+    language: Option<&str>,
+    name: Option<&str>,
+    channels: Option<u32>,
+) -> Track {
+    Track {
+        id,
+        kind,
+        codec: codec.to_owned(),
         language: None,
-        language_ietf: None,
-        name: Some(title.to_owned()),
-        channels: None,
+        language_ietf: language.map(str::to_owned),
+        name: name.map(str::to_owned),
+        channels,
         flags: crate::mkvmerge::TrackFlags {
             default: false,
             forced: false,
@@ -832,9 +846,111 @@ pub fn explain_subtitle_title(title: &str, keywords: &Keywords) -> TitleKind {
         },
         cues: None,
         cues_estimated: false,
+    }
+}
+
+/// One track of the name preview: what it is, and the name the rules give it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NamePreview {
+    /// E.g. "Audio · German · AC-3 · 6 ch".
+    pub track: String,
+    /// `None`: the track gets no name.
+    pub name: Option<String>,
+}
+
+/// The example file of the name preview, without extension.
+const PREVIEW_FILE: &str = "Example Movie (2020)";
+
+/// The names `naming` gives the tracks of a small example file (MVP 3d-3, the preview of the
+/// rule editor): one video, three audio and four subtitle tracks. Made by [`propose_with`] like
+/// every proposal, with the default rules for everything but the names; the kinds of the
+/// subtitles come from flags, so the keywords do not matter here.
+pub fn preview_track_names(naming: &Naming) -> Vec<NamePreview> {
+    let srt = "SubRip/SRT";
+    let mut tracks = vec![
+        sample_track(
+            0,
+            TrackKind::Video,
+            "AVC/H.264/MPEG-4p10",
+            Some("en"),
+            Some("Example.Movie.2020.1080p"),
+            None,
+        ),
+        sample_track(
+            1,
+            TrackKind::Audio,
+            "AC-3",
+            Some("de"),
+            Some("Deutsch"),
+            Some(6),
+        ),
+        sample_track(
+            2,
+            TrackKind::Audio,
+            "E-AC-3",
+            Some("en"),
+            Some("English"),
+            Some(8),
+        ),
+        sample_track(
+            3,
+            TrackKind::Audio,
+            "AAC",
+            Some("en"),
+            Some("Comments"),
+            Some(2),
+        ),
+        sample_track(4, TrackKind::Subtitles, srt, Some("de"), None, None),
+        sample_track(5, TrackKind::Subtitles, srt, Some("de"), None, None),
+        sample_track(6, TrackKind::Subtitles, srt, Some("en"), None, None),
+        sample_track(7, TrackKind::Subtitles, srt, Some("en"), None, None),
+    ];
+    tracks[2].flags.original = true;
+    tracks[3].flags.commentary = true;
+    tracks[4].flags.forced = true;
+    tracks[6].flags.hearing_impaired = true;
+    tracks[7].flags.commentary = true;
+    let rules = RuleSet {
+        naming: naming.clone(),
+        ..RuleSet::default()
     };
-    let (kind, reason) = subtitle_kind(&track, keywords, None, &TrackEdits::default());
-    TitleKind { kind, reason }
+    let proposal = propose_with(&tracks, &rules, None, &FileEdits::default(), PREVIEW_FILE);
+    tracks
+        .iter()
+        .filter_map(|track| {
+            let proposed = proposal.tracks.iter().find(|t| t.id == track.id)?;
+            Some(NamePreview {
+                track: describe_sample(track, proposed),
+                name: proposed.name.value.clone(),
+            })
+        })
+        .collect()
+}
+
+/// "Video · English", "Audio · German · AC-3 · 6 ch", "Subtitles · English · SDH".
+fn describe_sample(track: &Track, proposed: &TrackProposal) -> String {
+    let mut parts: Vec<String> = vec![
+        match track.kind {
+            TrackKind::Video => "Video",
+            TrackKind::Audio => "Audio",
+            TrackKind::Subtitles => "Subtitles",
+            TrackKind::Other => "Other",
+        }
+        .to_owned(),
+    ];
+    parts.extend(language::of_track(track).map(|l| l.display_name()));
+    if track.kind == TrackKind::Audio {
+        parts.push(track.codec.clone());
+        parts.extend(track.channels.map(|n| format!("{n} ch")));
+        if track.flags.commentary {
+            parts.push("commentary flag".to_owned());
+        }
+    }
+    if let Some(kind) = proposed.subtitle_kind {
+        parts.push(kind.label().to_owned());
+    }
+    parts.join(" · ")
 }
 
 // --- Forced by cue count ---------------------------------------------------------------------
@@ -1409,6 +1525,53 @@ mod tests {
                 "{title:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_name_preview_shows_the_default_names() {
+        let preview = preview_track_names(&RuleSet::default().naming);
+        let rows: Vec<(&str, Option<&str>)> = preview
+            .iter()
+            .map(|p| (p.track.as_str(), p.name.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Video · English", Some("Example Movie (2020)")),
+                ("Audio · German · AC-3 · 6 ch", Some("German AC3 5.1")),
+                ("Audio · English · E-AC-3 · 8 ch", Some("English EAC3 7.1")),
+                (
+                    "Audio · English · AAC · 2 ch · commentary flag",
+                    Some("English Commentary AAC 2.0")
+                ),
+                ("Subtitles · German · Forced", Some("Forced German")),
+                ("Subtitles · German · Full", Some("Full German")),
+                ("Subtitles · English · SDH", Some("SDH English")),
+                (
+                    "Subtitles · English · Commentary",
+                    Some("Commentary English")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_name_preview_follows_the_draft() {
+        let mut naming = RuleSet::default().naming;
+        // A typo stays visible in the names, so the preview shows it before saving.
+        naming.audio = "{language} {chanels}".to_owned();
+        naming.video = VideoNaming::Keep;
+        naming.subtitles.full = String::new();
+        naming.channels.retain(|(n, _)| *n != 6);
+        let preview = preview_track_names(&naming);
+        let name = |i: usize| preview[i].name.as_deref();
+        assert_eq!(name(0), Some("Example.Movie.2020.1080p"));
+        assert_eq!(name(1), Some("German {chanels}"));
+        assert_eq!(name(5), None, "an empty template gives no name");
+
+        naming.audio = "{codec} {channels}".to_owned();
+        let preview = preview_track_names(&naming);
+        assert_eq!(preview[1].name.as_deref(), Some("AC3 6 ch"));
     }
 
     #[test]

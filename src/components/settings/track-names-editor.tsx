@@ -1,0 +1,185 @@
+import { useState } from "react";
+import { ArrowRight, CircleAlert } from "lucide-react";
+import type { Naming, SubtitleTemplates } from "@/bindings";
+import { useNamePreview } from "@/hooks/use-name-preview";
+import { nextChannelCount, samePart, videoChoiceOf, type VideoChoice } from "@/lib/rule-draft";
+import type { RulesEditorProps } from "./list-controls";
+import { PairTable, textFrom } from "./pair-table";
+import { FIELD, NumberField, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+
+const VIDEO_CHOICES: { value: VideoChoice; label: string }[] = [
+  { value: "fileName", label: "File name" },
+  { value: "template", label: "Template" },
+  { value: "keep", label: "Keep" },
+];
+
+const SUBTITLE_TEMPLATES: { key: keyof SubtitleTemplates; name: string; placeholder: string }[] = [
+  { key: "forced", name: "Forced", placeholder: "e.g. Forced {language}" },
+  { key: "full", name: "Full", placeholder: "e.g. {language}" },
+  { key: "sdh", name: "SDH", placeholder: "e.g. SDH {language}" },
+  { key: "commentary", name: "Commentary", placeholder: "e.g. Commentary {language}" },
+];
+
+/** Templates and tables for the names the rules give tracks (D24), with a preview of the result. */
+export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesEditorProps) {
+  const naming = rules.naming;
+  const setNaming = (part: Partial<Naming>) => onChange((r) => ({ ...r, naming: { ...r.naming, ...part } }));
+  /** A reset for one part of the naming, while it differs from its default. */
+  const resetOf = <K extends keyof Naming>(key: K) =>
+    defaults !== null && !samePart(naming[key], defaults.naming[key])
+      ? () => setNaming({ [key]: defaults.naming[key] })
+      : undefined;
+  // The template typed last, so switching to "File name" and back keeps it.
+  const [lastTemplate, setLastTemplate] = useState(
+    typeof naming.video === "object" ? naming.video.template : "{language}",
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <NamePreview naming={naming} />
+
+      <SettingsSection title="Video track" disabled={disabled} onReset={resetOf("video")}>
+        <SettingRow
+          name="Name"
+          hint="File name: the file name without its extension. Template: your own, with {language}. Keep: the name in the file stays."
+        >
+          <SegmentedControl
+            value={videoChoiceOf(naming.video)}
+            options={VIDEO_CHOICES}
+            label="Name of the video track"
+            disabled={disabled}
+            onChange={(choice) =>
+              setNaming({ video: choice === "template" ? { template: lastTemplate } : choice })
+            }
+          />
+        </SettingRow>
+        {typeof naming.video === "object" && (
+          <SettingRow name="Template" hint="Placeholder: {language}. Empty: the video track gets no name.">
+            <input
+              type="text"
+              aria-label="Video template"
+              placeholder="e.g. {language}"
+              className={`${FIELD} w-64`}
+              disabled={disabled}
+              value={naming.video.template}
+              onChange={(event) => {
+                setLastTemplate(event.target.value);
+                setNaming({ video: { template: event.target.value } });
+              }}
+            />
+          </SettingRow>
+        )}
+      </SettingsSection>
+
+      <SettingsSection title="Audio tracks" disabled={disabled} onReset={resetOf("audio")}>
+        <SettingRow
+          name="Template"
+          hint="Placeholders: {language} (the track's language), {type} (SDH and Commentary, from flags or keywords), {codec} (see Codec names), {channels} (see Channel names). Empty: audio tracks get no name."
+          stacked
+        >
+          <input
+            type="text"
+            aria-label="Audio template"
+            placeholder="e.g. {language} {type} {codec} {channels}"
+            className={`${FIELD} w-full max-w-md`}
+            disabled={disabled}
+            value={naming.audio}
+            onChange={(event) => setNaming({ audio: event.target.value })}
+          />
+        </SettingRow>
+      </SettingsSection>
+
+      <SettingsSection title="Subtitles" disabled={disabled} onReset={resetOf("subtitles")}>
+        <p className="py-3 text-xs text-muted-foreground">
+          One template per kind of subtitle (see Subtitle kinds). Placeholder: {"{language}"}. Empty: such subtitles
+          get no name.
+        </p>
+        {SUBTITLE_TEMPLATES.map((entry) => (
+          <SettingRow key={entry.key} name={entry.name}>
+            <input
+              type="text"
+              aria-label={`${entry.name} subtitle template`}
+              placeholder={entry.placeholder}
+              className={`${FIELD} w-64`}
+              disabled={disabled}
+              value={naming.subtitles[entry.key]}
+              onChange={(event) =>
+                setNaming({ subtitles: { ...naming.subtitles, [entry.key]: event.target.value } })
+              }
+            />
+          </SettingRow>
+        ))}
+      </SettingsSection>
+
+      <SettingsSection title="Channel names" disabled={disabled} onReset={resetOf("channels")}>
+        <p className="py-3 text-xs text-muted-foreground">
+          What {"{channels}"} shows for a channel count. Counts not listed show as “N ch”.
+        </p>
+        <PairTable
+          rows={naming.channels}
+          label="Channel names"
+          from={{ header: "Channels", placeholder: "6", width: "w-20" }}
+          to={{ header: "Name", placeholder: "e.g. 5.1", width: "w-32" }}
+          addLabel="Add channel name"
+          emptyRow={[nextChannelCount(naming.channels), ""]}
+          renderFrom={(value, props, set) => (
+            <NumberField value={value} label={props.ariaLabel} maxLength={2} disabled={disabled} onChange={set} />
+          )}
+          disabled={disabled}
+          onChange={(channels) => setNaming({ channels })}
+        />
+      </SettingsSection>
+
+      <SettingsSection title="Codec names" disabled={disabled} onReset={resetOf("codecs")}>
+        <p className="py-3 text-xs text-muted-foreground">
+          What {"{codec}"} shows: the codec as mkvmerge reports it (column “Codec” in the track table) and its name.
+          Codecs not listed keep mkvmerge’s name.
+        </p>
+        <PairTable
+          rows={naming.codecs}
+          label="Codec names"
+          from={{ header: "mkvmerge codec", placeholder: "e.g. E-AC-3", width: "w-48" }}
+          to={{ header: "Name", placeholder: "e.g. EAC3", width: "w-32" }}
+          addLabel="Add codec name"
+          emptyRow={["", ""]}
+          renderFrom={textFrom(disabled)}
+          disabled={disabled}
+          onChange={(codecs) => setNaming({ codecs })}
+        />
+      </SettingsSection>
+    </div>
+  );
+}
+
+/** The names of an example file's tracks with the draft's naming, made by the backend. */
+function NamePreview({ naming }: { naming: Naming }) {
+  const preview = useNamePreview(naming);
+  return (
+    <SettingsSection title="Preview">
+      <p className="py-3 text-xs text-muted-foreground">
+        The names the rules below give the tracks of an example file, “Example Movie (2020).mkv”, also before saving.
+        Only the names are shown; which tracks a file keeps depends on the profiles.
+      </p>
+      {preview.error ? (
+        <p role="alert" className="flex items-center gap-1.5 py-3 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {preview.error}
+        </p>
+      ) : (
+        <ul role="status" aria-label="Name preview" className="flex flex-col gap-1 py-3">
+          {(preview.rows ?? []).map((row) => (
+            <li key={row.track} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="w-80 shrink-0 text-xs text-muted-foreground">{row.track}</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              {row.name === null ? (
+                <span className="text-muted-foreground italic">no name</span>
+              ) : (
+                <span className="select-text font-medium">{row.name}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </SettingsSection>
+  );
+}

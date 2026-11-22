@@ -311,28 +311,107 @@ impl RuleSet {
             std::mem::take(&mut duplicates.format_priority),
             "Format priority",
         )?;
-        let mut codecs: Vec<String> = Vec::new();
-        for (i, (codec, format)) in duplicates.formats.iter_mut().enumerate() {
-            *codec = codec.trim().to_owned();
-            *format = format.trim().to_owned();
-            if codec.is_empty() || format.is_empty() {
+        checked_codec_pairs(&mut duplicates.formats, "Format names", "format name")?;
+
+        let naming = &mut self.naming;
+        if let VideoNaming::Template(template) = &naming.video {
+            check_placeholders(template, VIDEO_PLACEHOLDERS, "Video template")?;
+        }
+        check_placeholders(&naming.audio, AUDIO_PLACEHOLDERS, "Audio template")?;
+        for kind in [
+            SubtitleKind::Forced,
+            SubtitleKind::Full,
+            SubtitleKind::Sdh,
+            SubtitleKind::Commentary,
+        ] {
+            check_placeholders(
+                naming.subtitles.for_kind(kind),
+                SUBTITLE_PLACEHOLDERS,
+                &format!("{} subtitle template", kind.label()),
+            )?;
+        }
+        let mut counts: Vec<u32> = Vec::new();
+        for (i, (count, label)) in naming.channels.iter_mut().enumerate() {
+            *label = label.trim().to_owned();
+            if *count == 0 || label.is_empty() {
                 return Err(AppError::InvalidInput(format!(
-                    "Format names, row {}: give both the codec as mkvmerge reports it and the \
-                     format name.",
+                    "Channel names, row {}: give a channel count of at least 1 and a name.",
                     i + 1
                 )));
             }
-            // `format_name` takes the first row for a codec; a second one would never apply.
-            let lower = codec.to_lowercase();
-            if codecs.contains(&lower) {
+            // `channels_label` takes the first row for a count; a second one would never apply.
+            if counts.contains(count) {
                 return Err(AppError::InvalidInput(format!(
-                    "Format names: the codec \"{codec}\" is listed twice. Keep one row for it."
+                    "Channel names: {count} channels are listed twice. Keep one row for them."
                 )));
             }
-            codecs.push(lower);
+            counts.push(*count);
         }
+        checked_codec_pairs(&mut naming.codecs, "Codec names", "name")?;
         Ok(self)
     }
+}
+
+/// The placeholders a template of each track kind may use (D24, `proposal::name_by_rules`).
+pub const VIDEO_PLACEHOLDERS: &[&str] = &["{language}"];
+pub const AUDIO_PLACEHOLDERS: &[&str] = &["{language}", "{type}", "{codec}", "{channels}"];
+pub const SUBTITLE_PLACEHOLDERS: &[&str] = &["{language}"];
+
+/// Refuses a `{…}` in `template` that is not one of `allowed`: it would stay in every name as
+/// it is (a typo such as `{chanels}`). Braces without a closing one are plain text.
+fn check_placeholders(template: &str, allowed: &[&str], what: &str) -> Result<(), AppError> {
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        let Some(length) = rest[start..].find('}') else {
+            break;
+        };
+        let placeholder = &rest[start..=start + length];
+        if !allowed.contains(&placeholder) {
+            return Err(AppError::InvalidInput(format!(
+                "{what}: unknown placeholder {placeholder}. Use {}.",
+                or_list(allowed)
+            )));
+        }
+        rest = &rest[start + length + 1..];
+    }
+    Ok(())
+}
+
+/// "a", "a or b", "a, b or c".
+fn or_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [init @ .., last] => format!("{} or {last}", init.join(", ")),
+    }
+}
+
+/// Rows of mkvmerge codec → name: both trimmed and not empty, each codec once (ignoring case).
+/// The lookups take the first row for a codec, so a second one would never apply.
+fn checked_codec_pairs(
+    pairs: &mut [(String, String)],
+    what: &str,
+    second: &str,
+) -> Result<(), AppError> {
+    let mut codecs: Vec<String> = Vec::new();
+    for (i, (codec, name)) in pairs.iter_mut().enumerate() {
+        *codec = codec.trim().to_owned();
+        *name = name.trim().to_owned();
+        if codec.is_empty() || name.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "{what}, row {}: give both the codec as mkvmerge reports it and the {second}.",
+                i + 1
+            )));
+        }
+        let lower = codec.to_lowercase();
+        if codecs.contains(&lower) {
+            return Err(AppError::InvalidInput(format!(
+                "{what}: the codec \"{codec}\" is listed twice. Keep one row for it."
+            )));
+        }
+        codecs.push(lower);
+    }
+    Ok(())
 }
 
 /// A list of words from the editor: trimmed, duplicates (ignoring case) dropped, the first kept.
@@ -740,6 +819,74 @@ mod tests {
             rules.forced_by_cues.max_percent = percent;
             assert!(rules.checked().is_ok());
         }
+    }
+
+    #[test]
+    fn templates_may_use_only_their_placeholders() {
+        let refused = |change: &dyn Fn(&mut RuleSet)| {
+            let mut rules = RuleSet::default();
+            change(&mut rules);
+            match rules.checked() {
+                Err(AppError::InvalidInput(message)) => message,
+                other => panic!("should be refused: {other:?}"),
+            }
+        };
+        let typo = refused(&|r| r.naming.audio = "{language} {chanels}".to_owned());
+        assert_eq!(
+            typo,
+            "Audio template: unknown placeholder {chanels}. Use {language}, {type}, {codec} or \
+             {channels}."
+        );
+        let sub = refused(&|r| r.naming.subtitles.sdh = "SDH {codec}".to_owned());
+        assert!(
+            sub.starts_with("SDH subtitle template: unknown placeholder {codec}. Use {language}."),
+            "{sub}"
+        );
+        let video = refused(&|r| r.naming.video = VideoNaming::Template("{type}".to_owned()));
+        assert!(video.starts_with("Video template:"), "{video}");
+
+        let mut rules = RuleSet::default();
+        // Empty means "no name"; a lone brace is plain text; a known placeholder twice is fine.
+        rules.naming.audio = String::new();
+        rules.naming.subtitles.full = "Full {language} {language} {".to_owned();
+        rules.naming.video = VideoNaming::Template("Movie } {language}".to_owned());
+        assert!(rules.checked().is_ok());
+    }
+
+    #[test]
+    fn channel_and_codec_names_are_checked() {
+        let refused = |change: &dyn Fn(&mut RuleSet)| {
+            let mut rules = RuleSet::default();
+            change(&mut rules);
+            match rules.checked() {
+                Err(AppError::InvalidInput(message)) => message,
+                other => panic!("should be refused: {other:?}"),
+            }
+        };
+        let zero = refused(&|r| r.naming.channels.push((0, "none".to_owned())));
+        assert!(zero.starts_with("Channel names, row 10"), "{zero}");
+        let empty = refused(&|r| r.naming.channels[0].1 = " ".to_owned());
+        assert!(empty.starts_with("Channel names, row 1"), "{empty}");
+        let twice = refused(&|r| r.naming.channels.push((6, "5.1 again".to_owned())));
+        assert!(twice.contains("6 channels are listed twice"), "{twice}");
+        let codec = refused(&|r| {
+            r.naming
+                .codecs
+                .push(("ac-3".to_owned(), "Dolby".to_owned()))
+        });
+        assert!(
+            codec.starts_with("Codec names: the codec \"ac-3\""),
+            "{codec}"
+        );
+        let half = refused(&|r| r.naming.codecs.push((String::new(), "X".to_owned())));
+        assert!(half.starts_with("Codec names, row 10"), "{half}");
+
+        let mut rules = RuleSet::default();
+        rules.naming.channels[0].1 = " Mono ".to_owned();
+        rules.naming.codecs[0] = (" AC-3 ".to_owned(), " DD ".to_owned());
+        let rules = rules.checked().unwrap();
+        assert_eq!(rules.naming.channels[0], (1, "Mono".to_owned()));
+        assert_eq!(rules.naming.codecs[0], ("AC-3".to_owned(), "DD".to_owned()));
     }
 
     #[test]
