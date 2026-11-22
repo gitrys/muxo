@@ -1,4 +1,4 @@
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // tauri-build embeds its Windows app manifest (Common Controls v6) into binaries only. Test
     // binaries that link Tauri then fail to start with STATUS_ENTRYPOINT_NOT_FOUND. So the same
     // manifest (Tauri's default, see windows-app-manifest.xml) is linked into every target instead.
@@ -15,6 +15,6 @@ fn main() {
         windows = tauri_build::WindowsAttributes::new_without_app_manifest();
     }
 
-    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
-        .expect("failed to run tauri-build");
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))?;
+    Ok(())
 }

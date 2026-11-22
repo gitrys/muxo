@@ -1,6 +1,9 @@
 //! The file list in SQLite (D17), on copies of the real fixtures in a temporary folder so files can
 //! be changed and deleted. Needs mkvmerge like the other fixture tests.
 
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;

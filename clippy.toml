@@ -1,0 +1,4 @@
+# Tests may panic: a failing unwrap is how a test reports a failure (D20).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

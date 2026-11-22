@@ -223,7 +223,9 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 ### Konventionen
 
 - Fehler: Fehler aus `core` werden im Command in `AppError` übersetzt und mit verständlicher Meldung an die Oberfläche gegeben, nicht verschluckt.
-- Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen.
+- Panics: Clippy verbietet `unwrap`, `expect`, `panic!`, `todo!` und `unimplemented!` außerhalb von Tests, `unsafe` ist verboten (`[workspace.lints]`). Ausnahmen nur mit `#[expect(clippy::..., reason = "...")]` und nachweisbarem Grund. Der Job-Worker fängt Panics mit `catch_unwind` ab, deshalb nie `panic = "abort"` setzen; der Build bricht dann ab (D20).
+- Crash-Log: Panics und fatale Startfehler landen in `logs/crash.log` im Datenordner (`core/src/crash_log.rs`, D20).
+- Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen. Jeder Fix eines Absturzes oder Fehlverhaltens bekommt einen Regressionstest, der ohne den Fix fehlschlägt; lässt sich der Fehler nicht testen, prüft ihn der Build (wie `cfg(panic)` in D20).
 - UI: Neue und übernommene Oberflächen richten sich nach `docs/style-guide.md`. Farben, Radien und Schriftgrößen nur über die Tokens in `src/index.css`.
 
 ## 11. Weitere Projektregeln

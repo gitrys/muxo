@@ -129,6 +129,11 @@ const PACKAGES: [PackageInfo; 2] = [
     },
 ];
 
+#[expect(
+    clippy::expect_used,
+    reason = "PACKAGES is a constant with an entry for every ToolPackage; \
+              see the test every_tool_package_has_its_entry"
+)]
 fn package_info(package: ToolPackage) -> &'static PackageInfo {
     PACKAGES
         .iter()
@@ -371,6 +376,17 @@ fn install_hint(info: &PackageInfo, route: InstallRoute) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tool_package_has_its_entry() {
+        for package in [ToolPackage::MkvToolNix, ToolPackage::Ffmpeg] {
+            // Exhaustive on purpose: a new ToolPackage does not compile until it is listed above.
+            match package {
+                ToolPackage::MkvToolNix | ToolPackage::Ffmpeg => {}
+            }
+            assert_eq!(package_info(package).package, package);
+        }
+    }
 
     #[test]
     fn parse_version_reads_mkvtoolnix_output() {

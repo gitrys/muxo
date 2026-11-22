@@ -12,11 +12,23 @@ thiserror = "2"
 # specta and tauri-specta are release candidates; exact versions keep the generated bindings stable.
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 
+# No panic paths in production code (D20). Tests may use them (clippy.toml); a genuine exception
+# needs #[expect(clippy::..., reason = "...")].
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+
 # Profiles only take effect in the workspace root.
 # See https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# No `panic = "abort"`: the job worker catches job panics with catch_unwind (D20).
 strip = true

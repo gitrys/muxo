@@ -1,6 +1,9 @@
 //! Tool installation without network: a test transport serves a zip built here from the real
 //! mkvmerge (tools/ on Windows, the PATH on Linux) and its checksum.
 
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;

@@ -20,6 +20,14 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 
+// A panicking job must fail on its own instead of ending the app, which needs unwinding:
+// `catch_unwind` catches nothing when panics abort. Tests cannot see this because Cargo always
+// builds tests with unwinding, so the build checks it instead (D20).
+#[cfg(panic = "abort")]
+compile_error!(
+    "Muxo needs panic = \"unwind\": the job worker catches job panics with catch_unwind (D20)."
+);
+
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "jobs",
     steps: &[

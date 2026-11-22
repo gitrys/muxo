@@ -1,6 +1,9 @@
 //! Tests against the real files in tests/fixtures (AGENTS.md: no mock files).
 //! They need mkvmerge: tools/mkvtoolnix/, the PATH or MUXO_MKVMERGE.
 
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 

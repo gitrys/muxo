@@ -12,7 +12,7 @@ use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
-use muxo_core::{AppError, AppInfo, platform, scan};
+use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -270,9 +270,21 @@ fn specta_builder() -> Builder<tauri::Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, so that a panic anywhere later leaves a trace (D20).
+    let log_dir = match platform::data_dir() {
+        Ok(dir) => {
+            let log_dir = dir.join("logs");
+            crash_log::install(log_dir.clone());
+            Some(log_dir)
+        }
+        Err(e) => {
+            eprintln!("Panics are not logged to a file: {e}");
+            None
+        }
+    };
     let builder = specta_builder();
 
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -304,8 +316,20 @@ pub fn run() {
             start_analysis(handle, &app.state::<Jobs>(), library, to_analyze);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .run(tauri::generate_context!());
+
+    if let Err(e) = result {
+        // Tauri could not start or stopped with an error (e.g. no WebView). There is no window to
+        // show it in, so it goes to the crash log and stderr, and the app exits with an error.
+        let message = format!("Muxo could not run: {e}");
+        eprintln!("{message}");
+        if let Some(log_dir) = &log_dir
+            && let Err(log_error) = crash_log::append(log_dir, &message)
+        {
+            eprintln!("Writing the crash log failed: {log_error}");
+        }
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]

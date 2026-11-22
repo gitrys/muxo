@@ -255,3 +255,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - ffprobe liest zum Zählen die ganze Datei; das läuft nur, wenn Tags und Index fehlen (z. B. Dateien von ffmpeg oder HandBrake), und lässt sich abbrechen.
   - Jobs laufen nacheinander; eine lange Analyse hält eine wartende Tool-Installation auf. Jeder Analyse-Job bleibt in der Job-Tabelle; Aufräumen kommt später.
   - Die Tests in `core/tests/` brauchen jetzt auch ffprobe.
+
+## D20 – Panics: Unwinding statt Abort, Crash-Log
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Das Release-Profil verzichtet auf `panic = "abort"` (stand dort seit dem Grundgerüst). `core/src/jobs.rs` bricht den Build mit `compile_error!` ab, wenn `cfg(panic = "abort")` gesetzt ist.
+  - Panics und fatale Startfehler landen in `logs/crash.log` im Datenordner (D16, unter Windows `portable_data/`), mit Unix-Zeit, Thread, Meldung und Fundstelle. Der Hook wird als Erstes beim Start installiert (`core/src/crash_log.rs`). Ab 1 MiB wird die Datei vor dem nächsten Eintrag zu `crash.old.log`.
+  - Clippy verbietet `unwrap`, `expect`, `panic!`, `todo!` und `unimplemented!` außerhalb von Tests, `unsafe` ist verboten. Ausnahmen nur mit `#[expect(..., reason = "...")]`.
+- **Begründung:**
+  - Der Job-Worker fängt Panics eines Jobs mit `catch_unwind` ab, damit nur dieser Job fehlschlägt. Mit `abort` fängt `catch_unwind` nichts, und eine Panic beendet die App. Tests sehen das nicht, weil Cargo Tests immer mit Unwinding baut; deshalb prüft der Build.
+  - Im Release unter Windows hat die App keine Konsole, `eprintln!` und die Standard-Panic-Meldung gehen verloren. Ohne Datei bliebe von einem Absturz keine Spur.
+- **Folgen:**
+  - Die Release-Binary wird durch die Unwind-Tabellen etwas größer (geschätzt einige hundert KB, nicht gemessen).
+  - Das Crash-Log ist kein allgemeines Logging; die übrigen `eprintln!` bleiben vorerst, wie sie sind.

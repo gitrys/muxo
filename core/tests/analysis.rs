@@ -1,6 +1,9 @@
 //! Analysis (D19) against the real fixtures: subtitle counts from statistics tags, the index and
 //! ffprobe; several files at a time; cancel; the job. Needs mkvmerge and ffprobe.
 
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;

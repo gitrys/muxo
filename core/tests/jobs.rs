@@ -1,6 +1,9 @@
 //! Database and job system against a real SQLite file in a temporary folder. The job kinds here
 //! exist only for the tests; the app registers its real kinds (tool installation, later remux).
 
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};

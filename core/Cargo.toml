@@ -16,3 +16,6 @@ thiserror.workspace = true
 # rustls only: no gzip, so a download arrives byte for byte as published (checksum, length).
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true
