@@ -217,4 +217,10 @@ Einordnung je Befund: **nachgewiesen** (gemessen), **wahrscheinlich** (Teilmessu
 - **Umgesetzt** (D36):
   - P1-a: `LibraryChanged` gebündelt über `core/src/coalesce.rs`; behebt auch N1.
   - P2-a: alte Jobs beim Start löschen. Abweichend von der Lösung oben nicht nach Alter, sondern nur nach Anzahl (neueste 200), und ein fehlgeschlagener oder unterbrochener Job bleibt, solange er der neueste seiner Datei ist. Grund: Die Oberfläche nimmt den neuesten Job einer Datei als ihren Zustand.
-- **Offen:** Messung im Fenster nach P1-a mit denselben 451 Dateien; P1-b und P2-b nur, wenn sie danach noch Bedarf zeigt.
+- **Messung nach P1-a** (Nutzer, Windows, 420 Dateien und 3010 Spuren, also nicht genau derselbe Ordner):
+  - Fußzeile „Analysis“: 6862 ms; „Table shown after“: 52 ms `[VERIFIED: Bildschirmfoto]`.
+  - Analyse-Job 34: 6,66 s (23:36:18,63 bis 23:36:25,29) `[VERIFIED: muxo.log]`.
+  - Rückstand der Oberfläche am Ende: höchstens 0,2 s statt bis zu 4,1 s `[VERIFIED: Differenz der beiden Werte]`.
+  - Je Datei: Fußzeile 16,3 ms statt 36,2 ms, Backend 15,9 ms statt 27,0 ms `[VERIFIED: Rechnung aus den Werten oben]`. Dass auch das Backend schneller wurde, passt zur Hypothese oben (Senden auf den Worker-Threads), ist aber nicht sauber getrennt: anderer Ordner, und die Dateien lagen beim zweiten Lauf womöglich schon im Cache des Systems `[INFERRED]`.
+  - Bedienbarkeit während der Analyse ist nicht festgehalten `[UNKNOWN]`.
+- **Ergebnis:** P1 ist für Listen dieser Größe behoben. P1-b und P2-b nur, wenn deutlich größere Listen oder Linux (WebKitGTK) noch Bedarf zeigen.
