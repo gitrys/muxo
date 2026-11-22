@@ -60,7 +60,7 @@
 
 - [x] ta_01 UX-Flows prüfen (Ergebnis: `audit/2026-11-22_ta01_ux-flows.md`)
   - [x] Punkte 1, 2, 3, 5 umgesetzt (D35); offen: 4 (Spuränderungen übertragen), 6, 7
-- [ ] ta_06 Code-Architektur-Audit
+- [x] ta_06 Code-Architektur-Audit (Ergebnis: `audit/2026-11-22_ta06_code-architektur.md`; keine P0/P1, offen: B1–B9)
 - [ ] ta_07 Performance-Check
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - [ ] Changelog ab dem ersten nutzbaren Build: aus den Commit-Nachrichten erzeugen (z. B. `git-cliff`), nicht von Hand pflegen
