@@ -81,8 +81,13 @@ pub enum FileStatus {
 
 impl FileStatus {
     /// An analysed file with its tracks and the proposal for them.
-    fn ready(tracks: Vec<Track>, given: Option<GivenOriginal>, edits: &FileEdits) -> FileStatus {
-        let proposal = proposal::propose_with(&tracks, &RULES, given, edits);
+    fn ready(
+        tracks: Vec<Track>,
+        given: Option<GivenOriginal>,
+        edits: &FileEdits,
+        title: &str,
+    ) -> FileStatus {
+        let proposal = proposal::propose_with(&tracks, &RULES, given, edits, title);
         FileStatus::Ready { tracks, proposal }
     }
 
@@ -118,6 +123,14 @@ pub struct LibraryFile {
 }
 
 impl LibraryFile {
+    /// The file name without its extension: the video title when the rules say so (D24).
+    fn title_stem(&self) -> String {
+        Path::new(&self.name).file_stem().map_or_else(
+            || self.name.clone(),
+            |stem| stem.to_string_lossy().into_owned(),
+        )
+    }
+
     /// The original language set by hand, for the proposal: the file's own, else its series'.
     fn given_original(&self) -> Option<GivenOriginal> {
         if let Some(language) = &self.original_language {
@@ -143,7 +156,8 @@ impl LibraryFile {
             return;
         }
         let given = self.given_original();
-        let now = proposal::propose_with(tracks, &RULES, given.clone(), &self.edits);
+        let title = self.title_stem();
+        let now = proposal::propose_with(tracks, &RULES, given.clone(), &self.edits, &title);
         let mut kinds: Vec<TrackKind> = Vec::new();
         for id in self.edits.order() {
             if let Some(kind) = tracks.iter().find(|t| t.id == *id).map(|t| t.kind)
@@ -155,7 +169,7 @@ impl LibraryFile {
         for kind in kinds {
             let mut without = self.edits.clone();
             without.set_order(tracks, kind, Vec::new());
-            let by_rules = proposal::propose_with(tracks, &RULES, given.clone(), &without);
+            let by_rules = proposal::propose_with(tracks, &RULES, given.clone(), &without, &title);
             if kept_of_kind(&by_rules, tracks, kind) == kept_of_kind(&now, tracks, kind) {
                 self.edits = without;
             }
@@ -165,8 +179,9 @@ impl LibraryFile {
     /// Makes the proposal again, after the original language or the user's changes changed.
     fn refresh_proposal(&mut self) {
         let given = self.given_original();
+        let title = self.title_stem();
         if let FileStatus::Ready { tracks, proposal } = &mut self.status {
-            *proposal = proposal::propose_with(tracks, &RULES, given, &self.edits);
+            *proposal = proposal::propose_with(tracks, &RULES, given, &self.edits, &title);
         }
     }
 }
@@ -334,7 +349,12 @@ impl Library {
             };
             file.status = match FileStamp::of(&path) {
                 None => FileStatus::Missing,
-                Some(now) => match row.stored_status(now, file.given_original(), &file.edits) {
+                Some(now) => match row.stored_status(
+                    now,
+                    file.given_original(),
+                    &file.edits,
+                    &file.title_stem(),
+                ) {
                     Some(status) => status,
                     None => {
                         to_analyze.push(path.clone());
@@ -474,7 +494,12 @@ impl Library {
                             .to_owned(),
                     );
                 }
-                FileStatus::ready(tracks, file.given_original(), &file.edits)
+                FileStatus::ready(
+                    tracks,
+                    file.given_original(),
+                    &file.edits,
+                    &file.title_stem(),
+                )
             }
             Err(error) => FileStatus::Failed { error },
         };
@@ -533,7 +558,13 @@ impl Library {
         if change.is_set() {
             let mut without = file.edits.clone();
             without.change(tracks, id, change.cleared());
-            let proposal = proposal::propose_with(tracks, &RULES, file.given_original(), &without);
+            let proposal = proposal::propose_with(
+                tracks,
+                &RULES,
+                file.given_original(),
+                &without,
+                &file.title_stem(),
+            );
             let by_rules = proposal.tracks.iter().find(|t| t.id == id);
             if by_rules.is_some_and(|t| t.shows(&change)) {
                 file.edits = without;
@@ -798,6 +829,7 @@ impl StoredRow {
         now: FileStamp,
         given: Option<GivenOriginal>,
         edits: &FileEdits,
+        title: &str,
     ) -> Option<FileStatus> {
         let stored = FileStamp {
             size: u64::try_from(self.size?).ok()?,
@@ -811,6 +843,7 @@ impl StoredRow {
                 serde_json::from_str(self.tracks.as_deref()?).ok()?,
                 given,
                 edits,
+                title,
             )),
             "failed" => {
                 let error: AppError = serde_json::from_str(self.error.as_deref()?).ok()?;

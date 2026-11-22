@@ -74,9 +74,9 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 5.3 | Regeln für Audio: Dub-Schlüsselwörter, Format-Priorität, Umgang mit doppelten Formaten | `track-proposal-rules-card.tsx` | MVP | |
 | 5.4 | Regeln für Untertitel: Quelle der Flags, Flag aus dem Titel, Titel aus dem Flag, Schlüsselwörter für Forced/SDH/Commentary, SDH-Doppelfilter | `subtitle-handling-card.tsx` | MVP | Kategorie aus Flags und Schlüsselwörtern (ganzes Wort) in 3a (D22); „Quelle der Flags“ entfällt, sie war wirkungslos |
 | 5.5 | Sprachkorrektur: Schlüsselwörter im Titel → Sprachcode | `language-correction-card.tsx` | MVP | |
-| 5.6 | Audio-Bezeichnungen: Zuordnung für Kanäle, Codec-Namen und Formate | `mapping-table-card.tsx` | MVP | Für die automatisch erzeugten Spurnamen |
-| 5.7 | Sprachcodes: Namen für ISO-639-Codes | `language-codes-card.tsx` | MVP | |
-| 5.8 | Vorlagen für Spurnamen (Video, Audio, Untertitel) und Dateinamen, Titel aus dem Dateinamen | `renaming-templates-card.tsx` | MVP | |
+| 5.6 | Audio-Bezeichnungen: Zuordnung für Kanäle, Codec-Namen und Formate | `mapping-table-card.tsx` | MVP | Für die automatisch erzeugten Spurnamen; Kanal- und Formatnamen in 3b-1 (D24), Codec-Namen von mkvmerge statt MediaInfo |
+| 5.7 | Sprachcodes: Namen für ISO-639-Codes | `language-codes-card.tsx` | MVP | Englische Namen aus `isolang` in 3b-1 (D24), Region/Schrift in Klammern |
+| 5.8 | Vorlagen für Spurnamen (Video, Audio, Untertitel) und Dateinamen, Titel aus dem Dateinamen | `renaming-templates-card.tsx` | MVP | Vorlagen für Video, Audio, Untertitel in 3b-1 (D24); Videotitel = Dateiname ohne Endung. Dateinamen-Vorlage und Titel aus dem Dateinamen mit Remux (MVP 4) bzw. TMDB (MVP 6) |
 
 ## 6. Remux und Quick-Edit
 

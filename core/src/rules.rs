@@ -87,6 +87,66 @@ pub struct RuleSet {
     pub remove_unlisted: bool,
     pub keywords: Keywords,
     pub forced_by_cues: ForcedByCues,
+    pub naming: Naming,
+}
+
+/// How a video track is named (D24).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoNaming {
+    /// The file name without its extension.
+    FileName,
+    /// A template with `{language}`.
+    Template(String),
+    /// The name in the file stays.
+    Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleTemplates {
+    pub forced: String,
+    pub full: String,
+    pub sdh: String,
+    pub commentary: String,
+}
+
+impl SubtitleTemplates {
+    pub fn for_kind(&self, kind: SubtitleKind) -> &str {
+        match kind {
+            SubtitleKind::Forced => &self.forced,
+            SubtitleKind::Full => &self.full,
+            SubtitleKind::Sdh => &self.sdh,
+            SubtitleKind::Commentary => &self.commentary,
+        }
+    }
+}
+
+/// Track names the rules propose (D24). Templates take `{language}` (English name), and for audio
+/// also `{type}` (SDH, Commentary from the flags), `{codec}` and `{channels}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Naming {
+    pub video: VideoNaming,
+    pub audio: String,
+    pub subtitles: SubtitleTemplates,
+    /// Channel count → label ("6" → "5.1"); other counts show as "N ch".
+    pub channels: Vec<(u32, String)>,
+    /// mkvmerge's codec name → label ("AC-3" → "AC3"); other codecs keep mkvmerge's name.
+    pub codecs: Vec<(String, String)>,
+}
+
+impl Naming {
+    pub fn channels_label(&self, count: u32) -> String {
+        self.channels
+            .iter()
+            .find(|(n, _)| *n == count)
+            .map_or_else(|| format!("{count} ch"), |(_, label)| label.clone())
+    }
+
+    pub fn codec_label(&self, codec: &str) -> String {
+        self.codecs
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(codec))
+            .map_or_else(|| codec.to_owned(), |(_, label)| label.clone())
+    }
 }
 
 impl Default for RuleSet {
@@ -156,6 +216,47 @@ impl Default for RuleSet {
             forced_by_cues: ForcedByCues {
                 max_percent: 20,
                 min_reference: 100,
+            },
+            // The user's naming in the old app: file name as video title, templates for audio
+            // and subtitles, the old app's channel and format names; `{type}` as the old app
+            // inserted it with "rename from flag".
+            naming: Naming {
+                video: VideoNaming::FileName,
+                audio: "{language} {type} {codec} {channels}".to_owned(),
+                subtitles: SubtitleTemplates {
+                    forced: "Forced {language}".to_owned(),
+                    full: "Full {language}".to_owned(),
+                    sdh: "SDH {language}".to_owned(),
+                    commentary: "Commentary {language}".to_owned(),
+                },
+                channels: [
+                    (1, "1.0"),
+                    (2, "2.0"),
+                    (3, "2.1"),
+                    (4, "4.0"),
+                    (5, "5.0"),
+                    (6, "5.1"),
+                    (7, "6.1"),
+                    (8, "7.1"),
+                    (12, "7.1.4"),
+                ]
+                .into_iter()
+                .map(|(n, label)| (n, label.to_owned()))
+                .collect(),
+                codecs: [
+                    ("AC-3", "AC3"),
+                    ("E-AC-3", "EAC3"),
+                    ("E-AC-3 Atmos", "EAC3 Atmos"),
+                    ("TrueHD Atmos", "TrueHD Atmos"),
+                    ("DTS-HD Master Audio", "DTS-HD MA"),
+                    ("DTS-HD High Resolution Audio", "DTS-HD HRA"),
+                    ("DTS-HD Master Audio / DTS:X", "DTS-HD MA + DTS:X"),
+                    ("MP3", "MP3"),
+                    ("MP2", "MP2"),
+                ]
+                .into_iter()
+                .map(|(codec, label)| (codec.to_owned(), label.to_owned()))
+                .collect(),
             },
         }
     }

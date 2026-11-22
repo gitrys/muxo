@@ -63,6 +63,31 @@ impl LanguageTag {
         &self.0
     }
 
+    /// The English name for track names (D24): "German", with region or script in brackets
+    /// ("Portuguese (BR)", "Chinese (Hant)"); the code itself for a language ISO 639 does not
+    /// know.
+    pub fn display_name(&self) -> String {
+        let primary = self.primary();
+        let base = match primary {
+            // Shorter than the ISO names "Modern Greek", "Yue Chinese", "Mandarin Chinese".
+            "el" => "Greek".to_owned(),
+            "yue" => "Cantonese".to_owned(),
+            "cmn" => "Mandarin".to_owned(),
+            _ => match primary.len() {
+                2 => isolang::Language::from_639_1(primary),
+                3 => isolang::Language::from_639_3(primary),
+                _ => None,
+            }
+            .map_or_else(|| primary.to_owned(), |l| l.to_name().to_owned()),
+        };
+        let rest: Vec<&str> = self.0.split('-').skip(1).collect();
+        if rest.is_empty() {
+            base
+        } else {
+            format!("{base} ({})", rest.join("-"))
+        }
+    }
+
     /// The primary language (`pt` for `pt-BR`).
     pub fn primary(&self) -> &str {
         self.0.split('-').next().unwrap_or(&self.0)
@@ -228,6 +253,18 @@ mod tests {
                 "{refused:?} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn english_names_for_track_names() {
+        assert_eq!(tag("ger").display_name(), "German");
+        assert_eq!(tag("en").display_name(), "English");
+        assert_eq!(tag("pt-BR").display_name(), "Portuguese (BR)");
+        assert_eq!(tag("zh-Hant").display_name(), "Chinese (Hant)");
+        assert_eq!(tag("es-419").display_name(), "Spanish (419)");
+        assert_eq!(tag("yue").display_name(), "Cantonese");
+        assert_eq!(tag("el").display_name(), "Greek");
+        assert_eq!(tag("qaa").display_name(), "qaa");
     }
 
     #[test]

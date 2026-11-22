@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use muxo_core::analysis::{self, AnalysisTools};
+use muxo_core::edits::FileEdits;
 use muxo_core::language::LanguageTag;
 use muxo_core::mkvmerge::Track;
 use muxo_core::platform;
@@ -244,4 +245,78 @@ fn every_track_appears_once() {
         assert_eq!(ids, expected, "{file}");
         assert!(p.tracks.iter().all(|t| !t.keep_reason.is_empty()), "{file}");
     }
+}
+
+// --- Names from templates (D24) --------------------------------------------------------------
+
+fn names(p: &Proposal, ids: &[u32]) -> Vec<Option<String>> {
+    ids.iter()
+        .map(|id| get(p, *id).name.value.clone())
+        .collect()
+}
+
+fn some(names: &[&str]) -> Vec<Option<String>> {
+    names.iter().map(|n| Some((*n).to_owned())).collect()
+}
+
+#[test]
+fn audio_tracks_are_named_with_codec_and_channels() {
+    let tracks = tracks_of("edge/audio-codecs.mkv");
+    let p = proposal::propose_with(
+        &tracks,
+        &RuleSet::default(),
+        None,
+        &FileEdits::default(),
+        "audio-codecs",
+    );
+    assert_eq!(
+        names(&p, &[0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        some(&[
+            "audio-codecs",
+            "English DTS 5.1",
+            "English TrueHD 5.1",
+            "English EAC3 5.1",
+            "English FLAC 2.0",
+            "English AAC 2.0",
+            // Commentary flag; "Audio Description" holds a commentary keyword.
+            "English Commentary AC3 2.0",
+            "English Commentary AAC 2.0",
+            "German AC3 2.0",
+        ])
+    );
+}
+
+#[test]
+fn subtitles_are_named_by_kind_and_language() {
+    // 2 "" en, 3 "English (SDH)" HI, 4 "English [Forced]", 5 "Deutsch (Erzwungen)" forced,
+    // 6 "Deutsch" HI, 7 "Español (Latinoamérica)" es.
+    let p = proposal::propose(
+        &tracks_of("edge/real-world-titles.mkv"),
+        &RuleSet::default(),
+    );
+    assert_eq!(
+        names(&p, &[2, 3, 4, 5, 6, 7]),
+        some(&[
+            "Full English",
+            "SDH English",
+            "Forced English",
+            "Forced German",
+            "SDH German",
+            "Full Spanish",
+        ])
+    );
+    let p = proposal::propose(
+        &tracks_of("edge/language-variants.mkv"),
+        &RuleSet::default(),
+    );
+    assert_eq!(
+        names(&p, &[1, 3, 8, 9, 10]),
+        some(&[
+            "Portuguese (BR) AC3 2.0",
+            "Spanish (419) AC3 2.0",
+            "Full Chinese (Hant)",
+            "Full Cantonese",
+            "Full German (CH)",
+        ])
+    );
 }

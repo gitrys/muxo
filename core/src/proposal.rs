@@ -10,7 +10,9 @@ use specta::Type;
 use crate::edits::{FileEdits, TrackChange, TrackEdits};
 use crate::language::{self, LanguageTag};
 use crate::mkvmerge::{Track, TrackKind};
-use crate::rules::{self, ForcedByCues, Keywords, LanguageRef, Profile, RuleSet, SubtitleKind};
+use crate::rules::{
+    self, ForcedByCues, Keywords, LanguageRef, Naming, Profile, RuleSet, SubtitleKind, VideoNaming,
+};
 
 /// The reason of every value the user set.
 const BY_YOU: &str = "Set by you";
@@ -117,16 +119,18 @@ pub struct GivenOriginal {
 /// Proposes what to do with `tracks` (in file order) under `rules`; the original language comes
 /// from the file's Original flag.
 pub fn propose(tracks: &[Track], rules: &RuleSet) -> Proposal {
-    propose_with(tracks, rules, None, &FileEdits::default())
+    propose_with(tracks, rules, None, &FileEdits::default(), "")
 }
 
 /// Like [`propose`]; a `given` original language wins over the file's Original flag, and the
-/// user's `edits` win over the rules, which decide everything else around them.
+/// user's `edits` win over the rules, which decide everything else around them. `file_name` (no
+/// extension) names the video track when the rules say so (D24).
 pub fn propose_with(
     tracks: &[Track],
     rules: &RuleSet,
     given: Option<GivenOriginal>,
     edits: &FileEdits,
+    file_name: &str,
 ) -> Proposal {
     let (original, original_reason) = match given {
         Some(given) => (Some(given.language), given.reason),
@@ -151,6 +155,9 @@ pub fn propose_with(
             )
         })
         .collect();
+    for info in &mut infos {
+        info.rule_name = name_by_rules(info, &rules.naming, file_name);
+    }
 
     let keep = match profile {
         Some(profile) => {
@@ -284,6 +291,9 @@ struct Info<'a> {
     commentary_hint: Option<String>,
     /// Index of the profile slot the track matches, and whether that slot may become default.
     slot: Option<(usize, bool, String)>,
+    /// The name the rules give the track (`None` inside: no title) and why; `None` when the
+    /// file's name stays.
+    rule_name: Option<(Option<String>, String)>,
 }
 
 impl<'a> Info<'a> {
@@ -323,6 +333,7 @@ impl<'a> Info<'a> {
             sdh_hint,
             commentary_hint,
             slot: None,
+            rule_name: None,
         }
     }
 
@@ -417,18 +428,23 @@ impl<'a> Info<'a> {
         }
     }
 
-    /// The name as typed by the user (empty: no title), else the file's. Names from templates
-    /// come with MVP 3b.
+    /// The name as typed by the user (empty: no title), else the rules' (D24), else the file's.
     fn name_decision(&self) -> TextDecision {
         let in_file = self.track.name.clone();
-        match &self.manual.name {
-            Some(name) => TextDecision {
+        match (&self.manual.name, &self.rule_name) {
+            (Some(name), _) => TextDecision {
                 value: (!name.is_empty()).then(|| name.clone()),
                 in_file,
                 reason: Some(BY_YOU.to_owned()),
                 manual: true,
             },
-            None => TextDecision {
+            (None, Some((name, reason))) => TextDecision {
+                value: name.clone(),
+                in_file,
+                reason: Some(reason.clone()),
+                manual: false,
+            },
+            (None, None) => TextDecision {
                 value: in_file.clone(),
                 in_file,
                 reason: None,
@@ -550,6 +566,76 @@ fn add_flag(in_file: bool, suggested: bool, reason: Option<&str>) -> Decision {
     } else {
         keep_flag(in_file)
     }
+}
+
+/// The name the rules give a track (D24), with the reason; `None` when the file's name stays.
+/// The language is the track's own (the user's, else the file's), never a guessed one.
+fn name_by_rules(
+    info: &Info<'_>,
+    naming: &Naming,
+    file_name: &str,
+) -> Option<(Option<String>, String)> {
+    let track = info.track;
+    let language = info
+        .own_language()
+        .map(|l| l.display_name())
+        .unwrap_or_default();
+    let template = |template: &str, values: &[(&str, &str)]| {
+        Some((fill(template, values), format!("Template \"{template}\"")))
+    };
+    match track.kind {
+        TrackKind::Video => match &naming.video {
+            VideoNaming::FileName => Some((fill(file_name, &[]), "The file name".to_owned())),
+            VideoNaming::Template(t) => template(t, &[("{language}", &language)]),
+            VideoNaming::Keep => None,
+        },
+        TrackKind::Audio => {
+            let hearing_impaired = info
+                .manual
+                .hearing_impaired
+                .unwrap_or(track.flags.hearing_impaired || info.sdh_hint.is_some());
+            let kind = [
+                hearing_impaired.then_some("SDH"),
+                info.is_commentary().then_some("Commentary"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+            let codec = naming.codec_label(&track.codec);
+            let channels = track
+                .channels
+                .map(|n| naming.channels_label(n))
+                .unwrap_or_default();
+            template(
+                &naming.audio,
+                &[
+                    ("{language}", &language),
+                    ("{type}", &kind),
+                    ("{codec}", &codec),
+                    ("{channels}", &channels),
+                ],
+            )
+        }
+        TrackKind::Subtitles => {
+            let (kind, _) = info.subtitle_kind.as_ref()?;
+            template(
+                naming.subtitles.for_kind(*kind),
+                &[("{language}", &language)],
+            )
+        }
+        TrackKind::Other => None,
+    }
+}
+
+/// Fills the placeholders of `template` and tidies the spaces; `None` when nothing is left.
+fn fill(template: &str, values: &[(&str, &str)]) -> Option<String> {
+    let mut name = template.to_owned();
+    for (placeholder, value) in values {
+        name = name.replace(placeholder, value);
+    }
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then_some(name)
 }
 
 /// The language of the first audio track with the Original flag.
@@ -1342,6 +1428,7 @@ mod tests {
             &RuleSet::default(),
             Some(given),
             &FileEdits::default(),
+            "",
         );
         assert_eq!(
             p.original_language.as_ref().map(LanguageTag::as_str),
@@ -1368,6 +1455,7 @@ mod tests {
             &RuleSet::default(),
             Some(given),
             &FileEdits::default(),
+            "",
         );
         assert_eq!(p.profile.as_deref(), Some("English original"));
         assert_eq!(kept_ids(&p), [0, 1, 2]);
@@ -1391,7 +1479,13 @@ mod tests {
     }
 
     fn propose_edited(tracks: &[Track], changes: &[(u32, TrackChange)]) -> Proposal {
-        propose_with(tracks, &RuleSet::default(), None, &edited(tracks, changes))
+        propose_with(
+            tracks,
+            &RuleSet::default(),
+            None,
+            &edited(tracks, changes),
+            "",
+        )
     }
 
     #[test]
@@ -1537,7 +1631,7 @@ mod tests {
         rules.profiles.retain(|p| !p.original_languages.is_empty());
         let tracks = [video(), audio(1, "fr"), sub(2, "fr", "SDH")];
         let edits = edited(&tracks, &[(1, TrackChange::Keep(Some(false)))]);
-        let p = propose_with(&tracks, &rules, None, &edits);
+        let p = propose_with(&tracks, &rules, None, &edits, "");
         assert_eq!(kept_ids(&p), [0, 2]);
         // No rule adds the HI flag the title suggests.
         assert!(!get(&p, 2).hearing_impaired.value);
@@ -1610,7 +1704,8 @@ mod tests {
         assert!(t.shows(&TrackChange::Keep(Some(true))));
         assert!(!t.shows(&TrackChange::Keep(None)));
         assert!(t.shows(&TrackChange::Language(Some(lang("en")))));
-        assert!(t.shows(&TrackChange::Name(Some("English".to_owned()))));
+        // The rules name it from the template (D24).
+        assert!(t.shows(&TrackChange::Name(Some("Full English".to_owned()))));
         assert!(!t.shows(&TrackChange::Name(Some(String::new()))));
     }
 
@@ -1631,7 +1726,7 @@ mod tests {
 
         let mut edits = FileEdits::default();
         edits.set_order(&tracks, TrackKind::Audio, vec![1, 2]);
-        let p = propose_with(&tracks, &RuleSet::default(), None, &edits);
+        let p = propose_with(&tracks, &RuleSet::default(), None, &edits, "");
         assert_eq!(
             kept_ids(&p),
             [0, 1, 2, 4, 3],
@@ -1644,7 +1739,7 @@ mod tests {
 
         // A track kept later stands behind the ordered ones.
         edits.change(&tracks, 5, TrackChange::Keep(Some(true)));
-        let p = propose_with(&tracks, &RuleSet::default(), None, &edits);
+        let p = propose_with(&tracks, &RuleSet::default(), None, &edits, "");
         assert_eq!(kept_ids(&p), [0, 1, 2, 5, 4, 3]);
         assert!(!get(&p, 5).position_manual);
     }
@@ -1654,9 +1749,114 @@ mod tests {
         let tracks = [video(), original_audio(1, "en"), audio(2, "fr")];
         let mut edits = FileEdits::default();
         edits.set_order(&tracks, TrackKind::Audio, vec![2, 1]);
-        let p = propose_with(&tracks, &RuleSet::default(), None, &edits);
+        let p = propose_with(&tracks, &RuleSet::default(), None, &edits, "");
         assert_eq!(kept_ids(&p), [0, 1]);
         assert_eq!(removed_ids(&p), [2]);
         assert!(!get(&p, 2).position_manual);
+    }
+
+    // --- Names from templates (D24) ----------------------------------------------------------
+
+    fn name_of(p: &Proposal, id: u32) -> Option<&str> {
+        get(p, id).name.value.as_deref()
+    }
+
+    #[test]
+    fn tracks_are_named_from_the_templates() {
+        let mut surround = audio(2, "en");
+        surround.channels = Some(6);
+        let mut commentary = audio(3, "en");
+        commentary.flags.commentary = true;
+        let mut opus = audio(4, "ja");
+        opus.codec = "Opus".to_owned();
+        let mut sdh = sub(6, "de", "Deutsch");
+        sdh.flags.hearing_impaired = true;
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            surround,
+            commentary,
+            opus,
+            sub(5, "en", "English [Forced]"),
+            sdh,
+            sub(7, "pt-BR", "Português (Brasil)"),
+            sub(8, "", ""),
+        ];
+        let p = propose_with(
+            &tracks,
+            &RuleSet::default(),
+            None,
+            &FileEdits::default(),
+            "Film (2020)",
+        );
+        assert_eq!(name_of(&p, 0), Some("Film (2020)"));
+        assert_eq!(get(&p, 0).name.reason.as_deref(), Some("The file name"));
+        assert_eq!(name_of(&p, 1), Some("English AC3 2.0"));
+        assert_eq!(name_of(&p, 2), Some("English AC3 5.1"));
+        assert_eq!(name_of(&p, 3), Some("English Commentary AC3 2.0"));
+        assert_eq!(name_of(&p, 4), Some("Japanese Opus 2.0"));
+        assert_eq!(name_of(&p, 5), Some("Forced English"));
+        assert_eq!(name_of(&p, 6), Some("SDH German"));
+        assert_eq!(name_of(&p, 7), Some("Full Portuguese (BR)"));
+        assert_eq!(name_of(&p, 8), Some("Full"));
+        assert_eq!(
+            get(&p, 5).name.reason.as_deref(),
+            Some("Template \"Forced {language}\"")
+        );
+        assert_eq!(get(&p, 5).name.in_file.as_deref(), Some("English [Forced]"));
+    }
+
+    #[test]
+    fn names_follow_the_users_changes() {
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            sub(2, "en", "English [Forced]"),
+        ];
+        let p = propose_edited(
+            &tracks,
+            &[
+                (2, TrackChange::Forced(Some(false))),
+                (1, TrackChange::Language(Some(lang("de")))),
+            ],
+        );
+        // Not forced any more: a full subtitle; the audio track is German now.
+        assert_eq!(name_of(&p, 2), Some("Full English"));
+        assert_eq!(name_of(&p, 1), Some("German AC3 2.0"));
+        // A name set by hand wins over the template.
+        let p = propose_edited(&tracks, &[(2, TrackChange::Name(Some("Signs".to_owned())))]);
+        assert_eq!(name_of(&p, 2), Some("Signs"));
+    }
+
+    #[test]
+    fn unknown_codecs_and_channel_counts_keep_their_names() {
+        let mut odd = audio(1, "en");
+        odd.codec = "ALAC".to_owned();
+        odd.channels = Some(3);
+        let mut none = audio(2, "en");
+        none.channels = None;
+        let p = propose_default(&[video(), odd, none]);
+        assert_eq!(name_of(&p, 1), Some("English ALAC 2.1"));
+        assert_eq!(name_of(&p, 2), Some("English AC3"));
+        let naming = RuleSet::default().naming;
+        assert_eq!(naming.channels_label(10), "10 ch");
+        assert_eq!(naming.codec_label("dts-hd master audio"), "DTS-HD MA");
+    }
+
+    #[test]
+    fn other_naming_rules_for_the_video_track() {
+        use crate::rules::VideoNaming;
+        let tracks = [
+            track(0, TrackKind::Video, "en", "Old title"),
+            original_audio(1, "en"),
+        ];
+        let mut rules = RuleSet::default();
+        rules.naming.video = VideoNaming::Keep;
+        let p = propose_with(&tracks, &rules, None, &FileEdits::default(), "Film");
+        assert_eq!(name_of(&p, 0), Some("Old title"));
+        assert_eq!(get(&p, 0).name.reason, None);
+        rules.naming.video = VideoNaming::Template("Video {language}".to_owned());
+        let p = propose_with(&tracks, &rules, None, &FileEdits::default(), "Film");
+        assert_eq!(name_of(&p, 0), Some("Video English"));
     }
 }

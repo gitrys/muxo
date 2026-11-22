@@ -778,12 +778,16 @@ fn language_and_name_by_hand_are_checked_saved_and_reverted() {
     assert!(invalid(library.edit_track(&a, 2, two_lines)));
     assert_eq!(edit_count(&library, &files[0]), 0);
 
-    // Typed back to what the file has: no change.
+    // Typed back to the proposal (the file's language, the template's name, D24): no change.
     library
         .edit_track(&a, 2, TrackChange::Language(LanguageTag::parse("eng")))
         .unwrap();
     library
-        .edit_track(&a, 2, TrackChange::Name(Some("  English 5.1 ".to_owned())))
+        .edit_track(
+            &a,
+            2,
+            TrackChange::Name(Some("  English AC3 5.1 ".to_owned())),
+        )
         .unwrap();
     assert_eq!(edit_count(&library, &files[0]), 0);
 
@@ -810,7 +814,7 @@ fn language_and_name_by_hand_are_checked_saved_and_reverted() {
     library.revert_edits(&a, Some(2)).unwrap();
     let proposal = proposal_of(&library, &files[0]);
     let track = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
-    assert_eq!(track.name.value.as_deref(), Some("English 5.1"));
+    assert_eq!(track.name.value.as_deref(), Some("English AC3 5.1"));
     assert_eq!(proposal.edit_count, 0);
 }
 
@@ -885,4 +889,17 @@ fn reverting_takes_a_track_out_of_the_users_order() {
     library.move_track(&a, 6, MoveDirection::Up).unwrap();
     library.revert_edits(&a, None).unwrap();
     assert_eq!(edit_count(&library, &files[0]), 0);
+}
+
+#[test]
+fn the_video_track_is_named_after_the_file_without_extension() {
+    let dir = TempDir::new("library-video-title");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    // After a restart too: the name is made again from the stored tracks.
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    let proposal = proposal_of(&library, &files[0]);
+    let video = proposal.tracks.iter().find(|t| t.id == 0).unwrap();
+    assert_eq!(video.name.value.as_deref(), Some("a"));
+    assert_eq!(video.name.reason.as_deref(), Some("The file name"));
 }

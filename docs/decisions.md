@@ -348,3 +348,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Eine behaltene Spur lässt sich innerhalb ihrer Art eine Stelle nach oben oder unten schieben (`Library::move_track`, `MoveDirection`); die Arten bleiben als Blöcke, entfernte Spuren lassen sich nicht schieben, am Rand passiert nichts. `FileEdits::order` hält die IDs, die der Nutzer sortiert hat, je Art zusammen; innerhalb einer Art stehen sie zuerst, die übrigen behaltenen Spuren (z. B. später behaltene) folgen nach den Regeln. Eine nicht leere Reihenfolge zählt als eine Änderung; „Reset this track“ nimmt die Spur heraus, „Revert all changes“ löscht sie. Das Default der Regeln folgt der Reihenfolge (erste behaltene Spur auf einem Default-Platz).
   - **Keine Änderung, wenn die Regeln dasselbe ergeben:** nach jeder Änderung (`after_edit` → `tidy_order`) wird die Reihenfolge einer Art gelöscht, wenn die Regeln ohne sie dieselbe Reihenfolge ergeben, etwa nach dem Zurückschieben oder einem Reset (Test: nach Reset blieb sonst eine überflüssige Reihenfolge stehen und zählte als Änderung).
   - Tastatur: die Spurtabelle ist ein Tab-Stopp wie die Dateiliste; ↑\/↓, Pos1\/Ende, Leertaste, F2, Strg+L, Alt+↑\/↓, Enter (Style-Guide „Tastatur in der Spurtabelle“). Ziehen mit der Maus ist bewusst noch nicht da.
+
+## D24 – Spurnamen aus Vorlagen (MVP 3b-1)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Die Regeln schlagen für jede Spur einen Namen vor (`rules::Naming`, berechnet in `proposal::name_by_rules`), als `TextDecision` mit Begründung („Template "…"“, „The file name“). Ein Name des Nutzers gewinnt; wer den Vorlagen-Namen eintippt, ändert nichts (D23).
+  - **Standardwerte = die Einstellungen des Nutzers aus der alten App:** Videospur = Dateiname (`filename_to_title`), Audio „{language} {type} {codec} {channels}“ (`{type}` = „SDH“ / „Commentary“ aus Flag oder Schlüsselwort, wie „rename from flag“), Untertitel „Forced/Full/SDH/Commentary {language}“ nach der Art, die Muxo bestimmt; Kanalnamen (6 → „5.1“ …) und Formatnamen (AC-3 → „AC3“, E-AC-3 → „EAC3“, DTS-HD Master Audio → „DTS-HD MA“ …).
+  - **Videotitel ohne Endung** („Film (2020)“), anders als die alte App (`path.basename`): nach dem Remux kann aus `.mp4` eine `.mkv` werden.
+  - **Sprachnamen** aus `isolang` (Feature `english_names`, gleiche Crate wie D22), Region bzw. Schrift in Klammern („Portuguese (BR)“, „Chinese (Hant)“); kürzer als ISO: Greek, Cantonese, Mandarin. Im Namen steht die Sprache der Spur (die des Nutzers, sonst der Datei), nie die erratene Originalsprache einer Audiospur ohne Sprache.
+  - `{codec}` heißt in der alten App `{commercial_name}`; Muxo nimmt den Codec-Namen von mkvmerge, MediaInfo entfällt (D4).
+- **Begründung:**
+  - Der Vorschlag soll ohne Handarbeit eine fertige Datei beschreiben; Namen gehörten in der alten App zum Vorschlag (Inventar 5.6–5.8).
+  - Die Namen hängen nur an Sprache, Art, Flags, Codec und Kanälen und werden mit dem Vorschlag neu berechnet, folgen also jeder Änderung (z. B. Forced aus → „Full English“).
+- **Folgen:**
+  - Fast jede Spur bekommt einen neuen Namen; die Spalte „Changes“ zeigt das.
+  - Ob mkvmerge bei echten Dateien „DTS-HD Master Audio“ oder „TrueHD Atmos“ meldet, zeigen die synthetischen Testdateien nicht; die Formattabelle enthält diese Namen für den Fall. Sonst folgt eine Erkennung über ffprobe (`profile`).
+  - Vorlagen, Tabellen und die Video-Regel werden mit dem Regel-Editor (3d) einstellbar.
