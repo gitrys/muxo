@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CircleAlert,
   FilePlus,
@@ -19,31 +19,45 @@ import {
   type MoveDirection,
   type TrackChange_Deserialize,
 } from "@/bindings";
+import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
+import { SettingsView } from "@/components/settings/settings-view";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
+import { useRules } from "@/hooks/use-rules";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
 /**
- * Main window: file list (added by dialog or drop, kept across restarts) and track table.
- * The footer still shows the measurements of the feasibility test (D14).
+ * Main window with its tabs (D26): Main has the file list (added by dialog or drop, kept across
+ * restarts) and the track table, Settings the rules, full width. The footer of Main still shows
+ * the measurements of the feasibility test (D14).
  */
 export default function App() {
   const library = useLibrary();
-  const { files, error, analysisMs } = library;
-  const drop = useFileDrop(library.addPaths);
+  const { files, error, analysisMs, addPaths } = library;
+  const [tab, setTab] = useState<AppTab>("main");
+  // Dropped files are shown where they land: in the file list of Main.
+  const addDropped = useCallback(
+    (paths: string[]) => {
+      setTab("main");
+      void addPaths(paths);
+    },
+    [addPaths],
+  );
+  const drop = useFileDrop(addDropped);
   const tools = useTools();
   const jobs = useJobs();
   useRecheckAfterInstall(jobs.jobs, tools.check);
+  const rules = useRules();
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
@@ -88,29 +102,32 @@ export default function App() {
         </div>
       )}
 
-      <header className="flex items-center gap-3 border-b bg-card px-4 py-2.5">
+      <header className="flex min-h-12 items-center gap-3 border-b bg-card px-4">
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
         {version && <span className="text-xs text-muted-foreground tabular-nums">{version}</span>}
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={view === "tools"}
-            onClick={() => setView(view === "tools" ? "files" : "tools")}
-            className={cn(view === "tools" && "bg-accent")}
-          >
-            <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
-            {tools.missing.length > 0 ? "Tools missing" : "Tools"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => void library.addFiles()}>
-            <FilePlus aria-hidden />
-            Add files
-          </Button>
-          <Button size="sm" onClick={() => void library.addFolder()}>
-            <FolderPlus aria-hidden />
-            Add folder
-          </Button>
-        </div>
+        <AppTabs current={tab} settingsChanged={rules.changed} onChange={setTab} />
+        {tab === "main" && (
+          <div className="ml-auto flex items-center gap-2 py-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={view === "tools"}
+              onClick={() => setView(view === "tools" ? "files" : "tools")}
+              className={cn(view === "tools" && "bg-accent")}
+            >
+              <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
+              {tools.missing.length > 0 ? "Tools missing" : "Tools"}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void library.addFiles()}>
+              <FilePlus aria-hidden />
+              Add files
+            </Button>
+            <Button size="sm" onClick={() => void library.addFolder()}>
+              <FolderPlus aria-hidden />
+              Add folder
+            </Button>
+          </div>
+        )}
       </header>
 
       {library.warning && (
@@ -123,6 +140,21 @@ export default function App() {
         </div>
       )}
 
+      {library.rulesNotice && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+        >
+          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span className="select-text">{library.rulesNotice}</span>
+          {tab !== "settings" && (
+            <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => setTab("settings")}>
+              Show rules
+            </Button>
+          )}
+        </div>
+      )}
+
       {drop.error && (
         <div
           role="alert"
@@ -130,32 +162,6 @@ export default function App() {
         >
           <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
           <span className="select-text">{drop.error}</span>
-        </div>
-      )}
-
-      <AnalysisStatus
-        job={analysisJob}
-        pending={pendingCount}
-        onCancel={(id) => void jobs.cancelJob(id)}
-        onRetry={(id) => void jobs.retryJob(id)}
-      />
-
-      {library.notice && (
-        <div
-          role="status"
-          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm"
-        >
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-          <span className="min-w-0 flex-1 select-text break-words">{library.notice}</span>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="-my-1 size-7 shrink-0"
-            onClick={library.dismissNotice}
-            aria-label="Dismiss"
-          >
-            <X aria-hidden />
-          </Button>
         </div>
       )}
 
@@ -172,35 +178,67 @@ export default function App() {
         </div>
       )}
 
-      {tools.missing.length > 0 && view !== "tools" && (
-        <div
-          role="status"
-          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
-        >
-          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span>
-            Missing tools:{" "}
-            {tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ")}. Files
-            cannot be analysed or changed completely without them.
-          </span>
-          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => setView("tools")}>
-            Show tools
-          </Button>
-        </div>
+      {/* What concerns the file list shows with it, in Main only. */}
+      {tab === "main" && (
+        <>
+          <AnalysisStatus
+            job={analysisJob}
+            pending={pendingCount}
+            onCancel={(id) => void jobs.cancelJob(id)}
+            onRetry={(id) => void jobs.retryJob(id)}
+          />
+
+          {library.notice && (
+            <div
+              role="status"
+              className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm"
+            >
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <span className="min-w-0 flex-1 select-text break-words">{library.notice}</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="-my-1 size-7 shrink-0"
+                onClick={library.dismissNotice}
+                aria-label="Dismiss"
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+          )}
+
+          {tools.missing.length > 0 && view !== "tools" && (
+            <div
+              role="status"
+              className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
+            >
+              <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+              <span>
+                Missing tools:{" "}
+                {tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ")}. Files
+                cannot be analysed or changed completely without them.
+              </span>
+              <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => setView("tools")}>
+                Show tools
+              </Button>
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+            >
+              <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+              <span className="select-text">{error}</span>
+            </div>
+          )}
+        </>
       )}
 
-      {error && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-        >
-          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="select-text">{error}</span>
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1">
-        <aside className="flex w-80 shrink-0 flex-col border-r" aria-label="File list">
+      <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
+        {/* Hidden, not unmounted, in Settings: the list keeps its scroll position. */}
+        <aside className={cn("flex w-80 shrink-0 flex-col border-r", tab !== "main" && "hidden")} aria-label="File list">
           <FileList
             files={files}
             current={selectedPath}
@@ -210,8 +248,13 @@ export default function App() {
             analysing={analysing}
           />
         </aside>
-        <main className="min-w-0 flex-1 overflow-auto" aria-label={view === "tools" ? "Tools" : "File details"}>
-          {view === "tools" ? (
+        <main
+          className="min-w-0 flex-1 overflow-auto"
+          aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
+        >
+          {tab === "settings" ? (
+            <SettingsView rules={rules} />
+          ) : view === "tools" ? (
             <ToolsPanel
               status={tools.status}
               checking={tools.checking}
@@ -248,15 +291,17 @@ export default function App() {
         </main>
       </div>
 
-      <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground tabular-nums">
-        <span>{files.length} files</span>
-        <span aria-hidden>·</span>
-        <span>{trackCount} tracks</span>
-        <span aria-hidden>·</span>
-        <span>Analysis: {analysisMs === null ? "–" : `${Math.round(analysisMs)} ms`}</span>
-        <span aria-hidden>·</span>
-        <span>Table shown after: {renderMs === null ? "–" : `${Math.round(renderMs)} ms`}</span>
-      </footer>
+      {tab === "main" && (
+        <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground tabular-nums">
+          <span>{files.length} files</span>
+          <span aria-hidden>·</span>
+          <span>{trackCount} tracks</span>
+          <span aria-hidden>·</span>
+          <span>Analysis: {analysisMs === null ? "–" : `${Math.round(analysisMs)} ms`}</span>
+          <span aria-hidden>·</span>
+          <span>Table shown after: {renderMs === null ? "–" : `${Math.round(renderMs)} ms`}</span>
+        </footer>
+      )}
     </div>
   );
 }

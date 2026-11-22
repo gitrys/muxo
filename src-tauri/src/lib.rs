@@ -11,6 +11,7 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
+use muxo_core::rules::RuleSet;
 use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
@@ -230,6 +231,51 @@ fn move_track(
     Ok(())
 }
 
+/// The rules proposals are made with (D26).
+#[tauri::command]
+#[specta::specta]
+fn rules(library: State<'_, SharedLibrary>) -> Result<RuleSet, AppError> {
+    Ok(library::lock(&library).rules().clone())
+}
+
+/// Checks and saves the rules from the editor and makes every proposal again; the user's changes
+/// to files stay. Returns the rules as saved (codes in canonical form).
+#[tauri::command]
+#[specta::specta]
+fn set_rules(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    rules: RuleSet,
+) -> Result<RuleSet, AppError> {
+    let (saved, snapshot) = {
+        let mut guard = library::lock(&library);
+        guard.set_rules(rules)?;
+        (guard.rules().clone(), guard.snapshot())
+    };
+    emit_library(&app, snapshot);
+    Ok(saved)
+}
+
+/// The default rules, for the editor to show and reset single parts to.
+#[tauri::command]
+#[specta::specta]
+fn default_rules() -> Result<RuleSet, AppError> {
+    Ok(RuleSet::default())
+}
+
+/// Goes back to the default rules.
+#[tauri::command]
+#[specta::specta]
+fn reset_rules(app: AppHandle, library: State<'_, SharedLibrary>) -> Result<RuleSet, AppError> {
+    let (saved, snapshot) = {
+        let mut guard = library::lock(&library);
+        guard.reset_rules()?;
+        (guard.rules().clone(), guard.snapshot())
+    };
+    emit_library(&app, snapshot);
+    Ok(saved)
+}
+
 /// Drops the user's changes to one track (`trackId`) or to the whole file (`null`).
 #[tauri::command]
 #[specta::specta]
@@ -423,6 +469,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             edit_track,
             move_track,
             revert_edits,
+            rules,
+            set_rules,
+            reset_rules,
+            default_rules,
             reveal_file,
             tool_status,
             jobs_snapshot,

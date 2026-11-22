@@ -44,6 +44,17 @@ export const commands = {
 	moveTrack: (path: string, trackId: number, direction: MoveDirection, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("move_track", { path, trackId, direction }, options)),
 	/**  Drops the user's changes to one track (`trackId`) or to the whole file (`null`). */
 	revertEdits: (path: string, trackId: number | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("revert_edits", { path, trackId }, options)),
+	/**  The rules proposals are made with (D26). */
+	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
+	/**
+	 *  Checks and saves the rules from the editor and makes every proposal again; the user's changes
+	 *  to files stay. Returns the rules as saved (codes in canonical form).
+	 */
+	setRules: (rules: RuleSet_Deserialize, options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("set_rules", { rules }, options)),
+	/**  Goes back to the default rules. */
+	resetRules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("reset_rules", undefined, options)),
+	/**  The default rules, for the editor to show and reset single parts to. */
+	defaultRules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("default_rules", undefined, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -117,6 +128,12 @@ export type AppInfo = {
 	version: string,
 };
 
+export type AudioSlot = {
+	language: LanguageRef,
+	/**  The first kept audio track on such a slot becomes the default track. */
+	default: boolean,
+};
+
 /**
  *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
  *  without a rule having a say.
@@ -168,6 +185,14 @@ export type FileStatus_Serialize =
 proposal: Proposal_Serialize } | { status: "failed"; error: AppError } | 
 /**  The file no longer exists at its path (found on start); it stays until the user removes it. */
 { status: "missing" };
+
+/**  A subtitle with far fewer entries than the longest one it is compared with is likely forced. */
+export type ForcedByCues = {
+	/**  At most this share of the longest subtitle's entries, in percent. */
+	maxPercent: number,
+	/**  The longest subtitle needs at least this many entries, so short clips prove nothing. */
+	minReference: number,
+};
 
 export type Job = Job_Serialize | Job_Deserialize;
 
@@ -240,6 +265,23 @@ export type JobsSnapshot_Serialize = {
 	jobs: Job_Serialize[],
 };
 
+/**  Words in a track title that hint at its kind; matched as whole words, ignoring case. */
+export type Keywords = {
+	forced: string[],
+	sdh: string[],
+	commentary: string[],
+};
+
+export type LanguageCorrection = {
+	keywords: string[],
+	language: LanguageTag,
+};
+
+/**  What a profile slot names as language. */
+export type LanguageRef = { code: LanguageTag } | 
+/**  The original language of the file; matches nothing while it is unknown. */
+"original";
+
 /**
  *  A language tag in canonical form: the primary language as ISO 639-1 where one exists (`de`,
  *  `zh`), else as ISO 639-3 (`yue`), in lower case; a script in title case (`Hant`), a region in
@@ -300,16 +342,34 @@ export type LibrarySnapshot_Deserialize = {
 	files: LibraryFile_Deserialize[],
 	/**  Set when the list could not be saved; it then only lives until the app closes. */
 	warning?: string | null,
+	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
+	rulesNotice?: string | null,
 };
 
 export type LibrarySnapshot_Serialize = {
 	files: LibraryFile_Serialize[],
 	/**  Set when the list could not be saved; it then only lives until the app closes. */
 	warning: string | null,
+	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
+	rulesNotice: string | null,
 };
 
 /**  Which way a track moves among the kept tracks of its kind. */
 export type MoveDirection = "up" | "down";
+
+/**
+ *  Track names the rules propose (D24). Templates take `{language}` (English name), and for audio
+ *  also `{type}` (SDH, Commentary from the flags), `{codec}` and `{channels}`.
+ */
+export type Naming = {
+	video: VideoNaming,
+	audio: string,
+	subtitles: SubtitleTemplates,
+	/**  Channel count → label ("6" → "5.1"); other counts show as "N ch". */
+	channels: ([number, string])[],
+	/**  mkvmerge's codec name → label ("AC-3" → "AC3"); other codecs keep mkvmerge's name. */
+	codecs: ([string, string])[],
+};
 
 export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
 
@@ -339,6 +399,45 @@ export type PackageStatus_Serialize = {
 	warning: string | null,
 	/**  Muxo can download and install it itself (Windows, D15). */
 	installable: boolean,
+};
+
+/**  Which tracks to keep, in which order, for files of certain original languages. */
+export type Profile = Profile_Serialize | Profile_Deserialize;
+
+/**  Which tracks to keep, in which order, for files of certain original languages. */
+export type Profile_Deserialize = {
+	name: string,
+	/**
+	 *  Which default profile this is (`english`, `german`, `other`), so it can be reset to its
+	 *  default alone, also after a rename; `None` for profiles the user added.
+	 */
+	preset?: string | null,
+	/**
+	 *  Original languages the profile applies to; empty means "all others" (the fallback, also
+	 *  used while the original language is unknown).
+	 */
+	originalLanguages: LanguageTag[],
+	/**  In the order the tracks are proposed. */
+	audio: AudioSlot[],
+	subtitles: SubtitleSlot[],
+};
+
+/**  Which tracks to keep, in which order, for files of certain original languages. */
+export type Profile_Serialize = {
+	name: string,
+	/**
+	 *  Which default profile this is (`english`, `german`, `other`), so it can be reset to its
+	 *  default alone, also after a rename; `None` for profiles the user added.
+	 */
+	preset: string | null,
+	/**
+	 *  Original languages the profile applies to; empty means "all others" (the fallback, also
+	 *  used while the original language is unknown).
+	 */
+	originalLanguages: LanguageTag[],
+	/**  In the order the tracks are proposed. */
+	audio: AudioSlot[],
+	subtitles: SubtitleSlot[],
 };
 
 export type ProgramState = ProgramState_Serialize | ProgramState_Deserialize;
@@ -409,6 +508,46 @@ export type Proposal_Serialize = {
 	tracks: TrackProposal_Serialize[],
 };
 
+export type RuleSet = RuleSet_Serialize | RuleSet_Deserialize;
+
+export type RuleSet_Deserialize = {
+	/**
+	 *  The first profile whose languages include the original language applies; otherwise the
+	 *  first one without languages.
+	 */
+	profiles?: Profile_Deserialize[],
+	/**  Remove audio and subtitle tracks that match no slot of the profile. */
+	removeUnlisted?: boolean,
+	keywords?: Keywords,
+	forcedByCues?: ForcedByCues,
+	naming?: Naming,
+	/**
+	 *  Languages for audio and subtitle tracks without one, from words in the title (D25); the
+	 *  first rule whose keyword the title holds (as a whole word) applies. Empty: off.
+	 */
+	languageCorrections?: LanguageCorrection[],
+	subtitleDuplicates?: SubtitleDuplicates,
+};
+
+export type RuleSet_Serialize = {
+	/**
+	 *  The first profile whose languages include the original language applies; otherwise the
+	 *  first one without languages.
+	 */
+	profiles: Profile_Serialize[],
+	/**  Remove audio and subtitle tracks that match no slot of the profile. */
+	removeUnlisted: boolean,
+	keywords: Keywords,
+	forcedByCues: ForcedByCues,
+	naming: Naming,
+	/**
+	 *  Languages for audio and subtitle tracks without one, from words in the title (D25); the
+	 *  first rule whose keyword the title holds (as a whole word) applies. Empty: off.
+	 */
+	languageCorrections: LanguageCorrection[],
+	subtitleDuplicates: SubtitleDuplicates,
+};
+
 export type SeriesInfo = SeriesInfo_Serialize | SeriesInfo_Deserialize;
 
 export type SeriesInfo_Deserialize = {
@@ -449,7 +588,34 @@ export type SkippedPath = {
 	reason: string,
 };
 
+/**  Subtitles the rules remove besides those no slot takes (D25). */
+export type SubtitleDuplicates = {
+	/**  Words in a title that mark subtitles made for a dub. */
+	dubKeywords: string[],
+	/**
+	 *  Format names, best first: of kept subtitles with the same name and language only the best
+	 *  format stays (the first in file order when none is ranked).
+	 */
+	formatPriority: string[],
+	/**  mkvmerge's codec name → format name; other codecs keep mkvmerge's name. */
+	formats: ([string, string])[],
+};
+
 export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
+
+export type SubtitleSlot = {
+	language: LanguageRef,
+	kind: SubtitleKind,
+	/**  The first kept subtitle track on such a slot becomes the default track. */
+	default: boolean,
+};
+
+export type SubtitleTemplates = {
+	forced: string,
+	full: string,
+	sdh: string,
+	commentary: string,
+};
 
 /**  A proposed text value (language, name) next to the one in the file, for the comparison. */
 export type TextDecision = TextDecision_Serialize | TextDecision_Deserialize;
@@ -621,6 +787,15 @@ export type Track_Serialize = {
 	/**  `cues` comes from the index and may differ from the real count (shown as "~"). */
 	cuesEstimated: boolean,
 };
+
+/**  How a video track is named (D24). */
+export type VideoNaming = 
+/**  The file name without its extension. */
+"fileName" | 
+/**  A template with `{language}`. */
+{ template: string } | 
+/**  The name in the file stays. */
+"keep";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

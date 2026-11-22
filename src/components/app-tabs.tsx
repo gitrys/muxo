@@ -1,0 +1,74 @@
+import type { KeyboardEvent } from "react";
+import { cn } from "@/lib/utils";
+
+export type AppTab = "main" | "settings";
+
+const TABS: { id: AppTab; label: string }[] = [
+  { id: "main", label: "Main" },
+  { id: "settings", label: "Settings" },
+];
+
+/** The id of the area a tab shows, for `aria-controls` / `aria-labelledby`. */
+export const APP_PANEL_ID = "app-panel";
+
+export function tabId(tab: AppTab): string {
+  return `app-tab-${tab}`;
+}
+
+/**
+ * The app's main tabs (style guide "Haupt-Tabs", as in the old app): Main with the file list and
+ * the track table, Settings full width. ← / → move between tabs, the active one is the only tab
+ * stop. `settingsChanged` marks unsaved rules on the Settings tab.
+ */
+export function AppTabs({
+  current,
+  settingsChanged,
+  onChange,
+}: {
+  current: AppTab;
+  settingsChanged: boolean;
+  onChange: (tab: AppTab) => void;
+}) {
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const index = TABS.findIndex((tab) => tab.id === current);
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = TABS[(index + step + TABS.length) % TABS.length].id;
+    onChange(next);
+    document.getElementById(tabId(next))?.focus();
+  }
+
+  return (
+    <div role="tablist" aria-label="Muxo" className="flex items-center self-stretch" onKeyDown={keyDown}>
+      {TABS.map((tab) => {
+        const selected = tab.id === current;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={tabId(tab.id)}
+            aria-selected={selected}
+            aria-controls={APP_PANEL_ID}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(tab.id)}
+            className={cn(
+              "flex items-center gap-1.5 self-stretch border-b-2 px-4 text-sm font-medium transition-colors outline-hidden focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50",
+              selected
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {tab.label}
+            {tab.id === "settings" && settingsChanged && (
+              <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Unsaved changes to the rules">
+                <span className="sr-only">(unsaved changes)</span>
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

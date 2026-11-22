@@ -10,7 +10,7 @@ import {
   type TrackChange_Deserialize,
 } from "@/bindings";
 
-const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null };
+const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null };
 
 function isSettled(snapshot: LibrarySnapshot_Serialize): boolean {
   return snapshot.files.every((file) => file.status.status !== "pending");
@@ -226,7 +226,7 @@ export function useLibrary() {
     [],
   );
 
-  /** Moves a kept track one place within its kind; a failure goes to the window.s error line. */
+  /** Moves a kept track one place within its kind; a failure goes to the window's error line. */
   const moveTrack = useCallback(async (path: string, trackId: number, direction: MoveDirection) => {
     setError(null);
     try {
@@ -261,6 +261,7 @@ export function useLibrary() {
   return {
     files: snapshot.files,
     warning: snapshot.warning,
+    rulesNotice: snapshot.rulesNotice,
     error,
     notice,
     dismissNotice: () => setNotice(null),

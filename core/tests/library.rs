@@ -15,6 +15,7 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, FileStatus, Library, LibraryFile};
 use muxo_core::proposal::Proposal;
+use muxo_core::rules::{AudioSlot, LanguageRef, RuleSet};
 use muxo_core::{AppError, mkvmerge, platform};
 
 struct TempDir(PathBuf);
@@ -902,4 +903,128 @@ fn the_video_track_is_named_after_the_file_without_extension() {
     let video = proposal.tracks.iter().find(|t| t.id == 0).unwrap();
     assert_eq!(video.name.value.as_deref(), Some("a"));
     assert_eq!(video.name.reason.as_deref(), Some("The file name"));
+}
+
+/// The rules with an English audio slot added to the profile that applies to `path`.
+fn rules_keeping_english_audio(library: &Library, path: &Path) -> RuleSet {
+    let name = proposal_of(library, path)
+        .profile
+        .expect("a profile applies");
+    let mut rules = library.rules().clone();
+    let profile = rules.profiles.iter_mut().find(|p| p.name == name).unwrap();
+    profile.audio.push(AudioSlot {
+        // Sent as the editor sends it, as a legacy code; saved in canonical form.
+        language: serde_json::from_str(r#"{"code":"eng"}"#).unwrap(),
+        default: false,
+    });
+    rules
+}
+
+fn kept_by_rules(library: &Library, path: &Path, id: u32) -> bool {
+    let proposal = proposal_of(library, path);
+    let track = proposal.tracks.iter().find(|t| t.id == id).unwrap();
+    assert!(!track.keep_manual, "track {id} is not changed by hand");
+    track.keep
+}
+
+#[test]
+fn saved_rules_apply_at_once_and_after_a_restart_and_keep_changes() {
+    let dir = TempDir::new("library-rules");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(library.rules(), &RuleSet::default());
+    library
+        .edit_track(&a, 3, TrackChange::Default(Some(true)))
+        .unwrap();
+    // The English audio track is removed by the default rules.
+    assert!(!kept_by_rules(&library, &files[0], 2));
+
+    let rules = rules_keeping_english_audio(&library, &files[0]);
+    library.set_rules(rules).unwrap();
+    assert!(
+        kept_by_rules(&library, &files[0], 2),
+        "new rules apply at once"
+    );
+    assert_eq!(
+        edit_count(&library, &files[0]),
+        1,
+        "the change by hand stays"
+    );
+    let saved = library.rules().clone();
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(library.rules(), &saved);
+    assert_eq!(library.snapshot().rules_notice, None);
+    assert!(
+        kept_by_rules(&library, &files[0], 2),
+        "the rules survive a restart"
+    );
+    assert_eq!(edit_count(&library, &files[0]), 1);
+    let slot = saved.profiles.iter().flat_map(|p| &p.audio).last().unwrap();
+    assert_eq!(slot.language, LanguageRef::Code(lang("en")));
+
+    library.reset_rules().unwrap();
+    assert!(!kept_by_rules(&library, &files[0], 2));
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(library.rules(), &RuleSet::default());
+    assert_eq!(edit_count(&library, &files[0]), 1);
+}
+
+#[test]
+fn refused_rules_change_nothing() {
+    let dir = TempDir::new("library-rules-refused");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let mut rules = rules_keeping_english_audio(&library, &files[0]);
+    rules.profiles[0].name = String::new();
+    assert!(matches!(
+        library.set_rules(rules),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert_eq!(library.rules(), &RuleSet::default());
+    assert!(!kept_by_rules(&library, &files[0], 2));
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(library.rules(), &RuleSet::default());
+}
+
+#[test]
+fn unreadable_saved_rules_give_the_defaults_and_are_kept_until_saved() {
+    let dir = TempDir::new("library-rules-unreadable");
+    let db = open(&dir.0);
+    let stored = r#"{"profiles":"not a list"}"#;
+    db.write(|t| t.execute("INSERT INTO rules (id, rule_set) VALUES (1, ?1)", [stored]))
+        .unwrap();
+    let read_back = |db: &Db| {
+        db.read(|c| c.query_row("SELECT rule_set FROM rules", [], |r| r.get::<_, String>(0)))
+            .unwrap()
+    };
+
+    let (mut library, _) = Library::load(Arc::clone(&db)).unwrap();
+    assert_eq!(library.rules(), &RuleSet::default());
+    let notice = library.snapshot().rules_notice.expect("the user is told");
+    assert!(notice.contains("could not be read"), "{notice}");
+    assert_eq!(read_back(&db), stored, "nothing is overwritten on start");
+
+    library.set_rules(RuleSet::default()).unwrap();
+    assert_eq!(library.snapshot().rules_notice, None);
+    assert_ne!(read_back(&db), stored);
+}
+
+#[test]
+fn without_a_database_rules_apply_in_memory() {
+    let mut library = Library::in_memory();
+    let rules = RuleSet {
+        remove_unlisted: false,
+        ..RuleSet::default()
+    };
+    library.set_rules(rules.clone()).unwrap();
+    assert_eq!(library.rules(), &rules);
+    library.reset_rules().unwrap();
+    assert_eq!(library.rules(), &RuleSet::default());
 }

@@ -69,7 +69,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge. In Muxo erweitert (D12): Profile frei festlegbar statt fest EN/DE/andere; Engine und Standardprofile in 3a (D22), Editor in 3d |
+| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge. In Muxo erweitert (D12): Profile frei festlegbar statt fest EN/DE/andere; Engine und Standardprofile in 3a (D22), Editor und Speichern in SQLite in 3d-1 (D26) |
 | 5.2 | Bevorzugte Sprachen | `preferred-languages-section.tsx` | MVP | |
 | 5.3 | Regeln für Audio: Dub-Schlüsselwörter, Format-Priorität, Umgang mit doppelten Formaten | `track-proposal-rules-card.tsx` | MVP | Dub-Filter und Format-Priorität in 3b-2 (D25); Format-Priorität gilt für doppelte Untertitel |
 | 5.4 | Regeln für Untertitel: Quelle der Flags, Flag aus dem Titel, Titel aus dem Flag, Schlüsselwörter für Forced/SDH/Commentary, SDH-Doppelfilter | `subtitle-handling-card.tsx` | MVP | Kategorie aus Flags und Schlüsselwörtern (ganzes Wort) in 3a (D22); „Quelle der Flags“ entfällt, sie war wirkungslos; „Titel aus dem Flag“ = Namen nach Art in 3b-1 (D24); SDH-Doppelfilter entfällt (war abgeschaltet, D25) |

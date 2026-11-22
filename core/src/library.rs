@@ -6,10 +6,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use specta::Type;
 
@@ -22,9 +22,6 @@ use crate::mkvmerge::{Track, TrackKind};
 use crate::proposal::{self, GivenOriginal, Proposal};
 use crate::rules::RuleSet;
 use crate::series::{self, SeriesInfo};
-
-/// The rules proposals are made with; the built-in defaults until the rule editor (MVP 3d).
-static RULES: LazyLock<RuleSet> = LazyLock::new(RuleSet::default);
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "library_files",
@@ -57,6 +54,15 @@ pub const SERIES_MIGRATIONS: TableMigrations = TableMigrations {
     );"],
 };
 
+/// The rules for proposals (D26): one row with the rule set as JSON; none means the defaults.
+pub const RULES_MIGRATIONS: TableMigrations = TableMigrations {
+    table: "rules",
+    steps: &["CREATE TABLE rules (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        rule_set TEXT NOT NULL
+    );"],
+};
+
 /// Sets a file to a new status and drops its stored result, so it is analysed again.
 const RESET_STATUS: &str = "UPDATE library_files SET status = ?2, tracks = NULL, error = NULL,
      file_size = NULL, file_modified = NULL WHERE path = ?1";
@@ -83,11 +89,12 @@ impl FileStatus {
     /// An analysed file with its tracks and the proposal for them.
     fn ready(
         tracks: Vec<Track>,
+        rules: &RuleSet,
         given: Option<GivenOriginal>,
         edits: &FileEdits,
         title: &str,
     ) -> FileStatus {
-        let proposal = proposal::propose_with(&tracks, &RULES, given, edits, title);
+        let proposal = proposal::propose_with(&tracks, rules, given, edits, title);
         FileStatus::Ready { tracks, proposal }
     }
 
@@ -148,7 +155,7 @@ impl LibraryFile {
 
     /// Drops the user's order of a kind where the rules give the same order anyway (after a move
     /// back, a reset or a change that keeps or removes tracks), so it does not count as a change.
-    fn tidy_order(&mut self) {
+    fn tidy_order(&mut self, rules: &RuleSet) {
         let FileStatus::Ready { tracks, .. } = &self.status else {
             return;
         };
@@ -157,7 +164,7 @@ impl LibraryFile {
         }
         let given = self.given_original();
         let title = self.title_stem();
-        let now = proposal::propose_with(tracks, &RULES, given.clone(), &self.edits, &title);
+        let now = proposal::propose_with(tracks, rules, given.clone(), &self.edits, &title);
         let mut kinds: Vec<TrackKind> = Vec::new();
         for id in self.edits.order() {
             if let Some(kind) = tracks.iter().find(|t| t.id == *id).map(|t| t.kind)
@@ -169,7 +176,7 @@ impl LibraryFile {
         for kind in kinds {
             let mut without = self.edits.clone();
             without.set_order(tracks, kind, Vec::new());
-            let by_rules = proposal::propose_with(tracks, &RULES, given.clone(), &without, &title);
+            let by_rules = proposal::propose_with(tracks, rules, given.clone(), &without, &title);
             if kept_of_kind(&by_rules, tracks, kind) == kept_of_kind(&now, tracks, kind) {
                 self.edits = without;
             }
@@ -177,11 +184,11 @@ impl LibraryFile {
     }
 
     /// Makes the proposal again, after the original language or the user's changes changed.
-    fn refresh_proposal(&mut self) {
+    fn refresh_proposal(&mut self, rules: &RuleSet) {
         let given = self.given_original();
         let title = self.title_stem();
         if let FileStatus::Ready { tracks, proposal } = &mut self.status {
-            *proposal = proposal::propose_with(tracks, &RULES, given, &self.edits, &title);
+            *proposal = proposal::propose_with(tracks, rules, given, &self.edits, &title);
         }
     }
 }
@@ -192,6 +199,8 @@ pub struct LibrarySnapshot {
     pub files: Vec<LibraryFile>,
     /// Set when the list could not be saved; it then only lives until the app closes.
     pub warning: Option<String>,
+    /// Set when the saved rules could not be read; the defaults apply until rules are saved.
+    pub rules_notice: Option<String>,
 }
 
 /// Size and modification time of a file when it was analysed; a different value on start means
@@ -236,6 +245,10 @@ pub struct Library {
     db: Option<Arc<Db>>,
     /// Last failure to save; shown in every snapshot until a later save succeeds.
     warning: Option<String>,
+    /// The rules proposals are made with (D26); shared so a change can borrow them while it
+    /// changes a file.
+    rules: Arc<RuleSet>,
+    rules_notice: Option<String>,
 }
 
 impl Library {
@@ -271,7 +284,7 @@ impl Library {
     /// files are set to pending and returned for analysis. Files that no longer exist become
     /// `Missing`. The new states are saved.
     pub fn load(db: Arc<Db>) -> Result<(Library, Vec<PathBuf>), AppError> {
-        let (rows, stored_series) = db.read(|c| {
+        let (rows, stored_series, stored_rules) = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT path, name, status, tracks, error, file_size, file_modified,
                         original_language, edits
@@ -296,8 +309,25 @@ impl Library {
             let series = statement
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok((rows, series))
+            let rules: Option<String> = c
+                .query_row("SELECT rule_set FROM rules WHERE id = 1", [], |r| r.get(0))
+                .optional()?;
+            Ok((rows, series, rules))
         })?;
+
+        // Rules that cannot be read give way to the defaults; the row stays until the user saves,
+        // so nothing is lost by starting a version that does not understand it.
+        let (rules, rules_notice) = match stored_rules.as_deref().map(read_rules) {
+            None => (RuleSet::default(), None),
+            Some(Ok(rules)) => (rules, None),
+            Some(Err(reason)) => (
+                RuleSet::default(),
+                Some(format!(
+                    "Your saved rules could not be read ({reason}); the default rules apply until \
+                     you save rules."
+                )),
+            ),
+        };
 
         // Stored languages were checked when set; one that no longer parses is reported.
         let mut unreadable = Vec::new();
@@ -351,6 +381,7 @@ impl Library {
                 None => FileStatus::Missing,
                 Some(now) => match row.stored_status(
                     now,
+                    &rules,
                     file.given_original(),
                     &file.edits,
                     &file.title_stem(),
@@ -395,6 +426,8 @@ impl Library {
                 series_languages,
                 db: Some(db),
                 warning,
+                rules: Arc::new(rules),
+                rules_notice,
             },
             to_analyze,
         ))
@@ -404,6 +437,50 @@ impl Library {
         LibrarySnapshot {
             files: self.files.clone(),
             warning: self.warning.clone(),
+            rules_notice: self.rules_notice.clone(),
+        }
+    }
+
+    /// The rules proposals are made with.
+    pub fn rules(&self) -> &RuleSet {
+        &self.rules
+    }
+
+    /// Checks and saves the rules, then makes every proposal again with them. The user's changes
+    /// to files stay as they are (D26). If saving fails, the old rules stay in effect.
+    pub fn set_rules(&mut self, rules: RuleSet) -> Result<(), AppError> {
+        let rules = rules.checked()?;
+        if let Some(db) = &self.db {
+            let json = serde_json::to_string(&rules).map_err(|e| {
+                AppError::InvalidState(format!("The rules could not be written: {e}"))
+            })?;
+            db.write(|t| {
+                t.execute(
+                    "INSERT INTO rules (id, rule_set) VALUES (1, ?1)
+                     ON CONFLICT(id) DO UPDATE SET rule_set = excluded.rule_set",
+                    [json],
+                )
+            })?;
+        }
+        self.apply_rules(rules);
+        Ok(())
+    }
+
+    /// Goes back to the default rules and drops the saved ones.
+    pub fn reset_rules(&mut self) -> Result<(), AppError> {
+        if let Some(db) = &self.db {
+            db.write(|t| t.execute("DELETE FROM rules", []))?;
+        }
+        self.apply_rules(RuleSet::default());
+        Ok(())
+    }
+
+    fn apply_rules(&mut self, rules: RuleSet) {
+        self.rules = Arc::new(rules);
+        self.rules_notice = None;
+        let rules = Arc::clone(&self.rules);
+        for file in &mut self.files {
+            file.refresh_proposal(&rules);
         }
     }
 
@@ -496,6 +573,7 @@ impl Library {
                 }
                 FileStatus::ready(
                     tracks,
+                    &self.rules,
                     file.given_original(),
                     &file.edits,
                     &file.title_stem(),
@@ -539,6 +617,7 @@ impl Library {
             TrackChange::Name(Some(name)) => TrackChange::Name(Some(checked_name(&name)?)),
             other => other,
         };
+        let rules = Arc::clone(&self.rules);
         let file = self.listed_mut(path)?;
         let FileStatus::Ready { tracks, .. } = &file.status else {
             return Err(AppError::InvalidState(format!(
@@ -560,7 +639,7 @@ impl Library {
             without.change(tracks, id, change.cleared());
             let proposal = proposal::propose_with(
                 tracks,
-                &RULES,
+                &rules,
                 file.given_original(),
                 &without,
                 &file.title_stem(),
@@ -640,8 +719,8 @@ impl Library {
             return;
         };
         file.edit_notice = None;
-        file.tidy_order();
-        file.refresh_proposal();
+        file.tidy_order(&self.rules);
+        file.refresh_proposal(&self.rules);
         let edits = file.edits.to_json();
         self.save(|t| {
             t.execute(
@@ -673,7 +752,7 @@ impl Library {
             .filter(|f| paths.contains(f.path.as_str()))
         {
             file.original_language = language.clone();
-            file.refresh_proposal();
+            file.refresh_proposal(&self.rules);
             changed.push(file.path.clone());
         }
         let code = language.as_ref().map(LanguageTag::as_str);
@@ -708,7 +787,7 @@ impl Library {
         for file in &mut self.files {
             if file.series.as_ref().is_some_and(|s| s.key == key) {
                 file.series_language = language.clone();
-                file.refresh_proposal();
+                file.refresh_proposal(&self.rules);
                 episodes += 1;
             }
         }
@@ -827,6 +906,7 @@ impl StoredRow {
     fn stored_status(
         &self,
         now: FileStamp,
+        rules: &RuleSet,
         given: Option<GivenOriginal>,
         edits: &FileEdits,
         title: &str,
@@ -841,6 +921,7 @@ impl StoredRow {
         match self.status.as_str() {
             "ready" => Some(FileStatus::ready(
                 serde_json::from_str(self.tracks.as_deref()?).ok()?,
+                rules,
                 given,
                 edits,
                 title,
@@ -885,6 +966,12 @@ fn checked_name(name: &str) -> Result<String, AppError> {
         )));
     }
     Ok(name.to_owned())
+}
+
+/// Saved rules, checked like rules from the editor; the reason when they cannot be used.
+fn read_rules(json: &str) -> Result<RuleSet, String> {
+    let rules: RuleSet = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    rules.checked().map_err(|e| e.to_string())
 }
 
 fn is_environment_failure(error: &AppError) -> bool {

@@ -1,20 +1,25 @@
 //! The rules for track proposals (D12, D22): language profiles chosen by the original language,
 //! keywords for the kind of a subtitle, and the forced-by-cues rule.
 //!
-//! Until the rule editor (MVP 3d) the rules are the defaults below, taken from the user's
-//! configuration of the old app (three columns English / German / other, now three profiles).
+//! The defaults below are the user's configuration of the old app (three columns English / German
+//! / other, now three profiles); the rule editor changes them, the library stores them (D26).
 
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::AppError;
 use crate::language::LanguageTag;
 
 /// What a profile slot names as language.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub enum LanguageRef {
     Code(LanguageTag),
     /// The original language of the file; matches nothing while it is unknown.
     Original,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SubtitleKind {
     Forced,
@@ -34,14 +39,16 @@ impl SubtitleKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
     pub language: LanguageRef,
     /// The first kept audio track on such a slot becomes the default track.
     pub default: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SubtitleSlot {
     pub language: LanguageRef,
     pub kind: SubtitleKind,
@@ -50,9 +57,14 @@ pub struct SubtitleSlot {
 }
 
 /// Which tracks to keep, in which order, for files of certain original languages.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub name: String,
+    /// Which default profile this is (`english`, `german`, `other`), so it can be reset to its
+    /// default alone, also after a rename; `None` for profiles the user added.
+    #[serde(default)]
+    pub preset: Option<String>,
     /// Original languages the profile applies to; empty means "all others" (the fallback, also
     /// used while the original language is unknown).
     pub original_languages: Vec<LanguageTag>,
@@ -62,7 +74,8 @@ pub struct Profile {
 }
 
 /// Words in a track title that hint at its kind; matched as whole words, ignoring case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct Keywords {
     pub forced: Vec<String>,
     pub sdh: Vec<String>,
@@ -70,7 +83,8 @@ pub struct Keywords {
 }
 
 /// A subtitle with far fewer entries than the longest one it is compared with is likely forced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ForcedByCues {
     /// At most this share of the longest subtitle's entries, in percent.
     pub max_percent: u32,
@@ -78,7 +92,9 @@ pub struct ForcedByCues {
     pub min_reference: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+// Missing fields take the defaults, so rules stored before a field existed still load.
+#[serde(rename_all = "camelCase", default)]
 pub struct RuleSet {
     /// The first profile whose languages include the original language applies; otherwise the
     /// first one without languages.
@@ -94,14 +110,16 @@ pub struct RuleSet {
     pub subtitle_duplicates: SubtitleDuplicates,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct LanguageCorrection {
     pub keywords: Vec<String>,
     pub language: LanguageTag,
 }
 
 /// Subtitles the rules remove besides those no slot takes (D25).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SubtitleDuplicates {
     /// Words in a title that mark subtitles made for a dub.
     pub dub_keywords: Vec<String>,
@@ -130,7 +148,8 @@ impl SubtitleDuplicates {
 }
 
 /// How a video track is named (D24).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub enum VideoNaming {
     /// The file name without its extension.
     FileName,
@@ -140,7 +159,8 @@ pub enum VideoNaming {
     Keep,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SubtitleTemplates {
     pub forced: String,
     pub full: String,
@@ -161,7 +181,8 @@ impl SubtitleTemplates {
 
 /// Track names the rules propose (D24). Templates take `{language}` (English name), and for audio
 /// also `{type}` (SDH, Commentary from the flags), `{codec}` and `{channels}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct Naming {
     pub video: VideoNaming,
     pub audio: String,
@@ -188,6 +209,79 @@ impl Naming {
     }
 }
 
+impl RuleSet {
+    /// The rules as the editor sends them or the database holds them, checked: profile names
+    /// trimmed, not empty and unique; every language a code `LanguageTag::from_input` accepts, in
+    /// canonical form (`ger` becomes `de`). Read JSON bypasses that form, hence the check. A
+    /// profile's `preset` must name a default profile, each at most once.
+    pub fn checked(mut self) -> Result<RuleSet, AppError> {
+        let known: Vec<String> = RuleSet::default()
+            .profiles
+            .into_iter()
+            .filter_map(|p| p.preset)
+            .collect();
+        let mut presets: Vec<&str> = Vec::new();
+        for profile in &self.profiles {
+            let Some(preset) = profile.preset.as_deref() else {
+                continue;
+            };
+            if !known.iter().any(|k| k == preset) || presets.contains(&preset) {
+                return Err(AppError::InvalidInput(format!(
+                    "Profile \"{}\" claims to be the default profile \"{preset}\", which is \
+                     unknown or claimed twice.",
+                    profile.name.trim()
+                )));
+            }
+            presets.push(preset);
+        }
+        let mut names: Vec<String> = Vec::new();
+        for profile in &mut self.profiles {
+            profile.name = profile.name.trim().to_owned();
+            if profile.name.is_empty() {
+                return Err(AppError::InvalidInput(
+                    "Every profile needs a name.".to_owned(),
+                ));
+            }
+            let lower = profile.name.to_lowercase();
+            if names.contains(&lower) {
+                return Err(AppError::InvalidInput(format!(
+                    "There are two profiles named \"{}\". Give each profile its own name.",
+                    profile.name
+                )));
+            }
+            names.push(lower);
+            let in_profile = |e: AppError| match e {
+                AppError::InvalidInput(message) => {
+                    AppError::InvalidInput(format!("Profile \"{}\": {message}", profile.name))
+                }
+                other => other,
+            };
+            let mut languages: Vec<LanguageTag> = Vec::new();
+            for tag in &profile.original_languages {
+                let tag = LanguageTag::from_input(tag.as_str()).map_err(in_profile)?;
+                if !languages.contains(&tag) {
+                    languages.push(tag);
+                }
+            }
+            profile.original_languages = languages;
+            let slots = profile
+                .audio
+                .iter_mut()
+                .map(|s| &mut s.language)
+                .chain(profile.subtitles.iter_mut().map(|s| &mut s.language));
+            for language in slots {
+                if let LanguageRef::Code(tag) = language {
+                    *tag = LanguageTag::from_input(tag.as_str()).map_err(in_profile)?;
+                }
+            }
+        }
+        for correction in &mut self.language_corrections {
+            correction.language = LanguageTag::from_input(correction.language.as_str())?;
+        }
+        Ok(self)
+    }
+}
+
 impl Default for RuleSet {
     fn default() -> Self {
         let en = code("en");
@@ -196,6 +290,7 @@ impl Default for RuleSet {
             profiles: vec![
                 Profile {
                     name: "English original".to_owned(),
+                    preset: Some("english".to_owned()),
                     original_languages: vec![tag("en")],
                     audio: vec![audio(en.clone(), true), audio(de.clone(), false)],
                     subtitles: vec![
@@ -210,6 +305,7 @@ impl Default for RuleSet {
                 },
                 Profile {
                     name: "German original".to_owned(),
+                    preset: Some("german".to_owned()),
                     original_languages: vec![tag("de")],
                     audio: vec![audio(de.clone(), true)],
                     subtitles: vec![
@@ -221,6 +317,7 @@ impl Default for RuleSet {
                 },
                 Profile {
                     name: "Other original".to_owned(),
+                    preset: Some("other".to_owned()),
                     original_languages: Vec::new(),
                     audio: vec![audio(LanguageRef::Original, true), audio(de.clone(), false)],
                     subtitles: vec![
@@ -432,6 +529,99 @@ mod tests {
         assert!(!contains_word("Accented", "cc"));
         assert!(!contains_word("Description", "descr"));
         assert!(!contains_word("anything", " "));
+    }
+
+    #[test]
+    fn the_defaults_survive_json_and_the_check() {
+        let rules = RuleSet::default();
+        let json = serde_json::to_string(&rules).unwrap();
+        let back: RuleSet = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, rules);
+        assert_eq!(back.checked().unwrap(), rules);
+        // The shapes the editor sends.
+        assert!(json.contains(r#""language":{"code":"en"}"#), "{json}");
+        assert!(json.contains(r#""language":"original""#), "{json}");
+        assert!(json.contains(r#""video":"fileName""#), "{json}");
+    }
+
+    #[test]
+    fn missing_fields_take_the_defaults() {
+        let rules: RuleSet = serde_json::from_str(r#"{"removeUnlisted":false}"#).unwrap();
+        assert!(!rules.remove_unlisted);
+        assert_eq!(rules.profiles, RuleSet::default().profiles);
+        assert_eq!(rules.naming, RuleSet::default().naming);
+    }
+
+    #[test]
+    fn the_check_writes_codes_in_canonical_form() {
+        let mut rules = RuleSet::default();
+        rules.profiles[0].name = "  English original ".to_owned();
+        rules.profiles[0].original_languages =
+            vec![LanguageTag::canonical("eng"), LanguageTag::canonical("en")];
+        rules.profiles[0].audio[1].language = LanguageRef::Code(LanguageTag::canonical("ger"));
+        rules.profiles[2].subtitles[0].language =
+            LanguageRef::Code(LanguageTag::canonical("pt_br"));
+        let rules = rules.checked().unwrap();
+        assert_eq!(rules.profiles[0].name, "English original");
+        assert_eq!(rules.profiles[0].original_languages, [tag("en")]);
+        assert_eq!(rules.profiles[0].audio[1].language, code("de"));
+        assert_eq!(
+            rules.profiles[2].subtitles[0].language,
+            LanguageRef::Code(LanguageTag::canonical("pt-BR"))
+        );
+    }
+
+    #[test]
+    fn the_check_refuses_bad_names_and_codes() {
+        let refused = |change: &dyn Fn(&mut RuleSet)| {
+            let mut rules = RuleSet::default();
+            change(&mut rules);
+            match rules.checked() {
+                Err(AppError::InvalidInput(message)) => message,
+                other => panic!("should be refused: {other:?}"),
+            }
+        };
+        assert!(refused(&|r| r.profiles[1].name = " ".to_owned()).contains("needs a name"));
+        let twice = refused(&|r| r.profiles[1].name = "english ORIGINAL".to_owned());
+        assert!(twice.contains("two profiles"), "{twice}");
+        let bad = refused(&|r| {
+            r.profiles[1].original_languages = vec![LanguageTag::canonical("German")];
+        });
+        assert!(
+            bad.starts_with("Profile \"German original\": \"German\""),
+            "{bad}"
+        );
+        let slot = refused(&|r| {
+            r.profiles[2].audio[1].language = LanguageRef::Code(LanguageTag::canonical("und"));
+        });
+        assert!(slot.starts_with("Profile \"Other original\""), "{slot}");
+        refused(&|r| r.language_corrections[0].language = LanguageTag::canonical("x"));
+        let unknown = refused(&|r| r.profiles[0].preset = Some("french".to_owned()));
+        assert!(unknown.contains("\"french\""), "{unknown}");
+        refused(&|r| r.profiles[1].preset = Some("english".to_owned()));
+    }
+
+    #[test]
+    fn each_default_profile_has_its_own_preset() {
+        let presets: Vec<_> = RuleSet::default()
+            .profiles
+            .into_iter()
+            .map(|p| p.preset)
+            .collect();
+        assert_eq!(
+            presets,
+            [
+                Some("english".to_owned()),
+                Some("german".to_owned()),
+                Some("other".to_owned())
+            ]
+        );
+        // Profiles the user added have none, and rules saved without the field still load.
+        let profile: Profile = serde_json::from_str(
+            r#"{"name":"Mine","originalLanguages":[],"audio":[],"subtitles":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(profile.preset, None);
     }
 
     #[test]

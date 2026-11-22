@@ -1,0 +1,103 @@
+import type {
+  AudioSlot,
+  LanguageRef,
+  Profile_Serialize,
+  RuleSet_Serialize,
+  SubtitleKind,
+  SubtitleSlot,
+} from "@/bindings";
+
+/**
+ * Small, pure changes to the rules the user edits (MVP 3d). The backend checks the whole rule set
+ * when it is saved (codes, names); these only keep lists in shape.
+ */
+
+export const SUBTITLE_KINDS: { value: SubtitleKind; label: string }[] = [
+  { value: "forced", label: "Forced" },
+  { value: "full", label: "Full" },
+  { value: "sdh", label: "SDH" },
+  { value: "commentary", label: "Commentary" },
+];
+
+/** The list with the item at `index` moved by `delta` places; unchanged at the edges. */
+export function moveItem<T>(list: readonly T[], index: number, delta: -1 | 1): T[] {
+  const to = index + delta;
+  if (index < 0 || index >= list.length || to < 0 || to >= list.length) return [...list];
+  const next = [...list];
+  [next[index], next[to]] = [next[to], next[index]];
+  return next;
+}
+
+export function removeAt<T>(list: readonly T[], index: number): T[] {
+  return list.filter((_, i) => i !== index);
+}
+
+export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
+  return list.map((old, i) => (i === index ? item : old));
+}
+
+/** The codes with `code` added (trimmed), unless it is empty or listed already (ignoring case). */
+export function addCode(codes: readonly string[], code: string): string[] {
+  const trimmed = code.trim();
+  if (trimmed === "" || codes.some((c) => c.toLowerCase() === trimmed.toLowerCase())) return [...codes];
+  return [...codes, trimmed];
+}
+
+/** "New profile", or "New profile 2", 3, … when the name is taken (names compare ignoring case). */
+export function newProfileName(profiles: readonly Profile_Serialize[]): string {
+  const taken = new Set(profiles.map((p) => p.name.trim().toLowerCase()));
+  if (!taken.has("new profile")) return "New profile";
+  let n = 2;
+  while (taken.has(`new profile ${n}`)) n += 1;
+  return `New profile ${n}`;
+}
+
+/** A new profile: the original language's audio first and as default, nothing else yet. */
+export function newProfile(profiles: readonly Profile_Serialize[]): Profile_Serialize {
+  return {
+    name: newProfileName(profiles),
+    preset: null,
+    originalLanguages: [],
+    audio: [{ language: "original", default: true }],
+    subtitles: [],
+  };
+}
+
+export function newAudioSlot(): AudioSlot {
+  return { language: "original", default: false };
+}
+
+export function newSubtitleSlot(): SubtitleSlot {
+  return { language: "original", kind: "full", default: false };
+}
+
+/** The code of a slot's language; `null` for "the original language". */
+export function codeOf(language: LanguageRef): string | null {
+  return language === "original" ? null : language.code;
+}
+
+/** True if some profile names no languages, so it applies to all other files. */
+export function hasFallback(rules: RuleSet_Serialize): boolean {
+  return rules.profiles.some((p) => p.originalLanguages.length === 0);
+}
+
+/** True if the draft differs from the saved rules. */
+export function isChanged(draft: RuleSet_Serialize, saved: RuleSet_Serialize): boolean {
+  return JSON.stringify(draft) !== JSON.stringify(saved);
+}
+
+/** The default version of a profile, found by its `preset` (so also after a rename); `null` for
+ * a profile the user added or while the defaults are not loaded. */
+export function defaultOf(
+  profile: Profile_Serialize,
+  defaults: RuleSet_Serialize | null,
+): Profile_Serialize | null {
+  if (profile.preset === null || defaults === null) return null;
+  return defaults.profiles.find((p) => p.preset === profile.preset) ?? null;
+}
+
+/** True if the profile has a default version and differs from it. */
+export function differsFromDefault(profile: Profile_Serialize, defaults: RuleSet_Serialize | null): boolean {
+  const original = defaultOf(profile, defaults);
+  return original !== null && JSON.stringify(original) !== JSON.stringify(profile);
+}

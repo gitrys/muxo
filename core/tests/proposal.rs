@@ -197,6 +197,7 @@ fn profiles_tell_language_variants_apart() {
     let rules = RuleSet {
         profiles: vec![Profile {
             name: "Brazilian".to_owned(),
+            preset: None,
             original_languages: vec![tag("pt-BR")],
             audio: vec![AudioSlot {
                 language: LanguageRef::Original,

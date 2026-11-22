@@ -383,3 +383,26 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - mkvmerge meldet ASS und SSA beide als „SubStationAlpha“; Muxo zählt beide als ASS. Getrennt ginge es nur mit der Codec-ID in der Analyse.
   - Zwei verschiedene Untertitel gleicher Sprache und Art (z. B. zwei deutsche Full-SRT aus verschiedenen Quellen) heißen nach den Vorlagen gleich, also bleibt nur der erste – wie in der alten App. Wer beide will, behält den zweiten von Hand.
   - „HDMV PGS“ und „VobSub“ als mkvmerge-Namen sind nicht mit Testdateien belegt (PGS lässt sich nicht synthetisch erzeugen).
+
+## D26 – Regeln speichern und bearbeiten (MVP 3d-1)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Die Regeln (`rules::RuleSet`) liegen als JSON in einer Zeile der Tabelle `rules` (Schema v1); ohne Zeile gelten die Standardwerte. Die Library hält sie als `Arc<RuleSet>` statt der festen `static RULES`; jeder Vorschlag entsteht unter der Library-Sperre mit den aktuellen Regeln, auch das Ergebnis eines Analyse-Jobs.
+  - Fehlende Felder nehmen die Standardwerte (`#[serde(default)]` auf `RuleSet`), damit gespeicherte Regeln ein neues Feld überstehen.
+  - `RuleSet::checked` prüft beim Speichern und beim Laden: Profilnamen getrimmt, nicht leer, nicht doppelt (ohne Groß-/Kleinschreibung); jede Sprache wie eine getippte (`LanguageTag::from_input`) und in Normalform (`ger` → `de`). Nötig, weil `LanguageTag` aus JSON ohne Prüfung gelesen wird.
+  - **Speichern ausdrücklich** mit „Save rules“ und „Discard“ statt automatisch: Eine Regeländerung berechnet die Vorschläge aller Dateien neu; ein halb fertiges Profil soll das nicht beim Tippen tun. Der Entwurf lebt in der Oberfläche (`use-rules.ts`) über den Ansichten, ein Wechsel der Ansicht verliert ihn nicht; der Tab „Settings“ zeigt ungespeicherte Änderungen mit einem Punkt.
+  - Nach dem Speichern oder „Reset to defaults“ werden alle Vorschläge neu berechnet; die Änderungen des Nutzers je Datei bleiben unverändert, auch wenn die neuen Regeln denselben Wert liefern (die Absicht bleibt, falls die Regeln zurückgeändert werden).
+  - Unlesbare gespeicherte Regeln: Es gelten die Standardwerte, ein Banner sagt es; die Zeile bleibt, bis der Nutzer speichert.
+  - Ohne Profil für „alle anderen“ bleiben bei Dateien ohne passendes Profil alle Spuren (D22); der Editor zeigt das als Hinweis, nicht als Fehler.
+  - **Haupt-Tabs** (Fenstertest 3d-1): „Main“ (Dateiliste, Spurtabelle, Tools) und „Settings“ in einer Tab-Leiste wie in der alten App; im Settings-Tab ist die Dateiliste ausgeblendet (sie bleibt im DOM und behält ihre Scroll-Position), Knöpfe, Hinweise zur Dateiliste und Fußzeile gibt es nur in Main. Dateien, die im Settings-Tab abgelegt werden, wechseln nach Main. Weitere Tabs kommen später dazu; ob die Tools in die Settings wandern, entscheidet MVP 7.
+  - **Reset je Teil** (Fenstertest 3d-1): Jedes Standardprofil trägt einen festen Schlüssel `preset` (`english`, `german`, `other`); damit findet „Reset“ im Profilkopf sein Standardprofil auch nach einer Umbenennung und setzt nur dieses Profil zurück (Name, Sprachen, Plätze), im Entwurf. Ein Punkt „Changed from default“ zeigt, welche Profile abweichen; dasselbe gilt für „Remove tracks no slot takes“. Eigene Profile haben keinen Schlüssel und keinen Reset. `checked` lehnt unbekannte oder doppelte Schlüssel ab. Die Standardwerte liefert das Backend (`default_rules`), die Oberfläche wiederholt sie nicht.
+- **Begründung:**
+  - Flow 5 im Brief: nach dem Speichern neu berechnen, manuelle Änderungen bleiben.
+  - Eine Zeile JSON statt Tabellen je Profil und Platz: Die Regeln werden immer als Ganzes gelesen, geprüft und ersetzt; das hält Speichern und Migrationen einfach.
+- **Folgen:**
+  - Ein Archiv für Profile (ablegen, später wieder einsetzen) ist als Idee in Gitea `gitrys/muxo#2` festgehalten, nicht Teil von 3d.
+  - 3d-1 bearbeitet Profile und „Remove tracks no slot takes“; Schlüsselwörter, Forced nach Cues, Sprachkorrekturen und Formate (3d-2) sowie die Namensgebung (3d-3) folgen in derselben Ansicht.
+  - Die Neuberechnung läuft beim Speichern synchron für alle Dateien; bei sehr langen Listen gehört sie zur offenen Performance-Prüfung.
+  - Abweichung vom Style-Guide der alten App („Changes are saved automatically“), festgehalten im Style-Guide unter „Regel-Editor“.
