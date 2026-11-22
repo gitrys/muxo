@@ -327,8 +327,7 @@ where
         .stderr(Stdio::piped());
     hide_console_window(&mut command);
 
-    let mut child = command
-        .spawn()
+    let mut child = spawn_when_not_busy(&mut command, cancel)
         .map_err(|e| AppError::ToolFailed(format!("{display} could not be started: {e}.")))?;
 
     // Read both pipes on their own threads so a full pipe cannot block the program.
@@ -368,6 +367,33 @@ where
         stdout: stdout.map(join_reader).unwrap_or_default(),
         stderr: stderr.map(join_reader).unwrap_or_default(),
     })
+}
+
+/// Pauses between tries to start a program that is busy, about 1 s in all.
+const BUSY_RETRY_DELAYS_MS: [u64; 6] = [10, 30, 60, 120, 250, 500];
+
+/// Starts the command. Linux refuses to start a program while some process has it open for
+/// writing (`ExecutableFileBusy`, ETXTBSY); a program the installer has just written can be for a
+/// moment, when another thread forks a child that inherits the handle until it execs. Such a
+/// start is tried again for about a second; any other error is returned at once. A set `cancel`
+/// stops the waiting.
+fn spawn_when_not_busy(
+    command: &mut Command,
+    cancel: Option<&AtomicBool>,
+) -> std::io::Result<std::process::Child> {
+    let mut delays = BUSY_RETRY_DELAYS_MS.iter();
+    loop {
+        match command.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                let cancelled = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+                match delays.next() {
+                    Some(ms) if !cancelled => thread::sleep(Duration::from_millis(*ms)),
+                    _ => return Err(e),
+                }
+            }
+            result => return result,
+        }
+    }
 }
 
 fn read_to_end_on_thread<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<Vec<u8>> {
@@ -453,5 +479,35 @@ mod tests {
             tools_dir(root, &tool),
             root.join("tools").join("ffmpeg").join("bin")
         );
+    }
+
+    /// Linux refuses to start a program that is open for writing somewhere (ETXTBSY). A program
+    /// the installer just wrote can be, for a moment: a child that another thread forks at that
+    /// time inherits the handle until it execs. Seen once in WSL in the install test; here the
+    /// handle is held on purpose and closed a little later.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_still_open_for_writing_is_started_once_it_is_closed() {
+        use std::fs::{self, OpenOptions};
+        use std::io::Write;
+
+        let dir = std::env::temp_dir().join(format!("muxo-test-busy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("busy.sh");
+        fs::write(&script, "#!/bin/sh\necho started\n").unwrap();
+        make_executable(&script).unwrap();
+        let mut writer = OpenOptions::new().append(true).open(&script).unwrap();
+        writer.write_all(b"\n").unwrap();
+        let closer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            drop(writer);
+        });
+
+        let output = run(&script, [] as [&str; 0], Duration::from_secs(10));
+        closer.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let output = output.unwrap();
+        assert_eq!(output.exit_code, Some(0));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "started");
     }
 }
