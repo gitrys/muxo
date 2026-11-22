@@ -295,6 +295,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Eine Dependency mit neuer Lizenz lässt `cargo deny check` scheitern, bis die Lizenz bewusst ergänzt und hier begründet ist.
   - Die RustSec-Datenbank wird bei jedem Lauf aktualisiert; die Prüfung kann ohne Codeänderung rot werden.
   - Noch offen vor der Veröffentlichung: README, CI, eigenes App-Icon; mit dem ersten Release die Lizenztexte der Dependencies in der Binary (z. B. `cargo-about`).
+- **Nachtrag 2026-11-22 (MVP 6a):** `keyring` 4.2 (MIT OR Apache-2.0) für den TMDB-Key (D29), mit seinen Standard-Features: Windows Credential Manager und Secret Service über `zbus` (reines Rust, kein `libdbus` zum Bauen). `cargo deny check` bleibt grün, die neuen Abhängigkeiten tragen keine neue Lizenz.
 
 ## D22 – Spurvorschläge: Regel-Engine (MVP 3a)
 
@@ -471,3 +472,23 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Eine Änderung der Datei in den Sekunden zwischen Neueinlesen und Schreiben fängt der Abgleich nicht ab.
   - Die gespeicherten Änderungen des Nutzers bleiben nach dem Schreiben stehen; die Datei hat dann dieselben Werte, Quick-Edit meldet „nothing to change“.
   - Getestet an Fixture-Kopien: geschriebene Werte mit `mkvmerge -J` zurückgelesen, abweichende und blockierte Dateien bleiben Byte für Byte gleich, eine schreibgeschützte Datei meldet den Fehler von mkvpropedit, Job mit Neuanalyse und Markierung, gegenseitiger Ausschluss mit dem Remux.
+
+## D29 – Originalsprache von TMDB (MVP 6a)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Ein Job `tmdb-lookup` sucht die Originalsprache bei TMDB (API v3): Filme über Titel und Jahr aus dem Dateinamen (`title.rs`, Regeln der alten App: „Film (2020)“, „Film.2020.1080p“; ein Jahr zählt nur, wenn es plausibel ist, „Blade Runner 2049“ bleibt ganz), erst als Film, dann als Serie; Episoden über den Seriennamen (D18), nur als Serie, einmal je Serie. Ohne Treffer mit Jahr wird ohne Jahr gesucht. Der Job läuft nach dem Hinzufügen, beim Start und nachdem ein Key gespeichert wurde, für alles ohne Antwort; Dateien und Serien mit Sprache von Hand werden übersprungen.
+  - **Treffer:** der Titel mit der größten Ähnlichkeit ab 0,8 (Maß der alten App), sonst TMDBs erster Treffer, dann als „unsicher“ markiert und so in der Begründung genannt („TMDB, uncertain match: …“). Die Sprache kommt aus `original_language` der Suchergebnisse, ohne zweiten Aufruf; `cn` (Kantonesisch bei TMDB) wird `yue`, `xx` ist keine Sprache.
+  - **Vorrang** (Entscheidung des Nutzers): von Hand für die Datei > von Hand für die Serie > TMDB > Original-Flag in der Datei. TMDB geht dabei als „gegebene“ Originalsprache in den Vorschlag ein, wie die Sprache von Hand.
+  - **Speichern:** die Antwort je Film in `library_files.tmdb` (Schema v5), je Serie in der neuen Tabelle `series_tmdb` (bleibt wie `series_languages`, wenn die Folgen aus der Liste gehen); dazu ein Cache `tmdb_cache` je Suche (Art, Titel ohne Groß-/Kleinschreibung, Jahr): Treffer 30 Tage, „nicht gefunden“ einen Tag. Höchstens 10 Anfragen je Sekunde.
+  - **Datenschutz:** An TMDB gehen nur Titel und Jahr bzw. der Serienname, nie Pfade (ein Test prüft die Anfragen). Fehlermeldungen nennen nur den Pfad der API, nicht die URL mit dem Key.
+  - **API-Key** nur im System-Schlüsselbund (`keyring` 4: Windows Credential Manager, Secret Service unter Linux über `zbus`), nie in SQLite, Logs oder dem Frontend. Ohne Schlüsselbund (z. B. WSL ohne gnome-keyring) gilt der Key nur für die Sitzung, mit Hinweis (Entscheidung des Nutzers). „Save“ prüft den Key erst bei TMDB (`/configuration`). Ein v3-Key geht als Parameter `api_key`, ein v4-Token (`eyJ…`) als Bearer-Header.
+  - Settings bekommt die Gruppe „Services“ mit der Seite „TMDB“; im Main-Tab ein schließbarer Hinweis, solange kein Key da ist, und der Fortschritt bzw. Fehler des Jobs mit „Retry“.
+- **Begründung:**
+  - D10: Die Regeln brauchen die Originalsprache; das Original-Flag fehlt in vielen Dateien oder ist falsch.
+  - Ein Treffer je Serie statt je Folge spart Anfragen und gibt allen Folgen dieselbe Sprache.
+- **Folgen:**
+  - Gegen das echte TMDB ist das nur im Fenstertest geprüft; die automatischen Tests arbeiten mit einem Ersatz-Transport.
+  - Unsichere oder falsche Treffer lassen sich erst mit 6b korrigieren (Suche nach Titel, Treffer wählen); bis dahin hilft die Sprache von Hand.
+  - Ein Fehler (Key abgelehnt, TMDB nicht erreichbar, HTTP 429) beendet den Job; was schon gefunden war, bleibt, der Rest folgt mit „Retry“.

@@ -39,6 +39,8 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
     seriesLanguage: null,
     editNotice: null,
     remuxed,
+    tmdb: null,
+    seriesTmdb: null,
   };
 }
 

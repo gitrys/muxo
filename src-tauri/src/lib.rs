@@ -16,7 +16,9 @@ use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::SkippedPath;
+use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
 use muxo_core::settings::Settings;
+use muxo_core::tmdb::{self, ApiKey, Tmdb, TmdbLookupKind};
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
@@ -48,6 +50,12 @@ impl Jobs {
 
 /// App settings that are not rules (D27), e.g. the output folder.
 type SharedSettings = Mutex<Settings>;
+
+/// The TMDB key (D29), shared with the lookup job.
+type SharedSecrets = Arc<Secrets>;
+
+/// The TMDB client with its cache, shared with the lookup job.
+type SharedTmdb = Arc<Tmdb>;
 
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
@@ -96,6 +104,7 @@ async fn add_paths(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
     jobs: State<'_, Jobs>,
+    secrets: State<'_, SharedSecrets>,
     paths: Vec<String>,
 ) -> Result<AddPathsResult, AppError> {
     let library = Arc::clone(&library);
@@ -116,7 +125,8 @@ async fn add_paths(
         already_listed: count(added.already_listed),
         skipped: found.skipped,
     };
-    start_analysis(&app, &jobs, library, added.to_analyze);
+    start_analysis(&app, &jobs, Arc::clone(&library), added.to_analyze);
+    start_tmdb_lookup(&jobs, &library, &secrets);
     Ok(result)
 }
 
@@ -441,6 +451,43 @@ fn open_output_dir(settings: State<'_, SharedSettings>) -> Result<(), AppError> 
     platform::open_folder(&dir)
 }
 
+/// Where the TMDB key is: in the keyring, for this session only, or nowhere (D29).
+#[tauri::command]
+#[specta::specta]
+fn tmdb_status(secrets: State<'_, SharedSecrets>) -> Result<KeyStatus, AppError> {
+    Ok(secrets.status())
+}
+
+/// Checks the TMDB key with TMDB, keeps it (keyring, else this session) and looks up the films
+/// and series without an answer. The key never goes back to the frontend.
+#[tauri::command]
+#[specta::specta]
+async fn set_tmdb_key(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    secrets: State<'_, SharedSecrets>,
+    tmdb_client: State<'_, SharedTmdb>,
+    key: String,
+) -> Result<KeyStatus, AppError> {
+    let key = ApiKey::new(&key)?;
+    let (secrets_for_check, client) = (Arc::clone(&secrets), Arc::clone(&tmdb_client));
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        client.check_key(&key)?;
+        secrets_for_check.set_tmdb_key(key)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Checking the TMDB key failed: {e}.")))??;
+    start_tmdb_lookup(&jobs, &library, &secrets);
+    Ok(status)
+}
+
+/// Forgets the TMDB key (keyring and session). Answers already found stay.
+#[tauri::command]
+#[specta::specta]
+fn remove_tmdb_key(secrets: State<'_, SharedSecrets>) -> Result<KeyStatus, AppError> {
+    secrets.remove_tmdb_key()
+}
+
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
 /// reports, with a hint for what is missing.
 #[tauri::command]
@@ -496,6 +543,8 @@ fn start_jobs(
     db: Arc<Db>,
     data_dir: &Path,
     library: SharedLibrary,
+    tmdb_client: SharedTmdb,
+    secrets: SharedSecrets,
 ) -> Result<JobManager, AppError> {
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ToolInstallKind::new(
@@ -516,8 +565,14 @@ fn start_jobs(
             library_notifier(app),
         )),
         Arc::new(QuickEditKind::new(
-            library,
+            Arc::clone(&library),
             platform::default_tool_roots(),
+            library_notifier(app),
+        )),
+        Arc::new(TmdbLookupKind::new(
+            library,
+            tmdb_client,
+            secrets,
             library_notifier(app),
         )),
     ];
@@ -560,6 +615,18 @@ fn library_notifier(app: &AppHandle) -> Arc<dyn Fn(LibrarySnapshot) + Send + Syn
 
 /// Analyses `files` as a job (progress, cancel, retry). Without the job system (D16) it runs on a
 /// background thread instead, without cancel.
+/// Queues a TMDB lookup of every film and series without an answer, when a key is there (D29).
+/// Without a job system there is no lookup; the files then keep the language from the file.
+fn start_tmdb_lookup(jobs: &Jobs, library: &SharedLibrary, secrets: &Secrets) {
+    let Ok(manager) = jobs.manager() else {
+        return;
+    };
+    let queued = tmdb::enqueue_lookup(manager, &library::lock(library), secrets);
+    if let Err(e) = queued {
+        eprintln!("The TMDB lookup could not be queued: {e}");
+    }
+}
+
 fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
@@ -623,6 +690,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_output_dir,
             remux_files,
             quick_edit_files,
+            tmdb_status,
+            set_tmdb_key,
+            remove_tmdb_key,
             reveal_remuxed,
             open_output_dir,
             reveal_file,
@@ -660,8 +730,10 @@ pub fn run() {
             builder.mount_events(app);
             let handle = app.handle();
 
+            // The TMDB key from the system keyring (D29), for the lookup job and the settings.
+            let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore)));
             // The list first: the analysis job kind works on it.
-            let (jobs, library, to_analyze, settings) = match open_db() {
+            let (jobs, library, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
                     let (library, to_analyze) = Library::load(Arc::clone(&db))
                         .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
@@ -670,17 +742,31 @@ pub fn run() {
                         Settings::in_memory()
                     });
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
-                    let jobs = start_jobs(handle, db, &data_dir, Arc::clone(&library));
-                    (jobs, library, to_analyze, settings)
+                    let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
+                        Arc::new(tmdb::HttpTransport::default()),
+                        Some(Arc::clone(&db)),
+                    ));
+                    let jobs = start_jobs(
+                        handle,
+                        db,
+                        &data_dir,
+                        Arc::clone(&library),
+                        Arc::clone(&tmdb_client),
+                        Arc::clone(&secrets),
+                    );
+                    (jobs, library, to_analyze, settings, tmdb_client)
                 }
                 Err(e) => (
                     Err(e.clone()),
                     Arc::new(Mutex::new(Library::unsaved(&e))),
                     Vec::new(),
                     Settings::in_memory(),
+                    Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
                 ),
             };
             app.manage::<SharedSettings>(Mutex::new(settings));
+            app.manage(Arc::clone(&secrets));
+            app.manage(tmdb_client);
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.
                 eprintln!("The job system could not start: {e}");
@@ -688,7 +774,14 @@ pub fn run() {
             app.manage(Jobs(jobs));
             app.manage(Arc::clone(&library));
             // Files that changed or were not finished before the last close.
-            start_analysis(handle, &app.state::<Jobs>(), library, to_analyze);
+            start_analysis(
+                handle,
+                &app.state::<Jobs>(),
+                Arc::clone(&library),
+                to_analyze,
+            );
+            // Films and series without a TMDB answer yet (new files, or no key last time).
+            start_tmdb_lookup(&app.state::<Jobs>(), &library, &secrets);
             Ok(())
         })
         .run(tauri::generate_context!());

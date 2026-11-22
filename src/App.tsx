@@ -25,7 +25,8 @@ import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
 import { FileRemuxNotice, QuickEditButton, RemuxBanner, RemuxBar } from "@/components/remux-status";
-import { SettingsView } from "@/components/settings/settings-view";
+import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
+import { TmdbKeyHint, TmdbStatus } from "@/components/tmdb-status";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,7 @@ import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useRemux } from "@/hooks/use-remux";
 import { useRules } from "@/hooks/use-rules";
-import type { RulePage } from "@/lib/rule-draft";
+import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
 import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf, type FileRemux } from "@/lib/remux-jobs";
@@ -63,8 +64,11 @@ export default function App() {
   const jobs = useJobs();
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const rules = useRules();
+  const tmdb = useTmdb();
+  // The hint about a missing TMDB key, until dismissed in this session.
+  const [tmdbHintDismissed, setTmdbHintDismissed] = useState(false);
   // Kept here, so the chosen settings page stays when the tab changes.
-  const [settingsPage, setSettingsPage] = useState<RulePage>("profiles");
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
@@ -209,6 +213,22 @@ export default function App() {
 
           <RemuxBanner jobs={jobs.jobs} onCancel={(id) => void jobs.cancelJob(id)} />
 
+          <TmdbStatus
+            jobs={jobs.jobs}
+            onCancel={(id) => void jobs.cancelJob(id)}
+            onRetry={(id) => void jobs.retryJob(id)}
+          />
+
+          {tmdb.status?.state === "none" && files.length > 0 && !tmdbHintDismissed && (
+            <TmdbKeyHint
+              onOpenSettings={() => {
+                setSettingsPage("tmdb");
+                setTab("settings");
+              }}
+              onDismiss={() => setTmdbHintDismissed(true)}
+            />
+          )}
+
           {remux.notice && (
             <div
               role="status"
@@ -307,7 +327,7 @@ export default function App() {
           aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
         >
           {tab === "settings" ? (
-            <SettingsView rules={rules} page={settingsPage} onPage={setSettingsPage} />
+            <SettingsView rules={rules} tmdb={tmdb} page={settingsPage} onPage={setSettingsPage} />
           ) : view === "tools" ? (
             <ToolsPanel
               status={tools.status}

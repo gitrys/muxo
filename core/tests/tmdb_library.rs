@@ -1,0 +1,359 @@
+//! TMDB in the file list (MVP 6a, D29): what is looked up, which original language wins, the
+//! answers across a restart, and the `tmdb-lookup` job with a stand-in TMDB and keyring.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use muxo_core::analysis::{self, AnalysisTools};
+use muxo_core::db::Db;
+use muxo_core::jobs::{JobManager, JobState};
+use muxo_core::language::LanguageTag;
+use muxo_core::library::{self, FileStatus, Library};
+use muxo_core::secrets::{SecretStore, Secrets, StoreError};
+use muxo_core::tmdb::{
+    self, ApiKey, Query, Target, Tmdb, TmdbFound, TmdbLookupKind, TmdbMatch, TmdbTransport,
+    TmdbType,
+};
+use muxo_core::{AppError, mkvmerge, platform};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn fixture(relative: &str) -> PathBuf {
+    repo_root().join("tests").join("fixtures").join(relative)
+}
+
+/// `dir/media/Inception (2010).mkv` (the German test movie) and two episodes of "Test Show".
+fn media(dir: &Path) -> (PathBuf, [PathBuf; 2]) {
+    let folder = dir.join("media");
+    let season = folder.join("Season 01");
+    fs::create_dir_all(&season).unwrap();
+    let film = folder.join("Inception (2010).mkv");
+    fs::copy(fixture("movies/test-de-movie.mkv"), &film).unwrap();
+    let episodes = [
+        "Test Show - S01E01 - Pilot.mkv",
+        "Test Show - S01E02 - Second Episode.mkv",
+    ]
+    .map(|name| {
+        let target = season.join(name);
+        fs::copy(
+            fixture(&format!("edge/series/Test Show/Season 01/{name}")),
+            &target,
+        )
+        .unwrap();
+        target
+    });
+    (film, episodes)
+}
+
+fn key(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn open(dir: &Path) -> Arc<Db> {
+    Arc::new(Db::open_in(&dir.join("data")).unwrap())
+}
+
+fn analysed_library(dir: &Path, files: &[PathBuf]) -> Arc<Mutex<Library>> {
+    let (library, _) = Library::load(open(dir)).unwrap();
+    let library = Arc::new(Mutex::new(library));
+    let added = library::lock(&library).add_pending(files.to_vec());
+    let tools = AnalysisTools {
+        mkvmerge: Ok(platform::find_tool(&mkvmerge::TOOL, &[repo_root()]).unwrap()),
+        ffprobe: None,
+    };
+    analysis::analyze(
+        &library,
+        &added.to_analyze,
+        &tools,
+        2,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    library
+}
+
+fn found(language: &str) -> TmdbFound {
+    TmdbFound {
+        found: Some(TmdbMatch {
+            id: 1,
+            kind: TmdbType::Movie,
+            title: "Inception".to_owned(),
+            year: Some(2010),
+            original_language: LanguageTag::parse(language),
+            uncertain: false,
+        }),
+        at_ms: 0,
+    }
+}
+
+fn original_of(library: &Library, path: &Path) -> (Option<String>, String) {
+    let file = library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key(path))
+        .unwrap();
+    let FileStatus::Ready { proposal, .. } = file.status else {
+        panic!("not analysed: {:?}", file.status);
+    };
+    (
+        proposal.original_language.map(|l| l.to_string()),
+        proposal.original_language_reason,
+    )
+}
+
+#[test]
+fn films_and_series_are_looked_up_once_unless_set_by_hand() {
+    let dir = TempDir::new("tmdb-targets");
+    let (film, episodes) = media(&dir.0);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.add_pending(vec![film.clone(), episodes[0].clone(), episodes[1].clone()]);
+
+    let targets = library.tmdb_targets();
+    assert_eq!(
+        targets,
+        [
+            (
+                Target::File(key(&film)),
+                Query {
+                    title: "Inception".to_owned(),
+                    year: Some(2010),
+                    series: false
+                }
+            ),
+            (
+                Target::Series("test show".to_owned()),
+                Query {
+                    title: "Test Show".to_owned(),
+                    year: None,
+                    series: true
+                }
+            ),
+        ]
+    );
+
+    // Set by hand: nothing to look up for it.
+    library.set_original_language(&[key(&film)], LanguageTag::parse("en"));
+    library.set_series_language("test show", LanguageTag::parse("en"));
+    assert!(library.tmdb_targets().is_empty());
+}
+
+#[test]
+fn tmdb_wins_over_the_file_flag_and_loses_to_a_language_set_by_hand() {
+    let dir = TempDir::new("tmdb-precedence");
+    let (film, episodes) = media(&dir.0);
+    let library = analysed_library(&dir.0, &[film.clone(), episodes[0].clone()]);
+    let mut library = Arc::try_unwrap(library).ok().unwrap().into_inner().unwrap();
+    let flag = original_of(&library, &film);
+
+    assert!(library.set_tmdb(&Target::File(key(&film)), found("fr")));
+    assert_eq!(
+        original_of(&library, &film),
+        (Some("fr".to_owned()), "TMDB: Inception (2010)".to_owned())
+    );
+    assert_ne!(
+        original_of(&library, &film),
+        flag,
+        "TMDB wins over the flag"
+    );
+
+    library.set_original_language(&[key(&film)], LanguageTag::parse("ja"));
+    assert_eq!(original_of(&library, &film).0.as_deref(), Some("ja"));
+
+    // A series answer applies to its episodes.
+    assert!(library.set_tmdb(&Target::Series("test show".to_owned()), found("ko")));
+    assert_eq!(original_of(&library, &episodes[0]).0.as_deref(), Some("ko"));
+    // "Nothing found" leaves the file's flag in charge.
+    let none = TmdbFound {
+        found: None,
+        at_ms: 0,
+    };
+    library.set_original_language(&[key(&film)], None);
+    library.set_tmdb(&Target::File(key(&film)), none);
+    assert_eq!(original_of(&library, &film), flag);
+}
+
+#[test]
+fn tmdb_answers_survive_a_restart() {
+    let dir = TempDir::new("tmdb-restart");
+    let (film, episodes) = media(&dir.0);
+    let library = analysed_library(&dir.0, &[film.clone(), episodes[0].clone()]);
+    {
+        let mut library = library::lock(&library);
+        library.set_tmdb(&Target::File(key(&film)), found("fr"));
+        library.set_tmdb(&Target::Series("test show".to_owned()), found("ko"));
+    }
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert!(library.tmdb_targets().is_empty(), "nothing to ask again");
+    assert_eq!(original_of(&library, &film).0.as_deref(), Some("fr"));
+    assert_eq!(original_of(&library, &episodes[0]).0.as_deref(), Some("ko"));
+    // A later episode of the series gets the series' answer at once.
+    library.add_pending(vec![episodes[1].clone()]);
+    let later = library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key(&episodes[1]))
+        .unwrap();
+    assert_eq!(later.series_tmdb, Some(found("ko")));
+}
+
+/// Answers TMDB searches from a list; remembers the queries.
+#[derive(Default)]
+struct Fake {
+    answers: Mutex<VecDeque<String>>,
+    asked: Mutex<Vec<Vec<(String, String)>>>,
+}
+
+impl TmdbTransport for Fake {
+    fn get(
+        &self,
+        _: &str,
+        query: &[(&str, String)],
+        _: &ApiKey,
+    ) -> Result<(u16, String), AppError> {
+        self.asked.lock().unwrap().push(
+            query
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        );
+        let answer = self.answers.lock().unwrap().pop_front().unwrap_or_default();
+        Ok((200, answer))
+    }
+}
+
+struct Keyring(Option<String>);
+
+impl SecretStore for Keyring {
+    fn get(&self) -> Result<Option<String>, StoreError> {
+        Ok(self.0.clone())
+    }
+    fn set(&self, _: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_job_looks_up_films_and_series_and_sends_no_paths() {
+    let dir = TempDir::new("tmdb-job");
+    let (film, episodes) = media(&dir.0);
+    let db = open(&dir.0);
+    let (library, _) = Library::load(Arc::clone(&db)).unwrap();
+    let library = Arc::new(Mutex::new(library));
+    library::lock(&library).add_pending(vec![
+        film.clone(),
+        episodes[0].clone(),
+        episodes[1].clone(),
+    ]);
+
+    let fake = Arc::new(Fake::default());
+    fake.answers.lock().unwrap().extend([
+        r#"{"results":[{"id":27205,"title":"Inception","release_date":"2010-07-15","original_language":"en"}]}"#.to_owned(),
+        r#"{"results":[{"id":9,"name":"Test Show","first_air_date":"2020-01-01","original_language":"ja"}]}"#.to_owned(),
+    ]);
+    let tmdb_client = Arc::new(Tmdb::new(fake.clone(), Some(Arc::clone(&db))));
+
+    // Without a key nothing is queued.
+    let no_key = Secrets::load(Box::new(Keyring(None)));
+    let kind = TmdbLookupKind::new(
+        Arc::clone(&library),
+        Arc::clone(&tmdb_client),
+        Arc::new(Secrets::load(Box::new(Keyring(Some(
+            "0123456789abcdef".to_owned(),
+        ))))),
+        Arc::new(|_| {}),
+    );
+    let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
+    assert_eq!(
+        tmdb::enqueue_lookup(&jobs, &library::lock(&library), &no_key).unwrap(),
+        None
+    );
+
+    let with_key = Secrets::load(Box::new(Keyring(Some("0123456789abcdef".to_owned()))));
+    let id = tmdb::enqueue_lookup(&jobs, &library::lock(&library), &with_key)
+        .unwrap()
+        .unwrap();
+    let start = Instant::now();
+    let job = loop {
+        let job = jobs
+            .snapshot()
+            .unwrap()
+            .jobs
+            .into_iter()
+            .find(|j| j.id == id)
+            .unwrap();
+        if !matches!(job.state, JobState::Queued | JobState::Running) {
+            break job;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+
+    let files = library::lock(&library).snapshot().files;
+    let film_file = files.iter().find(|f| f.path == key(&film)).unwrap();
+    assert_eq!(
+        film_file.tmdb.as_ref().unwrap().found.as_ref().unwrap().id,
+        27205
+    );
+    for episode in &episodes {
+        let file = files.iter().find(|f| f.path == key(episode)).unwrap();
+        assert_eq!(
+            file.series_tmdb
+                .as_ref()
+                .unwrap()
+                .found
+                .as_ref()
+                .unwrap()
+                .id,
+            9
+        );
+    }
+
+    // Two searches, one per film and one for the series; only titles and years were sent.
+    let asked = fake.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    let folder = dir.0.file_name().unwrap().to_string_lossy().into_owned();
+    for query in &asked {
+        for (_, value) in query {
+            assert!(!value.contains('/') && !value.contains('\\'), "{value}");
+            assert!(
+                !value.contains(&folder) && !value.contains("media"),
+                "{value}"
+            );
+        }
+    }
+    jobs.shutdown();
+}

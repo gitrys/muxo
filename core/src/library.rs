@@ -23,6 +23,8 @@ use crate::proposal::{self, GivenOriginal, Proposal};
 use crate::remux::RemuxOutcome;
 use crate::rules::RuleSet;
 use crate::series::{self, SeriesInfo};
+use crate::title;
+use crate::tmdb::{Query, Target, TmdbFound};
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "library_files",
@@ -44,7 +46,19 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         "ALTER TABLE library_files ADD COLUMN edits TEXT;",
         // v4: where and when the file was last remuxed (MVP 4a, D27), as JSON.
         "ALTER TABLE library_files ADD COLUMN remuxed TEXT;",
+        // v5: the TMDB answer for a film (MVP 6a, D29), as JSON.
+        "ALTER TABLE library_files ADD COLUMN tmdb TEXT;",
     ],
+};
+
+/// TMDB answers for whole series, by series key (MVP 6a, D29): one lookup serves all episodes,
+/// and stays when the episodes are removed, like `series_languages`.
+pub const SERIES_TMDB_MIGRATIONS: TableMigrations = TableMigrations {
+    table: "series_tmdb",
+    steps: &["CREATE TABLE series_tmdb (
+        series_key TEXT PRIMARY KEY NOT NULL,
+        result TEXT NOT NULL
+    );"],
 };
 
 /// Original languages set by hand for a whole series, by series key (D18); kept when the
@@ -132,6 +146,10 @@ pub struct LibraryFile {
     pub edit_notice: Option<String>,
     /// Set once the file is remuxed (D27); dropped by a change by hand or a new analysis.
     pub remuxed: Option<Remuxed>,
+    /// TMDB's answer for a film (D29); `None` while it was not looked up.
+    pub tmdb: Option<TmdbFound>,
+    /// TMDB's answer for the file's series, if it is an episode.
+    pub series_tmdb: Option<TmdbFound>,
 }
 
 impl LibraryFile {
@@ -143,7 +161,10 @@ impl LibraryFile {
         )
     }
 
-    /// The original language set by hand, for the proposal: the file's own, else its series'.
+    /// The original language for the proposal when one is known from outside the file: set by
+    /// hand for the file, else for its series, else from TMDB (the series' match for an episode,
+    /// the file's for a film). TMDB wins over the Original flag in the file (D29), which the
+    /// proposal only uses without a given language.
     fn given_original(&self) -> Option<GivenOriginal> {
         if let Some(language) = &self.original_language {
             return Some(GivenOriginal {
@@ -151,11 +172,60 @@ impl LibraryFile {
                 reason: "Set by you for this file".to_owned(),
             });
         }
-        let series = self.series.as_ref()?;
+        if let (Some(series), Some(language)) = (&self.series, &self.series_language) {
+            return Some(GivenOriginal {
+                language: language.clone(),
+                reason: format!("Set by you for the series {}", series.name),
+            });
+        }
+        let tmdb = if self.series.is_some() {
+            &self.series_tmdb
+        } else {
+            &self.tmdb
+        };
+        let found = tmdb.as_ref()?.found.as_ref()?;
         Some(GivenOriginal {
-            language: self.series_language.clone()?,
-            reason: format!("Set by you for the series {}", series.name),
+            language: found.original_language.clone()?,
+            reason: found.reason(),
         })
+    }
+
+    /// What to ask TMDB for this file, unless a language set by hand makes it needless: the
+    /// series by its name (episodes), else the film by title and year from the file name.
+    fn tmdb_query(&self) -> Option<(Target, Query)> {
+        if self.original_language.is_some() || self.status == FileStatus::Missing {
+            return None;
+        }
+        match &self.series {
+            Some(series) => {
+                if self.series_language.is_some() || self.series_tmdb.is_some() {
+                    return None;
+                }
+                let name = title::title_and_year(&series.name);
+                Some((
+                    Target::Series(series.key.clone()),
+                    Query {
+                        title: name.title,
+                        year: name.year,
+                        series: true,
+                    },
+                ))
+            }
+            None => {
+                if self.tmdb.is_some() {
+                    return None;
+                }
+                let name = title::title_and_year(&self.title_stem());
+                Some((
+                    Target::File(self.path.clone()),
+                    Query {
+                        title: name.title,
+                        year: name.year,
+                        series: false,
+                    },
+                ))
+            }
+        }
     }
 
     /// Drops the user's order of a kind where the rules give the same order anyway (after a move
@@ -264,6 +334,8 @@ pub struct Library {
     files: Vec<LibraryFile>,
     /// Original languages set by hand for whole series, by series key.
     series_languages: HashMap<String, LanguageTag>,
+    /// TMDB's answers for whole series, by series key (D29).
+    series_tmdb: HashMap<String, TmdbFound>,
     db: Option<Arc<Db>>,
     /// Last failure to save; shown in every snapshot until a later save succeeds.
     warning: Option<String>,
@@ -306,10 +378,10 @@ impl Library {
     /// files are set to pending and returned for analysis. Files that no longer exist become
     /// `Missing`. The new states are saved.
     pub fn load(db: Arc<Db>) -> Result<(Library, Vec<PathBuf>), AppError> {
-        let (rows, stored_series, stored_rules) = db.read(|c| {
+        let (rows, stored_series, stored_rules, stored_series_tmdb) = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT path, name, status, tracks, error, file_size, file_modified,
-                        original_language, edits, remuxed
+                        original_language, edits, remuxed, tmdb
                  FROM library_files ORDER BY position",
             )?;
             let rows = statement
@@ -325,6 +397,7 @@ impl Library {
                         original_language: r.get(7)?,
                         edits: r.get(8)?,
                         remuxed: r.get(9)?,
+                        tmdb: r.get(10)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -335,8 +408,18 @@ impl Library {
             let rules: Option<String> = c
                 .query_row("SELECT rule_set FROM rules WHERE id = 1", [], |r| r.get(0))
                 .optional()?;
-            Ok((rows, series, rules))
+            let mut statement = c.prepare("SELECT series_key, result FROM series_tmdb")?;
+            let series_tmdb = statement
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((rows, series, rules, series_tmdb))
         })?;
+        // A TMDB answer that cannot be read counts as not looked up: it is asked again, nothing of
+        // the user's is lost.
+        let series_tmdb: HashMap<String, TmdbFound> = stored_series_tmdb
+            .into_iter()
+            .filter_map(|(key, json)| Some((key, serde_json::from_str(&json).ok()?)))
+            .collect();
 
         // Rules that cannot be read give way to the defaults; the row stays until the user saves,
         // so nothing is lost by starting a version that does not understand it.
@@ -407,7 +490,16 @@ impl Library {
                     }
                     remuxed
                 }),
+                tmdb: row
+                    .tmdb
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str(json).ok()),
+                series_tmdb: None,
             };
+            file.series_tmdb = file
+                .series
+                .as_ref()
+                .and_then(|s| series_tmdb.get(&s.key).cloned());
             file.status = match FileStamp::of(&path) {
                 None => FileStatus::Missing,
                 Some(now) => match row.stored_status(
@@ -461,6 +553,7 @@ impl Library {
             Library {
                 files,
                 series_languages,
+                series_tmdb,
                 db: Some(db),
                 warning,
                 rules: Arc::new(rules),
@@ -546,6 +639,9 @@ impl Library {
             let series_language = series
                 .as_ref()
                 .and_then(|s| self.series_languages.get(&s.key).cloned());
+            let series_tmdb = series
+                .as_ref()
+                .and_then(|s| self.series_tmdb.get(&s.key).cloned());
             self.files.push(LibraryFile {
                 path: key.clone(),
                 name: name.clone(),
@@ -556,6 +652,8 @@ impl Library {
                 edits: FileEdits::default(),
                 edit_notice: None,
                 remuxed: None,
+                tmdb: None,
+                series_tmdb,
             });
             new_rows.push((key, name));
             added.added += 1;
@@ -815,6 +913,61 @@ impl Library {
         true
     }
 
+    /// What TMDB still has to be asked (D29): each film without an answer, each series without
+    /// one once, skipping files and series whose original language is set by hand.
+    pub fn tmdb_targets(&self) -> Vec<(Target, Query)> {
+        let mut targets: Vec<(Target, Query)> = Vec::new();
+        for file in &self.files {
+            if let Some((target, query)) = file.tmdb_query()
+                && !targets.iter().any(|(t, _)| *t == target)
+            {
+                targets.push((target, query));
+            }
+        }
+        targets
+    }
+
+    /// Takes TMDB's answer for a film or a whole series, makes the affected proposals again and
+    /// saves it. Returns false if nothing listed belongs to `target` (removed meanwhile).
+    pub fn set_tmdb(&mut self, target: &Target, found: TmdbFound) -> bool {
+        let json = serde_json::to_string(&found).ok();
+        match target {
+            Target::File(path) => {
+                let Some(file) = self.files.iter_mut().find(|f| &f.path == path) else {
+                    return false;
+                };
+                file.tmdb = Some(found);
+                file.refresh_proposal(&self.rules);
+                self.save(|t| {
+                    t.execute(
+                        "UPDATE library_files SET tmdb = ?2 WHERE path = ?1",
+                        params![path, json],
+                    )
+                });
+                true
+            }
+            Target::Series(key) => {
+                self.series_tmdb.insert(key.clone(), found.clone());
+                let mut listed = false;
+                for file in &mut self.files {
+                    if file.series.as_ref().is_some_and(|s| &s.key == key) {
+                        file.series_tmdb = Some(found.clone());
+                        file.refresh_proposal(&self.rules);
+                        listed = true;
+                    }
+                }
+                self.save(|t| {
+                    t.execute(
+                        "INSERT INTO series_tmdb (series_key, result) VALUES (?1, ?2)
+                         ON CONFLICT(series_key) DO UPDATE SET result = excluded.result",
+                        params![key, json],
+                    )
+                });
+                listed
+            }
+        }
+    }
+
     /// True if a listed file belongs to the series with this key.
     pub fn has_series(&self, key: &str) -> bool {
         self.files
@@ -995,6 +1148,7 @@ struct StoredRow {
     original_language: Option<String>,
     edits: Option<String>,
     remuxed: Option<String>,
+    tmdb: Option<String>,
 }
 
 impl StoredRow {

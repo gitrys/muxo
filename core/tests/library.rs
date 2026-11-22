@@ -124,7 +124,7 @@ fn the_list_and_its_results_survive_a_restart() {
     add_and_analyze(&dir.0, &files);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 4);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 5);
     let (library, to_analyze) = Library::load(db).unwrap();
 
     assert!(
@@ -554,7 +554,7 @@ fn a_list_saved_before_the_original_language_column_is_migrated() {
     drop(connection);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 4);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 5);
     assert_eq!(db::schema_version(&db, "series_languages").unwrap(), 1);
     let (library, to_analyze) = Library::load(db).unwrap();
     assert_eq!(to_analyze, vec![files[0].clone()]);

@@ -1,0 +1,650 @@
+//! The original language from TMDB (MVP 6, D29): search TMDB for a film by title and year from
+//! its file name, or for a series by its name, and take the match's original language. Only the
+//! title and the year leave the computer, never a path (privacy in the brief). Answers are cached
+//! in SQLite; the API key comes from `secrets`.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::AppError;
+use crate::db::{Db, TableMigrations};
+use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::language::LanguageTag;
+use crate::library::{self, Library, LibrarySnapshot};
+use crate::secrets::Secrets;
+
+const BASE_URL: &str = "https://api.themoviedb.org/3";
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest answer read; a search page is a few KB.
+const MAX_ANSWER_BYTES: u64 = 2 * 1024 * 1024;
+/// At most 10 requests a second; TMDB allows far more.
+const MIN_REQUEST_GAP: Duration = Duration::from_millis(100);
+/// How many results of a search are compared with the title.
+const COMPARED_RESULTS: usize = 10;
+/// From this similarity on, a result counts as a sure match (as in the old app).
+const SURE_SIMILARITY: f64 = 0.8;
+/// How long a cached match counts; a cached "not found" only a day, so new titles turn up soon.
+const MATCH_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const NOT_FOUND_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+
+pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
+    table: "tmdb_cache",
+    steps: &["CREATE TABLE tmdb_cache (
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        year INTEGER NOT NULL,
+        result TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, title, year)
+    );"],
+};
+
+/// What TMDB knows a title as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TmdbType {
+    Movie,
+    Tv,
+}
+
+impl TmdbType {
+    fn path(self) -> &'static str {
+        match self {
+            TmdbType::Movie => "/search/movie",
+            TmdbType::Tv => "/search/tv",
+        }
+    }
+
+    fn year_parameter(self) -> &'static str {
+        match self {
+            TmdbType::Movie => "year",
+            TmdbType::Tv => "first_air_date_year",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            TmdbType::Movie => "movie",
+            TmdbType::Tv => "tv",
+        }
+    }
+}
+
+/// The film or series a file was matched with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TmdbMatch {
+    pub id: u32,
+    #[serde(rename = "type")]
+    pub kind: TmdbType,
+    pub title: String,
+    pub year: Option<u32>,
+    /// `None` when TMDB gives none (`xx`) or one Muxo cannot read.
+    pub original_language: Option<LanguageTag>,
+    /// Below the similarity of a sure match: TMDB's first result was taken (D29).
+    pub uncertain: bool,
+}
+
+impl TmdbMatch {
+    /// "TMDB: Inception (2010)", or with "uncertain match", for the proposal's reason.
+    pub fn reason(&self) -> String {
+        let year = self.year.map(|y| format!(" ({y})")).unwrap_or_default();
+        if self.uncertain {
+            format!("TMDB, uncertain match: {}{year}", self.title)
+        } else {
+            format!("TMDB: {}{year}", self.title)
+        }
+    }
+}
+
+/// The answer TMDB gave for a file or series: a match, or `None` for "nothing found".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TmdbFound {
+    pub found: Option<TmdbMatch>,
+    /// Milliseconds since 1970-01-01 UTC.
+    #[specta(type = f64)]
+    pub at_ms: i64,
+}
+
+/// What a lookup is for: a film (by its path) or a whole series (by its series key, D18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    File(String),
+    Series(String),
+}
+
+/// The API key: a v3 key (sent as `api_key`) or a v4 read access token (sent as a bearer
+/// header), told apart by their form. Never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApiKey(String);
+
+impl ApiKey {
+    pub fn new(key: &str) -> Result<ApiKey, AppError> {
+        let key = key.trim();
+        if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(AppError::InvalidInput(
+                "Paste the TMDB API key or read access token without spaces.".to_owned(),
+            ));
+        }
+        Ok(ApiKey(key.to_owned()))
+    }
+
+    /// A v4 read access token is a JWT (`eyJ…`); a v3 key is 32 hex digits.
+    pub fn is_token(&self) -> bool {
+        self.0.starts_with("eyJ")
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApiKey(…)")
+    }
+}
+
+/// Talks to TMDB. The app uses [`HttpTransport`]; tests answer without a network.
+pub trait TmdbTransport: Send + Sync {
+    /// GET `path` (below `/3`) with `query`, authenticated with `key`; returns the HTTP status
+    /// and the body.
+    fn get(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        key: &ApiKey,
+    ) -> Result<(u16, String), AppError>;
+}
+
+pub struct HttpTransport {
+    agent: ureq::Agent,
+}
+
+impl Default for HttpTransport {
+    fn default() -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(NETWORK_TIMEOUT))
+            .timeout_recv_response(Some(NETWORK_TIMEOUT))
+            .timeout_per_read(Some(NETWORK_TIMEOUT))
+            .user_agent(concat!("Muxo/", env!("CARGO_PKG_VERSION")))
+            .build();
+        HttpTransport {
+            agent: ureq::Agent::new_with_config(config),
+        }
+    }
+}
+
+impl TmdbTransport for HttpTransport {
+    fn get(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        key: &ApiKey,
+    ) -> Result<(u16, String), AppError> {
+        let mut request = self.agent.get(format!("{BASE_URL}{path}"));
+        for (name, value) in query {
+            request = request.query(*name, value);
+        }
+        request = if key.is_token() {
+            request.header("Authorization", format!("Bearer {}", key.as_str()))
+        } else {
+            request.query("api_key", key.as_str())
+        };
+        // The URL holds the key: errors name the path only.
+        let response = request
+            .call()
+            .map_err(|e| unreachable(path, &e.to_string()))?;
+        let status = response.status().as_u16();
+        let body = response
+            .into_body()
+            .with_config()
+            .limit(MAX_ANSWER_BYTES)
+            .read_to_string()
+            .map_err(|e| unreachable(path, &e.to_string()))?;
+        Ok((status, body))
+    }
+}
+
+fn unreachable(path: &str, reason: &str) -> AppError {
+    // The reason of ureq can hold the full URL with the key in its query: left out then.
+    let reason = if reason.contains("api_key") {
+        "the request failed"
+    } else {
+        reason
+    };
+    AppError::ToolFailed(format!("TMDB is not reachable ({path}): {reason}."))
+}
+
+fn rejected() -> AppError {
+    AppError::InvalidState("TMDB rejected the API key. Check it under Settings › TMDB.".to_owned())
+}
+
+/// What to look for: a series by its name (TV only), or a film by title and year (as a film,
+/// then as a series).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    pub title: String,
+    pub year: Option<u32>,
+    pub series: bool,
+}
+
+/// Searches TMDB with a cache and a gap between requests.
+pub struct Tmdb {
+    transport: Arc<dyn TmdbTransport>,
+    db: Option<Arc<Db>>,
+    last_request: Mutex<Option<Instant>>,
+}
+
+impl Tmdb {
+    pub fn new(transport: Arc<dyn TmdbTransport>, db: Option<Arc<Db>>) -> Tmdb {
+        Tmdb {
+            transport,
+            db,
+            last_request: Mutex::new(None),
+        }
+    }
+
+    /// Asks TMDB whether `key` works (`/configuration`).
+    pub fn check_key(&self, key: &ApiKey) -> Result<(), AppError> {
+        match self.request("/configuration", &[], key)? {
+            (200, _) => Ok(()),
+            (401, _) => Err(AppError::InvalidInput(
+                "TMDB does not accept this key. Copy the API key or the read access token from your TMDB account settings.".to_owned(),
+            )),
+            (status, _) => Err(AppError::ToolFailed(format!(
+                "TMDB answered HTTP {status} when checking the key; try again later."
+            ))),
+        }
+    }
+
+    /// The match for `query` (`None`: nothing found). `now_ms` is the time for the cache.
+    pub fn lookup(
+        &self,
+        key: &ApiKey,
+        query: &Query,
+        now_ms: i64,
+    ) -> Result<Option<TmdbMatch>, AppError> {
+        if !query.series
+            && let Some(found) =
+                self.search(key, TmdbType::Movie, &query.title, query.year, now_ms)?
+        {
+            return Ok(Some(found));
+        }
+        self.search(key, TmdbType::Tv, &query.title, query.year, now_ms)
+    }
+
+    /// One search of one type, from the cache if it is fresh; with a year first, then without.
+    fn search(
+        &self,
+        key: &ApiKey,
+        kind: TmdbType,
+        title: &str,
+        year: Option<u32>,
+        now_ms: i64,
+    ) -> Result<Option<TmdbMatch>, AppError> {
+        if let Some(cached) = self.cached(kind, title, year, now_ms)? {
+            return Ok(cached);
+        }
+        let mut found = self.search_once(key, kind, title, year)?;
+        if found.is_none() && year.is_some() {
+            found = self.search_once(key, kind, title, None)?;
+        }
+        self.store(kind, title, year, &found, now_ms)?;
+        Ok(found)
+    }
+
+    fn search_once(
+        &self,
+        key: &ApiKey,
+        kind: TmdbType,
+        title: &str,
+        year: Option<u32>,
+    ) -> Result<Option<TmdbMatch>, AppError> {
+        let mut query = vec![
+            ("query", title.to_owned()),
+            ("include_adult", "false".to_owned()),
+        ];
+        if let Some(year) = year {
+            query.push((kind.year_parameter(), year.to_string()));
+        }
+        let (status, body) = self.request(kind.path(), &query, key)?;
+        match status {
+            200 => {}
+            401 => return Err(rejected()),
+            429 => {
+                return Err(AppError::ToolFailed(
+                    "TMDB asks to slow down (HTTP 429); try again in a moment.".to_owned(),
+                ));
+            }
+            status => {
+                return Err(AppError::ToolFailed(format!(
+                    "TMDB answered HTTP {status} to a search; try again later."
+                )));
+            }
+        }
+        let page: SearchPage = serde_json::from_str(&body).map_err(|e| {
+            AppError::ToolFailed(format!("TMDB sent an answer Muxo cannot read: {e}."))
+        })?;
+        Ok(best_match(kind, title, &page.results))
+    }
+
+    fn request(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        key: &ApiKey,
+    ) -> Result<(u16, String), AppError> {
+        {
+            let mut last = self
+                .last_request
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(at) = *last {
+                let since = at.elapsed();
+                if since < MIN_REQUEST_GAP {
+                    std::thread::sleep(MIN_REQUEST_GAP - since);
+                }
+            }
+            *last = Some(Instant::now());
+        }
+        self.transport.get(path, query, key)
+    }
+
+    /// A fresh cached answer: `Some(Some(match))`, `Some(None)` for a cached "not found", `None`
+    /// when there is none or it is too old.
+    fn cached(
+        &self,
+        kind: TmdbType,
+        title: &str,
+        year: Option<u32>,
+        now_ms: i64,
+    ) -> Result<Option<Option<TmdbMatch>>, AppError> {
+        let Some(db) = &self.db else {
+            return Ok(None);
+        };
+        let row: Option<(String, i64)> = db.read(|c| {
+            c.query_row(
+                "SELECT result, fetched_at FROM tmdb_cache WHERE kind = ?1 AND title = ?2 AND year = ?3",
+                params![kind.key(), cache_title(title), year.unwrap_or(0)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })?;
+        let Some((json, fetched_at)) = row else {
+            return Ok(None);
+        };
+        // An answer that cannot be read is asked again.
+        let Ok(result) = serde_json::from_str::<Option<TmdbMatch>>(&json) else {
+            return Ok(None);
+        };
+        let max_age = if result.is_some() {
+            MATCH_MAX_AGE_MS
+        } else {
+            NOT_FOUND_MAX_AGE_MS
+        };
+        Ok((now_ms - fetched_at < max_age).then_some(result))
+    }
+
+    fn store(
+        &self,
+        kind: TmdbType,
+        title: &str,
+        year: Option<u32>,
+        result: &Option<TmdbMatch>,
+        now_ms: i64,
+    ) -> Result<(), AppError> {
+        let Some(db) = &self.db else {
+            return Ok(());
+        };
+        let json = serde_json::to_string(result)
+            .map_err(|e| AppError::Internal(format!("A TMDB answer could not be stored: {e}.")))?;
+        db.write(|t| {
+            t.execute(
+                "INSERT INTO tmdb_cache (kind, title, year, result, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(kind, title, year) DO UPDATE SET result = excluded.result,
+                 fetched_at = excluded.fetched_at",
+                params![kind.key(), cache_title(title), year.unwrap_or(0), json, now_ms],
+            )
+        })?;
+        Ok(())
+    }
+}
+
+/// Titles are cached ignoring case and spacing, so "the matrix" and "The  Matrix" share one entry.
+fn cache_title(title: &str) -> String {
+    title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+#[derive(Deserialize)]
+struct SearchPage {
+    #[serde(default)]
+    results: Vec<SearchResult>,
+}
+
+#[derive(Deserialize)]
+struct SearchResult {
+    id: u32,
+    /// Films have `title` and `release_date`, series `name` and `first_air_date`.
+    title: Option<String>,
+    name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    original_language: Option<String>,
+}
+
+/// The sure match (most similar title, from 0.8 on), else TMDB's first result, marked uncertain.
+fn best_match(kind: TmdbType, title: &str, results: &[SearchResult]) -> Option<TmdbMatch> {
+    let compared = &results[..results.len().min(COMPARED_RESULTS)];
+    let scored = compared.iter().map(|r| {
+        let name = r.title.as_deref().or(r.name.as_deref()).unwrap_or_default();
+        (similarity(title, name), r)
+    });
+    let best = scored.max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let (chosen, uncertain) = match best {
+        Some((score, result)) if score >= SURE_SIMILARITY => (result, false),
+        _ => (results.first()?, true),
+    };
+    let date = chosen
+        .release_date
+        .as_deref()
+        .or(chosen.first_air_date.as_deref());
+    Some(TmdbMatch {
+        id: chosen.id,
+        kind,
+        title: chosen
+            .title
+            .clone()
+            .or_else(|| chosen.name.clone())
+            .unwrap_or_default(),
+        year: date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok()),
+        original_language: chosen.original_language.as_deref().and_then(tmdb_language),
+        uncertain,
+    })
+}
+
+/// TMDB's language code as a tag. TMDB writes Cantonese as `cn` (not ISO 639-1) and "no
+/// language" as `xx`.
+fn tmdb_language(code: &str) -> Option<LanguageTag> {
+    match code.trim().to_ascii_lowercase().as_str() {
+        "" | "xx" => None,
+        "cn" => LanguageTag::parse("yue"),
+        other => LanguageTag::parse(other),
+    }
+}
+
+/// How alike two titles are, 0 to 1 (the old app's measure): equal is 1; one inside the other is
+/// the share of the shorter; else the share of letters they have in common.
+fn similarity(a: &str, b: &str) -> f64 {
+    let a = a.to_lowercase();
+    let b = b.to_lowercase();
+    if a == b {
+        return 1.0;
+    }
+    let (longer, shorter) = if a.chars().count() >= b.chars().count() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    let longer_len = longer.chars().count();
+    if longer_len == 0 {
+        return 1.0;
+    }
+    if longer.contains(shorter.as_str()) {
+        return shorter.chars().count() as f64 / longer_len as f64;
+    }
+    let mut rest: Vec<char> = longer.chars().collect();
+    let mut common = 0;
+    for c in shorter.chars() {
+        if let Some(i) = rest.iter().position(|r| *r == c) {
+            rest.remove(i);
+            common += 1;
+        }
+    }
+    (common * 2) as f64 / (a.chars().count() + b.chars().count()) as f64
+}
+
+// --- The job --------------------------------------------------------------------------------
+
+pub const JOB_KIND: &str = "tmdb-lookup";
+
+/// The `tmdb-lookup` job kind: asks TMDB for every film and series that has no answer yet, one
+/// after the other; each answer is taken at once, so a cancel or an error keeps what was found.
+pub struct TmdbLookupKind {
+    library: Arc<Mutex<Library>>,
+    tmdb: Arc<Tmdb>,
+    secrets: Arc<Secrets>,
+    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+}
+
+impl TmdbLookupKind {
+    pub fn new(
+        library: Arc<Mutex<Library>>,
+        tmdb: Arc<Tmdb>,
+        secrets: Arc<Secrets>,
+        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    ) -> Self {
+        TmdbLookupKind {
+            library,
+            tmdb,
+            secrets,
+            notify,
+        }
+    }
+}
+
+impl JobKind for TmdbLookupKind {
+    fn kind(&self) -> &'static str {
+        JOB_KIND
+    }
+
+    fn run(&self, _params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        let key = self.secrets.tmdb_key().ok_or_else(|| {
+            AppError::InvalidState(
+                "No TMDB key: add it under Settings › TMDB, then try again.".to_owned(),
+            )
+        })?;
+        let targets = library::lock(&self.library).tmdb_targets();
+        let total = targets.len();
+        for (done, (target, query)) in targets.iter().enumerate() {
+            context.check_cancelled()?;
+            if let Err(e) = context.progress(
+                Some(done as f64 / total as f64),
+                &format!("Looked up {done} of {total} on TMDB"),
+            ) {
+                eprintln!("Storing the progress of job {} failed: {e}", context.id());
+            }
+            let now = now_ms();
+            let found = self.tmdb.lookup(&key, query, now)?;
+            let snapshot = {
+                let mut library = library::lock(&self.library);
+                library.set_tmdb(target, TmdbFound { found, at_ms: now });
+                library.snapshot()
+            };
+            (self.notify)(snapshot);
+        }
+        Ok(())
+    }
+}
+
+/// Queues a lookup of everything without an answer, if a key is there. Returns the job's id, or
+/// `None` without a key or without anything to look up.
+pub fn enqueue_lookup(
+    jobs: &JobManager,
+    library: &Library,
+    secrets: &Secrets,
+) -> Result<Option<u32>, AppError> {
+    if secrets.tmdb_key().is_none() {
+        return Ok(None);
+    }
+    let count = library.tmdb_targets().len();
+    if count == 0 {
+        return Ok(None);
+    }
+    let title = match count {
+        1 => "Look up 1 title on TMDB".to_owned(),
+        n => format!("Look up {n} titles on TMDB"),
+    };
+    jobs.enqueue(JOB_KIND, &title, None, &serde_json::json!({}))
+        .map(Some)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn similarity_as_in_the_old_app() {
+        assert_eq!(similarity("Inception", "inception"), 1.0);
+        assert!((similarity("Matrix", "The Matrix") - 0.6).abs() < 1e-9);
+        assert!(similarity("Inception", "Interstellar") < SURE_SIMILARITY);
+    }
+
+    #[test]
+    fn tmdb_language_codes() {
+        assert_eq!(
+            tmdb_language("en").map(|l| l.to_string()),
+            Some("en".into())
+        );
+        assert_eq!(
+            tmdb_language("cn").map(|l| l.to_string()),
+            Some("yue".into())
+        );
+        assert_eq!(tmdb_language("xx"), None);
+        assert_eq!(tmdb_language(""), None);
+    }
+
+    #[test]
+    fn keys_and_tokens() {
+        assert!(
+            !ApiKey::new("0123456789abcdef0123456789abcdef")
+                .unwrap()
+                .is_token()
+        );
+        assert!(
+            ApiKey::new(" eyJhbGciOiJIUzI1NiJ9.e30.x ")
+                .unwrap()
+                .is_token()
+        );
+        assert!(ApiKey::new("with space").is_err());
+        assert!(ApiKey::new("  ").is_err());
+        assert_eq!(format!("{:?}", ApiKey::new("secret").unwrap()), "ApiKey(…)");
+    }
+}

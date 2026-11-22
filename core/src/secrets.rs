@@ -1,0 +1,290 @@
+//! The TMDB API key (MVP 6, D29): kept only in the system keyring (Windows Credential Manager,
+//! Secret Service on Linux), never in SQLite, logs or the frontend (brief). Without a keyring
+//! (e.g. WSL without gnome-keyring) the key counts for this session only, as the user decided.
+
+use std::sync::Mutex;
+
+use serde::Serialize;
+use specta::Type;
+
+use crate::AppError;
+use crate::tmdb::ApiKey;
+
+const SERVICE: &str = "muxo";
+const TMDB_USER: &str = "tmdb-api-key";
+
+/// Why the keyring could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    /// No keyring on this system (or it cannot be reached): fall back to the session.
+    Unavailable(String),
+    /// The keyring is there but refused the action.
+    Failed(String),
+}
+
+/// Where the key lives. The app uses [`KeyringStore`]; tests use a stand-in.
+pub trait SecretStore: Send + Sync {
+    fn get(&self) -> Result<Option<String>, StoreError>;
+    fn set(&self, value: &str) -> Result<(), StoreError>;
+    fn delete(&self) -> Result<(), StoreError>;
+}
+
+/// The system keyring through the `keyring` crate.
+pub struct KeyringStore;
+
+impl KeyringStore {
+    fn entry() -> Result<keyring::Entry, StoreError> {
+        keyring::Entry::new(SERVICE, TMDB_USER).map_err(store_error)
+    }
+}
+
+fn store_error(e: keyring::Error) -> StoreError {
+    match e {
+        keyring::Error::NoDefaultStore
+        | keyring::Error::NoStorageAccess(_)
+        | keyring::Error::PlatformFailure(_) => StoreError::Unavailable(e.to_string()),
+        other => StoreError::Failed(other.to_string()),
+    }
+}
+
+impl SecretStore for KeyringStore {
+    fn get(&self) -> Result<Option<String>, StoreError> {
+        match Self::entry()?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(store_error(e)),
+        }
+    }
+
+    fn set(&self, value: &str) -> Result<(), StoreError> {
+        Self::entry()?.set_password(value).map_err(store_error)
+    }
+
+    fn delete(&self) -> Result<(), StoreError> {
+        match Self::entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(store_error(e)),
+        }
+    }
+}
+
+/// Where the TMDB key is, for the settings page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyState {
+    None,
+    /// In the system keyring: it stays across starts.
+    Saved,
+    /// No keyring: it counts until Muxo closes.
+    Session,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyStatus {
+    pub state: KeyState,
+    /// Why the key could not go to the keyring, or why it could not be read from it.
+    pub note: Option<String>,
+}
+
+/// The TMDB key, from the keyring or for this session only.
+pub struct Secrets {
+    store: Box<dyn SecretStore>,
+    state: Mutex<(Option<ApiKey>, KeyStatus)>,
+}
+
+impl Secrets {
+    /// Reads a saved key. A keyring that cannot be reached leaves no key, with a note.
+    pub fn load(store: Box<dyn SecretStore>) -> Secrets {
+        let (key, status) = match store.get() {
+            Ok(Some(value)) => match ApiKey::new(&value) {
+                Ok(key) => (Some(key), status(KeyState::Saved, None)),
+                Err(_) => (
+                    None,
+                    status(
+                        KeyState::None,
+                        Some("The saved TMDB key cannot be used; enter it again.".to_owned()),
+                    ),
+                ),
+            },
+            Ok(None) => (None, status(KeyState::None, None)),
+            Err(StoreError::Unavailable(reason)) => {
+                (None, status(KeyState::None, Some(no_keyring(&reason))))
+            }
+            Err(StoreError::Failed(reason)) => (
+                None,
+                status(
+                    KeyState::None,
+                    Some(format!(
+                        "The TMDB key could not be read from the keyring: {reason}."
+                    )),
+                ),
+            ),
+        };
+        Secrets {
+            store,
+            state: Mutex::new((key, status)),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Option<ApiKey>, KeyStatus)> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn tmdb_key(&self) -> Option<ApiKey> {
+        self.lock().0.clone()
+    }
+
+    pub fn status(&self) -> KeyStatus {
+        self.lock().1.clone()
+    }
+
+    /// Keeps `key` (checked by the caller with TMDB first): in the keyring, or for this session
+    /// when there is none. A keyring that refuses the key is an error, nothing is kept.
+    pub fn set_tmdb_key(&self, key: ApiKey) -> Result<KeyStatus, AppError> {
+        let new_status = match self.store.set(key.as_str()) {
+            Ok(()) => status(KeyState::Saved, None),
+            Err(StoreError::Unavailable(reason)) => {
+                status(KeyState::Session, Some(no_keyring(&reason)))
+            }
+            Err(StoreError::Failed(reason)) => {
+                return Err(AppError::Internal(format!(
+                    "The keyring did not take the TMDB key: {reason}."
+                )));
+            }
+        };
+        *self.lock() = (Some(key), new_status.clone());
+        Ok(new_status)
+    }
+
+    /// Forgets the key, in the keyring and in this session.
+    pub fn remove_tmdb_key(&self) -> Result<KeyStatus, AppError> {
+        match self.store.delete() {
+            Ok(()) | Err(StoreError::Unavailable(_)) => {}
+            Err(StoreError::Failed(reason)) => {
+                return Err(AppError::Internal(format!(
+                    "The TMDB key could not be removed from the keyring: {reason}."
+                )));
+            }
+        }
+        let new_status = status(KeyState::None, None);
+        *self.lock() = (None, new_status.clone());
+        Ok(new_status)
+    }
+}
+
+fn status(state: KeyState, note: Option<String>) -> KeyStatus {
+    KeyStatus { state, note }
+}
+
+fn no_keyring(reason: &str) -> String {
+    format!(
+        "No system keyring was found ({reason}), so the TMDB key counts only until Muxo closes. On \
+         Linux, a Secret Service such as GNOME Keyring or KeePassXC keeps it."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A keyring stand-in: holds one value, or answers every call with `error`.
+    struct Fake {
+        value: Mutex<Option<String>>,
+        error: Option<StoreError>,
+    }
+
+    impl Fake {
+        fn holding(value: Option<&str>) -> Box<Fake> {
+            Box::new(Fake {
+                value: Mutex::new(value.map(str::to_owned)),
+                error: None,
+            })
+        }
+
+        fn failing(error: StoreError) -> Box<Fake> {
+            Box::new(Fake {
+                value: Mutex::new(None),
+                error: Some(error),
+            })
+        }
+
+        fn check(&self) -> Result<(), StoreError> {
+            self.error.clone().map_or(Ok(()), Err)
+        }
+    }
+
+    impl SecretStore for Fake {
+        fn get(&self) -> Result<Option<String>, StoreError> {
+            self.check()?;
+            Ok(self.value.lock().unwrap().clone())
+        }
+        fn set(&self, value: &str) -> Result<(), StoreError> {
+            self.check()?;
+            *self.value.lock().unwrap() = Some(value.to_owned());
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), StoreError> {
+            self.check()?;
+            *self.value.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    fn key(text: &str) -> ApiKey {
+        ApiKey::new(text).unwrap()
+    }
+
+    #[test]
+    fn a_saved_key_is_read_set_and_removed() {
+        let secrets = Secrets::load(Fake::holding(Some("abc")));
+        assert_eq!(secrets.status().state, KeyState::Saved);
+        assert_eq!(secrets.tmdb_key(), Some(key("abc")));
+
+        let secrets = Secrets::load(Fake::holding(None));
+        assert_eq!(secrets.status(), status(KeyState::None, None));
+        assert_eq!(
+            secrets.set_tmdb_key(key("new")).unwrap().state,
+            KeyState::Saved
+        );
+        assert_eq!(secrets.tmdb_key(), Some(key("new")));
+        assert_eq!(secrets.remove_tmdb_key().unwrap().state, KeyState::None);
+        assert_eq!(secrets.tmdb_key(), None);
+    }
+
+    #[test]
+    fn without_a_keyring_the_key_counts_for_the_session() {
+        let secrets = Secrets::load(Fake::failing(StoreError::Unavailable(
+            "no Secret Service".to_owned(),
+        )));
+        let loaded = secrets.status();
+        assert_eq!(loaded.state, KeyState::None);
+        assert!(loaded.note.unwrap().contains("no Secret Service"));
+
+        let set = secrets.set_tmdb_key(key("abc")).unwrap();
+        assert_eq!(set.state, KeyState::Session);
+        assert!(set.note.unwrap().contains("only until Muxo closes"));
+        assert_eq!(secrets.tmdb_key(), Some(key("abc")));
+        // Removing works without a keyring too.
+        assert_eq!(secrets.remove_tmdb_key().unwrap().state, KeyState::None);
+        assert_eq!(secrets.tmdb_key(), None);
+    }
+
+    #[test]
+    fn a_refusing_keyring_keeps_nothing() {
+        let secrets = Secrets::load(Fake::failing(StoreError::Failed("denied".to_owned())));
+        assert!(secrets.status().note.unwrap().contains("denied"));
+        assert!(matches!(
+            secrets.set_tmdb_key(key("abc")),
+            Err(AppError::Internal(m)) if m.contains("denied")
+        ));
+        assert_eq!(secrets.tmdb_key(), None);
+
+        // A saved value that is no key at all is not used.
+        let secrets = Secrets::load(Fake::holding(Some("with space")));
+        assert_eq!(secrets.tmdb_key(), None);
+        assert!(secrets.status().note.is_some());
+    }
+}

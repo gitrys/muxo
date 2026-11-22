@@ -43,6 +43,8 @@
   - [x] 4b: „Show done“ / „Clear done“, Hinweis auf Spuren ohne Sprache, Ausgabeordner öffnen (D27, Nachtrag 4b)
 - [x] 5. Quick-Edit mit `mkvpropedit`: einzeln und für die Auswahl, mit Rückfrage, nur ohne entfernte oder umsortierte Spuren, Neueinlesen davor und danach, „Done · edited in place“ (D28)
 - [ ] 6. TMDB-Originalsprache
+  - [x] 6a: automatische Suche als Job (Filme nach Titel und Jahr, Serien einmal), Cache, Vorrang von Hand > TMDB > Datei-Flag, API-Key im Schlüsselbund (sonst nur Sitzung), Settings-Seite „TMDB“ (D29)
+  - [ ] 6b: Treffer korrigieren: TMDB nach Titel durchsuchen und je Datei oder Serie den Treffer wählen (Inventar 4.2)
 - [ ] 7. Einstellungen
 - [ ] 8. Externe Untertitel
 - [x] 9. Tools (D15), zuerst umsetzen:

@@ -18,8 +18,11 @@ pub mod quick_edit;
 pub mod remux;
 pub mod rules;
 pub mod scan;
+pub mod secrets;
 pub mod series;
 pub mod settings;
+pub mod title;
+pub mod tmdb;
 pub mod tool_install;
 pub mod tools;
 

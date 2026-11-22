@@ -79,6 +79,15 @@ export const commands = {
 	 *  itself. Files it cannot do are skipped with the reason.
 	 */
 	quickEditFiles: (paths: string[], options?: InvokeOptions) => typedError<RemuxStarted, AppError>(__TAURI_INVOKE("quick_edit_files", { paths }, options)),
+	/**  Where the TMDB key is: in the keyring, for this session only, or nowhere (D29). */
+	tmdbStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("tmdb_status", undefined, options)),
+	/**
+	 *  Checks the TMDB key with TMDB, keeps it (keyring, else this session) and looks up the films
+	 *  and series without an answer. The key never goes back to the frontend.
+	 */
+	setTmdbKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_tmdb_key", { key }, options)),
+	/**  Forgets the TMDB key (keyring and session). Answers already found stay. */
+	removeTmdbKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_tmdb_key", undefined, options)),
 	/**
 	 *  Shows the remuxed file of the listed file `path` in the file manager. The output path comes
 	 *  from the backend's record, not from the frontend.
@@ -299,6 +308,27 @@ export type JobsSnapshot_Serialize = {
 	jobs: Job_Serialize[],
 };
 
+/**  Where the TMDB key is, for the settings page. */
+export type KeyState = "none" | 
+/**  In the system keyring: it stays across starts. */
+"saved" | 
+/**  No keyring: it counts until Muxo closes. */
+"session";
+
+export type KeyStatus = KeyStatus_Serialize | KeyStatus_Deserialize;
+
+export type KeyStatus_Deserialize = {
+	state: KeyState,
+	/**  Why the key could not go to the keyring, or why it could not be read from it. */
+	note?: string | null,
+};
+
+export type KeyStatus_Serialize = {
+	state: KeyState,
+	/**  Why the key could not go to the keyring, or why it could not be read from it. */
+	note: string | null,
+};
+
 /**  Words in a track title that hint at its kind; matched as whole words, ignoring case. */
 export type Keywords = {
 	forced: string[],
@@ -352,6 +382,10 @@ export type LibraryFile_Deserialize = {
 	editNotice?: string | null,
 	/**  Set once the file is remuxed (D27); dropped by a change by hand or a new analysis. */
 	remuxed?: Remuxed_Deserialize | null,
+	/**  TMDB's answer for a film (D29); `None` while it was not looked up. */
+	tmdb?: TmdbFound_Deserialize | null,
+	/**  TMDB's answer for the file's series, if it is an episode. */
+	seriesTmdb?: TmdbFound_Deserialize | null,
 };
 
 export type LibraryFile_Serialize = {
@@ -372,6 +406,10 @@ export type LibraryFile_Serialize = {
 	editNotice: string | null,
 	/**  Set once the file is remuxed (D27); dropped by a change by hand or a new analysis. */
 	remuxed: Remuxed_Serialize | null,
+	/**  TMDB's answer for a film (D29); `None` while it was not looked up. */
+	tmdb: TmdbFound_Serialize | null,
+	/**  TMDB's answer for the file's series, if it is an episode. */
+	seriesTmdb: TmdbFound_Serialize | null,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;
@@ -793,6 +831,53 @@ export type TitleKind = {
 	kind: SubtitleKind,
 	reason: string,
 };
+
+/**  The answer TMDB gave for a file or series: a match, or `None` for "nothing found". */
+export type TmdbFound = TmdbFound_Serialize | TmdbFound_Deserialize;
+
+/**  The answer TMDB gave for a file or series: a match, or `None` for "nothing found". */
+export type TmdbFound_Deserialize = {
+	found?: TmdbMatch_Deserialize | null,
+	/**  Milliseconds since 1970-01-01 UTC. */
+	atMs: number | null,
+};
+
+/**  The answer TMDB gave for a file or series: a match, or `None` for "nothing found". */
+export type TmdbFound_Serialize = {
+	found: TmdbMatch_Serialize | null,
+	/**  Milliseconds since 1970-01-01 UTC. */
+	atMs: number | null,
+};
+
+/**  The film or series a file was matched with. */
+export type TmdbMatch = TmdbMatch_Serialize | TmdbMatch_Deserialize;
+
+/**  The film or series a file was matched with. */
+export type TmdbMatch_Deserialize = {
+	id: number,
+	type: TmdbType,
+	title: string,
+	year?: number | null,
+	/**  `None` when TMDB gives none (`xx`) or one Muxo cannot read. */
+	originalLanguage?: LanguageTag | null,
+	/**  Below the similarity of a sure match: TMDB's first result was taken (D29). */
+	uncertain: boolean,
+};
+
+/**  The film or series a file was matched with. */
+export type TmdbMatch_Serialize = {
+	id: number,
+	type: TmdbType,
+	title: string,
+	year: number | null,
+	/**  `None` when TMDB gives none (`xx`) or one Muxo cannot read. */
+	originalLanguage: LanguageTag | null,
+	/**  Below the similarity of a sure match: TMDB's first result was taken (D29). */
+	uncertain: boolean,
+};
+
+/**  What TMDB knows a title as. */
+export type TmdbType = "movie" | "tv";
 
 /**  A package of programs that is installed as a whole. */
 export type ToolPackage = "mkvtoolnix" | "ffmpeg";

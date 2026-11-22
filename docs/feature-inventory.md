@@ -58,12 +58,12 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 4.1 | Titel automatisch bei TMDB finden, Originalsprache übernehmen | `find-tmdb-match`, `get-original-language` | MVP | D10 |
+| 4.1 | Titel automatisch bei TMDB finden, Originalsprache übernehmen | `find-tmdb-match`, `get-original-language` | MVP | D10; in 6a als Job: Filme nach Titel und Jahr aus dem Dateinamen, Serien einmal über den Seriennamen, unsichere Treffer markiert; Vorrang von Hand > TMDB > Datei-Flag (D29) |
 | 4.2 | Auswahldialog: TMDB-Suche nach Titel, Trefferliste mit Poster, Sprache direkt wählen | `language-selection-modal.tsx` | MVP | Korrektur laut Brief |
 | 4.3 | Originalsprache für eine ganze Serie oder Staffel setzen | `main-inspector.tsx`, `series-language-resolve.ts` | MVP | Von Hand in 3c-1 (D22, Nachtrag); gilt auch für später hinzugefügte Folgen |
 | 4.4 | Originalsprache für die Auswahl setzen (Kontextmenü) | `queue-row-menu.tsx` | MVP | Von Hand für die Mehrfachauswahl in 3c-1 (D22, Nachtrag) |
-| 4.5 | TMDB-Cache mit Höchstalter und Anfragebegrenzung | `tmdb`-Config (`cache_max_age_days`, `max_requests_per_second`) | MVP | Cache in SQLite |
-| 4.6 | TMDB-API-Key verwalten | `set-tmdb-api-key`, `tmdb-card.tsx` | MVP | über `keyring` |
+| 4.5 | TMDB-Cache mit Höchstalter und Anfragebegrenzung | `tmdb`-Config (`cache_max_age_days`, `max_requests_per_second`) | MVP | Cache in SQLite: in 6a Treffer 30 Tage, „nicht gefunden“ einen Tag, höchstens 10 Anfragen je Sekunde; einstellbar mit MVP 7 (D29) |
+| 4.6 | TMDB-API-Key verwalten | `set-tmdb-api-key`, `tmdb-card.tsx` | MVP | über `keyring`: in 6a Settings › TMDB, Prüfung bei TMDB vor dem Speichern, ohne Schlüsselbund nur für die Sitzung (D29) |
 
 ## 5. Regeln für die Spurvorschläge
 
