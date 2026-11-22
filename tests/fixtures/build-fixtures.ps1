@@ -408,6 +408,27 @@ $sampleMp4 = Join-Path $Formats "sample.mp4"
 Write-Host ">> $($sampleMp4.Substring($Root.Length + 1))"
 Invoke-Ffmpeg $sampleMp4 @("-r", "25", "-i", $Video, "-i", $audAac20, "-map", "0:v", "-map", "1:a", "-c", "copy", "-metadata:s:a:0", "language=eng")
 
+# 7i. Subtitle counts without mkvmerge's statistics tags (D19): with the cues index (the count is
+#     estimated from it) and without it (only ffprobe can count). Forced: 1 line, full: 5 lines.
+$cueForced = New-WorkSrt "e-cues-forced" "Forced cue line"
+$cueFull = Join-Path $Work "e-cues-full.srt"
+if (-not (Test-Path $cueFull)) {
+  $cueLines = @()
+  for ($i = 0; $i -lt 5; $i++) {
+    $cueLines += @("$($i + 1)", "00:00:0$($i).000 --> 00:00:0$($i).800", "Full line $($i + 1)", "")
+  }
+  Write-TextFile $cueFull $cueLines
+}
+# Options before an input file apply to that file; each SRT is its own input with track 0.
+function Get-CueTracks([string[]]$SubOptions) {
+  return @(
+    "--language", "0:und", $Video,
+    "--language", "0:eng", "--track-name", "0:Forced", "--forced-display-flag", "0:yes", "--default-track-flag", "0:no") + $SubOptions + @($cueForced,
+    "--language", "0:eng", "--track-name", "0:Full", "--default-track-flag", "0:no") + $SubOptions + @($cueFull)
+}
+Invoke-Mkv (Join-Path $Formats "no-statistics.mkv") (@("--disable-track-statistics-tags") + (Get-CueTracks @()))
+Invoke-Mkv (Join-Path $Formats "no-statistics-no-cues.mkv") (@("--disable-track-statistics-tags") + (Get-CueTracks @("--cues", "0:none")))
+
 # 8. Broken files: an MKV cut off halfway (interrupted copy) and a text file with .mkv extension.
 $Broken = Join-Path $Edge "broken"
 New-Item -ItemType Directory -Force -Path $Broken | Out-Null

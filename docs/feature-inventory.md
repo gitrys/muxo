@@ -43,7 +43,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 3.1 | Analyse je Datei | `analyze-file` | MVP | `mkvmerge -J` + `ffprobe` statt MediaInfo (D4) |
+| 3.1 | Analyse je Datei | `analyze-file` | MVP | `mkvmerge -J` + `ffprobe` statt MediaInfo (D4); als paralleler Job mit Untertitel-Anzahl seit MVP 2 (D19) |
 | 3.2 | Spurtabelle mit Typ, Sprache, Titel, Codec und Flags | `track-table/` | MVP | |
 | 3.3 | Vergleich mit der Datei: was sich ändert, die ursprünglichen Werte | `original-track-list.tsx`, `track-original-diff.ts`, `track-changes.ts` | MVP | |
 | 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | |

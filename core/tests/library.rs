@@ -3,8 +3,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use muxo_core::analysis;
 use muxo_core::db::{self, Db};
 use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::{AppError, mkvmerge, platform};
@@ -63,7 +65,18 @@ fn add_and_analyze(dir: &Path, files: &[PathBuf]) {
     let (library, _) = Library::load(open(dir)).unwrap();
     let library = Mutex::new(library);
     let added = library::lock(&library).add_pending(files.to_vec());
-    library::analyze_files(&library, &added.to_analyze, &Ok(mkvmerge_path()), |_| {});
+    let tools = analysis::AnalysisTools {
+        mkvmerge: Ok(mkvmerge_path()),
+        ffprobe: None,
+    };
+    analysis::analyze(
+        &library,
+        &added.to_analyze,
+        &tools,
+        2,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
 }
 
 fn status_of(library: &Library, path: &Path) -> FileStatus {

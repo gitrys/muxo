@@ -14,7 +14,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
-use crate::mkvmerge::{self, Track};
+use crate::mkvmerge::Track;
 use crate::series::{self, SeriesInfo};
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
@@ -138,6 +138,14 @@ impl Library {
 
     pub fn contains(&self, path: &str) -> bool {
         self.files.iter().any(|f| f.path == path)
+    }
+
+    /// True if the file is listed and waits for an analysis (`analysis::analyze` skips the rest).
+    pub fn needs_analysis(&self, path: &Path) -> bool {
+        let key = path_key(path);
+        self.files
+            .iter()
+            .any(|f| f.path == key && f.status == FileStatus::Pending)
     }
 
     /// Loads the saved list. A stored result counts only if the file's size and modification time
@@ -375,35 +383,6 @@ impl StoredRow {
             }),
             _ => None,
         }
-    }
-}
-
-/// Analyses `files` one after the other and calls `notify` with a fresh snapshot after each one,
-/// so the frontend fills in file by file. If mkvmerge is missing, every file fails with that error.
-///
-/// Runs on the caller's thread; the Tauri layer starts it on a background thread. Not a job yet
-/// (no cancel, no resume after restart): that comes with MVP step 2.
-pub fn analyze_files(
-    library: &Mutex<Library>,
-    files: &[PathBuf],
-    mkvmerge_path: &Result<PathBuf, AppError>,
-    notify: impl Fn(LibrarySnapshot),
-) {
-    for file in files {
-        // Taken before the analysis: a change while mkvmerge runs is found on the next start.
-        let stamp = FileStamp::of(file);
-        let result = match mkvmerge_path {
-            Ok(tool) => mkvmerge::identify(tool, file),
-            Err(error) => Err(error.clone()),
-        };
-        let snapshot = {
-            let mut library = lock(library);
-            if !library.set_result(file, result, stamp) {
-                continue;
-            }
-            library.snapshot()
-        };
-        notify(snapshot);
     }
 }
 

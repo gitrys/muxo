@@ -239,3 +239,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Ein Filmtitel, der wie ein Episodencode aussieht, gilt als Serie; korrigieren lässt sich das mit TMDB (MVP 6).
   - „Show done“/„Clear done“ (Inventar 1.4) kommen mit dem Remux (MVP 4), weil es erst dann erledigte Dateien gibt.
+
+## D19 – Analyse als Job, parallel, mit Untertitel-Anzahl
+
+*2026-11-21*
+
+- **Entscheidung:**
+  - Die Analyse läuft als Job `analyze-files` (D16): mit Fortschritt („Analysed 12 of 26 files“), Abbruch und Wiederholen. Innerhalb des Jobs laufen bis zu 4 Dateien gleichzeitig (höchstens so viele wie CPU-Kerne). Nicht analysierte Dateien bleiben „pending“ und werden beim nächsten Start oder per „Retry“ analysiert; Hinzufügen und Start legen je einen Job an. Ohne Job-System läuft die Analyse wie zuvor in einem Thread, ebenfalls parallel.
+  - Untertitelspuren bekommen die Anzahl ihrer Einträge („cues“), in dieser Reihenfolge: Statistik-Tag von mkvmerge (`tag_number_of_frames`, genau), Index (`num_index_entries`, geschätzt, angezeigt mit „~“), ffprobe `-count_packets` (genau). Ohne ffprobe oder wenn es scheitert, bleibt die Anzahl unbekannt („?“); die Analyse gilt trotzdem.
+  - ffprobe-Streams werden den Spuren über den Index zugeordnet (beide zählen in Dateireihenfolge; an `test-en-movie.mkv` geprüft); nur Untertitel-Streams zählen, sodass ein Index, der auf eine andere Spurart zeigt, unbekannt bleibt.
+- **Begründung:**
+  - Langlaufende Aktionen laufen als Jobs (`AGENTS.md`). Parallel ist die Analyse von 30 Testdateien unter Windows von 1618 ms auf 401 ms gefallen (Testlauf `analysis.rs`).
+  - Die Anzahl zeigt erzwungene Untertitel (wenige Einträge); die alte App zeigte sie als „cues“. MediaInfo (D4) entfällt; was die alte App daraus sonst nutzte (Formatname, Kanäle), liefert mkvmerge.
+- **Folgen:**
+  - ffprobe liest zum Zählen die ganze Datei; das läuft nur, wenn Tags und Index fehlen (z. B. Dateien von ffmpeg oder HandBrake), und lässt sich abbrechen.
+  - Jobs laufen nacheinander; eine lange Analyse hält eine wartende Tool-Installation auf. Jeder Analyse-Job bleibt in der Job-Tabelle; Aufräumen kommt später.
+  - Die Tests in `core/tests/` brauchen jetzt auch ffprobe.

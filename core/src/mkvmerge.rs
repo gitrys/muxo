@@ -1,6 +1,7 @@
 //! Reads the tracks of a Matroska file with `mkvmerge -J`.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -54,11 +55,27 @@ pub struct Track {
     pub name: Option<String>,
     pub channels: Option<u32>,
     pub flags: TrackFlags,
+    /// Subtitle tracks: number of entries (cues), which tells forced subtitles (few) from full
+    /// ones; `None` when unknown or not a subtitle track. Missing in results saved before MVP 2.
+    #[serde(default)]
+    pub cues: Option<u32>,
+    /// `cues` comes from the index and may differ from the real count (shown as "~").
+    #[serde(default)]
+    pub cues_estimated: bool,
 }
 
 /// Runs `mkvmerge -J` on `file` and returns its tracks.
 pub fn identify(mkvmerge: &Path, file: &Path) -> Result<Vec<Track>, AppError> {
-    let output = platform::run(
+    identify_cancellable(mkvmerge, file, None)
+}
+
+/// Like [`identify`], and stops mkvmerge as soon as `cancel` is set.
+pub fn identify_cancellable(
+    mkvmerge: &Path,
+    file: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Track>, AppError> {
+    let output = platform::run_cancellable(
         mkvmerge,
         [
             "--ui-language".as_ref(),
@@ -67,6 +84,7 @@ pub fn identify(mkvmerge: &Path, file: &Path) -> Result<Vec<Track>, AppError> {
             file.as_os_str(),
         ],
         TIMEOUT,
+        cancel,
     )?;
     let file_display = file.display();
 
@@ -138,6 +156,26 @@ struct RawProperties {
     flag_visual_impaired: Option<bool>,
     flag_commentary: Option<bool>,
     flag_original: Option<bool>,
+    /// From the statistics tags mkvmerge writes, as text (e.g. `"125"`); exact.
+    tag_number_of_frames: Option<String>,
+    /// Entries in the cues index; only an estimate, 0 when the file has no index for the track.
+    num_index_entries: Option<u64>,
+}
+
+/// Number of entries of a subtitle track and whether it is only estimated: the statistics tag
+/// first, then the index; `None` when neither tells.
+fn subtitle_cues(p: &RawProperties) -> (Option<u32>, bool) {
+    if let Some(count) = p
+        .tag_number_of_frames
+        .as_deref()
+        .and_then(|t| t.trim().parse().ok())
+    {
+        return (Some(count), false);
+    }
+    match p.num_index_entries.and_then(|n| u32::try_from(n).ok()) {
+        Some(count) if count > 0 => (Some(count), true),
+        _ => (None, false),
+    }
 }
 
 impl From<RawTrack> for Track {
@@ -149,7 +187,14 @@ impl From<RawTrack> for Track {
             "subtitles" => TrackKind::Subtitles,
             _ => TrackKind::Other,
         };
+        let (cues, cues_estimated) = if kind == TrackKind::Subtitles {
+            subtitle_cues(&p)
+        } else {
+            (None, false)
+        };
         Track {
+            cues,
+            cues_estimated,
             id: raw.id,
             kind,
             codec: raw.codec,
@@ -167,5 +212,43 @@ impl From<RawTrack> for Track {
                 original: p.flag_original.unwrap_or(false),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn props(tag: Option<&str>, index: Option<u64>) -> RawProperties {
+        RawProperties {
+            tag_number_of_frames: tag.map(str::to_owned),
+            num_index_entries: index,
+            ..RawProperties::default()
+        }
+    }
+
+    #[test]
+    fn subtitle_cues_prefer_the_statistics_tag_then_the_index() {
+        // As mkvmerge -J writes them: the tag as text, the index as a number.
+        assert_eq!(
+            subtitle_cues(&props(Some("125"), Some(3))),
+            (Some(125), false)
+        );
+        assert_eq!(subtitle_cues(&props(None, Some(3))), (Some(3), true));
+        // An index of 0 means the file has none for this track, not "no cues".
+        assert_eq!(subtitle_cues(&props(None, Some(0))), (None, false));
+        assert_eq!(subtitle_cues(&props(Some("x"), None)), (None, false));
+        assert_eq!(subtitle_cues(&props(None, None)), (None, false));
+    }
+
+    #[test]
+    fn saved_tracks_without_cues_still_load() {
+        // A track as stored by MVP 1a, before cues existed.
+        let json = r#"{"id":4,"kind":"subtitles","codec":"SubRip/SRT","language":"eng",
+            "languageIetf":"en","name":null,"channels":null,"flags":{"default":false,
+            "forced":true,"enabled":true,"hearingImpaired":false,"visualImpaired":false,
+            "commentary":false,"original":false}}"#;
+        let track: Track = serde_json::from_str(json).unwrap();
+        assert_eq!((track.cues, track.cues_estimated), (None, false));
     }
 }

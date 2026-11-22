@@ -2,8 +2,8 @@ import { AudioLines, Captions, FileQuestion, Film } from "lucide-react";
 import type { TrackKind, Track_Serialize } from "@/bindings";
 import { cn } from "@/lib/utils";
 
-// #, type, language, IETF tag, title, codec, channels, flags
-const COLUMNS = "grid-cols-[3rem_7.5rem_4.5rem_6rem_minmax(12rem,1fr)_10rem_4.5rem_15rem]";
+// #, type, language, IETF tag, title, codec, channels, cues, flags
+const COLUMNS = "grid-cols-[3rem_7.5rem_4.5rem_6rem_minmax(12rem,1fr)_10rem_4.5rem_4.5rem_15rem]";
 
 const KIND: Record<TrackKind, { label: string; icon: typeof Film; className: string }> = {
   video: { label: "Video", icon: Film, className: "text-category-video" },
@@ -36,6 +36,9 @@ export function TrackTable({ fileName, tracks }: TrackTableProps) {
         <span role="columnheader">Title</span>
         <span role="columnheader">Codec</span>
         <span role="columnheader">Ch.</span>
+        <span role="columnheader" title="Entries of a subtitle track; few entries usually mean forced subtitles">
+          Cues
+        </span>
         <span role="columnheader">Flags</span>
       </div>
       {tracks.map((track) => (
@@ -79,10 +82,27 @@ function TrackRow({ track }: { track: Track_Serialize }) {
       <span role="cell" className="tabular-nums text-muted-foreground">
         {track.channels ?? "–"}
       </span>
+      <span role="cell" className="tabular-nums text-muted-foreground">
+        <CueCount track={track} />
+      </span>
       <span role="cell" className="flex flex-wrap gap-1">
         <TrackFlagPills track={track} />
       </span>
     </div>
+  );
+}
+
+/** Entries of a subtitle track: "~" marks an estimate from the index, "?" an unknown count. */
+function CueCount({ track }: { track: Track_Serialize }) {
+  if (track.kind !== "subtitles") return <>–</>;
+  if (track.cues === null) {
+    return <span title="The number of entries could not be determined.">?</span>;
+  }
+  const count = track.cues.toLocaleString();
+  return track.cuesEstimated ? (
+    <span title="Estimated from the file's index">~{count}</span>
+  ) : (
+    <>{count}</>
   );
 }
 

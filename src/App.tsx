@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { commands, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
@@ -41,6 +42,10 @@ export default function App() {
   const version = useAppVersion();
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
+  const analysisJob = latestAnalysis(jobs.jobs);
+  // Without the job system (jobs.error) the analysis runs on a thread and cannot be watched.
+  const analysing = isActive(analysisJob) || jobs.error !== null;
+  const pendingCount = files.filter((f) => f.status.status === "pending").length;
   // Removed files leave the selection (derived, so no extra state update is needed).
   const selection = useMemo(
     () => pruneSelection(rawSelection, new Set(files.map((f) => f.path))),
@@ -119,6 +124,13 @@ export default function App() {
         </div>
       )}
 
+      <AnalysisStatus
+        job={analysisJob}
+        pending={pendingCount}
+        onCancel={(id) => void jobs.cancelJob(id)}
+        onRetry={(id) => void jobs.retryJob(id)}
+      />
+
       {library.notice && (
         <div
           role="status"
@@ -186,6 +198,7 @@ export default function App() {
             selection={selection}
             onChange={changeSelection}
             onRemove={(paths) => void library.removeFiles(paths)}
+            analysing={analysing}
           />
         </aside>
         <main className="min-w-0 flex-1 overflow-auto" aria-label={view === "tools" ? "Tools" : "File details"}>
@@ -210,6 +223,7 @@ export default function App() {
           ) : (
             <FileDetails
               file={selected}
+              analysing={analysing}
               onReveal={(path) => void library.revealFile(path)}
               onRemove={(path) => void library.removeFiles([path])}
             />
@@ -261,12 +275,13 @@ function SelectionDetails({
 
 type FileDetailsProps = {
   file: LibraryFile_Serialize | null;
+  analysing: boolean;
   onReveal: (path: string) => void;
   onRemove: (path: string) => void;
 };
 
 /** The selected file: its path with actions, then its tracks or why there are none. */
-function FileDetails({ file, onReveal, onRemove }: FileDetailsProps) {
+function FileDetails({ file, analysing, onReveal, onRemove }: FileDetailsProps) {
   if (!file) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -295,12 +310,12 @@ function FileDetails({ file, onReveal, onRemove }: FileDetailsProps) {
           Remove from list
         </Button>
       </div>
-      <FileContent file={file} />
+      <FileContent file={file} analysing={analysing} />
     </div>
   );
 }
 
-function FileContent({ file }: { file: LibraryFile_Serialize }) {
+function FileContent({ file, analysing }: { file: LibraryFile_Serialize; analysing: boolean }) {
   switch (file.status.status) {
     case "missing":
       return (
@@ -318,10 +333,14 @@ function FileContent({ file }: { file: LibraryFile_Serialize }) {
         </div>
       );
     case "pending":
-      return (
+      return analysing ? (
         <p className="flex items-center gap-2 px-4 py-10 text-sm text-muted-foreground">
           <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
           Analysing {file.name}…
+        </p>
+      ) : (
+        <p className="px-4 py-10 text-sm text-muted-foreground">
+          {file.name} is not analysed yet. Retry the analysis above, or restart Muxo.
         </p>
       );
     case "failed":

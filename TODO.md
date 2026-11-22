@@ -20,7 +20,7 @@
 - [x] 1. Ordner und Dateien einlesen
   - [x] 1a: Hinzufügen per Dialog und Drag & Drop, alle Videoformate, Liste in SQLite, Entfernen, im Dateimanager zeigen (D17)
   - [x] 1b: Filme und Serien gruppiert, Suche, Mehrfachauswahl (Inventar 1.3 bis 1.5, D18); Ausschlüsse (1.2) mit den Einstellungen (MVP 7), SRT neben dem Video (1.9) mit MVP 8
-- [ ] 2. Spuren analysieren (`mkvmerge -J` und `ffprobe`); dabei mehrere Dateien parallel analysieren (Windows-Test: 26 Dateien in 1203 ms, ca. 46 ms je Datei, nacheinander)
+- [x] 2. Spuren analysieren (`mkvmerge -J` und `ffprobe`); dabei mehrere Dateien parallel analysieren (Windows-Test: 26 Dateien in 1203 ms, ca. 46 ms je Datei, nacheinander)
 - [ ] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
 - [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
 - [ ] 5. Quick-Edit mit `mkvpropedit`

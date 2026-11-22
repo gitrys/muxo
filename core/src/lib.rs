@@ -2,8 +2,10 @@
 //!
 //! This crate never depends on Tauri (see AGENTS.md); the Tauri layer in `src-tauri` only calls into it.
 
+pub mod analysis;
 pub mod db;
 mod error;
+pub mod ffprobe;
 pub mod jobs;
 pub mod library;
 pub mod mkvmerge;

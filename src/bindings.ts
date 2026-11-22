@@ -375,6 +375,13 @@ export type Track_Deserialize = {
 	name?: string | null,
 	channels?: number | null,
 	flags: TrackFlags,
+	/**
+	 *  Subtitle tracks: number of entries (cues), which tells forced subtitles (few) from full
+	 *  ones; `None` when unknown or not a subtitle track. Missing in results saved before MVP 2.
+	 */
+	cues?: number | null,
+	/**  `cues` comes from the index and may differ from the real count (shown as "~"). */
+	cuesEstimated?: boolean,
 };
 
 export type Track_Serialize = {
@@ -389,6 +396,13 @@ export type Track_Serialize = {
 	name: string | null,
 	channels: number | null,
 	flags: TrackFlags,
+	/**
+	 *  Subtitle tracks: number of entries (cues), which tells forced subtitles (few) from full
+	 *  ones; `None` when unknown or not a subtitle track. Missing in results saved before MVP 2.
+	 */
+	cues: number | null,
+	/**  `cues` comes from the index and may differ from the real count (shown as "~"). */
+	cuesEstimated: boolean,
 };
 
 /* Tauri Specta runtime */

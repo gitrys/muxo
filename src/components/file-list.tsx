@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileQuestion, LoaderCircle, Search } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  FileQuestion,
+  LoaderCircle,
+  Search,
+} from "lucide-react";
 import type { FileStatus_Serialize, LibraryFile_Serialize } from "@/bindings";
 import {
   MOVIES_SECTION,
@@ -22,6 +31,8 @@ type FileListProps = {
   selection: MultiSelection;
   onChange: (current: string | null, selection: MultiSelection) => void;
   onRemove: (paths: string[]) => void;
+  /** An analysis is running, so pending files are being analysed (else they wait for a retry). */
+  analysing: boolean;
 };
 
 /**
@@ -29,7 +40,7 @@ type FileListProps = {
  * as in the old app: Ctrl+click, Shift+click, Ctrl+A, Esc, arrow keys (Shift for a range). Delete
  * removes the file or the selection from the list after a second press.
  */
-export function FileList({ files, current, selection, onChange, onRemove }: FileListProps) {
+export function FileList({ files, current, selection, onChange, onRemove, analysing }: FileListProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   // The file the first Delete press was on and how many files it would remove.
@@ -137,7 +148,7 @@ export function FileList({ files, current, selection, onChange, onRemove }: File
               Press Delete again to remove {armed.count === 1 ? "it" : `${armed.count} files`} from the list
             </span>
           ) : (
-            <FileStatusLine status={file.status} />
+            <FileStatusLine status={file.status} analysing={analysing} />
           )}
         </button>
       </li>
@@ -253,13 +264,18 @@ function SectionHeader({
   );
 }
 
-function FileStatusLine({ status }: { status: FileStatus_Serialize }) {
+function FileStatusLine({ status, analysing }: { status: FileStatus_Serialize; analysing: boolean }) {
   switch (status.status) {
     case "pending":
-      return (
+      return analysing ? (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
           Analysing…
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          Not analysed
         </span>
       );
     case "ready":

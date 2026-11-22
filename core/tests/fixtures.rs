@@ -4,6 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use std::sync::atomic::AtomicBool;
+
+use muxo_core::analysis;
 use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::mkvmerge::{self, TrackKind};
 use muxo_core::platform::{Tool, ToolSource};
@@ -213,13 +216,23 @@ fn library_adds_each_file_once_and_stores_results() {
     assert_eq!(again.already_listed, 1);
 
     let snapshots = Mutex::new(Vec::new());
-    library::analyze_files(&library, &added.to_analyze, &Ok(mkvmerge_path()), |s| {
-        snapshots.lock().unwrap().push(s)
-    });
+    let tools = analysis::AnalysisTools {
+        mkvmerge: Ok(mkvmerge_path()),
+        ffprobe: None,
+    };
+    let cancelled = analysis::analyze(
+        &library,
+        &added.to_analyze,
+        &tools,
+        2,
+        &AtomicBool::new(false),
+        |s, _, _| snapshots.lock().unwrap().push(s),
+    );
+    assert!(!cancelled);
 
     let snapshots = snapshots.into_inner().unwrap();
     assert_eq!(snapshots.len(), 2, "one snapshot per analysed file");
-    let last = snapshots.last().unwrap();
+    let last = library::lock(&library).snapshot();
     assert!(matches!(last.files[0].status, FileStatus::Ready { ref tracks } if tracks.len() == 7));
     assert!(matches!(
         last.files[1].status,
@@ -233,9 +246,19 @@ fn library_adds_each_file_once_and_stores_results() {
 fn library_marks_every_file_failed_when_mkvmerge_is_missing() {
     let library = Mutex::new(Library::in_memory());
     let files = library::lock(&library).add_pending(vec![fixture("movies/test-en-movie.mkv")]);
-    let missing = Err(AppError::ToolNotFound("mkvmerge was not found.".to_owned()));
+    let tools = analysis::AnalysisTools {
+        mkvmerge: Err(AppError::ToolNotFound("mkvmerge was not found.".to_owned())),
+        ffprobe: None,
+    };
 
-    library::analyze_files(&library, &files.to_analyze, &missing, |_| {});
+    analysis::analyze(
+        &library,
+        &files.to_analyze,
+        &tools,
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
 
     let snapshot = library::lock(&library).snapshot();
     assert!(matches!(

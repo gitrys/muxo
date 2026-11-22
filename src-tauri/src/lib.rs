@@ -2,15 +2,17 @@
 //! No application logic lives here (see AGENTS.md).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::db::Db;
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
-use muxo_core::{AppError, AppInfo, mkvmerge, platform, scan};
+use muxo_core::{AppError, AppInfo, platform, scan};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -67,6 +69,7 @@ fn library_snapshot(library: State<'_, SharedLibrary>) -> Result<LibrarySnapshot
 async fn add_paths(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
     paths: Vec<String>,
 ) -> Result<AddPathsResult, AppError> {
     let library = Arc::clone(&library);
@@ -87,7 +90,7 @@ async fn add_paths(
         already_listed: count(added.already_listed),
         skipped: found.skipped,
     };
-    spawn_analysis(app, library, added.to_analyze);
+    start_analysis(&app, &jobs, library, added.to_analyze);
     Ok(result)
 }
 
@@ -171,12 +174,25 @@ fn open_db() -> Result<(Arc<Db>, PathBuf), AppError> {
 }
 
 /// Starts the job system with every job kind.
-fn start_jobs(app: &AppHandle, db: Arc<Db>, data_dir: &Path) -> Result<JobManager, AppError> {
-    let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ToolInstallKind::new(
-        Arc::new(HttpTransport::default()),
-        platform::tools_root()?,
-        data_dir.join("temp").join("tool-install"),
-    ))];
+fn start_jobs(
+    app: &AppHandle,
+    db: Arc<Db>,
+    data_dir: &Path,
+    library: SharedLibrary,
+) -> Result<JobManager, AppError> {
+    let kinds: Vec<Arc<dyn JobKind>> = vec![
+        Arc::new(ToolInstallKind::new(
+            Arc::new(HttpTransport::default()),
+            platform::tools_root()?,
+            data_dir.join("temp").join("tool-install"),
+        )),
+        Arc::new(AnalyzeKind::new(
+            library,
+            platform::default_tool_roots(),
+            library_notifier(app),
+            analysis::default_workers(),
+        )),
+    ];
     let app = app.clone();
     JobManager::start(db, kinds, move |snapshot| {
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
@@ -185,17 +201,36 @@ fn start_jobs(app: &AppHandle, db: Arc<Db>, data_dir: &Path) -> Result<JobManage
     })
 }
 
-/// Analyses `files` on a background thread, reporting each one with `LibraryChanged`.
-fn spawn_analysis(app: AppHandle, library: SharedLibrary, files: Vec<PathBuf>) {
+/// Sends each new state of the file list to the frontend.
+fn library_notifier(app: &AppHandle) -> Arc<dyn Fn(LibrarySnapshot) + Send + Sync> {
+    let app = app.clone();
+    Arc::new(move |snapshot| emit_library(&app, snapshot))
+}
+
+/// Analyses `files` as a job (progress, cancel, retry). Without the job system (D16) it runs on a
+/// background thread instead, without cancel.
+fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
     }
-    let mkvmerge_path = platform::find_tool(&mkvmerge::TOOL, &platform::default_tool_roots());
-    std::thread::spawn(move || {
-        library::analyze_files(&library, &files, &mkvmerge_path, |snapshot| {
-            emit_library(&app, snapshot);
+    let queued = jobs
+        .manager()
+        .and_then(|manager| analysis::enqueue_analysis(manager, &files));
+    if let Err(e) = queued {
+        eprintln!("Analysing without the job system: {e}");
+        let notify = library_notifier(app);
+        std::thread::spawn(move || {
+            let tools = AnalysisTools::find(&platform::default_tool_roots());
+            analysis::analyze(
+                &library,
+                &files,
+                &tools,
+                analysis::default_workers(),
+                &AtomicBool::new(false),
+                |snapshot, _, _| notify(snapshot),
+            );
         });
-    });
+    }
 }
 
 fn emit_library(app: &AppHandle, snapshot: LibrarySnapshot) {
@@ -244,24 +279,29 @@ pub fn run() {
             builder.mount_events(app);
             let handle = app.handle();
 
+            // The list first: the analysis job kind works on it.
             let (jobs, library, to_analyze) = match open_db() {
                 Ok((db, data_dir)) => {
-                    let jobs = start_jobs(handle, Arc::clone(&db), &data_dir);
-                    let (library, to_analyze) =
-                        Library::load(db).unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
+                    let (library, to_analyze) = Library::load(Arc::clone(&db))
+                        .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
+                    let library: SharedLibrary = Arc::new(Mutex::new(library));
+                    let jobs = start_jobs(handle, db, &data_dir, Arc::clone(&library));
                     (jobs, library, to_analyze)
                 }
-                Err(e) => (Err(e.clone()), Library::unsaved(&e), Vec::new()),
+                Err(e) => (
+                    Err(e.clone()),
+                    Arc::new(Mutex::new(Library::unsaved(&e))),
+                    Vec::new(),
+                ),
             };
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.
                 eprintln!("The job system could not start: {e}");
             }
             app.manage(Jobs(jobs));
-            let library: SharedLibrary = Arc::new(Mutex::new(library));
             app.manage(Arc::clone(&library));
             // Files that changed or were not finished before the last close.
-            spawn_analysis(handle.clone(), library, to_analyze);
+            start_analysis(handle, &app.state::<Jobs>(), library, to_analyze);
             Ok(())
         })
         .run(tauri::generate_context!())
