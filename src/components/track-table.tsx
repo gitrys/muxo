@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { AudioLines, Captions, Check, FileQuestion, Film, RotateCcw, TriangleAlert } from "lucide-react";
+import { useId, useState, type KeyboardEvent } from "react";
+import { AudioLines, Captions, Check, CircleAlert, FileQuestion, Film, Pencil, RotateCcw, TriangleAlert } from "lucide-react";
 import type {
   Decision_Serialize,
   Proposal_Serialize,
@@ -10,12 +10,14 @@ import type {
   Track_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { changesOf, keptPositions } from "@/lib/track-changes";
+import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { cn } from "@/lib/utils";
 
-// new position, action, file position, type, language, IETF tag, title, codec, channels, cues,
-// six flags, why
+// position, action, ID, type, language (with "was …"), title, codec, channels, cues, six flags,
+// changes against the file, why
 const COLUMNS =
-  "grid-cols-[2.5rem_7rem_2.5rem_7.5rem_4.5rem_6rem_minmax(12rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,4.25rem)_4rem]";
+  "grid-cols-[2.5rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,4.25rem)_16rem_4rem]";
 
 const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
@@ -33,37 +35,14 @@ const SUBTITLE_KIND: Record<SubtitleKind, string> = {
   commentary: "Commentary",
 };
 
-export type FlagKey = "default" | "forced" | "hearingImpaired" | "commentary" | "original" | "enabled";
-
-const FLAGS: Record<FlagKey, { label: string; title: string }> = {
-  default: { label: "Default", title: "Default track" },
-  forced: { label: "Forced", title: "Forced display" },
-  hearingImpaired: { label: "HI", title: "Hearing impaired" },
-  commentary: { label: "Comm.", title: "Commentary" },
-  original: { label: "Orig.", title: "Original language" },
-  enabled: { label: "Enabled", title: "Track is enabled" },
-};
-
-/** Every flag column, in the order shown. */
-const FLAG_KEYS = Object.keys(FLAGS) as FlagKey[];
-
-/** The flags a track of this kind can carry, in the order they are shown. */
-export function flagsFor(kind: TrackKind): FlagKey[] {
-  switch (kind) {
-    case "video":
-      return ["default", "original", "enabled"];
-    case "audio":
-      return ["default", "hearingImpaired", "commentary", "original", "enabled"];
-    case "subtitles":
-      return ["default", "forced", "hearingImpaired", "commentary", "original", "enabled"];
-    case "other":
-      return [];
-  }
-}
-
 /** True if the user set anything for this track. */
 export function hasManual(proposal: TrackProposal_Serialize): boolean {
-  return proposal.keepManual || FLAG_KEYS.some((key) => proposal[key].manual);
+  return (
+    proposal.keepManual ||
+    proposal.language.manual ||
+    proposal.name.manual ||
+    FLAG_KEYS.some((key) => proposal[key].manual)
+  );
 }
 
 /** Every line of "Why" for one track. */
@@ -72,6 +51,8 @@ export function reasons(proposal: TrackProposal_Serialize): string[] {
   if (proposal.subtitleKind && proposal.subtitleKindReason) {
     lines.push(`Kind ${SUBTITLE_KIND[proposal.subtitleKind]}: ${proposal.subtitleKindReason}`);
   }
+  if (proposal.language.reason) lines.push(`Language: ${proposal.language.reason}`);
+  if (proposal.name.reason) lines.push(`Name: ${proposal.name.reason}`);
   for (const key of FLAG_KEYS) {
     const decision: Decision_Serialize = proposal[key];
     if (decision.reason) lines.push(`${FLAGS[key].label} ${decision.value ? "on" : "off"}: ${decision.reason}`);
@@ -79,24 +60,28 @@ export function reasons(proposal: TrackProposal_Serialize): string[] {
   return lines;
 }
 
+/** One change of the user; resolves to an error message, or `null` when it was applied. */
+type OnChange = (change: TrackChange_Deserialize) => Promise<string | null>;
+
 type TrackTableProps = {
   fileName: string;
   tracks: Track_Serialize[];
   proposal: Proposal_Serialize;
   /** One change of the user to a track (D23). */
-  onChange: (trackId: number, change: TrackChange_Deserialize) => void;
+  onChange: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   /** Drops the user's changes to a track, or to the whole file (`null`). */
   onRevert: (trackId: number | null) => void;
 };
 
 /**
- * Tracks of one file in the proposed order (D22): kept tracks first, then the removed ones, each
- * with the proposed flags and, on request, why. Keeping and flags can be changed per track (D23).
- * Rows as a grid with table roles (style guide 6).
+ * Tracks of one file as the remux writes them (D22, D23), all at a glance: kept tracks first in
+ * the proposed order, then the removed ones; each row with its values, what changes against the
+ * file ("Changes", "was …") and, on request, why. Rows as a grid with table roles (style guide 6).
  */
 export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const byId = new Map(tracks.map((track) => [track.id, track]));
+  const positions = keptPositions(proposal);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
 
@@ -108,15 +93,17 @@ export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: T
     });
   }
 
-  const row = (p: TrackProposal_Serialize, position: number | null) => {
+  const row = (p: TrackProposal_Serialize) => {
     const track = byId.get(p.id);
     if (!track) return null;
+    const position = positions.get(p.id);
     return (
       <TrackRow
         key={p.id}
         track={track}
         proposal={p}
-        position={position}
+        position={position?.proposed ?? null}
+        changes={changesOf(track, p, position)}
         expanded={open.has(p.id)}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
@@ -129,48 +116,8 @@ export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: T
     <div className="flex min-w-max flex-col">
       <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} />
       <div role="table" aria-label={`Tracks of ${fileName}`} className="min-w-max">
-        <div
-          role="row"
-          className={cn(
-            "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4",
-            "text-2xs font-semibold uppercase tracking-wider text-muted-foreground",
-            COLUMNS,
-          )}
-        >
-          <span role="columnheader" title="Position after the remux">
-            #
-          </span>
-          <span role="columnheader">Action</span>
-          <span role="columnheader" title="Position in the file">
-            File
-          </span>
-          <span role="columnheader">Type</span>
-          <span role="columnheader">Lang</span>
-          <span role="columnheader">IETF</span>
-          <span role="columnheader">Title</span>
-          <span role="columnheader">Codec</span>
-          <span role="columnheader">Ch.</span>
-          <span role="columnheader" title="Entries of a subtitle track; few entries usually mean forced subtitles">
-            Cues
-          </span>
-          {FLAG_KEYS.map((key) => (
-            <span
-              key={key}
-              role="columnheader"
-              title={
-                key === "default"
-                  ? "Default track: one per kind (audio, subtitles). Click to choose; click again to clear."
-                  : `${FLAGS[key].title}. Click to switch.`
-              }
-            >
-              {FLAGS[key].label}
-            </span>
-          ))}
-          <span role="columnheader">
-            <span className="sr-only">Reasons</span>
-          </span>
-        </div>
-        {kept.map((p, i) => row(p, i + 1))}
+        <TableHeader />
+        {kept.map(row)}
         {removed.length > 0 && (
           <div role="row" className="border-b bg-muted/40 px-4 py-1.5">
             <span role="cell" className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -178,8 +125,61 @@ export function TrackTable({ fileName, tracks, proposal, onChange, onRevert }: T
             </span>
           </div>
         )}
-        {removed.map((p) => row(p, null))}
+        {removed.map(row)}
       </div>
+    </div>
+  );
+}
+
+function TableHeader() {
+  return (
+    <div
+      role="row"
+      className={cn(
+        "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4",
+        "text-2xs font-semibold uppercase tracking-wider text-muted-foreground",
+        COLUMNS,
+      )}
+    >
+      <span role="columnheader" title="Position after the remux">
+        #
+      </span>
+      <span role="columnheader">Action</span>
+      <span role="columnheader" title="Track ID in the file">
+        ID
+      </span>
+      <span role="columnheader">Type</span>
+      <span
+        role="columnheader"
+        title="The language tag of the file (IETF), unless you changed it; click to change it"
+      >
+        Lang
+      </span>
+      <span role="columnheader">Title</span>
+      <span role="columnheader">Codec</span>
+      <span role="columnheader">Ch.</span>
+      <span role="columnheader" title="Entries of a subtitle track; few entries usually mean forced subtitles">
+        Cues
+      </span>
+      {FLAG_KEYS.map((key) => (
+        <span
+          key={key}
+          role="columnheader"
+          title={
+            key === "default"
+              ? "Default track: one per kind (audio, subtitles). Click to choose; click again to clear."
+              : `${FLAGS[key].title}. Click to switch.`
+          }
+        >
+          {FLAGS[key].label}
+        </span>
+      ))}
+      <span role="columnheader" title="What the remux writes differently from the file now">
+        Changes
+      </span>
+      <span role="columnheader">
+        <span className="sr-only">Reasons</span>
+      </span>
     </div>
   );
 }
@@ -237,7 +237,7 @@ function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Seriali
           <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
           set by you
         </span>
-        <span>Click a value you set again to return to the proposal.</span>
+        <span>Click a language or the pencil to change it. Click a value you set again to return to the proposal.</span>
       </p>
     </div>
   );
@@ -248,13 +248,15 @@ type TrackRowProps = {
   proposal: TrackProposal_Serialize;
   /** Position after the remux; `null` for a removed track. */
   position: number | null;
+  /** What the remux writes differently from the file. */
+  changes: string[];
   expanded: boolean;
   onToggle: () => void;
-  onChange: (change: TrackChange_Deserialize) => void;
+  onChange: OnChange;
   onRevert: () => void;
 };
 
-function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onRevert }: TrackRowProps) {
+function TrackRow({ track, proposal, position, changes, expanded, onToggle, onChange, onRevert }: TrackRowProps) {
   const kind = KIND[track.kind];
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
@@ -275,7 +277,7 @@ function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onR
           <KeepSwitch
             track={track}
             proposal={proposal}
-            onSwitch={() => onChange({ flag: "keep", value: !proposal.keep })}
+            onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
           />
         </span>
         <span role="cell" className="tabular-nums text-muted-foreground">
@@ -285,29 +287,11 @@ function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onR
           <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
           {kind.label}
         </span>
-        <span role="cell">
-          <LanguageBadge code={track.language} />
+        <span role="cell" className="min-w-0">
+          <LanguageCell track={track} proposal={proposal} onChange={onChange} />
         </span>
-        <span role="cell" className="truncate font-mono text-xs text-muted-foreground">
-          {track.languageIetf ?? "–"}
-        </span>
-        <span role="cell" className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate select-text" title={track.name ?? undefined}>
-            {track.name ?? <span className="text-muted-foreground">No title</span>}
-          </span>
-          {proposal.subtitleKind && (
-            <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
-              {SUBTITLE_KIND[proposal.subtitleKind]}
-            </span>
-          )}
-          {track.flags.visualImpaired && (
-            <span
-              title="Visual impaired (audio description)"
-              className="shrink-0 rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
-            >
-              VI
-            </span>
-          )}
+        <span role="cell" className="min-w-0">
+          <NameCell track={track} proposal={proposal} onChange={onChange} />
         </span>
         <span role="cell" className="truncate text-xs text-muted-foreground" title={track.codec}>
           {track.codec}
@@ -327,9 +311,16 @@ function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onR
             kept={proposal.keep}
             inFile={track.flags[key]}
             decision={proposal[key]}
-            onSwitch={() => onChange({ flag: key, value: !proposal[key].value })}
+            onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
           />
         ))}
+        <span
+          role="cell"
+          className="truncate text-xs text-muted-foreground"
+          title={changes.length > 0 ? changes.join("\n") : undefined}
+        >
+          {changes.join(" · ")}
+        </span>
         <span role="cell">
           <Button
             size="sm"
@@ -345,8 +336,8 @@ function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onR
         </span>
       </div>
       {expanded && (
-        <div role="row" id={reasonsId} className="flex items-start gap-4 border-b bg-muted/40 px-4 py-2">
-          <ul role="cell" className="flex flex-1 list-disc flex-col gap-0.5 pl-5 text-xs select-text">
+        <div role="row" id={reasonsId} className="flex items-start gap-6 border-b bg-muted/40 px-4 py-2 text-xs">
+          <ul role="cell" className="flex flex-1 list-disc flex-col gap-0.5 pl-5 select-text">
             {reasons(proposal).map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
@@ -362,6 +353,199 @@ function TrackRow({ track, proposal, position, expanded, onToggle, onChange, onR
         </div>
       )}
     </>
+  );
+}
+
+/** The track's language: click to type another code (Enter saves, Esc cancels, empty: the file's). */
+function LanguageCell({
+  track,
+  proposal,
+  onChange,
+}: {
+  track: Track_Serialize;
+  proposal: TrackProposal_Serialize;
+  onChange: OnChange;
+}) {
+  const [editing, setEditing] = useState(false);
+  const { language } = proposal;
+  const was = language.value !== language.inFile ? `was ${(language.inFile ?? "und").toUpperCase()}` : null;
+  if (editing) {
+    return (
+      <TextEdit
+        label={`Language of track ${track.id}`}
+        initial={language.value ?? ""}
+        placeholder="e.g. de"
+        mono
+        onSave={(value) => onChange({ flag: "language", value: value.trim() === "" ? null : value.trim() })}
+        onDone={() => setEditing(false)}
+      />
+    );
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        aria-label={`Language of track ${track.id}: ${language.value ?? "none"}. Change`}
+        title="Click to change the language"
+        className={cn("flex items-center gap-1 rounded-sm hover:bg-accent", FOCUS)}
+      >
+        <LanguageBadge code={language.value} />
+        {language.manual && <ManualDot />}
+      </button>
+      {was && <span className="truncate text-2xs whitespace-nowrap text-muted-foreground">{was}</span>}
+    </span>
+  );
+}
+
+/** The track's name: the pencil opens a field (Enter saves, Esc cancels, empty: no title). */
+function NameCell({
+  track,
+  proposal,
+  onChange,
+}: {
+  track: Track_Serialize;
+  proposal: TrackProposal_Serialize;
+  onChange: OnChange;
+}) {
+  const [editing, setEditing] = useState(false);
+  const { name } = proposal;
+  const changed = (name.value ?? "") !== (name.inFile ?? "");
+  if (editing) {
+    return (
+      <TextEdit
+        label={`Name of track ${track.id}`}
+        initial={name.value ?? ""}
+        placeholder="No title"
+        onSave={(value) => onChange({ flag: "name", value })}
+        onDone={() => setEditing(false)}
+      />
+    );
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="truncate select-text" title={name.value ?? undefined}>
+        {name.value ?? <span className="text-muted-foreground">No title</span>}
+      </span>
+      {name.manual && <ManualDot />}
+      {changed && (
+        <span
+          className="max-w-[40%] shrink-0 truncate text-2xs text-muted-foreground"
+          title={`In the file: ${name.inFile ?? "no title"}`}
+        >
+          was {name.inFile ? `“${name.inFile}”` : "no title"}
+        </span>
+      )}
+      {proposal.subtitleKind && (
+        <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
+          {SUBTITLE_KIND[proposal.subtitleKind]}
+        </span>
+      )}
+      {track.flags.visualImpaired && (
+        <span
+          title="Visual impaired (audio description)"
+          className="shrink-0 rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
+        >
+          VI
+        </span>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 w-6 shrink-0 p-0"
+        aria-label={`Rename track ${track.id}`}
+        title="Rename"
+        onClick={() => setEditing(true)}
+      >
+        <Pencil className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    </span>
+  );
+}
+
+/**
+ * A field typed in a table cell: Enter saves (the backend checks the value and answers with a
+ * message shown below), Esc or leaving the field cancels.
+ */
+function TextEdit({
+  label,
+  initial,
+  placeholder,
+  mono = false,
+  onSave,
+  onDone,
+}: {
+  label: string;
+  initial: string;
+  placeholder: string;
+  mono?: boolean;
+  onSave: (value: string) => Promise<string | null>;
+  onDone: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const errorId = useId();
+
+  async function save() {
+    setBusy(true);
+    const message = await onSave(value);
+    setBusy(false);
+    if (message === null) onDone();
+    else setError(message);
+  }
+
+  function keyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void save();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onDone();
+    }
+  }
+
+  return (
+    // The message floats below the field, so the row keeps its height (style guide "Eingabe in
+    // der Tabelle").
+    <span className="relative flex min-w-0">
+      <input
+        // Opened on purpose by a click; the field is what the user works on now.
+        autoFocus
+        type="text"
+        value={value}
+        disabled={busy}
+        onChange={(event) => {
+          setValue(event.target.value);
+          setError(null);
+        }}
+        onKeyDown={keyDown}
+        onBlur={() => {
+          if (!busy) onDone();
+        }}
+        aria-label={`${label}. Enter saves, Escape cancels`}
+        title="Enter saves, Esc cancels"
+        aria-invalid={error !== null}
+        aria-describedby={error ? errorId : undefined}
+        placeholder={placeholder}
+        className={cn(
+          "h-6 w-full min-w-0 rounded-md border bg-background px-1.5 text-xs placeholder:text-muted-foreground",
+          "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "aria-[invalid=true]:border-destructive",
+          mono && "font-mono",
+        )}
+      />
+      {error && (
+        <span
+          id={errorId}
+          role="alert"
+          className="absolute top-full left-0 z-20 mt-1 flex w-max max-w-xs items-start gap-1 rounded-md border bg-popover px-2 py-1 text-2xs text-destructive shadow-md"
+        >
+          <CircleAlert className="mt-px h-3 w-3 shrink-0" aria-hidden />
+          {error}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -445,7 +629,7 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch 
         title={
           kept
             ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
-            : `${title} in the file (the track is removed)`
+            : `${title} in the file. Keep the track to change its flags.`
         }
         className={cn(
           "inline-flex h-4 w-4 shrink-0 items-center justify-center border disabled:opacity-50",
@@ -491,7 +675,7 @@ function CueCount({ track }: { track: Track_Serialize }) {
 function LanguageBadge({ code }: { code: string | null }) {
   return (
     <span className="inline-flex min-w-6 justify-center rounded-sm bg-muted px-1 font-mono text-2xs font-semibold uppercase">
-      {code ?? "?"}
+      {code ?? "und"}
     </span>
   );
 }

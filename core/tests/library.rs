@@ -654,10 +654,10 @@ fn changes_need_a_listed_analysed_file_and_an_existing_track() {
     let change = TrackChange::Keep(Some(false));
     let refused = |r: Result<(), AppError>| matches!(r, Err(AppError::InvalidState(_)));
     assert!(
-        refused(library.edit_track(&key(&files[0]), 1, change)),
+        refused(library.edit_track(&key(&files[0]), 1, change.clone())),
         "pending"
     );
-    assert!(refused(library.edit_track("not listed", 1, change)));
+    assert!(refused(library.edit_track("not listed", 1, change.clone())));
     assert!(refused(library.revert_edits("not listed", None)));
     drop(library);
 
@@ -666,7 +666,11 @@ fn changes_need_a_listed_analysed_file_and_an_existing_track() {
     let library = Mutex::new(library);
     analyze(&library, &to_analyze, Ok(mkvmerge_path()));
     let mut library = library.into_inner().unwrap();
-    assert!(refused(library.edit_track(&key(&files[0]), 99, change)));
+    assert!(refused(library.edit_track(
+        &key(&files[0]),
+        99,
+        change.clone()
+    )));
     assert!(library.edit_track(&key(&files[0]), 1, change).is_ok());
 }
 
@@ -756,4 +760,56 @@ fn a_default_set_by_hand_moves_between_tracks_of_a_kind() {
         .collect();
     assert_eq!(default_audio, [3]);
     assert_eq!(proposal.edit_count, 1);
+}
+
+#[test]
+fn language_and_name_by_hand_are_checked_saved_and_reverted() {
+    // a.mkv: track 2 is the English audio track "English 5.1".
+    let dir = TempDir::new("library-edits-text");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let invalid = |r: Result<(), AppError>| matches!(r, Err(AppError::InvalidInput(_)));
+
+    let german_word = TrackChange::Language(LanguageTag::parse("German"));
+    assert!(invalid(library.edit_track(&a, 2, german_word)));
+    let two_lines = TrackChange::Name(Some("English\n5.1".to_owned()));
+    assert!(invalid(library.edit_track(&a, 2, two_lines)));
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    // Typed back to what the file has: no change.
+    library
+        .edit_track(&a, 2, TrackChange::Language(LanguageTag::parse("eng")))
+        .unwrap();
+    library
+        .edit_track(&a, 2, TrackChange::Name(Some("  English 5.1 ".to_owned())))
+        .unwrap();
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    library
+        .edit_track(&a, 2, TrackChange::Language(LanguageTag::parse("ger")))
+        .unwrap();
+    library
+        .edit_track(&a, 2, TrackChange::Name(Some("Deutsch".to_owned())))
+        .unwrap();
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let proposal = proposal_of(&library, &files[0]);
+    let track = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
+    assert_eq!(
+        track.language.value.as_deref(),
+        Some("de"),
+        "stored canonical"
+    );
+    assert_eq!(track.language.in_file.as_deref(), Some("en"));
+    assert_eq!(track.name.value.as_deref(), Some("Deutsch"));
+    assert_eq!(proposal.edit_count, 2);
+
+    library.revert_edits(&a, Some(2)).unwrap();
+    let proposal = proposal_of(&library, &files[0]);
+    let track = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
+    assert_eq!(track.name.value.as_deref(), Some("English 5.1"));
+    assert_eq!(proposal.edit_count, 0);
 }

@@ -338,5 +338,9 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Brief, Flow 2 („Einzelne Werte kann er überschreiben. Das Backend speichert die Änderungen sofort.“) und Flow 5 (Änderungen bleiben, wenn die Regeln sich ändern): Änderungen sind Eingaben des Vorschlags, kein nachträgliches Überschreiben seines Ergebnisses.
   - Der Fingerabdruck ist bewusst grob, damit eine neue Analyse derselben Datei (andere Flags oder Namen) nichts verwirft.
 - **Folgen:**
-  - Sprache, Name und Reihenfolge von Hand, Tastaturbedienung und der Vergleich mit der Datei folgen in 3c-2b und nutzen dasselbe Modell.
+  - Reihenfolge von Hand und Tastaturbedienung folgen in 3c-2b-2 und nutzen dasselbe Modell.
   - Jede Änderung schickt die ganze Liste (`LibraryChanged`); bei sehr großen Listen ist das Teil des Performance-Checks.
+- **Nachtrag 2026-11-22: Sprache, Name, Vergleich (3c-2b-1).**
+  - Sprache und Name einer Spur lassen sich von Hand setzen (`TrackChange::Language`, `TrackChange::Name`). Das gilt auch für entfernte Spuren: gerade die Sprache entscheidet oft, ob eine Spur bleibt (`und` → `de`). Ihre Flags bleiben gesperrt, sie kommen nicht in die neue Datei. Die Sprache wird wie die Originalsprache geprüft (`LanguageTag::from_input`) und kanonisch gespeichert; sie gilt für die Regeln: Platz, Behalten, Original-Flag und die Cue-Gruppe. Ein Name ist eine Zeile ohne Steuerzeichen, höchstens 255 Zeichen, getrimmt; leer heißt „kein Titel“. Beide stehen im selben JSON wie die übrigen Änderungen; Änderungen aus 3c-2a ohne die Felder bleiben lesbar (`serde(default)`).
+  - Die Regel „gleich dem Vorschlag, also keine Änderung“ vergleicht auch Text (`TrackProposal::shows`): wer den Wert der Datei wieder eintippt, ändert nichts.
+  - Der Vorschlag trägt Sprache und Name als `TextDecision` mit dem Wert aus der Datei (`inFile`); daraus zeigt die Tabelle „was …“ neben dem Wert und je Zeile die Spalte „Changes“ (`src/lib/track-changes.ts`): alles auf einen Blick, ohne eigene Ansichten. Positionen zählen nur unter den behaltenen Spuren, damit Entfernen allein keine Verschiebung meldet. MVP 3b schreibt Namen aus Vorlagen in dieselbe `TextDecision`.

@@ -1,17 +1,18 @@
 //! Changes the user makes to the proposal of a file (D23): keep or remove a track, set or clear
-//! its flags. They win over the rules; the proposal is made around them. Stored per file with
-//! the tracks they were made on, so a new analysis with other tracks drops them instead of
-//! applying them to the wrong tracks.
+//! its flags, its language and its name. They win over the rules; the proposal is made around
+//! them. Stored per file with the tracks they were made on, so a new analysis with other tracks
+//! drops them instead of applying them to the wrong tracks.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::language::LanguageTag;
 use crate::mkvmerge::{Track, TrackKind};
 
 /// One change to one track, as the frontend sends it; `None` returns the value to the proposal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "flag", content = "value", rename_all = "camelCase")]
 pub enum TrackChange {
     Keep(Option<bool>),
@@ -21,11 +22,15 @@ pub enum TrackChange {
     Commentary(Option<bool>),
     Original(Option<bool>),
     Enabled(Option<bool>),
+    /// Checked with `LanguageTag::from_input` before it is applied.
+    Language(Option<LanguageTag>),
+    /// An empty name means "no title".
+    Name(Option<String>),
 }
 
 impl TrackChange {
-    /// The value set; `None` returns to the proposal.
-    pub fn value(self) -> Option<bool> {
+    /// True if the change sets a value (rather than returning to the proposal).
+    pub fn is_set(&self) -> bool {
         match self {
             TrackChange::Keep(v)
             | TrackChange::Default(v)
@@ -33,12 +38,14 @@ impl TrackChange {
             | TrackChange::HearingImpaired(v)
             | TrackChange::Commentary(v)
             | TrackChange::Original(v)
-            | TrackChange::Enabled(v) => v,
+            | TrackChange::Enabled(v) => v.is_some(),
+            TrackChange::Language(v) => v.is_some(),
+            TrackChange::Name(v) => v.is_some(),
         }
     }
 
     /// The same field, back to the proposal.
-    pub fn cleared(self) -> TrackChange {
+    pub fn cleared(&self) -> TrackChange {
         match self {
             TrackChange::Keep(_) => TrackChange::Keep(None),
             TrackChange::Default(_) => TrackChange::Default(None),
@@ -47,6 +54,8 @@ impl TrackChange {
             TrackChange::Commentary(_) => TrackChange::Commentary(None),
             TrackChange::Original(_) => TrackChange::Original(None),
             TrackChange::Enabled(_) => TrackChange::Enabled(None),
+            TrackChange::Language(_) => TrackChange::Language(None),
+            TrackChange::Name(_) => TrackChange::Name(None),
         }
     }
 }
@@ -62,21 +71,11 @@ pub struct TrackEdits {
     pub commentary: Option<bool>,
     pub original: Option<bool>,
     pub enabled: Option<bool>,
+    pub language: Option<LanguageTag>,
+    pub name: Option<String>,
 }
 
 impl TrackEdits {
-    fn values(&self) -> [Option<bool>; 7] {
-        [
-            self.keep,
-            self.default,
-            self.forced,
-            self.hearing_impaired,
-            self.commentary,
-            self.original,
-            self.enabled,
-        ]
-    }
-
     fn apply(&mut self, change: TrackChange) {
         let (slot, value) = match change {
             TrackChange::Keep(v) => (&mut self.keep, v),
@@ -86,13 +85,33 @@ impl TrackEdits {
             TrackChange::Commentary(v) => (&mut self.commentary, v),
             TrackChange::Original(v) => (&mut self.original, v),
             TrackChange::Enabled(v) => (&mut self.enabled, v),
+            TrackChange::Language(v) => {
+                self.language = v;
+                return;
+            }
+            TrackChange::Name(v) => {
+                self.name = v;
+                return;
+            }
         };
         *slot = value;
     }
 
     /// How many values the user set.
     pub fn count(&self) -> u32 {
-        self.values().iter().filter(|v| v.is_some()).count() as u32
+        let flags = [
+            self.keep,
+            self.default,
+            self.forced,
+            self.hearing_impaired,
+            self.commentary,
+            self.original,
+            self.enabled,
+        ];
+        let set = flags.iter().filter(|v| v.is_some()).count()
+            + usize::from(self.language.is_some())
+            + usize::from(self.name.is_some());
+        set as u32
     }
 }
 
@@ -312,5 +331,42 @@ mod tests {
         let change: TrackChange =
             serde_json::from_str(r#"{"flag":"hearingImpaired","value":null}"#).unwrap();
         assert_eq!(change, TrackChange::HearingImpaired(None));
+    }
+
+    #[test]
+    fn language_and_name_count_and_clear_like_flags() {
+        let mut edits = FileEdits::default();
+        let de = LanguageTag::parse("de").unwrap();
+        edits.change(&tracks(), 1, TrackChange::Language(Some(de.clone())));
+        edits.change(&tracks(), 1, TrackChange::Name(Some(String::new())));
+        assert_eq!(edits.count(), 2);
+        assert_eq!(edits.track(1).and_then(|t| t.language.clone()), Some(de));
+        assert_eq!(
+            edits.track(1).and_then(|t| t.name.clone()),
+            Some(String::new())
+        );
+        edits.change(&tracks(), 1, TrackChange::Language(None));
+        edits.change(&tracks(), 1, TrackChange::Name(None));
+        assert!(edits.is_empty());
+    }
+
+    #[test]
+    fn changes_stored_before_language_and_name_still_read() {
+        // As 3c-2a stored them: no language or name fields.
+        let json = r#"{"tracks":{"1":{"keep":false}},"fingerprint":[]}"#;
+        let edits = FileEdits::from_json(json).unwrap();
+        let track = edits.track(1).unwrap();
+        assert_eq!(track.keep, Some(false));
+        assert_eq!(track.language, None);
+        assert_eq!(track.name, None);
+    }
+
+    #[test]
+    fn the_frontend_form_of_a_text_change() {
+        let change: TrackChange =
+            serde_json::from_str(r#"{"flag":"language","value":"pt-BR"}"#).unwrap();
+        assert_eq!(change, TrackChange::Language(LanguageTag::parse("pt-BR")));
+        assert!(change.is_set());
+        assert_eq!(change.cleared(), TrackChange::Language(None));
     }
 }

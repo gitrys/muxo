@@ -26,6 +26,19 @@ pub struct Decision {
     pub manual: bool,
 }
 
+/// A proposed text value (language, name) next to the one in the file, for the comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDecision {
+    /// `None` for no value (no language, no title).
+    pub value: Option<String>,
+    /// The value in the file (a language in canonical form).
+    pub in_file: Option<String>,
+    pub reason: Option<String>,
+    /// Set by the user (D23), not by a rule.
+    pub manual: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackProposal {
@@ -44,6 +57,9 @@ pub struct TrackProposal {
     pub commentary: Decision,
     pub original: Decision,
     pub enabled: Decision,
+    /// The track's language as the rules use it (canonical form, D22).
+    pub language: TextDecision,
+    pub name: TextDecision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -64,16 +80,26 @@ pub struct Proposal {
 }
 
 impl TrackProposal {
-    /// The proposed value of the field `change` names.
-    pub fn value_of(&self, change: TrackChange) -> bool {
+    /// True if the proposal already has the value `change` sets (false for a change that only
+    /// returns to the proposal).
+    pub fn shows(&self, change: &TrackChange) -> bool {
+        let flag = |value: &Option<bool>, proposed: bool| *value == Some(proposed);
         match change {
-            TrackChange::Keep(_) => self.keep,
-            TrackChange::Default(_) => self.default.value,
-            TrackChange::Forced(_) => self.forced.value,
-            TrackChange::HearingImpaired(_) => self.hearing_impaired.value,
-            TrackChange::Commentary(_) => self.commentary.value,
-            TrackChange::Original(_) => self.original.value,
-            TrackChange::Enabled(_) => self.enabled.value,
+            TrackChange::Keep(v) => flag(v, self.keep),
+            TrackChange::Default(v) => flag(v, self.default.value),
+            TrackChange::Forced(v) => flag(v, self.forced.value),
+            TrackChange::HearingImpaired(v) => flag(v, self.hearing_impaired.value),
+            TrackChange::Commentary(v) => flag(v, self.commentary.value),
+            TrackChange::Original(v) => flag(v, self.original.value),
+            TrackChange::Enabled(v) => flag(v, self.enabled.value),
+            TrackChange::Language(v) => {
+                v.is_some() && v.as_ref().map(LanguageTag::as_str) == self.language.value.as_deref()
+            }
+            TrackChange::Name(v) => {
+                v.is_some()
+                    && v.as_deref().unwrap_or_default()
+                        == self.name.value.as_deref().unwrap_or_default()
+            }
         }
     }
 }
@@ -105,7 +131,7 @@ pub fn propose_with(
         None => original_language(tracks),
     };
     let (profile, profile_reason) = choose_profile(rules, original.as_ref());
-    let cue_hints = forced_by_cues(tracks, rules.forced_by_cues);
+    let cue_hints = forced_by_cues(tracks, rules.forced_by_cues, edits);
 
     let no_edits = TrackEdits::default();
     let mut infos: Vec<Info<'_>> = tracks
@@ -243,7 +269,10 @@ impl<'a> Info<'a> {
         cue_hints: &HashMap<u32, String>,
         manual: &'a TrackEdits,
     ) -> Info<'a> {
-        let own_language = language::of_track(track);
+        let own_language = manual
+            .language
+            .clone()
+            .or_else(|| language::of_track(track));
         let language = match (&own_language, track.kind) {
             (None, TrackKind::Audio) => original.cloned(),
             _ => own_language,
@@ -319,6 +348,55 @@ impl<'a> Info<'a> {
             commentary: keep_flag(flags.commentary),
             original: keep_flag(flags.original),
             enabled: keep_flag(flags.enabled),
+            language: self.language_decision(),
+            name: self.name_decision(),
+        }
+    }
+
+    /// The track's own language: the user's, else the file's (canonical); unlike `language`
+    /// never the guessed original language of an audio track without one.
+    fn own_language(&self) -> Option<LanguageTag> {
+        self.manual
+            .language
+            .clone()
+            .or_else(|| language::of_track(self.track))
+    }
+
+    fn language_decision(&self) -> TextDecision {
+        let in_file = language::of_track(self.track).map(|l| l.to_string());
+        match &self.manual.language {
+            Some(language) => TextDecision {
+                value: Some(language.to_string()),
+                in_file,
+                reason: Some(BY_YOU.to_owned()),
+                manual: true,
+            },
+            None => TextDecision {
+                value: in_file.clone(),
+                in_file,
+                reason: None,
+                manual: false,
+            },
+        }
+    }
+
+    /// The name as typed by the user (empty: no title), else the file's. Names from templates
+    /// come with MVP 3b.
+    fn name_decision(&self) -> TextDecision {
+        let in_file = self.track.name.clone();
+        match &self.manual.name {
+            Some(name) => TextDecision {
+                value: (!name.is_empty()).then(|| name.clone()),
+                in_file,
+                reason: Some(BY_YOU.to_owned()),
+                manual: true,
+            },
+            None => TextDecision {
+                value: in_file.clone(),
+                in_file,
+                reason: None,
+                manual: false,
+            },
         }
     }
 
@@ -377,7 +455,7 @@ impl<'a> Info<'a> {
             if !automatic {
                 return keep_flag(flags.original);
             }
-            let own_language = language::of_track(self.track);
+            let own_language = self.own_language();
             let in_original = match (original, &own_language) {
                 (Some(original), Some(language)) => original.covers(language),
                 _ => false,
@@ -400,6 +478,8 @@ impl<'a> Info<'a> {
             commentary,
             original,
             enabled: by_you(manual.enabled).unwrap_or(keep_flag(flags.enabled)),
+            language: self.language_decision(),
+            name: self.name_decision(),
         }
     }
 }
@@ -565,10 +645,14 @@ fn cue_value(track: &Track) -> Option<u32> {
     track.cues
 }
 
-/// Which subtitles are compared with each other: same language and same codec. A subtitle
-/// without a language is not compared.
-fn cue_group(track: &Track) -> Option<(LanguageTag, String)> {
-    Some((language::of_track(track)?, track.codec.clone()))
+/// Which subtitles are compared with each other: same language (the user's, else the file's) and
+/// same codec. A subtitle without a language is not compared.
+fn cue_group(track: &Track, edits: &FileEdits) -> Option<(LanguageTag, String)> {
+    let language = edits
+        .track(track.id)
+        .and_then(|e| e.language.clone())
+        .or_else(|| language::of_track(track))?;
+    Some((language, track.codec.clone()))
 }
 
 fn cue_text(track: &Track, value: u32) -> String {
@@ -577,11 +661,11 @@ fn cue_text(track: &Track, value: u32) -> String {
 }
 
 /// Subtitles with far fewer entries than the longest one of their group, with the reason.
-fn forced_by_cues(tracks: &[Track], rule: ForcedByCues) -> HashMap<u32, String> {
+fn forced_by_cues(tracks: &[Track], rule: ForcedByCues, edits: &FileEdits) -> HashMap<u32, String> {
     let subtitles: Vec<(&Track, (LanguageTag, String), u32)> = tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Subtitles)
-        .filter_map(|t| Some((t, cue_group(t)?, cue_value(t)?)))
+        .filter_map(|t| Some((t, cue_group(t, edits)?, cue_value(t)?)))
         .collect();
     let mut hints = HashMap::new();
     for (track, group, value) in &subtitles {
@@ -1263,7 +1347,7 @@ mod tests {
     fn edited(tracks: &[Track], changes: &[(u32, TrackChange)]) -> FileEdits {
         let mut edits = FileEdits::default();
         for (id, change) in changes {
-            edits.change(tracks, *id, *change);
+            edits.change(tracks, *id, change.clone());
         }
         edits
     }
@@ -1419,5 +1503,76 @@ mod tests {
         assert_eq!(kept_ids(&p), [0, 2]);
         // No rule adds the HI flag the title suggests.
         assert!(!get(&p, 2).hearing_impaired.value);
+    }
+
+    fn lang(code: &str) -> LanguageTag {
+        LanguageTag::parse(code).unwrap()
+    }
+
+    #[test]
+    fn a_language_set_by_hand_counts_for_the_rules() {
+        // Unknown original: the fallback profile keeps German full subtitles only.
+        let tracks = [video(), audio(1, "de"), sub(2, "", "Untertitel")];
+        assert_eq!(removed_ids(&propose_default(&tracks)), [2]);
+
+        let p = propose_edited(&tracks, &[(2, TrackChange::Language(Some(lang("de"))))]);
+        let t = get(&p, 2);
+        assert!(t.keep, "{}", t.keep_reason);
+        assert_eq!(t.language.value.as_deref(), Some("de"));
+        assert_eq!(t.language.in_file, None);
+        assert!(t.language.manual);
+    }
+
+    #[test]
+    fn a_language_set_by_hand_decides_the_original_flag() {
+        // English original; the second audio track is tagged German but is English.
+        let tracks = [video(), original_audio(1, "en"), audio(2, "de")];
+        let p = propose_edited(&tracks, &[(2, TrackChange::Language(Some(lang("en"))))]);
+        let t = get(&p, 2);
+        assert!(t.original.value);
+        assert_eq!(t.language.in_file.as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn a_name_set_by_hand_passes_through() {
+        let tracks = [video(), original_audio(1, "en"), sub(2, "en", "English")];
+        let p = propose_edited(
+            &tracks,
+            &[(2, TrackChange::Name(Some("Full English".to_owned())))],
+        );
+        let name = &get(&p, 2).name;
+        assert_eq!(name.value.as_deref(), Some("Full English"));
+        assert_eq!(name.in_file.as_deref(), Some("English"));
+        assert!(name.manual);
+        // Empty means no title.
+        let p = propose_edited(&tracks, &[(2, TrackChange::Name(Some(String::new())))]);
+        assert_eq!(get(&p, 2).name.value, None);
+        // Untouched: the file's name, nothing manual.
+        assert!(!get(&p, 1).name.manual);
+    }
+
+    #[test]
+    fn the_cue_comparison_uses_a_language_set_by_hand() {
+        // A short subtitle tagged "und" is compared with the long German one once it is German.
+        let tracks = [
+            video(),
+            original_audio(1, "de"),
+            with_cues(sub(2, "de", ""), 1450, "SubRip/SRT"),
+            with_cues(sub(3, "", ""), 42, "SubRip/SRT"),
+        ];
+        let p = propose_edited(&tracks, &[(3, TrackChange::Language(Some(lang("de"))))]);
+        assert_eq!(get(&p, 3).subtitle_kind, Some(SubtitleKind::Forced));
+    }
+
+    #[test]
+    fn shows_tells_whether_a_change_is_already_the_proposal() {
+        let tracks = [video(), original_audio(1, "en"), sub(2, "en", "English")];
+        let p = propose_default(&tracks);
+        let t = get(&p, 2);
+        assert!(t.shows(&TrackChange::Keep(Some(true))));
+        assert!(!t.shows(&TrackChange::Keep(None)));
+        assert!(t.shows(&TrackChange::Language(Some(lang("en")))));
+        assert!(t.shows(&TrackChange::Name(Some("English".to_owned()))));
+        assert!(!t.shows(&TrackChange::Name(Some(String::new()))));
     }
 }

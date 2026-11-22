@@ -203,16 +203,27 @@ export function useLibrary() {
     }
   }, []);
 
-  /** One change of the user to a track (D23); the new proposal arrives with `LibraryChanged`. */
-  const editTrack = useCallback(async (path: string, trackId: number, change: TrackChange_Deserialize) => {
-    setError(null);
-    try {
-      const result = await commands.editTrack(path, trackId, change);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Changing the track failed: ${String(e)}`);
-    }
-  }, []);
+  /**
+   * One change of the user to a track (D23); the new proposal arrives with `LibraryChanged`.
+   * Resolves to the error message, or `null`. A typed value (language, name) shows its message at
+   * its field; for a switch it goes to the window's error line.
+   */
+  const editTrack = useCallback(
+    async (path: string, trackId: number, change: TrackChange_Deserialize): Promise<string | null> => {
+      setError(null);
+      let message: string | null = null;
+      try {
+        const result = await commands.editTrack(path, trackId, change);
+        if (result.status === "error") message = result.error.message;
+      } catch (e: unknown) {
+        message = `Changing the track failed: ${String(e)}`;
+      }
+      const typed = change.flag === "language" || change.flag === "name";
+      if (message !== null && !typed) setError(message);
+      return message;
+    },
+    [],
+  );
 
   /** Drops the user's changes to a track, or to the whole file (`trackId` null). */
   const revertEdits = useCallback(async (path: string, trackId: number | null) => {

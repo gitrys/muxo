@@ -231,7 +231,7 @@ export default function App() {
               analysing={analysing}
               onSetOriginal={library.setOriginalLanguage}
               onSetSeriesOriginal={library.setSeriesOriginalLanguage}
-              onEditTrack={(path, trackId, change) => void library.editTrack(path, trackId, change)}
+              onEditTrack={library.editTrack}
               onRevertEdits={(path, trackId) => void library.revertEdits(path, trackId)}
               onReanalyze={(path) => void library.reanalyzeFiles([path])}
               onReveal={(path) => void library.revealFile(path)}
@@ -308,7 +308,7 @@ type FileDetailsProps = {
   analysing: boolean;
   onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
-  onEditTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => void;
+  onEditTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onRevertEdits: (path: string, trackId: number | null) => void;
   onReanalyze: (path: string) => void;
   onReveal: (path: string) => void;
@@ -395,7 +395,7 @@ function FileDetails({
 type FileContentProps = {
   file: LibraryFile_Serialize;
   analysing: boolean;
-  onEdit: (trackId: number, change: TrackChange_Deserialize) => void;
+  onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onRevert: (trackId: number | null) => void;
 };
 

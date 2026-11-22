@@ -443,6 +443,31 @@ export type SkippedPath = {
 
 export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
 
+/**  A proposed text value (language, name) next to the one in the file, for the comparison. */
+export type TextDecision = TextDecision_Serialize | TextDecision_Deserialize;
+
+/**  A proposed text value (language, name) next to the one in the file, for the comparison. */
+export type TextDecision_Deserialize = {
+	/**  `None` for no value (no language, no title). */
+	value?: string | null,
+	/**  The value in the file (a language in canonical form). */
+	inFile?: string | null,
+	reason?: string | null,
+	/**  Set by the user (D23), not by a rule. */
+	manual: boolean,
+};
+
+/**  A proposed text value (language, name) next to the one in the file, for the comparison. */
+export type TextDecision_Serialize = {
+	/**  `None` for no value (no language, no title). */
+	value: string | null,
+	/**  The value in the file (a language in canonical form). */
+	inFile: string | null,
+	reason: string | null,
+	/**  Set by the user (D23), not by a rule. */
+	manual: boolean,
+};
+
 /**  A package of programs that is installed as a whole. */
 export type ToolPackage = "mkvtoolnix" | "ffmpeg";
 
@@ -471,10 +496,18 @@ export type Track = Track_Serialize | Track_Deserialize;
 export type TrackChange = TrackChange_Serialize | TrackChange_Deserialize;
 
 /**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
-export type TrackChange_Deserialize = { flag: "keep"; value?: boolean | null } | { flag: "default"; value?: boolean | null } | { flag: "forced"; value?: boolean | null } | { flag: "hearingImpaired"; value?: boolean | null } | { flag: "commentary"; value?: boolean | null } | { flag: "original"; value?: boolean | null } | { flag: "enabled"; value?: boolean | null };
+export type TrackChange_Deserialize = { flag: "keep"; value?: boolean | null } | { flag: "default"; value?: boolean | null } | { flag: "forced"; value?: boolean | null } | { flag: "hearingImpaired"; value?: boolean | null } | { flag: "commentary"; value?: boolean | null } | { flag: "original"; value?: boolean | null } | { flag: "enabled"; value?: boolean | null } | 
+/**  Checked with `LanguageTag::from_input` before it is applied. */
+{ flag: "language"; value?: LanguageTag | null } | 
+/**  An empty name means "no title". */
+{ flag: "name"; value?: string | null };
 
 /**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
-export type TrackChange_Serialize = { flag: "keep"; value: boolean | null } | { flag: "default"; value: boolean | null } | { flag: "forced"; value: boolean | null } | { flag: "hearingImpaired"; value: boolean | null } | { flag: "commentary"; value: boolean | null } | { flag: "original"; value: boolean | null } | { flag: "enabled"; value: boolean | null };
+export type TrackChange_Serialize = { flag: "keep"; value: boolean | null } | { flag: "default"; value: boolean | null } | { flag: "forced"; value: boolean | null } | { flag: "hearingImpaired"; value: boolean | null } | { flag: "commentary"; value: boolean | null } | { flag: "original"; value: boolean | null } | { flag: "enabled"; value: boolean | null } | 
+/**  Checked with `LanguageTag::from_input` before it is applied. */
+{ flag: "language"; value: LanguageTag | null } | 
+/**  An empty name means "no title". */
+{ flag: "name"; value: string | null };
 
 /**  Matroska track flags. Absent flags take the Matroska defaults (default and enabled: yes). */
 export type TrackFlags = {
@@ -509,6 +542,9 @@ export type TrackProposal_Deserialize = {
 	commentary: Decision_Deserialize,
 	original: Decision_Deserialize,
 	enabled: Decision_Deserialize,
+	/**  The track's language as the rules use it (canonical form, D22). */
+	language: TextDecision_Deserialize,
+	name: TextDecision_Deserialize,
 };
 
 export type TrackProposal_Serialize = {
@@ -527,6 +563,9 @@ export type TrackProposal_Serialize = {
 	commentary: Decision_Serialize,
 	original: Decision_Serialize,
 	enabled: Decision_Serialize,
+	/**  The track's language as the rules use it (canonical form, D22). */
+	language: TextDecision_Serialize,
+	name: TextDecision_Serialize,
 };
 
 export type Track_Deserialize = {

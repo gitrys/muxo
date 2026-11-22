@@ -477,6 +477,14 @@ impl Library {
     /// Applies one change of the user to track `id` of the listed, analysed file `path` and makes
     /// its proposal again.
     pub fn edit_track(&mut self, path: &str, id: u32, change: TrackChange) -> Result<(), AppError> {
+        // Typed values come from the frontend: checked here, stored in canonical form.
+        let change = match change {
+            TrackChange::Language(Some(language)) => {
+                TrackChange::Language(Some(LanguageTag::from_input(language.as_str())?))
+            }
+            TrackChange::Name(Some(name)) => TrackChange::Name(Some(checked_name(&name)?)),
+            other => other,
+        };
         let file = self.listed_mut(path)?;
         let FileStatus::Ready { tracks, .. } = &file.status else {
             return Err(AppError::InvalidState(format!(
@@ -490,15 +498,15 @@ impl Library {
                 file.name
             )));
         }
-        file.edits.change(tracks, id, change);
-        // A value the rules set there anyway is no change of the user's: switching back to it
-        // returns to the proposal instead of fixing the value.
-        if let Some(value) = change.value() {
+        file.edits.change(tracks, id, change.clone());
+        // A value the rules set there anyway (or the file has) is no change of the user's:
+        // switching or typing back to it returns to the proposal instead of fixing the value.
+        if change.is_set() {
             let mut without = file.edits.clone();
             without.change(tracks, id, change.cleared());
             let proposal = proposal::propose_with(tracks, &RULES, file.given_original(), &without);
             let by_rules = proposal.tracks.iter().find(|t| t.id == id);
-            if by_rules.is_some_and(|t| t.value_of(change) == value) {
+            if by_rules.is_some_and(|t| t.shows(&change)) {
                 file.edits = without;
             }
         }
@@ -744,6 +752,26 @@ impl StoredRow {
 /// True if an analysis failed for a reason outside the file (tool missing, crashed or too slow,
 /// file busy), so another try may succeed. `UnsupportedFile` means mkvmerge read the file and
 /// rejected it; that only changes when the file does.
+/// Matroska takes long names, but a track name is one line; more than this is a typing slip.
+const MAX_NAME_CHARS: usize = 255;
+
+/// A track name typed by the user, trimmed; refused if it spans lines, holds control characters
+/// or is too long. Empty means "no title".
+fn checked_name(name: &str) -> Result<String, AppError> {
+    let name = name.trim();
+    if name.chars().any(char::is_control) {
+        return Err(AppError::InvalidInput(
+            "A track name must be a single line without control characters.".to_owned(),
+        ));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::InvalidInput(format!(
+            "A track name can have at most {MAX_NAME_CHARS} characters."
+        )));
+    }
+    Ok(name.to_owned())
+}
+
 fn is_environment_failure(error: &AppError) -> bool {
     !matches!(error, AppError::UnsupportedFile(_))
 }
