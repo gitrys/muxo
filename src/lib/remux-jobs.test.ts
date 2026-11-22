@@ -38,7 +38,7 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
     series: null,
     originalLanguage: null,
     seriesLanguage: null,
-    editNotice: null,
+    notice: null,
     remuxed,
     tmdb: null,
     seriesTmdb: null,

@@ -612,13 +612,13 @@ function FileDetails({
         onSetSeries={onSetSeriesOriginal}
       />
       <TmdbMatchRow file={file} tmdb={tmdb} onOpenSettings={onOpenTmdbSettings} />
-      {file.editNotice && (
+      {file.notice && (
         <div
           role="status"
           className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
         >
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span>{file.editNotice}</span>
+          <span>{file.notice}</span>
         </div>
       )}
       <FileRemuxNotice

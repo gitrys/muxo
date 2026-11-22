@@ -628,7 +628,7 @@ fn changes_stay_when_a_new_analysis_finds_the_same_tracks() {
     analyze(&library, &to_analyze, Ok(mkvmerge_path()));
     let library = library.into_inner().unwrap();
     assert_eq!(edit_count(&library, &files[0]), 1);
-    assert_eq!(file_of(&library, &files[0]).edit_notice, None);
+    assert_eq!(file_of(&library, &files[0]).notice, None);
 }
 
 #[test]
@@ -650,14 +650,14 @@ fn changes_are_dropped_with_a_notice_when_the_tracks_change() {
     analyze(&library, &to_analyze, Ok(mkvmerge_path()));
     let library = library.into_inner().unwrap();
     assert_eq!(edit_count(&library, &files[0]), 0);
-    let notice = file_of(&library, &files[0]).edit_notice.unwrap();
+    let notice = file_of(&library, &files[0]).notice.unwrap();
     assert!(notice.contains("tracks of the file changed"), "{notice}");
     drop(library);
 
     // Dropped for good, and the notice was only for that moment.
     let (library, _) = Library::load(open(&dir.0)).unwrap();
     assert_eq!(edit_count(&library, &files[0]), 0);
-    assert_eq!(file_of(&library, &files[0]).edit_notice, None);
+    assert_eq!(file_of(&library, &files[0]).notice, None);
 }
 
 #[test]

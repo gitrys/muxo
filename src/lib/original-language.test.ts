@@ -52,7 +52,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
     series: null,
     originalLanguage,
     seriesLanguage: null,
-    editNotice: null,
+    notice: null,
     remuxed: null,
     tmdb: null,
     seriesTmdb: null,

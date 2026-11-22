@@ -16,7 +16,7 @@ function file(series: boolean): LibraryFile_Serialize {
     series: series ? { name: "Dark", key: "dark", season: 1, episode: 1, lastEpisode: null } : null,
     originalLanguage: null,
     seriesLanguage: null,
-    editNotice: null,
+    notice: null,
     remuxed: null,
     tmdb: answer(1),
     seriesTmdb: answer(2),

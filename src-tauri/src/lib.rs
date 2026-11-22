@@ -76,6 +76,25 @@ fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Setting
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+// Settings that also live in a runtime object (ta_06 B7). The start and every setter apply them
+// from `Settings` through these functions, so a saved value always takes effect at once.
+
+fn apply_log_level(settings: &Settings) {
+    logging::set_level(settings.log_level());
+}
+
+fn apply_tool_folders(settings: &Settings, tools: &ToolLocator) {
+    tools.set_folders(settings.tool_folders().clone());
+}
+
+fn apply_tmdb_limits(settings: &Settings, tmdb_client: &Tmdb) {
+    tmdb_client.set_limits(settings.tmdb_limits());
+}
+
+fn apply_sidecar_subtitles(settings: &Settings, store: &SubtitleStore) {
+    store.set_sidecars(settings.sidecar_subtitles());
+}
+
 /// Sent after every change of the file list, with the complete list.
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct LibraryChanged(LibrarySnapshot);
@@ -309,9 +328,10 @@ fn set_sidecar_subtitles(
     subtitles: State<'_, Subtitles>,
     on: bool,
 ) -> Result<bool, AppError> {
-    let on = lock_settings(&settings).set_sidecar_subtitles(on)?;
+    let settings = &mut lock_settings(&settings);
+    let on = settings.set_sidecar_subtitles(on)?;
     if let Some(store) = &subtitles.0 {
-        store.set_sidecars(on);
+        apply_sidecar_subtitles(settings, store);
     }
     Ok(on)
 }
@@ -651,8 +671,9 @@ fn set_log_level(
     settings: State<'_, SharedSettings>,
     level: LogLevel,
 ) -> Result<LogLevel, AppError> {
-    let level = lock_settings(&settings).set_log_level(level)?;
-    logging::set_level(level);
+    let settings = &mut lock_settings(&settings);
+    let level = settings.set_log_level(level)?;
+    apply_log_level(settings);
     log::info!("Log level set to {level:?}");
     Ok(level)
 }
@@ -862,8 +883,11 @@ async fn set_tool_folder(
     tool: ToolPackage,
     folder: Option<String>,
 ) -> Result<ToolsStatus, AppError> {
-    let folders = lock_settings(&settings).set_tool_folder(tool, folder.as_deref())?;
-    tools.set_folders(folders);
+    {
+        let settings = &mut lock_settings(&settings);
+        settings.set_tool_folder(tool, folder.as_deref())?;
+        apply_tool_folders(settings, &tools);
+    }
     analyse_tool_failures_again(&app, &jobs, Arc::clone(&library));
     check_tools(Arc::clone(&tools)).await
 }
@@ -889,8 +913,9 @@ fn set_tmdb_limits(
     tmdb_client: State<'_, SharedTmdb>,
     limits: TmdbLimits,
 ) -> Result<TmdbLimits, AppError> {
-    let limits = lock_settings(&settings).set_tmdb_limits(limits)?;
-    tmdb_client.set_limits(limits);
+    let settings = &mut lock_settings(&settings);
+    let limits = settings.set_tmdb_limits(limits)?;
+    apply_tmdb_limits(settings, &tmdb_client);
     Ok(limits)
 }
 
@@ -1322,18 +1347,17 @@ pub fn run() {
                         log::error!("The settings could not be read: {e}");
                         Settings::in_memory()
                     });
-                    logging::set_level(settings.log_level());
-                    tools.set_folders(settings.tool_folders().clone());
+                    apply_log_level(&settings);
+                    apply_tool_folders(&settings, &tools);
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
                         Arc::new(tmdb::HttpTransport::default()),
                         Some(Arc::clone(&db)),
                     ));
-                    tmdb_client.set_limits(settings.tmdb_limits());
-                    let store = Arc::new(SubtitleStore::new(
-                        data_dir.join("subtitles"),
-                        settings.sidecar_subtitles(),
-                    ));
+                    apply_tmdb_limits(&settings, &tmdb_client);
+                    // Sidecars off until the setting is applied, like every runtime setting.
+                    let store = Arc::new(SubtitleStore::new(data_dir.join("subtitles"), false));
+                    apply_sidecar_subtitles(&settings, &store);
                     subtitle_store = Some(Arc::clone(&store));
                     let jobs = start_jobs(
                         handle,

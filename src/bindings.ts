@@ -552,8 +552,11 @@ export type LibraryFile_Deserialize = {
 	originalLanguage?: LanguageTag | null,
 	/**  Original language set by hand for the file's series, if it is an episode. */
 	seriesLanguage?: LanguageTag | null,
-	/**  Why the user's changes were dropped (the tracks changed); until the next change. */
-	editNotice?: string | null,
+	/**
+	 *  A notice shown with the file until its next change: why the user's changes were dropped
+	 *  (the tracks changed), or which subtitle files next to it were not added (D34).
+	 */
+	notice?: string | null,
 	/**  Set once the file is remuxed (D27); dropped by a change by hand or a new analysis. */
 	remuxed?: Remuxed_Deserialize | null,
 	/**  TMDB's answer for a film (D29); `None` while it was not looked up. */
@@ -576,8 +579,11 @@ export type LibraryFile_Serialize = {
 	originalLanguage: LanguageTag | null,
 	/**  Original language set by hand for the file's series, if it is an episode. */
 	seriesLanguage: LanguageTag | null,
-	/**  Why the user's changes were dropped (the tracks changed); until the next change. */
-	editNotice: string | null,
+	/**
+	 *  A notice shown with the file until its next change: why the user's changes were dropped
+	 *  (the tracks changed), or which subtitle files next to it were not added (D34).
+	 */
+	notice: string | null,
 	/**  Set once the file is remuxed (D27); dropped by a change by hand or a new analysis. */
 	remuxed: Remuxed_Serialize | null,
 	/**  TMDB's answer for a film (D29); `None` while it was not looked up. */
