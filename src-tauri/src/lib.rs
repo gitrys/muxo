@@ -414,6 +414,18 @@ fn reveal_remuxed(library: State<'_, SharedLibrary>, path: String) -> Result<(),
     platform::reveal_in_file_manager(Path::new(&output))
 }
 
+/// Opens the output folder in the file manager. Its path comes from the saved settings, not from
+/// the frontend.
+#[tauri::command]
+#[specta::specta]
+fn open_output_dir(settings: State<'_, SharedSettings>) -> Result<(), AppError> {
+    let dir = lock_settings(&settings)
+        .output_dir()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| AppError::InvalidState("No output folder is chosen yet.".to_owned()))?;
+    platform::open_folder(&dir)
+}
+
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
 /// reports, with a hint for what is missing.
 #[tauri::command]
@@ -591,6 +603,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_output_dir,
             remux_files,
             reveal_remuxed,
+            open_output_dir,
             reveal_file,
             tool_status,
             jobs_snapshot,

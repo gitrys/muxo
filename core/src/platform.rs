@@ -196,7 +196,23 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<(), AppError> {
     if !path.exists() {
         return Err(AppError::Io(format!("{} does not exist.", path.display())));
     }
-    let mut child = reveal_command(path)?.spawn().map_err(|e| {
+    launch_file_manager(reveal_command(path)?)
+}
+
+/// Opens a folder itself in the system's file manager (the remux output folder, D27): Explorer
+/// on Windows, `xdg-open` on Linux.
+pub fn open_folder(folder: &Path) -> Result<(), AppError> {
+    if !folder.is_dir() {
+        return Err(AppError::Io(format!(
+            "The folder {} does not exist.",
+            folder.display()
+        )));
+    }
+    launch_file_manager(open_folder_command(folder))
+}
+
+fn launch_file_manager(mut command: Command) -> Result<(), AppError> {
+    let mut child = command.spawn().map_err(|e| {
         AppError::ToolFailed(if e.kind() == std::io::ErrorKind::NotFound {
             "The file manager could not be opened: xdg-open is not installed.".to_owned()
         } else {
@@ -209,6 +225,27 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<(), AppError> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(windows)]
+fn open_folder_command(folder: &Path) -> Command {
+    use std::os::windows::process::CommandExt;
+    // As in `reveal_command`: Explorer parses its own command line; a Windows path cannot contain
+    // a quote, so this cannot break out.
+    let mut command = Command::new("explorer.exe");
+    command.raw_arg(format!("\"{}\"", folder.display()));
+    command
+}
+
+#[cfg(not(windows))]
+fn open_folder_command(folder: &Path) -> Command {
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
 }
 
 #[cfg(windows)]

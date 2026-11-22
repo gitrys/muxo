@@ -59,6 +59,7 @@ function file(tracks: TrackProposal_Serialize[]): Proposal_Serialize {
     originalLanguageReason: "",
     editCount: 0,
     warnings: [],
+    unknownLanguages: [],
     tracks,
   };
 }

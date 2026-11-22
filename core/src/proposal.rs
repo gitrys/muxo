@@ -79,6 +79,9 @@ pub struct Proposal {
     pub edit_count: u32,
     /// Things to look at before the remux, e.g. that no audio track is kept.
     pub warnings: Vec<String>,
+    /// Kept audio and subtitle tracks without a language, in the proposed order: the remux writes
+    /// them as undetermined (Inventar 6.6).
+    pub unknown_languages: Vec<u32>,
     /// Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
     /// the removed ones in the same order.
     pub tracks: Vec<TrackProposal>,
@@ -215,6 +218,31 @@ pub fn propose_with(
         )
     });
 
+    // Kept audio and subtitle tracks without a language of their own (the user's, the file's or a
+    // corrected one), in the proposed order (Inventar 6.6). The rules took an audio track like
+    // that for the original language, but the remux writes "undetermined": worth a look.
+    let unknown_languages: Vec<u32> = order
+        .iter()
+        .filter(|&&i| {
+            keep[i].keep
+                && matches!(infos[i].track.kind, TrackKind::Audio | TrackKind::Subtitles)
+                && infos[i].own.is_none()
+        })
+        .map(|&i| infos[i].track.id)
+        .collect();
+    if !unknown_languages.is_empty() {
+        let ids: Vec<String> = unknown_languages.iter().map(u32::to_string).collect();
+        let (tracks, have) = match ids.as_slice() {
+            [one] => (format!("Track {one}"), "has"),
+            [init @ .., last] => (format!("Tracks {} and {last}", init.join(", ")), "have"),
+            [] => (String::new(), "have"),
+        };
+        warnings.push(format!(
+            "{tracks} {have} no language; the remux writes them as undetermined. Set the language \
+             if you know it."
+        ));
+    }
+
     let defaults = choose_defaults(&infos, &order, &keep, profile);
     let tracks = order
         .iter()
@@ -242,6 +270,7 @@ pub fn propose_with(
         original_language_reason: original_reason,
         edit_count: edits.count(),
         warnings,
+        unknown_languages,
         tracks,
     }
 }
@@ -1834,6 +1863,54 @@ mod tests {
             &edited(tracks, changes),
             "",
         )
+    }
+
+    #[test]
+    fn kept_tracks_without_a_language_are_pointed_out() {
+        // Video without a language does not count; "English" in a title corrects the language.
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            audio(2, ""),
+            sub(3, "", "Signs"),
+            sub(4, "", "English"),
+        ];
+        let keep_all = RuleSet {
+            remove_unlisted: false,
+            ..RuleSet::default()
+        };
+        let p = propose(&tracks, &keep_all);
+        assert_eq!(p.unknown_languages, [2, 3]);
+        assert!(
+            p.warnings.contains(
+                &"Tracks 2 and 3 have no language; the remux writes them as undetermined. Set \
+                  the language if you know it."
+                    .to_owned()
+            ),
+            "{:?}",
+            p.warnings
+        );
+
+        // A removed track does not count: by default the subtitle without a language goes.
+        let p = propose(&tracks, &RuleSet::default());
+        assert!(!get(&p, 3).keep);
+        assert_eq!(p.unknown_languages, [2]);
+        assert!(
+            p.warnings
+                .iter()
+                .any(|w| w.starts_with("Track 2 has no language"))
+        );
+
+        // Set by hand, the language is known.
+        let p = propose_edited(
+            &tracks,
+            &[(
+                2,
+                TrackChange::Language(Some(LanguageTag::parse("de").unwrap())),
+            )],
+        );
+        assert!(p.unknown_languages.is_empty());
+        assert!(!p.warnings.iter().any(|w| w.contains("no language")));
     }
 
     #[test]

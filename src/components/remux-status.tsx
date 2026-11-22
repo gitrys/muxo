@@ -61,17 +61,22 @@ export function RemuxBanner({ jobs, onCancel }: { jobs: Job_Serialize[]; onCance
 export function RemuxBar({
   outputDir,
   count,
+  reviewCount,
   selected,
   measurements,
   onChooseOutputDir,
+  onOpenOutputDir,
   onRemux,
 }: {
   outputDir: string | null;
   /** Files the button remuxes: the selected ones, or all ready ones. */
   count: number;
+  /** Of those, the files with a kept track without a language (Inventar 6.6). */
+  reviewCount: number;
   selected: boolean;
   measurements: ReactNode;
   onChooseOutputDir: () => void;
+  onOpenOutputDir: () => void;
   onRemux: () => void;
 }) {
   return (
@@ -86,11 +91,30 @@ export function RemuxBar({
             {outputDir}
           </span>
         )}
-        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={onChooseOutputDir}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 shrink-0 px-2 text-xs"
+          disabled={outputDir === null}
+          onClick={onOpenOutputDir}
+          aria-label="Open the output folder"
+        >
           <FolderOpen aria-hidden />
+          Open
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={onChooseOutputDir}>
           Change…
         </Button>
       </span>
+      {reviewCount > 0 && (
+        <span
+          className="flex shrink-0 items-center gap-1 text-warning tabular-nums"
+          title="These files keep a track without a language; they are remuxed with it as undetermined. Set the language in the track table if you know it."
+        >
+          <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+          {reviewCount} need{reviewCount === 1 ? "s" : ""} review
+        </span>
+      )}
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
         {count === 0

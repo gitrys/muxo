@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
-import { describeRemuxStarted, isRemuxing, latestRemuxJobs, remuxBatch, remuxOf } from "./remux-jobs";
+import {
+  describeRemuxStarted,
+  isDone,
+  isRemuxing,
+  latestRemuxJobs,
+  needsReview,
+  remuxBatch,
+  remuxOf,
+} from "./remux-jobs";
 
 function job(id: number, subject: string, state: JobState, extra: Partial<Job_Serialize> = {}): Job_Serialize {
   return {
@@ -89,5 +97,40 @@ describe("remux start message", () => {
       "Remuxing 1 file. 1 skipped: b.mkv (not analysed yet).",
     );
     expect(describeRemuxStarted({ queued: 0, skipped: [] })).toBe("No file is ready to remux.");
+  });
+});
+
+function ready(path: string, unknownLanguages: number[]): LibraryFile_Serialize {
+  return {
+    ...file(path),
+    status: {
+      status: "ready",
+      tracks: [],
+      proposal: {
+        profile: null,
+        profileReason: "",
+        originalLanguage: null,
+        originalLanguageReason: "",
+        editCount: 0,
+        warnings: [],
+        unknownLanguages,
+        tracks: [],
+      },
+    },
+  };
+}
+
+describe("done and review", () => {
+  it("counts a file as done only while it is not in a remux again", () => {
+    expect(isDone(file("a", done), job(1, "a", "succeeded"))).toBe(true);
+    expect(isDone(file("a", done), undefined)).toBe(true);
+    expect(isDone(file("a", done), job(2, "a", "running"))).toBe(false);
+    expect(isDone(file("a"), job(1, "a", "succeeded"))).toBe(false);
+  });
+
+  it("asks for a review when a kept track has no language", () => {
+    expect(needsReview(ready("a", [3]))).toBe(true);
+    expect(needsReview(ready("a", []))).toBe(false);
+    expect(needsReview(file("a"))).toBe(false);
   });
 });

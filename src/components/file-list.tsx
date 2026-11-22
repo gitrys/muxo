@@ -8,9 +8,11 @@ import {
   FileQuestion,
   LoaderCircle,
   Search,
+  TriangleAlert,
 } from "lucide-react";
 import type { FileStatus_Serialize, Job_Serialize, LibraryFile_Serialize } from "@/bindings";
 import { RemuxStateLine } from "@/components/remux-status";
+import { Button } from "@/components/ui/button";
 import {
   MOVIES_SECTION,
   episodeCode,
@@ -19,7 +21,7 @@ import {
   seasonLabel,
   visibleOrder,
 } from "@/lib/file-groups";
-import { remuxOf } from "@/lib/remux-jobs";
+import { isDone, remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +39,11 @@ type FileListProps = {
   analysing: boolean;
   /** The newest remux job of each file, by path (D27). */
   remuxJobs: Map<string, Job_Serialize>;
+  /** Done files are listed too (else hidden, Inventar 1.4). */
+  showDone: boolean;
+  onToggleShowDone: () => void;
+  /** Takes the done files out of the list (not off the disk). */
+  onClearDone: (paths: string[]) => void;
 };
 
 /**
@@ -44,14 +51,29 @@ type FileListProps = {
  * as in the old app: Ctrl+click, Shift+click, Ctrl+A, Esc, arrow keys (Shift for a range). Delete
  * removes the file or the selection from the list after a second press.
  */
-export function FileList({ files, current, selection, onChange, onRemove, analysing, remuxJobs }: FileListProps) {
+export function FileList({
+  files,
+  current,
+  selection,
+  onChange,
+  onRemove,
+  analysing,
+  remuxJobs,
+  showDone,
+  onToggleShowDone,
+  onClearDone,
+}: FileListProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   // The file the first Delete press was on and how many files it would remove.
   const [armed, setArmed] = useState<{ path: string; count: number } | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
 
-  const shown = useMemo(() => files.filter((f) => matchesQuery(f, query)), [files, query]);
+  const done = useMemo(() => files.filter((f) => isDone(f, remuxJobs.get(f.path))), [files, remuxJobs]);
+  const shown = useMemo(() => {
+    const hidden = showDone ? new Set<string>() : new Set(done.map((f) => f.path));
+    return files.filter((f) => !hidden.has(f.path) && matchesQuery(f, query));
+  }, [files, query, done, showDone]);
   const groups = useMemo(() => groupFiles(shown), [shown]);
   const order = useMemo(() => visibleOrder(groups, collapsed), [groups, collapsed]);
 
@@ -190,7 +212,11 @@ export function FileList({ files, current, selection, onChange, onRemove, analys
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {shown.length === 0 && (
-          <p className="px-2 py-6 text-center text-sm text-muted-foreground">No file matches the search.</p>
+          <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+            {query.trim() === "" && done.length > 0 && !showDone
+              ? "All files are done and hidden."
+              : "No file matches the search."}
+          </p>
         )}
 
         {groups.movies.length > 0 && (
@@ -233,6 +259,33 @@ export function FileList({ files, current, selection, onChange, onRemove, analys
           </section>
         ))}
       </div>
+
+      {done.length > 0 && (
+        <div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+          <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
+          <span className="min-w-0 flex-1 tabular-nums" aria-live="polite">
+            {done.length} done{showDone ? "" : " · hidden"}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            aria-pressed={showDone}
+            onClick={onToggleShowDone}
+          >
+            {showDone ? "Hide done" : "Show done"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            title="Takes the done files out of the list; the files on disk stay"
+            onClick={() => onClearDone(done.map((f) => f.path))}
+          >
+            Clear done
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -301,6 +354,16 @@ function FileStatusLine({ status, analysing }: { status: FileStatus_Serialize; a
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
           {status.tracks.length} {status.tracks.length === 1 ? "track" : "tracks"}
+          {status.proposal.unknownLanguages.length > 0 && (
+            // Inventar 6.6: a kept track without a language; the warning above the tracks says which.
+            <span
+              className="flex items-center gap-1 text-warning"
+              title="A kept track has no language; it is remuxed as undetermined. Set the language if you know it."
+            >
+              <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              language unknown
+            </span>
+          )}
         </span>
       );
     case "failed":

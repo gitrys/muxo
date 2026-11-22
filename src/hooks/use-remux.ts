@@ -72,6 +72,16 @@ export function useRemux() {
     [outputDir, chooseOutputDir],
   );
 
+  const openOutputDir = useCallback(async () => {
+    setError(null);
+    try {
+      const result = await commands.openOutputDir();
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`The output folder could not be opened: ${String(e)}`);
+    }
+  }, []);
+
   const revealRemuxed = useCallback(async (path: string) => {
     setError(null);
     try {
@@ -88,6 +98,7 @@ export function useRemux() {
     error,
     dismissNotice: () => setNotice(null),
     chooseOutputDir,
+    openOutputDir,
     remux,
     revealRemuxed,
   };

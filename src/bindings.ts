@@ -79,6 +79,11 @@ export const commands = {
 	 *  from the backend's record, not from the frontend.
 	 */
 	revealRemuxed: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_remuxed", { path }, options)),
+	/**
+	 *  Opens the output folder in the file manager. Its path comes from the saved settings, not from
+	 *  the frontend.
+	 */
+	openOutputDir: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_output_dir", undefined, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -532,6 +537,11 @@ export type Proposal_Deserialize = {
 	/**  Things to look at before the remux, e.g. that no audio track is kept. */
 	warnings: string[],
 	/**
+	 *  Kept audio and subtitle tracks without a language, in the proposed order: the remux writes
+	 *  them as undetermined (Inventar 6.6).
+	 */
+	unknownLanguages: number[],
+	/**
 	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
 	 *  the removed ones in the same order.
 	 */
@@ -548,6 +558,11 @@ export type Proposal_Serialize = {
 	editCount: number,
 	/**  Things to look at before the remux, e.g. that no audio track is kept. */
 	warnings: string[],
+	/**
+	 *  Kept audio and subtitle tracks without a language, in the proposed order: the remux writes
+	 *  them as undetermined (Inventar 6.6).
+	 */
+	unknownLanguages: number[],
 	/**
 	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
 	 *  the removed ones in the same order.

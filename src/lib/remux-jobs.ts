@@ -83,3 +83,13 @@ export function describeRemuxStarted(result: RemuxStarted): string {
   }
   return parts.length === 0 ? "No file is ready to remux." : parts.join(" ");
 }
+
+/** True if the file is remuxed and not in a remux again: it counts as done (Inventar 1.4). */
+export function isDone(file: LibraryFile_Serialize, job: Job_Serialize | undefined): boolean {
+  return remuxOf(file, job)?.kind === "done";
+}
+
+/** True if a kept audio or subtitle track of the file has no language (Inventar 6.6). */
+export function needsReview(file: LibraryFile_Serialize): boolean {
+  return file.status.status === "ready" && file.status.proposal.unknownLanguages.length > 0;
+}

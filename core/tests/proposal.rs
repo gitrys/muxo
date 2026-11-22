@@ -358,4 +358,7 @@ fn titles_name_the_language_of_untagged_tracks() {
         get(&p, 3).language.reason.as_deref(),
         Some("Title contains \"deutsch\"")
     );
+    // Corrected languages are known; only track 5 has none, and counts if it is kept (6.6).
+    let expected: Vec<u32> = [5].into_iter().filter(|id| get(&p, *id).keep).collect();
+    assert_eq!(p.unknown_languages, expected);
 }

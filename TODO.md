@@ -38,9 +38,9 @@
     - [x] 3d-1: Regeln in SQLite, Haupt-Tabs Main/Settings, Profil-Editor mit Reset je Profil, ausdrücklich speichern (D26)
     - [x] 3d-2: Schlüsselwörter mit Testfeld, Forced nach Cues, Sprachkorrekturen, doppelte Untertitelformate; Reset je Abschnitt (D26, Nachtrag 3d-2)
     - [x] 3d-3: Namensgebung (Vorlagen, Videotitel, Kanal- und Codec-Namen) mit Vorschau; Platzhalter geprüft (D24, D26, Nachträge 3d-3)
-- [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
+- [x] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
   - [x] 4a: Remux-Job je Datei (Fortschritt, Abbruch, Wiederholen, Zwischendatei), fester Ausgabeordner, freier Zielname, „Done“ je Datei, Spursperre während des Remux (D27)
-  - [ ] 4b: „Show done“ / „Clear done“, Hinweis auf Spuren ohne Sprache, Ausgabeordner öffnen
+  - [x] 4b: „Show done“ / „Clear done“, Hinweis auf Spuren ohne Sprache, Ausgabeordner öffnen (D27, Nachtrag 4b)
 - [ ] 5. Quick-Edit mit `mkvpropedit`
 - [ ] 6. TMDB-Originalsprache
 - [ ] 7. Einstellungen

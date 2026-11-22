@@ -163,6 +163,25 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Takes the done files out of the list ("Clear done", Inventar 1.4); the files on disk stay. */
+  const clearDone = useCallback(async (paths: string[]) => {
+    if (paths.length === 0) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await commands.removeFiles(paths);
+      if (result.status === "ok") {
+        setNotice(
+          `Removed ${plural(result.data, "done file", "done files")} from the list. The files on disk stay.`,
+        );
+      } else {
+        setError(result.error.message);
+      }
+    } catch (e: unknown) {
+      setError(`Removing failed: ${String(e)}`);
+    }
+  }, []);
+
   const reanalyzeFiles = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
     setError(null);
@@ -270,6 +289,7 @@ export function useLibrary() {
     addFolder,
     addFiles,
     removeFiles,
+    clearDone,
     reanalyzeFiles,
     setOriginalLanguage,
     setSeriesOriginalLanguage,

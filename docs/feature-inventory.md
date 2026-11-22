@@ -20,7 +20,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 1.1 | Dateien und Ordner per Dialog oder Drag & Drop hinzufügen | `add-media-buttons.tsx`, `main-drop-surface.tsx`, `scan-directory` | MVP | Dieselben 24 Videoendungen wie die alte App (D17); Ordner in allen Tiefen, unlesbare Ordner werden übersprungen und gemeldet |
 | 1.2 | Ordner rekursiv durchsuchen, mit Ausschlüssen für Ordner und Dateinamenmuster | `exclusions-card.tsx`, `ignored_directories`, `ignored_filename_patterns` | MVP | |
 | 1.3 | Warteschlange getrennt nach Filmen und Serien, Serien nach Staffeln gruppiert | `main-queue.tsx`, `group-videos-by-series.ts` | MVP | Nötig für die Originalsprache je Serie (4.3); Erkennung siehe D18 (seit MVP 1b) |
-| 1.4 | Suche in der Warteschlange, erledigte Dateien ein- und ausblenden | `main-queue.tsx` („Search queue“, „Show done“) | MVP | Suche seit MVP 1b; „Show done“/„Clear done“ mit dem Remux (MVP 4), weil es vorher keine erledigten Dateien gibt |
+| 1.4 | Suche in der Warteschlange, erledigte Dateien ein- und ausblenden | `main-queue.tsx` („Search queue“, „Show done“) | MVP | Suche seit MVP 1b; „Show done“/„Clear done“ mit dem Remux (MVP 4), weil es vorher keine erledigten Dateien gibt; umgesetzt in 4b: standardmäßig ausgeblendet, Leiste unter der Liste (D27, Nachtrag 4b) |
 | 1.5 | Mehrfachauswahl: Strg/Umschalt-Klick, Strg+A, Esc, Pfeiltasten | `use-queue-multi-select.ts`, `keyboard-shortcuts.ts` | MVP | Tastaturbedienung laut Brief; seit MVP 1b |
 | 1.6 | Dateien aus der Liste entfernen (Entf, zweimal drücken) | `main-queue.tsx`, `use-delete-video-handler.ts` | MVP | |
 | 1.7 | Datei im Explorer zeigen | `reveal-path`, `reveal-in-explorer.ts` | MVP | Läuft über das Plattform-Modul (Windows/Linux) |
@@ -83,11 +83,11 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 6.1 | Remux aller bereiten Dateien oder der Auswahl (Strg+Enter, Kontextmenü) | `bottom-control-bar.tsx`, `use-remux-queue.tsx` | MVP | In 4a als Backend-Job je Datei: Knopf unten (Auswahl oder alle bereiten) und „Remux“ je Datei; Strg+Enter und Kontextmenü noch offen (D27) |
-| 6.2 | Ausgabeordner wählen, auf den Quellordner zurücksetzen, Hinweis bei Abweichung von den Einstellungen | `bottom-control-bar.tsx`, `use-output-path.ts` | MVP | In 4a ein fester Ausgabeordner (Entscheidung des Nutzers), Wahl über „Change…“, gespeichert in `settings`; kein Zurücksetzen auf den Quellordner (D27) |
+| 6.2 | Ausgabeordner wählen, auf den Quellordner zurücksetzen, Hinweis bei Abweichung von den Einstellungen | `bottom-control-bar.tsx`, `use-output-path.ts` | MVP | In 4a ein fester Ausgabeordner (Entscheidung des Nutzers), Wahl über „Change…“, gespeichert in `settings`; kein Zurücksetzen auf den Quellordner; „Open“ öffnet ihn seit 4b (D27) |
 | 6.3 | Fortschritt gesamt und je Datei | `bottom-control-bar.tsx`, `use-remux-progress.ts` | MVP | In 4a: Banner „Remuxing 2 of 5 files“ mit Gesamtfortschritt, Prozent je Datei in Liste und Details (D27) |
 | 6.4 | Remux abbrechen | `cancel-remux` | MVP | In 4a je Datei und „Cancel all“; die Zwischendatei wird gelöscht (D27) |
 | 6.5 | Rückfrage, wenn die Zieldatei schon existiert | `remux-overwrite-dialog.tsx` | MVP | In 4a ersetzt: statt Rückfrage automatisch ein freier Name „Film (2).mkv“ (Entscheidung des Nutzers); die Quelle wird nie überschrieben (D27) |
-| 6.6 | Hinweis auf Dateien mit unbekannter Spursprache | `bottom-control-bar.tsx` | MVP | |
+| 6.6 | Hinweis auf Dateien mit unbekannter Spursprache | `bottom-control-bar.tsx` | MVP | In 4b: der Vorschlag nennt behaltene Audio- und Untertitelspuren ohne Sprache (`unknownLanguages`), Warnung über der Spurtabelle, „language unknown“ in der Liste, „N need review“ in der Leiste; blockiert nichts (D27, Nachtrag 4b) |
 | 6.7 | Erledigte Dateien erneut remuxen | `bottom-control-bar.tsx` | MVP | In 4a: „Remux again“ je Datei oder über die Auswahl; „Remux N ready“ lässt erledigte Dateien aus (D27) |
 | 6.8 | Fortschritt in der Taskleiste | `set-taskbar-progress` | Später | Unter Linux/Wayland nicht einheitlich verfügbar |
 | 6.9 | Probelauf: nur den `mkvmerge`-Befehl erzeugen, nicht ausführen | `processing.dry_run`, `run-remux-job.ts` | Später | Nützlich zur Fehlersuche, sonst entbehrlich |

@@ -37,7 +37,7 @@ import { useRules } from "@/hooks/use-rules";
 import type { RulePage } from "@/lib/rule-draft";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
-import { isRemuxing, latestRemuxJobs, remuxOf, type FileRemux } from "@/lib/remux-jobs";
+import { isRemuxing, latestRemuxJobs, needsReview, remuxOf, type FileRemux } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -86,13 +86,17 @@ export default function App() {
     0,
   );
   const remux = useRemux();
+  // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
+  const [showDone, setShowDone] = useState(false);
   const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
   const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
   // What the remux button takes: the selected files, else every file that is ready.
   const remuxSelected = selection.ids.size > 1;
-  const remuxCount = remuxSelected
-    ? selection.ids.size
-    : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f))).length;
+  const remuxTargets = remuxSelected
+    ? files.filter((f) => selection.ids.has(f.path))
+    : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f)));
+  const remuxCount = remuxSelected ? selection.ids.size : remuxTargets.length;
+  const reviewCount = remuxTargets.filter(needsReview).length;
 
   function changeSelection(path: string | null, next: MultiSelection) {
     // Time until the next frame is painted with the new table (two frames: commit, then paint).
@@ -293,6 +297,9 @@ export default function App() {
             onRemove={(paths) => void library.removeFiles(paths)}
             analysing={analysing}
             remuxJobs={remuxJobs}
+            showDone={showDone}
+            onToggleShowDone={() => setShowDone((shown) => !shown)}
+            onClearDone={(paths) => void library.clearDone(paths)}
           />
         </aside>
         <main
@@ -347,8 +354,10 @@ export default function App() {
         <RemuxBar
           outputDir={remux.outputDir}
           count={remuxCount}
+          reviewCount={reviewCount}
           selected={remuxSelected}
           onChooseOutputDir={() => void remux.chooseOutputDir()}
+          onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
           measurements={
             <>

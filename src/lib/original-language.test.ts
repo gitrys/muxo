@@ -42,6 +42,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
               originalLanguageReason: "",
               editCount: 0,
               warnings: [],
+              unknownLanguages: [],
               tracks: [],
             },
           },
