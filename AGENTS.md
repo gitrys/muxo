@@ -223,7 +223,7 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 ### Konventionen
 
 - Fehler: Fehler aus `core` werden im Command in `AppError` übersetzt und mit verständlicher Meldung an die Oberfläche gegeben, nicht verschluckt.
-- Dependencies und Lizenz: Muxo steht unter MIT OR Apache-2.0. Eine neue Rust-Dependency braucht eine Lizenz aus `deny.toml` (`cargo deny check`); sonst wird die Liste bewusst erweitert und in D21 begründet. Neue npm-Laufzeitpakete werden genauso von Hand geprüft (Befehl in D21).
+- Dependencies und Lizenz: Muxo steht unter GPL-3.0-or-later. Neue Dependencies müssen damit kompatibel sein (also nie GPL-2.0-only). Eine neue Rust-Dependency braucht eine Lizenz aus `deny.toml` (`cargo deny check`); sonst wird die Liste bewusst erweitert und in D21 begründet. Neue npm-Laufzeitpakete werden genauso von Hand geprüft (Befehl in D21).
 - Panics: Clippy verbietet `unwrap`, `expect`, `panic!`, `todo!` und `unimplemented!` außerhalb von Tests, `unsafe` ist verboten (`[workspace.lints]`). Ausnahmen nur mit `#[expect(clippy::..., reason = "...")]` und nachweisbarem Grund. Der Job-Worker fängt Panics mit `catch_unwind` ab, deshalb nie `panic = "abort"` setzen; der Build bricht dann ab (D20).
 - Crash-Log: Panics und fatale Startfehler landen in `logs/crash.log` im Datenordner (`core/src/crash_log.rs`, D20).
 - Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen. Jeder Fix eines Absturzes oder Fehlverhaltens bekommt einen Regressionstest, der ohne den Fix fehlschlägt; lässt sich der Fehler nicht testen, prüft ihn der Build (wie `cfg(panic)` in D20).

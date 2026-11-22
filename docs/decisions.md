@@ -271,17 +271,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Release-Binary wird durch die Unwind-Tabellen etwas größer (geschätzt einige hundert KB, nicht gemessen).
   - Das Crash-Log ist kein allgemeines Logging; die übrigen `eprintln!` bleiben vorerst, wie sie sind.
 
-## D21 – Lizenz MIT OR Apache-2.0, Prüfung mit cargo-deny
+## D21 – Lizenz GPL-3.0-or-later, Prüfung mit cargo-deny
 
 *2026-11-22*
 
 - **Entscheidung:**
-  - Muxo steht unter **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`; `license` in `Cargo.toml`, `package.json` und `bundle.license` in `tauri.conf.json`). Der Apache-Text stammt wörtlich aus dem Paket `serde` 1.0.229.
-  - `cargo deny check` (`deny.toml`) prüft alle Rust-Dependencies für Windows und Linux: nur erlaubte Lizenzen, keine bekannten Sicherheitslücken, keine gelöschten (yanked) Versionen, nur crates.io als Quelle, keine Wildcard-Versionen. Doppelte Versionen erzeugen nur eine Warnung.
+  - Muxo steht unter **GPL-3.0-or-later** (`LICENSE`; `license` in `Cargo.toml`, `package.json` und `bundle.license` in `tauri.conf.json`). `LICENSE` ist eine unveränderte Kopie von `/usr/share/common-licenses/GPL-3` aus Ubuntu (SHA-256 `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986`, 35.149 Bytes).
+  - `cargo deny check` (`deny.toml`) prüft alle Rust-Dependencies für Windows und Linux: nur erlaubte Lizenzen, keine bekannten Sicherheitslücken, keine gelöschten (yanked) Versionen, nur crates.io als Quelle, keine Wildcard-Versionen. Doppelte Versionen erzeugen nur eine Warnung. Die eigenen Crates prüft es nicht (`[licenses.private] ignore = true`), damit `allow` eine reine Liste für Dependencies bleibt.
   - „Unmaintained“- und „unsound“-Meldungen zählen nur für direkte Dependencies (`unmaintained`/`unsound = "workspace"`).
 - **Begründung:**
-  - Das Repo soll öffentlich auf GitHub erscheinen. MIT OR Apache-2.0 ist der Standard im Rust-Umfeld (auch Tauri); der Apache-Teil bringt eine ausdrückliche Patentlizenz.
-  - Bestandsaufnahme am 2026-11-22 (`cargo metadata --format-version 1 --offline`): 482 Pakete, alle von crates.io, alle permissiv. Die Erlaubnisliste in `deny.toml` enthält genau die gefundenen Lizenzen. MPL-2.0 (7 Pakete über Tauri, z. B. `cssparser`) ist Copyleft nur auf Dateiebene; Muxo nutzt sie unverändert.
+  - Das Repo soll öffentlich auf GitHub erscheinen. Wer Muxo verändert weitergibt, auch gegen Geld, muss den Quellcode unter derselben Lizenz offenlegen; ein geschlossenes Produkt auf Basis von Muxo ist nicht möglich. Vergleichbare Tools halten es genauso (MKVToolNix, HandBrake, mpv), und Muxo arbeitet mit GPL-Tools. „or-later“ erlaubt künftige GPL-Versionen, wie bei den meisten GPL-Projekten.
+  - Zuerst war MIT OR Apache-2.0 gewählt (Commit `d68ddff`, am selben Tag ersetzt, solange das Repo privat war). Dieser Stand bleibt in der Git-Historie; wird das Repo mit ihr öffentlich, steht dieser eine Stand mit MIT-Dateien darin. Ob die Historie vorher umgeschrieben wird, entscheidet der Nutzer.
+  - Bestandsaufnahme am 2026-11-22 (`cargo metadata --format-version 1 --offline`): 482 Pakete, alle von crates.io, alle permissiv und mit GPL-3 kompatibel. Die Erlaubnisliste in `deny.toml` enthält genau die gefundenen Lizenzen. MPL-2.0 (7 Pakete über Tauri, z. B. `cssparser`) ist Copyleft nur auf Dateiebene und nach ihrem Abschnitt 3.3 mit der GPL kombinierbar; Muxo nutzt sie unverändert. GPL-2.0-only wäre nicht kompatibel und steht deshalb nicht in der Liste.
   - npm (`package-lock.json`, Pakete ohne `dev`): 11 Laufzeitpakete, alle MIT, Apache-2.0 oder ISC. Ohne CI wird das von Hand geprüft: `node -e "const l=require('./package-lock.json');for(const [k,p] of Object.entries(l.packages))if(k&&!p.dev)console.log(p.license,k)"`.
   - Mit `"all"` statt `"workspace"` meldet cargo-deny drei Einträge, alle indirekt und keine Sicherheitslücke: `paste` (nicht gepflegt, über `specta`/`tauri-specta`), `proc-macro-error` (nicht gepflegt, über `glib-macros`/`gtk3-macros`, nur Linux) und RUSTSEC-2024-0429 (`glib` 0.18, unsound in `VariantStrIter`, über GTK/WebKitGTK von Tauri, nur Linux; Muxo nutzt das nicht). Beheben können das nur Tauri und specta.
 - **Folgen:**

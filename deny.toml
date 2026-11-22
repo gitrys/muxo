@@ -17,7 +17,8 @@ yanked = "deny"
 ignore = []
 
 [licenses]
-# Muxo is MIT OR Apache-2.0. Only these licences may appear; for `A OR B` one of them suffices.
+# Muxo is GPL-3.0-or-later; every licence here is compatible with it (never GPL-2.0-only).
+# Only these licences may appear in dependencies; for `A OR B` one of them suffices.
 # A new licence is added on purpose, with a reason in D21.
 allow = [
     "MIT",
@@ -37,8 +38,8 @@ confidence-threshold = 0.93
 exceptions = []
 
 [licenses.private]
-# The workspace crates are not published; their licence is checked like any other.
-ignore = false
+# Our own unpublished crates (GPL-3.0-or-later) are skipped, so `allow` lists dependencies only.
+ignore = true
 
 [bans]
 # Tauri brings several versions of many crates; that is not ours to fix, so it only warns.
