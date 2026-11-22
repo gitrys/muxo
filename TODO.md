@@ -45,11 +45,11 @@
 - [x] 6. TMDB-Originalsprache
   - [x] 6a: automatische Suche als Job (Filme nach Titel und Jahr, Serien einmal), Cache, Vorrang von Hand > TMDB > Datei-Flag, API-Key im Schlüsselbund (sonst nur Sitzung), Settings-Seite „TMDB“ (D29)
   - [x] 6b: Treffer korrigieren: TMDB nach Titel durchsuchen und je Datei oder Serie den Treffer wählen, „Not on TMDB“, „Look up again“; Wahl von Hand bleibt (Inventar 4.2, D29 Nachtrag 6b)
-- [ ] 7. Einstellungen
+- [x] 7. Einstellungen
   - [x] 7a: Tool-Ordner je Paket (gilt allein, Prüfung beim Speichern), TMDB-Cache-Alter und Anfragebegrenzung einstellbar (Inventar 9.1, 4.5, D30)
   - [x] 7b: Ausschlüsse für Ordner und Dateinamen beim Einlesen, mit Platzhaltern (Inventar 1.2, D31)
   - [x] 7c: Darstellung: Hell/Dunkel/System, Fenstergröße und -position merken, entfernte Spuren einklappen, Übersicht der Tastenkürzel (Inventar 11.1, 11.4, 3.4, 11.5) (D32)
-  - [ ] 7d: Logdatei mit Stufe und Log-Ordner, Meldungen mit Fehlertext zum Kopieren, Rückfragen in der App (Inventar 11.10, 11.6, 11.9)
+  - [x] 7d: Logdatei mit Stufe und Log-Ordner, Meldungen mit Fehlertext zum Kopieren, Rückfragen in der App (Inventar 11.10, 11.6, 11.9) (D33)
 - [ ] 8. Externe Untertitel
 - [x] 9. Tools (D15), zuerst umsetzen:
   - [x] Stufe 1: MKVToolNix und ffmpeg finden, Version prüfen, Status und Hinweise anzeigen

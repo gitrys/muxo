@@ -18,6 +18,7 @@ import type {
   ToolSource,
   ToolsStatus_Serialize,
 } from "@/bindings";
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -241,6 +242,7 @@ function InstallArea({
             Retry
           </Button>
         )}
+        {job.error && <CopyButton text={job.error} className={pkg.installable ? undefined : "ml-auto"} />}
       </div>
     );
   }

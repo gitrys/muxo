@@ -5,7 +5,6 @@ import {
   FileQuestion,
   FolderOpen,
   FolderPlus,
-  Info,
   LoaderCircle,
   RefreshCw,
   Shuffle,
@@ -22,11 +21,13 @@ import {
 } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
+import { CopyButton } from "@/components/copy-button";
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
 import { FileRemuxNotice, QuickEditButton, RemuxBanner, RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { TmdbMatchRow } from "@/components/tmdb-match";
+import { Toaster } from "@/components/toaster";
 import { TmdbKeyHint, TmdbStatus } from "@/components/tmdb-status";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
@@ -162,7 +163,8 @@ export default function App() {
           className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
         >
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span className="select-text">{library.warning}</span>
+          <span className="min-w-0 flex-1 select-text">{library.warning}</span>
+          <CopyButton text={library.warning} />
         </div>
       )}
 
@@ -187,7 +189,8 @@ export default function App() {
           className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
         >
           <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="select-text">{drop.error}</span>
+          <span className="min-w-0 flex-1 select-text">{drop.error}</span>
+          <CopyButton text={drop.error} />
         </div>
       )}
 
@@ -201,6 +204,7 @@ export default function App() {
             <span className="font-semibold">Jobs are unavailable</span>
             <span className="select-text text-muted-foreground">{jobs.error}</span>
           </span>
+          <CopyButton text={jobs.error} className="ml-auto" />
         </div>
       )}
 
@@ -232,51 +236,14 @@ export default function App() {
             />
           )}
 
-          {remux.notice && (
-            <div
-              role="status"
-              className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm"
-            >
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="min-w-0 flex-1 select-text break-words">{remux.notice}</span>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="-my-1 size-7 shrink-0"
-                onClick={remux.dismissNotice}
-                aria-label="Dismiss"
-              >
-                <X aria-hidden />
-              </Button>
-            </div>
-          )}
-
           {remux.error && (
             <div
               role="alert"
               className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
             >
               <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-              <span className="select-text">{remux.error}</span>
-            </div>
-          )}
-
-          {library.notice && (
-            <div
-              role="status"
-              className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm"
-            >
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="min-w-0 flex-1 select-text break-words">{library.notice}</span>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="-my-1 size-7 shrink-0"
-                onClick={library.dismissNotice}
-                aria-label="Dismiss"
-              >
-                <X aria-hidden />
-              </Button>
+              <span className="min-w-0 flex-1 select-text">{remux.error}</span>
+              <CopyButton text={remux.error} />
             </div>
           )}
 
@@ -303,7 +270,8 @@ export default function App() {
               className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
             >
               <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-              <span className="select-text">{error}</span>
+              <span className="min-w-0 flex-1 select-text">{error}</span>
+              <CopyButton text={error} />
             </div>
           )}
         </>
@@ -415,6 +383,7 @@ export default function App() {
           }
         />
       )}
+      <Toaster />
     </div>
   );
 }
@@ -667,6 +636,7 @@ function FileContent({ file, locked, removedCollapsed, analysing, onEdit, onReve
             <span className="font-semibold">{file.name} could not be analysed</span>
             <span className="select-text text-muted-foreground">{file.status.error.message}</span>
           </span>
+          <CopyButton text={file.status.error.message} className="ml-auto" />
         </div>
       );
     case "ready":

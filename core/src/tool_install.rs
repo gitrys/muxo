@@ -730,7 +730,7 @@ impl JobKind for ToolInstallKind {
         let progress = |fraction: Option<f64>, message: &str| {
             if let Err(e) = context.progress(fraction, message) {
                 // Progress is informative; the installation itself goes on.
-                eprintln!("Storing the progress of job {} failed: {e}", context.id());
+                log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
         };
         progress(

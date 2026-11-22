@@ -11,6 +11,7 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
+use muxo_core::logging::{self, LogLevel};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
@@ -491,6 +492,57 @@ fn open_output_dir(settings: State<'_, SharedSettings>) -> Result<(), AppError> 
     platform::open_folder(&dir)
 }
 
+/// The folder of `muxo.log` and `crash.log`; `None` without a data folder.
+struct LogDir(Option<PathBuf>);
+
+/// The log as the settings show it (D33).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LogSettings {
+    pub level: LogLevel,
+    /// Where the log files are; `None` when there is no data folder.
+    pub folder: Option<String>,
+}
+
+#[tauri::command]
+#[specta::specta]
+fn log_settings(
+    settings: State<'_, SharedSettings>,
+    log_dir: State<'_, LogDir>,
+) -> Result<LogSettings, AppError> {
+    Ok(LogSettings {
+        level: lock_settings(&settings).log_level(),
+        folder: log_dir.0.as_ref().map(|dir| dir.display().to_string()),
+    })
+}
+
+/// Saves the level; it applies from the next message on.
+#[tauri::command]
+#[specta::specta]
+fn set_log_level(
+    settings: State<'_, SharedSettings>,
+    level: LogLevel,
+) -> Result<LogLevel, AppError> {
+    let level = lock_settings(&settings).set_log_level(level)?;
+    logging::set_level(level);
+    log::info!("Log level set to {level:?}");
+    Ok(level)
+}
+
+/// Opens the folder of the log files in the file manager.
+#[tauri::command]
+#[specta::specta]
+fn open_log_folder(log_dir: State<'_, LogDir>) -> Result<(), AppError> {
+    let dir = log_dir.0.as_ref().ok_or_else(|| {
+        AppError::InvalidState(
+            "There is no log folder: the data folder is not available.".to_owned(),
+        )
+    })?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AppError::Internal(format!("The log folder could not be made: {e}.")))?;
+    platform::open_folder(dir)
+}
+
 /// Where the TMDB key is: in the keyring, for this session only, or nowhere (D29).
 #[tauri::command]
 #[specta::specta]
@@ -748,7 +800,7 @@ fn apply_theme(app: &AppHandle, theme: Theme) {
         Theme::Dark => Some(tauri::Theme::Dark),
     };
     if let Err(e) = window.set_theme(native) {
-        eprintln!("The window theme could not be set: {e}");
+        log::warn!("The window theme could not be set: {e}");
     }
 }
 
@@ -782,12 +834,12 @@ fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
                     }
                 });
             if let Err(e) = placed {
-                eprintln!("The window could not be put back where it was: {e}");
+                log::warn!("The window could not be put back where it was: {e}");
             }
         }
     }
     if let Err(e) = window.show() {
-        eprintln!("The window could not be shown: {e}");
+        log::warn!("The window could not be shown: {e}");
     }
 }
 
@@ -821,7 +873,7 @@ fn save_window(window: &tauri::Window) {
         }
     };
     if let Err(e) = settings.set_window(state) {
-        eprintln!("The window position could not be saved: {e}");
+        log::warn!("The window position could not be saved: {e}");
     }
 }
 
@@ -907,7 +959,7 @@ fn start_jobs(
     let app = app.clone();
     JobManager::start(db, kinds, move |snapshot| {
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
-            eprintln!("Sending JobsChanged failed: {e}");
+            log::warn!("Sending JobsChanged failed: {e}");
         }
     })
 }
@@ -920,7 +972,7 @@ fn retry_after_install(app: &AppHandle, library: SharedLibrary) -> OnInstalled {
         // A job left queued by the last session can finish before `setup` has stored the job
         // system. Skipping is safe then: the start analyses such failures again anyway.
         let Some(jobs) = app.try_state::<Jobs>() else {
-            eprintln!("Not analysing again after the installation: the job system is not ready.");
+            log::info!("Not analysing again after the installation: the job system is not ready.");
             return;
         };
         analyse_tool_failures_again(&app, &jobs, Arc::clone(&library));
@@ -957,7 +1009,7 @@ fn start_tmdb_lookup(jobs: &Jobs, library: &SharedLibrary, secrets: &Secrets) {
     };
     let queued = tmdb::enqueue_lookup(manager, &library::lock(library), secrets);
     if let Err(e) = queued {
-        eprintln!("The TMDB lookup could not be queued: {e}");
+        log::warn!("The TMDB lookup could not be queued: {e}");
     }
 }
 
@@ -969,7 +1021,7 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
         .manager()
         .and_then(|manager| analysis::enqueue_analysis(manager, &files));
     if let Err(e) = queued {
-        eprintln!("Analysing without the job system: {e}");
+        log::warn!("Analysing without the job system: {e}");
         let notify = library_notifier(app);
         // Managed before the first analysis in `setup`; the automatic search is the fallback.
         let locator = app.try_state::<SharedTools>().map_or_else(
@@ -993,7 +1045,7 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
 fn emit_library(app: &AppHandle, snapshot: LibrarySnapshot) {
     if let Err(e) = LibraryChanged(snapshot).emit(app) {
         // No log file yet (comes with the logging setting); stderr shows it during development.
-        eprintln!("Sending LibraryChanged failed: {e}");
+        log::warn!("Sending LibraryChanged failed: {e}");
     }
 }
 
@@ -1050,6 +1102,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_tmdb_limits,
             appearance,
             set_appearance,
+            log_settings,
+            set_log_level,
+            open_log_folder,
             jobs_snapshot,
             cancel_job,
             retry_job,
@@ -1067,6 +1122,10 @@ pub fn run() {
         Ok(dir) => {
             let log_dir = dir.join("logs");
             crash_log::install(log_dir.clone());
+            // At the default level until the settings are read (D33).
+            if let Err(e) = logging::install(&log_dir, LogLevel::default()) {
+                eprintln!("Messages are not logged to a file: {e}");
+            }
             Some(log_dir)
         }
         Err(e) => {
@@ -1074,6 +1133,8 @@ pub fn run() {
             None
         }
     };
+    log::info!("Muxo {} started", env!("CARGO_PKG_VERSION"));
+    let managed_log_dir = LogDir(log_dir.clone());
     let builder = specta_builder();
 
     let result = tauri::Builder::default()
@@ -1089,6 +1150,7 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             let handle = app.handle();
+            app.manage(managed_log_dir);
 
             // The TMDB key from the system keyring (D29), for the lookup job and the settings.
             let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore)));
@@ -1100,9 +1162,10 @@ pub fn run() {
                     let (library, to_analyze) = Library::load(Arc::clone(&db))
                         .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
                     let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {
-                        eprintln!("The settings could not be read: {e}");
+                        log::error!("The settings could not be read: {e}");
                         Settings::in_memory()
                     });
+                    logging::set_level(settings.log_level());
                     tools.set_folders(settings.tool_folders().clone());
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
@@ -1138,7 +1201,7 @@ pub fn run() {
             app.manage(tools);
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.
-                eprintln!("The job system could not start: {e}");
+                log::error!("The job system could not start: {e}");
             }
             app.manage(Jobs(jobs));
             app.manage(Arc::clone(&library));

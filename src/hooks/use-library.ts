@@ -9,6 +9,7 @@ import {
   type MoveDirection,
   type TrackChange_Deserialize,
 } from "@/bindings";
+import { showToast } from "@/lib/toasts";
 
 const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null };
 
@@ -59,7 +60,6 @@ export function describeReanalysed(queued: number, requested: number): string {
 export function useLibrary() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot_Serialize>(EMPTY);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [analysisMs, setAnalysisMs] = useState<number | null>(null);
   // Start of the last "add", to measure how long the analysis took.
   const analysisStart = useRef<number | null>(null);
@@ -110,13 +110,12 @@ export function useLibrary() {
   const addPaths = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
     setError(null);
-    setNotice(null);
     analysisStart.current = performance.now();
     setAnalysisMs(null);
     try {
       const result = await commands.addPaths(paths);
       if (result.status === "ok") {
-        setNotice(describeAdded(result.data));
+        showToast(describeAdded(result.data), result.data.skipped.length > 0 ? "warning" : "info");
         if (result.data.added === 0) analysisStart.current = null;
       } else {
         analysisStart.current = null;
@@ -172,11 +171,10 @@ export function useLibrary() {
   const clearDone = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
     setError(null);
-    setNotice(null);
     try {
       const result = await commands.removeFiles(paths);
       if (result.status === "ok") {
-        setNotice(
+        showToast(
           `Removed ${plural(result.data, "done file", "done files")} from the list. The files on disk stay.`,
         );
       } else {
@@ -190,13 +188,12 @@ export function useLibrary() {
   const reanalyzeFiles = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
     setError(null);
-    setNotice(null);
     analysisStart.current = performance.now();
     setAnalysisMs(null);
     try {
       const result = await commands.reanalyzeFiles(paths);
       if (result.status === "ok") {
-        setNotice(describeReanalysed(result.data, paths.length));
+        showToast(describeReanalysed(result.data, paths.length), result.data === 0 ? "warning" : "info");
         if (result.data === 0) analysisStart.current = null;
       } else {
         analysisStart.current = null;
@@ -287,8 +284,6 @@ export function useLibrary() {
     warning: snapshot.warning,
     rulesNotice: snapshot.rulesNotice,
     error,
-    notice,
-    dismissNotice: () => setNotice(null),
     analysisMs,
     addPaths,
     addFolder,

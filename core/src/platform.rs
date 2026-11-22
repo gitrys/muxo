@@ -400,6 +400,11 @@ where
             }
         }
     };
+    log::debug!(
+        "{display} ended with exit code {:?} after {} ms",
+        status.code(),
+        started.elapsed().as_millis()
+    );
 
     Ok(ProcessOutput {
         exit_code: status.code(),
@@ -480,6 +485,7 @@ where
         }
     };
 
+    log::debug!("{display} ended with exit code {:?}", status.code());
     let stdout = stdout.map(join_reader).unwrap_or_default();
     // The reader has ended, so every line it sent is in the channel now.
     for line in received.try_iter() {

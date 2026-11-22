@@ -270,3 +270,20 @@ fn appearance_and_window_survive_a_restart() {
         Appearance::default()
     );
 }
+
+#[test]
+fn the_log_level_survives_a_restart() {
+    use muxo_core::logging::LogLevel;
+    let dir = TempDir::new("settings-log-level");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.log_level(), LogLevel::Info);
+    assert_eq!(
+        settings.set_log_level(LogLevel::Debug).unwrap(),
+        LogLevel::Debug
+    );
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().log_level(),
+        LogLevel::Debug
+    );
+}

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { Job_Serialize, QuickEdit_Serialize } from "@/bindings";
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { QUICK_EDIT_BLOCKER_TEXT, isQuickEdit, remuxBatch, type FileRemux } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
@@ -257,6 +258,7 @@ export function FileRemuxNotice({
             <RotateCcw aria-hidden />
             Retry
           </Button>
+          {remux.job.error && <CopyButton text={remux.job.error} />}
         </div>
       );
     }

@@ -225,7 +225,7 @@ impl JobKind for QuickEditKind {
         let mkvpropedit = self.tools.find(&tools::MKVPROPEDIT)?;
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         if let Err(e) = context.progress(None, &format!("Editing {name} in place…")) {
-            eprintln!("Storing the progress of job {} failed: {e}", context.id());
+            log::warn!("Storing the progress of job {} failed: {e}", context.id());
         }
 
         let file = PathBuf::from(&params.path);

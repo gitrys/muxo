@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { commands } from "@/bindings";
+import { commands, type RemuxStarted } from "@/bindings";
 import { describeQuickEditStarted, describeRemuxStarted } from "@/lib/remux-jobs";
+import { showToast, type ToastTone } from "@/lib/toasts";
+
+/** A warning when a file was skipped or none started: it stays until closed (D33). */
+function startedTone(result: RemuxStarted): ToastTone {
+  return result.queued === 0 || result.skipped.length > 0 ? "warning" : "info";
+}
 
 /**
  * The remux from the window's side (D27): the output folder, starting the remux of files and
@@ -10,7 +16,6 @@ import { describeQuickEditStarted, describeRemuxStarted } from "@/lib/remux-jobs
  */
 export function useRemux() {
   const [outputDir, setOutputDir] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,11 +64,10 @@ export function useRemux() {
   const remux = useCallback(
     async (paths: string[] | null) => {
       setError(null);
-      setNotice(null);
       if (outputDir === null && (await chooseOutputDir()) === null) return;
       try {
         const result = await commands.remuxFiles(paths);
-        if (result.status === "ok") setNotice(describeRemuxStarted(result.data));
+        if (result.status === "ok") showToast(describeRemuxStarted(result.data), startedTone(result.data));
         else setError(result.error.message);
       } catch (e: unknown) {
         setError(`The remux could not start: ${String(e)}`);
@@ -75,10 +79,9 @@ export function useRemux() {
   /** Edits the given files in place with mkvpropedit (D28); asked for in the window first. */
   const quickEdit = useCallback(async (paths: string[]) => {
     setError(null);
-    setNotice(null);
     try {
       const result = await commands.quickEditFiles(paths);
-      if (result.status === "ok") setNotice(describeQuickEditStarted(result.data));
+      if (result.status === "ok") showToast(describeQuickEditStarted(result.data), startedTone(result.data));
       else setError(result.error.message);
     } catch (e: unknown) {
       setError(`Editing in place could not start: ${String(e)}`);
@@ -107,9 +110,7 @@ export function useRemux() {
 
   return {
     outputDir,
-    notice,
     error,
-    dismissNotice: () => setNotice(null),
     chooseOutputDir,
     openOutputDir,
     quickEdit,

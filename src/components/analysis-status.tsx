@@ -1,5 +1,6 @@
 import { CircleAlert, LoaderCircle, RotateCcw, X } from "lucide-react";
 import type { Job_Serialize } from "@/bindings";
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -83,6 +84,7 @@ export function AnalysisStatus({ job, pending, onCancel, onRetry }: AnalysisStat
         <RotateCcw aria-hidden />
         Retry
       </Button>
+      {job.state === "failed" && job.error && <CopyButton text={job.error} />}
     </div>
   );
 }

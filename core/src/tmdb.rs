@@ -526,7 +526,13 @@ impl Tmdb {
             }
             *last = Some(Instant::now());
         }
-        self.transport.get(path, query, key)
+        // Only the API path goes to the log: the query holds the title and, for a v3 key, the key.
+        let answer = self.transport.get(path, query, key);
+        match &answer {
+            Ok((status, _)) => log::debug!("TMDB {path}: HTTP {status}"),
+            Err(e) => log::warn!("TMDB {path}: {e}"),
+        }
+        answer
     }
 
     /// A fresh cached answer: `Some(Some(match))`, `Some(None)` for a cached "not found", `None`
@@ -773,7 +779,7 @@ impl JobKind for TmdbLookupKind {
                 Some(done as f64 / total as f64),
                 &format!("Looked up {done} of {total} on TMDB"),
             ) {
-                eprintln!("Storing the progress of job {} failed: {e}", context.id());
+                log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
             let now = now_ms();
             let found = self.tmdb.lookup(&key, query, now)?;

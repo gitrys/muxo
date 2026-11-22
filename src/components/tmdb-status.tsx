@@ -1,5 +1,6 @@
 import { CircleAlert, Info, LoaderCircle, RotateCcw, X } from "lucide-react";
 import type { Job_Serialize } from "@/bindings";
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 
 /** Job kind of the TMDB lookup (core: tmdb::JOB_KIND, D29). */
@@ -50,6 +51,7 @@ export function TmdbStatus({
         <RotateCcw aria-hidden />
         Retry
       </Button>
+      {job.error && <CopyButton text={job.error} />}
     </div>
   );
 }

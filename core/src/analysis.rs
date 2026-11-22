@@ -59,7 +59,7 @@ pub fn analyze_file(
             Ok(counts) => ffprobe::fill_missing_cues(&mut tracks, &counts),
             Err(error @ AppError::Cancelled(_)) => return Err(error),
             // No log file yet; stderr shows it in development, the table shows "unknown".
-            Err(error) => eprintln!("Counting subtitles of {} failed: {error}", file.display()),
+            Err(error) => log::warn!("Counting subtitles of {} failed: {error}", file.display()),
         }
     }
     Ok(tracks)
@@ -157,7 +157,7 @@ impl JobKind for AnalyzeKind {
         let tools = AnalysisTools::find(&self.tools);
         let progress = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {
-                eprintln!("Storing the progress of job {} failed: {e}", context.id());
+                log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
         };
         progress(0.0, "Starting the analysis…");

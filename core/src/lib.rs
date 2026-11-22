@@ -11,6 +11,7 @@ pub mod ffprobe;
 pub mod jobs;
 pub mod language;
 pub mod library;
+pub mod logging;
 pub mod mkvmerge;
 pub mod platform;
 pub mod proposal;

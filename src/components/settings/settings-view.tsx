@@ -12,6 +12,7 @@ import { DuplicatesEditor } from "./duplicates-editor";
 import { ExclusionsSettings } from "./exclusions-settings";
 import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
+import { LoggingSettings } from "./logging-settings";
 import { ProfilesEditor } from "./profiles-editor";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
 import { TmdbSettings } from "./tmdb-settings";
@@ -20,10 +21,10 @@ import { TrackNamesEditor } from "./track-names-editor";
 
 type Rules = ReturnType<typeof useRules>;
 
-/** A page of the settings: one of the rule pages, or one that saves on its own (D29–D32). */
+/** A page of the settings: one of the rule pages, or one that saves on its own (D29–D33). */
 export type SettingsPage = RulePage | OtherPage;
 
-type OtherPage = "exclusions" | "tmdb" | "tools" | "appearance" | "keyboard";
+type OtherPage = "exclusions" | "tmdb" | "tools" | "appearance" | "keyboard" | "logging";
 
 /** The pages outside the rules, in the order of their groups in the navigation. */
 const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: string }[] = [
@@ -58,6 +59,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     group: "App",
     title: "Keyboard",
     description: "The keys of the file list, the track table and the fields.",
+  },
+  {
+    id: "logging",
+    group: "App",
+    title: "Logging",
+    description: "What Muxo writes to its log file, to find out what happened when something goes wrong.",
   },
 ];
 
@@ -217,6 +224,8 @@ function OtherPageContent({
       return <AppearanceSettings appearance={appearance} />;
     case "keyboard":
       return <KeyboardSettings />;
+    case "logging":
+      return <LoggingSettings />;
   }
 }
 

@@ -402,7 +402,7 @@ impl Inner {
         match self.snapshot() {
             Ok(snapshot) => (self.notify)(snapshot),
             // No log file yet (comes with the logging setting); stderr shows it in development.
-            Err(e) => eprintln!("Reading the jobs failed: {e}"),
+            Err(e) => log::error!("Reading the jobs failed: {e}"),
         }
     }
 
@@ -483,7 +483,7 @@ impl Inner {
                     Ok(None) => break,
                     Err(e) => {
                         // Retried on the next wake (new job, retry); the job stays queued.
-                        eprintln!("Starting the next job failed: {e}");
+                        log::error!("Starting the next job failed: {e}");
                         break;
                     }
                 }
@@ -529,6 +529,7 @@ impl Inner {
     }
 
     fn run(&self, job: Claimed) {
+        log::info!("Job {} ({}) started", job.id, job.kind);
         let context = JobContext {
             id: job.id,
             cancel: &job.cancel,
@@ -573,6 +574,10 @@ impl Inner {
             ),
             Err(e) => (JobState::Failed, None, None, Some(e.to_string())),
         };
+        match &error {
+            Some(error) => log::warn!("Job {} ({}) failed: {error}", job.id, job.kind),
+            None => log::info!("Job {} ({}) {}", job.id, job.kind, state.as_str()),
+        }
 
         let mut worker = self.lock_worker();
         let stored = self.db.write(|t| {
@@ -587,7 +592,7 @@ impl Inner {
         drop(worker);
         if let Err(e) = stored {
             // The job stays "running" in the database and becomes "interrupted" on the next start.
-            eprintln!("Storing the result of job {} failed: {e}", job.id);
+            log::error!("Storing the result of job {} failed: {e}", job.id);
         }
         self.publish();
     }

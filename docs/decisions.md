@@ -563,3 +563,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Pfeiltasten der Dateiliste wirken jetzt nur ohne Strg/Alt (vorher auch mit), wie in der Liste beschrieben.
   - Ob WebKitGTK unter Linux die Titelleiste mit `set_theme` umfärbt, zeigt der Fenstertest; die Seite selbst schaltet unabhängig davon.
   - Bei Bildschirmen mit verschiedener Skalierung kann ein wiederhergestelltes Fenster etwas anders groß sein; gespeichert wird in physischen Pixeln.
+
+## D33 – Logdatei, Meldungen, Rückfragen (MVP 7d)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - **Logdatei** `logs/muxo.log` im Datenordner, eine Zeile je Meldung mit UTC-Zeit, Stufe und Quelle. Über das Crate `log` (ohnehin über Tauri im Baum) und einen eigenen kleinen Logger in `core/src/logging.rs`, ohne weitere Dependency. Stufen Error, Warn, Info (Standard), Debug, gespeichert in `settings` (Schlüssel `log_level`) und sofort wirksam. Muxos eigene Meldungen ab der gewählten Stufe, die der Bibliotheken (Tauri, ureq, zbus …) nur ab Warn, damit Debug die Datei nicht mit ihnen füllt. Ab 5 MB wird die Datei nach `muxo.log.1` verschoben (die ältere fällt weg). `crash.log` für Panics bleibt (D20).
+  - **Was geloggt wird:** Start und Ende jedes Jobs (Info, Fehler als Warn), die bisherigen `eprintln!`-Meldungen, auf Debug jeder Programmlauf (Programm, Exit-Code, Dauer) und jede TMDB-Anfrage nur mit dem API-Pfad und dem HTTP-Status; nie der Key und nie der Titel (ein Test prüft es).
+  - **Meldungen** (Entscheidung des Nutzers „Toasts + Copy“): Was eine Aktion begonnen oder getan hat („Added 3 files.“, „Remuxing 2 files.“), erscheint als Toast unten rechts; eine Info verschwindet nach 6 Sekunden, eine Warnung (etwas übersprungen oder nichts begonnen) bleibt bis zum Schließen und hat „Copy“. Höchstens vier Toasts zugleich. Fehler bleiben an ihrer Stelle (Banner, Hinweise, Job-Fehler) und bekommen „Copy“.
+  - **Rückfragen in der App** (Inventar 11.9): schon erfüllt, ohne Code: Quick-Edit, „Reset to defaults“ und das Entfernen (zweimal Entf) fragen in der App; System-Dialoge gibt es nur für die Datei- und Ordnerwahl.
+  - Settings › App › Logging mit der Stufe und „Open log folder“.
+- **Begründung:** Inventar 11.10, 11.6, 11.9; Fehler sollen sich nachvollziehen und melden lassen.
+- **Folgen:**
+  - Der Logger startet vor dem Lesen der Einstellungen mit Info und übernimmt dann die gespeicherte Stufe.
+  - In Entwicklungs-Builds gehen die Zeilen zusätzlich ins Terminal.
+  - Pfade stehen im Log (lokale Datei); wer es weitergibt, sieht sie.

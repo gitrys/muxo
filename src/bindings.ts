@@ -150,6 +150,11 @@ export const commands = {
 	appearance: (options?: InvokeOptions) => typedError<Appearance, AppError>(__TAURI_INVOKE("appearance", undefined, options)),
 	/**  Saves the look; the theme also goes to the window frame. The page itself switches its colours. */
 	setAppearance: (appearance: Appearance, options?: InvokeOptions) => typedError<Appearance, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
+	logSettings: (options?: InvokeOptions) => typedError<LogSettings_Serialize, AppError>(__TAURI_INVOKE("log_settings", undefined, options)),
+	/**  Saves the level; it applies from the next message on. */
+	setLogLevel: (level: LogLevel, options?: InvokeOptions) => typedError<LogLevel, AppError>(__TAURI_INVOKE("set_log_level", { level }, options)),
+	/**  Opens the folder of the log files in the file manager. */
+	openLogFolder: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_log_folder", undefined, options)),
 	/**
 	 *  All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
 	 *  when the database could not be opened at start.
@@ -494,6 +499,26 @@ export type LibrarySnapshot_Serialize = {
 	warning: string | null,
 	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
 	rulesNotice: string | null,
+};
+
+/**  From which level on messages are written (D33). */
+export type LogLevel = "error" | "warn" | "info" | "debug";
+
+/**  The log as the settings show it (D33). */
+export type LogSettings = LogSettings_Serialize | LogSettings_Deserialize;
+
+/**  The log as the settings show it (D33). */
+export type LogSettings_Deserialize = {
+	level: LogLevel,
+	/**  Where the log files are; `None` when there is no data folder. */
+	folder?: string | null,
+};
+
+/**  The log as the settings show it (D33). */
+export type LogSettings_Serialize = {
+	level: LogLevel,
+	/**  Where the log files are; `None` when there is no data folder. */
+	folder: string | null,
 };
 
 /**  Which way a track moves among the kept tracks of its kind. */

@@ -142,11 +142,11 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 11.3 | UI-Zoom mit Strg+Mausrad und Zoom-Anzeige | `use-ctrl-wheel-zoom.ts`, `zoom-indicator.tsx` | Später | |
 | 11.4 | Fenstergröße und -position merken, Mindestgröße | `ui-window-card.tsx`, `window`-Config | MVP | Mindestgröße 800×600 seit dem Grundgerüst; in 7c Größe, Position und „maximiert“ beim Schließen gespeichert, wiederhergestellt nur auf einem vorhandenen Bildschirm (D32) |
 | 11.5 | Übersicht der Tastenkürzel in den Einstellungen | `keyboard-shortcuts-card.tsx` | MVP | Eine Liste für Anzeige und Verhalten, wie in der alten App; in 7c `src/lib/shortcuts.ts`, Seite Settings › Keyboard (D32) |
-| 11.6 | Meldungen in der App (Toasts) mit Fehlertext zum Kopieren | `toast-viewer.tsx`, `toast-copy-text.ts` | MVP | |
+| 11.6 | Meldungen in der App (Toasts) mit Fehlertext zum Kopieren | `toast-viewer.tsx`, `toast-copy-text.ts` | MVP | In 7d: Erfolgsmeldungen als Toasts unten rechts (Info verschwindet nach 6 s, Warnung bleibt mit „Copy“), Fehler bleiben an ihrer Stelle mit „Copy“ (D33) |
 | 11.7 | Meldungsverlauf, Dauer und Größe einstellbar | `notifications-card.tsx`, `notification-db.ts` | Später | |
 | 11.8 | Desktop-Benachrichtigungen des Systems | `enable_native` | Später | |
-| 11.9 | Rückfragen in der App statt System-Dialogen | `in-app-confirm-host.tsx` | MVP | |
-| 11.10 | Logdatei mit einstellbarer Stufe, Log-Ordner öffnen | `logging-card.tsx`, `open-log-folder` | MVP | |
+| 11.9 | Rückfragen in der App statt System-Dialogen | `in-app-confirm-host.tsx` | MVP | Erfüllt: Rückfragen stehen in der App (Quick-Edit, Reset, Entfernen per zweimal Entf); System-Dialoge nur für Datei- und Ordnerwahl (D33) |
+| 11.10 | Logdatei mit einstellbarer Stufe, Log-Ordner öffnen | `logging-card.tsx`, `open-log-folder` | MVP | In 7d: `logs/muxo.log` im Datenordner, Stufen Error/Warn/Info/Debug, ab 5 MB nach `muxo.log.1`, Settings › Logging mit „Open log folder“ (D33) |
 | 11.11 | Protokoll der Nutzeraktionen | `action_logging_enabled` | Später | |
 | 11.12 | Suche in den Einstellungen, Hilfe-Tooltips je Einstellung | `settings-sections.ts`, `setting-help-tooltip.tsx` | Später | |
 

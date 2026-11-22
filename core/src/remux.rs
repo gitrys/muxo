@@ -346,7 +346,7 @@ impl JobKind for RemuxKind {
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let report = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {
-                eprintln!("Storing the progress of job {} failed: {e}", context.id());
+                log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
         };
         report(0.0, &format!("Remuxing {name}…"));

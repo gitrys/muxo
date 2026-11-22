@@ -422,3 +422,47 @@ fn the_limits_set_how_long_answers_are_kept() {
     assert_eq!(tmdb.lookup(&key(), &nothing, 1).unwrap(), None);
     assert_eq!(fake.paths().len(), 6);
 }
+
+/// Every log message of this test process, for checking that the key never shows (D33).
+static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Capture;
+
+impl log::Log for Capture {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        LOGGED
+            .lock()
+            .unwrap()
+            .push(format!("{} {}", record.target(), record.args()));
+    }
+
+    fn flush(&self) {}
+}
+
+#[test]
+fn the_key_never_goes_to_the_log() {
+    static CAPTURE: Capture = Capture;
+    // Only this test installs a logger in this process.
+    log::set_logger(&CAPTURE).unwrap();
+    log::set_max_level(log::LevelFilter::Debug);
+
+    let fake = Fake::answering(&[(200, INCEPTION), (401, "{}")]);
+    let tmdb = Tmdb::new(fake, None);
+    tmdb.lookup(&key(), &film("Inception", Some(2010)), 0)
+        .unwrap();
+    assert!(tmdb.lookup(&key(), &film("Heat", Some(1995)), 0).is_err());
+
+    let logged = LOGGED.lock().unwrap().clone();
+    assert!(
+        logged.iter().any(|line| line.contains("/search/movie")),
+        "the requests are logged: {logged:?}"
+    );
+    for line in &logged {
+        assert!(!line.contains("0123456789abcdef"), "{line}");
+        assert!(!line.contains("Inception"), "titles stay out too: {line}");
+    }
+}

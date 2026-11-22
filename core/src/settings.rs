@@ -13,6 +13,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::logging::LogLevel;
 use crate::scan::Exclusions;
 use crate::tmdb::TmdbLimits;
 use crate::tools::{self, ToolFolders, ToolPackage};
@@ -32,6 +33,7 @@ const TMDB_LIMITS: &str = "tmdb_limits";
 const EXCLUSIONS: &str = "exclusions";
 const APPEARANCE: &str = "appearance";
 const WINDOW: &str = "window";
+const LOG_LEVEL: &str = "log_level";
 
 /// Light or dark (Inventar 11.1, D32); `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -69,6 +71,7 @@ pub struct Settings {
     exclusions: Exclusions,
     appearance: Appearance,
     window: Option<WindowState>,
+    log_level: LogLevel,
 }
 
 impl Settings {
@@ -91,6 +94,7 @@ impl Settings {
             .unwrap_or_default();
         let appearance = read::<Appearance>(&db, APPEARANCE)?.unwrap_or_default();
         let window = read::<WindowState>(&db, WINDOW)?;
+        let log_level = read::<LogLevel>(&db, LOG_LEVEL)?.unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -99,6 +103,7 @@ impl Settings {
             exclusions,
             appearance,
             window,
+            log_level,
         })
     }
 
@@ -193,6 +198,17 @@ impl Settings {
         self.write(WINDOW, &window)?;
         self.window = Some(window);
         Ok(())
+    }
+
+    /// From which level on the log file takes messages (D33).
+    pub fn log_level(&self) -> LogLevel {
+        self.log_level
+    }
+
+    pub fn set_log_level(&mut self, level: LogLevel) -> Result<LogLevel, AppError> {
+        self.write(LOG_LEVEL, &level)?;
+        self.log_level = level;
+        Ok(level)
     }
 
     /// Saves one setting; without a database only the memory changes.
