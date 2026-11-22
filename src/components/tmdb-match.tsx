@@ -4,6 +4,7 @@ import type { LibraryFile_Serialize, TmdbOption_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import { describeMatch, matchLanguage, matchTone, percentOf, tmdbOfFile, yearOf } from "@/lib/tmdb-match";
+import { messageOf } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 
 type Tmdb = ReturnType<typeof useTmdb>;
@@ -12,8 +13,6 @@ const TONE_TEXT = { good: "text-success", fair: "text-warning", poor: "text-mute
 const TONE_BAR = { good: "bg-success", fair: "bg-warning", poor: "bg-muted-foreground/50" } as const;
 const FIELD =
   "h-7 rounded-md border bg-background px-2 text-xs placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
-
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * The file's TMDB match in the details (D29, 6b): what TMDB gave (for the whole series of an
