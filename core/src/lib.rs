@@ -14,6 +14,7 @@ pub mod library;
 pub mod mkvmerge;
 pub mod platform;
 pub mod proposal;
+pub mod quick_edit;
 pub mod remux;
 pub mod rules;
 pub mod scan;

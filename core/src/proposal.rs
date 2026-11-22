@@ -82,9 +82,80 @@ pub struct Proposal {
     /// Kept audio and subtitle tracks without a language, in the proposed order: the remux writes
     /// them as undetermined (Inventar 6.6).
     pub unknown_languages: Vec<u32>,
+    /// Whether mkvpropedit can write the proposal into the file itself (Quick-Edit, D28).
+    pub quick_edit: QuickEdit,
     /// Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
     /// the removed ones in the same order.
     pub tracks: Vec<TrackProposal>,
+}
+
+/// Why mkvpropedit cannot write the proposal into the file (D28): it only sets names, languages
+/// and flags, it cannot remove or reorder tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum QuickEditBlocker {
+    /// A track is removed: only a remux can do that.
+    Removed,
+    /// The kept tracks are not in the file's order.
+    Moved,
+    /// No name, language or flag differs from the file.
+    Nothing,
+}
+
+impl QuickEditBlocker {
+    pub fn text(self) -> &'static str {
+        match self {
+            QuickEditBlocker::Removed => "tracks are removed, which needs a remux",
+            QuickEditBlocker::Moved => "tracks are reordered, which needs a remux",
+            QuickEditBlocker::Nothing => "nothing to change",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickEdit {
+    /// Tracks whose name, language or flags the proposal changes against the file.
+    pub changed: u32,
+    /// `None`: Quick-Edit can write the proposal.
+    pub blocker: Option<QuickEditBlocker>,
+}
+
+/// True if the proposal gives `track` another name, language or flag than the file has, among
+/// the values a remux or Quick-Edit writes for its kind (forced for subtitles, hearing impaired
+/// and commentary for audio and subtitles).
+pub fn writes_change(proposed: &TrackProposal, track: &Track) -> bool {
+    let flags = track.flags;
+    let media = matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles);
+    proposed.language.value != proposed.language.in_file
+        || proposed.name.value != proposed.name.in_file
+        || proposed.default.value != flags.default
+        || proposed.enabled.value != flags.enabled
+        || proposed.original.value != flags.original
+        || (track.kind == TrackKind::Subtitles && proposed.forced.value != flags.forced)
+        || (media && proposed.hearing_impaired.value != flags.hearing_impaired)
+        || (media && proposed.commentary.value != flags.commentary)
+}
+
+/// Whether Quick-Edit can write `proposed` (in the proposed order) into a file with `tracks`.
+fn quick_edit_of(proposed: &[TrackProposal], tracks: &[&Track]) -> QuickEdit {
+    let track_of = |id: u32| tracks.iter().find(|t| t.id == id).copied();
+    let changed = proposed
+        .iter()
+        .filter(|p| p.keep && track_of(p.id).is_some_and(|t| writes_change(p, t)))
+        .count();
+    let changed = u32::try_from(changed).unwrap_or(u32::MAX);
+    let in_file_order = proposed.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let blocker = if proposed.iter().any(|p| !p.keep) {
+        Some(QuickEditBlocker::Removed)
+    } else if !in_file_order {
+        Some(QuickEditBlocker::Moved)
+    } else if changed == 0 {
+        Some(QuickEditBlocker::Nothing)
+    } else {
+        None
+    };
+    QuickEdit { changed, blocker }
 }
 
 impl TrackProposal {
@@ -261,7 +332,9 @@ pub fn propose_with(
             proposal.position_manual = by_hand(i).is_some();
             proposal
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let file_tracks: Vec<&Track> = infos.iter().map(|info| info.track).collect();
+    let quick_edit = quick_edit_of(&tracks, &file_tracks);
 
     Proposal {
         profile: profile.map(|p| p.name.clone()),
@@ -271,6 +344,7 @@ pub fn propose_with(
         edit_count: edits.count(),
         warnings,
         unknown_languages,
+        quick_edit,
         tracks,
     }
 }
@@ -875,6 +949,7 @@ fn sample_track(
         },
         cues: None,
         cues_estimated: false,
+        number: None,
     }
 }
 
@@ -1376,6 +1451,7 @@ mod tests {
             },
             cues: None,
             cues_estimated: false,
+            number: None,
         }
     }
 
@@ -1863,6 +1939,65 @@ mod tests {
             &edited(tracks, changes),
             "",
         )
+    }
+
+    #[test]
+    fn quick_edit_needs_all_tracks_in_file_order_and_a_change() {
+        let tracks = [
+            video(),
+            audio(1, "en"),
+            audio(2, "de"),
+            sub(3, "en", "Full"),
+        ];
+        // The default rules remove French audio from an English file: only a remux helps.
+        let mut english = tracks.clone();
+        english[1].flags.original = true;
+        english[2] = audio(2, "fr");
+        let p = propose(&english, &RuleSet::default());
+        assert!(!get(&p, 2).keep);
+        assert_eq!(p.quick_edit.blocker, Some(QuickEditBlocker::Removed));
+
+        // Without profiles every track stays in its place; the names from the templates differ.
+        let keep_all = RuleSet {
+            profiles: Vec::new(),
+            ..RuleSet::default()
+        };
+        let p = propose_with(&tracks, &keep_all, None, &FileEdits::default(), "Film");
+        assert_eq!(p.quick_edit.blocker, None);
+        assert_eq!(p.quick_edit.changed, 4, "every track gets a template name");
+
+        // Moved by hand: mkvpropedit cannot reorder.
+        let moved = edited(&tracks, &[]);
+        let mut moved = moved;
+        moved.set_order(&tracks, TrackKind::Audio, vec![2, 1]);
+        let p = propose_with(&tracks, &keep_all, None, &moved, "Film");
+        assert_eq!(p.quick_edit.blocker, Some(QuickEditBlocker::Moved));
+
+        // Every name as in the file: nothing to write.
+        let same = edited(
+            &tracks,
+            &[
+                (0, TrackChange::Name(Some(String::new()))),
+                (1, TrackChange::Name(Some(String::new()))),
+                (2, TrackChange::Name(Some(String::new()))),
+                (3, TrackChange::Name(Some("Full".to_owned()))),
+            ],
+        );
+        let p = propose_with(&tracks, &keep_all, None, &same, "Film");
+        assert_eq!(p.quick_edit.changed, 0, "{:?}", p.tracks);
+        assert_eq!(p.quick_edit.blocker, Some(QuickEditBlocker::Nothing));
+
+        // One flag by hand is a change Quick-Edit can write.
+        let mut flag = same.clone();
+        flag.change(&tracks, 3, TrackChange::Forced(Some(true)));
+        let p = propose_with(&tracks, &keep_all, None, &flag, "Film");
+        assert_eq!(
+            p.quick_edit,
+            QuickEdit {
+                changed: 1,
+                blocker: None
+            }
+        );
     }
 
     #[test]

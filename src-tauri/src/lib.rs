@@ -12,6 +12,7 @@ use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
+use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::SkippedPath;
@@ -277,6 +278,20 @@ fn set_output_dir(settings: State<'_, SharedSettings>, path: String) -> Result<S
     Ok(dir.to_string_lossy().into_owned())
 }
 
+/// Queues a Quick-Edit job per file (Flow 4, D28): mkvpropedit writes the proposal into the file
+/// itself. Files it cannot do are skipped with the reason.
+#[tauri::command]
+#[specta::specta]
+fn quick_edit_files(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    paths: Vec<String>,
+) -> Result<RemuxStarted, AppError> {
+    let jobs = jobs.manager()?;
+    let guard = library::lock(&library);
+    quick_edit::enqueue_quick_edit(jobs, &guard, &paths)
+}
+
 /// Queues a remux job per file (Flow 3): the given files, or with `null` all analysed files that
 /// are not remuxed and not already in a remux. Needs an output folder.
 #[tauri::command]
@@ -496,6 +511,11 @@ fn start_jobs(
             analysis::default_workers(),
         )),
         Arc::new(RemuxKind::new(
+            Arc::clone(&library),
+            platform::default_tool_roots(),
+            library_notifier(app),
+        )),
+        Arc::new(QuickEditKind::new(
             library,
             platform::default_tool_roots(),
             library_notifier(app),
@@ -602,6 +622,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             output_dir,
             set_output_dir,
             remux_files,
+            quick_edit_files,
             reveal_remuxed,
             open_output_dir,
             reveal_file,

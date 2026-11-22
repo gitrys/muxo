@@ -1,8 +1,19 @@
-import type { ReactNode } from "react";
-import { CircleAlert, CircleCheck, Clock, FolderOpen, LoaderCircle, RotateCcw, Shuffle, TriangleAlert, X } from "lucide-react";
-import type { Job_Serialize } from "@/bindings";
+import { useState, type ReactNode } from "react";
+import {
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  FolderOpen,
+  LoaderCircle,
+  PencilLine,
+  RotateCcw,
+  Shuffle,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import type { Job_Serialize, QuickEdit_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { remuxBatch, type FileRemux } from "@/lib/remux-jobs";
+import { QUICK_EDIT_BLOCKER_TEXT, isQuickEdit, remuxBatch, type FileRemux } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
 function ProgressBar({ value, label }: { value: number | null; label: string }) {
@@ -125,17 +136,25 @@ export function RemuxBar({
   );
 }
 
-/** One line in the file list: where the file stands with its remux. */
+/** One line in the file list: where the file stands with its remux or Quick-Edit. */
 export function RemuxStateLine({ remux }: { remux: Exclude<FileRemux, null> }) {
   switch (remux.kind) {
     case "waiting":
       return (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Waiting to remux
+          {isQuickEdit(remux.job) ? "Waiting to edit in place" : "Waiting to remux"}
         </span>
       );
     case "running": {
+      if (isQuickEdit(remux.job)) {
+        return (
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+            Editing in place…
+          </span>
+        );
+      }
       const percent = remux.job.progress === null ? null : Math.round(remux.job.progress * 100);
       return (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
@@ -148,14 +167,14 @@ export function RemuxStateLine({ remux }: { remux: Exclude<FileRemux, null> }) {
       return (
         <span className="flex items-center gap-1.5 text-xs text-destructive" title={remux.job.error ?? undefined}>
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Remux failed
+          {isQuickEdit(remux.job) ? "Edit in place failed" : "Remux failed"}
         </span>
       );
     case "done":
       return (
         <span className="flex items-center gap-1.5 text-xs text-success" title={remux.remuxed.output}>
           <CircleCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Done
+          {remux.remuxed.inPlace ? "Done · edited in place" : "Done"}
           {remux.remuxed.warnings !== null && <span className="text-warning">· with warnings</span>}
         </span>
       );
@@ -166,7 +185,16 @@ function formatTime(ms: number | null): string {
   return ms === null ? "" : new Date(ms).toLocaleString();
 }
 
-/** The remux of the file shown in the details: progress with Cancel, the result, or the error with Retry. */
+function noticeTitle(quick: boolean, running: boolean): string {
+  if (quick) return running ? "Editing in place" : "Waiting to edit in place";
+  return running ? "Remuxing" : "Waiting to remux";
+}
+
+/**
+ * The remux or Quick-Edit of the file shown in the details: progress with Cancel, the result,
+ * or the error with Retry. A running Quick-Edit has no Cancel: stopping mkvpropedit while it
+ * writes could damage the file (D28).
+ */
 export function FileRemuxNotice({
   remux,
   onCancel,
@@ -181,26 +209,38 @@ export function FileRemuxNotice({
   if (remux === null) return null;
   switch (remux.kind) {
     case "waiting":
-    case "running":
+    case "running": {
+      const quick = isQuickEdit(remux.job);
+      const running = remux.kind === "running";
+      const cancellable = !(quick && running);
       return (
         <div className="mx-4 mt-3 flex flex-col gap-1.5 rounded-lg border px-3 py-2" aria-live="polite">
           <div className="flex items-center gap-2 text-sm">
-            {remux.kind === "running" ? (
+            {running ? (
               <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden />
             ) : (
               <Clock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             )}
-            <span className="font-medium">{remux.kind === "running" ? "Remuxing" : "Waiting to remux"}</span>
-            <span className="text-muted-foreground">Changes to the tracks are locked until it ends.</span>
-            <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(remux.job.id)}>
-              <X aria-hidden />
-              Cancel
-            </Button>
+            <span className="font-medium">{noticeTitle(quick, running)}</span>
+            <span className="text-muted-foreground">
+              {cancellable
+                ? "Changes to the tracks are locked until it ends."
+                : "mkvpropedit is writing into the original file; this cannot be cancelled."}
+            </span>
+            {cancellable && (
+              <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(remux.job.id)}>
+                <X aria-hidden />
+                Cancel
+              </Button>
+            )}
           </div>
-          {remux.kind === "running" && <ProgressBar value={remux.job.progress} label="Remux progress of this file" />}
+          {running && !quick && <ProgressBar value={remux.job.progress} label="Remux progress of this file" />}
         </div>
       );
-    case "failed":
+    }
+    case "failed": {
+      const quick = isQuickEdit(remux.job);
+      const what = quick ? "Editing in place" : "The remux";
       return (
         <div
           role="alert"
@@ -209,7 +249,7 @@ export function FileRemuxNotice({
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="font-semibold">
-              {remux.job.state === "interrupted" ? "The remux was interrupted" : "The remux failed"}
+              {what} {remux.job.state === "interrupted" ? "was interrupted" : "failed"}
             </span>
             {remux.job.error && <span className="select-text break-words text-muted-foreground">{remux.job.error}</span>}
           </span>
@@ -219,7 +259,9 @@ export function FileRemuxNotice({
           </Button>
         </div>
       );
-    case "done":
+    }
+    case "done": {
+      const inPlace = remux.remuxed.inPlace;
       return (
         <div role="status" className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm">
           {remux.remuxed.warnings === null ? (
@@ -228,18 +270,25 @@ export function FileRemuxNotice({
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
           )}
           <span className="flex min-w-0 flex-col gap-0.5">
-            <span>
-              <span className="font-semibold">Done:</span> remuxed to{" "}
-              <span className="select-text break-all">{remux.remuxed.output}</span>
-              <span className="text-muted-foreground"> · {formatTime(remux.remuxed.atMs)}</span>
-            </span>
+            {inPlace ? (
+              <span>
+                <span className="font-semibold">Done:</span> edited in place
+                <span className="text-muted-foreground"> · {formatTime(remux.remuxed.atMs)}</span>
+              </span>
+            ) : (
+              <span>
+                <span className="font-semibold">Done:</span> remuxed to{" "}
+                <span className="select-text break-all">{remux.remuxed.output}</span>
+                <span className="text-muted-foreground"> · {formatTime(remux.remuxed.atMs)}</span>
+              </span>
+            )}
             {remux.remuxed.warnings !== null && (
               <span className="select-text break-words text-muted-foreground">
-                mkvmerge warnings: {remux.remuxed.warnings}
+                {inPlace ? "mkvpropedit" : "mkvmerge"} warnings: {remux.remuxed.warnings}
               </span>
             )}
             <span className="text-xs text-muted-foreground">
-              A change to the tracks takes the file out of “Done”, so it can be remuxed again.
+              A change to the tracks takes the file out of “Done”, so it can be written again.
             </span>
           </span>
           <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={onReveal}>
@@ -248,5 +297,67 @@ export function FileRemuxNotice({
           </Button>
         </div>
       );
+    }
   }
+}
+
+/**
+ * "Edit in place" (Quick-Edit, D28): asks first in the same row, since it writes into the
+ * original file. When the proposal cannot be written in place, the button is off and says why.
+ */
+export function QuickEditButton({
+  quickEdit,
+  count = 1,
+  disabled,
+  onConfirm,
+}: {
+  /** The proposal's check; `null` for several files (then `count` says how many can). */
+  quickEdit: QuickEdit_Serialize | null;
+  count?: number;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const blocker = quickEdit?.blocker ?? null;
+  const why = blocker === null ? null : QUICK_EDIT_BLOCKER_TEXT[blocker];
+  const label = quickEdit === null ? `Edit ${count} in place` : "Edit in place";
+  if (!asking) {
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className="shrink-0"
+        disabled={disabled || why !== null || count === 0}
+        title={why ?? "Write the names, languages and flags into the original file (mkvpropedit)"}
+        aria-label={why === null ? label : `${label}: not possible. ${why}`}
+        onClick={() => setAsking(true)}
+      >
+        <PencilLine aria-hidden />
+        {label}
+      </Button>
+    );
+  }
+  const changed = quickEdit?.changed ?? 0;
+  const question =
+    quickEdit === null
+      ? `Write the changes into ${count} original ${count === 1 ? "file" : "files"}?`
+      : `Write ${changed} changed ${changed === 1 ? "track" : "tracks"} into the original file?`;
+  return (
+    <span role="group" aria-label={question} className="flex shrink-0 items-center gap-2">
+      <span className="text-xs text-muted-foreground">{question}</span>
+      <Button
+        size="sm"
+        autoFocus
+        onClick={() => {
+          setAsking(false);
+          onConfirm();
+        }}
+      >
+        Edit in place
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+        Cancel
+      </Button>
+    </span>
+  );
 }

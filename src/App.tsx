@@ -24,7 +24,7 @@ import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
-import { FileRemuxNotice, RemuxBanner, RemuxBar } from "@/components/remux-status";
+import { FileRemuxNotice, QuickEditButton, RemuxBanner, RemuxBar } from "@/components/remux-status";
 import { SettingsView } from "@/components/settings/settings-view";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
@@ -37,7 +37,7 @@ import { useRules } from "@/hooks/use-rules";
 import type { RulePage } from "@/lib/rule-draft";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
-import { isRemuxing, latestRemuxJobs, needsReview, remuxOf, type FileRemux } from "@/lib/remux-jobs";
+import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf, type FileRemux } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -325,6 +325,8 @@ export default function App() {
               files={files.filter((file) => selection.ids.has(file.path))}
               onSetOriginal={(language) => library.setOriginalLanguage([...selection.ids], language)}
               onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
+              quickEditCount={quickEditable(files.filter((file) => selection.ids.has(file.path)), remuxJobs).length}
+              onQuickEdit={() => void remux.quickEdit([...selection.ids])}
               onRemove={() => void library.removeFiles([...selection.ids])}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
             />
@@ -333,6 +335,7 @@ export default function App() {
               file={selected}
               remux={selected === null ? null : remuxOfFile(selected)}
               onRemux={(path) => void remux.remux([path])}
+              onQuickEdit={(path) => void remux.quickEdit([path])}
               onCancelJob={(id) => void jobs.cancelJob(id)}
               onRetryJob={(id) => void jobs.retryJob(id)}
               onRevealRemuxed={(path) => void remux.revealRemuxed(path)}
@@ -381,12 +384,17 @@ function SelectionDetails({
   files,
   onSetOriginal,
   onReanalyze,
+  quickEditCount,
+  onQuickEdit,
   onRemove,
   onClear,
 }: {
   files: LibraryFile_Serialize[];
   onSetOriginal: (language: string | null) => Promise<string | null>;
   onReanalyze: () => void;
+  /** Selected files Quick-Edit can write now; the others are skipped with the reason. */
+  quickEditCount: number;
+  onQuickEdit: () => void;
   onRemove: () => void;
   onClear: () => void;
 }) {
@@ -413,6 +421,7 @@ function SelectionDetails({
           <RefreshCw aria-hidden />
           Re-analyse {count} files
         </Button>
+        <QuickEditButton quickEdit={null} count={quickEditCount} disabled={false} onConfirm={onQuickEdit} />
         <Button size="sm" variant="outline" onClick={onRemove}>
           <X aria-hidden />
           Remove {count} files from list
@@ -430,6 +439,8 @@ type FileDetailsProps = {
   /** Where the file stands with its remux (D27). */
   remux: FileRemux;
   onRemux: (path: string) => void;
+  /** Writes the proposal into the file itself (Quick-Edit, D28). */
+  onQuickEdit: (path: string) => void;
   onCancelJob: (id: number) => void;
   onRetryJob: (id: number) => void;
   onRevealRemuxed: (path: string) => void;
@@ -449,6 +460,7 @@ function FileDetails({
   file,
   remux,
   onRemux,
+  onQuickEdit,
   onCancelJob,
   onRetryJob,
   onRevealRemuxed,
@@ -485,6 +497,15 @@ function FileDetails({
           <Shuffle aria-hidden />
           {remux?.kind === "done" ? "Remux again" : "Remux"}
         </Button>
+        {file.status.status === "ready" && (
+          <QuickEditButton
+            // A new file starts without a pending question.
+            key={file.path}
+            quickEdit={file.status.proposal.quickEdit}
+            disabled={locked}
+            onConfirm={() => onQuickEdit(file.path)}
+          />
+        )}
         <Button
           size="sm"
           variant="outline"

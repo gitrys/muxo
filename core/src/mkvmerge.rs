@@ -62,6 +62,10 @@ pub struct Track {
     /// `cues` comes from the index and may differ from the real count (shown as "~").
     #[serde(default)]
     pub cues_estimated: bool,
+    /// The Matroska track number (`properties.number`), which mkvpropedit addresses tracks by
+    /// (`track:@N`, D28). Missing in results saved before MVP 5; Quick-Edit reads the file anew.
+    #[serde(default)]
+    pub number: Option<u32>,
 }
 
 /// Runs `mkvmerge -J` on `file` and returns its tracks.
@@ -160,6 +164,8 @@ struct RawProperties {
     tag_number_of_frames: Option<String>,
     /// Entries in the cues index; only an estimate, 0 when the file has no index for the track.
     num_index_entries: Option<u64>,
+    /// The Matroska track number.
+    number: Option<u32>,
 }
 
 /// Number of entries of a subtitle track and whether it is only estimated: the statistics tag
@@ -195,6 +201,7 @@ impl From<RawTrack> for Track {
         Track {
             cues,
             cues_estimated,
+            number: p.number,
             id: raw.id,
             kind,
             codec: raw.codec,

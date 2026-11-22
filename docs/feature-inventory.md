@@ -91,7 +91,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 6.7 | Erledigte Dateien erneut remuxen | `bottom-control-bar.tsx` | MVP | In 4a: „Remux again“ je Datei oder über die Auswahl; „Remux N ready“ lässt erledigte Dateien aus (D27) |
 | 6.8 | Fortschritt in der Taskleiste | `set-taskbar-progress` | Später | Unter Linux/Wayland nicht einheitlich verfügbar |
 | 6.9 | Probelauf: nur den `mkvmerge`-Befehl erzeugen, nicht ausführen | `processing.dry_run`, `run-remux-job.ts` | Später | Nützlich zur Fehlersuche, sonst entbehrlich |
-| 6.10 | Quick-Edit mit `mkvpropedit`, einzeln oder für die Auswahl, mit Rückfrage | `quick-edit-file`, `queue-row-menu.tsx` | MVP | |
+| 6.10 | Quick-Edit mit `mkvpropedit`, einzeln oder für die Auswahl, mit Rückfrage | `quick-edit-file`, `queue-row-menu.tsx` | MVP | In MVP 5: Job je Datei, einzeln („Edit in place“ in den Details) und für die Auswahl, Rückfrage in derselben Zeile, Grund bei gesperrtem Knopf; Abgleich mit der Analyse direkt vorher, Neuanalyse danach, „Done · edited in place“ (D28) |
 
 ## 7. Untertitel
 

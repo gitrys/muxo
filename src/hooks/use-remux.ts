@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands } from "@/bindings";
-import { describeRemuxStarted } from "@/lib/remux-jobs";
+import { describeQuickEditStarted, describeRemuxStarted } from "@/lib/remux-jobs";
 
 /**
  * The remux from the window's side (D27): the output folder, starting the remux of files and
@@ -72,6 +72,19 @@ export function useRemux() {
     [outputDir, chooseOutputDir],
   );
 
+  /** Edits the given files in place with mkvpropedit (D28); asked for in the window first. */
+  const quickEdit = useCallback(async (paths: string[]) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await commands.quickEditFiles(paths);
+      if (result.status === "ok") setNotice(describeQuickEditStarted(result.data));
+      else setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Editing in place could not start: ${String(e)}`);
+    }
+  }, []);
+
   const openOutputDir = useCallback(async () => {
     setError(null);
     try {
@@ -99,6 +112,7 @@ export function useRemux() {
     dismissNotice: () => setNotice(null),
     chooseOutputDir,
     openOutputDir,
+    quickEdit,
     remux,
     revealRemuxed,
   };

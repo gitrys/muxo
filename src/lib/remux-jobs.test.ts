@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
 import {
+  describeQuickEditStarted,
   describeRemuxStarted,
   isDone,
   isRemuxing,
   latestRemuxJobs,
   needsReview,
+  quickEditable,
   remuxBatch,
   remuxOf,
 } from "./remux-jobs";
@@ -40,7 +42,7 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
   };
 }
 
-const done = { output: "out/a.mkv", atMs: 1, warnings: null };
+const done = { output: "out/a.mkv", atMs: 1, warnings: null, inPlace: false };
 
 describe("remux state of a file", () => {
   it("takes the newest remux job of each file", () => {
@@ -100,7 +102,11 @@ describe("remux start message", () => {
   });
 });
 
-function ready(path: string, unknownLanguages: number[]): LibraryFile_Serialize {
+function ready(
+  path: string,
+  unknownLanguages: number[],
+  blocker: "removed" | "moved" | "nothing" | null = "nothing",
+): LibraryFile_Serialize {
   return {
     ...file(path),
     status: {
@@ -114,6 +120,7 @@ function ready(path: string, unknownLanguages: number[]): LibraryFile_Serialize 
         editCount: 0,
         warnings: [],
         unknownLanguages,
+        quickEdit: { changed: blocker === null ? 1 : 0, blocker },
         tracks: [],
       },
     },
@@ -132,5 +139,25 @@ describe("done and review", () => {
     expect(needsReview(ready("a", [3]))).toBe(true);
     expect(needsReview(ready("a", []))).toBe(false);
     expect(needsReview(file("a"))).toBe(false);
+  });
+});
+
+describe("quick edit", () => {
+  it("counts Quick-Edit jobs as the file's newest write", () => {
+    const jobs = [{ ...job(2, "a", "running"), kind: "quick-edit-file" }, job(1, "a", "succeeded")];
+    expect(latestRemuxJobs(jobs).get("a")?.kind).toBe("quick-edit-file");
+  });
+
+  it("offers only analysed, possible files that are not busy", () => {
+    const files = [ready("a", [], null), ready("b", [], "removed"), ready("c", [], null), file("d")];
+    const busy = new Map([["c", { ...job(3, "c", "queued"), kind: "quick-edit-file" }]]);
+    expect(quickEditable(files, busy).map((f) => f.path)).toEqual(["a"]);
+  });
+
+  it("says what was queued and what was skipped", () => {
+    expect(describeQuickEditStarted({ queued: 1, skipped: [] })).toBe("Editing 1 file in place.");
+    expect(
+      describeQuickEditStarted({ queued: 0, skipped: [{ name: "b.mkv", reason: "tracks are removed, which needs a remux" }] }),
+    ).toBe("1 skipped: b.mkv (tracks are removed, which needs a remux).");
   });
 });

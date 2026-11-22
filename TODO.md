@@ -41,7 +41,7 @@
 - [x] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
   - [x] 4a: Remux-Job je Datei (Fortschritt, Abbruch, Wiederholen, Zwischendatei), fester Ausgabeordner, freier Zielname, „Done“ je Datei, Spursperre während des Remux (D27)
   - [x] 4b: „Show done“ / „Clear done“, Hinweis auf Spuren ohne Sprache, Ausgabeordner öffnen (D27, Nachtrag 4b)
-- [ ] 5. Quick-Edit mit `mkvpropedit`
+- [x] 5. Quick-Edit mit `mkvpropedit`: einzeln und für die Auswahl, mit Rückfrage, nur ohne entfernte oder umsortierte Spuren, Neueinlesen davor und danach, „Done · edited in place“ (D28)
 - [ ] 6. TMDB-Originalsprache
 - [ ] 7. Einstellungen
 - [ ] 8. Externe Untertitel

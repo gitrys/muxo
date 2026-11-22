@@ -1,20 +1,38 @@
-import type { Job_Serialize, LibraryFile_Serialize, RemuxStarted, Remuxed_Serialize } from "@/bindings";
+import type {
+  Job_Serialize,
+  LibraryFile_Serialize,
+  QuickEditBlocker,
+  RemuxStarted,
+  Remuxed_Serialize,
+} from "@/bindings";
 
 /** Job kind of the remux (core: remux::JOB_KIND); the subject is the file's path. */
 export const REMUX_KIND = "remux-file";
 
-/** The newest remux job of each file, by path (the backend sends jobs newest first). */
+/** Job kind of Quick-Edit (core: quick_edit::JOB_KIND, D28); the subject is the file's path. */
+export const QUICK_EDIT_KIND = "quick-edit-file";
+
+/** True for a Quick-Edit job, false for a remux. */
+export function isQuickEdit(job: Job_Serialize): boolean {
+  return job.kind === QUICK_EDIT_KIND;
+}
+
+/**
+ * The newest remux or Quick-Edit job of each file, by path (the backend sends jobs newest
+ * first). The two exclude each other, so the newest one says where the file stands.
+ */
 export function latestRemuxJobs(jobs: Job_Serialize[]): Map<string, Job_Serialize> {
   const latest = new Map<string, Job_Serialize>();
   for (const job of jobs) {
-    if (job.kind === REMUX_KIND && job.subject !== null && !latest.has(job.subject)) {
+    const writes = job.kind === REMUX_KIND || job.kind === QUICK_EDIT_KIND;
+    if (writes && job.subject !== null && !latest.has(job.subject)) {
       latest.set(job.subject, job);
     }
   }
   return latest;
 }
 
-/** Where a file stands with its remux (D27). */
+/** Where a file stands with its remux or Quick-Edit (D27, D28). */
 export type FileRemux =
   | { kind: "waiting"; job: Job_Serialize }
   | { kind: "running"; job: Job_Serialize }
@@ -93,3 +111,33 @@ export function isDone(file: LibraryFile_Serialize, job: Job_Serialize | undefin
 export function needsReview(file: LibraryFile_Serialize): boolean {
   return file.status.status === "ready" && file.status.proposal.unknownLanguages.length > 0;
 }
+
+/** One sentence about what starting Quick-Edit did. */
+export function describeQuickEditStarted(result: RemuxStarted): string {
+  const parts: string[] = [];
+  if (result.queued > 0) {
+    parts.push(`Editing ${result.queued} ${result.queued === 1 ? "file" : "files"} in place.`);
+  }
+  if (result.skipped.length > 0) {
+    const list = result.skipped.map((s) => `${s.name} (${s.reason})`).join("; ");
+    parts.push(`${result.skipped.length} skipped: ${list}.`);
+  }
+  return parts.length === 0 ? "No file can be edited in place." : parts.join(" ");
+}
+
+/** The files of a list Quick-Edit can write now: analysed, possible by the proposal, not busy. */
+export function quickEditable(files: LibraryFile_Serialize[], jobs: Map<string, Job_Serialize>): LibraryFile_Serialize[] {
+  return files.filter(
+    (f) =>
+      f.status.status === "ready" &&
+      f.status.proposal.quickEdit.blocker === null &&
+      !isRemuxing(remuxOf(f, jobs.get(f.path))),
+  );
+}
+
+/** Why Quick-Edit cannot write the proposal, for the button's explanation. */
+export const QUICK_EDIT_BLOCKER_TEXT: Record<QuickEditBlocker, string> = {
+  removed: "Tracks are removed, which needs a remux.",
+  moved: "Tracks are reordered, which needs a remux.",
+  nothing: "Nothing to change: the file already has these values.",
+};

@@ -22,6 +22,7 @@ function audio(id: number, languageIetf: string | null, language: string | null 
     },
     cues: null,
     cuesEstimated: false,
+    number: null,
   };
 }
 
@@ -43,6 +44,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
               editCount: 0,
               warnings: [],
               unknownLanguages: [],
+              quickEdit: { changed: 0, blocker: "nothing" },
               tracks: [],
             },
           },

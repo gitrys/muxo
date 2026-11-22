@@ -414,7 +414,7 @@ pub fn ready_to_remux(jobs: &JobManager, library: &Library) -> Result<Vec<String
     for file in library.snapshot().files {
         if matches!(file.status, FileStatus::Ready { .. })
             && file.remuxed.is_none()
-            && jobs.find_active(JOB_KIND, &file.path)?.is_none()
+            && busy_reason(jobs, &file.path)?.is_none()
         {
             ready.push(file.path);
         }
@@ -448,8 +448,7 @@ pub fn enqueue_remux(
         };
         let reason = match not_ready {
             Some(reason) => Some(reason),
-            None if jobs.find_active(JOB_KIND, path)?.is_some() => Some("already being remuxed"),
-            None => None,
+            None => busy_reason(jobs, path)?,
         };
         if let Some(reason) = reason {
             started.skipped.push(SkippedRemux {
@@ -473,15 +472,43 @@ pub fn enqueue_remux(
     Ok(started)
 }
 
-/// Refuses changes to a file while it is queued for or in a remux (Inventar 3.10): the job takes
-/// the proposal when it starts, and a change meanwhile would be lost or half applied.
-pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError> {
+/// Why `path` cannot get another remux or Quick-Edit now: it waits for or is in one (D27, D28).
+/// The two exclude each other, since both take the proposal when they start.
+pub fn busy_reason(jobs: &JobManager, path: &str) -> Result<Option<&'static str>, AppError> {
     if jobs.find_active(JOB_KIND, path)?.is_some() {
-        let name = Path::new(path)
+        return Ok(Some("already being remuxed"));
+    }
+    if jobs
+        .find_active(crate::quick_edit::JOB_KIND, path)?
+        .is_some()
+    {
+        return Ok(Some("already being edited in place"));
+    }
+    Ok(None)
+}
+
+/// Refuses changes to a file while it waits for or is in a remux or Quick-Edit (Inventar 3.10):
+/// the job takes the proposal when it starts, and a change meanwhile would be lost or half
+/// applied.
+pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError> {
+    let name = || {
+        Path::new(path)
             .file_name()
-            .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+            .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+    };
+    if jobs.find_active(JOB_KIND, path)?.is_some() {
         return Err(AppError::InvalidState(format!(
-            "{name} is being remuxed. Change it after the remux, or cancel the remux first."
+            "{} is being remuxed. Change it after the remux, or cancel the remux first.",
+            name()
+        )));
+    }
+    if jobs
+        .find_active(crate::quick_edit::JOB_KIND, path)?
+        .is_some()
+    {
+        return Err(AppError::InvalidState(format!(
+            "{} is being edited in place. Change it after that.",
+            name()
         )));
     }
     Ok(())

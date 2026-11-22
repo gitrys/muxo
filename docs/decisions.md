@@ -450,3 +450,24 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Erledigte Dateien sind in der Dateiliste standardmäßig ausgeblendet, wie in der alten App; eine Leiste unter der Liste zeigt „N done · hidden“ mit „Show done“/„Hide done“ und „Clear done“. Die Einstellung lebt nur im Fenster (nach einem Start wieder ausgeblendet). Eine Datei, die gerade erneut geremuxt wird, gilt nicht als erledigt. „Clear done“ nimmt die Dateien ohne Rückfrage aus der Liste, nicht von der Festplatte.
   - Spuren ohne Sprache (Inventar 6.6): Der Vorschlag nennt in `unknown_languages` die behaltenen Audio- und Untertitelspuren ohne eigene Sprache (von Hand, aus der Datei oder korrigiert) und warnt über der Spurtabelle. Video zählt nicht. Die Regeln nehmen eine solche Audiospur als Originalsprache, der Remux schreibt sie aber als „undetermined“; der Hinweis bittet, die Sprache zu setzen. Dateiliste („language unknown“) und Leiste („N need review“) zeigen ihn, blockieren aber nichts.
   - „Open“ öffnet den Ausgabeordner selbst (`platform::open_folder`: Explorer bzw. `xdg-open`); der Pfad kommt aus den gespeicherten Einstellungen.
+
+## D28 – Quick-Edit mit mkvpropedit (MVP 5)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Quick-Edit schreibt Namen, Sprachen und Flags mit `mkvpropedit` direkt in die Originaldatei (Flow 4), als Job `quick-edit-file` je Datei, nach einer Rückfrage in der Oberfläche.
+  - **Wann es geht** entscheidet das Backend mit einer Regel für Anzeige und Ausführung (`Proposal.quick_edit`): keine Spur entfernt, die Reihenfolge wie in der Datei (die Spur-IDs aufsteigend) und mindestens eine Spur mit anderem Namen, anderer Sprache oder anderen Flags (`proposal::writes_change`, dieselben Werte je Spurart wie beim Remux). Sonst nennt es den Grund: entfernt, umsortiert (beides braucht einen Remux) oder nichts zu tun. Mit den Standardregeln werden meist Spuren entfernt; dann gibt es nur den Remux.
+  - **Unmittelbar vor dem Schreiben** liest der Job die Datei neu ein (`mkvmerge -J`). Weichen Zahl, Art oder Codec der Spuren von der Analyse ab, schreibt er nichts („changed since it was analysed; re-analyse it first“). Die Spuren werden über ihre Matroska-Nummer angesprochen (`track:@N`, neu: `Track.number` aus `properties.number`; ältere gespeicherte Ergebnisse haben sie nicht, der Job liest ohnehin neu).
+  - Geschrieben werden nur Spuren, die sich ändern: `name` (leer löscht ihn), `language` (IETF-Tag; mkvpropedit setzt damit auch den alten Code, geprüft mit v103; „und“ für eine weggenommene Sprache), `flag-default`, `flag-enabled`, `flag-original`, `flag-forced` nur bei Untertiteln, `flag-hearing-impaired` und `flag-commentary` bei Audio und Untertiteln.
+  - **Kein Abbruch während des Schreibens:** `mkvpropedit` schreibt in die Originaldatei; ein Abbruch mittendrin könnte sie beschädigen. Abbrechen geht nur, solange der Job wartet. Zeitlimit 10 Minuten nur gegen einen hängenden Lauf.
+  - Danach wird die Datei neu analysiert und als „Done · edited in place“ markiert (`Remuxed.in_place`, ohne Schemaänderung). Sie gilt damit als erledigt wie nach einem Remux (Show done / Clear done).
+  - Remux und Quick-Edit derselben Datei schließen sich aus (`remux::busy_reason`); die Spursperre gilt für beide.
+- **Begründung:**
+  - Wie die alte App (`shared/quick-edit.ts`, `propedit-command.ts`): Sekunden statt Minuten, wenn nur Werte im Dateikopf falsch sind.
+  - Das Neueinlesen direkt vorher verhindert, dass Werte bei einer inzwischen veränderten Datei auf die falschen Spuren treffen.
+- **Folgen:**
+  - Keine Sicherungskopie: bei großen Dateien würde sie den Zeitvorteil aufheben. Fällt der Strom genau beim Schreiben aus, kann die Datei Schaden nehmen; wie wahrscheinlich, ist nicht untersucht.
+  - Eine Änderung der Datei in den Sekunden zwischen Neueinlesen und Schreiben fängt der Abgleich nicht ab.
+  - Die gespeicherten Änderungen des Nutzers bleiben nach dem Schreiben stehen; die Datei hat dann dieselben Werte, Quick-Edit meldet „nothing to change“.
+  - Getestet an Fixture-Kopien: geschriebene Werte mit `mkvmerge -J` zurückgelesen, abweichende und blockierte Dateien bleiben Byte für Byte gleich, eine schreibgeschützte Datei meldet den Fehler von mkvpropedit, Job mit Neuanalyse und Markierung, gegenseitiger Ausschluss mit dem Remux.

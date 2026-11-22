@@ -24,6 +24,7 @@ function track(id: number, overrides: Partial<Track_Serialize> = {}): Track_Seri
     flags,
     cues: 1,
     cuesEstimated: false,
+    number: null,
     ...overrides,
   };
 }
@@ -60,6 +61,7 @@ function file(tracks: TrackProposal_Serialize[]): Proposal_Serialize {
     editCount: 0,
     warnings: [],
     unknownLanguages: [],
+    quickEdit: { changed: 0, blocker: "nothing" },
     tracks,
   };
 }

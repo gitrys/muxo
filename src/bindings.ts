@@ -75,6 +75,11 @@ export const commands = {
 	 */
 	remuxFiles: (paths: string[] | null, options?: InvokeOptions) => typedError<RemuxStarted, AppError>(__TAURI_INVOKE("remux_files", { paths }, options)),
 	/**
+	 *  Queues a Quick-Edit job per file (Flow 4, D28): mkvpropedit writes the proposal into the file
+	 *  itself. Files it cannot do are skipped with the reason.
+	 */
+	quickEditFiles: (paths: string[], options?: InvokeOptions) => typedError<RemuxStarted, AppError>(__TAURI_INVOKE("quick_edit_files", { paths }, options)),
+	/**
 	 *  Shows the remuxed file of the listed file `path` in the file manager. The output path comes
 	 *  from the backend's record, not from the frontend.
 	 */
@@ -541,6 +546,8 @@ export type Proposal_Deserialize = {
 	 *  them as undetermined (Inventar 6.6).
 	 */
 	unknownLanguages: number[],
+	/**  Whether mkvpropedit can write the proposal into the file itself (Quick-Edit, D28). */
+	quickEdit: QuickEdit_Deserialize,
 	/**
 	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
 	 *  the removed ones in the same order.
@@ -563,11 +570,41 @@ export type Proposal_Serialize = {
 	 *  them as undetermined (Inventar 6.6).
 	 */
 	unknownLanguages: number[],
+	/**  Whether mkvpropedit can write the proposal into the file itself (Quick-Edit, D28). */
+	quickEdit: QuickEdit_Serialize,
 	/**
 	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
 	 *  the removed ones in the same order.
 	 */
 	tracks: TrackProposal_Serialize[],
+};
+
+export type QuickEdit = QuickEdit_Serialize | QuickEdit_Deserialize;
+
+/**
+ *  Why mkvpropedit cannot write the proposal into the file (D28): it only sets names, languages
+ *  and flags, it cannot remove or reorder tracks.
+ */
+export type QuickEditBlocker = 
+/**  A track is removed: only a remux can do that. */
+"removed" | 
+/**  The kept tracks are not in the file's order. */
+"moved" | 
+/**  No name, language or flag differs from the file. */
+"nothing";
+
+export type QuickEdit_Deserialize = {
+	/**  Tracks whose name, language or flags the proposal changes against the file. */
+	changed: number,
+	/**  `None`: Quick-Edit can write the proposal. */
+	blocker?: QuickEditBlocker | null,
+};
+
+export type QuickEdit_Serialize = {
+	/**  Tracks whose name, language or flags the proposal changes against the file. */
+	changed: number,
+	/**  `None`: Quick-Edit can write the proposal. */
+	blocker: QuickEditBlocker | null,
 };
 
 export type RemuxStarted = {
@@ -584,8 +621,13 @@ export type Remuxed_Deserialize = {
 	output: string,
 	/**  Milliseconds since 1970-01-01 UTC. */
 	atMs: number | null,
-	/**  mkvmerge's warnings, if it wrote the file with some. */
+	/**  mkvmerge's or mkvpropedit's warnings, if it wrote the file with some. */
 	warnings?: string | null,
+	/**
+	 *  Edited in place by Quick-Edit (D28): `output` is the file itself. Missing in records
+	 *  saved before MVP 5, which are all remuxes.
+	 */
+	inPlace?: boolean,
 };
 
 /**  Where and when a file was last remuxed (D27). */
@@ -594,8 +636,13 @@ export type Remuxed_Serialize = {
 	output: string,
 	/**  Milliseconds since 1970-01-01 UTC. */
 	atMs: number | null,
-	/**  mkvmerge's warnings, if it wrote the file with some. */
+	/**  mkvmerge's or mkvpropedit's warnings, if it wrote the file with some. */
 	warnings: string | null,
+	/**
+	 *  Edited in place by Quick-Edit (D28): `output` is the file itself. Missing in records
+	 *  saved before MVP 5, which are all remuxes.
+	 */
+	inPlace: boolean,
 };
 
 export type RuleSet = RuleSet_Serialize | RuleSet_Deserialize;
@@ -870,6 +917,11 @@ export type Track_Deserialize = {
 	cues?: number | null,
 	/**  `cues` comes from the index and may differ from the real count (shown as "~"). */
 	cuesEstimated?: boolean,
+	/**
+	 *  The Matroska track number (`properties.number`), which mkvpropedit addresses tracks by
+	 *  (`track:@N`, D28). Missing in results saved before MVP 5; Quick-Edit reads the file anew.
+	 */
+	number?: number | null,
 };
 
 export type Track_Serialize = {
@@ -891,6 +943,11 @@ export type Track_Serialize = {
 	cues: number | null,
 	/**  `cues` comes from the index and may differ from the real count (shown as "~"). */
 	cuesEstimated: boolean,
+	/**
+	 *  The Matroska track number (`properties.number`), which mkvpropedit addresses tracks by
+	 *  (`track:@N`, D28). Missing in results saved before MVP 5; Quick-Edit reads the file anew.
+	 */
+	number: number | null,
 };
 
 /**  How a video track is named (D24). */

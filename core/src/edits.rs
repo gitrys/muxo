@@ -280,6 +280,7 @@ mod tests {
             },
             cues: None,
             cues_estimated: false,
+            number: None,
         }
     }
 
