@@ -12,8 +12,10 @@ use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
+use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::SkippedPath;
+use muxo_core::settings::Settings;
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
 use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
@@ -32,6 +34,25 @@ impl Jobs {
     fn manager(&self) -> Result<&JobManager, AppError> {
         self.0.as_ref().map_err(Clone::clone)
     }
+
+    /// Refuses a change to `path` while it is queued for or in a remux (Inventar 3.10). Without
+    /// a job system nothing is remuxed, so nothing is locked.
+    fn ensure_not_remuxing(&self, path: &str) -> Result<(), AppError> {
+        match self.manager() {
+            Ok(jobs) => remux::ensure_not_remuxing(jobs, path),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+/// App settings that are not rules (D27), e.g. the output folder.
+type SharedSettings = Mutex<Settings>;
+
+fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
+    // A panic while the lock was held leaves plain data behind, so the lock is reused.
+    settings
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sent after every change of the file list, with the complete list.
@@ -125,6 +146,9 @@ fn reanalyze_files(
     jobs: State<'_, Jobs>,
     paths: Vec<String>,
 ) -> Result<u32, AppError> {
+    for path in &paths {
+        jobs.ensure_not_remuxing(path)?;
+    }
     let library = Arc::clone(&library);
     let (to_analyze, snapshot) = {
         let mut guard = library::lock(&library);
@@ -199,10 +223,12 @@ fn set_series_original_language(
 fn edit_track(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
     path: String,
     track_id: u32,
     change: TrackChange,
 ) -> Result<(), AppError> {
+    jobs.ensure_not_remuxing(&path)?;
     let snapshot = {
         let mut guard = library::lock(&library);
         guard.edit_track(&path, track_id, change)?;
@@ -219,10 +245,12 @@ fn edit_track(
 fn move_track(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
     path: String,
     track_id: u32,
     direction: MoveDirection,
 ) -> Result<(), AppError> {
+    jobs.ensure_not_remuxing(&path)?;
     let snapshot = {
         let mut guard = library::lock(&library);
         guard.move_track(&path, track_id, direction)?;
@@ -230,6 +258,50 @@ fn move_track(
     };
     emit_library(&app, snapshot);
     Ok(())
+}
+
+/// The folder remuxed files go to; `null` until the user chooses one (D27).
+#[tauri::command]
+#[specta::specta]
+fn output_dir(settings: State<'_, SharedSettings>) -> Result<Option<String>, AppError> {
+    Ok(lock_settings(&settings)
+        .output_dir()
+        .map(|d| d.to_string_lossy().into_owned()))
+}
+
+/// Sets the output folder: an absolute path to an existing folder. Returns it as saved.
+#[tauri::command]
+#[specta::specta]
+fn set_output_dir(settings: State<'_, SharedSettings>, path: String) -> Result<String, AppError> {
+    let dir = lock_settings(&settings).set_output_dir(&path)?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Queues a remux job per file (Flow 3): the given files, or with `null` all analysed files that
+/// are not remuxed and not already in a remux. Needs an output folder.
+#[tauri::command]
+#[specta::specta]
+fn remux_files(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    settings: State<'_, SharedSettings>,
+    paths: Option<Vec<String>>,
+) -> Result<RemuxStarted, AppError> {
+    let output_dir = lock_settings(&settings)
+        .output_dir()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            AppError::InvalidState(
+                "Choose an output folder first: remuxed files are written there.".to_owned(),
+            )
+        })?;
+    let jobs = jobs.manager()?;
+    let guard = library::lock(&library);
+    let paths = match paths {
+        Some(paths) => paths,
+        None => remux::ready_to_remux(jobs, &guard)?,
+    };
+    remux::enqueue_remux(jobs, &guard, &output_dir, &paths)
 }
 
 /// The rules proposals are made with (D26).
@@ -299,9 +371,11 @@ fn reset_rules(app: AppHandle, library: State<'_, SharedLibrary>) -> Result<Rule
 fn revert_edits(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
     path: String,
     track_id: Option<u32>,
 ) -> Result<(), AppError> {
+    jobs.ensure_not_remuxing(&path)?;
     let snapshot = {
         let mut guard = library::lock(&library);
         guard.revert_edits(&path, track_id)?;
@@ -322,6 +396,22 @@ fn reveal_file(library: State<'_, SharedLibrary>, path: String) -> Result<(), Ap
         )));
     }
     platform::reveal_in_file_manager(Path::new(&path))
+}
+
+/// Shows the remuxed file of the listed file `path` in the file manager. The output path comes
+/// from the backend's record, not from the frontend.
+#[tauri::command]
+#[specta::specta]
+fn reveal_remuxed(library: State<'_, SharedLibrary>, path: String) -> Result<(), AppError> {
+    let output = library::lock(&library)
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == path)
+        .and_then(|f| f.remuxed)
+        .map(|r| r.output)
+        .ok_or_else(|| AppError::InvalidState(format!("{path} has not been remuxed.")))?;
+    platform::reveal_in_file_manager(Path::new(&output))
 }
 
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
@@ -388,10 +478,15 @@ fn start_jobs(
             retry_after_install(app, Arc::clone(&library)),
         )),
         Arc::new(AnalyzeKind::new(
-            library,
+            Arc::clone(&library),
             platform::default_tool_roots(),
             library_notifier(app),
             analysis::default_workers(),
+        )),
+        Arc::new(RemuxKind::new(
+            library,
+            platform::default_tool_roots(),
+            library_notifier(app),
         )),
     ];
     let app = app.clone();
@@ -492,6 +587,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             default_rules,
             explain_subtitle_title,
             preview_track_names,
+            output_dir,
+            set_output_dir,
+            remux_files,
+            reveal_remuxed,
             reveal_file,
             tool_status,
             jobs_snapshot,
@@ -528,20 +627,26 @@ pub fn run() {
             let handle = app.handle();
 
             // The list first: the analysis job kind works on it.
-            let (jobs, library, to_analyze) = match open_db() {
+            let (jobs, library, to_analyze, settings) = match open_db() {
                 Ok((db, data_dir)) => {
                     let (library, to_analyze) = Library::load(Arc::clone(&db))
                         .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
+                    let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {
+                        eprintln!("The settings could not be read: {e}");
+                        Settings::in_memory()
+                    });
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let jobs = start_jobs(handle, db, &data_dir, Arc::clone(&library));
-                    (jobs, library, to_analyze)
+                    (jobs, library, to_analyze, settings)
                 }
                 Err(e) => (
                     Err(e.clone()),
                     Arc::new(Mutex::new(Library::unsaved(&e))),
                     Vec::new(),
+                    Settings::in_memory(),
                 ),
             };
+            app.manage::<SharedSettings>(Mutex::new(settings));
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.
                 eprintln!("The job system could not start: {e}");

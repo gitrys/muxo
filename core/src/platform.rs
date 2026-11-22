@@ -369,6 +369,90 @@ where
     })
 }
 
+/// Runs a program without a shell and without a console window and hands each line it prints on
+/// stdout to `on_line` while it runs (e.g. mkvmerge's `#GUI#progress 45%`). No time limit, for
+/// work that takes minutes; a set `cancel` ends the program (`AppError::Cancelled`). The whole
+/// output is returned as well.
+pub fn run_streaming<I, S>(
+    program: &Path,
+    args: I,
+    cancel: Option<&AtomicBool>,
+    mut on_line: impl FnMut(&str),
+) -> Result<ProcessOutput, AppError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    use std::io::BufRead;
+    use std::sync::mpsc;
+
+    let display = program.display().to_string();
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_console_window(&mut command);
+    let mut child = spawn_when_not_busy(&mut command, cancel)
+        .map_err(|e| AppError::ToolFailed(format!("{display} could not be started: {e}.")))?;
+
+    // The lines come over a channel, so waiting for one never stops the cancel check.
+    let (lines, received) = mpsc::channel::<String>();
+    let stdout = child.stdout.take().map(|out| {
+        thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(out);
+            let mut all = Vec::new();
+            let mut line = Vec::new();
+            // A read error ends the reading; the exit code still tells success or failure.
+            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                all.extend_from_slice(&line);
+                let text = String::from_utf8_lossy(&line);
+                let _ = lines.send(text.trim_end_matches(['\r', '\n']).to_owned());
+                line.clear();
+            }
+            all
+        })
+    });
+    let stderr = child.stderr.take().map(read_to_end_on_thread);
+
+    let status = loop {
+        while let Ok(line) = received.try_recv() {
+            on_line(&line);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) => {
+                // Ending a child that just finished can fail; cancel wins.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AppError::Cancelled(format!("{display} was cancelled.")));
+            }
+            Ok(None) => {
+                if let Ok(line) = received.recv_timeout(Duration::from_millis(50)) {
+                    on_line(&line);
+                }
+            }
+            Err(e) => {
+                return Err(AppError::ToolFailed(format!(
+                    "Waiting for {display} failed: {e}."
+                )));
+            }
+        }
+    };
+
+    let stdout = stdout.map(join_reader).unwrap_or_default();
+    // The reader has ended, so every line it sent is in the channel now.
+    for line in received.try_iter() {
+        on_line(&line);
+    }
+    Ok(ProcessOutput {
+        exit_code: status.code(),
+        stdout,
+        stderr: stderr.map(join_reader).unwrap_or_default(),
+    })
+}
+
 /// Pauses between tries to start a program that is busy, about 1 s in all.
 const BUSY_RETRY_DELAYS_MS: [u64; 6] = [10, 30, 60, 120, 250, 500];
 
@@ -479,6 +563,60 @@ mod tests {
             tools_dir(root, &tool),
             root.join("tools").join("ffmpeg").join("bin")
         );
+    }
+
+    /// A shell command: `cmd /C` on Windows, `sh -c` elsewhere.
+    fn shell(script_windows: &str, script_unix: &str) -> (PathBuf, Vec<String>) {
+        if cfg!(windows) {
+            (
+                PathBuf::from("cmd"),
+                vec!["/C".to_owned(), script_windows.to_owned()],
+            )
+        } else {
+            (
+                PathBuf::from("sh"),
+                vec!["-c".to_owned(), script_unix.to_owned()],
+            )
+        }
+    }
+
+    #[test]
+    fn streamed_lines_arrive_while_the_program_runs() {
+        let (program, args) = shell(
+            "echo first& ping -n 3 127.0.0.1 >nul& echo second",
+            "echo first; sleep 1; echo second",
+        );
+        let mut seen: Vec<(String, Instant)> = Vec::new();
+        let output = run_streaming(&program, &args, None, |line| {
+            seen.push((line.to_owned(), Instant::now()));
+        })
+        .unwrap();
+        assert_eq!(output.exit_code, Some(0));
+        let lines: Vec<&str> = seen.iter().map(|(l, _)| l.trim()).collect();
+        assert_eq!(lines, ["first", "second"]);
+        // The first line came before the program ended, not all at once at the end.
+        assert!(seen[1].1 - seen[0].1 >= Duration::from_millis(500));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("second"));
+    }
+
+    #[test]
+    fn a_streamed_program_ends_on_cancel_and_passes_its_exit_code() {
+        let (program, args) = shell("ping -n 30 127.0.0.1 >nul", "sleep 30");
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            run_streaming(&program, &args, Some(&cancel), |_| {})
+        });
+        assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let (program, args) = shell("exit 3", "exit 3");
+        let output = run_streaming(&program, &args, None, |_| {}).unwrap();
+        assert_eq!(output.exit_code, Some(3));
     }
 
     /// Linux refuses to start a program that is open for writing somewhere (ETXTBSY). A program

@@ -52,7 +52,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Umgesetzt in 3a: Jede Entscheidung trägt ihre Begründung, „Why“ je Spurzeile (D22) |
 | 3.8 | Alle Änderungen einer Datei zurücksetzen (Revert) | `queue-row-menu.tsx`, `use-session-revert-handler.ts` | MVP | Revert je Datei und je Spur in 3c-2a (D23) |
 | 3.9 | Undo/Redo von Spuränderungen (Strg+Z, Strg+Y) | `undo-last-mutation`, `redo-last-mutation` | Später | Ohne Undo bleibt nur Revert der ganzen Datei |
-| 3.10 | Spuränderungen gesperrt, solange die Datei geremuxt wird | `video-inspector.tsx` | MVP | |
+| 3.10 | Spuränderungen gesperrt, solange die Datei geremuxt wird | `video-inspector.tsx` | MVP | In 4a: Spuränderungen, Verschieben, Zurücksetzen und Re-analyse gesperrt, solange die Datei auf den Remux wartet oder geremuxt wird; Backend lehnt ab, Tabelle `inert` mit Hinweis (D27) |
 
 ## 4. TMDB und Originalsprache
 
@@ -82,13 +82,13 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 6.1 | Remux aller bereiten Dateien oder der Auswahl (Strg+Enter, Kontextmenü) | `bottom-control-bar.tsx`, `use-remux-queue.tsx` | MVP | In Muxo als Backend-Job |
-| 6.2 | Ausgabeordner wählen, auf den Quellordner zurücksetzen, Hinweis bei Abweichung von den Einstellungen | `bottom-control-bar.tsx`, `use-output-path.ts` | MVP | |
-| 6.3 | Fortschritt gesamt und je Datei | `bottom-control-bar.tsx`, `use-remux-progress.ts` | MVP | |
-| 6.4 | Remux abbrechen | `cancel-remux` | MVP | |
-| 6.5 | Rückfrage, wenn die Zieldatei schon existiert | `remux-overwrite-dialog.tsx` | MVP | |
+| 6.1 | Remux aller bereiten Dateien oder der Auswahl (Strg+Enter, Kontextmenü) | `bottom-control-bar.tsx`, `use-remux-queue.tsx` | MVP | In 4a als Backend-Job je Datei: Knopf unten (Auswahl oder alle bereiten) und „Remux“ je Datei; Strg+Enter und Kontextmenü noch offen (D27) |
+| 6.2 | Ausgabeordner wählen, auf den Quellordner zurücksetzen, Hinweis bei Abweichung von den Einstellungen | `bottom-control-bar.tsx`, `use-output-path.ts` | MVP | In 4a ein fester Ausgabeordner (Entscheidung des Nutzers), Wahl über „Change…“, gespeichert in `settings`; kein Zurücksetzen auf den Quellordner (D27) |
+| 6.3 | Fortschritt gesamt und je Datei | `bottom-control-bar.tsx`, `use-remux-progress.ts` | MVP | In 4a: Banner „Remuxing 2 of 5 files“ mit Gesamtfortschritt, Prozent je Datei in Liste und Details (D27) |
+| 6.4 | Remux abbrechen | `cancel-remux` | MVP | In 4a je Datei und „Cancel all“; die Zwischendatei wird gelöscht (D27) |
+| 6.5 | Rückfrage, wenn die Zieldatei schon existiert | `remux-overwrite-dialog.tsx` | MVP | In 4a ersetzt: statt Rückfrage automatisch ein freier Name „Film (2).mkv“ (Entscheidung des Nutzers); die Quelle wird nie überschrieben (D27) |
 | 6.6 | Hinweis auf Dateien mit unbekannter Spursprache | `bottom-control-bar.tsx` | MVP | |
-| 6.7 | Erledigte Dateien erneut remuxen | `bottom-control-bar.tsx` | MVP | |
+| 6.7 | Erledigte Dateien erneut remuxen | `bottom-control-bar.tsx` | MVP | In 4a: „Remux again“ je Datei oder über die Auswahl; „Remux N ready“ lässt erledigte Dateien aus (D27) |
 | 6.8 | Fortschritt in der Taskleiste | `set-taskbar-progress` | Später | Unter Linux/Wayland nicht einheitlich verfügbar |
 | 6.9 | Probelauf: nur den `mkvmerge`-Befehl erzeugen, nicht ausführen | `processing.dry_run`, `run-remux-job.ts` | Später | Nützlich zur Fehlersuche, sonst entbehrlich |
 | 6.10 | Quick-Edit mit `mkvpropedit`, einzeln oder für die Auswahl, mit Rückfrage | `quick-edit-file`, `queue-row-menu.tsx` | MVP | |

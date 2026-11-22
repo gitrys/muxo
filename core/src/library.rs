@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
@@ -20,6 +20,7 @@ use crate::ffprobe;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{Track, TrackKind};
 use crate::proposal::{self, GivenOriginal, Proposal};
+use crate::remux::RemuxOutcome;
 use crate::rules::RuleSet;
 use crate::series::{self, SeriesInfo};
 
@@ -41,6 +42,8 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         "ALTER TABLE library_files ADD COLUMN original_language TEXT;",
         // v3: the user's changes to the proposal, as JSON (MVP 3c-2a, D23).
         "ALTER TABLE library_files ADD COLUMN edits TEXT;",
+        // v4: where and when the file was last remuxed (MVP 4a, D27), as JSON.
+        "ALTER TABLE library_files ADD COLUMN remuxed TEXT;",
     ],
 };
 
@@ -127,6 +130,8 @@ pub struct LibraryFile {
     pub(crate) edits: FileEdits,
     /// Why the user's changes were dropped (the tracks changed); until the next change.
     pub edit_notice: Option<String>,
+    /// Set once the file is remuxed (D27); dropped by a change by hand or a new analysis.
+    pub remuxed: Option<Remuxed>,
 }
 
 impl LibraryFile {
@@ -191,6 +196,19 @@ impl LibraryFile {
             *proposal = proposal::propose_with(tracks, rules, given, &self.edits, &title);
         }
     }
+}
+
+/// Where and when a file was last remuxed (D27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Remuxed {
+    /// The new file.
+    pub output: String,
+    /// Milliseconds since 1970-01-01 UTC.
+    #[specta(type = f64)]
+    pub at_ms: i64,
+    /// mkvmerge's warnings, if it wrote the file with some.
+    pub warnings: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
@@ -287,7 +305,7 @@ impl Library {
         let (rows, stored_series, stored_rules) = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT path, name, status, tracks, error, file_size, file_modified,
-                        original_language, edits
+                        original_language, edits, remuxed
                  FROM library_files ORDER BY position",
             )?;
             let rows = statement
@@ -302,6 +320,7 @@ impl Library {
                         modified_ms: r.get(6)?,
                         original_language: r.get(7)?,
                         edits: r.get(8)?,
+                        remuxed: r.get(9)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -345,6 +364,7 @@ impl Library {
         let mut to_analyze = Vec::new();
         let mut changed = Vec::new();
         let mut dropped_edits = Vec::new();
+        let mut unreadable_remuxed = Vec::new();
         for row in rows {
             let path = PathBuf::from(&row.path);
             let series = series::detect(&path);
@@ -376,6 +396,13 @@ impl Library {
                 series_language,
                 edits,
                 edit_notice: None,
+                remuxed: row.remuxed.as_deref().and_then(|json| {
+                    let remuxed = serde_json::from_str(json).ok();
+                    if remuxed.is_none() {
+                        unreadable_remuxed.push(row.name.clone());
+                    }
+                    remuxed
+                }),
             };
             file.status = match FileStamp::of(&path) {
                 None => FileStatus::Missing,
@@ -417,6 +444,12 @@ impl Library {
             warnings.push(format!(
                 "Your changes to these files could not be read and are ignored: {}.",
                 dropped_edits.join(", ")
+            ));
+        }
+        if !unreadable_remuxed.is_empty() {
+            warnings.push(format!(
+                "Muxo no longer knows whether these files were remuxed: {}.",
+                unreadable_remuxed.join(", ")
             ));
         }
         let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
@@ -518,6 +551,7 @@ impl Library {
                 series_language,
                 edits: FileEdits::default(),
                 edit_notice: None,
+                remuxed: None,
             });
             new_rows.push((key, name));
             added.added += 1;
@@ -586,12 +620,14 @@ impl Library {
             FileStatus::Failed { error } => (None, serde_json::to_string(error).ok()),
             _ => (None, None),
         };
+        // A new analysis means the file is looked at anew: its remux is no longer the last word.
+        file.remuxed = None;
         let status = file.status.key();
         let edits = file.edits.to_json();
         self.save(|t| {
             t.execute(
                 "UPDATE library_files SET status = ?2, tracks = ?3, error = ?4, file_size = ?5,
-                 file_modified = ?6, edits = ?7 WHERE path = ?1",
+                 file_modified = ?6, edits = ?7, remuxed = NULL WHERE path = ?1",
                 params![
                     key,
                     status,
@@ -713,21 +749,45 @@ impl Library {
             .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))
     }
 
-    /// After the changes of a listed file changed: new proposal, notice cleared, saved.
+    /// After the changes of a listed file changed: new proposal, notice cleared, no longer
+    /// remuxed (a change by hand asks for a new remux, D27), saved.
     fn after_edit(&mut self, path: &str) {
         let Some(file) = self.files.iter_mut().find(|f| f.path == path) else {
             return;
         };
         file.edit_notice = None;
+        file.remuxed = None;
         file.tidy_order(&self.rules);
         file.refresh_proposal(&self.rules);
         let edits = file.edits.to_json();
         self.save(|t| {
             t.execute(
-                "UPDATE library_files SET edits = ?2 WHERE path = ?1",
+                "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
                 params![path, edits],
             )
         });
+    }
+
+    /// Records that `path` was remuxed to `outcome.output`. Returns false if the file is not
+    /// listed (e.g. removed while it was remuxed); the new file stays all the same.
+    pub fn mark_remuxed(&mut self, path: &str, outcome: &RemuxOutcome) -> bool {
+        let Some(file) = self.files.iter_mut().find(|f| f.path == path) else {
+            return false;
+        };
+        let remuxed = Remuxed {
+            output: outcome.output.to_string_lossy().into_owned(),
+            at_ms: now_ms(),
+            warnings: outcome.warnings.clone(),
+        };
+        let json = serde_json::to_string(&remuxed).ok();
+        file.remuxed = Some(remuxed);
+        self.save(|t| {
+            t.execute(
+                "UPDATE library_files SET remuxed = ?2 WHERE path = ?1",
+                params![path, json],
+            )
+        });
+        true
     }
 
     /// True if a listed file belongs to the series with this key.
@@ -752,6 +812,8 @@ impl Library {
             .filter(|f| paths.contains(f.path.as_str()))
         {
             file.original_language = language.clone();
+            // A change by hand to the file's proposal asks for a new remux (D27).
+            file.remuxed = None;
             file.refresh_proposal(&self.rules);
             changed.push(file.path.clone());
         }
@@ -760,7 +822,8 @@ impl Library {
             self.save(|t| {
                 for path in &changed {
                     t.execute(
-                        "UPDATE library_files SET original_language = ?2 WHERE path = ?1",
+                        "UPDATE library_files SET original_language = ?2, remuxed = NULL
+                         WHERE path = ?1",
                         params![path, code],
                     )?;
                 }
@@ -783,16 +846,24 @@ impl Library {
                 self.series_languages.remove(key);
             }
         }
-        let mut episodes = 0;
+        let mut episodes = Vec::new();
         for file in &mut self.files {
             if file.series.as_ref().is_some_and(|s| s.key == key) {
                 file.series_language = language.clone();
+                // A change by hand to the episode's proposal asks for a new remux (D27).
+                file.remuxed = None;
                 file.refresh_proposal(&self.rules);
-                episodes += 1;
+                episodes.push(file.path.clone());
             }
         }
         let code = language.as_ref().map(LanguageTag::as_str);
         self.save(|t| {
+            for path in &episodes {
+                t.execute(
+                    "UPDATE library_files SET remuxed = NULL WHERE path = ?1",
+                    [path],
+                )?;
+            }
             match code {
                 Some(code) => t.execute(
                     "INSERT INTO series_languages (series_key, language) VALUES (?1, ?2)
@@ -803,7 +874,7 @@ impl Library {
             };
             Ok(())
         });
-        episodes
+        episodes.len()
     }
 
     /// Drops the results of the listed files among `paths` and returns those to analyse again, in
@@ -898,6 +969,7 @@ struct StoredRow {
     modified_ms: Option<i64>,
     original_language: Option<String>,
     edits: Option<String>,
+    remuxed: Option<String>,
 }
 
 impl StoredRow {

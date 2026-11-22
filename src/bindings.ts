@@ -65,6 +65,20 @@ export const commands = {
 	 *  of the rule editor, made like every proposal.
 	 */
 	previewTrackNames: (naming: Naming, options?: InvokeOptions) => typedError<NamePreview_Serialize[], AppError>(__TAURI_INVOKE("preview_track_names", { naming }, options)),
+	/**  The folder remuxed files go to; `null` until the user chooses one (D27). */
+	outputDir: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("output_dir", undefined, options)),
+	/**  Sets the output folder: an absolute path to an existing folder. Returns it as saved. */
+	setOutputDir: (path: string, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("set_output_dir", { path }, options)),
+	/**
+	 *  Queues a remux job per file (Flow 3): the given files, or with `null` all analysed files that
+	 *  are not remuxed and not already in a remux. Needs an output folder.
+	 */
+	remuxFiles: (paths: string[] | null, options?: InvokeOptions) => typedError<RemuxStarted, AppError>(__TAURI_INVOKE("remux_files", { paths }, options)),
+	/**
+	 *  Shows the remuxed file of the listed file `path` in the file manager. The output path comes
+	 *  from the backend's record, not from the frontend.
+	 */
+	revealRemuxed: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_remuxed", { path }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -326,6 +340,8 @@ export type LibraryFile_Deserialize = {
 	seriesLanguage?: LanguageTag | null,
 	/**  Why the user's changes were dropped (the tracks changed); until the next change. */
 	editNotice?: string | null,
+	/**  Set once the file is remuxed (D27); dropped by a change by hand or a new analysis. */
+	remuxed?: Remuxed_Deserialize | null,
 };
 
 export type LibraryFile_Serialize = {
@@ -344,6 +360,8 @@ export type LibraryFile_Serialize = {
 	seriesLanguage: LanguageTag | null,
 	/**  Why the user's changes were dropped (the tracks changed); until the next change. */
 	editNotice: string | null,
+	/**  Set once the file is remuxed (D27); dropped by a change by hand or a new analysis. */
+	remuxed: Remuxed_Serialize | null,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;
@@ -537,6 +555,34 @@ export type Proposal_Serialize = {
 	tracks: TrackProposal_Serialize[],
 };
 
+export type RemuxStarted = {
+	queued: number,
+	skipped: SkippedRemux[],
+};
+
+/**  Where and when a file was last remuxed (D27). */
+export type Remuxed = Remuxed_Serialize | Remuxed_Deserialize;
+
+/**  Where and when a file was last remuxed (D27). */
+export type Remuxed_Deserialize = {
+	/**  The new file. */
+	output: string,
+	/**  Milliseconds since 1970-01-01 UTC. */
+	atMs: number | null,
+	/**  mkvmerge's warnings, if it wrote the file with some. */
+	warnings?: string | null,
+};
+
+/**  Where and when a file was last remuxed (D27). */
+export type Remuxed_Serialize = {
+	/**  The new file. */
+	output: string,
+	/**  Milliseconds since 1970-01-01 UTC. */
+	atMs: number | null,
+	/**  mkvmerge's warnings, if it wrote the file with some. */
+	warnings: string | null,
+};
+
 export type RuleSet = RuleSet_Serialize | RuleSet_Deserialize;
 
 export type RuleSet_Deserialize = {
@@ -614,6 +660,12 @@ export type SeriesInfo_Serialize = {
 /**  A path that could not be searched, and why. */
 export type SkippedPath = {
 	path: string,
+	reason: string,
+};
+
+/**  A file that was not queued, with the reason. */
+export type SkippedRemux = {
+	name: string,
 	reason: string,
 };
 

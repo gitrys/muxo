@@ -88,6 +88,8 @@ type TrackTableProps = {
   onRevert: (trackId: number | null) => void;
   /** Moves a kept track one place within its kind. */
   onMove: (trackId: number, direction: MoveDirection) => void;
+  /** While the file waits for or is in a remux (Inventar 3.10): shown, but not usable. */
+  locked?: boolean;
 };
 
 type Field = "name" | "language";
@@ -98,7 +100,7 @@ type Field = "name" | "language";
  * file ("Changes", "was …") and, on request, why. Rows as a grid with table roles (style guide 6).
  * One tab stop: the arrow keys move between rows, other keys act on the focused row (track-keys).
  */
-export function TrackTable({ fileName, tracks, proposal, onChange, onRevert, onMove }: TrackTableProps) {
+export function TrackTable({ fileName, tracks, proposal, onChange, onRevert, onMove, locked = false }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [active, setActive] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ id: number; field: Field } | null>(null);
@@ -194,7 +196,9 @@ export function TrackTable({ fileName, tracks, proposal, onChange, onRevert, onM
   };
 
   return (
-    <div className="flex min-w-max flex-col">
+    // `inert` takes the whole table out of focus and clicks while it is locked; the notice above
+    // it says why (FileRemuxNotice).
+    <div className={cn("flex min-w-max flex-col", locked && "opacity-60")} inert={locked}>
       <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} />
       <div role="table" aria-label={`Tracks of ${fileName}`} className="min-w-max">
         <TableHeader />

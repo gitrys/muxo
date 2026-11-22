@@ -49,6 +49,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
     originalLanguage,
     seriesLanguage: null,
     editNotice: null,
+    remuxed: null,
   };
 }
 

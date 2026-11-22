@@ -1,0 +1,237 @@
+//! The `remux-file` job (MVP 4a, D27) through the job system: queue, run, mark as remuxed, lock
+//! changes meanwhile, clean up after an interrupted run.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use muxo_core::analysis::{self, AnalysisTools};
+use muxo_core::db::Db;
+use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
+use muxo_core::library::{self, Library};
+use muxo_core::remux::{self, RemuxKind, RemuxParams};
+use muxo_core::{AppError, mkvmerge, platform};
+use serde_json::Value;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn mkvmerge_path() -> PathBuf {
+    platform::find_tool(&mkvmerge::TOOL, &[repo_root()])
+        .unwrap_or_else(|e| panic!("{e} These tests need mkvmerge, see tests/fixtures/README.md."))
+}
+
+/// A library in `dir` with `dir/media/Film.mkv` added and analysed; returns it and the file's key.
+fn library_with_film(dir: &Path) -> (Arc<Db>, Arc<Mutex<Library>>, String) {
+    let media = dir.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let film = media.join("Film.mkv");
+    fs::copy(
+        repo_root().join("tests/fixtures/movies/test-de-movie.mkv"),
+        &film,
+    )
+    .unwrap();
+    let db = Arc::new(Db::open_in(&dir.join("data")).unwrap());
+    let (library, _) = Library::load(Arc::clone(&db)).unwrap();
+    let library = Arc::new(Mutex::new(library));
+    let added = library::lock(&library).add_pending(vec![film.clone()]);
+    let tools = AnalysisTools {
+        mkvmerge: Ok(mkvmerge_path()),
+        ffprobe: None,
+    };
+    analysis::analyze(
+        &library,
+        &added.to_analyze,
+        &tools,
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    (db, library, film.to_string_lossy().into_owned())
+}
+
+fn wait_for(jobs: &JobManager, done: impl Fn(&JobsSnapshot) -> bool) -> JobsSnapshot {
+    let start = Instant::now();
+    loop {
+        let snapshot = jobs.snapshot().unwrap();
+        if done(&snapshot) {
+            return snapshot;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "timed out: {snapshot:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn all_ended(snapshot: &JobsSnapshot) -> bool {
+    snapshot
+        .jobs
+        .iter()
+        .all(|j| !matches!(j.state, JobState::Queued | JobState::Running))
+}
+
+#[test]
+fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
+    let dir = TempDir::new("remux-job");
+    let (db, library, film) = library_with_film(&dir.0);
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let kind = RemuxKind::new(Arc::clone(&library), vec![repo_root()], Arc::new(|_| {}));
+    let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
+
+    assert_eq!(
+        remux::ready_to_remux(&jobs, &library::lock(&library)).unwrap(),
+        std::slice::from_ref(&film)
+    );
+    let started = remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &out,
+        &[film.clone(), "not/listed.mkv".to_owned()],
+    )
+    .unwrap();
+    assert_eq!(started.queued, 1);
+    assert_eq!(started.skipped.len(), 1);
+    assert_eq!(started.skipped[0].reason, "not in the file list");
+
+    let snapshot = wait_for(&jobs, all_ended);
+    let job = &snapshot.jobs[0];
+    assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    assert_eq!(job.subject.as_deref(), Some(film.as_str()));
+    let remuxed = library::lock(&library)
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == film)
+        .unwrap()
+        .remuxed
+        .expect("marked as remuxed");
+    assert_eq!(PathBuf::from(&remuxed.output), out.join("Film.mkv"));
+    assert!(out.join("Film.mkv").is_file());
+    let names: Vec<_> = fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "no partial file is left: {names:?}");
+
+    // A remuxed file is no longer "ready", but it can be remuxed again on purpose.
+    assert!(
+        remux::ready_to_remux(&jobs, &library::lock(&library))
+            .unwrap()
+            .is_empty()
+    );
+    remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &out,
+        std::slice::from_ref(&film),
+    )
+    .unwrap();
+    wait_for(&jobs, all_ended);
+    assert!(out.join("Film (2).mkv").is_file());
+    jobs.shutdown();
+}
+
+/// A stand-in for the remux that runs until it is cancelled, to hold a file "in remux".
+struct Blocking;
+
+impl JobKind for Blocking {
+    fn kind(&self) -> &'static str {
+        remux::JOB_KIND
+    }
+    fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        while !context.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err(AppError::Cancelled("Cancelled.".to_owned()))
+    }
+}
+
+#[test]
+fn changes_are_locked_while_a_file_is_remuxed() {
+    let dir = TempDir::new("remux-lock");
+    let (db, library, film) = library_with_film(&dir.0);
+    let jobs = JobManager::start(db, vec![Arc::new(Blocking)], |_| {}).unwrap();
+    assert!(remux::ensure_not_remuxing(&jobs, &film).is_ok());
+
+    let started = remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &dir.0,
+        std::slice::from_ref(&film),
+    )
+    .unwrap();
+    assert_eq!(started.queued, 1);
+    let error = remux::ensure_not_remuxing(&jobs, &film).unwrap_err();
+    assert!(
+        matches!(&error, AppError::InvalidState(m) if m.starts_with("Film.mkv is being remuxed")),
+        "{error:?}"
+    );
+    // Queuing it again is skipped, not doubled.
+    let again = remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &dir.0,
+        std::slice::from_ref(&film),
+    )
+    .unwrap();
+    assert_eq!(again.queued, 0);
+    assert_eq!(again.skipped[0].reason, "already being remuxed");
+    // "Remux all ready" leaves it out quietly.
+    assert!(
+        remux::ready_to_remux(&jobs, &library::lock(&library))
+            .unwrap()
+            .is_empty()
+    );
+
+    let id = jobs.snapshot().unwrap().jobs[0].id;
+    jobs.cancel(id).unwrap();
+    wait_for(&jobs, all_ended);
+    assert!(remux::ensure_not_remuxing(&jobs, &film).is_ok());
+    jobs.shutdown();
+}
+
+#[test]
+fn an_interrupted_remux_leaves_no_partial_file() {
+    let dir = TempDir::new("remux-recover");
+    let params = RemuxParams {
+        path: dir.0.join("Film.mkv").to_string_lossy().into_owned(),
+        output_dir: dir.0.to_string_lossy().into_owned(),
+        tag: "42".to_owned(),
+    };
+    let partial = remux::partial_path(&dir.0, Path::new(&params.path), "42");
+    fs::write(&partial, b"half").unwrap();
+    let kind = RemuxKind::new(
+        Arc::new(Mutex::new(Library::in_memory())),
+        Vec::new(),
+        Arc::new(|_| {}),
+    );
+    kind.recover(&serde_json::to_value(&params).unwrap())
+        .unwrap();
+    assert!(!partial.exists());
+}

@@ -15,7 +15,9 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, FileStatus, Library, LibraryFile};
 use muxo_core::proposal::Proposal;
+use muxo_core::remux::RemuxOutcome;
 use muxo_core::rules::{AudioSlot, LanguageRef, RuleSet};
+use muxo_core::settings::Settings;
 use muxo_core::{AppError, mkvmerge, platform};
 
 struct TempDir(PathBuf);
@@ -122,7 +124,7 @@ fn the_list_and_its_results_survive_a_restart() {
     add_and_analyze(&dir.0, &files);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 3);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 4);
     let (library, to_analyze) = Library::load(db).unwrap();
 
     assert!(
@@ -552,7 +554,7 @@ fn a_list_saved_before_the_original_language_column_is_migrated() {
     drop(connection);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 3);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 4);
     assert_eq!(db::schema_version(&db, "series_languages").unwrap(), 1);
     let (library, to_analyze) = Library::load(db).unwrap();
     assert_eq!(to_analyze, vec![files[0].clone()]);
@@ -1027,4 +1029,97 @@ fn without_a_database_rules_apply_in_memory() {
     assert_eq!(library.rules(), &rules);
     library.reset_rules().unwrap();
     assert_eq!(library.rules(), &RuleSet::default());
+}
+
+fn remuxed_of(library: &Library, path: &Path) -> Option<String> {
+    file_of(library, path).remuxed.map(|r| r.output)
+}
+
+fn outcome(output: &str) -> RemuxOutcome {
+    RemuxOutcome {
+        output: PathBuf::from(output),
+        warnings: None,
+    }
+}
+
+#[test]
+fn a_remux_result_survives_a_restart_and_ends_with_a_change_by_hand() {
+    let dir = TempDir::new("library-remuxed");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert!(library.mark_remuxed(&a, &outcome("out/a.mkv")));
+    assert!(!library.mark_remuxed("not/listed.mkv", &outcome("out/x.mkv")));
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        remuxed_of(&library, &files[0]).as_deref(),
+        Some("out/a.mkv")
+    );
+    // A change by hand asks for a new remux, also after a restart.
+    library
+        .edit_track(&a, 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    assert_eq!(remuxed_of(&library, &files[0]), None);
+    drop(library);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(remuxed_of(&library, &files[0]), None);
+
+    // So do the original language and a new analysis; changed rules do not.
+    library.mark_remuxed(&a, &outcome("out/a.mkv"));
+    library.set_rules(RuleSet::default()).unwrap();
+    assert!(remuxed_of(&library, &files[0]).is_some());
+    library.set_original_language(std::slice::from_ref(&a), Some(lang("fr")));
+    assert_eq!(remuxed_of(&library, &files[0]), None);
+
+    library.mark_remuxed(&a, &outcome("out/a.mkv"));
+    let to_analyze = library.reanalyze(std::slice::from_ref(&a));
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    let library = library.into_inner().unwrap();
+    assert_eq!(remuxed_of(&library, &files[0]), None);
+}
+
+#[test]
+fn the_output_folder_is_checked_and_saved() {
+    let dir = TempDir::new("settings-output");
+    let target = dir.0.join("out");
+    fs::create_dir_all(&target).unwrap();
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.output_dir(), None);
+
+    for refused in [
+        "",
+        "relative/folder",
+        &dir.0.join("missing").to_string_lossy(),
+    ] {
+        assert!(
+            matches!(
+                settings.set_output_dir(refused),
+                Err(AppError::InvalidInput(_))
+            ),
+            "{refused:?} should be refused"
+        );
+    }
+    let file = dir.0.join("file.txt");
+    fs::write(&file, b"x").unwrap();
+    assert!(
+        settings.set_output_dir(&file.to_string_lossy()).is_err(),
+        "a file is no folder"
+    );
+    assert_eq!(settings.output_dir(), None, "refused input changes nothing");
+
+    let set = settings
+        .set_output_dir(&format!(" {} ", target.display()))
+        .unwrap();
+    assert_eq!(set, target);
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.output_dir(), Some(target.as_path()));
+
+    let mut memory = Settings::in_memory();
+    memory.set_output_dir(&target.to_string_lossy()).unwrap();
+    assert_eq!(memory.output_dir(), Some(target.as_path()));
 }

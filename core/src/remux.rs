@@ -1,0 +1,535 @@
+//! Writing a file anew with mkvmerge (MVP 4, D27): the kept tracks in the proposed order, with
+//! the proposed languages, names and flags. mkvmerge writes into a partial file in the output
+//! folder first; only a finished file is renamed to its final name, so a half-written file never
+//! carries the final name. The source is only read.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::AppError;
+use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::library::{self, FileStatus, Library, LibrarySnapshot};
+use crate::mkvmerge::{self, Track, TrackKind};
+use crate::platform;
+use crate::proposal::{Proposal, TrackProposal};
+
+pub const JOB_KIND: &str = "remux-file";
+
+/// Longest mkvmerge message taken into an error or warning.
+const MAX_MESSAGE_CHARS: usize = 1000;
+
+/// The mkvmerge arguments that write `source` to `output` as the proposal says: `--gui-mode` for
+/// the progress lines, the kept tracks of each kind (or none), per kept track its language, name
+/// and flags, and their order. Chapters, attachments (fonts of styled subtitles) and tags stay,
+/// as mkvmerge keeps them by default.
+pub fn arguments(
+    tracks: &[Track],
+    proposal: &Proposal,
+    source: &Path,
+    output: &Path,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["--gui-mode".into(), "-o".into(), output.into()];
+    let kept: Vec<(&TrackProposal, &Track)> = proposal
+        .tracks
+        .iter()
+        .filter(|p| p.keep)
+        .filter_map(|p| Some((p, tracks.iter().find(|t| t.id == p.id)?)))
+        .collect();
+
+    for (kind, select, none) in [
+        (TrackKind::Video, "--video-tracks", "--no-video"),
+        (TrackKind::Audio, "--audio-tracks", "--no-audio"),
+        (TrackKind::Subtitles, "--subtitle-tracks", "--no-subtitles"),
+    ] {
+        let ids: Vec<String> = kept
+            .iter()
+            .filter(|(_, t)| t.kind == kind)
+            .map(|(p, _)| p.id.to_string())
+            .collect();
+        if ids.is_empty() {
+            args.push(none.into());
+        } else {
+            args.push(select.into());
+            args.push(ids.join(",").into());
+        }
+    }
+
+    for (proposed, track) in &kept {
+        let id = proposed.id;
+        let mut option = |name: &str, value: String| {
+            args.push(name.into());
+            args.push(format!("{id}:{value}").into());
+        };
+        match (&proposed.language.value, &proposed.language.in_file) {
+            (Some(language), _) => option("--language", language.clone()),
+            // The language was taken away: written as "undetermined".
+            (None, Some(_)) => option("--language", "und".to_owned()),
+            (None, None) => {}
+        }
+        // An empty name removes the one in the file.
+        option(
+            "--track-name",
+            proposed.name.value.clone().unwrap_or_default(),
+        );
+        let flag = |value: bool| if value { "1" } else { "0" }.to_owned();
+        option("--default-track-flag", flag(proposed.default.value));
+        option("--track-enabled-flag", flag(proposed.enabled.value));
+        option("--original-flag", flag(proposed.original.value));
+        if track.kind == TrackKind::Subtitles {
+            option("--forced-display-flag", flag(proposed.forced.value));
+        }
+        if matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
+            option(
+                "--hearing-impaired-flag",
+                flag(proposed.hearing_impaired.value),
+            );
+            option("--commentary-flag", flag(proposed.commentary.value));
+        }
+    }
+
+    if kept.len() > 1 {
+        let order: Vec<String> = kept.iter().map(|(p, _)| format!("0:{}", p.id)).collect();
+        args.push("--track-order".into());
+        args.push(order.join(",").into());
+    }
+    args.push(source.into());
+    args
+}
+
+/// A free name for the remuxed `source` in `output_dir`: its name with `.mkv`, else with
+/// " (2)", " (3)" and so on. Never the source itself (it exists, so it is never free).
+pub fn target_path(output_dir: &Path, source: &Path) -> Result<PathBuf, AppError> {
+    let stem = source
+        .file_stem()
+        .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
+    for n in 1..=9999 {
+        let name = if n == 1 {
+            format!("{stem}.mkv")
+        } else {
+            format!("{stem} ({n}).mkv")
+        };
+        let path = output_dir.join(name);
+        if !path.exists() {
+            return Ok(path);
+        }
+    }
+    Err(AppError::Io(format!(
+        "{} has no free name for {stem}.mkv; tidy up the folder.",
+        output_dir.display()
+    )))
+}
+
+/// The partial file of a remux in `output_dir`: `Name.muxo-<tag>.partial.mkv` (the tag is the
+/// job's id), so it is clearly Muxo's and two jobs never share one.
+pub fn partial_path(output_dir: &Path, source: &Path, tag: &str) -> PathBuf {
+    let stem = source
+        .file_stem()
+        .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
+    output_dir.join(format!("{stem}.muxo-{tag}.partial.mkv"))
+}
+
+/// The progress of a `#GUI#progress 45%` line, from 0.0 to 1.0.
+pub fn progress_of(line: &str) -> Option<f64> {
+    let percent: f64 = line
+        .strip_prefix("#GUI#progress ")?
+        .trim()
+        .strip_suffix('%')?
+        .parse()
+        .ok()?;
+    Some((percent / 100.0).clamp(0.0, 1.0))
+}
+
+/// mkvmerge's warnings and errors (`#GUI#warning …`, `#GUI#error …`) without the prefixes, one
+/// after the other; `None` when there are none. Shortened at the end, where the cause usually is.
+fn messages(stdout: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stdout);
+    let found: Vec<&str> = text
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("#GUI#warning ")
+                .or_else(|| l.strip_prefix("#GUI#error "))
+        })
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    let joined = found.join(" ");
+    let count = joined.chars().count();
+    Some(if count > MAX_MESSAGE_CHARS {
+        let tail: String = joined.chars().skip(count - MAX_MESSAGE_CHARS).collect();
+        format!("… {tail}")
+    } else {
+        joined
+    })
+}
+
+/// What a finished remux left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemuxOutcome {
+    /// The new file.
+    pub output: PathBuf,
+    /// mkvmerge's warnings (exit code 1: the file is written, but something was odd).
+    pub warnings: Option<String>,
+}
+
+/// One remux, start to end.
+pub struct RemuxRequest<'a> {
+    pub mkvmerge: &'a Path,
+    pub source: &'a Path,
+    pub tracks: &'a [Track],
+    pub proposal: &'a Proposal,
+    pub output_dir: &'a Path,
+    /// See [`partial_path`].
+    pub partial: &'a Path,
+}
+
+/// Writes the file: into the partial file, then, if mkvmerge succeeded, renamed to a free final
+/// name ([`target_path`]). On an error or cancel the partial file is deleted and the error
+/// returned; `progress` gets 0.0 to 1.0 on the way.
+pub fn remux_file(
+    request: &RemuxRequest<'_>,
+    cancel: Option<&AtomicBool>,
+    mut progress: impl FnMut(f64),
+) -> Result<RemuxOutcome, AppError> {
+    let RemuxRequest {
+        mkvmerge,
+        source,
+        tracks,
+        proposal,
+        output_dir,
+        partial,
+    } = *request;
+    if !output_dir.is_dir() {
+        return Err(AppError::Io(format!(
+            "The output folder {} does not exist. Choose another one.",
+            output_dir.display()
+        )));
+    }
+    if !source.is_file() {
+        return Err(AppError::Io(format!("{} was not found.", source.display())));
+    }
+    // A partial file of an earlier, interrupted try is replaced.
+    remove_partial(partial);
+    if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(AppError::Cancelled("The remux was cancelled.".to_owned()));
+    }
+
+    let args = arguments(tracks, proposal, source, partial);
+    let output = platform::run_streaming(mkvmerge, &args, cancel, |line| {
+        if let Some(p) = progress_of(line) {
+            progress(p);
+        }
+    })
+    .inspect_err(|_| remove_partial(partial))?;
+
+    let name = source.file_name().map_or_else(
+        || source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    match output.exit_code {
+        Some(code @ (0 | 1)) if partial.is_file() => {
+            let target =
+                target_path(output_dir, source).inspect_err(|_| remove_partial(partial))?;
+            fs::rename(partial, &target).map_err(|e| {
+                remove_partial(partial);
+                AppError::Io(format!(
+                    "The new file could not be named {}: {e}.",
+                    target.display()
+                ))
+            })?;
+            Ok(RemuxOutcome {
+                output: target,
+                warnings: (code == 1).then(|| messages(&output.stdout)).flatten(),
+            })
+        }
+        _ => {
+            remove_partial(partial);
+            let reason = messages(&output.stdout).unwrap_or_else(|| output.messages());
+            Err(AppError::ToolFailed(format!(
+                "mkvmerge could not remux {name}: {reason}"
+            )))
+        }
+    }
+}
+
+/// Deletes a partial file; one that is not there is fine.
+pub fn remove_partial(partial: &Path) {
+    // Nothing to do when it is missing; a file that cannot be deleted stays visible to the user
+    // under its `.partial.mkv` name.
+    let _ = fs::remove_file(partial);
+}
+
+// --- The job --------------------------------------------------------------------------------
+
+/// What a `remux-file` job keeps: the file, the output folder chosen when it was queued, and the
+/// tag of its partial file (so `recover`, which gets no job id, finds it).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemuxParams {
+    pub path: String,
+    pub output_dir: String,
+    pub tag: String,
+}
+
+impl RemuxParams {
+    fn partial(&self) -> PathBuf {
+        partial_path(
+            Path::new(&self.output_dir),
+            Path::new(&self.path),
+            &self.tag,
+        )
+    }
+}
+
+/// The `remux-file` job kind: one file per job (Flow 3), so each has its own progress, cancel
+/// and retry.
+pub struct RemuxKind {
+    library: Arc<Mutex<Library>>,
+    tool_roots: Vec<PathBuf>,
+    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+}
+
+impl RemuxKind {
+    pub fn new(
+        library: Arc<Mutex<Library>>,
+        tool_roots: Vec<PathBuf>,
+        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    ) -> Self {
+        RemuxKind {
+            library,
+            tool_roots,
+            notify,
+        }
+    }
+}
+
+impl JobKind for RemuxKind {
+    fn kind(&self) -> &'static str {
+        JOB_KIND
+    }
+
+    fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        let params: RemuxParams = serde_json::from_value(params.clone())
+            .map_err(|e| AppError::Internal(format!("Invalid remux parameters: {e}.")))?;
+        // The proposal as it is now: changes are locked while the job is queued or running.
+        let (name, tracks, proposal) = {
+            let library = library::lock(&self.library);
+            let file = library
+                .snapshot()
+                .files
+                .into_iter()
+                .find(|f| f.path == params.path)
+                .ok_or_else(|| {
+                    AppError::InvalidState(format!(
+                        "{} is no longer in the file list.",
+                        params.path
+                    ))
+                })?;
+            match file.status {
+                FileStatus::Ready { tracks, proposal } => (file.name, tracks, proposal),
+                _ => {
+                    return Err(AppError::InvalidState(format!(
+                        "{} is not analysed, so it cannot be remuxed. Re-analyse it first.",
+                        file.name
+                    )));
+                }
+            }
+        };
+        let mkvmerge = platform::find_tool(&mkvmerge::TOOL, &self.tool_roots)?;
+        let report = |fraction: f64, message: &str| {
+            if let Err(e) = context.progress(Some(fraction), message) {
+                eprintln!("Storing the progress of job {} failed: {e}", context.id());
+            }
+        };
+        report(0.0, &format!("Remuxing {name}…"));
+
+        let source = PathBuf::from(&params.path);
+        let partial = params.partial();
+        let mut last_percent = 0;
+        let outcome = remux_file(
+            &RemuxRequest {
+                mkvmerge: &mkvmerge,
+                source: &source,
+                tracks: &tracks,
+                proposal: &proposal,
+                output_dir: Path::new(&params.output_dir),
+                partial: &partial,
+            },
+            Some(context.cancel_flag()),
+            // Every report writes the database: once per percent is enough.
+            |fraction| {
+                let percent = (fraction * 100.0).round() as u32;
+                if percent != last_percent {
+                    last_percent = percent;
+                    report(fraction, &format!("Remuxing {name}… {percent} %"));
+                }
+            },
+        )?;
+
+        let snapshot = {
+            let mut library = library::lock(&self.library);
+            // False when the file was removed meanwhile; the new file stays all the same.
+            library.mark_remuxed(&params.path, &outcome);
+            library.snapshot()
+        };
+        (self.notify)(snapshot);
+        Ok(())
+    }
+
+    /// The app stopped during the remux: the partial file is useless, so it goes.
+    fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
+        if let Ok(params) = serde_json::from_value::<RemuxParams>(params.clone()) {
+            remove_partial(&params.partial());
+        }
+        Ok(())
+    }
+}
+
+/// A file that was not queued, with the reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedRemux {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemuxStarted {
+    pub queued: u32,
+    pub skipped: Vec<SkippedRemux>,
+}
+
+/// The files "Remux all ready" takes: analysed, not remuxed yet, and not already queued or
+/// running (those are left out quietly, not reported as skipped).
+pub fn ready_to_remux(jobs: &JobManager, library: &Library) -> Result<Vec<String>, AppError> {
+    let mut ready = Vec::new();
+    for file in library.snapshot().files {
+        if matches!(file.status, FileStatus::Ready { .. })
+            && file.remuxed.is_none()
+            && jobs.find_active(JOB_KIND, &file.path)?.is_none()
+        {
+            ready.push(file.path);
+        }
+    }
+    Ok(ready)
+}
+
+/// Queues one `remux-file` job per file of `paths` into `output_dir`. Files that are not listed,
+/// not analysed or already queued or running are skipped with the reason.
+pub fn enqueue_remux(
+    jobs: &JobManager,
+    library: &Library,
+    output_dir: &Path,
+    paths: &[String],
+) -> Result<RemuxStarted, AppError> {
+    let files = library.snapshot().files;
+    let mut started = RemuxStarted::default();
+    for path in paths {
+        let Some(file) = files.iter().find(|f| &f.path == path) else {
+            started.skipped.push(SkippedRemux {
+                name: path.clone(),
+                reason: "not in the file list".to_owned(),
+            });
+            continue;
+        };
+        let not_ready = match &file.status {
+            FileStatus::Ready { .. } => None,
+            FileStatus::Pending => Some("not analysed yet"),
+            FileStatus::Failed { .. } => Some("could not be analysed"),
+            FileStatus::Missing => Some("not found"),
+        };
+        let reason = match not_ready {
+            Some(reason) => Some(reason),
+            None if jobs.find_active(JOB_KIND, path)?.is_some() => Some("already being remuxed"),
+            None => None,
+        };
+        if let Some(reason) = reason {
+            started.skipped.push(SkippedRemux {
+                name: file.name.clone(),
+                reason: reason.to_owned(),
+            });
+            continue;
+        }
+        jobs.enqueue(
+            JOB_KIND,
+            &format!("Remux {}", file.name),
+            Some(path),
+            &RemuxParams {
+                path: path.clone(),
+                output_dir: output_dir.to_string_lossy().into_owned(),
+                tag: unique_tag(),
+            },
+        )?;
+        started.queued += 1;
+    }
+    Ok(started)
+}
+
+/// Refuses changes to a file while it is queued for or in a remux (Inventar 3.10): the job takes
+/// the proposal when it starts, and a change meanwhile would be lost or half applied.
+pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError> {
+    if jobs.find_active(JOB_KIND, path)?.is_some() {
+        let name = Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+        return Err(AppError::InvalidState(format!(
+            "{name} is being remuxed. Change it after the remux, or cancel the remux first."
+        )));
+    }
+    Ok(())
+}
+
+/// A tag no other partial file has: the time in nanoseconds, plus a counter for calls within one.
+fn unique_tag() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}{:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines_are_read() {
+        assert_eq!(progress_of("#GUI#progress 45%"), Some(0.45));
+        assert_eq!(progress_of("#GUI#progress 100%"), Some(1.0));
+        assert_eq!(progress_of("#GUI#progress 0%"), Some(0.0));
+        assert_eq!(progress_of("Multiplexing took 2 seconds."), None);
+        assert_eq!(progress_of("#GUI#progress x%"), None);
+    }
+
+    #[test]
+    fn warnings_and_errors_are_taken_without_prefix() {
+        let out =
+            b"mkvmerge v103.0\n#GUI#progress 50%\n#GUI#warning One.\n#GUI#error Two.\nDone.\n";
+        assert_eq!(messages(out).as_deref(), Some("One. Two."));
+        assert_eq!(
+            messages(b"#GUI#progress 100%\nMultiplexing took 0 seconds.\n"),
+            None
+        );
+        let long = format!("#GUI#error {}\n", "x".repeat(2000));
+        let short = messages(long.as_bytes()).unwrap();
+        assert!(short.starts_with("… ") && short.chars().count() == MAX_MESSAGE_CHARS + 2);
+    }
+
+    #[test]
+    fn partial_files_carry_the_tag() {
+        let dir = Path::new("out");
+        assert_eq!(
+            partial_path(dir, Path::new("in/Film (2020).mp4"), "17"),
+            dir.join("Film (2020).muxo-17.partial.mkv")
+        );
+    }
+}

@@ -423,3 +423,26 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - `RuleSet::checked` prüft die Platzhalter (D24, Nachtrag 3d-3), Kanalnamen (Zahl ≥ 1, jede einmal, Name nicht leer) und Codec-Namen (wie die Formatnamen, gemeinsame Prüfung `checked_codec_pairs`).
 - **Vorschau** oben auf der Seite: Der Command `preview_track_names(naming)` berechnet mit `propose_with` die Namen einer festen Beispieldatei („Example Movie (2020)“: Video, drei Audio-, vier Untertitelspuren) mit den Namensregeln des Entwurfs und sonst den Standardregeln. Die Arten der Beispiel-Untertitel kommen aus Flags, hängen also nicht von den Schlüsselwörtern ab. Ein Tippfehler in einer Vorlage ist so vor dem Speichern sichtbar; die Oberfläche rechnet nichts nach.
 - Mit 3d-3 ist der Regel-Editor und MVP 3 vollständig. Offen als eigene Tickets: Profilarchiv (`gitrys/muxo#2`), Vorschau der Wirkung auf die geladenen Dateien (`#3`).
+
+## D27 – Remux als Job (MVP 4a)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Jede Datei wird als eigener Job `remux-file` geremuxt (Flow 3): mit Fortschritt aus `mkvmerge --gui-mode` (`#GUI#progress NN%`, gelesen mit `platform::run_streaming`, während mkvmerge läuft), Abbruch und Wiederholen. Ohne Zeitlimit, weil ein Remux Minuten dauern kann; abbrechbar ist er jederzeit. Der Job nimmt den Vorschlag, wie er bei seinem Start ist.
+  - Der Aufruf kommt aus dem Vorschlag (`remux::arguments`): `--video-tracks`/`--audio-tracks`/`--subtitle-tracks` mit den behaltenen Spuren (sonst `--no-…`), je behaltene Spur `--language` (IETF-Tag; „und“, wenn die Sprache weggenommen wurde), `--track-name` (leer löscht den Namen), Default, Enabled und Original; Forced nur bei Untertiteln, Hearing impaired und Commentary nur bei Audio und Untertiteln (wie die alte App); `--track-order` in der vorgeschlagenen Reihenfolge. Kapitel, Anhänge (Schriften für ASS) und Tags bleiben, wie mkvmerge sie übernimmt. Ohne Shell, Argumente als Liste.
+  - **Fester Ausgabeordner** (Entscheidung des Nutzers): einmal gewählt, in der neuen Tabelle `settings` gespeichert (Schlüssel/Wert, Schema v1; MVP 7 baut darauf auf). Vor dem ersten Remux fragt Muxo danach. Der Pfad aus der Oberfläche muss absolut sein und auf einen vorhandenen Ordner zeigen. Jeder Job merkt sich den Ordner, mit dem er angelegt wurde.
+  - **Ziel existiert:** automatisch umbenennen (Entscheidung des Nutzers): „Film.mkv“, sonst „Film (2).mkv“, „Film (3).mkv“ … Die Quelle selbst ist nie frei, wird also nie überschrieben, auch wenn der Ausgabeordner ihr Ordner ist. Remux schreibt immer `.mkv` (D17).
+  - **Zwischendatei:** mkvmerge schreibt in `Name.muxo-<Kennung>.partial.mkv` im Ausgabeordner; erst bei Exit 0 oder 1 wird sie auf den freien Namen umbenannt. Bei Fehler, Abbruch oder Absturz wird sie gelöscht (beim Absturz über `recover` beim nächsten Start; die Kennung steht in den Job-Parametern, weil `recover` keine Job-ID bekommt). Unter dem Zielnamen liegt so nie eine halbe Datei.
+  - Exit 1 heißt „fertig mit Warnungen“: die Datei gilt als erledigt, die Warnungen (`#GUI#warning`) werden gezeigt. Exit 2 ist ein Fehler mit der Meldung von mkvmerge (`#GUI#error`).
+  - **Erledigt:** Die Library merkt sich je Datei Ziel, Zeitpunkt und Warnungen (Spalte `remuxed`, `library_files` v4). Eine Änderung von Hand nimmt die Markierung weg (Entscheidung des Nutzers): Spuränderungen, Verschieben, Zurücksetzen und die Originalsprache der Datei oder ihrer Serie; ebenso eine neue Analyse. Geänderte Regeln nicht, sie sind keine Änderung an dieser Datei. „Remux N ready“ nimmt analysierte, nicht erledigte Dateien, die nicht schon in Arbeit sind; eine erledigte Datei lässt sich gezielt erneut remuxen (Inventar 6.7).
+  - **Sperre** (Inventar 3.10): Solange eine Datei auf den Remux wartet oder geremuxt wird, lehnt das Backend Spuränderungen, Verschieben, Zurücksetzen und „Re-analyse“ ab (`remux::ensure_not_remuxing` über `JobManager::find_active`); die Spurtabelle ist dann `inert` mit Hinweis.
+- **Begründung:**
+  - Ein Job je Datei gibt jeder Datei Fortschritt, Abbruch und Wiederholen, wie Flow 3 es verlangt; der Worker arbeitet sie nacheinander ab (D16), was für die Festplatte ohnehin günstiger ist.
+  - Die alte App schrieb direkt in die Zieldatei und löschte sie bei Fehlern; nach einem Absturz blieb dort eine halbe Datei unter dem richtigen Namen liegen. Die Zwischendatei verhindert das.
+- **Folgen:**
+  - Lange Remux-Jobs halten neu angelegte Analysen auf (ein Worker, D16).
+  - Der freie Name wird kurz vor dem Umbenennen gewählt. Legt ein anderes Programm genau dann eine gleichnamige Datei an, schlägt das Umbenennen unter Windows fehl; unter Linux würde `rename` sie ersetzen. Die Jobs selbst kommen sich nicht in die Quere.
+  - Freier Speicherplatz wird vorher nicht geprüft; ein voller Ordner führt zu einem Fehler von mkvmerge, die Zwischendatei wird gelöscht.
+  - Getestet gegen echte Fixtures: geremuxte Dateien werden mit `mkvmerge -J` zurückgelesen und mit dem Vorschlag verglichen (behaltene Spuren, Reihenfolge, Sprachen, Namen, Flags), auch mit Änderungen von Hand.
+  - 4b: „Show done“ / „Clear done“ (Inventar 1.4), Hinweis auf Spuren ohne Sprache vor dem Start (6.6), „Ausgabeordner öffnen“.

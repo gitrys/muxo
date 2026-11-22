@@ -8,6 +8,7 @@ import {
   Info,
   LoaderCircle,
   RefreshCw,
+  Shuffle,
   TriangleAlert,
   Wrench,
   X,
@@ -23,6 +24,7 @@ import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
 import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
+import { FileRemuxNotice, RemuxBanner, RemuxBar } from "@/components/remux-status";
 import { SettingsView } from "@/components/settings/settings-view";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
@@ -30,10 +32,12 @@ import { Button } from "@/components/ui/button";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
+import { useRemux } from "@/hooks/use-remux";
 import { useRules } from "@/hooks/use-rules";
 import type { RulePage } from "@/lib/rule-draft";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
+import { isRemuxing, latestRemuxJobs, remuxOf, type FileRemux } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -81,6 +85,14 @@ export default function App() {
     (sum, file) => sum + (file.status.status === "ready" ? file.status.tracks.length : 0),
     0,
   );
+  const remux = useRemux();
+  const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
+  const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
+  // What the remux button takes: the selected files, else every file that is ready.
+  const remuxSelected = selection.ids.size > 1;
+  const remuxCount = remuxSelected
+    ? selection.ids.size
+    : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f))).length;
 
   function changeSelection(path: string | null, next: MultiSelection) {
     // Time until the next frame is painted with the new table (two frames: commit, then paint).
@@ -191,6 +203,37 @@ export default function App() {
             onRetry={(id) => void jobs.retryJob(id)}
           />
 
+          <RemuxBanner jobs={jobs.jobs} onCancel={(id) => void jobs.cancelJob(id)} />
+
+          {remux.notice && (
+            <div
+              role="status"
+              className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm"
+            >
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <span className="min-w-0 flex-1 select-text break-words">{remux.notice}</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="-my-1 size-7 shrink-0"
+                onClick={remux.dismissNotice}
+                aria-label="Dismiss"
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+          )}
+
+          {remux.error && (
+            <div
+              role="alert"
+              className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+            >
+              <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+              <span className="select-text">{remux.error}</span>
+            </div>
+          )}
+
           {library.notice && (
             <div
               role="status"
@@ -249,6 +292,7 @@ export default function App() {
             onChange={changeSelection}
             onRemove={(paths) => void library.removeFiles(paths)}
             analysing={analysing}
+            remuxJobs={remuxJobs}
           />
         </aside>
         <main
@@ -280,6 +324,11 @@ export default function App() {
           ) : (
             <FileDetails
               file={selected}
+              remux={selected === null ? null : remuxOfFile(selected)}
+              onRemux={(path) => void remux.remux([path])}
+              onCancelJob={(id) => void jobs.cancelJob(id)}
+              onRetryJob={(id) => void jobs.retryJob(id)}
+              onRevealRemuxed={(path) => void remux.revealRemuxed(path)}
               analysing={analysing}
               onSetOriginal={library.setOriginalLanguage}
               onSetSeriesOriginal={library.setSeriesOriginalLanguage}
@@ -295,15 +344,24 @@ export default function App() {
       </div>
 
       {tab === "main" && (
-        <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground tabular-nums">
-          <span>{files.length} files</span>
-          <span aria-hidden>·</span>
-          <span>{trackCount} tracks</span>
-          <span aria-hidden>·</span>
-          <span>Analysis: {analysisMs === null ? "–" : `${Math.round(analysisMs)} ms`}</span>
-          <span aria-hidden>·</span>
-          <span>Table shown after: {renderMs === null ? "–" : `${Math.round(renderMs)} ms`}</span>
-        </footer>
+        <RemuxBar
+          outputDir={remux.outputDir}
+          count={remuxCount}
+          selected={remuxSelected}
+          onChooseOutputDir={() => void remux.chooseOutputDir()}
+          onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
+          measurements={
+            <>
+              <span>{files.length} files</span>
+              <span aria-hidden>·</span>
+              <span>{trackCount} tracks</span>
+              <span aria-hidden>·</span>
+              <span>Analysis: {analysisMs === null ? "–" : `${Math.round(analysisMs)} ms`}</span>
+              <span aria-hidden>·</span>
+              <span>Table shown after: {renderMs === null ? "–" : `${Math.round(renderMs)} ms`}</span>
+            </>
+          }
+        />
       )}
     </div>
   );
@@ -360,6 +418,12 @@ function SelectionDetails({
 
 type FileDetailsProps = {
   file: LibraryFile_Serialize | null;
+  /** Where the file stands with its remux (D27). */
+  remux: FileRemux;
+  onRemux: (path: string) => void;
+  onCancelJob: (id: number) => void;
+  onRetryJob: (id: number) => void;
+  onRevealRemuxed: (path: string) => void;
   analysing: boolean;
   onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
@@ -374,6 +438,11 @@ type FileDetailsProps = {
 /** The selected file: its path with actions, its original language, then its tracks or why there are none. */
 function FileDetails({
   file,
+  remux,
+  onRemux,
+  onCancelJob,
+  onRetryJob,
+  onRevealRemuxed,
   analysing,
   onSetOriginal,
   onSetSeriesOriginal,
@@ -391,6 +460,7 @@ function FileDetails({
       </p>
     );
   }
+  const locked = isRemuxing(remux);
   return (
     <div className="flex flex-col">
       <div className="flex items-center gap-2 border-b px-4 py-2">
@@ -399,11 +469,21 @@ function FileDetails({
         </span>
         <Button
           size="sm"
+          className="shrink-0"
+          onClick={() => onRemux(file.path)}
+          disabled={file.status.status !== "ready" || locked}
+        >
+          <Shuffle aria-hidden />
+          {remux?.kind === "done" ? "Remux again" : "Remux"}
+        </Button>
+        <Button
+          size="sm"
           variant="outline"
           className="shrink-0"
           onClick={() => onReanalyze(file.path)}
-          // A pending file waits for its analysis already (a stopped one is retried in the job).
-          disabled={file.status.status === "pending"}
+          // A pending file waits for its analysis already (a stopped one is retried in the job);
+          // one in a remux is locked until the remux ends.
+          disabled={file.status.status === "pending" || locked}
         >
           <RefreshCw aria-hidden />
           Re-analyse
@@ -439,8 +519,15 @@ function FileDetails({
           <span>{file.editNotice}</span>
         </div>
       )}
+      <FileRemuxNotice
+        remux={remux}
+        onCancel={onCancelJob}
+        onRetry={onRetryJob}
+        onReveal={() => onRevealRemuxed(file.path)}
+      />
       <FileContent
         file={file}
+        locked={locked}
         analysing={analysing}
         onEdit={(trackId, change) => onEditTrack(file.path, trackId, change)}
         onMove={(trackId, direction) => onMoveTrack(file.path, trackId, direction)}
@@ -452,13 +539,15 @@ function FileDetails({
 
 type FileContentProps = {
   file: LibraryFile_Serialize;
+  /** The file waits for or is in a remux: the tracks are shown but not usable. */
+  locked: boolean;
   analysing: boolean;
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
 };
 
-function FileContent({ file, analysing, onEdit, onRevert, onMove }: FileContentProps) {
+function FileContent({ file, locked, analysing, onEdit, onRevert, onMove }: FileContentProps) {
   switch (file.status.status) {
     case "missing":
       return (
@@ -510,6 +599,7 @@ function FileContent({ file, analysing, onEdit, onRevert, onMove }: FileContentP
           onChange={onEdit}
           onRevert={onRevert}
           onMove={onMove}
+          locked={locked}
         />
       );
   }

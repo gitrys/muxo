@@ -1,0 +1,240 @@
+//! Remux against the real fixtures (MVP 4a, D27): mkvmerge writes the file, `mkvmerge -J` reads
+//! it back, and every kept track must carry what the proposal says, in its order.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use muxo_core::edits::{FileEdits, TrackChange};
+use muxo_core::language::{self, LanguageTag};
+use muxo_core::mkvmerge::{self, Track, TrackKind};
+use muxo_core::proposal::{self, Proposal};
+use muxo_core::remux::{self, RemuxRequest};
+use muxo_core::rules::RuleSet;
+use muxo_core::{AppError, platform};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn fixture(relative: &str) -> PathBuf {
+    repo_root().join("tests").join("fixtures").join(relative)
+}
+
+fn mkvmerge_path() -> PathBuf {
+    platform::find_tool(&mkvmerge::TOOL, &[repo_root()])
+        .unwrap_or_else(|e| panic!("{e} These tests need mkvmerge, see tests/fixtures/README.md."))
+}
+
+fn propose(source: &Path, tracks: &[Track], edits: &FileEdits) -> Proposal {
+    let title = source.file_stem().unwrap().to_string_lossy().into_owned();
+    proposal::propose_with(tracks, &RuleSet::default(), None, edits, &title)
+}
+
+/// Remuxes `source` into `out` and returns the new file.
+fn remux(source: &Path, tracks: &[Track], proposal: &Proposal, out: &Path) -> PathBuf {
+    let mkvmerge = mkvmerge_path();
+    let partial = remux::partial_path(out, source, "test");
+    let mut seen = Vec::new();
+    let outcome = remux::remux_file(
+        &RemuxRequest {
+            mkvmerge: &mkvmerge,
+            source,
+            tracks,
+            proposal,
+            output_dir: out,
+            partial: &partial,
+        },
+        None,
+        |p| seen.push(p),
+    )
+    .unwrap_or_else(|e| panic!("{}: {e}", source.display()));
+    assert!(!partial.exists(), "the partial file is renamed");
+    assert_eq!(seen.last(), Some(&1.0), "progress reaches 100 %");
+    assert_eq!(outcome.warnings, None);
+    outcome.output
+}
+
+/// The new file holds the kept tracks of the proposal, in its order, with its values.
+fn assert_matches(output: &[Track], tracks: &[Track], proposal: &Proposal, file: &str) {
+    let kept: Vec<_> = proposal.tracks.iter().filter(|p| p.keep).collect();
+    assert_eq!(output.len(), kept.len(), "{file}: kept tracks");
+    for (i, (out, p)) in output.iter().zip(&kept).enumerate() {
+        let source = tracks.iter().find(|t| t.id == p.id).unwrap();
+        let at = format!("{file}, output track {i} (source track {})", p.id);
+        assert_eq!(out.kind, source.kind, "{at}: kind");
+        assert_eq!(out.codec, source.codec, "{at}: codec");
+        assert_eq!(
+            language::of_track(out).map(|l| l.to_string()),
+            p.language.value,
+            "{at}: language"
+        );
+        assert_eq!(out.name, p.name.value, "{at}: name");
+        assert_eq!(out.flags.default, p.default.value, "{at}: default");
+        assert_eq!(out.flags.enabled, p.enabled.value, "{at}: enabled");
+        assert_eq!(out.flags.original, p.original.value, "{at}: original");
+        if out.kind == TrackKind::Subtitles {
+            assert_eq!(out.flags.forced, p.forced.value, "{at}: forced");
+        }
+        if matches!(out.kind, TrackKind::Audio | TrackKind::Subtitles) {
+            assert_eq!(
+                out.flags.hearing_impaired, p.hearing_impaired.value,
+                "{at}: hearing impaired"
+            );
+            assert_eq!(out.flags.commentary, p.commentary.value, "{at}: commentary");
+        }
+    }
+}
+
+#[test]
+fn a_remuxed_file_carries_the_proposal() {
+    let out = TempDir::new("remux-proposal");
+    let mkvmerge = mkvmerge_path();
+    for file in [
+        "movies/test-de-movie.mkv",
+        "movies/test-en-movie.mkv",
+        "movies/test-subtitle-types.mkv",
+        "movies/test-multi-channel-en.mkv",
+        "edge/anime-ja.mkv",
+        "edge/untagged.mkv",
+        "edge/formats/sample.mp4",
+    ] {
+        let source = fixture(file);
+        let tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+        let proposal = propose(&source, &tracks, &FileEdits::default());
+        let written = remux(&source, &tracks, &proposal, &out.0);
+        assert_eq!(written.extension().unwrap(), "mkv", "{file}");
+        let output = mkvmerge::identify(&mkvmerge, &written).unwrap();
+        assert_matches(&output, &tracks, &proposal, file);
+    }
+}
+
+#[test]
+fn changes_by_hand_reach_the_file() {
+    let out = TempDir::new("remux-edits");
+    let mkvmerge = mkvmerge_path();
+    let source = fixture("movies/test-de-movie.mkv");
+    let tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+    let mut edits = FileEdits::default();
+    // Keep the English audio track the rules remove, put it first, rename and relabel it.
+    edits.change(&tracks, 2, TrackChange::Keep(Some(true)));
+    edits.set_order(&tracks, TrackKind::Audio, vec![2, 1]);
+    edits.change(&tracks, 2, TrackChange::Name(Some("Mein Name".to_owned())));
+    edits.change(
+        &tracks,
+        2,
+        TrackChange::Language(Some(LanguageTag::parse("en-GB").unwrap())),
+    );
+    edits.change(&tracks, 1, TrackChange::Name(Some(String::new())));
+    edits.change(&tracks, 2, TrackChange::Commentary(Some(true)));
+    let proposal = propose(&source, &tracks, &edits);
+
+    let written = remux(&source, &tracks, &proposal, &out.0);
+    let output = mkvmerge::identify(&mkvmerge, &written).unwrap();
+    assert_matches(
+        &output,
+        &tracks,
+        &proposal,
+        "test-de-movie.mkv with changes",
+    );
+    let audio: Vec<&Track> = output
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
+        .collect();
+    assert_eq!(audio[0].name.as_deref(), Some("Mein Name"));
+    assert_eq!(audio[0].language_ietf.as_deref(), Some("en-GB"));
+    assert!(audio[0].flags.commentary);
+    assert_eq!(audio[1].name, None, "an empty name removes the name");
+}
+
+#[test]
+fn a_taken_name_gets_a_number_and_the_source_stays() {
+    let dir = TempDir::new("remux-names");
+    let mkvmerge = mkvmerge_path();
+    let source = dir.0.join("Film.mkv");
+    fs::copy(fixture("movies/test-de-movie.mkv"), &source).unwrap();
+    let before = fs::read(&source).unwrap();
+    let tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+    let proposal = propose(&source, &tracks, &FileEdits::default());
+
+    // The output folder is the source's own folder: the source's name is taken.
+    let first = remux(&source, &tracks, &proposal, &dir.0);
+    assert_eq!(first, dir.0.join("Film (2).mkv"));
+    let second = remux(&source, &tracks, &proposal, &dir.0);
+    assert_eq!(second, dir.0.join("Film (3).mkv"));
+    assert_eq!(
+        fs::read(&source).unwrap(),
+        before,
+        "the source is only read"
+    );
+}
+
+#[test]
+fn a_failed_or_cancelled_remux_leaves_no_partial_file() {
+    let dir = TempDir::new("remux-fail");
+    let mkvmerge = mkvmerge_path();
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let broken = dir.0.join("broken.mkv");
+    fs::copy(fixture("edge/broken/not-a-video.mkv"), &broken).unwrap();
+    let proposal = propose(&broken, &[], &FileEdits::default());
+    let partial = remux::partial_path(&out, &broken, "test");
+    let request = RemuxRequest {
+        mkvmerge: &mkvmerge,
+        source: &broken,
+        tracks: &[],
+        proposal: &proposal,
+        output_dir: &out,
+        partial: &partial,
+    };
+
+    // A partial file of an interrupted earlier try is there.
+    fs::write(&partial, b"half").unwrap();
+    let error = remux::remux_file(&request, None, |_| {}).unwrap_err();
+    assert!(
+        matches!(&error, AppError::ToolFailed(m) if m.contains("could not be recognized")),
+        "{error:?}"
+    );
+    assert!(!partial.exists());
+    assert_eq!(
+        fs::read_dir(&out).unwrap().count(),
+        0,
+        "nothing is left behind"
+    );
+
+    fs::write(&partial, b"half").unwrap();
+    let cancelled = AtomicBool::new(true);
+    let error = remux::remux_file(&request, Some(&cancelled), |_| {}).unwrap_err();
+    assert!(matches!(error, AppError::Cancelled(_)), "{error:?}");
+    assert!(!partial.exists());
+
+    let missing = RemuxRequest {
+        output_dir: &dir.0.join("gone"),
+        ..request
+    };
+    let error = remux::remux_file(&missing, None, |_| {}).unwrap_err();
+    assert!(
+        matches!(&error, AppError::Io(m) if m.contains("does not exist")),
+        "{error:?}"
+    );
+}

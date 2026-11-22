@@ -9,7 +9,8 @@ import {
   LoaderCircle,
   Search,
 } from "lucide-react";
-import type { FileStatus_Serialize, LibraryFile_Serialize } from "@/bindings";
+import type { FileStatus_Serialize, Job_Serialize, LibraryFile_Serialize } from "@/bindings";
+import { RemuxStateLine } from "@/components/remux-status";
 import {
   MOVIES_SECTION,
   episodeCode,
@@ -18,6 +19,7 @@ import {
   seasonLabel,
   visibleOrder,
 } from "@/lib/file-groups";
+import { remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +35,8 @@ type FileListProps = {
   onRemove: (paths: string[]) => void;
   /** An analysis is running, so pending files are being analysed (else they wait for a retry). */
   analysing: boolean;
+  /** The newest remux job of each file, by path (D27). */
+  remuxJobs: Map<string, Job_Serialize>;
 };
 
 /**
@@ -40,7 +44,7 @@ type FileListProps = {
  * as in the old app: Ctrl+click, Shift+click, Ctrl+A, Esc, arrow keys (Shift for a range). Delete
  * removes the file or the selection from the list after a second press.
  */
-export function FileList({ files, current, selection, onChange, onRemove, analysing }: FileListProps) {
+export function FileList({ files, current, selection, onChange, onRemove, analysing, remuxJobs }: FileListProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   // The file the first Delete press was on and how many files it would remove.
@@ -148,7 +152,7 @@ export function FileList({ files, current, selection, onChange, onRemove, analys
               Press Delete again to remove {armed.count === 1 ? "it" : `${armed.count} files`} from the list
             </span>
           ) : (
-            <FileStatusLine status={file.status} analysing={analysing} />
+            <FileLine file={file} job={remuxJobs.get(file.path)} analysing={analysing} />
           )}
         </button>
       </li>
@@ -262,6 +266,20 @@ function SectionHeader({
       <span className="ml-auto font-normal text-muted-foreground tabular-nums">{count}</span>
     </button>
   );
+}
+
+/** The second line of a row: the remux state of an analysed file if it has one, else its status. */
+function FileLine({
+  file,
+  job,
+  analysing,
+}: {
+  file: LibraryFile_Serialize;
+  job: Job_Serialize | undefined;
+  analysing: boolean;
+}) {
+  const remux = file.status.status === "ready" ? remuxOf(file, job) : null;
+  return remux === null ? <FileStatusLine status={file.status} analysing={analysing} /> : <RemuxStateLine remux={remux} />;
 }
 
 function FileStatusLine({ status, analysing }: { status: FileStatus_Serialize; analysing: boolean }) {

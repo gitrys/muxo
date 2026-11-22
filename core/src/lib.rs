@@ -14,9 +14,11 @@ pub mod library;
 pub mod mkvmerge;
 pub mod platform;
 pub mod proposal;
+pub mod remux;
 pub mod rules;
 pub mod scan;
 pub mod series;
+pub mod settings;
 pub mod tool_install;
 pub mod tools;
 

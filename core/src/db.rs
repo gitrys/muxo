@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::AppError;
-use crate::{jobs, library};
+use crate::{jobs, library, settings};
 
 /// File name of the database inside the data folder.
 pub const FILE_NAME: &str = "muxo.db";
@@ -26,6 +26,7 @@ const TABLES: &[&TableMigrations] = &[
     &library::MIGRATIONS,
     &library::SERIES_MIGRATIONS,
     &library::RULES_MIGRATIONS,
+    &settings::MIGRATIONS,
 ];
 
 /// How long a statement waits for a lock held by another connection (e.g. a second app instance).
