@@ -3,8 +3,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   commands,
   events,
+  SUBTITLE_EXTENSIONS,
   VIDEO_EXTENSIONS,
   type AddPathsResult,
+  type AddSubtitlesResult,
   type LibrarySnapshot_Serialize,
   type MoveDirection,
   type TrackChange_Deserialize,
@@ -39,6 +41,21 @@ export function describeAdded(result: AddPathsResult): string {
   }
   if (parts.length === 0) return "No video files found.";
   return parts.join(" ");
+}
+
+/** What adding subtitle files did (D34), e.g. "Added 2 subtitles. Not added: x.srt (reason)." */
+export function describeSubtitlesAdded(result: AddSubtitlesResult): string {
+  const parts: string[] = [];
+  if (result.added > 0) parts.push(`Added ${plural(result.added, "subtitle", "subtitles")}.`);
+  if (result.failed.length > 0) {
+    const list = result.failed.map((f) => `${fileName(f.path)} (${f.reason})`).join("; ");
+    parts.push(`Not added: ${list}`);
+  }
+  return parts.length === 0 ? "No subtitles added." : parts.join(" ");
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
 }
 
 /** One sentence about what re-analysing did: `queued` of the `requested` files are analysed again. */
@@ -269,6 +286,47 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Adds subtitle files to the file `path` (D34): chosen in the dialog, copied and read by the backend. */
+  const addSubtitles = useCallback(async (path: string) => {
+    setError(null);
+    let picked: string | string[] | null;
+    try {
+      picked = await open({
+        multiple: true,
+        directory: false,
+        title: "Add subtitles",
+        filters: [{ name: "Subtitles", extensions: [...SUBTITLE_EXTENSIONS] }],
+      });
+    } catch (e: unknown) {
+      setError(`The dialog could not be opened: ${String(e)}`);
+      return;
+    }
+    if (picked === null) return;
+    const files = Array.isArray(picked) ? picked : [picked];
+    if (files.length === 0) return;
+    try {
+      const result = await commands.addSubtitles(path, files);
+      if (result.status === "ok") {
+        showToast(describeSubtitlesAdded(result.data), result.data.failed.length > 0 ? "warning" : "info");
+      } else {
+        setError(result.error.message);
+      }
+    } catch (e: unknown) {
+      setError(`Adding the subtitles failed: ${String(e)}`);
+    }
+  }, []);
+
+  /** Takes an added subtitle away; Muxo's copy goes, the file on disk stays. */
+  const removeSubtitle = useCallback(async (path: string, trackId: number) => {
+    setError(null);
+    try {
+      const result = await commands.removeSubtitle(path, trackId);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Removing the subtitle failed: ${String(e)}`);
+    }
+  }, []);
+
   const revealFile = useCallback(async (path: string) => {
     setError(null);
     try {
@@ -297,5 +355,7 @@ export function useLibrary() {
     moveTrack,
     revertEdits,
     revealFile,
+    addSubtitles,
+    removeSubtitle,
   };
 }

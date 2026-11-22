@@ -50,7 +50,7 @@
   - [x] 7b: Ausschlüsse für Ordner und Dateinamen beim Einlesen, mit Platzhaltern (Inventar 1.2, D31)
   - [x] 7c: Darstellung: Hell/Dunkel/System, Fenstergröße und -position merken, entfernte Spuren einklappen, Übersicht der Tastenkürzel (Inventar 11.1, 11.4, 3.4, 11.5) (D32)
   - [x] 7d: Logdatei mit Stufe und Log-Ordner, Meldungen mit Fehlertext zum Kopieren, Rückfragen in der App (Inventar 11.10, 11.6, 11.9) (D33)
-- [ ] 8. Externe Untertitel
+- [x] 8. Externe Untertitel: hinzufügen (von Hand und neben dem Video), als Kopie im Datenordner, Spur im Vorschlag, Remux mit Zeichensatz, Entfernen; fehlende Kopie sperrt den Remux (Inventar 7.1, 7.3, 1.9, D34)
 - [x] 9. Tools (D15), zuerst umsetzen:
   - [x] Stufe 1: MKVToolNix und ffmpeg finden, Version prüfen, Status und Hinweise anzeigen
   - [x] Stufe 2a: SQLite-Grundlage und Job-System (D16)

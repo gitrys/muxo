@@ -60,3 +60,17 @@ describe("describeReanalysed", () => {
     );
   });
 });
+
+describe("describeSubtitlesAdded", () => {
+  it("counts the added and names the failed with their reason", async () => {
+    const { describeSubtitlesAdded } = await import("./use-library");
+    expect(describeSubtitlesAdded({ added: 2, failed: [] })).toBe("Added 2 subtitles.");
+    expect(
+      describeSubtitlesAdded({
+        added: 1,
+        failed: [{ path: "D:\\Subs\\Film.de.srt", reason: "added already" }],
+      }),
+    ).toBe("Added 1 subtitle. Not added: Film.de.srt (added already)");
+    expect(describeSubtitlesAdded({ added: 0, failed: [] })).toBe("No subtitles added.");
+  });
+});

@@ -579,3 +579,23 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Der Logger startet vor dem Lesen der Einstellungen mit Info und übernimmt dann die gespeicherte Stufe.
   - In Entwicklungs-Builds gehen die Zeilen zusätzlich ins Terminal.
   - Pfade stehen im Log (lokale Datei); wer es weitergibt, sieht sie.
+
+## D34 – Externe Untertitel (MVP 8)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - **Formate** SRT, ASS, SSA und VTT (Entscheidung des Nutzers), wie die alte App bei Dateien neben dem Video; ohne VobSub (`.sub`/`.idx`).
+  - **Kopie** statt Verweis (Entscheidung des Nutzers): Muxo kopiert jede Datei nach `subtitles/<Videoname, 10 Zeichen>_<8 Hex-Zeichen des Pfad-Hashs>/` im Datenordner. Das Original wird nie geändert; sein Pfad dient nur dazu, dieselbe Datei nicht zweimal hinzuzufügen. „Remove“ an der Spur löscht die Kopie; geht die Datei aus der Liste (auch „Clear done“), geht ihr Ordner mit.
+  - **Dateinamen** nach den Regeln der alten App (`sidecar.rs`, ihre 32 Testfälle): Sprache (2–3 Buchstaben, die nächste zur Endung), `forced`, `sdh`/`cc`/`hi` (nie Hindi), „nonHI“/„no-hi“ heben HI auf, „commentary“ überall. Ein Untertitel gehört zu einem Video, wenn sein Name ohne diese Merkmale dem Videonamen gleicht.
+  - **Automatisch** (Entscheidung des Nutzers, abschaltbar unter Settings › Files › Adding files, Schlüssel `sidecar_subtitles`): Beim Analysieren eines Videos (Einlesen, Neu-Analysieren, Start) kommen die passenden Dateien daneben dazu, nicht doppelt. Was nicht gelesen werden kann, steht als Hinweis an der Datei.
+  - **Spur:** `mkvmerge -J` liest die Kopie (genau eine Untertitelspur); Sprache und Flags kommen aus dem Namen, die Cues zählt Muxo selbst. Jede bekommt eine feste ID ab 1000 (`Track.external`); sie läuft durch dieselben Regeln und Änderungen je Spur wie die eigenen Spuren. Der Fingerabdruck der Änderungen beachtet nur die eigenen Spuren, so bleiben Änderungen beim Hinzufügen und Entfernen. Gespeichert in `library_files.external_subtitles` (Schema v7); `tracks` bleibt bei den eigenen Spuren.
+  - **Zeichensatz:** Ohne Angabe liest mkvmerge eine Datei in der Zeichenkodierung des Systems; unter UTF-8 wurden die Umlaute einer Windows-1252-Datei zu Ersatzzeichen (in WSL geprüft). Muxo bestimmt den Zeichensatz beim Hinzufügen (gültiges UTF-8 → `UTF-8`, UTF-16 mit BOM → mkvmerge selbst, sonst `windows-1252`) und gibt ihn immer als `--sub-charset` mit.
+  - **Remux:** Jede behaltene externe Spur ist eine weitere Eingabe mit Zeichensatz, Sprache, Name und Flags; `--track-order` gilt über alle Eingaben. Fehlt eine Kopie, steht an der Spur „file not found“, und der Remux der Datei wird mit Grund abgelehnt (Entscheidung des Nutzers), bis sie zurück ist oder entfernt.
+  - **Quick-Edit** ist gesperrt, solange eine externe Spur behalten wird („subtitle files are added, which needs a remux“); eine nicht behaltene externe Spur zählt nicht als entfernt.
+  - Hinzufügen und Entfernen sind gesperrt, solange die Datei auf einen Remux wartet oder darin ist; beides nimmt „Done“ weg.
+- **Begründung:** Brief, Abschnitt 2, Punkt 8; Inventar 7.1, 7.3, 1.9.
+- **Folgen:**
+  - Andere alte Kodierungen als Windows-1252 (z. B. kyrillisch, polnisch) werden nicht erkannt und falsch gelesen; dafür bräuchte es später eine Wahl je Spur.
+  - Der Ordner der Kopien ist nicht einstellbar (anders als `added_subtitles_directory` der alten App).
+  - Das Zuordnen zu Staffelfolgen (Inventar 7.2) bleibt „Später“.

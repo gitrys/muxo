@@ -7,14 +7,17 @@ import {
   ChevronRight,
   ChevronUp,
   CircleAlert,
+  FilePlus,
   FileQuestion,
   Film,
   Pencil,
   RotateCcw,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import type {
   Decision_Serialize,
+  ExternalSource_Serialize,
   MoveDirection,
   Proposal_Serialize,
   SubtitleKind,
@@ -93,6 +96,8 @@ type TrackTableProps = {
   locked?: boolean;
   /** The removed tracks start collapsed (setting, D32); a click on their group toggles them. */
   removedCollapsed?: boolean;
+  /** Takes an added subtitle file away (D34). */
+  onRemoveExternal?: (trackId: number) => void;
 };
 
 type Field = "name" | "language";
@@ -112,6 +117,7 @@ export function TrackTable({
   onMove,
   locked = false,
   removedCollapsed = false,
+  onRemoveExternal,
 }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [active, setActive] = useState<number | null>(null);
@@ -208,6 +214,7 @@ export function TrackTable({
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
+        onRemoveExternal={onRemoveExternal && (() => onRemoveExternal(p.id))}
       />
     );
   };
@@ -387,6 +394,8 @@ type TrackRowProps = {
   onToggle: () => void;
   onChange: OnChange;
   onRevert: () => void;
+  /** Takes an added subtitle file away (D34); only for such tracks. */
+  onRemoveExternal?: () => void;
 };
 
 function TrackRow({
@@ -407,6 +416,7 @@ function TrackRow({
   onToggle,
   onChange,
   onRevert,
+  onRemoveExternal,
 }: TrackRowProps) {
   const kind = KIND[track.kind];
   const Icon = kind.icon;
@@ -461,9 +471,14 @@ function TrackRow({
         <span role="cell" className="tabular-nums text-muted-foreground">
           {track.id}
         </span>
-        <span role="cell" className="flex items-center gap-1.5">
-          <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
-          {kind.label}
+        <span role="cell" className="flex min-w-0 flex-col">
+          <span className="flex items-center gap-1.5">
+            <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
+            {kind.label}
+          </span>
+          {track.external && (
+            <ExternalMark source={track.external} tabIndex={inner} onRemove={onRemoveExternal} />
+          )}
         </span>
         <span role="cell" className="min-w-0">
           <LanguageCell
@@ -547,6 +562,49 @@ function TrackRow({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Marks a track from an added subtitle file (D34): its file name, "file not found" when Muxo's
+ * copy is gone (the remux is refused then), and a button to take it away.
+ */
+function ExternalMark({
+  source,
+  tabIndex,
+  onRemove,
+}: {
+  source: ExternalSource_Serialize;
+  tabIndex: number;
+  onRemove?: () => void;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
+      {source.missing ? (
+        <span className="flex min-w-0 items-center gap-1 text-warning" title={source.fileName}>
+          <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden />
+          <span className="truncate">file not found</span>
+        </span>
+      ) : (
+        <span className="flex min-w-0 items-center gap-1" title={`Added from ${source.fileName}`}>
+          <FilePlus className="h-3 w-3 shrink-0" aria-hidden />
+          <span className="truncate">{source.fileName}</span>
+        </span>
+      )}
+      {onRemove && (
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-5 shrink-0"
+          tabIndex={tabIndex}
+          aria-label={`Remove the added subtitle ${source.fileName}`}
+          title="Remove this added subtitle (the file on disk stays)"
+          onClick={onRemove}
+        >
+          <X className="size-3" aria-hidden />
+        </Button>
+      )}
+    </span>
   );
 }
 

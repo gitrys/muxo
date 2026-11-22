@@ -31,8 +31,9 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
   {
     id: "exclusions",
     group: "Files",
-    title: "Exclusions",
-    description: "What Muxo leaves out when you add a folder: folders such as extras and files such as samples.",
+    title: "Adding files",
+    description:
+      "What comes with a video and what Muxo leaves out when you add a folder: subtitles beside the video, extras, samples.",
   },
   {
     id: "tmdb",

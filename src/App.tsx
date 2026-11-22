@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Captions,
   CircleAlert,
   FilePlus,
   FileQuestion,
@@ -356,6 +357,8 @@ export default function App() {
               onReanalyze={(path) => void library.reanalyzeFiles([path])}
               onReveal={(path) => void library.revealFile(path)}
               onRemove={(path) => void library.removeFiles([path])}
+              onAddSubtitles={(path) => void library.addSubtitles(path)}
+              onRemoveSubtitle={(path, trackId) => void library.removeSubtitle(path, trackId)}
             />
           )}
         </main>
@@ -467,6 +470,9 @@ type FileDetailsProps = {
   onReanalyze: (path: string) => void;
   onReveal: (path: string) => void;
   onRemove: (path: string) => void;
+  /** Subtitle files added to the video (D34). */
+  onAddSubtitles: (path: string) => void;
+  onRemoveSubtitle: (path: string, trackId: number) => void;
 };
 
 /** The selected file: its path with actions, its original language, then its tracks or why there are none. */
@@ -490,6 +496,8 @@ function FileDetails({
   onReanalyze,
   onReveal,
   onRemove,
+  onAddSubtitles,
+  onRemoveSubtitle,
 }: FileDetailsProps) {
   if (!file) {
     return (
@@ -539,6 +547,17 @@ function FileDetails({
           size="sm"
           variant="outline"
           className="shrink-0"
+          onClick={() => onAddSubtitles(file.path)}
+          // The file is changed by adding: not while it waits for or is in a remux.
+          disabled={file.status.status === "missing" || locked}
+        >
+          <Captions aria-hidden />
+          Add subtitle…
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
           onClick={() => onReveal(file.path)}
           disabled={file.status.status === "missing"}
         >
@@ -581,6 +600,7 @@ function FileDetails({
         onEdit={(trackId, change) => onEditTrack(file.path, trackId, change)}
         onMove={(trackId, direction) => onMoveTrack(file.path, trackId, direction)}
         onRevert={(trackId) => onRevertEdits(file.path, trackId)}
+        onRemoveExternal={(trackId) => onRemoveSubtitle(file.path, trackId)}
       />
     </div>
   );
@@ -595,9 +615,19 @@ type FileContentProps = {
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
+  onRemoveExternal: (trackId: number) => void;
 };
 
-function FileContent({ file, locked, removedCollapsed, analysing, onEdit, onRevert, onMove }: FileContentProps) {
+function FileContent({
+  file,
+  locked,
+  removedCollapsed,
+  analysing,
+  onEdit,
+  onRevert,
+  onMove,
+  onRemoveExternal,
+}: FileContentProps) {
   switch (file.status.status) {
     case "missing":
       return (
@@ -652,6 +682,7 @@ function FileContent({ file, locked, removedCollapsed, analysing, onEdit, onReve
           onMove={onMove}
           locked={locked}
           removedCollapsed={removedCollapsed}
+          onRemoveExternal={onRemoveExternal}
         />
       );
   }
