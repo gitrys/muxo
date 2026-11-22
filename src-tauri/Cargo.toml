@@ -3,6 +3,7 @@ name = "muxo"
 description = "Muxo desktop app (Tauri layer)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [lib]

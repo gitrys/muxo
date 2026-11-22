@@ -4,6 +4,7 @@ name = "muxo-core"
 description = "Application logic of Muxo, independent of Tauri"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]

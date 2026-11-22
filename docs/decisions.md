@@ -270,3 +270,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Die Release-Binary wird durch die Unwind-Tabellen etwas größer (geschätzt einige hundert KB, nicht gemessen).
   - Das Crash-Log ist kein allgemeines Logging; die übrigen `eprintln!` bleiben vorerst, wie sie sind.
+
+## D21 – Lizenz MIT OR Apache-2.0, Prüfung mit cargo-deny
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Muxo steht unter **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`; `license` in `Cargo.toml`, `package.json` und `bundle.license` in `tauri.conf.json`). Der Apache-Text stammt wörtlich aus dem Paket `serde` 1.0.229.
+  - `cargo deny check` (`deny.toml`) prüft alle Rust-Dependencies für Windows und Linux: nur erlaubte Lizenzen, keine bekannten Sicherheitslücken, keine gelöschten (yanked) Versionen, nur crates.io als Quelle, keine Wildcard-Versionen. Doppelte Versionen erzeugen nur eine Warnung.
+  - „Unmaintained“- und „unsound“-Meldungen zählen nur für direkte Dependencies (`unmaintained`/`unsound = "workspace"`).
+- **Begründung:**
+  - Das Repo soll öffentlich auf GitHub erscheinen. MIT OR Apache-2.0 ist der Standard im Rust-Umfeld (auch Tauri); der Apache-Teil bringt eine ausdrückliche Patentlizenz.
+  - Bestandsaufnahme am 2026-11-22 (`cargo metadata --format-version 1 --offline`): 482 Pakete, alle von crates.io, alle permissiv. Die Erlaubnisliste in `deny.toml` enthält genau die gefundenen Lizenzen. MPL-2.0 (7 Pakete über Tauri, z. B. `cssparser`) ist Copyleft nur auf Dateiebene; Muxo nutzt sie unverändert.
+  - npm (`package-lock.json`, Pakete ohne `dev`): 11 Laufzeitpakete, alle MIT, Apache-2.0 oder ISC. Ohne CI wird das von Hand geprüft: `node -e "const l=require('./package-lock.json');for(const [k,p] of Object.entries(l.packages))if(k&&!p.dev)console.log(p.license,k)"`.
+  - Mit `"all"` statt `"workspace"` meldet cargo-deny drei Einträge, alle indirekt und keine Sicherheitslücke: `paste` (nicht gepflegt, über `specta`/`tauri-specta`), `proc-macro-error` (nicht gepflegt, über `glib-macros`/`gtk3-macros`, nur Linux) und RUSTSEC-2024-0429 (`glib` 0.18, unsound in `VariantStrIter`, über GTK/WebKitGTK von Tauri, nur Linux; Muxo nutzt das nicht). Beheben können das nur Tauri und specta.
+- **Folgen:**
+  - Eine Dependency mit neuer Lizenz lässt `cargo deny check` scheitern, bis die Lizenz bewusst ergänzt und hier begründet ist.
+  - Die RustSec-Datenbank wird bei jedem Lauf aktualisiert; die Prüfung kann ohne Codeänderung rot werden.
+  - Noch offen vor der Veröffentlichung: README, CI, eigenes App-Icon; mit dem ersten Release die Lizenztexte der Dependencies in der Binary (z. B. `cargo-about`).

@@ -1,0 +1,55 @@
+# cargo-deny (D21): licences, security advisories, banned crates and sources of all Rust
+# dependencies. Run `cargo deny check`; install with `cargo install --locked cargo-deny`.
+# Every exception below needs a comment with its reason and an entry in D21.
+
+[graph]
+# Muxo is built for Windows and Linux only; Tauri's macOS, Android and iOS crates do not ship.
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+all-features = false
+no-default-features = false
+
+[advisories]
+# Vulnerabilities are always errors. Unmaintained and unsound notices count for our direct
+# dependencies only: deep in Tauri's tree they are not ours to fix (D21).
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Muxo is MIT OR Apache-2.0. Only these licences may appear; for `A OR B` one of them suffices.
+# A new licence is added on purpose, with a reason in D21.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    # File-level copyleft (cssparser and others via Tauri); used unchanged.
+    "MPL-2.0",
+    # webpki-roots: Mozilla's root certificates as data.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+exceptions = []
+
+[licenses.private]
+# The workspace crates are not published; their licence is checked like any other.
+ignore = false
+
+[bans]
+# Tauri brings several versions of many crates; that is not ours to fix, so it only warns.
+multiple-versions = "warn"
+wildcards = "deny"
+# The path dependency on muxo-core has no version; it is not published.
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
