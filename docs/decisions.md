@@ -295,3 +295,25 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Eine Dependency mit neuer Lizenz lässt `cargo deny check` scheitern, bis die Lizenz bewusst ergänzt und hier begründet ist.
   - Die RustSec-Datenbank wird bei jedem Lauf aktualisiert; die Prüfung kann ohne Codeänderung rot werden.
   - Noch offen vor der Veröffentlichung: README, CI, eigenes App-Icon; mit dem ersten Release die Lizenztexte der Dependencies in der Binary (z. B. `cargo-about`).
+
+## D22 – Spurvorschläge: Regel-Engine (MVP 3a)
+
+*2026-11-22*
+
+- **Entscheidung:**
+  - Die Vorschläge berechnet `core/src/proposal.rs` als reine Funktion aus den analysierten Spuren und den Regeln (`core/src/rules.rs`). Ergebnis je Spur: behalten oder entfernen, Position, Flags (Default, Forced, HI, Commentary, Original) und zu jeder Entscheidung eine Begründung (Inventar 3.7). Der Vorschlag hängt an `FileStatus::Ready`, wird beim Laden und bei jedem Analyseergebnis neu berechnet und nie gespeichert.
+  - **Profile statt fester Spalten (D12):** Jedes Profil nennt die Originalsprachen, für die es gilt, und Plätze für Audio (Sprache) und Untertitel (Sprache und Art), jeweils mit „darf Default werden“. Es gilt das erste Profil mit passender Originalsprache, sonst das Profil ohne Sprachen („alle anderen“). Der Platzhalter `{Original}` steht für die Originalsprache. Spuren ohne passenden Platz werden entfernt (`remove_unlisted`). Die Standardwerte sind die Regeln des Nutzers aus der alten App (`portable_data/config.json`, drei Spalten EN/DE/andere, `proposed_tab_remove_others: true`).
+  - **Originalsprache:** bis 3c und MVP 6 die Sprache der ersten Audiospur mit Original-Flag, sonst unbekannt (dann gilt das Rückfall-Profil, `{Original}` passt auf nichts). Später in dieser Reihenfolge: von Hand (3c), TMDB (MVP 6), Original-Flag.
+  - **Sprachen** (`core/src/language.rs`): IETF-Tag vor altem Code; einheitliche Form (`ger`/`deu`/`de` → `de`, `de-ch` → `de-CH`, `yue` bleibt). Ein Platz „de“ passt zu `de-CH`, „pt-BR“ nicht zu `pt-PT`. Audio ohne Sprache zählt als Originalsprache, bekommt aber kein Original-Flag. ISO-Codes über `isolang` (Apache-2.0); die 20 ISO-639-2/B-Codes (`ger`, `fre` …) über eine eigene Tabelle.
+  - **Art eines Untertitels:** Forced (Flag, Schlüsselwort, wenige Cues), sonst SDH (HI-Flag, Schlüsselwort), sonst Commentary (Flag, Schlüsselwort), sonst Full. Schlüsselwörter zählen nur als ganzes Wort („cc“ trifft nicht „Soccer“).
+  - **Forced aus der Cue-Anzahl:** weniger als 20 % der Einträge des längsten Untertitels derselben Gruppe, der mindestens 100 hat. Eine Gruppe ist dieselbe Sprache und derselbe Codec: PGS speichert je Zeile etwa zwei Pakete (anzeigen, löschen), gemischte Formate würden das Verhältnis verfälschen. Vergleichswert und Gruppe stehen in je einer Funktion (`cue_value`, `cue_group`), damit ein späterer Vergleich über Formate hinweg nur dort ansetzt.
+  - **Reihenfolge:** Video, Audio, Untertitel, Sonstiges, jeweils nach Platz; bei Audio auf demselben Platz zuerst Hauptspur vor Kommentar, dann mehr Kanäle, TrueHD/Atmos/DTS-HD, dann Dateireihenfolge. Entfernte Spuren am Ende.
+  - **Flags:** Default bekommt je Art die erste behaltene Spur auf einem Default-Platz (Video: die erste Videospur), alle anderen nicht. Forced, HI, Commentary und Original setzt der Vorschlag nur, er nimmt nie ein in der Datei gesetztes weg (Ausnahme: Forced auf Audio oder Video).
+  - **Nie alle Audiospuren entfernen:** passt keine, bleibt die beste (Kanäle, Format).
+- **Begründung:**
+  - Die alte App verteilte die Logik auf rund 20 Module; `flag_source_priority` hatte dort keine Wirkung (beide Reihenfolgen ergaben „Flag oder Titel“), SDH und Commentary zählten nur über den Titel, Schlüsselwörter trafen auch Wortteile, und der Audio-Schutz griff nur bei genau einer Audiospur. Diese Punkte sind hier bewusst anders.
+  - Eine reine Funktion mit Begründungen lässt sich gegen die echten Testdateien prüfen (`core/tests/proposal.rs`) und bei geänderten Regeln sofort neu berechnen (Flow 5).
+- **Folgen:**
+  - Die meisten Testdateien und viele echte Dateien haben kein Original-Flag: Bis 3c bzw. MVP 6 bekommen sie das Rückfall-Profil, ein englischer Film ohne Flag also nur deutschen Ton.
+  - `flag_source_priority` entfällt (s. Begründung). Der Dub-Filter, Format-Duplikate, Sprachkorrektur und Spurnamen fehlen noch (3b); manuelle Änderungen (3c); der Regel-Editor und das Speichern der Regeln in SQLite (3d). Bis dahin gelten die Standardregeln aus dem Code.
+  - Jedes `LibraryChanged` trägt die Vorschläge mit; bei sehr großen Listen ist das Teil des Performance-Checks.

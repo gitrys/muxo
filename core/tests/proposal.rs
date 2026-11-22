@@ -1,0 +1,247 @@
+//! Track proposals (D22) on the analysed tracks of the real fixtures. Needs mkvmerge.
+//!
+//! Most fixtures carry no Original flag, so their original language is unknown and the fallback
+//! profile applies. Where a test needs a known original language, it sets the flag on the
+//! analysed tracks, as a manual choice (MVP 3c) or TMDB (MVP 6) will do later.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+
+use muxo_core::analysis::{self, AnalysisTools};
+use muxo_core::language::LanguageTag;
+use muxo_core::mkvmerge::Track;
+use muxo_core::platform;
+use muxo_core::proposal::{self, Proposal, TrackProposal};
+use muxo_core::rules::{AudioSlot, LanguageRef, Profile, RuleSet, SubtitleKind, SubtitleSlot};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn tracks_of(relative: &str) -> Vec<Track> {
+    let mkvmerge = platform::find_tool(&muxo_core::mkvmerge::TOOL, &[repo_root()])
+        .unwrap_or_else(|e| panic!("{e} These tests need mkvmerge, see tests/fixtures/README.md."));
+    let tools = AnalysisTools {
+        mkvmerge: Ok(mkvmerge),
+        ffprobe: None,
+    };
+    let file = repo_root().join("tests").join("fixtures").join(relative);
+    analysis::analyze_file(&tools, &file, None).unwrap()
+}
+
+/// The tracks of `relative` with the Original flag set on track `id`.
+fn with_original(relative: &str, id: u32) -> Vec<Track> {
+    let mut tracks = tracks_of(relative);
+    tracks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .flags
+        .original = true;
+    tracks
+}
+
+fn kept(p: &Proposal) -> Vec<u32> {
+    p.tracks.iter().filter(|t| t.keep).map(|t| t.id).collect()
+}
+
+fn removed(p: &Proposal) -> Vec<u32> {
+    p.tracks.iter().filter(|t| !t.keep).map(|t| t.id).collect()
+}
+
+fn get(p: &Proposal, id: u32) -> &TrackProposal {
+    p.tracks.iter().find(|t| t.id == id).unwrap()
+}
+
+/// Ids of the kept tracks the proposal makes default.
+fn defaults(p: &Proposal) -> Vec<u32> {
+    p.tracks
+        .iter()
+        .filter(|t| t.keep && t.default.value)
+        .map(|t| t.id)
+        .collect()
+}
+
+fn tag(s: &str) -> LanguageTag {
+    LanguageTag::parse(s).unwrap()
+}
+
+#[test]
+fn english_movie_with_known_original_language() {
+    // Audio EN 5.1 (1), DE 5.1 (2), FR 2.0 (3); subtitles EN Forced (4), EN Full (5), DE Full
+    // (6), FR Full (7).
+    let p = proposal::propose(
+        &with_original("movies/test-en-movie.mkv", 1),
+        &RuleSet::default(),
+    );
+    assert_eq!(p.profile.as_deref(), Some("English original"));
+    assert_eq!(kept(&p), [0, 1, 2, 4, 6, 5]);
+    assert_eq!(removed(&p), [3, 7]);
+    assert_eq!(defaults(&p), [0, 1, 4]);
+    assert_eq!(get(&p, 4).subtitle_kind, Some(SubtitleKind::Forced));
+    assert!(get(&p, 5).original.value && get(&p, 4).original.value);
+    assert!(!get(&p, 6).original.value);
+}
+
+#[test]
+fn english_movie_without_original_flag_falls_back() {
+    // As the plan says: unknown original language, so the fallback keeps German only.
+    let p = proposal::propose(&tracks_of("movies/test-en-movie.mkv"), &RuleSet::default());
+    assert_eq!(p.profile.as_deref(), Some("Other original"));
+    assert_eq!(p.original_language, None);
+    assert_eq!(kept(&p), [0, 2, 6, 5]);
+    assert_eq!(defaults(&p), [0, 6]);
+}
+
+#[test]
+fn german_movie_keeps_german_only() {
+    // Audio DE 5.1 (1), EN 5.1 (2), DE 2.0 (3); subtitles DE Forced (4), DE Full (5), EN Full (6).
+    let p = proposal::propose(
+        &with_original("movies/test-de-movie.mkv", 1),
+        &RuleSet::default(),
+    );
+    assert_eq!(p.profile.as_deref(), Some("German original"));
+    assert_eq!(kept(&p), [0, 1, 3, 4, 5]);
+    assert_eq!(removed(&p), [2, 6]);
+    assert_eq!(defaults(&p), [0, 1, 4]);
+    // The German full subtitle was default in the file; the forced one takes over.
+    assert!(!get(&p, 5).default.value);
+    assert!(
+        get(&p, 5).default.reason.is_some(),
+        "was default in the file"
+    );
+}
+
+#[test]
+fn the_flag_from_the_file_makes_the_original_language() {
+    // Mandarin (1, Original flag), Cantonese (2), English (3); subtitles zh-Hans, zh-Hant, en.
+    let p = proposal::propose(&tracks_of("edge/original-zh.mkv"), &RuleSet::default());
+    assert_eq!(p.original_language, Some(tag("zh")));
+    assert_eq!(p.profile.as_deref(), Some("Other original"));
+    // Cantonese is not the original language, though the legacy code calls both "chi".
+    assert_eq!(kept(&p), [0, 1, 6]);
+    assert_eq!(defaults(&p), [0, 1]);
+}
+
+#[test]
+fn anime_keeps_japanese_audio_and_german_and_english_subtitles() {
+    let p = proposal::propose(&tracks_of("edge/anime-ja.mkv"), &RuleSet::default());
+    assert_eq!(p.original_language, Some(tag("ja")));
+    // Audio ja (1) stays, en (2) goes; subtitles: Full de (5) before Full en (3); the English
+    // "Signs & Songs" (4, forced flag) has no slot in this profile.
+    assert_eq!(kept(&p), [0, 1, 5, 3]);
+    assert_eq!(removed(&p), [2, 4]);
+    assert_eq!(defaults(&p), [0, 1, 5]);
+}
+
+#[test]
+fn real_world_titles_get_their_kinds() {
+    // 2 "" en, 3 "English (SDH)" HI flag, 4 "English [Forced]" forced, 5 "Deutsch (Erzwungen)"
+    // forced, 6 "Deutsch" HI flag only, 7 "Español (Latinoamérica)".
+    let p = proposal::propose(
+        &with_original("edge/real-world-titles.mkv", 1),
+        &RuleSet::default(),
+    );
+    let kinds: Vec<_> = (2..=7).map(|id| get(&p, id).subtitle_kind).collect();
+    use SubtitleKind::*;
+    assert_eq!(
+        kinds,
+        [
+            Some(Full),
+            Some(Sdh),
+            Some(Forced),
+            Some(Forced),
+            Some(Sdh),
+            Some(Full)
+        ]
+    );
+    // English profile: Forced en, Forced de, SDH en, SDH de, Full en; Spanish goes.
+    assert_eq!(kept(&p), [0, 1, 4, 5, 3, 6, 2]);
+    assert_eq!(removed(&p), [7]);
+    assert_eq!(defaults(&p), [0, 1, 4]);
+}
+
+#[test]
+fn more_channels_come_first_within_a_language() {
+    // FLAC 7.1 (1), AC-3 5.1 (2), AC-3 2.0 (3), AAC 1.0 (4), all English.
+    let p = proposal::propose(
+        &with_original("movies/test-multi-channel-en.mkv", 4),
+        &RuleSet::default(),
+    );
+    assert_eq!(kept(&p), [0, 1, 2, 3, 4]);
+    assert_eq!(defaults(&p), [0, 1]);
+}
+
+#[test]
+fn without_any_slot_the_best_audio_track_stays() {
+    // Unknown original, only English audio: the fallback takes none of it.
+    let p = proposal::propose(
+        &tracks_of("movies/test-multi-channel-en.mkv"),
+        &RuleSet::default(),
+    );
+    assert_eq!(kept(&p), [0, 1]);
+    assert!(
+        get(&p, 1)
+            .keep_reason
+            .contains("no audio track would remain")
+    );
+}
+
+#[test]
+fn profiles_tell_language_variants_apart() {
+    // Audio pt-BR (1), pt (2), es-419 (3), es-ES (4); subtitles pt-BR (5), es-419 (6), zh-Hans
+    // (7), zh-Hant (8), yue (9), de-CH (10), ar, ja, ko, ru (11-14).
+    let rules = RuleSet {
+        profiles: vec![Profile {
+            name: "Brazilian".to_owned(),
+            original_languages: vec![tag("pt-BR")],
+            audio: vec![AudioSlot {
+                language: LanguageRef::Original,
+                default: true,
+            }],
+            subtitles: vec![
+                SubtitleSlot {
+                    language: LanguageRef::Code(tag("pt-BR")),
+                    kind: SubtitleKind::Full,
+                    default: false,
+                },
+                SubtitleSlot {
+                    language: LanguageRef::Code(tag("de")),
+                    kind: SubtitleKind::Full,
+                    default: false,
+                },
+                SubtitleSlot {
+                    language: LanguageRef::Code(tag("zh-Hant")),
+                    kind: SubtitleKind::Full,
+                    default: false,
+                },
+            ],
+        }],
+        ..RuleSet::default()
+    };
+    let p = proposal::propose(&with_original("edge/language-variants.mkv", 1), &rules);
+    assert_eq!(p.profile.as_deref(), Some("Brazilian"));
+    // pt-BR audio, not European Portuguese; "de" takes de-CH; zh-Hant, not zh-Hans or yue.
+    assert_eq!(kept(&p), [0, 1, 5, 10, 8]);
+}
+
+#[test]
+fn every_track_appears_once() {
+    for file in [
+        "movies/test-en-movie.mkv",
+        "movies/test-subtitle-types.mkv",
+        "edge/many-languages.mkv",
+        "edge/many-tracks.mkv",
+        "edge/untagged.mkv",
+    ] {
+        let tracks = tracks_of(file);
+        let p = proposal::propose(&tracks, &RuleSet::default());
+        let mut ids: Vec<u32> = p.tracks.iter().map(|t| t.id).collect();
+        ids.sort_unstable();
+        let expected: Vec<u32> = tracks.iter().map(|t| t.id).collect();
+        assert_eq!(ids, expected, "{file}");
+        assert!(p.tracks.iter().all(|t| !t.keep_reason.is_empty()), "{file}");
+    }
+}

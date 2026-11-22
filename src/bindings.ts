@@ -93,17 +93,51 @@ export type AppInfo = {
 	version: string,
 };
 
+/**
+ *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
+ *  without a rule having a say.
+ */
+export type Decision = Decision_Serialize | Decision_Deserialize;
+
+/**
+ *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
+ *  without a rule having a say.
+ */
+export type Decision_Deserialize = {
+	value: boolean,
+	reason?: string | null,
+};
+
+/**
+ *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
+ *  without a rule having a say.
+ */
+export type Decision_Serialize = {
+	value: boolean,
+	reason: string | null,
+};
+
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
 
 export type FileStatus_Deserialize = 
 /**  Added, not analysed yet. */
-{ status: "pending" } | { status: "ready"; tracks: Track_Deserialize[] } | { status: "failed"; error: AppError } | 
+{ status: "pending" } | { status: "ready"; tracks: Track_Deserialize[]; 
+/**
+ *  What to do with the tracks (D22). Computed from the tracks, never stored, so changed
+ *  rules apply to saved lists too.
+ */
+proposal: Proposal_Deserialize } | { status: "failed"; error: AppError } | 
 /**  The file no longer exists at its path (found on start); it stays until the user removes it. */
 { status: "missing" };
 
 export type FileStatus_Serialize = 
 /**  Added, not analysed yet. */
-{ status: "pending" } | { status: "ready"; tracks: Track_Serialize[] } | { status: "failed"; error: AppError } | 
+{ status: "pending" } | { status: "ready"; tracks: Track_Serialize[]; 
+/**
+ *  What to do with the tracks (D22). Computed from the tracks, never stored, so changed
+ *  rules apply to saved lists too.
+ */
+proposal: Proposal_Serialize } | { status: "failed"; error: AppError } | 
 /**  The file no longer exists at its path (found on start); it stays until the user removes it. */
 { status: "missing" };
 
@@ -177,6 +211,13 @@ export type JobsSnapshot_Serialize = {
 	/**  Newest first. */
 	jobs: Job_Serialize[],
 };
+
+/**
+ *  A language tag in canonical form: the primary language as ISO 639-1 where one exists (`de`,
+ *  `zh`), else as ISO 639-3 (`yue`), in lower case; a script in title case (`Hant`), a region in
+ *  upper case (`BR`, `419`); other subtags in lower case.
+ */
+export type LanguageTag = string;
 
 /**  Sent after every change of the file list, with the complete list. */
 export type LibraryChanged = LibraryChanged_Serialize | LibraryChanged_Deserialize;
@@ -289,6 +330,34 @@ export type ProgramStatus_Serialize = {
 	state: ProgramState_Serialize,
 };
 
+export type Proposal = Proposal_Serialize | Proposal_Deserialize;
+
+export type Proposal_Deserialize = {
+	/**  Name of the profile that applies; `None` if none does (the tracks then stay as they are). */
+	profile?: string | null,
+	profileReason: string,
+	originalLanguage?: LanguageTag | null,
+	originalLanguageReason: string,
+	/**
+	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
+	 *  the removed ones in the same order.
+	 */
+	tracks: TrackProposal_Deserialize[],
+};
+
+export type Proposal_Serialize = {
+	/**  Name of the profile that applies; `None` if none does (the tracks then stay as they are). */
+	profile: string | null,
+	profileReason: string,
+	originalLanguage: LanguageTag | null,
+	originalLanguageReason: string,
+	/**
+	 *  Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
+	 *  the removed ones in the same order.
+	 */
+	tracks: TrackProposal_Serialize[],
+};
+
 export type SeriesInfo = SeriesInfo_Serialize | SeriesInfo_Deserialize;
 
 export type SeriesInfo_Deserialize = {
@@ -329,6 +398,8 @@ export type SkippedPath = {
 	reason: string,
 };
 
+export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
+
 /**  A package of programs that is installed as a whole. */
 export type ToolPackage = "mkvtoolnix" | "ffmpeg";
 
@@ -367,6 +438,38 @@ export type TrackFlags = {
 export type TrackKind = "video" | "audio" | "subtitles" | 
 /**  Anything else mkvmerge reports (e.g. DVD buttons). */
 "other";
+
+export type TrackProposal = TrackProposal_Serialize | TrackProposal_Deserialize;
+
+export type TrackProposal_Deserialize = {
+	/**  The track's mkvmerge ID (its position in the file). */
+	id: number,
+	keep: boolean,
+	keepReason: string,
+	/**  Subtitles: the kind Muxo takes the track for. */
+	subtitleKind?: SubtitleKind | null,
+	subtitleKindReason?: string | null,
+	default: Decision_Deserialize,
+	forced: Decision_Deserialize,
+	hearingImpaired: Decision_Deserialize,
+	commentary: Decision_Deserialize,
+	original: Decision_Deserialize,
+};
+
+export type TrackProposal_Serialize = {
+	/**  The track's mkvmerge ID (its position in the file). */
+	id: number,
+	keep: boolean,
+	keepReason: string,
+	/**  Subtitles: the kind Muxo takes the track for. */
+	subtitleKind: SubtitleKind | null,
+	subtitleKindReason: string | null,
+	default: Decision_Serialize,
+	forced: Decision_Serialize,
+	hearingImpaired: Decision_Serialize,
+	commentary: Decision_Serialize,
+	original: Decision_Serialize,
+};
 
 export type Track_Deserialize = {
 	/**  Track ID as used by mkvmerge (0-based). */

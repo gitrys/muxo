@@ -23,6 +23,10 @@
 - [x] 2. Spuren analysieren (`mkvmerge -J` und `ffprobe`); dabei mehrere Dateien parallel analysieren (Windows-Test: 26 Dateien in 1203 ms, ca. 46 ms je Datei, nacheinander)
   - [x] Erneut analysieren: Umgebungsfehler beim Start und nach einer Tool-Installation, Knopf „Re-analyse“ (D19, Nachtrag)
 - [ ] 3. Spurvorschläge nach Regeln, mit frei festlegbaren Sprachprofilen (D12)
+  - [x] 3a: Regel-Engine: Profile, Behalten/Entfernen, Reihenfolge, Flags und Begründungen; Anzeige in der Spurtabelle (D22)
+  - [ ] 3b: Spurnamen (Vorlagen, Audio-Bezeichnungen, Sprachnamen), Sprachkorrektur, Dub-Filter, doppelte Formate
+  - [ ] 3c: Manuelle Änderungen je Spur, Originalsprache je Datei/Serie von Hand, Vergleich mit der Datei, Revert
+  - [ ] 3d: Regel-Editor in den Einstellungen; Regeln in SQLite, Vorschläge danach neu berechnet
 - [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
 - [ ] 5. Quick-Edit mit `mkvpropedit`
 - [ ] 6. TMDB-Originalsprache

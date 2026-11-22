@@ -1,0 +1,272 @@
+//! The rules for track proposals (D12, D22): language profiles chosen by the original language,
+//! keywords for the kind of a subtitle, and the forced-by-cues rule.
+//!
+//! Until the rule editor (MVP 3d) the rules are the defaults below, taken from the user's
+//! configuration of the old app (three columns English / German / other, now three profiles).
+
+use crate::language::LanguageTag;
+
+/// What a profile slot names as language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LanguageRef {
+    Code(LanguageTag),
+    /// The original language of the file; matches nothing while it is unknown.
+    Original,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SubtitleKind {
+    Forced,
+    Full,
+    Sdh,
+    Commentary,
+}
+
+impl SubtitleKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            SubtitleKind::Forced => "Forced",
+            SubtitleKind::Full => "Full",
+            SubtitleKind::Sdh => "SDH",
+            SubtitleKind::Commentary => "Commentary",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSlot {
+    pub language: LanguageRef,
+    /// The first kept audio track on such a slot becomes the default track.
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleSlot {
+    pub language: LanguageRef,
+    pub kind: SubtitleKind,
+    /// The first kept subtitle track on such a slot becomes the default track.
+    pub default: bool,
+}
+
+/// Which tracks to keep, in which order, for files of certain original languages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    /// Original languages the profile applies to; empty means "all others" (the fallback, also
+    /// used while the original language is unknown).
+    pub original_languages: Vec<LanguageTag>,
+    /// In the order the tracks are proposed.
+    pub audio: Vec<AudioSlot>,
+    pub subtitles: Vec<SubtitleSlot>,
+}
+
+/// Words in a track title that hint at its kind; matched as whole words, ignoring case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keywords {
+    pub forced: Vec<String>,
+    pub sdh: Vec<String>,
+    pub commentary: Vec<String>,
+}
+
+/// A subtitle with far fewer entries than the longest one it is compared with is likely forced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForcedByCues {
+    /// At most this share of the longest subtitle's entries, in percent.
+    pub max_percent: u32,
+    /// The longest subtitle needs at least this many entries, so short clips prove nothing.
+    pub min_reference: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSet {
+    /// The first profile whose languages include the original language applies; otherwise the
+    /// first one without languages.
+    pub profiles: Vec<Profile>,
+    /// Remove audio and subtitle tracks that match no slot of the profile.
+    pub remove_unlisted: bool,
+    pub keywords: Keywords,
+    pub forced_by_cues: ForcedByCues,
+}
+
+impl Default for RuleSet {
+    fn default() -> Self {
+        let en = code("en");
+        let de = code("de");
+        RuleSet {
+            profiles: vec![
+                Profile {
+                    name: "English original".to_owned(),
+                    original_languages: vec![tag("en")],
+                    audio: vec![audio(en.clone(), true), audio(de.clone(), false)],
+                    subtitles: vec![
+                        subtitle(en.clone(), SubtitleKind::Forced, true),
+                        subtitle(de.clone(), SubtitleKind::Forced, false),
+                        subtitle(de.clone(), SubtitleKind::Full, false),
+                        subtitle(en.clone(), SubtitleKind::Sdh, false),
+                        subtitle(de.clone(), SubtitleKind::Sdh, false),
+                        subtitle(en.clone(), SubtitleKind::Commentary, false),
+                        subtitle(en.clone(), SubtitleKind::Full, false),
+                    ],
+                },
+                Profile {
+                    name: "German original".to_owned(),
+                    original_languages: vec![tag("de")],
+                    audio: vec![audio(de.clone(), true)],
+                    subtitles: vec![
+                        subtitle(de.clone(), SubtitleKind::Forced, true),
+                        subtitle(de.clone(), SubtitleKind::Full, false),
+                        subtitle(de.clone(), SubtitleKind::Sdh, false),
+                        subtitle(de.clone(), SubtitleKind::Commentary, false),
+                    ],
+                },
+                Profile {
+                    name: "Other original".to_owned(),
+                    original_languages: Vec::new(),
+                    audio: vec![audio(LanguageRef::Original, true), audio(de.clone(), false)],
+                    subtitles: vec![
+                        subtitle(de.clone(), SubtitleKind::Full, true),
+                        subtitle(en.clone(), SubtitleKind::Full, false),
+                        subtitle(de.clone(), SubtitleKind::Sdh, false),
+                        subtitle(en.clone(), SubtitleKind::Sdh, false),
+                        subtitle(de, SubtitleKind::Commentary, false),
+                        subtitle(en, SubtitleKind::Commentary, false),
+                    ],
+                },
+            ],
+            remove_unlisted: true,
+            keywords: Keywords {
+                forced: words(&["forced", "forced subtitles"]),
+                sdh: words(&[
+                    "sdh",
+                    "hearing impaired",
+                    "captions",
+                    "cc",
+                    "subtitles for the deaf",
+                ]),
+                commentary: words(&[
+                    "commentary",
+                    "comment",
+                    "director",
+                    "audio description",
+                    "descr",
+                    "narration",
+                ]),
+            },
+            forced_by_cues: ForcedByCues {
+                max_percent: 20,
+                min_reference: 100,
+            },
+        }
+    }
+}
+
+/// The defaults name tags already in canonical form (a test checks that).
+fn tag(code: &'static str) -> LanguageTag {
+    LanguageTag::canonical(code)
+}
+
+fn code(code: &'static str) -> LanguageRef {
+    LanguageRef::Code(tag(code))
+}
+
+fn audio(language: LanguageRef, default: bool) -> AudioSlot {
+    AudioSlot { language, default }
+}
+
+fn subtitle(language: LanguageRef, kind: SubtitleKind, default: bool) -> SubtitleSlot {
+    SubtitleSlot {
+        language,
+        kind,
+        default,
+    }
+}
+
+fn words(list: &[&str]) -> Vec<String> {
+    list.iter().map(|w| (*w).to_owned()).collect()
+}
+
+/// True if `keyword` appears in `text` as a whole word (not next to a letter or digit), ignoring
+/// case: "cc" matches "English CC" but not "Soccer".
+pub fn contains_word(text: &str, keyword: &str) -> bool {
+    let text = text.to_lowercase();
+    let keyword = keyword.trim().to_lowercase();
+    if keyword.is_empty() {
+        return false;
+    }
+    let is_word_char = |c: char| c.is_alphanumeric();
+    text.match_indices(&keyword).any(|(start, found)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + found.len()..].chars().next();
+        !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
+    })
+}
+
+/// The first keyword of `keywords` in `text`, for the reason shown to the user.
+pub fn find_keyword<'k>(text: &str, keywords: &'k [String]) -> Option<&'k str> {
+    keywords
+        .iter()
+        .map(String::as_str)
+        .find(|k| contains_word(text, k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_defaults_have_a_fallback_profile_last() {
+        let rules = RuleSet::default();
+        let names: Vec<_> = rules.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["English original", "German original", "Other original"]
+        );
+        assert!(rules.profiles[2].original_languages.is_empty());
+        assert_eq!(rules.profiles[0].original_languages[0].as_str(), "en");
+    }
+
+    #[test]
+    fn the_defaults_name_canonical_tags() {
+        let rules = RuleSet::default();
+        let mut tags: Vec<&LanguageTag> = Vec::new();
+        for profile in &rules.profiles {
+            tags.extend(&profile.original_languages);
+            let slots = profile
+                .audio
+                .iter()
+                .map(|s| &s.language)
+                .chain(profile.subtitles.iter().map(|s| &s.language));
+            tags.extend(slots.filter_map(|l| match l {
+                LanguageRef::Code(tag) => Some(tag),
+                LanguageRef::Original => None,
+            }));
+        }
+        assert!(!tags.is_empty());
+        for tag in tags {
+            assert_eq!(LanguageTag::parse(tag.as_str()).as_ref(), Some(tag));
+        }
+    }
+
+    #[test]
+    fn keywords_match_whole_words_only() {
+        assert!(contains_word("English CC", "cc"));
+        assert!(contains_word("English (SDH)", "sdh"));
+        assert!(contains_word("Director's Commentary", "director"));
+        assert!(contains_word("FORCED", "forced"));
+        assert!(contains_word(
+            "English Forced Subtitles",
+            "forced subtitles"
+        ));
+        assert!(!contains_word("Soccer", "cc"));
+        assert!(!contains_word("Accented", "cc"));
+        assert!(!contains_word("Description", "descr"));
+        assert!(!contains_word("anything", " "));
+    }
+
+    #[test]
+    fn keywords_in_other_scripts() {
+        assert!(contains_word("Español (Forced)", "forced"));
+        assert!(!contains_word("überforced", "forced"));
+    }
+}

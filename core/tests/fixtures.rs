@@ -236,7 +236,9 @@ fn library_adds_each_file_once_and_stores_results() {
     let snapshots = snapshots.into_inner().unwrap();
     assert_eq!(snapshots.len(), 2, "one snapshot per analysed file");
     let last = library::lock(&library).snapshot();
-    assert!(matches!(last.files[0].status, FileStatus::Ready { ref tracks } if tracks.len() == 7));
+    assert!(
+        matches!(last.files[0].status, FileStatus::Ready { ref tracks, .. } if tracks.len() == 7)
+    );
     assert!(matches!(
         last.files[1].status,
         FileStatus::Failed {

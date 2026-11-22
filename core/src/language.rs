@@ -1,0 +1,187 @@
+//! Track languages in one form for comparing (D22).
+//!
+//! mkvmerge reports a legacy ISO 639-2 code (`ger`, `chi`) and, for newer files, an IETF BCP 47
+//! tag (`de-CH`, `zh-Hant`, `yue`). The tag keeps region and script and knows languages the legacy
+//! code cannot tell apart (Cantonese is `chi` there), so it is preferred; the legacy code is the
+//! fallback (tests/fixtures/README.md).
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::mkvmerge::Track;
+
+/// A language tag in canonical form: the primary language as ISO 639-1 where one exists (`de`,
+/// `zh`), else as ISO 639-3 (`yue`), in lower case; a script in title case (`Hant`), a region in
+/// upper case (`BR`, `419`); other subtags in lower case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct LanguageTag(String);
+
+impl LanguageTag {
+    /// Parses `ger`, `deu`, `de`, `de-ch`, `pt_BR` and the like. `None` for an empty tag and for
+    /// `und` (undetermined), which names no language.
+    pub fn parse(tag: &str) -> Option<LanguageTag> {
+        let mut subtags = tag.trim().split(['-', '_']).filter(|s| !s.is_empty());
+        let primary = canonical_primary(subtags.next()?)?;
+        let mut canonical = primary;
+        for subtag in subtags {
+            canonical.push('-');
+            canonical.push_str(&canonical_subtag(subtag));
+        }
+        Some(LanguageTag(canonical))
+    }
+
+    /// A tag written in canonical form already (built-in defaults); `parse` for anything else.
+    pub(crate) fn canonical(tag: &'static str) -> LanguageTag {
+        LanguageTag(tag.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The primary language (`pt` for `pt-BR`).
+    pub fn primary(&self) -> &str {
+        self.0.split('-').next().unwrap_or(&self.0)
+    }
+
+    /// True if a rule naming `self` applies to a track in `other`: `other` is `self` or a more
+    /// specific form of it. `de` covers `de-CH`; `pt-BR` does not cover `pt` or `pt-PT`.
+    pub fn covers(&self, other: &LanguageTag) -> bool {
+        other.0 == self.0
+            || other
+                .0
+                .strip_prefix(&self.0)
+                .is_some_and(|rest| rest.starts_with('-'))
+    }
+}
+
+impl std::fmt::Display for LanguageTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The language of a track: its IETF tag, else its legacy code; `None` when it has neither or
+/// only `und`.
+pub fn of_track(track: &Track) -> Option<LanguageTag> {
+    track
+        .language_ietf
+        .as_deref()
+        .and_then(LanguageTag::parse)
+        .or_else(|| track.language.as_deref().and_then(LanguageTag::parse))
+}
+
+fn canonical_primary(code: &str) -> Option<String> {
+    let code = code.to_ascii_lowercase();
+    if code == "und" {
+        return None;
+    }
+    let code = bibliographic_to_terminology(&code).unwrap_or(&code);
+    let two_letter = match code.len() {
+        3 => isolang::Language::from_639_3(code).and_then(|l| l.to_639_1()),
+        _ => None,
+    };
+    Some(two_letter.unwrap_or(code).to_owned())
+}
+
+fn canonical_subtag(subtag: &str) -> String {
+    match subtag.len() {
+        // Script (`Hant`).
+        4 if subtag.chars().all(|c| c.is_ascii_alphabetic()) => {
+            let mut chars = subtag.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_ascii_uppercase().to_string() + &chars.as_str().to_ascii_lowercase()
+            })
+        }
+        // Region (`BR`, `419`).
+        2 | 3 if subtag.chars().all(|c| c.is_ascii_alphanumeric()) => subtag.to_ascii_uppercase(),
+        _ => subtag.to_ascii_lowercase(),
+    }
+}
+
+/// The 20 ISO 639-2/B codes that differ from ISO 639-3 (Matroska stores `ger`, not `deu`).
+fn bibliographic_to_terminology(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "alb" => "sqi",
+        "arm" => "hye",
+        "baq" => "eus",
+        "bur" => "mya",
+        "chi" => "zho",
+        "cze" => "ces",
+        "dut" => "nld",
+        "fre" => "fra",
+        "geo" => "kat",
+        "ger" => "deu",
+        "gre" => "ell",
+        "ice" => "isl",
+        "mac" => "mkd",
+        "mao" => "mri",
+        "may" => "msa",
+        "per" => "fas",
+        "rum" => "ron",
+        "slo" => "slk",
+        "tib" => "bod",
+        "wel" => "cym",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tag(s: &str) -> LanguageTag {
+        LanguageTag::parse(s).unwrap_or_else(|| panic!("{s} should parse"))
+    }
+
+    #[test]
+    fn legacy_codes_and_tags_become_one_form() {
+        for s in ["ger", "deu", "de", "DE"] {
+            assert_eq!(tag(s).as_str(), "de", "{s}");
+        }
+        assert_eq!(tag("chi").as_str(), "zh");
+        assert_eq!(tag("fre").as_str(), "fr");
+        assert_eq!(tag("dut").as_str(), "nl");
+        assert_eq!(tag("eng").as_str(), "en");
+        // No ISO 639-1 code: the 639-3 code stays.
+        assert_eq!(tag("yue").as_str(), "yue");
+        assert_eq!(tag("de-ch").as_str(), "de-CH");
+        assert_eq!(tag("pt_br").as_str(), "pt-BR");
+        assert_eq!(tag("zh-hant").as_str(), "zh-Hant");
+        assert_eq!(tag("es-419").as_str(), "es-419");
+        assert_eq!(tag("zh-Hant-TW").as_str(), "zh-Hant-TW");
+    }
+
+    #[test]
+    fn undetermined_and_empty_name_no_language() {
+        assert_eq!(LanguageTag::parse("und"), None);
+        assert_eq!(LanguageTag::parse(""), None);
+        assert_eq!(LanguageTag::parse(" - "), None);
+    }
+
+    #[test]
+    fn unknown_codes_are_kept() {
+        assert_eq!(tag("qaa").as_str(), "qaa");
+        assert_eq!(tag("xx").as_str(), "xx");
+    }
+
+    #[test]
+    fn a_rule_covers_more_specific_tags_only() {
+        assert!(tag("de").covers(&tag("de")));
+        assert!(tag("de").covers(&tag("de-CH")));
+        assert!(tag("zh").covers(&tag("zh-Hant")));
+        assert!(tag("pt-BR").covers(&tag("pt-BR")));
+        assert!(!tag("pt-BR").covers(&tag("pt")));
+        assert!(!tag("pt-BR").covers(&tag("pt-PT")));
+        assert!(!tag("zh").covers(&tag("yue")));
+        // A prefix of the text is not a prefix of the tag.
+        assert!(!tag("de").covers(&tag("del")));
+    }
+
+    #[test]
+    fn primary_language() {
+        assert_eq!(tag("pt-BR").primary(), "pt");
+        assert_eq!(tag("de").primary(), "de");
+    }
+}

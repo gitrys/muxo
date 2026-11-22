@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use rusqlite::params;
@@ -17,7 +17,12 @@ use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::ffprobe;
 use crate::mkvmerge::Track;
+use crate::proposal::{self, Proposal};
+use crate::rules::RuleSet;
 use crate::series::{self, SeriesInfo};
+
+/// The rules proposals are made with; the built-in defaults until the rule editor (MVP 3d).
+static RULES: LazyLock<RuleSet> = LazyLock::new(RuleSet::default);
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "library_files",
@@ -45,6 +50,9 @@ pub enum FileStatus {
     Pending,
     Ready {
         tracks: Vec<Track>,
+        /// What to do with the tracks (D22). Computed from the tracks, never stored, so changed
+        /// rules apply to saved lists too.
+        proposal: Proposal,
     },
     Failed {
         error: AppError,
@@ -54,6 +62,12 @@ pub enum FileStatus {
 }
 
 impl FileStatus {
+    /// An analysed file with its tracks and the proposal for them.
+    fn ready(tracks: Vec<Track>) -> FileStatus {
+        let proposal = proposal::propose(&tracks, &RULES);
+        FileStatus::Ready { tracks, proposal }
+    }
+
     fn key(&self) -> &'static str {
         match self {
             FileStatus::Pending => "pending",
@@ -299,11 +313,11 @@ impl Library {
             return false;
         };
         file.status = match result {
-            Ok(tracks) => FileStatus::Ready { tracks },
+            Ok(tracks) => FileStatus::ready(tracks),
             Err(error) => FileStatus::Failed { error },
         };
         let (tracks, error) = match &file.status {
-            FileStatus::Ready { tracks } => (serde_json::to_string(tracks).ok(), None),
+            FileStatus::Ready { tracks, .. } => (serde_json::to_string(tracks).ok(), None),
             FileStatus::Failed { error } => (None, serde_json::to_string(error).ok()),
             _ => (None, None),
         };
@@ -339,7 +353,7 @@ impl Library {
     pub fn retry_after_tool_install(&mut self) -> Vec<PathBuf> {
         self.reset(|file| match &file.status {
             FileStatus::Failed { error } => is_environment_failure(error),
-            FileStatus::Ready { tracks } => ffprobe::needs_counting(tracks),
+            FileStatus::Ready { tracks, .. } => ffprobe::needs_counting(tracks),
             FileStatus::Pending | FileStatus::Missing => false,
         })
     }
@@ -429,9 +443,9 @@ impl StoredRow {
             return None;
         }
         match self.status.as_str() {
-            "ready" => Some(FileStatus::Ready {
-                tracks: serde_json::from_str(self.tracks.as_deref()?).ok()?,
-            }),
+            "ready" => Some(FileStatus::ready(
+                serde_json::from_str(self.tracks.as_deref()?).ok()?,
+            )),
             "failed" => {
                 let error: AppError = serde_json::from_str(self.error.as_deref()?).ok()?;
                 (!is_environment_failure(&error)).then_some(FileStatus::Failed { error })

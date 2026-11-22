@@ -378,7 +378,15 @@ function FileContent({ file, analysing }: { file: LibraryFile_Serialize; analysi
         </div>
       );
     case "ready":
-      return <TrackTable fileName={file.name} tracks={file.status.tracks} />;
+      return (
+        <TrackTable
+          // A new file starts with all reasons collapsed.
+          key={file.path}
+          fileName={file.name}
+          tracks={file.status.tracks}
+          proposal={file.status.proposal}
+        />
+      );
   }
 }
 

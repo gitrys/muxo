@@ -129,10 +129,10 @@ fn the_list_and_its_results_survive_a_restart() {
     let names: Vec<_> = snapshot.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["a.mkv", "b.mp4", "c.mkv"], "order is kept");
     assert!(
-        matches!(status_of(&library, &files[0]), FileStatus::Ready { ref tracks } if tracks.len() == 7)
+        matches!(status_of(&library, &files[0]), FileStatus::Ready { ref tracks, .. } if tracks.len() == 7)
     );
     assert!(
-        matches!(status_of(&library, &files[1]), FileStatus::Ready { ref tracks } if tracks.len() == 2)
+        matches!(status_of(&library, &files[1]), FileStatus::Ready { ref tracks, .. } if tracks.len() == 2)
     );
     assert!(matches!(
         status_of(&library, &files[2]),
@@ -141,6 +141,12 @@ fn the_list_and_its_results_survive_a_restart() {
         }
     ));
     assert_eq!(snapshot.warning, None);
+    // The proposal is not stored; it is made again from the stored tracks (D22).
+    let FileStatus::Ready { proposal, .. } = status_of(&library, &files[0]) else {
+        panic!("a.mkv is ready");
+    };
+    assert_eq!(proposal.tracks.len(), 7);
+    assert!(proposal.profile.is_some());
 }
 
 #[test]

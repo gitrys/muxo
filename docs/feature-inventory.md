@@ -49,7 +49,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | |
 | 3.5 | Titel umbenennen (F2), Sprache ändern, Flags umschalten, Spur aktivieren/deaktivieren | `track-row.tsx`, `use-track-table-edit.ts` | MVP | |
 | 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | |
-| 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Vorschlag: Die Regeln in `core` liefern ihre Begründung gleich mit, das hilft auch bei Fehlersuche und Tests. |
+| 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Umgesetzt in 3a: Jede Entscheidung trägt ihre Begründung, „Why“ je Spurzeile (D22) |
 | 3.8 | Alle Änderungen einer Datei zurücksetzen (Revert) | `queue-row-menu.tsx`, `use-session-revert-handler.ts` | MVP | |
 | 3.9 | Undo/Redo von Spuränderungen (Strg+Z, Strg+Y) | `undo-last-mutation`, `redo-last-mutation` | Später | Ohne Undo bleibt nur Revert der ganzen Datei |
 | 3.10 | Spuränderungen gesperrt, solange die Datei geremuxt wird | `video-inspector.tsx` | MVP | |
@@ -69,10 +69,10 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge. In Muxo erweitert (D12): Profile frei festlegbar statt fest EN/DE/andere |
+| 5.1 | Profile für die Spurreihenfolge je Originalsprache (Englisch, Deutsch, andere), mit Audio- und Untertitelarten (Forced, Full, SDH, Commentary) | `proposed_tab_rows`, `track-proposal-lists.ts` | MVP | Kern der Vorschläge. In Muxo erweitert (D12): Profile frei festlegbar statt fest EN/DE/andere; Engine und Standardprofile in 3a (D22), Editor in 3d |
 | 5.2 | Bevorzugte Sprachen | `preferred-languages-section.tsx` | MVP | |
 | 5.3 | Regeln für Audio: Dub-Schlüsselwörter, Format-Priorität, Umgang mit doppelten Formaten | `track-proposal-rules-card.tsx` | MVP | |
-| 5.4 | Regeln für Untertitel: Quelle der Flags, Flag aus dem Titel, Titel aus dem Flag, Schlüsselwörter für Forced/SDH/Commentary, SDH-Doppelfilter | `subtitle-handling-card.tsx` | MVP | |
+| 5.4 | Regeln für Untertitel: Quelle der Flags, Flag aus dem Titel, Titel aus dem Flag, Schlüsselwörter für Forced/SDH/Commentary, SDH-Doppelfilter | `subtitle-handling-card.tsx` | MVP | Kategorie aus Flags und Schlüsselwörtern (ganzes Wort) in 3a (D22); „Quelle der Flags“ entfällt, sie war wirkungslos |
 | 5.5 | Sprachkorrektur: Schlüsselwörter im Titel → Sprachcode | `language-correction-card.tsx` | MVP | |
 | 5.6 | Audio-Bezeichnungen: Zuordnung für Kanäle, Codec-Namen und Formate | `mapping-table-card.tsx` | MVP | Für die automatisch erzeugten Spurnamen |
 | 5.7 | Sprachcodes: Namen für ISO-639-Codes | `language-codes-card.tsx` | MVP | |
