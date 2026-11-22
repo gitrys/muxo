@@ -16,6 +16,7 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::edits::{FileEdits, MoveDirection, TrackChange};
+use crate::external::{self, ExternalSubtitle};
 use crate::ffprobe;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{Track, TrackKind};
@@ -52,6 +53,8 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         // addendum on ties); answers chosen by hand stay. Unreadable JSON is dropped as well.
         "UPDATE library_files SET tmdb = NULL WHERE tmdb IS NOT NULL
          AND (CASE WHEN json_valid(tmdb) THEN COALESCE(json_extract(tmdb, '$.byHand'), 0) ELSE 0 END) = 0;",
+        // v7: subtitle files added to the video (MVP 8, D34), as JSON.
+        "ALTER TABLE library_files ADD COLUMN external_subtitles TEXT;",
     ],
 };
 
@@ -159,6 +162,17 @@ pub struct LibraryFile {
     pub tmdb: Option<TmdbFound>,
     /// TMDB's answer for the file's series, if it is an episode.
     pub series_tmdb: Option<TmdbFound>,
+    /// Subtitle files added to the video (D34); their tracks follow the file's own in `status`.
+    #[serde(skip)]
+    pub(crate) external: Vec<ExternalSubtitle>,
+}
+
+/// The file's own tracks followed by those of its added subtitles (D34), each marked missing
+/// when its copy is gone.
+fn with_external(own: Vec<Track>, external: &[ExternalSubtitle]) -> Vec<Track> {
+    let mut tracks: Vec<Track> = own.into_iter().filter(|t| t.external.is_none()).collect();
+    tracks.extend(external.iter().map(ExternalSubtitle::current_track));
+    tracks
 }
 
 impl LibraryFile {
@@ -390,7 +404,7 @@ impl Library {
         let (rows, stored_series, stored_rules, stored_series_tmdb) = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT path, name, status, tracks, error, file_size, file_modified,
-                        original_language, edits, remuxed, tmdb
+                        original_language, edits, remuxed, tmdb, external_subtitles
                  FROM library_files ORDER BY position",
             )?;
             let rows = statement
@@ -407,6 +421,7 @@ impl Library {
                         edits: r.get(8)?,
                         remuxed: r.get(9)?,
                         tmdb: r.get(10)?,
+                        external: r.get(11)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -461,6 +476,7 @@ impl Library {
         let mut changed = Vec::new();
         let mut dropped_edits = Vec::new();
         let mut unreadable_remuxed = Vec::new();
+        let mut unreadable_external = Vec::new();
         for row in rows {
             let path = PathBuf::from(&row.path);
             let series = series::detect(&path);
@@ -504,6 +520,14 @@ impl Library {
                     .as_deref()
                     .and_then(|json| serde_json::from_str(json).ok()),
                 series_tmdb: None,
+                external: match row.external.as_deref().map(serde_json::from_str) {
+                    None => Vec::new(),
+                    Some(Ok(external)) => external,
+                    Some(Err(_)) => {
+                        unreadable_external.push(row.name.clone());
+                        Vec::new()
+                    }
+                },
             };
             file.series_tmdb = file
                 .series
@@ -517,6 +541,7 @@ impl Library {
                     file.given_original(),
                     &file.edits,
                     &file.title_stem(),
+                    &file.external,
                 ) {
                     Some(status) => status,
                     None => {
@@ -555,6 +580,12 @@ impl Library {
             warnings.push(format!(
                 "Muxo no longer knows whether these files were remuxed: {}.",
                 unreadable_remuxed.join(", ")
+            ));
+        }
+        if !unreadable_external.is_empty() {
+            warnings.push(format!(
+                "The added subtitles of these files could not be read; add them again: {}.",
+                unreadable_external.join(", ")
             ));
         }
         let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
@@ -663,6 +694,7 @@ impl Library {
                 remuxed: None,
                 tmdb: None,
                 series_tmdb,
+                external: Vec::new(),
             });
             new_rows.push((key, name));
             added.added += 1;
@@ -717,7 +749,7 @@ impl Library {
                     );
                 }
                 FileStatus::ready(
-                    tracks,
+                    with_external(tracks, &file.external),
                     &self.rules,
                     file.given_original(),
                     &file.edits,
@@ -727,7 +759,11 @@ impl Library {
             Err(error) => FileStatus::Failed { error },
         };
         let (tracks, error) = match &file.status {
-            FileStatus::Ready { tracks, .. } => (serde_json::to_string(tracks).ok(), None),
+            // Only the file's own tracks; the added subtitles are stored on their own (D34).
+            FileStatus::Ready { tracks, .. } => {
+                let own: Vec<&Track> = tracks.iter().filter(|t| t.external.is_none()).collect();
+                (serde_json::to_string(&own).ok(), None)
+            }
             FileStatus::Failed { error } => (None, serde_json::to_string(error).ok()),
             _ => (None, None),
         };
@@ -875,6 +911,103 @@ impl Library {
             t.execute(
                 "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
                 params![path, edits],
+            )
+        });
+    }
+
+    /// The subtitles added to the listed file `path` and the ID the next one gets (D34): one more
+    /// than the highest, from 1000 on.
+    pub fn externals_of(&self, path: &str) -> Result<(Vec<ExternalSubtitle>, u32), AppError> {
+        let file =
+            self.files.iter().find(|f| f.path == path).ok_or_else(|| {
+                AppError::InvalidState(format!("{path} is not in the file list."))
+            })?;
+        let next = file
+            .external
+            .iter()
+            .map(|e| e.id.saturating_add(1))
+            .max()
+            .unwrap_or(external::FIRST_ID)
+            .max(external::FIRST_ID);
+        Ok((file.external.clone(), next))
+    }
+
+    /// Adds subtitle files to the listed file `path` (D34). One whose user file or ID is there
+    /// already is skipped. Its tracks join the proposal; a remux is no longer the last word.
+    pub fn add_external(
+        &mut self,
+        path: &str,
+        added: Vec<ExternalSubtitle>,
+    ) -> Result<usize, AppError> {
+        let file = self.listed_mut(path)?;
+        let mut count = 0;
+        for subtitle in added {
+            let known = file
+                .external
+                .iter()
+                .any(|e| e.id == subtitle.id || e.original == subtitle.original);
+            if !known {
+                file.external.push(subtitle);
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.after_external_change(path);
+        }
+        Ok(count)
+    }
+
+    /// Takes the added subtitle `id` from the listed file `path`, with the user's changes to its
+    /// track; returns it, so the caller deletes the copy.
+    pub fn remove_external(&mut self, path: &str, id: u32) -> Result<ExternalSubtitle, AppError> {
+        let file = self.listed_mut(path)?;
+        let index = file
+            .external
+            .iter()
+            .position(|e| e.id == id)
+            .ok_or_else(|| AppError::InvalidState(format!("Track {id} is no added subtitle.")))?;
+        let removed = file.external.remove(index);
+        file.edits.revert_track(id);
+        self.after_external_change(path);
+        Ok(removed)
+    }
+
+    /// A notice shown with the listed file `path` until its next change, e.g. subtitles next to
+    /// it that could not be added. Not saved: it belongs to what just happened.
+    pub fn note(&mut self, path: &str, text: String) {
+        if let Some(file) = self.files.iter_mut().find(|f| f.path == path) {
+            file.edit_notice = Some(text);
+        }
+    }
+
+    /// After the added subtitles of a listed file changed: its tracks and proposal made again,
+    /// no longer remuxed, saved.
+    fn after_external_change(&mut self, path: &str) {
+        let rules = Arc::clone(&self.rules);
+        let Some(file) = self.files.iter_mut().find(|f| f.path == path) else {
+            return;
+        };
+        if let FileStatus::Ready { tracks, .. } = &file.status {
+            file.status = FileStatus::ready(
+                with_external(tracks.clone(), &file.external),
+                &rules,
+                file.given_original(),
+                &file.edits,
+                &file.title_stem(),
+            );
+        }
+        file.remuxed = None;
+        file.tidy_order(&rules);
+        file.refresh_proposal(&rules);
+        let external = (!file.external.is_empty())
+            .then(|| serde_json::to_string(&file.external).ok())
+            .flatten();
+        let edits = file.edits.to_json();
+        self.save(|t| {
+            t.execute(
+                "UPDATE library_files SET external_subtitles = ?2, edits = ?3, remuxed = NULL
+                 WHERE path = ?1",
+                params![path, external, edits],
             )
         });
     }
@@ -1231,6 +1364,7 @@ struct StoredRow {
     edits: Option<String>,
     remuxed: Option<String>,
     tmdb: Option<String>,
+    external: Option<String>,
 }
 
 impl StoredRow {
@@ -1243,6 +1377,7 @@ impl StoredRow {
         given: Option<GivenOriginal>,
         edits: &FileEdits,
         title: &str,
+        external: &[ExternalSubtitle],
     ) -> Option<FileStatus> {
         let stored = FileStamp {
             size: u64::try_from(self.size?).ok()?,
@@ -1253,7 +1388,10 @@ impl StoredRow {
         }
         match self.status.as_str() {
             "ready" => Some(FileStatus::ready(
-                serde_json::from_str(self.tracks.as_deref()?).ok()?,
+                with_external(
+                    serde_json::from_str(self.tracks.as_deref()?).ok()?,
+                    external,
+                ),
                 rules,
                 given,
                 edits,

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
+use muxo_core::external::{self, SubtitleStore};
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
@@ -25,7 +26,7 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, AppInfo, crash_log, platform, scan};
+use muxo_core::{AppError, AppInfo, crash_log, mkvmerge, platform, scan, sidecar};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -63,6 +64,10 @@ type SharedTmdb = Arc<Tmdb>;
 
 /// Where the programs are (D30), shared with the jobs that run them.
 type SharedTools = Arc<ToolLocator>;
+
+/// Where the copies of added subtitles go (D34), shared with the analysis; `None` without a data
+/// folder.
+struct Subtitles(Option<Arc<SubtitleStore>>);
 
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
@@ -177,6 +182,7 @@ fn set_exclusions(
 fn remove_files(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    subtitles: State<'_, Subtitles>,
     paths: Vec<String>,
 ) -> Result<u32, AppError> {
     let (removed, snapshot) = {
@@ -184,8 +190,132 @@ fn remove_files(
         let removed = guard.remove(&paths);
         (removed, guard.snapshot())
     };
+    // The copies of their added subtitles go with them (D34); the user's files stay.
+    if let Some(store) = &subtitles.0 {
+        for path in &paths {
+            external::remove_folder(store.root(), Path::new(path));
+        }
+    }
     emit_library(&app, snapshot);
     Ok(count(removed))
+}
+
+/// What adding subtitle files did (D34).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AddSubtitlesResult {
+    pub added: u32,
+    /// Files that were not added, with the reason.
+    pub failed: Vec<SkippedPath>,
+}
+
+/// Adds subtitle files to the listed file `path` (D34): each is copied into the data folder and
+/// read; its track joins the proposal. Not while the file waits for or is in a remux.
+#[tauri::command]
+#[specta::specta]
+async fn add_subtitles(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    tools: State<'_, SharedTools>,
+    subtitles: State<'_, Subtitles>,
+    path: String,
+    files: Vec<String>,
+) -> Result<AddSubtitlesResult, AppError> {
+    jobs.ensure_not_remuxing(&path)?;
+    let store = subtitles.0.clone().ok_or_else(|| {
+        AppError::InvalidState(
+            "Subtitles cannot be added: the data folder is not available.".to_owned(),
+        )
+    })?;
+    let (known, next) = library::lock(&library).externals_of(&path)?;
+    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+    let video = PathBuf::from(&path);
+    let (added, failed) = tauri::async_runtime::spawn_blocking(move || {
+        let mut next = next;
+        let mut added = Vec::new();
+        let mut failed = Vec::new();
+        for file in files {
+            if known.iter().any(|e| e.original == file)
+                || added
+                    .iter()
+                    .any(|a: &external::ExternalSubtitle| a.original == file)
+            {
+                failed.push(SkippedPath {
+                    path: file,
+                    reason: "added already".to_owned(),
+                });
+                continue;
+            }
+            match external::import(&mkvmerge, store.root(), &video, Path::new(&file), next) {
+                Ok(subtitle) => {
+                    added.push(subtitle);
+                    next += 1;
+                }
+                Err(e) => failed.push(SkippedPath {
+                    path: file,
+                    reason: e.to_string(),
+                }),
+            }
+        }
+        (added, failed)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
+    let (added, snapshot) = {
+        let mut guard = library::lock(&library);
+        let added = guard.add_external(&path, added)?;
+        (added, guard.snapshot())
+    };
+    emit_library(&app, snapshot);
+    Ok(AddSubtitlesResult {
+        added: count(added),
+        failed,
+    })
+}
+
+/// Takes the added subtitle `track_id` from the listed file `path` and deletes Muxo's copy; the
+/// user's file stays.
+#[tauri::command]
+#[specta::specta]
+fn remove_subtitle(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    path: String,
+    track_id: u32,
+) -> Result<(), AppError> {
+    jobs.ensure_not_remuxing(&path)?;
+    let (removed, snapshot) = {
+        let mut guard = library::lock(&library);
+        let removed = guard.remove_external(&path, track_id)?;
+        (removed, guard.snapshot())
+    };
+    external::remove_copy(&removed);
+    emit_library(&app, snapshot);
+    Ok(())
+}
+
+/// Whether subtitle files next to a video come with it (D34).
+#[tauri::command]
+#[specta::specta]
+fn sidecar_subtitles(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).sidecar_subtitles())
+}
+
+/// Switches it; applies from the next analysis on, files already listed keep what they have.
+#[tauri::command]
+#[specta::specta]
+fn set_sidecar_subtitles(
+    settings: State<'_, SharedSettings>,
+    subtitles: State<'_, Subtitles>,
+    on: bool,
+) -> Result<bool, AppError> {
+    let on = lock_settings(&settings).set_sidecar_subtitles(on)?;
+    if let Some(store) = &subtitles.0 {
+        store.set_sidecars(on);
+    }
+    Ok(on)
 }
 
 /// Analyses listed files again, e.g. when a result looks wrong. Files waiting for an analysis are
@@ -917,15 +1047,37 @@ fn open_db() -> Result<(Arc<Db>, PathBuf), AppError> {
 }
 
 /// Starts the job system with every job kind.
-fn start_jobs(
-    app: &AppHandle,
-    db: Arc<Db>,
-    data_dir: &Path,
+/// What the job kinds share with the commands.
+struct JobShared {
     library: SharedLibrary,
     tmdb_client: SharedTmdb,
     secrets: SharedSecrets,
     tools: SharedTools,
+    subtitles: Option<Arc<SubtitleStore>>,
+}
+
+fn start_jobs(
+    app: &AppHandle,
+    db: Arc<Db>,
+    data_dir: &Path,
+    shared: JobShared,
 ) -> Result<JobManager, AppError> {
+    let JobShared {
+        library,
+        tmdb_client,
+        secrets,
+        tools,
+        subtitles,
+    } = shared;
+    let mut analyze = AnalyzeKind::new(
+        Arc::clone(&library),
+        Arc::clone(&tools),
+        library_notifier(app),
+        analysis::default_workers(),
+    );
+    if let Some(store) = subtitles {
+        analyze = analyze.with_subtitles(store);
+    }
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ToolInstallKind::new(
             Arc::new(HttpTransport::default()),
@@ -933,12 +1085,7 @@ fn start_jobs(
             data_dir.join("temp").join("tool-install"),
             retry_after_install(app, Arc::clone(&library)),
         )),
-        Arc::new(AnalyzeKind::new(
-            Arc::clone(&library),
-            Arc::clone(&tools),
-            library_notifier(app),
-            analysis::default_workers(),
-        )),
+        Arc::new(analyze),
         Arc::new(RemuxKind::new(
             Arc::clone(&library),
             Arc::clone(&tools),
@@ -1028,12 +1175,14 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
             || Arc::new(ToolLocator::new(platform::default_tool_roots())),
             |tools| Arc::clone(&tools),
         );
+        let store = app.try_state::<Subtitles>().and_then(|s| s.0.clone());
         std::thread::spawn(move || {
             let tools = AnalysisTools::find(&locator);
-            analysis::analyze(
+            analysis::analyze_with_subtitles(
                 &library,
                 &files,
                 &tools,
+                store.as_deref(),
                 analysis::default_workers(),
                 &AtomicBool::new(false),
                 |snapshot, _, _| notify(snapshot),
@@ -1068,6 +1217,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             default_exclusions,
             set_exclusions,
             remove_files,
+            add_subtitles,
+            remove_subtitle,
+            sidecar_subtitles,
+            set_sidecar_subtitles,
             reanalyze_files,
             set_original_language,
             set_series_original_language,
@@ -1113,6 +1266,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .events(collect_events![LibraryChanged, JobsChanged])
         // The file dialog filters with the same endings the folder search uses (D17).
         .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
+        // The subtitle file dialog offers the formats Muxo adds (D34).
+        .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1156,6 +1311,8 @@ pub fn run() {
             let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore)));
             // The automatic search until the saved tool folders are read (D30).
             let tools: SharedTools = Arc::new(ToolLocator::new(platform::default_tool_roots()));
+            // The copies of added subtitles go to the data folder (D34); none without one.
+            let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
             // The list first: the analysis job kind works on it.
             let (jobs, library, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
@@ -1173,14 +1330,22 @@ pub fn run() {
                         Some(Arc::clone(&db)),
                     ));
                     tmdb_client.set_limits(settings.tmdb_limits());
+                    let store = Arc::new(SubtitleStore::new(
+                        data_dir.join("subtitles"),
+                        settings.sidecar_subtitles(),
+                    ));
+                    subtitle_store = Some(Arc::clone(&store));
                     let jobs = start_jobs(
                         handle,
                         db,
                         &data_dir,
-                        Arc::clone(&library),
-                        Arc::clone(&tmdb_client),
-                        Arc::clone(&secrets),
-                        Arc::clone(&tools),
+                        JobShared {
+                            library: Arc::clone(&library),
+                            tmdb_client: Arc::clone(&tmdb_client),
+                            secrets: Arc::clone(&secrets),
+                            tools: Arc::clone(&tools),
+                            subtitles: Some(store),
+                        },
                     );
                     (jobs, library, to_analyze, settings, tmdb_client)
                 }
@@ -1192,6 +1357,7 @@ pub fn run() {
                     Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
                 ),
             };
+            app.manage(Subtitles(subtitle_store));
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);
             restore_window(handle, settings.window());

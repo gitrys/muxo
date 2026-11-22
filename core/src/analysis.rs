@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::AppError;
+use crate::external::{self, ExternalSubtitle, SubtitleStore};
 use crate::ffprobe;
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::library::{self, FileStamp, Library, LibrarySnapshot};
@@ -77,6 +78,20 @@ pub fn analyze(
     cancel: &AtomicBool,
     on_done: impl Fn(LibrarySnapshot, usize, usize) + Sync,
 ) -> bool {
+    analyze_with_subtitles(library, files, tools, None, workers, cancel, on_done)
+}
+
+/// Like [`analyze`]; with `subtitles` set to add them, the subtitle files next to each video
+/// come with it (D34): copied, read and added, unless added before.
+pub fn analyze_with_subtitles(
+    library: &Mutex<Library>,
+    files: &[PathBuf],
+    tools: &AnalysisTools,
+    subtitles: Option<&SubtitleStore>,
+    workers: usize,
+    cancel: &AtomicBool,
+    on_done: impl Fn(LibrarySnapshot, usize, usize) + Sync,
+) -> bool {
     let files: Vec<&PathBuf> = {
         let library = library::lock(library);
         files.iter().filter(|f| library.needs_analysis(f)).collect()
@@ -101,10 +116,25 @@ pub fn analyze(
                     if matches!(result, Err(AppError::Cancelled(_))) {
                         return;
                     }
+                    let sidecars = match (&result, subtitles, &tools.mkvmerge) {
+                        (Ok(_), Some(store), Ok(mkvmerge)) if store.sidecars() => {
+                            import_sidecars(library, store, mkvmerge, file)
+                        }
+                        _ => None,
+                    };
                     let snapshot = {
                         let mut library = library::lock(library);
                         // False when the file was removed meanwhile; it still counts as done.
                         library.set_result(file, result, stamp);
+                        if let Some((added, failed)) = sidecars {
+                            let key = file.to_string_lossy();
+                            if let Err(e) = library.add_external(&key, added) {
+                                log::warn!("Adding the subtitles of {key} failed: {e}");
+                            }
+                            if !failed.is_empty() {
+                                library.note(&key, format!("Not added: {}", failed.join("; ")));
+                            }
+                        }
                         library.snapshot()
                     };
                     let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -114,6 +144,41 @@ pub fn analyze(
         }
     });
     cancel.load(Ordering::Relaxed)
+}
+
+/// Copies and reads the subtitle files next to `video` that are not added yet (D34). Returns
+/// those that worked and the failures as "name: reason"; `None` when the file is not listed.
+fn import_sidecars(
+    library: &Mutex<Library>,
+    store: &SubtitleStore,
+    mkvmerge: &Path,
+    video: &Path,
+) -> Option<(Vec<ExternalSubtitle>, Vec<String>)> {
+    let (known, mut next) = library::lock(library)
+        .externals_of(&video.to_string_lossy())
+        .ok()?;
+    let mut added = Vec::new();
+    let mut failed = Vec::new();
+    for original in external::sidecars_of(video) {
+        let original_key = original.to_string_lossy();
+        if known.iter().any(|e| e.original == original_key) {
+            continue;
+        }
+        match external::import(mkvmerge, store.root(), video, &original, next) {
+            Ok(subtitle) => {
+                added.push(subtitle);
+                next += 1;
+            }
+            Err(e) => {
+                let name = original
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned());
+                log::warn!("The subtitle {} was not added: {e}", original.display());
+                failed.push(format!("{}: {e}", name.unwrap_or_default()));
+            }
+        }
+    }
+    Some((added, failed))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +192,7 @@ pub struct AnalyzeKind {
     tools: Arc<ToolLocator>,
     notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
     workers: usize,
+    subtitles: Option<Arc<SubtitleStore>>,
 }
 
 impl AnalyzeKind {
@@ -141,7 +207,14 @@ impl AnalyzeKind {
             tools,
             notify,
             workers,
+            subtitles: None,
         }
+    }
+
+    /// Adds the subtitle files next to each video, as `store` says (D34).
+    pub fn with_subtitles(mut self, store: Arc<SubtitleStore>) -> Self {
+        self.subtitles = Some(store);
+        self
     }
 }
 
@@ -162,10 +235,11 @@ impl JobKind for AnalyzeKind {
         };
         progress(0.0, "Starting the analysis…");
 
-        let cancelled = analyze(
+        let cancelled = analyze_with_subtitles(
             &self.library,
             &files,
             &tools,
+            self.subtitles.as_deref(),
             self.workers,
             context.cancel_flag(),
             |snapshot, done, total| {

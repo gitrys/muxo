@@ -1,0 +1,383 @@
+//! Subtitle files added to a video (MVP 8, D34), against a real video and real subtitle files:
+//! picked up next to the video, copied, read, kept across a restart, written by the remux.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use muxo_core::analysis::{self, AnalysisTools};
+use muxo_core::db::Db;
+use muxo_core::edits::TrackChange;
+use muxo_core::external::{self, SubtitleStore};
+use muxo_core::library::{self, FileStatus, Library};
+use muxo_core::mkvmerge::{self, Track, TrackKind};
+use muxo_core::platform::{self, Tool};
+use muxo_core::proposal::{Proposal, QuickEditBlocker};
+use muxo_core::remux::{self, RemuxRequest};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn mkvmerge_path() -> PathBuf {
+    platform::find_tool(&mkvmerge::TOOL, &[repo_root()])
+        .unwrap_or_else(|e| panic!("{e} These tests need mkvmerge, see tests/fixtures/README.md."))
+}
+
+const SRT_DE: &str = "1\r\n00:00:01,000 --> 00:00:02,000\r\nHallo\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nTschüss\r\n";
+const ASS_EN: &str = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,[door opens] Hi\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Bye\n";
+/// "Grüße aus Köln" in Windows-1252, as older subtitles often are.
+const SRT_FR_1252: &[u8] = b"1\r\n00:00:01,000 --> 00:00:02,000\r\nGr\xfc\xdfe aus K\xf6ln\r\n";
+
+struct Setup {
+    _dir: TempDir,
+    data: PathBuf,
+    film: PathBuf,
+    key: String,
+    store: SubtitleStore,
+}
+
+/// `media/Film (2020).mkv` with three subtitles that belong to it and one that does not.
+fn setup(name: &str) -> Setup {
+    let dir = TempDir::new(name);
+    let media = dir.0.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let film = media.join("Film (2020).mkv");
+    fs::copy(
+        repo_root().join("tests/fixtures/movies/test-de-movie.mkv"),
+        &film,
+    )
+    .unwrap();
+    fs::write(media.join("Film (2020).de.forced.srt"), SRT_DE).unwrap();
+    fs::write(media.join("Film (2020).en.sdh.ass"), ASS_EN).unwrap();
+    fs::write(media.join("Film (2020).fr.srt"), SRT_FR_1252).unwrap();
+    fs::write(media.join("Other.de.srt"), SRT_DE).unwrap();
+    let data = dir.0.join("data");
+    let store = SubtitleStore::new(data.join("subtitles"), true);
+    let key = film.to_string_lossy().into_owned();
+    Setup {
+        data,
+        film,
+        key,
+        store,
+        _dir: dir,
+    }
+}
+
+fn open(data: &Path) -> Arc<Db> {
+    Arc::new(Db::open_in(data).unwrap())
+}
+
+fn analyse(library: &Mutex<Library>, setup: &Setup, files: &[PathBuf]) {
+    let tools = AnalysisTools {
+        mkvmerge: Ok(mkvmerge_path()),
+        ffprobe: None,
+    };
+    analysis::analyze_with_subtitles(
+        library,
+        files,
+        &tools,
+        Some(&setup.store),
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+}
+
+fn ready(library: &Library, key: &str) -> (Vec<Track>, Proposal) {
+    let file = library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key)
+        .unwrap();
+    match file.status {
+        FileStatus::Ready { tracks, proposal } => (tracks, proposal),
+        other => panic!("not analysed: {other:?}"),
+    }
+}
+
+/// ID, language, forced, hearing impaired, cues and character set of an added subtitle.
+type Summary<'a> = (
+    u32,
+    Option<&'a str>,
+    bool,
+    bool,
+    Option<u32>,
+    Option<&'a str>,
+);
+
+fn external(tracks: &[Track]) -> Vec<&Track> {
+    tracks.iter().filter(|t| t.external.is_some()).collect()
+}
+
+#[test]
+fn subtitles_next_to_the_video_are_copied_and_join_the_tracks() {
+    let setup = setup("external-sidecars");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+
+    let (tracks, _) = ready(&library::lock(&library), &setup.key);
+    let added = external(&tracks);
+    let summary: Vec<Summary<'_>> = added
+        .iter()
+        .map(|t| {
+            let source = t.external.as_ref().unwrap();
+            (
+                t.id,
+                t.language_ietf.as_deref(),
+                t.flags.forced,
+                t.flags.hearing_impaired,
+                t.cues,
+                source.charset.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (1000, Some("de"), true, false, Some(2), Some("UTF-8")),
+            (1001, Some("en"), false, true, Some(2), Some("UTF-8")),
+            (
+                1002,
+                Some("fr"),
+                false,
+                false,
+                Some(1),
+                Some("windows-1252")
+            ),
+        ],
+        "Other.de.srt does not belong to the film"
+    );
+    for track in &added {
+        assert_eq!(track.kind, TrackKind::Subtitles);
+        let source = track.external.as_ref().unwrap();
+        let copy = Path::new(&source.path);
+        assert!(copy.starts_with(setup.store.root()), "{}", copy.display());
+        assert!(copy.is_file());
+        assert!(!source.missing);
+    }
+    assert!(
+        setup.film.with_file_name("Film (2020).fr.srt").is_file(),
+        "the user's file stays"
+    );
+
+    // Analysed again: nothing is added twice.
+    let again = library::lock(&library).reanalyze(std::slice::from_ref(&setup.key));
+    analyse(&library, &setup, &again);
+    assert_eq!(
+        external(&ready(&library::lock(&library), &setup.key).0).len(),
+        3
+    );
+    drop(library);
+
+    // After a restart the added subtitles are there, read from the database.
+    let (library, to_analyze) = Library::load(open(&setup.data)).unwrap();
+    assert!(to_analyze.is_empty());
+    assert_eq!(external(&ready(&library, &setup.key).0).len(), 3);
+}
+
+#[test]
+fn switched_off_nothing_next_to_the_video_is_added() {
+    let setup = setup("external-off");
+    setup.store.set_sidecars(false);
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+    assert!(external(&ready(&library::lock(&library), &setup.key).0).is_empty());
+}
+
+/// mkvextract, where there is one (the Linux test machine), to read back a subtitle's text.
+fn mkvextract() -> Option<PathBuf> {
+    let tool = Tool {
+        name: "mkvextract",
+        folder: "mkvtoolnix",
+        env_var: "MUXO_MKVEXTRACT",
+    };
+    platform::find_tool(&tool, &[repo_root()]).ok()
+}
+
+#[test]
+fn the_remux_writes_the_added_subtitles_with_their_language_flags_and_text() {
+    let setup = setup("external-remux");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+    {
+        let mut library = library::lock(&library);
+        for id in [1000, 1001, 1002] {
+            library
+                .edit_track(&setup.key, id, TrackChange::Keep(Some(true)))
+                .unwrap();
+        }
+    }
+    let (tracks, proposal) = ready(&library::lock(&library), &setup.key);
+    assert_eq!(
+        proposal.quick_edit.blocker,
+        Some(QuickEditBlocker::External),
+        "Quick-Edit cannot put a file in"
+    );
+    assert_eq!(remux::missing_external(&tracks, &proposal), None);
+
+    let out = setup.data.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let outcome = remux::remux_file(
+        &RemuxRequest {
+            mkvmerge: &mkvmerge_path(),
+            source: &setup.film,
+            tracks: &tracks,
+            proposal: &proposal,
+            output_dir: &out,
+            partial: &out.join("Film.partial.mkv"),
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    let written = mkvmerge::identify(&mkvmerge_path(), Path::new(&outcome.output)).unwrap();
+    let subtitles: Vec<&Track> = written
+        .iter()
+        .filter(|t| t.kind == TrackKind::Subtitles)
+        .collect();
+    // The proposed order of the kept subtitles, the added ones among them.
+    let expected: Vec<(Option<String>, bool, bool)> = proposal
+        .tracks
+        .iter()
+        .filter(|p| p.keep)
+        .filter(|p| {
+            tracks
+                .iter()
+                .any(|t| t.id == p.id && t.kind == TrackKind::Subtitles)
+        })
+        .map(|p| {
+            (
+                p.language.value.clone(),
+                p.forced.value,
+                p.hearing_impaired.value,
+            )
+        })
+        .collect();
+    let got: Vec<(Option<String>, bool, bool)> = subtitles
+        .iter()
+        .map(|t| {
+            (
+                t.language_ietf.clone(),
+                t.flags.forced,
+                t.flags.hearing_impaired,
+            )
+        })
+        .collect();
+    assert_eq!(got, expected);
+    for language in ["de", "en", "fr"] {
+        assert!(
+            got.iter().any(|(l, _, _)| l.as_deref() == Some(language)),
+            "{language} is in the new file: {got:?}"
+        );
+    }
+
+    // The Windows-1252 text arrives as "Grüße aus Köln" (read back where mkvextract is).
+    if let Some(mkvextract) = mkvextract() {
+        let position = subtitles
+            .iter()
+            .position(|t| t.language_ietf.as_deref() == Some("fr"))
+            .unwrap();
+        let id = subtitles[position].id;
+        let extracted = out.join("fr.srt");
+        let output = platform::run(
+            &mkvextract,
+            [
+                std::ffi::OsString::from(&outcome.output),
+                "tracks".into(),
+                format!("{id}:{}", extracted.display()).into(),
+            ],
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!(output.exit_code, Some(0), "{}", output.messages());
+        let text = fs::read_to_string(&extracted).unwrap();
+        assert!(text.contains("Grüße aus Köln"), "{text}");
+    } else {
+        eprintln!("No mkvextract here: the text of the Windows-1252 subtitle is not read back.");
+    }
+}
+
+#[test]
+fn a_missing_copy_stops_the_remux_and_removing_deletes_only_the_copy() {
+    let setup = setup("external-missing");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+    library::lock(&library)
+        .edit_track(&setup.key, 1000, TrackChange::Keep(Some(true)))
+        .unwrap();
+
+    let (tracks, _) = ready(&library::lock(&library), &setup.key);
+    let copy = PathBuf::from(
+        &tracks
+            .iter()
+            .find(|t| t.id == 1000)
+            .unwrap()
+            .external
+            .as_ref()
+            .unwrap()
+            .path,
+    );
+    fs::remove_file(&copy).unwrap();
+    drop(library);
+    // Read again (a restart), the copy is marked missing and the remux names it.
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let (tracks, proposal) = ready(&library, &setup.key);
+    let gone = tracks.iter().find(|t| t.id == 1000).unwrap();
+    assert!(gone.external.as_ref().unwrap().missing);
+    assert_eq!(
+        remux::missing_external(&tracks, &proposal).as_deref(),
+        Some("Film (2020).de.forced.srt")
+    );
+
+    // Removing a subtitle deletes Muxo's copy, never the user's file.
+    let mut library = library;
+    let removed = library.remove_external(&setup.key, 1001).unwrap();
+    let removed_copy = PathBuf::from(&removed.track.external.as_ref().unwrap().path);
+    external::remove_copy(&removed);
+    assert!(!removed_copy.exists());
+    assert!(
+        setup
+            .film
+            .with_file_name("Film (2020).en.sdh.ass")
+            .is_file()
+    );
+    assert!(ready(&library, &setup.key).0.iter().all(|t| t.id != 1001));
+
+    // A file that leaves the list takes its copies with it.
+    let folder = external::folder_for(setup.store.root(), &setup.film);
+    assert!(folder.is_dir());
+    library.remove(std::slice::from_ref(&setup.key));
+    external::remove_folder(setup.store.root(), &setup.film);
+    assert!(!folder.exists());
+}

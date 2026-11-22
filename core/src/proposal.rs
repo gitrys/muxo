@@ -94,6 +94,8 @@ pub struct Proposal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum QuickEditBlocker {
+    /// An added subtitle file is kept (D34): only a remux can put it in.
+    External,
     /// A track is removed: only a remux can do that.
     Removed,
     /// The kept tracks are not in the file's order.
@@ -105,6 +107,7 @@ pub enum QuickEditBlocker {
 impl QuickEditBlocker {
     pub fn text(self) -> &'static str {
         match self {
+            QuickEditBlocker::External => "subtitle files are added, which needs a remux",
             QuickEditBlocker::Removed => "tracks are removed, which needs a remux",
             QuickEditBlocker::Moved => "tracks are reordered, which needs a remux",
             QuickEditBlocker::Nothing => "nothing to change",
@@ -140,13 +143,18 @@ pub fn writes_change(proposed: &TrackProposal, track: &Track) -> bool {
 /// Whether Quick-Edit can write `proposed` (in the proposed order) into a file with `tracks`.
 fn quick_edit_of(proposed: &[TrackProposal], tracks: &[&Track]) -> QuickEdit {
     let track_of = |id: u32| tracks.iter().find(|t| t.id == id).copied();
-    let changed = proposed
+    let is_external = |p: &TrackProposal| track_of(p.id).is_some_and(|t| t.external.is_some());
+    // Added subtitles (D34) are not in the file: they neither count as removed nor as moved.
+    let own: Vec<&TrackProposal> = proposed.iter().filter(|p| !is_external(p)).collect();
+    let changed = own
         .iter()
         .filter(|p| p.keep && track_of(p.id).is_some_and(|t| writes_change(p, t)))
         .count();
     let changed = u32::try_from(changed).unwrap_or(u32::MAX);
-    let in_file_order = proposed.windows(2).all(|pair| pair[0].id < pair[1].id);
-    let blocker = if proposed.iter().any(|p| !p.keep) {
+    let in_file_order = own.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let blocker = if proposed.iter().any(|p| p.keep && is_external(p)) {
+        Some(QuickEditBlocker::External)
+    } else if own.iter().any(|p| !p.keep) {
         Some(QuickEditBlocker::Removed)
     } else if !in_file_order {
         Some(QuickEditBlocker::Moved)
@@ -950,6 +958,7 @@ fn sample_track(
         cues: None,
         cues_estimated: false,
         number: None,
+        external: None,
     }
 }
 
@@ -1452,6 +1461,7 @@ mod tests {
             cues: None,
             cues_estimated: false,
             number: None,
+            external: None,
         }
     }
 

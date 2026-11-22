@@ -133,9 +133,11 @@ struct TrackPrint {
     language_ietf: Option<String>,
 }
 
+/// Only the tracks of the file itself: adding or removing a subtitle file (D34) keeps the changes.
 fn fingerprint(tracks: &[Track]) -> Vec<TrackPrint> {
     tracks
         .iter()
+        .filter(|t| t.external.is_none())
         .map(|t| TrackPrint {
             id: t.id,
             kind: t.kind,
@@ -281,6 +283,7 @@ mod tests {
             cues: None,
             cues_estimated: false,
             number: None,
+            external: None,
         }
     }
 

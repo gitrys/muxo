@@ -26,6 +26,20 @@ export const commands = {
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
 	/**
+	 *  Adds subtitle files to the listed file `path` (D34): each is copied into the data folder and
+	 *  read; its track joins the proposal. Not while the file waits for or is in a remux.
+	 */
+	addSubtitles: (path: string, files: string[], options?: InvokeOptions) => typedError<AddSubtitlesResult, AppError>(__TAURI_INVOKE("add_subtitles", { path, files }, options)),
+	/**
+	 *  Takes the added subtitle `track_id` from the listed file `path` and deletes Muxo's copy; the
+	 *  user's file stays.
+	 */
+	removeSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_subtitle", { path, trackId }, options)),
+	/**  Whether subtitle files next to a video come with it (D34). */
+	sidecarSubtitles: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("sidecar_subtitles", undefined, options)),
+	/**  Switches it; applies from the next analysis on, files already listed keep what they have. */
+	setSidecarSubtitles: (on: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_sidecar_subtitles", { on }, options)),
+	/**
 	 *  Analyses listed files again, e.g. when a result looks wrong. Files waiting for an analysis are
 	 *  skipped. Returns how many files are analysed again; the results arrive with `LibraryChanged`.
 	 */
@@ -178,6 +192,8 @@ export const events = {
 };
 
 /* Constants */
+export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
+
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
 
 /* Types */
@@ -191,6 +207,13 @@ export type AddPathsResult = {
 	excludedFiles: number,
 	/**  Folders left out by the exclusions, not searched. */
 	excludedFolders: number,
+};
+
+/**  What adding subtitle files did (D34). */
+export type AddSubtitlesResult = {
+	added: number,
+	/**  Files that were not added, with the reason. */
+	failed: SkippedPath[],
 };
 
 /**
@@ -274,6 +297,49 @@ export type Decision_Serialize = {
 export type Exclusions = {
 	folders: string[],
 	files: string[],
+};
+
+/**  Where an added subtitle track comes from (D34). */
+export type ExternalSource = ExternalSource_Serialize | ExternalSource_Deserialize;
+
+/**  Where an added subtitle track comes from (D34). */
+export type ExternalSource_Deserialize = {
+	/**  Muxo's copy, which the remux reads. */
+	path: string,
+	/**  The name of the user's file, as shown. */
+	fileName: string,
+	/**  The track's ID within the copy (0 for a text subtitle). */
+	sourceId: number,
+	/**
+	 *  The character set of the text, for `--sub-charset` (D34); `None` leaves it to mkvmerge
+	 *  (a UTF-16 file with its byte order mark).
+	 */
+	charset?: string | null,
+	/**
+	 *  The copy is gone: the remux is refused until it is back or the track removed. Set when
+	 *  the file list is made, not stored.
+	 */
+	missing?: boolean,
+};
+
+/**  Where an added subtitle track comes from (D34). */
+export type ExternalSource_Serialize = {
+	/**  Muxo's copy, which the remux reads. */
+	path: string,
+	/**  The name of the user's file, as shown. */
+	fileName: string,
+	/**  The track's ID within the copy (0 for a text subtitle). */
+	sourceId: number,
+	/**
+	 *  The character set of the text, for `--sub-charset` (D34); `None` leaves it to mkvmerge
+	 *  (a UTF-16 file with its byte order mark).
+	 */
+	charset: string | null,
+	/**
+	 *  The copy is gone: the remux is refused until it is back or the track removed. Set when
+	 *  the file list is made, not stored.
+	 */
+	missing: boolean,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -751,6 +817,8 @@ export type QuickEdit = QuickEdit_Serialize | QuickEdit_Deserialize;
  *  and flags, it cannot remove or reorder tracks.
  */
 export type QuickEditBlocker = 
+/**  An added subtitle file is kept (D34): only a remux can put it in. */
+"external" | 
 /**  A track is removed: only a remux can do that. */
 "removed" | 
 /**  The kept tracks are not in the file's order. */
@@ -1190,6 +1258,11 @@ export type Track_Deserialize = {
 	 *  (`track:@N`, D28). Missing in results saved before MVP 5; Quick-Edit reads the file anew.
 	 */
 	number?: number | null,
+	/**
+	 *  For a subtitle file added to the video (D34): Muxo's copy of it; `None` for a track of the
+	 *  file itself.
+	 */
+	external?: ExternalSource_Deserialize | null,
 };
 
 export type Track_Serialize = {
@@ -1216,6 +1289,11 @@ export type Track_Serialize = {
 	 *  (`track:@N`, D28). Missing in results saved before MVP 5; Quick-Edit reads the file anew.
 	 */
 	number: number | null,
+	/**
+	 *  For a subtitle file added to the video (D34): Muxo's copy of it; `None` for a track of the
+	 *  file itself.
+	 */
+	external: ExternalSource_Serialize | null,
 };
 
 /**  How a video track is named (D24). */

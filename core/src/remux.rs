@@ -15,7 +15,7 @@ use specta::Type;
 use crate::AppError;
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
-use crate::mkvmerge::{self, Track, TrackKind};
+use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::platform;
 use crate::proposal::{Proposal, TrackProposal};
 use crate::tools::ToolLocator;
@@ -28,7 +28,8 @@ const MAX_MESSAGE_CHARS: usize = 1000;
 /// The mkvmerge arguments that write `source` to `output` as the proposal says: `--gui-mode` for
 /// the progress lines, the kept tracks of each kind (or none), per kept track its language, name
 /// and flags, and their order. Chapters, attachments (fonts of styled subtitles) and tags stay,
-/// as mkvmerge keeps them by default.
+/// as mkvmerge keeps them by default. Each kept added subtitle (D34) is a further input after
+/// the source (input 1, 2, …), with its options in front of it.
 pub fn arguments(
     tracks: &[Track],
     proposal: &Proposal,
@@ -42,13 +43,23 @@ pub fn arguments(
         .filter(|p| p.keep)
         .filter_map(|p| Some((p, tracks.iter().find(|t| t.id == p.id)?)))
         .collect();
+    let own: Vec<(&TrackProposal, &Track)> = kept
+        .iter()
+        .filter(|(_, t)| t.external.is_none())
+        .copied()
+        .collect();
+    // The inputs after the source, numbered in the proposed order.
+    let added: Vec<(&TrackProposal, &Track, &ExternalSource)> = kept
+        .iter()
+        .filter_map(|(p, t)| Some((*p, *t, t.external.as_ref()?)))
+        .collect();
 
     for (kind, select, none) in [
         (TrackKind::Video, "--video-tracks", "--no-video"),
         (TrackKind::Audio, "--audio-tracks", "--no-audio"),
         (TrackKind::Subtitles, "--subtitle-tracks", "--no-subtitles"),
     ] {
-        let ids: Vec<String> = kept
+        let ids: Vec<String> = own
             .iter()
             .filter(|(_, t)| t.kind == kind)
             .map(|(p, _)| p.id.to_string())
@@ -60,47 +71,79 @@ pub fn arguments(
             args.push(ids.join(",").into());
         }
     }
-
-    for (proposed, track) in &kept {
-        let id = proposed.id;
-        let mut option = |name: &str, value: String| {
-            args.push(name.into());
-            args.push(format!("{id}:{value}").into());
-        };
-        match (&proposed.language.value, &proposed.language.in_file) {
-            (Some(language), _) => option("--language", language.clone()),
-            // The language was taken away: written as "undetermined".
-            (None, Some(_)) => option("--language", "und".to_owned()),
-            (None, None) => {}
-        }
-        // An empty name removes the one in the file.
-        option(
-            "--track-name",
-            proposed.name.value.clone().unwrap_or_default(),
-        );
-        let flag = |value: bool| if value { "1" } else { "0" }.to_owned();
-        option("--default-track-flag", flag(proposed.default.value));
-        option("--track-enabled-flag", flag(proposed.enabled.value));
-        option("--original-flag", flag(proposed.original.value));
-        if track.kind == TrackKind::Subtitles {
-            option("--forced-display-flag", flag(proposed.forced.value));
-        }
-        if matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
-            option(
-                "--hearing-impaired-flag",
-                flag(proposed.hearing_impaired.value),
-            );
-            option("--commentary-flag", flag(proposed.commentary.value));
-        }
+    for (proposed, track) in &own {
+        track_options(&mut args, proposed, track, proposed.id);
     }
 
     if kept.len() > 1 {
-        let order: Vec<String> = kept.iter().map(|(p, _)| format!("0:{}", p.id)).collect();
+        let order: Vec<String> = kept
+            .iter()
+            .map(|(p, t)| match &t.external {
+                None => format!("0:{}", p.id),
+                Some(source) => {
+                    let input = added.iter().position(|(a, _, _)| a.id == p.id).unwrap_or(0) + 1;
+                    format!("{input}:{}", source.source_id)
+                }
+            })
+            .collect();
         args.push("--track-order".into());
         args.push(order.join(",").into());
     }
     args.push(source.into());
+
+    for (proposed, track, source) in &added {
+        if let Some(charset) = &source.charset {
+            args.push("--sub-charset".into());
+            args.push(format!("{}:{charset}", source.source_id).into());
+        }
+        track_options(&mut args, proposed, track, source.source_id);
+        args.push(source.path.as_str().into());
+    }
     args
+}
+
+/// Language, name and flags of one kept track; `id` is its ID within its input.
+fn track_options(args: &mut Vec<OsString>, proposed: &TrackProposal, track: &Track, id: u32) {
+    let mut option = |name: &str, value: String| {
+        args.push(name.into());
+        args.push(format!("{id}:{value}").into());
+    };
+    match (&proposed.language.value, &proposed.language.in_file) {
+        (Some(language), _) => option("--language", language.clone()),
+        // The language was taken away: written as "undetermined".
+        (None, Some(_)) => option("--language", "und".to_owned()),
+        (None, None) => {}
+    }
+    // An empty name removes the one in the file.
+    option(
+        "--track-name",
+        proposed.name.value.clone().unwrap_or_default(),
+    );
+    let flag = |value: bool| if value { "1" } else { "0" }.to_owned();
+    option("--default-track-flag", flag(proposed.default.value));
+    option("--track-enabled-flag", flag(proposed.enabled.value));
+    option("--original-flag", flag(proposed.original.value));
+    if track.kind == TrackKind::Subtitles {
+        option("--forced-display-flag", flag(proposed.forced.value));
+    }
+    if matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
+        option(
+            "--hearing-impaired-flag",
+            flag(proposed.hearing_impaired.value),
+        );
+        option("--commentary-flag", flag(proposed.commentary.value));
+    }
+}
+
+/// The name of a kept added subtitle whose copy is gone (D34): the remux needs it.
+pub fn missing_external(tracks: &[Track], proposal: &Proposal) -> Option<String> {
+    proposal
+        .tracks
+        .iter()
+        .filter(|p| p.keep)
+        .filter_map(|p| tracks.iter().find(|t| t.id == p.id)?.external.as_ref())
+        .find(|source| !Path::new(&source.path).is_file())
+        .map(|source| source.file_name.clone())
 }
 
 /// A free name for the remuxed `source` in `output_dir`: its name with `.mkv`, else with
@@ -343,6 +386,11 @@ impl JobKind for RemuxKind {
                 }
             }
         };
+        if let Some(gone) = missing_external(&tracks, &proposal) {
+            return Err(AppError::InvalidState(format!(
+                "The added subtitle {gone} of {name} is gone; add it again or remove it from the tracks."
+            )));
+        }
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let report = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {
@@ -442,19 +490,20 @@ pub fn enqueue_remux(
             continue;
         };
         let not_ready = match &file.status {
-            FileStatus::Ready { .. } => None,
-            FileStatus::Pending => Some("not analysed yet"),
-            FileStatus::Failed { .. } => Some("could not be analysed"),
-            FileStatus::Missing => Some("not found"),
+            FileStatus::Ready { tracks, proposal } => missing_external(tracks, proposal)
+                .map(|name| format!("the added subtitle {name} is gone")),
+            FileStatus::Pending => Some("not analysed yet".to_owned()),
+            FileStatus::Failed { .. } => Some("could not be analysed".to_owned()),
+            FileStatus::Missing => Some("not found".to_owned()),
         };
         let reason = match not_ready {
             Some(reason) => Some(reason),
-            None => busy_reason(jobs, path)?,
+            None => busy_reason(jobs, path)?.map(str::to_owned),
         };
         if let Some(reason) = reason {
             started.skipped.push(SkippedRemux {
                 name: file.name.clone(),
-                reason: reason.to_owned(),
+                reason,
             });
             continue;
         }

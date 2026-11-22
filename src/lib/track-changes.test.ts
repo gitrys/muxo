@@ -25,6 +25,7 @@ function track(id: number, overrides: Partial<Track_Serialize> = {}): Track_Seri
     cues: 1,
     cuesEstimated: false,
     number: null,
+    external: null,
     ...overrides,
   };
 }

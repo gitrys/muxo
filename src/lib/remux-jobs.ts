@@ -137,6 +137,7 @@ export function quickEditable(files: LibraryFile_Serialize[], jobs: Map<string, 
 
 /** Why Quick-Edit cannot write the proposal, for the button's explanation. */
 export const QUICK_EDIT_BLOCKER_TEXT: Record<QuickEditBlocker, string> = {
+  external: "Subtitle files are added, which needs a remux.",
   removed: "Tracks are removed, which needs a remux.",
   moved: "Tracks are reordered, which needs a remux.",
   nothing: "Nothing to change: the file already has these values.",

@@ -134,6 +134,7 @@ mod tests {
             cues,
             cues_estimated: cues.is_some(),
             number: None,
+            external: None,
         }
     }
 

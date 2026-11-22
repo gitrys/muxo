@@ -488,7 +488,7 @@ fn automatic_answers_and_the_cache_are_dropped_by_the_migration_choices_stay() {
     drop(library);
 
     // As saved before: an automatic series answer, one from before 6b (no "byHand"), a cached
-    // match, and the schema versions of 6b.
+    // match, and the schema versions of 6b (whose file table had no added subtitles yet, D34).
     let connection =
         rusqlite::Connection::open(dir.0.join("data").join(muxo_core::db::FILE_NAME)).unwrap();
     connection
@@ -496,6 +496,7 @@ fn automatic_answers_and_the_cache_are_dropped_by_the_migration_choices_stay() {
             r#"INSERT INTO series_tmdb VALUES ('other show', '{"found":null,"atMs":0,"byHand":false}');
                INSERT INTO series_tmdb VALUES ('old show', '{"found":null,"atMs":0}');
                INSERT INTO tmdb_cache VALUES ('movie', 'the intern', 2015, '{}', 0);
+               ALTER TABLE library_files DROP COLUMN external_subtitles;
                UPDATE schema_versions SET version = 5 WHERE table_name = 'library_files';
                UPDATE schema_versions SET version = 1 WHERE table_name IN ('series_tmdb', 'tmdb_cache');"#,
         )
@@ -505,7 +506,7 @@ fn automatic_answers_and_the_cache_are_dropped_by_the_migration_choices_stay() {
     let db = open(&dir.0);
     assert_eq!(
         muxo_core::db::schema_version(&db, "library_files").unwrap(),
-        6
+        7
     );
     assert_eq!(
         muxo_core::db::schema_version(&db, "series_tmdb").unwrap(),

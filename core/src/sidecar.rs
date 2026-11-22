@@ -1,0 +1,290 @@
+//! Subtitle files outside the video (Inventar 7.1, 1.9, D34): what their names say (language,
+//! forced, hearing impaired, commentary), which video they belong to, and how many cues they have.
+//! The name rules are the old app's (`shared/subtitle-filename.ts`), with its test cases.
+
+use std::path::Path;
+
+/// Subtitle formats Muxo adds: text subtitles mkvmerge reads. VobSub (`.sub`) is left out: it
+/// needs its `.idx` (as in the old app).
+pub const SUBTITLE_EXTENSIONS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
+
+/// Endings stripped before the tags are read; `.sub` too, so its name is read like the others.
+const STRIPPED_EXTENSIONS: [&str; 5] = ["srt", "ass", "ssa", "sub", "vtt"];
+
+const FLAG_TOKENS: [&str; 4] = ["forced", "sdh", "cc", "hi"];
+const HI_REMOVED_TOKENS: [&str; 2] = ["nonhi", "nohi"];
+
+/// What a subtitle file name says, e.g. "Film.en.sdh.srt".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameInfo {
+    /// Lowercase code of 2 or 3 letters, or "" when none was found.
+    pub language: String,
+    pub forced: bool,
+    /// SDH, CC or HI (hearing impaired).
+    pub hearing_impaired: bool,
+    pub commentary: bool,
+    /// The name without extension and without the tags read.
+    pub base_name: String,
+}
+
+fn is_separator(c: char) -> bool {
+    matches!(c, '.' | '_' | '-')
+}
+
+fn strip_extension(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext))
+            if STRIPPED_EXTENSIONS
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known)) =>
+        {
+            stem
+        }
+        _ => name,
+    }
+}
+
+/// Reads the tags at the end of a subtitle file name (before the extension, separated by `.`,
+/// `_` or `-`):
+/// - the 2–3 letter code nearest to the extension is the language ("Film.de.en.srt" → en);
+/// - "forced", "sdh", "cc" and "hi" before or after it are flags; "hi" is never Hindi ("hin");
+/// - "nonHI", "noHI" and "no-hi" mean the HI parts were removed: not hearing impaired, and the
+///   "no" of "no-hi" is not Norwegian;
+/// - the first token is never a tag, so "en.srt" has no language;
+/// - "commentary" or "comment" anywhere marks commentary.
+pub fn read_name(file_name: &str) -> NameInfo {
+    let stem = strip_extension(file_name);
+    // Tokens with where they start, so the base name keeps the original separators.
+    let mut tokens: Vec<(&str, usize)> = Vec::new();
+    let mut start = 0;
+    for (i, c) in stem.char_indices() {
+        if is_separator(c) {
+            tokens.push((&stem[start..i], start));
+            start = i + c.len_utf8();
+        }
+    }
+    tokens.push((&stem[start..], start));
+
+    let mut language: Option<String> = None;
+    let mut forced = false;
+    let mut hearing_impaired = false;
+    let mut hi_removed = false;
+    let mut cut = stem.len();
+    let mut i = tokens.len();
+    while i > 1 {
+        i -= 1;
+        let (text, token_start) = tokens[i];
+        let token = text.to_lowercase();
+        if HI_REMOVED_TOKENS.contains(&token.as_str()) {
+            hi_removed = true;
+        } else if token == "hi"
+            && i >= 2
+            && tokens[i - 1].0.eq_ignore_ascii_case("no")
+            && stem[..token_start].ends_with('-')
+        {
+            // "no-hi" is one marker (HI removed), not Norwegian + hearing impaired.
+            hi_removed = true;
+            i -= 1;
+            cut = tokens[i].1.saturating_sub(1);
+            continue;
+        } else if FLAG_TOKENS.contains(&token.as_str()) {
+            if token == "forced" {
+                forced = true;
+            } else {
+                hearing_impaired = true;
+            }
+        } else if language.is_none()
+            && (2..=3).contains(&token.len())
+            && token.chars().all(|c| c.is_ascii_lowercase())
+        {
+            language = Some(token);
+        } else {
+            break;
+        }
+        cut = token_start.saturating_sub(1);
+    }
+
+    let lower = file_name.to_lowercase();
+    NameInfo {
+        language: language.unwrap_or_default(),
+        forced,
+        hearing_impaired: hearing_impaired && !hi_removed,
+        commentary: lower.contains("commentary") || lower.contains("comment"),
+        base_name: stem[..cut.min(stem.len())].to_owned(),
+    }
+}
+
+/// Lowercase letters and digits only, so "Film (2020)" and "film.2020" compare equal.
+fn normalized(text: &str) -> String {
+    text.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// True if a file is a subtitle Muxo adds (by its extension, any case).
+pub fn is_subtitle(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        SUBTITLE_EXTENSIONS
+            .iter()
+            .any(|k| e.eq_ignore_ascii_case(k))
+    })
+}
+
+/// True when a subtitle file belongs to a video in the same folder: its name without the tags
+/// equals the video name without extension ("Film.de.forced.srt" ↔ "Film.mkv").
+pub fn belongs_to(subtitle_name: &str, video_name: &str) -> bool {
+    if !is_subtitle(Path::new(subtitle_name)) {
+        return false;
+    }
+    let video_stem = video_name
+        .rsplit_once('.')
+        .map_or(video_name, |(stem, _)| stem);
+    let video = normalized(video_stem);
+    !video.is_empty() && normalized(&read_name(subtitle_name).base_name) == video
+}
+
+/// The character set of a text subtitle for mkvmerge (D34): `UTF-8` when the bytes are UTF-8
+/// (with or without byte order mark), `None` for a UTF-16 byte order mark (mkvmerge reads that
+/// itself), else `windows-1252`, the usual one of older Western subtitles. mkvmerge would
+/// otherwise read such a file in the system's character set and lose the umlauts.
+pub fn charset_of(content: &[u8]) -> Option<&'static str> {
+    if content.starts_with(&[0xFF, 0xFE]) || content.starts_with(&[0xFE, 0xFF]) {
+        return None;
+    }
+    Some(if std::str::from_utf8(content).is_ok() {
+        "UTF-8"
+    } else {
+        "windows-1252"
+    })
+}
+
+/// The number of cues in a text subtitle: lines with "-->" (SRT, VTT) or starting with
+/// "Dialogue:" (ASS, SSA). Bytes that are no UTF-8 do not matter for this.
+pub fn count_cues(content: &[u8], extension: &str) -> u32 {
+    let text = String::from_utf8_lossy(content);
+    let ass = extension.eq_ignore_ascii_case("ass") || extension.eq_ignore_ascii_case("ssa");
+    let count = text
+        .lines()
+        .filter(|line| {
+            if ass {
+                line.trim_start().starts_with("Dialogue:")
+            } else {
+                line.contains("-->")
+            }
+        })
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The old app's cases (`tests/subtitle-filename.test.ts`): name, language, forced, HI, base.
+    const CASES: &[(&str, &str, bool, bool, &str)] = &[
+        ("Film.srt", "", false, false, "Film"),
+        ("Film.en.srt", "en", false, false, "Film"),
+        ("Film_en.srt", "en", false, false, "Film"),
+        ("Film-de.ass", "de", false, false, "Film"),
+        ("Film.ger.srt", "ger", false, false, "Film"),
+        ("Film.EN.SRT", "en", false, false, "Film"),
+        ("Film.en.forced.srt", "en", true, false, "Film"),
+        ("Film.forced.en.srt", "en", true, false, "Film"),
+        ("Film_en_forced.srt", "en", true, false, "Film"),
+        ("Film-forced-de.srt", "de", true, false, "Film"),
+        ("Film.en.sdh.srt", "en", false, true, "Film"),
+        ("Film.sdh.en.srt", "en", false, true, "Film"),
+        ("Film_en_sdh.srt", "en", false, true, "Film"),
+        ("Film.en.cc.srt", "en", false, true, "Film"),
+        ("Film.en.forced.sdh.srt", "en", true, true, "Film"),
+        ("Film.hi.srt", "", false, true, "Film"),
+        ("Film.en.hi.srt", "en", false, true, "Film"),
+        ("Film.hi.en.srt", "en", false, true, "Film"),
+        ("Film.hin.srt", "hin", false, false, "Film"),
+        (
+            "The.Intern.2015.720p.BluRay.x264-SPARKS-HI.srt",
+            "",
+            false,
+            true,
+            "The.Intern.2015.720p.BluRay.x264-SPARKS",
+        ),
+        ("Film.ID3.eng.no-hi.srt", "eng", false, false, "Film.ID3"),
+        ("Film.no-hi.srt", "", false, false, "Film"),
+        ("Film.en-noHI.srt", "en", false, false, "Film"),
+        ("Film.no.hi.srt", "no", false, true, "Film"),
+        ("Film.de.en.srt", "en", false, false, "Film.de"),
+        (
+            "The.Movie.2020.en.srt",
+            "en",
+            false,
+            false,
+            "The.Movie.2020",
+        ),
+        ("The.Movie.2020.srt", "", false, false, "The.Movie.2020"),
+        ("Show.S01E02.de.srt", "de", false, false, "Show.S01E02"),
+        ("Film.en.sdh-nonHI.srt", "en", false, false, "Film"),
+        ("Film.en-nonHI.srt", "en", false, false, "Film"),
+        ("en.srt", "", false, false, "en"),
+        ("forced.srt", "", false, false, "forced"),
+    ];
+
+    #[test]
+    fn names_are_read_as_in_the_old_app() {
+        for &(name, language, forced, hi, base) in CASES {
+            let info = read_name(name);
+            assert_eq!(info.language, language, "{name}: language");
+            assert_eq!(info.forced, forced, "{name}: forced");
+            assert_eq!(info.hearing_impaired, hi, "{name}: hearing impaired");
+            assert_eq!(info.base_name, base, "{name}: base name");
+        }
+    }
+
+    #[test]
+    fn commentary_anywhere_in_the_name() {
+        assert!(read_name("Film.Commentary.en.srt").commentary);
+        assert!(!read_name("Film.en.srt").commentary);
+    }
+
+    #[test]
+    fn subtitles_belong_to_the_video_of_the_same_name() {
+        let cases = [
+            ("Film.srt", "Film.mkv", true),
+            ("Film.de.srt", "Film.mkv", true),
+            ("Film.en.forced.ass", "Film.mkv", true),
+            ("film.EN.hi.vtt", "Film.mkv", true),
+            ("Film (2020).de.srt", "Film (2020).mkv", true),
+            ("Film.de.sub", "Film.mkv", false),
+            ("Film 2.de.srt", "Film.mkv", false),
+            ("Other.de.srt", "Film.mkv", false),
+            ("Film.de.txt", "Film.mkv", false),
+        ];
+        for (subtitle, video, expected) in cases {
+            assert_eq!(
+                belongs_to(subtitle, video),
+                expected,
+                "{subtitle} / {video}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_charset_is_utf8_or_windows_1252() {
+        assert_eq!(charset_of("Grüße".as_bytes()), Some("UTF-8"));
+        assert_eq!(charset_of(b"\xef\xbb\xbfHallo"), Some("UTF-8"));
+        assert_eq!(charset_of(b"Gr\xfc\xdfe"), Some("windows-1252"));
+        assert_eq!(charset_of(b"\xff\xfeH\x00"), None);
+    }
+
+    #[test]
+    fn cues_are_counted_per_format() {
+        let srt = b"1\r\n00:00:01,000 --> 00:00:02,000\r\nHall\xf6\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nJa\r\n";
+        assert_eq!(count_cues(srt, "srt"), 2);
+        let ass = "[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Hi\nComment: 0,x\nDialogue: 0,0:00:03.00,0:00:04.00,Ja\n";
+        assert_eq!(count_cues(ass.as_bytes(), "ASS"), 2);
+        assert_eq!(
+            count_cues(b"WEBVTT\n\n00:01.000 --> 00:02.000\nA\n", "vtt"),
+            1
+        );
+    }
+}

@@ -34,6 +34,7 @@ const EXCLUSIONS: &str = "exclusions";
 const APPEARANCE: &str = "appearance";
 const WINDOW: &str = "window";
 const LOG_LEVEL: &str = "log_level";
+const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
 
 /// Light or dark (Inventar 11.1, D32); `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -72,12 +73,17 @@ pub struct Settings {
     appearance: Appearance,
     window: Option<WindowState>,
     log_level: LogLevel,
+    /// Subtitle files next to a video come with it (D34); on unless switched off.
+    sidecar_subtitles: bool,
 }
 
 impl Settings {
     /// Settings that are not saved (no database).
     pub fn in_memory() -> Settings {
-        Settings::default()
+        Settings {
+            sidecar_subtitles: true,
+            ..Settings::default()
+        }
     }
 
     /// Loads the saved settings. A value that cannot be read counts as not set; so do TMDB limits
@@ -95,6 +101,7 @@ impl Settings {
         let appearance = read::<Appearance>(&db, APPEARANCE)?.unwrap_or_default();
         let window = read::<WindowState>(&db, WINDOW)?;
         let log_level = read::<LogLevel>(&db, LOG_LEVEL)?.unwrap_or_default();
+        let sidecar_subtitles = read::<bool>(&db, SIDECAR_SUBTITLES)?.unwrap_or(true);
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -104,6 +111,7 @@ impl Settings {
             appearance,
             window,
             log_level,
+            sidecar_subtitles,
         })
     }
 
@@ -209,6 +217,17 @@ impl Settings {
         self.write(LOG_LEVEL, &level)?;
         self.log_level = level;
         Ok(level)
+    }
+
+    /// Whether subtitle files next to a video come with it when it is analysed (D34).
+    pub fn sidecar_subtitles(&self) -> bool {
+        self.sidecar_subtitles
+    }
+
+    pub fn set_sidecar_subtitles(&mut self, on: bool) -> Result<bool, AppError> {
+        self.write(SIDECAR_SUBTITLES, &on)?;
+        self.sidecar_subtitles = on;
+        Ok(on)
     }
 
     /// Saves one setting; without a database only the memory changes.

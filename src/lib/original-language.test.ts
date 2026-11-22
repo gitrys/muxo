@@ -23,6 +23,7 @@ function audio(id: number, languageIetf: string | null, language: string | null 
     cues: null,
     cuesEstimated: false,
     number: null,
+    external: null,
   };
 }
 

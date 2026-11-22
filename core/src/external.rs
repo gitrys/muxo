@@ -1,0 +1,270 @@
+//! Subtitle files added to a video (Inventar 7.1, 7.3, 1.9, D34). Muxo copies each file into its
+//! data folder (`subtitles/<video>_<hash>/`), so moving or deleting the original does no harm,
+//! and reads the copy with mkvmerge. The copy becomes a track of the video in the proposal with
+//! a fixed ID from 1000 on; the remux adds it as a further input.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::AppError;
+use crate::language::LanguageTag;
+use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
+use crate::sidecar;
+
+/// The ID of the first added subtitle of a file; mkvmerge numbers a file's own tracks from 0.
+pub const FIRST_ID: u32 = 1000;
+/// Characters of the video name in the folder name, for recognising it.
+const FOLDER_PREFIX_CHARS: usize = 10;
+
+/// A subtitle file added to a video, as stored with the file list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSubtitle {
+    /// The track's ID in the proposal; never given to another subtitle of the same file.
+    pub id: u32,
+    /// The user's file, only to not add the same file twice.
+    pub original: String,
+    /// The track as mkvmerge reads the copy, with language and flags from the file name.
+    pub track: Track,
+}
+
+impl ExternalSubtitle {
+    pub fn copy(&self) -> Option<&Path> {
+        self.track
+            .external
+            .as_ref()
+            .map(|e| Path::new(e.path.as_str()))
+    }
+
+    /// The track for the proposal, marked missing when the copy is gone.
+    pub fn current_track(&self) -> Track {
+        let mut track = self.track.clone();
+        if let Some(external) = &mut track.external {
+            external.missing = !Path::new(&external.path).is_file();
+        }
+        track
+    }
+}
+
+/// Where the copies go, and whether subtitles next to a video come with it (D34). Shared by the
+/// analysis, which adds those, and the settings, which switch it.
+#[derive(Debug)]
+pub struct SubtitleStore {
+    root: PathBuf,
+    sidecars: AtomicBool,
+}
+
+impl SubtitleStore {
+    pub fn new(root: PathBuf, sidecars: bool) -> SubtitleStore {
+        SubtitleStore {
+            root,
+            sidecars: AtomicBool::new(sidecars),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn sidecars(&self) -> bool {
+        self.sidecars.load(Ordering::Relaxed)
+    }
+
+    pub fn set_sidecars(&self, on: bool) {
+        self.sidecars.store(on, Ordering::Relaxed);
+    }
+}
+
+/// The folder of a video's copies: the start of its name and a hash of its full path, so videos
+/// with the same name start (episodes of a season) do not share one.
+pub fn folder_for(root: &Path, video: &Path) -> PathBuf {
+    let stem: String = video
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_'))
+        .take(FOLDER_PREFIX_CHARS)
+        .collect();
+    let hash = Sha256::digest(video.to_string_lossy().as_bytes());
+    let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    root.join(format!("{}_{hex}", stem.trim()))
+}
+
+/// The subtitle files next to `video` that belong to it by name (`Film.de.srt` for `Film.mkv`),
+/// sorted. A folder that cannot be read gives none.
+pub fn sidecars_of(video: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (video.parent(), video.file_name()) else {
+        return Vec::new();
+    };
+    let video_name = name.to_string_lossy();
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter(|e| sidecar::belongs_to(&e.file_name().to_string_lossy(), &video_name))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// Copies `original` into the folder of `video` and reads the copy: one subtitle track, with
+/// language and flags from the file name and the cues counted. On a failure the copy is removed
+/// again.
+pub fn import(
+    mkvmerge: &Path,
+    root: &Path,
+    video: &Path,
+    original: &Path,
+    id: u32,
+) -> Result<ExternalSubtitle, AppError> {
+    let file_name = original
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| AppError::InvalidInput(format!("{} is no file.", original.display())))?;
+    if !sidecar::is_subtitle(original) {
+        return Err(AppError::InvalidInput(format!(
+            "{file_name} is no subtitle file Muxo adds (.srt, .ass, .ssa or .vtt)."
+        )));
+    }
+    let content = fs::read(original)
+        .map_err(|e| AppError::Io(format!("{} could not be read: {e}.", original.display())))?;
+    let folder = folder_for(root, video);
+    fs::create_dir_all(&folder).map_err(|e| {
+        AppError::Io(format!(
+            "The folder {} could not be made: {e}.",
+            folder.display()
+        ))
+    })?;
+    let copy = free_name(&folder, &file_name);
+    fs::write(&copy, &content)
+        .map_err(|e| AppError::Io(format!("{} could not be copied: {e}.", original.display())))?;
+
+    match read_copy(mkvmerge, &copy, &file_name, &content, id) {
+        Ok(track) => Ok(ExternalSubtitle {
+            id,
+            original: original.to_string_lossy().into_owned(),
+            track,
+        }),
+        Err(error) => {
+            let _ = fs::remove_file(&copy);
+            remove_if_empty(&folder);
+            Err(error)
+        }
+    }
+}
+
+fn read_copy(
+    mkvmerge: &Path,
+    copy: &Path,
+    file_name: &str,
+    content: &[u8],
+    id: u32,
+) -> Result<Track, AppError> {
+    let tracks = mkvmerge::identify(mkvmerge, copy)?;
+    let mut track = match tracks.as_slice() {
+        [one] if one.kind == TrackKind::Subtitles => one.clone(),
+        _ => {
+            return Err(AppError::UnsupportedFile(format!(
+                "{file_name} holds no single subtitle track mkvmerge can read."
+            )));
+        }
+    };
+    let info = sidecar::read_name(file_name);
+    let extension = Path::new(file_name)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let source_id = track.id;
+    track.id = id;
+    track.language = None;
+    track.language_ietf = LanguageTag::parse(&info.language).map(|l| l.to_string());
+    track.flags.default = false;
+    track.flags.forced = info.forced;
+    track.flags.hearing_impaired = info.hearing_impaired;
+    track.flags.commentary = info.commentary;
+    track.cues = Some(sidecar::count_cues(content, &extension));
+    track.cues_estimated = false;
+    track.number = None;
+    track.external = Some(ExternalSource {
+        path: copy.to_string_lossy().into_owned(),
+        file_name: file_name.to_owned(),
+        source_id,
+        charset: sidecar::charset_of(content).map(str::to_owned),
+        missing: false,
+    });
+    Ok(track)
+}
+
+/// `name` in `folder`, else "name (2).ext" and so on.
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    (2..)
+        .map(|n| folder.join(format!("{stem} ({n}).{ext}")))
+        .find(|path| !path.exists())
+        .unwrap_or(first)
+}
+
+/// Deletes Muxo's copy of an added subtitle (never the user's file) and its folder once empty.
+pub fn remove_copy(subtitle: &ExternalSubtitle) {
+    let Some(copy) = subtitle.copy() else {
+        return;
+    };
+    if let Err(e) = fs::remove_file(copy)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("The copy {} could not be deleted: {e}", copy.display());
+    }
+    if let Some(folder) = copy.parent() {
+        remove_if_empty(folder);
+    }
+}
+
+/// Deletes the copies of a video that left the list.
+pub fn remove_folder(root: &Path, video: &Path) {
+    let folder = folder_for(root, video);
+    if let Err(e) = fs::remove_dir_all(&folder)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!(
+            "The copies in {} could not be deleted: {e}",
+            folder.display()
+        );
+    }
+}
+
+fn remove_if_empty(folder: &Path) {
+    // Fails while files are in it, which is the point.
+    let _ = fs::remove_dir(folder);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn episodes_of_a_season_get_their_own_folders() {
+        let root = Path::new("data/subtitles");
+        let one = folder_for(root, Path::new("D:/Show/Season 01/Show S01E01.mkv"));
+        let two = folder_for(root, Path::new("D:/Show/Season 01/Show S01E02.mkv"));
+        assert_ne!(one, two);
+        let name = one
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        assert!(name.starts_with("Show S01E0_"), "{name}");
+        assert_eq!(name.len(), "Show S01E0_".len() + 8);
+    }
+}

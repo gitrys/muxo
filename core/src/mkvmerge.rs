@@ -66,6 +66,30 @@ pub struct Track {
     /// (`track:@N`, D28). Missing in results saved before MVP 5; Quick-Edit reads the file anew.
     #[serde(default)]
     pub number: Option<u32>,
+    /// For a subtitle file added to the video (D34): Muxo's copy of it; `None` for a track of the
+    /// file itself.
+    #[serde(default)]
+    pub external: Option<ExternalSource>,
+}
+
+/// Where an added subtitle track comes from (D34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSource {
+    /// Muxo's copy, which the remux reads.
+    pub path: String,
+    /// The name of the user's file, as shown.
+    pub file_name: String,
+    /// The track's ID within the copy (0 for a text subtitle).
+    pub source_id: u32,
+    /// The character set of the text, for `--sub-charset` (D34); `None` leaves it to mkvmerge
+    /// (a UTF-16 file with its byte order mark).
+    #[serde(default)]
+    pub charset: Option<String>,
+    /// The copy is gone: the remux is refused until it is back or the track removed. Set when
+    /// the file list is made, not stored.
+    #[serde(default)]
+    pub missing: bool,
 }
 
 /// Runs `mkvmerge -J` on `file` and returns its tracks.
@@ -202,6 +226,7 @@ impl From<RawTrack> for Track {
             cues,
             cues_estimated,
             number: p.number,
+            external: None,
             id: raw.id,
             kind,
             codec: raw.codec,
