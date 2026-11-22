@@ -33,14 +33,19 @@ const NOT_FOUND_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
     table: "tmdb_cache",
-    steps: &["CREATE TABLE tmdb_cache (
+    steps: &[
+        "CREATE TABLE tmdb_cache (
         kind TEXT NOT NULL,
         title TEXT NOT NULL,
         year INTEGER NOT NULL,
         result TEXT NOT NULL,
         fetched_at INTEGER NOT NULL,
         PRIMARY KEY (kind, title, year)
-    );"],
+    );",
+        // v2: a tie of equally similar titles now goes to TMDB's first (D29, addendum on ties);
+        // the matches chosen before are searched again.
+        "DELETE FROM tmdb_cache;",
+    ],
 };
 
 /// What TMDB knows a title as.
@@ -489,6 +494,21 @@ impl Tmdb {
         Ok((now_ms - fetched_at < max_age).then_some(result))
     }
 
+    /// Forgets what the cache holds for a title (films and series, with and without year), so
+    /// "Look up again" asks TMDB itself (D29).
+    pub fn forget(&self, title: &str) -> Result<(), AppError> {
+        let Some(db) = &self.db else {
+            return Ok(());
+        };
+        db.write(|t| {
+            t.execute(
+                "DELETE FROM tmdb_cache WHERE title = ?1",
+                params![cache_title(title)],
+            )
+        })?;
+        Ok(())
+    }
+
     fn store(
         &self,
         kind: TmdbType,
@@ -541,18 +561,41 @@ struct SearchResult {
 }
 
 /// The sure match (most similar title, from 0.8 on), else TMDB's first result, marked uncertain.
+///
+/// Of equally similar titles the first in TMDB's order wins (its most relevant, as in the old
+/// app). When one of them has another original language (a Korean "The Intern" of the same
+/// year), the match is marked uncertain: the first is likely, but only the user can tell.
 fn best_match(kind: TmdbType, title: &str, results: &[SearchResult]) -> Option<TmdbMatch> {
     let compared = &results[..results.len().min(COMPARED_RESULTS)];
-    let scored = compared.iter().map(|r| {
-        let name = r.title.as_deref().or(r.name.as_deref()).unwrap_or_default();
-        (similarity(title, name), r)
-    });
-    let best = scored.max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let scored: Vec<(f64, &SearchResult)> = compared
+        .iter()
+        .map(|r| {
+            let name = r.title.as_deref().or(r.name.as_deref()).unwrap_or_default();
+            (similarity(title, name), r)
+        })
+        .collect();
+    let mut best: Option<(f64, &SearchResult)> = None;
+    for &(score, result) in &scored {
+        // Only a higher score replaces the best: a tie keeps the earlier result.
+        if best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, result));
+        }
+    }
     let (chosen, uncertain) = match best {
-        Some((score, result)) if score >= SURE_SIMILARITY => (result, false),
+        Some((score, result)) if score >= SURE_SIMILARITY => {
+            let language = language_of(result);
+            let tied_other_language = scored
+                .iter()
+                .any(|&(other, r)| other == score && language_of(r) != language);
+            (result, tied_other_language)
+        }
         _ => (results.first()?, true),
     };
     Some(to_match(kind, chosen, uncertain))
+}
+
+fn language_of(result: &SearchResult) -> Option<LanguageTag> {
+    result.original_language.as_deref().and_then(tmdb_language)
 }
 
 /// A search result or a details answer as a match.
@@ -570,7 +613,7 @@ fn to_match(kind: TmdbType, result: &SearchResult, uncertain: bool) -> TmdbMatch
             .or_else(|| result.name.clone())
             .unwrap_or_default(),
         year: date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok()),
-        original_language: result.original_language.as_deref().and_then(tmdb_language),
+        original_language: language_of(result),
         uncertain,
     }
 }

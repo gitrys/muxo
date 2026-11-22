@@ -48,6 +48,10 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         "ALTER TABLE library_files ADD COLUMN remuxed TEXT;",
         // v5: the TMDB answer for a film (MVP 6a, D29), as JSON.
         "ALTER TABLE library_files ADD COLUMN tmdb TEXT;",
+        // v6: automatic TMDB answers are looked up again, as ties now go to TMDB's first (D29,
+        // addendum on ties); answers chosen by hand stay. Unreadable JSON is dropped as well.
+        "UPDATE library_files SET tmdb = NULL WHERE tmdb IS NOT NULL
+         AND (CASE WHEN json_valid(tmdb) THEN COALESCE(json_extract(tmdb, '$.byHand'), 0) ELSE 0 END) = 0;",
     ],
 };
 
@@ -55,10 +59,15 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
 /// and stays when the episodes are removed, like `series_languages`.
 pub const SERIES_TMDB_MIGRATIONS: TableMigrations = TableMigrations {
     table: "series_tmdb",
-    steps: &["CREATE TABLE series_tmdb (
+    steps: &[
+        "CREATE TABLE series_tmdb (
         series_key TEXT PRIMARY KEY NOT NULL,
         result TEXT NOT NULL
-    );"],
+    );",
+        // v2: like library_files v6, automatic answers are looked up again.
+        "DELETE FROM series_tmdb
+         WHERE (CASE WHEN json_valid(result) THEN COALESCE(json_extract(result, '$.byHand'), 0) ELSE 0 END) = 0;",
+    ],
 };
 
 /// Original languages set by hand for a whole series, by series key (D18); kept when the

@@ -325,3 +325,66 @@ fn details_come_from_tmdb_by_id() {
     ));
     assert_eq!(fake.paths(), ["/movie/11", "/tv/99", "/movie/11"]);
 }
+
+// --- Equally similar titles (D29, addendum on ties) ------------------------------------------------
+
+/// "The Intern" (2015) twice: Nancy Meyers' film first, as TMDB lists it, then a Korean film.
+const THE_INTERN: &str = r#"{"results":[
+    {"id":257211,"title":"The Intern","release_date":"2015-09-24","original_language":"en"},
+    {"id":350312,"title":"The Intern","release_date":"2015-03-01","original_language":"ko"}]}"#;
+
+#[test]
+fn a_tie_goes_to_tmdbs_first_and_is_uncertain_in_another_language() {
+    let fake = Fake::answering(&[(200, THE_INTERN)]);
+    let tmdb = Tmdb::new(fake, None);
+    let found = tmdb
+        .lookup(&key(), &film("The Intern", Some(2015)), 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.id, 257211);
+    assert_eq!(found.original_language.as_ref().unwrap().as_str(), "en");
+    // The Korean film fits as well: only the user can tell.
+    assert!(found.uncertain);
+}
+
+#[test]
+fn a_tie_in_the_same_language_is_sure() {
+    let fake = Fake::answering(&[(
+        200,
+        r#"{"results":[
+            {"id":1,"title":"Solaris","release_date":"2002-11-27","original_language":"en"},
+            {"id":2,"title":"Solaris","release_date":"2002-01-01","original_language":"en"}]}"#,
+    )]);
+    let tmdb = Tmdb::new(fake, None);
+    let found = tmdb
+        .lookup(&key(), &film("Solaris", Some(2002)), 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.id, 1);
+    assert!(!found.uncertain);
+}
+
+#[test]
+fn look_up_again_forgets_the_cached_answer_of_the_title() {
+    let dir = TempDir::new("tmdb-forget");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    let fake = Fake::answering(&[(200, INCEPTION), (200, INCEPTION)]);
+    let tmdb = Tmdb::new(fake.clone(), Some(db));
+    let query = film("Inception", Some(2010));
+    tmdb.lookup(&key(), &query, 0).unwrap();
+    tmdb.lookup(&key(), &query, 1).unwrap();
+    assert_eq!(
+        fake.paths().len(),
+        1,
+        "the second lookup comes from the cache"
+    );
+
+    // Spelled otherwise, the title is the same cache entry.
+    tmdb.forget("  inception ").unwrap();
+    tmdb.lookup(&key(), &query, 2).unwrap();
+    assert_eq!(
+        fake.paths().len(),
+        2,
+        "after forgetting, TMDB is asked again"
+    );
+}

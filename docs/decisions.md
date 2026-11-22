@@ -498,7 +498,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Entscheidung:**
   - In den Details einer Datei steht unter der Originalsprache die Zeile „TMDB“ mit dem Treffer (bei Episoden der Treffer der Serie, für alle Folgen). „Change…“ / „Search…“ öffnet darunter eine Suche (kein Dialog): Titel und Jahr sind mit dem vorbelegt, was Muxo gesucht hat, die Ergebnisse erscheinen sofort. Die Liste zeigt Filme und Serien gemischt, nach Ähnlichkeit sortiert (je Art höchstens 10, ohne Treffer mit Jahr noch einmal ohne Jahr), mit Sprache und Prozent.
   - **Wahl:** Die Oberfläche schickt nur Art und TMDB-ID; das Backend liest den Titel bei TMDB selbst nach (`/movie/{id}`, `/tv/{id}`) und speichert ihn als Antwort „von Hand“ (`by_hand`), nie als „unsicher“. „Not on TMDB“ speichert „nicht gefunden“ von Hand; dann entscheidet das Original-Flag der Datei.
-  - Eine Antwort von Hand ersetzt der automatische Job nie. „Look up again“ verwirft die Antwort (auch eine von Hand) und lässt den Job neu suchen; dabei gilt der Cache. Die Suche von Hand fragt TMDB immer direkt, ohne Cache, aber mit derselben Anfragebegrenzung.
+  - Eine Antwort von Hand ersetzt der automatische Job nie. „Look up again“ verwirft die Antwort (auch eine von Hand) und lässt den Job neu suchen, ohne Cache für diesen Titel (Nachtrag Gleichstand). Die Suche von Hand fragt TMDB immer direkt, ohne Cache, aber mit derselben Anfragebegrenzung.
   - Keine Poster (Inventar 4.2, Entscheidung des Nutzers): Titel, Jahr, Art und Sprache reichen zum Unterscheiden, und es gehen keine Bilder von TMDB in die App.
   - „Sprache direkt wählen“ aus dem alten Dialog bleibt die Originalsprache von Hand (D18), die vor TMDB gilt.
 - **Folgen:** Die Ähnlichkeit kommt aus JSON als `number | null` (specta für `f64`); `null` zählt als 0 %.
+
+**Nachtrag Gleichstand gleich ähnlicher Titel** (*2026-11-22*):
+
+- **Anlass:** „The Intern (2015)“ bekam den koreanischen Film gleichen Titels und Jahres statt Nancy Meyers' Film. Die Auswahl nahm von gleich ähnlichen Titeln den letzten (`max_by` gibt bei Gleichstand das letzte Element zurück); die alte App nimmt den ersten (stabile Sortierung).
+- **Entscheidung:**
+  - Bei gleicher Ähnlichkeit gewinnt der erste Treffer in der Reihenfolge von TMDB (nach Relevanz und Beliebtheit, wie in der alten App). Keine Bevorzugung einer Sprache: Englisch zu bevorzugen wäre falsch bei jedem nicht-englischen Film mit einem englischen Namensvetter.
+  - Haben gleich ähnliche Treffer (ab 0,8) eine andere Originalsprache als der gewählte, ist der Treffer „unsicher“: Die Zeile „TMDB“ in den Details zeigt „uncertain match“, und der Nutzer kann ihn mit „Change…“ korrigieren.
+  - Migrationen: `tmdb_cache` v2 leert den Cache, `library_files` v6 und `series_tmdb` v2 löschen die automatischen Antworten; Antworten von Hand bleiben. Beim nächsten Start sucht der Job sie neu (eine Anfrage je Film bzw. Serie, mit der üblichen Anfragebegrenzung).
+  - „Look up again“ löscht vorher den Cache des Titels (`Tmdb::forget`, Film und Serie, mit und ohne Jahr): Wer neu suchen lässt, will die Antwort von TMDB, nicht eine bis zu 30 Tage alte.
+- **Folgen:** Dass TMDBs API den englischen Film vor den koreanischen setzt, ist nur von der Website abgeleitet; der Fenstertest bestätigt es. Liegt er doch hinten, steht der falsche Treffer wenigstens als „uncertain match“ da.

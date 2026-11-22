@@ -455,3 +455,83 @@ fn a_choice_by_hand_stays_until_looked_up_again() {
         "dropped in the database too"
     );
 }
+
+// --- Ties go to TMDB's first: older answers are looked up again (D29, addendum on ties) ----------
+
+fn tmdb_of(library: &Library, path: &Path) -> Option<TmdbFound> {
+    let file = library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key(path))
+        .unwrap();
+    if file.series.is_some() {
+        file.series_tmdb
+    } else {
+        file.tmdb
+    }
+}
+
+#[test]
+fn automatic_answers_and_the_cache_are_dropped_by_the_migration_choices_stay() {
+    let dir = TempDir::new("tmdb-tie-migration");
+    let (film, episodes) = media(&dir.0);
+    let other = film.with_file_name("Heat (1995).mkv");
+    fs::copy(&film, &other).unwrap();
+    let library = analysed_library(&dir.0, &[film.clone(), other.clone(), episodes[0].clone()]);
+    {
+        let mut library = library::lock(&library);
+        assert!(library.set_tmdb(&Target::File(key(&film)), found("ko")));
+        assert!(library.set_tmdb(&Target::File(key(&other)), chosen("en")));
+        assert!(library.set_tmdb(&Target::Series("test show".to_owned()), chosen("de")));
+    }
+    drop(library);
+
+    // As saved before: an automatic series answer, one from before 6b (no "byHand"), a cached
+    // match, and the schema versions of 6b.
+    let connection =
+        rusqlite::Connection::open(dir.0.join("data").join(muxo_core::db::FILE_NAME)).unwrap();
+    connection
+        .execute_batch(
+            r#"INSERT INTO series_tmdb VALUES ('other show', '{"found":null,"atMs":0,"byHand":false}');
+               INSERT INTO series_tmdb VALUES ('old show', '{"found":null,"atMs":0}');
+               INSERT INTO tmdb_cache VALUES ('movie', 'the intern', 2015, '{}', 0);
+               UPDATE schema_versions SET version = 5 WHERE table_name = 'library_files';
+               UPDATE schema_versions SET version = 1 WHERE table_name IN ('series_tmdb', 'tmdb_cache');"#,
+        )
+        .unwrap();
+    drop(connection);
+
+    let db = open(&dir.0);
+    assert_eq!(
+        muxo_core::db::schema_version(&db, "library_files").unwrap(),
+        6
+    );
+    assert_eq!(
+        muxo_core::db::schema_version(&db, "series_tmdb").unwrap(),
+        2
+    );
+    assert_eq!(muxo_core::db::schema_version(&db, "tmdb_cache").unwrap(), 2);
+    let (library, _) = Library::load(Arc::clone(&db)).unwrap();
+    assert_eq!(
+        tmdb_of(&library, &film),
+        None,
+        "the automatic answer is looked up again"
+    );
+    assert!(tmdb_of(&library, &other).unwrap().by_hand);
+    assert!(tmdb_of(&library, &episodes[0]).unwrap().by_hand);
+    // The film is a target again; the choices by hand are not.
+    assert_eq!(library.tmdb_targets().len(), 1);
+    drop(library);
+    drop(db);
+
+    let connection =
+        rusqlite::Connection::open(dir.0.join("data").join(muxo_core::db::FILE_NAME)).unwrap();
+    let count = |sql: &str| -> i64 { connection.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM series_tmdb"),
+        1,
+        "only the choice by hand stays"
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM tmdb_cache"), 0);
+}

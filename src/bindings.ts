@@ -107,7 +107,7 @@ export const commands = {
 	setTmdbNotFound: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_tmdb_not_found", { path }, options)),
 	/**
 	 *  Drops the TMDB answer of the listed file `path` (its series for an episode), also one chosen
-	 *  by the user, and looks it up again (6b).
+	 *  by the user, and looks it up again (6b), asking TMDB itself rather than the cache.
 	 */
 	retryTmdbLookup: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_tmdb_lookup", { path }, options)),
 	/**

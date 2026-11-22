@@ -573,7 +573,7 @@ fn set_tmdb_not_found(
 }
 
 /// Drops the TMDB answer of the listed file `path` (its series for an episode), also one chosen
-/// by the user, and looks it up again (6b).
+/// by the user, and looks it up again (6b), asking TMDB itself rather than the cache.
 #[tauri::command]
 #[specta::specta]
 fn retry_tmdb_lookup(
@@ -581,11 +581,16 @@ fn retry_tmdb_lookup(
     library: State<'_, SharedLibrary>,
     jobs: State<'_, Jobs>,
     secrets: State<'_, SharedSecrets>,
+    tmdb_client: State<'_, SharedTmdb>,
     path: String,
 ) -> Result<(), AppError> {
+    let (target, query) = {
+        let guard = library::lock(&library);
+        (guard.tmdb_target_of(&path)?, guard.tmdb_query_of(&path)?)
+    };
+    tmdb_client.forget(&query.title)?;
     let snapshot = {
         let mut guard = library::lock(&library);
-        let target = guard.tmdb_target_of(&path)?;
         guard.clear_tmdb(&target);
         guard.snapshot()
     };
