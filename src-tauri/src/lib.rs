@@ -11,7 +11,8 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
-use muxo_core::rules::RuleSet;
+use muxo_core::proposal::{self, TitleKind};
+use muxo_core::rules::{Keywords, RuleSet};
 use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolPackage, ToolsStatus};
@@ -263,6 +264,14 @@ fn default_rules() -> Result<RuleSet, AppError> {
     Ok(RuleSet::default())
 }
 
+/// The kind a subtitle with this title gets from `keywords` (the editor's draft), with the reason:
+/// the test field of the rule editor. Only the title counts (no flags, cues or changes).
+#[tauri::command]
+#[specta::specta]
+fn explain_subtitle_title(title: String, keywords: Keywords) -> Result<TitleKind, AppError> {
+    Ok(proposal::explain_subtitle_title(&title, &keywords))
+}
+
 /// Goes back to the default rules.
 #[tauri::command]
 #[specta::specta]
@@ -473,6 +482,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_rules,
             reset_rules,
             default_rules,
+            explain_subtitle_title,
             reveal_file,
             tool_status,
             jobs_snapshot,

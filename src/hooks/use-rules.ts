@@ -83,6 +83,7 @@ export function useRules() {
   return {
     draft,
     defaults,
+    saved,
     changed: draft !== null && saved !== null && isChanged(draft, saved),
     error,
     busy,

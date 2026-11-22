@@ -1,10 +1,8 @@
-import { useState, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, Info, Plus, Trash2, X } from "lucide-react";
+import { Info, Plus } from "lucide-react";
 import type { LanguageRef, Profile_Serialize, RuleSet_Serialize, SubtitleKind } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   SUBTITLE_KINDS,
-  addCode,
   codeOf,
   defaultOf,
   differsFromDefault,
@@ -16,82 +14,9 @@ import {
   removeAt,
   replaceAt,
 } from "@/lib/rule-draft";
+import { ChipList } from "./chip-list";
+import { ItemActions, type Update } from "./list-controls";
 import { ChangedDot, FIELD, ResetButton, SettingRow, SettingsSection, Switch } from "./settings-form";
-
-type Update<T> = (update: (value: T) => T) => void;
-
-/** Focuses a move button after its item moved, so arrow presses can follow the item. */
-function focusMoved(group: string, index: number, delta: -1 | 1) {
-  requestAnimationFrame(() => {
-    const same = document.querySelector<HTMLButtonElement>(`[data-move="${group}-${index}-${delta}"]`);
-    const other = document.querySelector<HTMLButtonElement>(`[data-move="${group}-${index}-${-delta}"]`);
-    (same && !same.disabled ? same : other)?.focus();
-  });
-}
-
-/** Up, down and remove for one item of an ordered list. */
-function ItemActions({
-  group,
-  index,
-  count,
-  label,
-  disabled,
-  onMove,
-  onRemove,
-}: {
-  group: string;
-  index: number;
-  count: number;
-  /** Names the item for screen readers, e.g. "audio slot 2". */
-  label: string;
-  disabled: boolean;
-  onMove: (delta: -1 | 1) => void;
-  onRemove: () => void;
-}) {
-  const move = (delta: -1 | 1) => {
-    onMove(delta);
-    focusMoved(group, index + delta, delta);
-  };
-  return (
-    <span className="flex shrink-0 items-center">
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7"
-        data-move={`${group}-${index}--1`}
-        aria-label={`Move ${label} up`}
-        title="Move up"
-        disabled={disabled || index === 0}
-        onClick={() => move(-1)}
-      >
-        <ArrowUp aria-hidden />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7"
-        data-move={`${group}-${index}-1`}
-        aria-label={`Move ${label} down`}
-        title="Move down"
-        disabled={disabled || index === count - 1}
-        onClick={() => move(1)}
-      >
-        <ArrowDown aria-hidden />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7"
-        aria-label={`Remove ${label}`}
-        title="Remove"
-        disabled={disabled}
-        onClick={onRemove}
-      >
-        <Trash2 aria-hidden />
-      </Button>
-    </span>
-  );
-}
 
 /** The language of a slot: the file's original language or a code. */
 function SlotLanguage({
@@ -130,60 +55,6 @@ function SlotLanguage({
         />
       )}
     </span>
-  );
-}
-
-/** Original languages of a profile as removable chips, with a field to add one. */
-function OriginalLanguages({
-  codes,
-  profileName,
-  disabled,
-  onChange,
-}: {
-  codes: string[];
-  profileName: string;
-  disabled: boolean;
-  onChange: (codes: string[]) => void;
-}) {
-  const [typed, setTyped] = useState("");
-  const add = (event: FormEvent) => {
-    event.preventDefault();
-    onChange(addCode(codes, typed));
-    setTyped("");
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {codes.length === 0 && <span className="text-xs text-muted-foreground">All other languages</span>}
-      {codes.map((code, index) => (
-        <span key={code} className="inline-flex h-7 items-center gap-1 rounded-md border bg-background pl-2 pr-0.5 text-xs">
-          {code}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-6"
-            aria-label={`Remove ${code} from ${profileName}`}
-            disabled={disabled}
-            onClick={() => onChange(removeAt(codes, index))}
-          >
-            <X aria-hidden />
-          </Button>
-        </span>
-      ))}
-      <form onSubmit={add} className="flex items-center gap-1">
-        <input
-          type="text"
-          aria-label={`Add an original language to ${profileName}`}
-          placeholder="Add, e.g. ja"
-          className={`${FIELD} w-28`}
-          disabled={disabled}
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-        />
-        <Button type="submit" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={disabled || typed.trim() === ""}>
-          Add
-        </Button>
-      </form>
-    </div>
   );
 }
 
@@ -278,9 +149,11 @@ function ProfileEditor({
         hint="Files with one of these original languages use this profile. None: all other files, also those whose original language is unknown."
         stacked
       >
-        <OriginalLanguages
-          codes={profile.originalLanguages}
-          profileName={name}
+        <ChipList
+          values={profile.originalLanguages}
+          label={`original languages of ${name}`}
+          placeholder="Add, e.g. ja"
+          emptyText="All other languages"
           disabled={disabled}
           onChange={(codes) => onChange((p) => ({ ...p, originalLanguages: codes }))}
         />

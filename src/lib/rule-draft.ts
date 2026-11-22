@@ -1,4 +1,15 @@
-import type {
+/**
+ * The list with the entries of `input` added: split at commas, trimmed, empty parts skipped, and
+ * entries already listed (ignoring case) skipped.
+ */
+export function addWords(list: readonly string[], input: string): string[] {
+  const next = [...list];
+  for (const part of input.split(",")) {
+    const word = part.trim();
+    if (word !== "" && !next.some((w) => w.toLowerCase() === word.toLowerCase())) next.push(word);
+  }
+  return next;
+}import type {
   AudioSlot,
   LanguageRef,
   Profile_Serialize,
@@ -100,4 +111,67 @@ export function defaultOf(
 export function differsFromDefault(profile: Profile_Serialize, defaults: RuleSet_Serialize | null): boolean {
   const original = defaultOf(profile, defaults);
   return original !== null && JSON.stringify(original) !== JSON.stringify(profile);
+}
+
+/** The pages of Settings > Rules, each with the part of the rules it edits. */
+export type RulePage = "profiles" | "subtitle-kinds" | "language-correction" | "duplicates";
+
+export const RULE_PAGES: { id: RulePage; title: string; description: string }[] = [
+  {
+    id: "profiles",
+    title: "Profiles",
+    description:
+      "Which audio and subtitle tracks to keep, in which order, by the original language of the file. The first profile that names the original language applies, otherwise the first one without languages.",
+  },
+  {
+    id: "subtitle-kinds",
+    title: "Subtitle kinds",
+    description:
+      "How Muxo tells forced, SDH and commentary subtitles from full ones when the file sets no flag: by words in the title, then by the number of cues.",
+  },
+  {
+    id: "language-correction",
+    title: "Language correction",
+    description:
+      "Languages for audio and subtitle tracks the file gives none, taken from words in the track title.",
+  },
+  {
+    id: "duplicates",
+    title: "Duplicates and dubs",
+    description:
+      "Subtitles the rules remove besides those no slot takes: subtitles made for a dub, and the same subtitle in a worse format.",
+  },
+];
+
+/** The part of the rules a page edits. */
+export function partOf(page: RulePage, rules: RuleSet_Serialize): unknown {
+  switch (page) {
+    case "profiles":
+      return { profiles: rules.profiles, removeUnlisted: rules.removeUnlisted };
+    case "subtitle-kinds":
+      return { keywords: rules.keywords, forcedByCues: rules.forcedByCues };
+    case "language-correction":
+      return rules.languageCorrections;
+    case "duplicates":
+      return rules.subtitleDuplicates;
+  }
+}
+
+/**
+ * True if two parts of the rules are equal. Both come from the backend in the same field order
+ * and the editor only replaces values, so comparing their JSON is enough.
+ */
+export function samePart(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** True if the draft differs from the saved rules on this page (unsaved changes there). */
+export function pageChanged(page: RulePage, draft: RuleSet_Serialize, saved: RuleSet_Serialize): boolean {
+  return !samePart(partOf(page, draft), partOf(page, saved));
+}
+
+/** A number typed into a field: digits only (others are dropped), `null` while empty. */
+export function digitsOf(input: string): number | null {
+  const digits = input.replace(/\D/g, "");
+  return digits === "" ? null : Number(digits);
 }

@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { digitsOf } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 
 /** Shared look of the small fields in settings (style guide "Eingabe"). */
@@ -10,19 +11,29 @@ export const FIELD =
 export function SettingsSection({
   title,
   actions,
+  onReset,
+  disabled,
   children,
 }: {
   title: ReactNode;
   /** Controls next to the title, e.g. move and delete for a profile. */
   actions?: ReactNode;
+  /**
+   * Set only while the section differs from its default (D26, reset per part): a dot marks it and
+   * "Reset" puts the whole section back, in the draft. Needs a text `title` for the button's name.
+   */
+  onReset?: () => void;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
     <section className="flex flex-col gap-1.5">
       <div className="flex min-h-7 items-center gap-2">
-        <h3 className="min-w-0 flex-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
+          {onReset && <ChangedDot />}
         </h3>
+        {onReset && <ResetButton name={typeof title === "string" ? title : "section"} disabled={disabled} onReset={onReset} />}
         {actions}
       </div>
       <div className="divide-y divide-border rounded-lg border bg-card px-4">{children}</div>
@@ -140,5 +151,48 @@ export function Switch({
       </span>
       {checked ? "On" : "Off"}
     </button>
+  );
+}
+
+/**
+ * A whole number (style guide "Zahlenfeld"): text field that drops anything but digits, so no
+ * spin buttons. While the field is empty the value stays as it was; leaving it empty shows the
+ * value again.
+ */
+export function NumberField({
+  value,
+  label,
+  maxLength,
+  disabled,
+  onChange,
+}: {
+  value: number;
+  label: string;
+  maxLength: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  // A value changed elsewhere (reset, discard) wins over what was typed.
+  const shown = text === "" || digitsOf(text) === value ? text : String(value);
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label={label}
+      maxLength={maxLength}
+      className={`${FIELD} w-16 text-right tabular-nums`}
+      disabled={disabled}
+      value={shown}
+      onChange={(event) => {
+        const digits = event.target.value.replace(/\D/g, "");
+        setText(digits);
+        const number = digitsOf(digits);
+        if (number !== null) onChange(number);
+      }}
+      onBlur={() => {
+        if (text === "") setText(String(value));
+      }}
+    />
   );
 }

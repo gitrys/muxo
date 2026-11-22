@@ -2,31 +2,55 @@ import { useState } from "react";
 import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { useRules } from "@/hooks/use-rules";
+import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
+import { cn } from "@/lib/utils";
+import { DuplicatesEditor } from "./duplicates-editor";
+import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { ProfilesEditor } from "./profiles-editor";
+import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
 
 type Rules = ReturnType<typeof useRules>;
 
 /**
  * The settings: navigation on the left, the chosen page on the right, and a bar to save the rules
- * (D26: saved on purpose, since a change makes every proposal again). 3d-1 has the profiles only.
+ * (D26: saved on purpose, since a change makes every proposal again). One draft for all pages,
+ * saved together; a dot marks the pages with unsaved changes. The page is kept by the app, so it
+ * stays chosen when the tab changes.
  */
-export function SettingsView({ rules }: { rules: Rules }) {
+export function SettingsView({ rules, page, onPage }: { rules: Rules; page: RulePage; onPage: (page: RulePage) => void }) {
+  const current = RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0];
   return (
     <div className="flex min-h-full">
       <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 border-r px-3 py-4">
         <h2 className="text-base font-bold">Settings</h2>
         <p className="text-xs text-muted-foreground">Saved rules apply to every file in the list.</p>
         <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Rules</h3>
-        <ul>
-          <li>
-            <button
-              type="button"
-              aria-current="page"
-              className="w-full rounded-md bg-accent px-2 py-1 text-left text-sm font-semibold outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              Profiles
-            </button>
-          </li>
+        <ul className="flex flex-col gap-0.5">
+          {RULE_PAGES.map((entry) => {
+            const chosen = entry.id === page;
+            const unsaved =
+              rules.draft !== null && rules.saved !== null && pageChanged(entry.id, rules.draft, rules.saved);
+            return (
+              <li key={entry.id}>
+                <button
+                  type="button"
+                  aria-current={chosen ? "page" : undefined}
+                  onClick={() => onPage(entry.id)}
+                  className={cn(
+                    "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    chosen ? "bg-accent font-semibold" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  {entry.title}
+                  {unsaved && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Unsaved changes on this page">
+                      <span className="sr-only">(unsaved changes)</span>
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       </nav>
 
@@ -36,11 +60,8 @@ export function SettingsView({ rules }: { rules: Rules }) {
             <header className="flex items-start gap-3">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="text-xs text-muted-foreground">Rules</span>
-                <h2 className="text-xl font-bold">Profiles</h2>
-                <p className="text-sm text-muted-foreground">
-                  Which audio and subtitle tracks to keep, in which order, by the original language of the file. The
-                  first profile that names the original language applies, otherwise the first one without languages.
-                </p>
+                <h2 className="text-xl font-bold">{current.title}</h2>
+                <p className="text-sm text-muted-foreground">{current.description}</p>
               </div>
               <ResetAllButton disabled={rules.busy || rules.draft === null} onReset={() => void rules.reset()} />
             </header>
@@ -52,7 +73,7 @@ export function SettingsView({ rules }: { rules: Rules }) {
                 </p>
               )
             ) : (
-              <ProfilesEditor rules={rules.draft} defaults={rules.defaults} disabled={rules.busy} onChange={rules.change} />
+              <PageEditor page={current.id} rules={rules} />
             )}
           </div>
         </div>
@@ -127,4 +148,19 @@ function SaveBar({ rules }: { rules: Rules }) {
       </div>
     </div>
   );
+}
+
+function PageEditor({ page, rules }: { page: RulePage; rules: Rules }) {
+  if (rules.draft === null) return null;
+  const props = { rules: rules.draft, defaults: rules.defaults, disabled: rules.busy, onChange: rules.change };
+  switch (page) {
+    case "profiles":
+      return <ProfilesEditor {...props} />;
+    case "subtitle-kinds":
+      return <SubtitleKindsEditor {...props} />;
+    case "language-correction":
+      return <LanguageCorrectionEditor {...props} />;
+    case "duplicates":
+      return <DuplicatesEditor {...props} />;
+  }
 }

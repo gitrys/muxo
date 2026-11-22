@@ -275,10 +275,92 @@ impl RuleSet {
                 }
             }
         }
-        for correction in &mut self.language_corrections {
-            correction.language = LanguageTag::from_input(correction.language.as_str())?;
+        for (i, correction) in self.language_corrections.iter_mut().enumerate() {
+            let what = format!("Language correction {}", i + 1);
+            correction.language = LanguageTag::from_input(correction.language.as_str())
+                .map_err(|e| prefixed(e, &what))?;
+            correction.keywords = checked_words(std::mem::take(&mut correction.keywords), &what)?;
+            if correction.keywords.is_empty() {
+                return Err(AppError::InvalidInput(format!(
+                    "{what} ({}) has no keyword, so it matches nothing. Add a keyword or remove \
+                     the rule.",
+                    correction.language
+                )));
+            }
+        }
+
+        let keywords = &mut self.keywords;
+        keywords.forced = checked_words(std::mem::take(&mut keywords.forced), "Forced keywords")?;
+        keywords.sdh = checked_words(std::mem::take(&mut keywords.sdh), "SDH keywords")?;
+        keywords.commentary = checked_words(
+            std::mem::take(&mut keywords.commentary),
+            "Commentary keywords",
+        )?;
+
+        if self.forced_by_cues.max_percent > 100 {
+            return Err(AppError::InvalidInput(format!(
+                "Forced by cue count: the share must be between 0 and 100 %, not {} %.",
+                self.forced_by_cues.max_percent
+            )));
+        }
+
+        let duplicates = &mut self.subtitle_duplicates;
+        duplicates.dub_keywords =
+            checked_words(std::mem::take(&mut duplicates.dub_keywords), "Dub keywords")?;
+        duplicates.format_priority = checked_words(
+            std::mem::take(&mut duplicates.format_priority),
+            "Format priority",
+        )?;
+        let mut codecs: Vec<String> = Vec::new();
+        for (i, (codec, format)) in duplicates.formats.iter_mut().enumerate() {
+            *codec = codec.trim().to_owned();
+            *format = format.trim().to_owned();
+            if codec.is_empty() || format.is_empty() {
+                return Err(AppError::InvalidInput(format!(
+                    "Format names, row {}: give both the codec as mkvmerge reports it and the \
+                     format name.",
+                    i + 1
+                )));
+            }
+            // `format_name` takes the first row for a codec; a second one would never apply.
+            let lower = codec.to_lowercase();
+            if codecs.contains(&lower) {
+                return Err(AppError::InvalidInput(format!(
+                    "Format names: the codec \"{codec}\" is listed twice. Keep one row for it."
+                )));
+            }
+            codecs.push(lower);
         }
         Ok(self)
+    }
+}
+
+/// A list of words from the editor: trimmed, duplicates (ignoring case) dropped, the first kept.
+/// An empty word is refused, since it would match nothing.
+fn checked_words(words: Vec<String>, what: &str) -> Result<Vec<String>, AppError> {
+    let mut checked: Vec<String> = Vec::new();
+    for word in words {
+        let word = word.trim().to_owned();
+        if word.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "{what}: an empty entry matches nothing. Remove it."
+            )));
+        }
+        if !checked
+            .iter()
+            .any(|w| w.to_lowercase() == word.to_lowercase())
+        {
+            checked.push(word);
+        }
+    }
+    Ok(checked)
+}
+
+/// Puts `what` in front of the message of an `InvalidInput` error.
+fn prefixed(error: AppError, what: &str) -> AppError {
+    match error {
+        AppError::InvalidInput(message) => AppError::InvalidInput(format!("{what}: {message}")),
+        other => other,
     }
 }
 
@@ -599,6 +681,65 @@ mod tests {
         let unknown = refused(&|r| r.profiles[0].preset = Some("french".to_owned()));
         assert!(unknown.contains("\"french\""), "{unknown}");
         refused(&|r| r.profiles[1].preset = Some("english".to_owned()));
+    }
+
+    #[test]
+    fn the_check_tidies_word_lists() {
+        let mut rules = RuleSet::default();
+        rules.keywords.sdh = words(&[" SDH ", "cc", "sdh", "CC"]);
+        rules.subtitle_duplicates.format_priority = words(&["SRT", "srt", " ASS"]);
+        rules.subtitle_duplicates.formats = vec![(" HDMV PGS ".to_owned(), " PGS ".to_owned())];
+        rules.language_corrections[0].keywords = words(&["English", "english ", "eng"]);
+        let rules = rules.checked().unwrap();
+        assert_eq!(rules.keywords.sdh, ["SDH", "cc"]);
+        assert_eq!(rules.subtitle_duplicates.format_priority, ["SRT", "ASS"]);
+        assert_eq!(
+            rules.subtitle_duplicates.formats,
+            [("HDMV PGS".to_owned(), "PGS".to_owned())]
+        );
+        assert_eq!(rules.language_corrections[0].keywords, ["English", "eng"]);
+        // The defaults have nothing to tidy.
+        assert_eq!(RuleSet::default().checked().unwrap(), RuleSet::default());
+    }
+
+    #[test]
+    fn the_check_refuses_rules_that_match_nothing() {
+        let refused = |change: &dyn Fn(&mut RuleSet)| {
+            let mut rules = RuleSet::default();
+            change(&mut rules);
+            match rules.checked() {
+                Err(AppError::InvalidInput(message)) => message,
+                other => panic!("should be refused: {other:?}"),
+            }
+        };
+        let empty = refused(&|r| r.keywords.forced.push("  ".to_owned()));
+        assert!(empty.starts_with("Forced keywords:"), "{empty}");
+        let dub = refused(&|r| r.subtitle_duplicates.dub_keywords.push(String::new()));
+        assert!(dub.starts_with("Dub keywords:"), "{dub}");
+        let none = refused(&|r| r.language_corrections[1].keywords.clear());
+        assert!(none.starts_with("Language correction 2 (de)"), "{none}");
+        let code = refused(&|r| r.language_corrections[2].language = LanguageTag::canonical("x1"));
+        assert!(code.starts_with("Language correction 3:"), "{code}");
+        let share = refused(&|r| r.forced_by_cues.max_percent = 101);
+        assert!(share.contains("101 %"), "{share}");
+        let half = refused(&|r| {
+            r.subtitle_duplicates
+                .formats
+                .push(("VobSub".to_owned(), " ".to_owned()));
+        });
+        assert!(half.starts_with("Format names, row 5"), "{half}");
+        let twice = refused(&|r| {
+            r.subtitle_duplicates
+                .formats
+                .push(("vobsub".to_owned(), "VOB".to_owned()));
+        });
+        assert!(twice.contains("\"vobsub\" is listed twice"), "{twice}");
+        // 0 % turns the cue rule off and is allowed, as is 100 %.
+        for percent in [0, 100] {
+            let mut rules = RuleSet::default();
+            rules.forced_by_cues.max_percent = percent;
+            assert!(rules.checked().is_ok());
+        }
     }
 
     #[test]

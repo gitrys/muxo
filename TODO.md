@@ -36,7 +36,7 @@
         - [x] 3c-2b-2: Reihenfolge von Hand, Tastaturbedienung der Spurtabelle (Zeilenfokus, Leertaste, F2, Strg+L, Alt+↑/↓) (D23, Nachtrag)
   - [ ] 3d: Regel-Editor in den Einstellungen; Regeln in SQLite, Vorschläge danach neu berechnet
     - [x] 3d-1: Regeln in SQLite, Haupt-Tabs Main/Settings, Profil-Editor mit Reset je Profil, ausdrücklich speichern (D26)
-    - [ ] 3d-2: Schlüsselwörter, Forced nach Cues, Sprachkorrekturen, doppelte Untertitelformate
+    - [x] 3d-2: Schlüsselwörter mit Testfeld, Forced nach Cues, Sprachkorrekturen, doppelte Untertitelformate; Reset je Abschnitt (D26, Nachtrag 3d-2)
     - [ ] 3d-3: Namensgebung (Vorlagen, Videotitel, Kanal- und Codec-Namen)
 - [ ] 4. Remux als Job im Backend; erledigte Dateien ein- und ausblenden („Show done“, „Clear done“, Inventar 1.4)
 - [ ] 5. Quick-Edit mit `mkvpropedit`

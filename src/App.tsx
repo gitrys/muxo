@@ -31,6 +31,7 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useRules } from "@/hooks/use-rules";
+import type { RulePage } from "@/lib/rule-draft";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
@@ -58,6 +59,8 @@ export default function App() {
   const jobs = useJobs();
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const rules = useRules();
+  // Kept here, so the chosen settings page stays when the tab changes.
+  const [settingsPage, setSettingsPage] = useState<RulePage>("profiles");
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
@@ -253,7 +256,7 @@ export default function App() {
           aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
         >
           {tab === "settings" ? (
-            <SettingsView rules={rules} />
+            <SettingsView rules={rules} page={settingsPage} onPage={setSettingsPage} />
           ) : view === "tools" ? (
             <ToolsPanel
               status={tools.status}

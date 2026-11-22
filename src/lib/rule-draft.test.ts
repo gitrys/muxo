@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Profile_Serialize, RuleSet_Serialize } from "@/bindings";
 import {
-  addCode,
+  addWords,
   codeOf,
   defaultOf,
   differsFromDefault,
+  digitsOf,
   hasFallback,
   isChanged,
   moveItem,
   newProfile,
   newProfileName,
+  pageChanged,
   removeAt,
   replaceAt,
 } from "./rule-draft";
@@ -52,11 +54,16 @@ describe("list changes", () => {
   });
 });
 
-describe("codes", () => {
-  it("adds a trimmed code once", () => {
-    expect(addCode(["en"], " de ")).toEqual(["en", "de"]);
-    expect(addCode(["en"], "EN")).toEqual(["en"]);
-    expect(addCode(["en"], "  ")).toEqual(["en"]);
+describe("words and codes", () => {
+  it("adds trimmed entries once", () => {
+    expect(addWords(["en"], " de ")).toEqual(["en", "de"]);
+    expect(addWords(["en"], "EN")).toEqual(["en"]);
+    expect(addWords(["en"], "  ")).toEqual(["en"]);
+  });
+
+  it("splits pasted lists at commas", () => {
+    expect(addWords([], "sdh, cc, hearing impaired")).toEqual(["sdh", "cc", "hearing impaired"]);
+    expect(addWords(["cc"], "SDH,,cc , sdh,")).toEqual(["cc", "SDH"]);
   });
 
   it("tells the original language from a code", () => {
@@ -102,5 +109,31 @@ describe("defaults of profiles", () => {
     expect(defaultOf(profile("Mine"), defaults)).toBeNull();
     expect(differsFromDefault(profile("Mine", ["fr"]), defaults)).toBe(false);
     expect(defaultOf({ ...profile("Other original"), preset: "other" }, null)).toBeNull();
+  });
+});
+
+describe("settings pages", () => {
+  it("marks only the page whose part of the rules changed", () => {
+    const saved = rules([profile("Other")]);
+    const keywords = { ...saved, keywords: { ...saved.keywords, sdh: ["cc"] } };
+    expect(pageChanged("subtitle-kinds", keywords, saved)).toBe(true);
+    expect(pageChanged("profiles", keywords, saved)).toBe(false);
+    const cues = { ...saved, forcedByCues: { maxPercent: 30, minReference: 100 } };
+    expect(pageChanged("subtitle-kinds", cues, saved)).toBe(true);
+    const corrections = { ...saved, languageCorrections: [{ language: "en", keywords: ["eng"] }] };
+    expect(pageChanged("language-correction", corrections, saved)).toBe(true);
+    expect(pageChanged("duplicates", corrections, saved)).toBe(false);
+    const removed = { ...saved, removeUnlisted: false };
+    expect(pageChanged("profiles", removed, saved)).toBe(true);
+  });
+});
+
+describe("number fields", () => {
+  it("keeps digits only and is empty while nothing is typed", () => {
+    expect(digitsOf("20")).toBe(20);
+    expect(digitsOf(" 2a0 %")).toBe(20);
+    expect(digitsOf("")).toBeNull();
+    expect(digitsOf("abc")).toBeNull();
+    expect(digitsOf("007")).toBe(7);
   });
 });

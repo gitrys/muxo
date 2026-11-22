@@ -800,6 +800,43 @@ fn subtitle_kind(
     )
 }
 
+/// What the rules make of a subtitle title alone: kind and reason (MVP 3d-2, the test field of
+/// the rule editor).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleKind {
+    pub kind: SubtitleKind,
+    pub reason: String,
+}
+
+/// The kind a subtitle with this title gets from `keywords`, by the same rule as in proposals
+/// ([`subtitle_kind`]): for a subtitle without flags, cue hint or change by hand, so only the
+/// title counts.
+pub fn explain_subtitle_title(title: &str, keywords: &Keywords) -> TitleKind {
+    let track = Track {
+        id: 0,
+        kind: TrackKind::Subtitles,
+        codec: String::new(),
+        language: None,
+        language_ietf: None,
+        name: Some(title.to_owned()),
+        channels: None,
+        flags: crate::mkvmerge::TrackFlags {
+            default: false,
+            forced: false,
+            enabled: true,
+            hearing_impaired: false,
+            visual_impaired: false,
+            commentary: false,
+            original: false,
+        },
+        cues: None,
+        cues_estimated: false,
+    };
+    let (kind, reason) = subtitle_kind(&track, keywords, None, &TrackEdits::default());
+    TitleKind { kind, reason }
+}
+
 // --- Forced by cue count ---------------------------------------------------------------------
 // Kept in two small functions so that comparing across formats later (e.g. SRT with PGS/2) only
 // changes `cue_value` and `cue_group`.
@@ -1346,6 +1383,47 @@ mod tests {
             get(&p, 3).commentary.reason.as_deref(),
             Some("Title contains \"commentary\"")
         );
+    }
+
+    #[test]
+    fn the_title_test_says_what_a_proposal_says() {
+        let rules = RuleSet::default();
+        for title in [
+            "English Forced",
+            "English SDH",
+            "Director's Commentary",
+            "Forced SDH",
+            "Soccer",
+            "",
+        ] {
+            let p = propose(
+                &[video(), original_audio(1, "en"), sub(2, "en", title)],
+                &rules,
+            );
+            let track = get(&p, 2);
+            let explained = explain_subtitle_title(title, &rules.keywords);
+            assert_eq!(Some(explained.kind), track.subtitle_kind, "{title:?}");
+            assert_eq!(
+                Some(explained.reason),
+                track.subtitle_kind_reason.clone(),
+                "{title:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_title_test_shows_order_and_whole_words() {
+        let keywords = RuleSet::default().keywords;
+        let both = explain_subtitle_title("Forced SDH", &keywords);
+        assert_eq!(both.kind, SubtitleKind::Forced);
+        assert_eq!(both.reason, "Title contains \"forced\"");
+        assert_eq!(
+            explain_subtitle_title("English CC", &keywords).kind,
+            SubtitleKind::Sdh
+        );
+        let soccer = explain_subtitle_title("Soccer", &keywords);
+        assert_eq!(soccer.kind, SubtitleKind::Full);
+        assert_eq!(soccer.reason, "No forced, SDH or commentary hint");
     }
 
     #[test]

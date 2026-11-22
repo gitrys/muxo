@@ -55,6 +55,11 @@ export const commands = {
 	resetRules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("reset_rules", undefined, options)),
 	/**  The default rules, for the editor to show and reset single parts to. */
 	defaultRules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("default_rules", undefined, options)),
+	/**
+	 *  The kind a subtitle with this title gets from `keywords` (the editor's draft), with the reason:
+	 *  the test field of the rule editor. Only the title counts (no flags, cues or changes).
+	 */
+	explainSubtitleTitle: (title: string, keywords: Keywords, options?: InvokeOptions) => typedError<TitleKind, AppError>(__TAURI_INVOKE("explain_subtitle_title", { title, keywords }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -640,6 +645,15 @@ export type TextDecision_Serialize = {
 	reason: string | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
+};
+
+/**
+ *  What the rules make of a subtitle title alone: kind and reason (MVP 3d-2, the test field of
+ *  the rule editor).
+ */
+export type TitleKind = {
+	kind: SubtitleKind,
+	reason: string,
 };
 
 /**  A package of programs that is installed as a whole. */

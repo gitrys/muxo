@@ -402,7 +402,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Flow 5 im Brief: nach dem Speichern neu berechnen, manuelle Änderungen bleiben.
   - Eine Zeile JSON statt Tabellen je Profil und Platz: Die Regeln werden immer als Ganzes gelesen, geprüft und ersetzt; das hält Speichern und Migrationen einfach.
 - **Folgen:**
-  - Ein Archiv für Profile (ablegen, später wieder einsetzen) ist als Idee in Gitea `gitrys/muxo#2` festgehalten, nicht Teil von 3d.
+  - Ein Archiv für Profile (ablegen, später wieder einsetzen) ist als Idee im GitHub-Ticket `gitrys/muxo#2` festgehalten, nicht Teil von 3d.
   - 3d-1 bearbeitet Profile und „Remove tracks no slot takes“; Schlüsselwörter, Forced nach Cues, Sprachkorrekturen und Formate (3d-2) sowie die Namensgebung (3d-3) folgen in derselben Ansicht.
   - Die Neuberechnung läuft beim Speichern synchron für alle Dateien; bei sehr langen Listen gehört sie zur offenen Performance-Prüfung.
   - Abweichung vom Style-Guide der alten App („Changes are saved automatically“), festgehalten im Style-Guide unter „Regel-Editor“.
+
+**Nachtrag 3d-2 (2026-11-22): Schlüsselwörter, Cue-Regel, Sprachkorrektur, Duplikate im Editor**
+
+- Settings › Rules hat vier Seiten: Profiles, Subtitle kinds (Schlüsselwörter, Forced nach Cue-Zahl), Language correction, Duplicates and dubs (Dub-Wörter, Format-Priorität, Formatnamen). Ein Entwurf für alle Seiten, ein „Save rules“; ein Punkt an der Seite zeigt ungespeicherte Änderungen dort. Die gewählte Seite bleibt beim Tab-Wechsel.
+- `RuleSet::checked` prüft zusätzlich: Wortlisten (Schlüsselwörter, Dub-Wörter, Format-Priorität, Wörter der Sprachkorrektur) getrimmt, leere Einträge abgelehnt, Doppelte ohne Groß-/Kleinschreibung entfernt; eine Sprachkorrektur ohne Wort abgelehnt (passt auf nichts); `max_percent` 0–100 (0 schaltet die Cue-Regel ab); Formatnamen mit Codec und Name, ein Codec höchstens einmal (sonst gälte stillschweigend nur die erste Zeile). Meldungen nennen den Abschnitt („Language correction 3: …“).
+- **Reset je Abschnitt** wie der Reset je Profil: Punkt „Changed from default“ und „Reset“ im Abschnittskopf, auch bei Listen (abweichend vom Style-Guide der alten App, aus demselben Grund: ein Fehler in einem Teil soll nicht alles kosten).
+- **Chip-Listen** nehmen mehrere Einträge auf einmal, durch Kommas getrennt, getippt oder eingefügt („sdh, cc, hearing impaired“ → drei Chips).
+- **Testfeld für Titel** auf „Subtitle kinds“: Der Command `explain_subtitle_title(title, keywords)` ruft dieselbe Funktion `subtitle_kind` auf wie die Vorschläge (Untertitel ohne Flags, Cue-Hinweis und Änderung), mit den Schlüsselwörtern des Entwurfs. Ein Test stellt sicher, dass er dasselbe sagt wie `propose`. So sind Reihenfolge (Forced vor SDH vor Commentary) und „ganze Wörter“ sichtbar, ohne die Logik in TypeScript zu wiederholen.
+- Nicht Teil von 3d-2: eine Vorschau, was eine Regeländerung an den geladenen Dateien ändert („ändert 12 Spuren in 4 Dateien“); sie braucht eine Probe-Berechnung aller Vorschläge und ist ein eigener Schritt (GitHub-Ticket `gitrys/muxo#3`).
