@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::analysis;
 use muxo_core::db::{self, Db};
-use muxo_core::library::{self, FileStatus, Library};
+use muxo_core::language::LanguageTag;
+use muxo_core::library::{self, FileStatus, Library, LibraryFile};
+use muxo_core::proposal::Proposal;
 use muxo_core::{AppError, mkvmerge, platform};
 
 struct TempDir(PathBuf);
@@ -118,7 +120,7 @@ fn the_list_and_its_results_survive_a_restart() {
     add_and_analyze(&dir.0, &files);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 1);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 2);
     let (library, to_analyze) = Library::load(db).unwrap();
 
     assert!(
@@ -363,4 +365,197 @@ fn without_a_database_the_list_works_in_memory() {
     let snapshot = library.snapshot();
     assert_eq!(snapshot.files.len(), 2);
     assert_eq!(snapshot.warning, None);
+}
+
+// --- Original language set by hand (MVP 3c-1) ---------------------------------------------------
+
+fn file_of(library: &Library, path: &Path) -> LibraryFile {
+    let key = path.to_string_lossy();
+    library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key)
+        .unwrap_or_else(|| panic!("{key} is not listed"))
+}
+
+fn proposal_of(library: &Library, path: &Path) -> Proposal {
+    match file_of(library, path).status {
+        FileStatus::Ready { proposal, .. } => proposal,
+        other => panic!("{} is not ready: {other:?}", path.display()),
+    }
+}
+
+fn lang(code: &str) -> LanguageTag {
+    LanguageTag::from_input(code).unwrap()
+}
+
+/// Two episodes of "Test Show", copied with their names so the series is recognised.
+fn episodes(dir: &Path) -> [PathBuf; 2] {
+    let season = dir.join("media").join("Season 01");
+    fs::create_dir_all(&season).unwrap();
+    [
+        "Test Show - S01E01 - Pilot.mkv",
+        "Test Show - S01E02 - Second Episode.mkv",
+    ]
+    .map(|name| {
+        let target = season.join(name);
+        fs::copy(
+            fixture(&format!("edge/series/Test Show/Season 01/{name}")),
+            &target,
+        )
+        .unwrap();
+        target
+    })
+}
+
+#[test]
+fn an_original_language_set_by_hand_survives_a_restart() {
+    let dir = TempDir::new("library-original");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    // a.mkv has no Original flag: the fallback profile applies.
+    assert_eq!(
+        proposal_of(&library, &files[0]).profile.as_deref(),
+        Some("Other original")
+    );
+
+    let listed =
+        library.set_original_language(&[key(&files[0]), "not listed".to_owned()], Some(lang("de")));
+    assert_eq!(listed, 1);
+    assert_eq!(
+        proposal_of(&library, &files[0]).profile.as_deref(),
+        Some("German original")
+    );
+    drop(library);
+
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        file_of(&library, &files[0]).original_language,
+        Some(lang("de"))
+    );
+    let proposal = proposal_of(&library, &files[0]);
+    assert_eq!(
+        proposal.original_language_reason,
+        "Set by you for this file"
+    );
+    assert_eq!(proposal.profile.as_deref(), Some("German original"));
+
+    // "Automatic" again: back to the file's flags, saved as well.
+    library.set_original_language(&[key(&files[0])], None);
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(file_of(&library, &files[0]).original_language, None);
+    assert_eq!(
+        proposal_of(&library, &files[0]).profile.as_deref(),
+        Some("Other original")
+    );
+}
+
+#[test]
+fn a_series_language_applies_to_every_episode_also_later_ones() {
+    let dir = TempDir::new("library-series-language");
+    let [first, second] = episodes(&dir.0);
+    add_and_analyze(&dir.0, std::slice::from_ref(&first));
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let series = file_of(&library, &first).series.expect("an episode");
+    assert!(library.has_series(&series.key));
+    assert!(!library.has_series("another show"));
+
+    assert_eq!(
+        library.set_series_language(&series.key, Some(lang("en"))),
+        1
+    );
+    let reason = proposal_of(&library, &first).original_language_reason;
+    assert_eq!(reason, "Set by you for the series Test Show");
+    drop(library);
+
+    // An episode added later gets the series language, also after a restart.
+    add_and_analyze(&dir.0, std::slice::from_ref(&second));
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(file_of(&library, &second).series_language, Some(lang("en")));
+    assert_eq!(
+        proposal_of(&library, &second).original_language,
+        Some(lang("en"))
+    );
+
+    // The file's own setting wins over the series.
+    library.set_original_language(&[key(&second)], Some(lang("de")));
+    assert_eq!(
+        proposal_of(&library, &second).original_language,
+        Some(lang("de"))
+    );
+    assert_eq!(
+        proposal_of(&library, &first).original_language,
+        Some(lang("en"))
+    );
+
+    // Clearing the series leaves the file's own setting.
+    assert_eq!(library.set_series_language(&series.key, None), 2);
+    assert_eq!(file_of(&library, &first).series_language, None);
+    assert!(
+        !proposal_of(&library, &first)
+            .original_language_reason
+            .starts_with("Set by you")
+    );
+    assert_eq!(
+        proposal_of(&library, &second).original_language,
+        Some(lang("de"))
+    );
+}
+
+#[test]
+fn a_series_language_stays_when_its_episodes_are_removed() {
+    let dir = TempDir::new("library-series-kept");
+    let [first, _] = episodes(&dir.0);
+    add_and_analyze(&dir.0, std::slice::from_ref(&first));
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let series = file_of(&library, &first).series.unwrap();
+    library.set_series_language(&series.key, Some(lang("ja")));
+    library.remove(&[key(&first)]);
+    drop(library);
+
+    add_and_analyze(&dir.0, std::slice::from_ref(&first));
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(file_of(&library, &first).series_language, Some(lang("ja")));
+}
+
+#[test]
+fn a_list_saved_before_the_original_language_column_is_migrated() {
+    let dir = TempDir::new("library-migrate-v1");
+    let files = media(&dir.0);
+    let data = dir.0.join("data");
+    fs::create_dir_all(&data).unwrap();
+    // The library table as saved by Muxo before 3c-1 (schema v1), with one listed file.
+    let connection = rusqlite::Connection::open(data.join(db::FILE_NAME)).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE schema_versions (table_name TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL);
+             INSERT INTO schema_versions VALUES ('library_files', 1);
+             CREATE TABLE library_files (
+                 path TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL,
+                 status TEXT NOT NULL, tracks TEXT, error TEXT, file_size INTEGER,
+                 file_modified INTEGER, added_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO library_files (path, name, position, status, added_at)
+             VALUES (?1, 'a.mkv', 0, 'pending', 0)",
+            [key(&files[0])],
+        )
+        .unwrap();
+    drop(connection);
+
+    let db = open(&dir.0);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 2);
+    assert_eq!(db::schema_version(&db, "series_languages").unwrap(), 1);
+    let (library, to_analyze) = Library::load(db).unwrap();
+    assert_eq!(to_analyze, vec![files[0].clone()]);
+    let file = file_of(&library, &files[0]);
+    assert_eq!(file.name, "a.mkv");
+    assert_eq!(file.original_language, None);
+    assert_eq!(library.snapshot().warning, None);
 }

@@ -21,7 +21,11 @@ pub struct TableMigrations {
 }
 
 /// Every table of the app, in the order they are migrated.
-const TABLES: &[&TableMigrations] = &[&jobs::MIGRATIONS, &library::MIGRATIONS];
+const TABLES: &[&TableMigrations] = &[
+    &jobs::MIGRATIONS,
+    &library::MIGRATIONS,
+    &library::SERIES_MIGRATIONS,
+];
 
 /// How long a statement waits for a lock held by another connection (e.g. a second app instance).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

@@ -317,3 +317,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die meisten Testdateien und viele echte Dateien haben kein Original-Flag: Bis 3c bzw. MVP 6 bekommen sie das Rückfall-Profil, ein englischer Film ohne Flag also nur deutschen Ton.
   - `flag_source_priority` entfällt (s. Begründung). Der Dub-Filter, Format-Duplikate, Sprachkorrektur und Spurnamen fehlen noch (3b); manuelle Änderungen (3c); der Regel-Editor und das Speichern der Regeln in SQLite (3d). Bis dahin gelten die Standardregeln aus dem Code.
   - Jedes `LibraryChanged` trägt die Vorschläge mit; bei sehr großen Listen ist das Teil des Performance-Checks.
+- **Nachtrag 2026-11-22: Originalsprache von Hand (3c-1).**
+  - Reihenfolge der Quellen: von Hand für die Datei, von Hand für die Serie, Original-Flag, sonst unbekannt; TMDB (MVP 6) kommt zwischen Serie und Flag. Die Begründung im Vorschlag nennt die Quelle („Set by you for the series Test Show“).
+  - Gespeichert in `library_files.original_language` (Tabelle v2) und in der neuen Tabelle `series_languages` (Serienschlüssel aus D18 → Sprache). Die Serieneinstellung bleibt, wenn alle Folgen entfernt werden, und gilt für später hinzugefügte Folgen. Ändert sich der Showname im Dateinamen, ist das ein anderer Schlüssel.
+  - Eingaben prüft `LanguageTag::from_input` strenger als das Lesen aus der Datei (2–3 Buchstaben, dann Teile aus 1–8 Buchstaben oder Ziffern; „German“ und `und` werden abgelehnt); Fehlerart `InvalidInput`. Ein gespeicherter Code, der sich nicht mehr lesen lässt, wird ignoriert und als Warnung gemeldet.

@@ -15,6 +15,7 @@ import {
 import { commands, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { FileList } from "@/components/file-list";
+import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
 import { ToolsPanel } from "@/components/tools-panel";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useTools } from "@/hooks/use-tools";
+import { choicesForFiles, sharedSetting } from "@/lib/original-language";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -217,7 +219,8 @@ export default function App() {
             />
           ) : selection.ids.size > 1 ? (
             <SelectionDetails
-              count={selection.ids.size}
+              files={files.filter((file) => selection.ids.has(file.path))}
+              onSetOriginal={(language) => library.setOriginalLanguage([...selection.ids], language)}
               onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
               onRemove={() => void library.removeFiles([...selection.ids])}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
@@ -226,6 +229,8 @@ export default function App() {
             <FileDetails
               file={selected}
               analysing={analysing}
+              onSetOriginal={library.setOriginalLanguage}
+              onSetSeriesOriginal={library.setSeriesOriginalLanguage}
               onReanalyze={(path) => void library.reanalyzeFiles([path])}
               onReveal={(path) => void library.revealFile(path)}
               onRemove={(path) => void library.removeFiles([path])}
@@ -249,22 +254,36 @@ export default function App() {
 
 /** Several files selected: what can be done with all of them. */
 function SelectionDetails({
-  count,
+  files,
+  onSetOriginal,
   onReanalyze,
   onRemove,
   onClear,
 }: {
-  count: number;
+  files: LibraryFile_Serialize[];
+  onSetOriginal: (language: string | null) => Promise<string | null>;
   onReanalyze: () => void;
   onRemove: () => void;
   onClear: () => void;
 }) {
+  const count = files.length;
   return (
     <div className="flex flex-col gap-3 p-4">
       <h2 className="text-base font-bold tabular-nums">{count} files selected</h2>
       <p className="text-sm text-muted-foreground">
         Ctrl+click adds or removes a file, Shift+click selects a range, Esc clears the selection.
       </p>
+      <section className="flex flex-col gap-1.5">
+        <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Original language of {count} files
+        </h3>
+        <OriginalLanguagePicker
+          label={`Original language of ${count} files`}
+          choices={choicesForFiles(files)}
+          current={sharedSetting(files)}
+          onSet={onSetOriginal}
+        />
+      </section>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={onReanalyze}>
           <RefreshCw aria-hidden />
@@ -285,13 +304,23 @@ function SelectionDetails({
 type FileDetailsProps = {
   file: LibraryFile_Serialize | null;
   analysing: boolean;
+  onSetOriginal: (paths: string[], language: string | null) => Promise<string | null>;
+  onSetSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
   onReanalyze: (path: string) => void;
   onReveal: (path: string) => void;
   onRemove: (path: string) => void;
 };
 
-/** The selected file: its path with actions, then its tracks or why there are none. */
-function FileDetails({ file, analysing, onReanalyze, onReveal, onRemove }: FileDetailsProps) {
+/** The selected file: its path with actions, its original language, then its tracks or why there are none. */
+function FileDetails({
+  file,
+  analysing,
+  onSetOriginal,
+  onSetSeriesOriginal,
+  onReanalyze,
+  onReveal,
+  onRemove,
+}: FileDetailsProps) {
   if (!file) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -331,6 +360,13 @@ function FileDetails({ file, analysing, onReanalyze, onReveal, onRemove }: FileD
           Remove from list
         </Button>
       </div>
+      <FileOriginalLanguage
+        // Each file starts with its own scope (this file or its series).
+        key={file.path}
+        file={file}
+        onSetFile={onSetOriginal}
+        onSetSeries={onSetSeriesOriginal}
+      />
       <FileContent file={file} analysing={analysing} />
     </div>
   );

@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::AppError;
 use crate::mkvmerge::Track;
 
 /// A language tag in canonical form: the primary language as ISO 639-1 where one exists (`de`,
@@ -29,6 +30,28 @@ impl LanguageTag {
             canonical.push_str(&canonical_subtag(subtag));
         }
         Some(LanguageTag(canonical))
+    }
+
+    /// Parses a language typed by the user, more strictly than [`LanguageTag::parse`]: a primary
+    /// language of 2 or 3 letters, further subtags of 1 to 8 letters or digits (`en`, `ger`,
+    /// `pt-BR`, `zh-Hant`, `es-419`). Words such as "German" and `und` are refused.
+    pub fn from_input(input: &str) -> Result<LanguageTag, AppError> {
+        let input = input.trim();
+        let refused = || {
+            AppError::InvalidInput(format!(
+                "\"{input}\" is not a language code. Use a code such as en, de, ja or pt-BR."
+            ))
+        };
+        let mut subtags = input.split(['-', '_']);
+        let primary = subtags.next().unwrap_or_default();
+        let primary_ok =
+            (2..=3).contains(&primary.len()) && primary.chars().all(|c| c.is_ascii_alphabetic());
+        let rest_ok = subtags
+            .all(|s| (1..=8).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric()));
+        if !primary_ok || !rest_ok {
+            return Err(refused());
+        }
+        LanguageTag::parse(input).ok_or_else(refused)
     }
 
     /// A tag written in canonical form already (built-in defaults); `parse` for anything else.
@@ -177,6 +200,34 @@ mod tests {
         assert!(!tag("zh").covers(&tag("yue")));
         // A prefix of the text is not a prefix of the tag.
         assert!(!tag("de").covers(&tag("del")));
+    }
+
+    #[test]
+    fn typed_codes_are_checked() {
+        let ok = |s: &str| LanguageTag::from_input(s).map(|t| t.as_str().to_owned());
+        assert_eq!(ok(" EN ").ok().as_deref(), Some("en"));
+        assert_eq!(ok("ger").ok().as_deref(), Some("de"));
+        assert_eq!(ok("pt-br").ok().as_deref(), Some("pt-BR"));
+        assert_eq!(ok("zh_Hant").ok().as_deref(), Some("zh-Hant"));
+        assert_eq!(ok("es-419").ok().as_deref(), Some("es-419"));
+        for refused in [
+            "",
+            "und",
+            "German",
+            "d",
+            "de-",
+            "de--CH",
+            "e1",
+            "de-toolongsubtag",
+        ] {
+            assert!(
+                matches!(
+                    LanguageTag::from_input(refused),
+                    Err(AppError::InvalidInput(_))
+                ),
+                "{refused:?} should be refused"
+            );
+        }
     }
 
     #[test]

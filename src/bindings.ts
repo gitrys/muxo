@@ -22,6 +22,16 @@ export const commands = {
 	 *  skipped. Returns how many files are analysed again; the results arrive with `LibraryChanged`.
 	 */
 	reanalyzeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("reanalyze_files", { paths }, options)),
+	/**
+	 *  Sets the original language of listed files by hand (`null`: automatic again) and makes their
+	 *  proposals again. Returns how many of `paths` are listed.
+	 */
+	setOriginalLanguage: (paths: string[], language: string | null, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_original_language", { paths, language }, options)),
+	/**
+	 *  Sets the original language of a whole series by hand (`null`: automatic again); it also
+	 *  applies to episodes added later. Returns how many listed files belong to the series.
+	 */
+	setSeriesOriginalLanguage: (seriesKey: string, language: string | null, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_series_original_language", { seriesKey, language }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -85,7 +95,9 @@ export type AppError =
 /**  The user cancelled the action (e.g. a job). */
 { kind: "cancelled"; message: string } | 
 /**  The request does not fit the current state (e.g. cancelling a job that has finished). */
-{ kind: "invalidState"; message: string };
+{ kind: "invalidState"; message: string } | 
+/**  A value typed by the user that cannot be used (e.g. an unknown language code). */
+{ kind: "invalidInput"; message: string };
 
 /**  Name and version of the application. */
 export type AppInfo = {
@@ -240,6 +252,10 @@ export type LibraryFile_Deserialize = {
 	 *  from the path, not stored, so improved rules apply to saved lists too.
 	 */
 	series?: SeriesInfo_Deserialize | null,
+	/**  Original language set by hand for this file; wins over the series setting. */
+	originalLanguage?: LanguageTag | null,
+	/**  Original language set by hand for the file's series, if it is an episode. */
+	seriesLanguage?: LanguageTag | null,
 };
 
 export type LibraryFile_Serialize = {
@@ -252,6 +268,10 @@ export type LibraryFile_Serialize = {
 	 *  from the path, not stored, so improved rules apply to saved lists too.
 	 */
 	series: SeriesInfo_Serialize | null,
+	/**  Original language set by hand for this file; wins over the series setting. */
+	originalLanguage: LanguageTag | null,
+	/**  Original language set by hand for the file's series, if it is an episode. */
+	seriesLanguage: LanguageTag | null,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;

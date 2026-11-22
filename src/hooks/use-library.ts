@@ -182,6 +182,26 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Resolves to an error message for the picker, or `null` when the language was set. */
+  const setOriginalLanguage = useCallback(async (paths: string[], language: string | null) => {
+    try {
+      const result = await commands.setOriginalLanguage(paths, language);
+      return result.status === "ok" ? null : result.error.message;
+    } catch (e: unknown) {
+      return `Setting the original language failed: ${String(e)}`;
+    }
+  }, []);
+
+  /** Like `setOriginalLanguage`, for every episode of a series. */
+  const setSeriesOriginalLanguage = useCallback(async (seriesKey: string, language: string | null) => {
+    try {
+      const result = await commands.setSeriesOriginalLanguage(seriesKey, language);
+      return result.status === "ok" ? null : result.error.message;
+    } catch (e: unknown) {
+      return `Setting the original language failed: ${String(e)}`;
+    }
+  }, []);
+
   const revealFile = useCallback(async (path: string) => {
     setError(null);
     try {
@@ -204,6 +224,8 @@ export function useLibrary() {
     addFiles,
     removeFiles,
     reanalyzeFiles,
+    setOriginalLanguage,
+    setSeriesOriginalLanguage,
     revealFile,
   };
 }

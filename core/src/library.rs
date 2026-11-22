@@ -4,7 +4,7 @@
 //! Kept in memory and written through to the `library_files` table (D17), so the list and the
 //! analysis results survive a restart. Without a database (D16) it works in memory only.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
@@ -16,8 +16,9 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::ffprobe;
+use crate::language::LanguageTag;
 use crate::mkvmerge::Track;
-use crate::proposal::{self, Proposal};
+use crate::proposal::{self, GivenOriginal, Proposal};
 use crate::rules::RuleSet;
 use crate::series::{self, SeriesInfo};
 
@@ -26,7 +27,8 @@ static RULES: LazyLock<RuleSet> = LazyLock::new(RuleSet::default);
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "library_files",
-    steps: &["CREATE TABLE library_files (
+    steps: &[
+        "CREATE TABLE library_files (
         path TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
         position INTEGER NOT NULL,
@@ -36,6 +38,19 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         file_size INTEGER,
         file_modified INTEGER,
         added_at INTEGER NOT NULL
+    );",
+        // v2: original language set by hand (MVP 3c-1).
+        "ALTER TABLE library_files ADD COLUMN original_language TEXT;",
+    ],
+};
+
+/// Original languages set by hand for a whole series, by series key (D18); kept when the
+/// episodes are removed, so they apply again when added later.
+pub const SERIES_MIGRATIONS: TableMigrations = TableMigrations {
+    table: "series_languages",
+    steps: &["CREATE TABLE series_languages (
+        series_key TEXT PRIMARY KEY NOT NULL,
+        language TEXT NOT NULL
     );"],
 };
 
@@ -63,8 +78,8 @@ pub enum FileStatus {
 
 impl FileStatus {
     /// An analysed file with its tracks and the proposal for them.
-    fn ready(tracks: Vec<Track>) -> FileStatus {
-        let proposal = proposal::propose(&tracks, &RULES);
+    fn ready(tracks: Vec<Track>, given: Option<GivenOriginal>) -> FileStatus {
+        let proposal = proposal::propose_with(&tracks, &RULES, given);
         FileStatus::Ready { tracks, proposal }
     }
 
@@ -88,6 +103,35 @@ pub struct LibraryFile {
     /// Show, season and episode when the file is an episode (D18); `None` for a movie. Derived
     /// from the path, not stored, so improved rules apply to saved lists too.
     pub series: Option<SeriesInfo>,
+    /// Original language set by hand for this file; wins over the series setting.
+    pub original_language: Option<LanguageTag>,
+    /// Original language set by hand for the file's series, if it is an episode.
+    pub series_language: Option<LanguageTag>,
+}
+
+impl LibraryFile {
+    /// The original language set by hand, for the proposal: the file's own, else its series'.
+    fn given_original(&self) -> Option<GivenOriginal> {
+        if let Some(language) = &self.original_language {
+            return Some(GivenOriginal {
+                language: language.clone(),
+                reason: "Set by you for this file".to_owned(),
+            });
+        }
+        let series = self.series.as_ref()?;
+        Some(GivenOriginal {
+            language: self.series_language.clone()?,
+            reason: format!("Set by you for the series {}", series.name),
+        })
+    }
+
+    /// Makes the proposal again, after the original language changed.
+    fn refresh_proposal(&mut self) {
+        let given = self.given_original();
+        if let FileStatus::Ready { tracks, proposal } = &mut self.status {
+            *proposal = proposal::propose_with(tracks, &RULES, given);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
@@ -135,6 +179,8 @@ pub struct Added {
 #[derive(Debug, Default)]
 pub struct Library {
     files: Vec<LibraryFile>,
+    /// Original languages set by hand for whole series, by series key.
+    series_languages: HashMap<String, LanguageTag>,
     db: Option<Arc<Db>>,
     /// Last failure to save; shown in every snapshot until a later save succeeds.
     warning: Option<String>,
@@ -173,12 +219,13 @@ impl Library {
     /// files are set to pending and returned for analysis. Files that no longer exist become
     /// `Missing`. The new states are saved.
     pub fn load(db: Arc<Db>) -> Result<(Library, Vec<PathBuf>), AppError> {
-        let rows = db.read(|c| {
+        let (rows, stored_series) = db.read(|c| {
             let mut statement = c.prepare(
-                "SELECT path, name, status, tracks, error, file_size, file_modified
+                "SELECT path, name, status, tracks, error, file_size, file_modified,
+                        original_language
                  FROM library_files ORDER BY position",
             )?;
-            statement
+            let rows = statement
                 .query_map([], |r| {
                     Ok(StoredRow {
                         path: r.get(0)?,
@@ -188,19 +235,56 @@ impl Library {
                         error: r.get(4)?,
                         size: r.get(5)?,
                         modified_ms: r.get(6)?,
+                        original_language: r.get(7)?,
                     })
                 })?
-                .collect::<rusqlite::Result<Vec<_>>>()
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut statement = c.prepare("SELECT series_key, language FROM series_languages")?;
+            let series = statement
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((rows, series))
         })?;
+
+        // Stored languages were checked when set; one that no longer parses is reported.
+        let mut unreadable = Vec::new();
+        let mut series_languages = HashMap::new();
+        for (key, code) in stored_series {
+            match LanguageTag::parse(&code) {
+                Some(language) => {
+                    series_languages.insert(key, language);
+                }
+                None => unreadable.push(code),
+            }
+        }
 
         let mut files = Vec::with_capacity(rows.len());
         let mut to_analyze = Vec::new();
         let mut changed = Vec::new();
         for row in rows {
             let path = PathBuf::from(&row.path);
-            let status = match FileStamp::of(&path) {
+            let series = series::detect(&path);
+            let original_language = row.original_language.as_deref().and_then(|code| {
+                let language = LanguageTag::parse(code);
+                if language.is_none() {
+                    unreadable.push(code.to_owned());
+                }
+                language
+            });
+            let series_language = series
+                .as_ref()
+                .and_then(|s| series_languages.get(&s.key).cloned());
+            let mut file = LibraryFile {
+                series,
+                path: row.path.clone(),
+                name: row.name.clone(),
+                status: FileStatus::Pending,
+                original_language,
+                series_language,
+            };
+            file.status = match FileStamp::of(&path) {
                 None => FileStatus::Missing,
-                Some(now) => match row.stored_status(now) {
+                Some(now) => match row.stored_status(now, file.given_original()) {
                     Some(status) => status,
                     None => {
                         to_analyze.push(path.clone());
@@ -208,15 +292,10 @@ impl Library {
                     }
                 },
             };
-            if status.key() != row.status {
-                changed.push((row.path.clone(), status.clone()));
+            if file.status.key() != row.status {
+                changed.push((row.path, file.status.clone()));
             }
-            files.push(LibraryFile {
-                series: series::detect(&path),
-                path: row.path,
-                name: row.name,
-                status,
-            });
+            files.push(file);
         }
 
         db.write(|t| {
@@ -226,11 +305,18 @@ impl Library {
             Ok(())
         })?;
 
+        let warning = (!unreadable.is_empty()).then(|| {
+            format!(
+                "Stored original languages could not be read and are ignored: {}.",
+                unreadable.join(", ")
+            )
+        });
         Ok((
             Library {
                 files,
+                series_languages,
                 db: Some(db),
-                warning: None,
+                warning,
             },
             to_analyze,
         ))
@@ -264,11 +350,17 @@ impl Library {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| key.clone());
+            let series = series::detect(&path);
+            let series_language = series
+                .as_ref()
+                .and_then(|s| self.series_languages.get(&s.key).cloned());
             self.files.push(LibraryFile {
                 path: key.clone(),
                 name: name.clone(),
                 status: FileStatus::Pending,
-                series: series::detect(&path),
+                series,
+                original_language: None,
+                series_language,
             });
             new_rows.push((key, name));
             added.added += 1;
@@ -313,7 +405,7 @@ impl Library {
             return false;
         };
         file.status = match result {
-            Ok(tracks) => FileStatus::ready(tracks),
+            Ok(tracks) => FileStatus::ready(tracks, file.given_original()),
             Err(error) => FileStatus::Failed { error },
         };
         let (tracks, error) = match &file.status {
@@ -337,6 +429,82 @@ impl Library {
             )
         });
         true
+    }
+
+    /// True if a listed file belongs to the series with this key.
+    pub fn has_series(&self, key: &str) -> bool {
+        self.files
+            .iter()
+            .any(|f| f.series.as_ref().is_some_and(|s| s.key == key))
+    }
+
+    /// Sets (`Some`) or clears (`None`) the original language of the listed files among `paths`
+    /// and makes their proposals again. Returns how many were listed.
+    pub fn set_original_language(
+        &mut self,
+        paths: &[String],
+        language: Option<LanguageTag>,
+    ) -> usize {
+        let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let mut changed = Vec::new();
+        for file in self
+            .files
+            .iter_mut()
+            .filter(|f| paths.contains(f.path.as_str()))
+        {
+            file.original_language = language.clone();
+            file.refresh_proposal();
+            changed.push(file.path.clone());
+        }
+        let code = language.as_ref().map(LanguageTag::as_str);
+        if !changed.is_empty() {
+            self.save(|t| {
+                for path in &changed {
+                    t.execute(
+                        "UPDATE library_files SET original_language = ?2 WHERE path = ?1",
+                        params![path, code],
+                    )?;
+                }
+                Ok(())
+            });
+        }
+        changed.len()
+    }
+
+    /// Sets (`Some`) or clears (`None`) the original language of a whole series (by series key).
+    /// It applies to every listed episode without its own setting, and to episodes added later.
+    /// Returns how many listed files belong to the series.
+    pub fn set_series_language(&mut self, key: &str, language: Option<LanguageTag>) -> usize {
+        match &language {
+            Some(language) => {
+                self.series_languages
+                    .insert(key.to_owned(), language.clone());
+            }
+            None => {
+                self.series_languages.remove(key);
+            }
+        }
+        let mut episodes = 0;
+        for file in &mut self.files {
+            if file.series.as_ref().is_some_and(|s| s.key == key) {
+                file.series_language = language.clone();
+                file.refresh_proposal();
+                episodes += 1;
+            }
+        }
+        let code = language.as_ref().map(LanguageTag::as_str);
+        self.save(|t| {
+            match code {
+                Some(code) => t.execute(
+                    "INSERT INTO series_languages (series_key, language) VALUES (?1, ?2)
+                     ON CONFLICT(series_key) DO UPDATE SET language = excluded.language",
+                    params![key, code],
+                )?,
+                None => t.execute("DELETE FROM series_languages WHERE series_key = ?1", [key])?,
+            };
+            Ok(())
+        });
+        episodes
     }
 
     /// Drops the results of the listed files among `paths` and returns those to analyse again, in
@@ -429,12 +597,13 @@ struct StoredRow {
     error: Option<String>,
     size: Option<i64>,
     modified_ms: Option<i64>,
+    original_language: Option<String>,
 }
 
 impl StoredRow {
     /// The stored result if it is complete, the file is unchanged and the result is not a failure
     /// worth another try; `None` means "analyse again".
-    fn stored_status(&self, now: FileStamp) -> Option<FileStatus> {
+    fn stored_status(&self, now: FileStamp, given: Option<GivenOriginal>) -> Option<FileStatus> {
         let stored = FileStamp {
             size: u64::try_from(self.size?).ok()?,
             modified_ms: self.modified_ms?,
@@ -445,6 +614,7 @@ impl StoredRow {
         match self.status.as_str() {
             "ready" => Some(FileStatus::ready(
                 serde_json::from_str(self.tracks.as_deref()?).ok()?,
+                given,
             )),
             "failed" => {
                 let error: AppError = serde_json::from_str(self.error.as_deref()?).ok()?;

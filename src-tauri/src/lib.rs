@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::db::Db;
 use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
+use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::scan::SkippedPath;
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
@@ -130,6 +131,62 @@ fn reanalyze_files(
     let queued = count(to_analyze.len());
     start_analysis(&app, &jobs, library, to_analyze);
     Ok(queued)
+}
+
+/// Sets the original language of listed files by hand (`null`: automatic again) and makes their
+/// proposals again. Returns how many of `paths` are listed.
+#[tauri::command]
+#[specta::specta]
+fn set_original_language(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    paths: Vec<String>,
+    language: Option<String>,
+) -> Result<u32, AppError> {
+    let language = language
+        .as_deref()
+        .map(LanguageTag::from_input)
+        .transpose()?;
+    let (listed, snapshot) = {
+        let mut guard = library::lock(&library);
+        (
+            guard.set_original_language(&paths, language),
+            guard.snapshot(),
+        )
+    };
+    emit_library(&app, snapshot);
+    Ok(count(listed))
+}
+
+/// Sets the original language of a whole series by hand (`null`: automatic again); it also
+/// applies to episodes added later. Returns how many listed files belong to the series.
+#[tauri::command]
+#[specta::specta]
+fn set_series_original_language(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    series_key: String,
+    language: Option<String>,
+) -> Result<u32, AppError> {
+    let language = language
+        .as_deref()
+        .map(LanguageTag::from_input)
+        .transpose()?;
+    let (episodes, snapshot) = {
+        let mut guard = library::lock(&library);
+        // The key comes from the frontend: only series of listed files.
+        if !guard.has_series(&series_key) {
+            return Err(AppError::InvalidState(format!(
+                "No listed file belongs to the series \"{series_key}\"."
+            )));
+        }
+        (
+            guard.set_series_language(&series_key, language),
+            guard.snapshot(),
+        )
+    };
+    emit_library(&app, snapshot);
+    Ok(count(episodes))
 }
 
 /// Shows a listed file in the system's file manager.
@@ -302,6 +359,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             add_paths,
             remove_files,
             reanalyze_files,
+            set_original_language,
+            set_series_original_language,
             reveal_file,
             tool_status,
             jobs_snapshot,

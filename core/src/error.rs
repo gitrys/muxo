@@ -32,4 +32,7 @@ pub enum AppError {
     /// The request does not fit the current state (e.g. cancelling a job that has finished).
     #[error("{0}")]
     InvalidState(String),
+    /// A value typed by the user that cannot be used (e.g. an unknown language code).
+    #[error("{0}")]
+    InvalidInput(String),
 }

@@ -50,9 +50,26 @@ pub struct Proposal {
     pub tracks: Vec<TrackProposal>,
 }
 
-/// Proposes what to do with `tracks` (in file order) under `rules`.
+/// An original language from outside the file (set by hand; later TMDB) and where it comes from,
+/// e.g. "Set by you for this file".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenOriginal {
+    pub language: LanguageTag,
+    pub reason: String,
+}
+
+/// Proposes what to do with `tracks` (in file order) under `rules`; the original language comes
+/// from the file's Original flag.
 pub fn propose(tracks: &[Track], rules: &RuleSet) -> Proposal {
-    let (original, original_reason) = original_language(tracks);
+    propose_with(tracks, rules, None)
+}
+
+/// Like [`propose`]; a `given` original language wins over the file's Original flag.
+pub fn propose_with(tracks: &[Track], rules: &RuleSet, given: Option<GivenOriginal>) -> Proposal {
+    let (original, original_reason) = match given {
+        Some(given) => (Some(given.language), given.reason),
+        None => original_language(tracks),
+    };
     let (profile, profile_reason) = choose_profile(rules, original.as_ref());
     let cue_hints = forced_by_cues(tracks, rules.forced_by_cues);
 
@@ -1014,5 +1031,43 @@ mod tests {
         assert_eq!(kept_ids(&p), [0, 1]);
         assert!(get(&p, 1).default.value);
         assert_eq!(get(&p, 1).default.reason, None);
+    }
+
+    #[test]
+    fn a_given_original_language_wins_over_the_flag() {
+        let given = GivenOriginal {
+            language: LanguageTag::parse("de").unwrap(),
+            reason: "Set by you for this file".to_owned(),
+        };
+        let tracks = [video(), original_audio(1, "en"), audio(2, "de")];
+        let p = propose_with(&tracks, &RuleSet::default(), Some(given));
+        assert_eq!(
+            p.original_language.as_ref().map(LanguageTag::as_str),
+            Some("de")
+        );
+        assert_eq!(p.original_language_reason, "Set by you for this file");
+        assert_eq!(p.profile.as_deref(), Some("German original"));
+        // The English track with the Original flag goes: the given language decides.
+        assert_eq!(kept_ids(&p), [0, 2]);
+        assert!(!get(&p, 1).keep);
+        assert!(get(&p, 2).original.value);
+    }
+
+    #[test]
+    fn a_given_original_language_fills_the_original_slot() {
+        let given = GivenOriginal {
+            language: LanguageTag::parse("en").unwrap(),
+            reason: "Set by you for the series Test Show".to_owned(),
+        };
+        // No Original flag: without the given language the fallback would keep German only.
+        let tracks = [video(), audio(1, "en"), audio(2, "de")];
+        let p = propose_with(&tracks, &RuleSet::default(), Some(given));
+        assert_eq!(p.profile.as_deref(), Some("English original"));
+        assert_eq!(kept_ids(&p), [0, 1, 2]);
+        assert!(get(&p, 1).original.value);
+        assert_eq!(
+            get(&p, 1).original.reason.as_deref(),
+            Some("The track is in the original language (en)")
+        );
     }
 }

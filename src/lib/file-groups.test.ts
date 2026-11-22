@@ -3,7 +3,14 @@ import type { LibraryFile_Serialize, SeriesInfo_Serialize } from "@/bindings";
 import { episodeCode, groupFiles, matchesQuery, seasonLabel, visibleOrder } from "./file-groups";
 
 function file(name: string, series: SeriesInfo_Serialize | null = null): LibraryFile_Serialize {
-  return { path: `/media/${name}`, name, status: { status: "pending" }, series };
+  return {
+    path: `/media/${name}`,
+    name,
+    status: { status: "pending" },
+    series,
+    originalLanguage: null,
+    seriesLanguage: null,
+  };
 }
 
 function episode(

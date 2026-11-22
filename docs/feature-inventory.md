@@ -60,8 +60,8 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 |---|---|---|---|---|
 | 4.1 | Titel automatisch bei TMDB finden, Originalsprache übernehmen | `find-tmdb-match`, `get-original-language` | MVP | D10 |
 | 4.2 | Auswahldialog: TMDB-Suche nach Titel, Trefferliste mit Poster, Sprache direkt wählen | `language-selection-modal.tsx` | MVP | Korrektur laut Brief |
-| 4.3 | Originalsprache für eine ganze Serie oder Staffel setzen | `main-inspector.tsx`, `series-language-resolve.ts` | MVP | |
-| 4.4 | Originalsprache für die Auswahl setzen (Kontextmenü) | `queue-row-menu.tsx` | MVP | |
+| 4.3 | Originalsprache für eine ganze Serie oder Staffel setzen | `main-inspector.tsx`, `series-language-resolve.ts` | MVP | Von Hand in 3c-1 (D22, Nachtrag); gilt auch für später hinzugefügte Folgen |
+| 4.4 | Originalsprache für die Auswahl setzen (Kontextmenü) | `queue-row-menu.tsx` | MVP | Von Hand für die Mehrfachauswahl in 3c-1 (D22, Nachtrag) |
 | 4.5 | TMDB-Cache mit Höchstalter und Anfragebegrenzung | `tmdb`-Config (`cache_max_age_days`, `max_requests_per_second`) | MVP | Cache in SQLite |
 | 4.6 | TMDB-API-Key verwalten | `set-tmdb-api-key`, `tmdb-card.tsx` | MVP | über `keyring` |
 
