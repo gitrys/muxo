@@ -1135,3 +1135,15 @@ fn the_output_folder_is_checked_and_saved() {
     memory.set_output_dir(&target.to_string_lossy()).unwrap();
     assert_eq!(memory.output_dir(), Some(target.as_path()));
 }
+
+#[test]
+fn a_listed_file_is_found_without_copying_the_list() {
+    let dir = TempDir::new("library-file");
+    let files = media(&dir.0);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.add_pending(files.to_vec());
+    let found = library.file(&key(&files[1])).unwrap();
+    assert_eq!(found.path, key(&files[1]));
+    assert!(library.file("not listed.mkv").is_none());
+    assert_eq!(library.files().len(), files.len());
+}

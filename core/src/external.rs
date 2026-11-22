@@ -116,6 +116,52 @@ pub fn sidecars_of(video: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// What adding several subtitle files to a video did (D34).
+#[derive(Debug, Default)]
+pub struct Imported {
+    /// Copied and read, with IDs counted on from `next`.
+    pub added: Vec<ExternalSubtitle>,
+    /// Added before (or twice in the list): left alone.
+    pub known: Vec<PathBuf>,
+    /// Not added, with the reason.
+    pub failed: Vec<(PathBuf, AppError)>,
+}
+
+/// Adds the subtitle files `originals` to `video`: each one not added yet (by its path, in
+/// `known` or earlier in the list) is copied and read with the next free ID from `next` on. The
+/// one way both the automatic pick-up and "Add subtitle…" take files (ta_06 B1).
+pub fn import_all(
+    mkvmerge: &Path,
+    root: &Path,
+    video: &Path,
+    originals: &[PathBuf],
+    known: &[ExternalSubtitle],
+    next: u32,
+) -> Imported {
+    let mut imported = Imported::default();
+    let mut next = next;
+    for original in originals {
+        let key = original.to_string_lossy();
+        let seen = known.iter().any(|e| e.original == key)
+            || imported.added.iter().any(|e| e.original == key);
+        if seen {
+            imported.known.push(original.clone());
+            continue;
+        }
+        match import(mkvmerge, root, video, original, next) {
+            Ok(subtitle) => {
+                imported.added.push(subtitle);
+                next = next.saturating_add(1);
+            }
+            Err(error) => {
+                log::warn!("The subtitle {} was not added: {error}", original.display());
+                imported.failed.push((original.clone(), error));
+            }
+        }
+    }
+    imported
+}
+
 /// Copies `original` into the folder of `video` and reads the copy: one subtitle track, with
 /// language and flags from the file name and the cues counted. On a failure the copy is removed
 /// again.

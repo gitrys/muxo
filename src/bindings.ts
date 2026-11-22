@@ -192,6 +192,8 @@ export const events = {
 };
 
 /* Constants */
+export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
@@ -371,7 +373,12 @@ export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
 
 export type FileStatus_Deserialize = 
 /**  Added, not analysed yet. */
-{ status: "pending" } | { status: "ready"; tracks: Track_Deserialize[]; 
+{ status: "pending" } | { status: "ready"; 
+/**
+ *  The file's own tracks, then those of its added subtitle files (D34). Only the own ones
+ *  are stored; tell them apart with [`Track::is_own`].
+ */
+tracks: Track_Deserialize[]; 
 /**
  *  What to do with the tracks (D22). Computed from the tracks, never stored, so changed
  *  rules apply to saved lists too.
@@ -382,7 +389,12 @@ proposal: Proposal_Deserialize } | { status: "failed"; error: AppError } |
 
 export type FileStatus_Serialize = 
 /**  Added, not analysed yet. */
-{ status: "pending" } | { status: "ready"; tracks: Track_Serialize[]; 
+{ status: "pending" } | { status: "ready"; 
+/**
+ *  The file's own tracks, then those of its added subtitle files (D34). Only the own ones
+ *  are stored; tell them apart with [`Track::is_own`].
+ */
+tracks: Track_Serialize[]; 
 /**
  *  What to do with the tracks (D22). Computed from the tracks, never stored, so changed
  *  rules apply to saved lists too.

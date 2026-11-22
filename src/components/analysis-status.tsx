@@ -1,15 +1,12 @@
 import { CircleAlert, LoaderCircle, RotateCcw, X } from "lucide-react";
-import type { Job_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-/** Job kind of the analysis (core: analysis::JOB_KIND). */
-export const ANALYSIS_KIND = "analyze-files";
-
 /** The newest analysis job, if any (the backend sends jobs newest first). */
 export function latestAnalysis(jobs: Job_Serialize[]): Job_Serialize | undefined {
-  return jobs.find((job) => job.kind === ANALYSIS_KIND);
+  return jobs.find((job) => job.kind === JOB_KINDS.analysis);
 }
 
 export function isActive(job: Job_Serialize | undefined): boolean {

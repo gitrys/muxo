@@ -1,10 +1,7 @@
 import { CircleAlert, Info, LoaderCircle, RotateCcw, X } from "lucide-react";
-import type { Job_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
-
-/** Job kind of the TMDB lookup (core: tmdb::JOB_KIND, D29). */
-export const TMDB_KIND = "tmdb-lookup";
 
 /**
  * The newest TMDB lookup (D29): while it runs, its progress with Cancel; after a failure (key
@@ -19,7 +16,7 @@ export function TmdbStatus({
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
 }) {
-  const job = jobs.find((j) => j.kind === TMDB_KIND);
+  const job = jobs.find((j) => j.kind === JOB_KINDS.tmdbLookup);
   if (job === undefined) return null;
   if (job.state === "queued" || job.state === "running") {
     return (

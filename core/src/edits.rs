@@ -137,7 +137,7 @@ struct TrackPrint {
 fn fingerprint(tracks: &[Track]) -> Vec<TrackPrint> {
     tracks
         .iter()
-        .filter(|t| t.external.is_none())
+        .filter(|t| t.is_own())
         .map(|t| TrackPrint {
             id: t.id,
             kind: t.kind,

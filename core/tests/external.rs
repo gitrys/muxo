@@ -381,3 +381,44 @@ fn a_missing_copy_stops_the_remux_and_removing_deletes_only_the_copy() {
     external::remove_folder(setup.store.root(), &setup.film);
     assert!(!folder.exists());
 }
+
+#[test]
+fn import_all_takes_each_file_once_counts_ids_on_and_names_failures() {
+    let setup = setup("external-import-all");
+    let media = setup.film.parent().unwrap().to_path_buf();
+    let notes = media.join("notes.txt");
+    fs::write(&notes, b"not a subtitle").unwrap();
+    let de = media.join("Film (2020).de.forced.srt");
+    let en = media.join("Film (2020).en.sdh.ass");
+    let originals = vec![de.clone(), de.clone(), notes.clone(), en.clone()];
+
+    let imported = external::import_all(
+        &mkvmerge_path(),
+        setup.store.root(),
+        &setup.film,
+        &originals,
+        &[],
+        1000,
+    );
+    let ids: Vec<u32> = imported.added.iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec![1000, 1001]);
+    assert_eq!(
+        imported.known,
+        vec![de.clone()],
+        "the second de is the same file"
+    );
+    assert_eq!(imported.failed.len(), 1);
+    assert_eq!(imported.failed[0].0, notes);
+
+    // With those added, the same list adds nothing.
+    let again = external::import_all(
+        &mkvmerge_path(),
+        setup.store.root(),
+        &setup.film,
+        &[de.clone(), en.clone()],
+        &imported.added,
+        1002,
+    );
+    assert!(again.added.is_empty());
+    assert_eq!(again.known, vec![de, en]);
+}

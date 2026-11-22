@@ -201,19 +201,13 @@ impl JobKind for QuickEditKind {
         context.check_cancelled()?;
         let (name, tracks, proposal) = {
             let library = library::lock(&self.library);
-            let file = library
-                .snapshot()
-                .files
-                .into_iter()
-                .find(|f| f.path == params.path)
-                .ok_or_else(|| {
-                    AppError::InvalidState(format!(
-                        "{} is no longer in the file list.",
-                        params.path
-                    ))
-                })?;
-            match file.status {
-                FileStatus::Ready { tracks, proposal } => (file.name, tracks, proposal),
+            let file = library.file(&params.path).ok_or_else(|| {
+                AppError::InvalidState(format!("{} is no longer in the file list.", params.path))
+            })?;
+            match &file.status {
+                FileStatus::Ready { tracks, proposal } => {
+                    (file.name.clone(), tracks.clone(), proposal.clone())
+                }
                 _ => {
                     return Err(AppError::InvalidState(format!(
                         "{} is not analysed, so it cannot be edited in place. Re-analyse it first.",
@@ -261,10 +255,9 @@ pub fn enqueue_quick_edit(
     library: &Library,
     paths: &[String],
 ) -> Result<RemuxStarted, AppError> {
-    let files = library.snapshot().files;
     let mut started = RemuxStarted::default();
     for path in paths {
-        let Some(file) = files.iter().find(|f| &f.path == path) else {
+        let Some(file) = library.file(path) else {
             started.skipped.push(SkippedRemux {
                 name: path.clone(),
                 reason: "not in the file list".to_owned(),

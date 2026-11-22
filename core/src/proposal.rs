@@ -143,7 +143,7 @@ pub fn writes_change(proposed: &TrackProposal, track: &Track) -> bool {
 /// Whether Quick-Edit can write `proposed` (in the proposed order) into a file with `tracks`.
 fn quick_edit_of(proposed: &[TrackProposal], tracks: &[&Track]) -> QuickEdit {
     let track_of = |id: u32| tracks.iter().find(|t| t.id == id).copied();
-    let is_external = |p: &TrackProposal| track_of(p.id).is_some_and(|t| t.external.is_some());
+    let is_external = |p: &TrackProposal| track_of(p.id).is_some_and(|t| !t.is_own());
     // Added subtitles (D34) are not in the file: they neither count as removed nor as moved.
     let own: Vec<&TrackProposal> = proposed.iter().filter(|p| !is_external(p)).collect();
     let changed = own

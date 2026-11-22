@@ -72,6 +72,14 @@ pub struct Track {
     pub external: Option<ExternalSource>,
 }
 
+impl Track {
+    /// A track of the file itself, not of a subtitle file added to it (D34): only these are stored
+    /// as the file's tracks and addressed as `0:<id>` by mkvmerge (ta_06 B9).
+    pub fn is_own(&self) -> bool {
+        self.external.is_none()
+    }
+}
+
 /// Where an added subtitle track comes from (D34).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

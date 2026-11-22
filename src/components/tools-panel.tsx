@@ -10,20 +10,18 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import type {
-  Job_Serialize,
-  PackageStatus_Serialize,
-  ProgramStatus_Serialize,
-  ToolPackage,
-  ToolSource,
-  ToolsStatus_Serialize,
+import {
+  JOB_KINDS,
+  type Job_Serialize,
+  type PackageStatus_Serialize,
+  type ProgramStatus_Serialize,
+  type ToolPackage,
+  type ToolSource,
+  type ToolsStatus_Serialize,
 } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-
-/** Job kind of tool installations (core: tool_install::JOB_KIND); the subject is the package. */
-const TOOL_INSTALL_KIND = "tool-install";
 
 type JobActions = {
   /** Newest first, as the backend sends them. */
@@ -178,7 +176,7 @@ function InstallArea({
   onCancel,
   onRetry,
 }: { pkg: PackageStatus_Serialize } & JobActions) {
-  const job = jobs.find((j) => j.kind === TOOL_INSTALL_KIND && j.subject === pkg.package);
+  const job = jobs.find((j) => j.kind === JOB_KINDS.toolInstall && j.subject === pkg.package);
   const active = job && (job.state === "queued" || job.state === "running");
 
   if (job && active) {

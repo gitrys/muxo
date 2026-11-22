@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  JOB_KINDS,
   commands,
   type Job_Serialize,
   type LibraryFile_Serialize,
@@ -757,7 +758,7 @@ function useRemuxFinished(
 /** Checks the tools again whenever a tool installation job newly succeeds. */
 function useRecheckAfterInstall(jobs: Job_Serialize[], check: () => void) {
   const succeeded = jobs
-    .filter((job) => job.kind === "tool-install" && job.state === "succeeded")
+    .filter((job) => job.kind === JOB_KINDS.toolInstall && job.state === "succeeded")
     .map((job) => job.id);
   const key = succeeded.join(",");
   const seen = useRef<Set<number>>(new Set());

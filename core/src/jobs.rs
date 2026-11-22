@@ -20,6 +20,26 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 
+/// The names of the job kinds, given to the window as a constant of the bindings (ta_06 B2), so
+/// the window finds its jobs by the same names the kinds have here.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobKinds {
+    pub analysis: &'static str,
+    pub remux: &'static str,
+    pub quick_edit: &'static str,
+    pub tmdb_lookup: &'static str,
+    pub tool_install: &'static str,
+}
+
+pub const JOB_KINDS: JobKinds = JobKinds {
+    analysis: crate::analysis::JOB_KIND,
+    remux: crate::remux::JOB_KIND,
+    quick_edit: crate::quick_edit::JOB_KIND,
+    tmdb_lookup: crate::tmdb::JOB_KIND,
+    tool_install: crate::tool_install::JOB_KIND,
+};
+
 // A panicking job must fail on its own instead of ending the app, which needs unwinding:
 // `catch_unwind` catches nothing when panics abort. Tests cannot see this because Cargo always
 // builds tests with unwinding, so the build checks it instead (D20).

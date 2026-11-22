@@ -102,6 +102,8 @@ pub enum FileStatus {
     /// Added, not analysed yet.
     Pending,
     Ready {
+        /// The file's own tracks, then those of its added subtitle files (D34). Only the own ones
+        /// are stored; tell them apart with [`Track::is_own`].
         tracks: Vec<Track>,
         /// What to do with the tracks (D22). Computed from the tracks, never stored, so changed
         /// rules apply to saved lists too.
@@ -170,7 +172,7 @@ pub struct LibraryFile {
 /// The file's own tracks followed by those of its added subtitles (D34), each marked missing
 /// when its copy is gone.
 fn with_external(own: Vec<Track>, external: &[ExternalSubtitle]) -> Vec<Track> {
-    let mut tracks: Vec<Track> = own.into_iter().filter(|t| t.external.is_none()).collect();
+    let mut tracks: Vec<Track> = own.into_iter().filter(Track::is_own).collect();
     tracks.extend(external.iter().map(ExternalSubtitle::current_track));
     tracks
 }
@@ -603,6 +605,16 @@ impl Library {
         ))
     }
 
+    /// The listed file `path`, without copying the list (ta_06 B4).
+    pub fn file(&self, path: &str) -> Option<&LibraryFile> {
+        self.files.iter().find(|f| f.path == path)
+    }
+
+    /// The listed files in list order.
+    pub fn files(&self) -> &[LibraryFile] {
+        &self.files
+    }
+
     pub fn snapshot(&self) -> LibrarySnapshot {
         LibrarySnapshot {
             files: self.files.clone(),
@@ -761,7 +773,7 @@ impl Library {
         let (tracks, error) = match &file.status {
             // Only the file's own tracks; the added subtitles are stored on their own (D34).
             FileStatus::Ready { tracks, .. } => {
-                let own: Vec<&Track> = tracks.iter().filter(|t| t.external.is_none()).collect();
+                let own: Vec<&Track> = tracks.iter().filter(|t| t.is_own()).collect();
                 (serde_json::to_string(&own).ok(), None)
             }
             FileStatus::Failed { error } => (None, serde_json::to_string(error).ok()),

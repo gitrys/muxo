@@ -154,31 +154,23 @@ fn import_sidecars(
     mkvmerge: &Path,
     video: &Path,
 ) -> Option<(Vec<ExternalSubtitle>, Vec<String>)> {
-    let (known, mut next) = library::lock(library)
+    let (known, next) = library::lock(library)
         .externals_of(&video.to_string_lossy())
         .ok()?;
-    let mut added = Vec::new();
-    let mut failed = Vec::new();
-    for original in external::sidecars_of(video) {
-        let original_key = original.to_string_lossy();
-        if known.iter().any(|e| e.original == original_key) {
-            continue;
-        }
-        match external::import(mkvmerge, store.root(), video, &original, next) {
-            Ok(subtitle) => {
-                added.push(subtitle);
-                next += 1;
-            }
-            Err(e) => {
-                let name = original
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned());
-                log::warn!("The subtitle {} was not added: {e}", original.display());
-                failed.push(format!("{}: {e}", name.unwrap_or_default()));
-            }
-        }
-    }
-    Some((added, failed))
+    let sidecars = external::sidecars_of(video);
+    let imported = external::import_all(mkvmerge, store.root(), video, &sidecars, &known, next);
+    // Those added before are passed over quietly: picked up again on each analysis.
+    let failed = imported
+        .failed
+        .iter()
+        .map(|(original, error)| {
+            let name = original
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned());
+            format!("{}: {error}", name.unwrap_or_default())
+        })
+        .collect();
+    Some((imported.added, failed))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

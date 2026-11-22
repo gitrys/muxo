@@ -43,11 +43,8 @@ pub fn arguments(
         .filter(|p| p.keep)
         .filter_map(|p| Some((p, tracks.iter().find(|t| t.id == p.id)?)))
         .collect();
-    let own: Vec<(&TrackProposal, &Track)> = kept
-        .iter()
-        .filter(|(_, t)| t.external.is_none())
-        .copied()
-        .collect();
+    let own: Vec<(&TrackProposal, &Track)> =
+        kept.iter().filter(|(_, t)| t.is_own()).copied().collect();
     // The inputs after the source, numbered in the proposed order.
     let added: Vec<(&TrackProposal, &Track, &ExternalSource)> = kept
         .iter()
@@ -365,19 +362,13 @@ impl JobKind for RemuxKind {
         // The proposal as it is now: changes are locked while the job is queued or running.
         let (name, tracks, proposal) = {
             let library = library::lock(&self.library);
-            let file = library
-                .snapshot()
-                .files
-                .into_iter()
-                .find(|f| f.path == params.path)
-                .ok_or_else(|| {
-                    AppError::InvalidState(format!(
-                        "{} is no longer in the file list.",
-                        params.path
-                    ))
-                })?;
-            match file.status {
-                FileStatus::Ready { tracks, proposal } => (file.name, tracks, proposal),
+            let file = library.file(&params.path).ok_or_else(|| {
+                AppError::InvalidState(format!("{} is no longer in the file list.", params.path))
+            })?;
+            match &file.status {
+                FileStatus::Ready { tracks, proposal } => {
+                    (file.name.clone(), tracks.clone(), proposal.clone())
+                }
                 _ => {
                     return Err(AppError::InvalidState(format!(
                         "{} is not analysed, so it cannot be remuxed. Re-analyse it first.",
@@ -460,12 +451,12 @@ pub struct RemuxStarted {
 /// running (those are left out quietly, not reported as skipped).
 pub fn ready_to_remux(jobs: &JobManager, library: &Library) -> Result<Vec<String>, AppError> {
     let mut ready = Vec::new();
-    for file in library.snapshot().files {
+    for file in library.files() {
         if matches!(file.status, FileStatus::Ready { .. })
             && file.remuxed.is_none()
             && busy_reason(jobs, &file.path)?.is_none()
         {
-            ready.push(file.path);
+            ready.push(file.path.clone());
         }
     }
     Ok(ready)
@@ -479,10 +470,9 @@ pub fn enqueue_remux(
     output_dir: &Path,
     paths: &[String],
 ) -> Result<RemuxStarted, AppError> {
-    let files = library.snapshot().files;
     let mut started = RemuxStarted::default();
     for path in paths {
-        let Some(file) = files.iter().find(|f| &f.path == path) else {
+        let Some(file) = library.file(path) else {
             started.skipped.push(SkippedRemux {
                 name: path.clone(),
                 reason: "not in the file list".to_owned(),

@@ -1,21 +1,16 @@
-import type {
-  Job_Serialize,
-  LibraryFile_Serialize,
-  QuickEditBlocker,
-  RemuxStarted,
-  Remuxed_Serialize,
+import {
+  JOB_KINDS,
+  type Job_Serialize,
+  type LibraryFile_Serialize,
+  type QuickEditBlocker,
+  type RemuxStarted,
+  type Remuxed_Serialize,
 } from "@/bindings";
 import { tmdbUncertain } from "./tmdb-match";
 
-/** Job kind of the remux (core: remux::JOB_KIND); the subject is the file's path. */
-export const REMUX_KIND = "remux-file";
-
-/** Job kind of Quick-Edit (core: quick_edit::JOB_KIND, D28); the subject is the file's path. */
-export const QUICK_EDIT_KIND = "quick-edit-file";
-
 /** True for a Quick-Edit job, false for a remux. */
 export function isQuickEdit(job: Job_Serialize): boolean {
-  return job.kind === QUICK_EDIT_KIND;
+  return job.kind === JOB_KINDS.quickEdit;
 }
 
 /**
@@ -25,7 +20,7 @@ export function isQuickEdit(job: Job_Serialize): boolean {
 export function latestRemuxJobs(jobs: Job_Serialize[]): Map<string, Job_Serialize> {
   const latest = new Map<string, Job_Serialize>();
   for (const job of jobs) {
-    const writes = job.kind === REMUX_KIND || job.kind === QUICK_EDIT_KIND;
+    const writes = job.kind === JOB_KINDS.remux || job.kind === JOB_KINDS.quickEdit;
     if (writes && job.subject !== null && !latest.has(job.subject)) {
       latest.set(job.subject, job);
     }
@@ -76,7 +71,7 @@ export type RemuxBatch = {
 };
 
 export function remuxBatch(jobs: Job_Serialize[]): RemuxBatch | null {
-  const remuxes = jobs.filter((job) => job.kind === REMUX_KIND);
+  const remuxes = jobs.filter((job) => job.kind === JOB_KINDS.remux);
   const active = remuxes.filter((job) => job.state === "queued" || job.state === "running");
   if (active.length === 0) return null;
   const since = Math.min(...active.map((job) => job.createdAt ?? 0));

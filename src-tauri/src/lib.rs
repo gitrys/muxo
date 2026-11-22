@@ -9,7 +9,7 @@ use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::external::{self, SubtitleStore};
-use muxo_core::jobs::{JobKind, JobManager, JobsSnapshot};
+use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::logging::{self, LogLevel};
@@ -238,37 +238,28 @@ async fn add_subtitles(
     let (known, next) = library::lock(&library).externals_of(&path)?;
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
     let video = PathBuf::from(&path);
-    let (added, failed) = tauri::async_runtime::spawn_blocking(move || {
-        let mut next = next;
-        let mut added = Vec::new();
-        let mut failed = Vec::new();
-        for file in files {
-            if known.iter().any(|e| e.original == file)
-                || added
-                    .iter()
-                    .any(|a: &external::ExternalSubtitle| a.original == file)
-            {
-                failed.push(SkippedPath {
-                    path: file,
-                    reason: "added already".to_owned(),
-                });
-                continue;
-            }
-            match external::import(&mkvmerge, store.root(), &video, Path::new(&file), next) {
-                Ok(subtitle) => {
-                    added.push(subtitle);
-                    next += 1;
-                }
-                Err(e) => failed.push(SkippedPath {
-                    path: file,
-                    reason: e.to_string(),
-                }),
-            }
-        }
-        (added, failed)
+    let originals: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let imported = tauri::async_runtime::spawn_blocking(move || {
+        external::import_all(&mkvmerge, store.root(), &video, &originals, &known, next)
     })
     .await
     .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
+    let skipped = |path: &PathBuf, reason: String| SkippedPath {
+        path: path.to_string_lossy().into_owned(),
+        reason,
+    };
+    let failed: Vec<SkippedPath> = imported
+        .known
+        .iter()
+        .map(|path| skipped(path, "added already".to_owned()))
+        .chain(
+            imported
+                .failed
+                .iter()
+                .map(|(path, e)| skipped(path, e.to_string())),
+        )
+        .collect();
+    let added = imported.added;
     let (added, snapshot) = {
         let mut guard = library::lock(&library);
         let added = guard.add_external(&path, added)?;
@@ -1275,6 +1266,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
         // The subtitle file dialog offers the formats Muxo adds (D34).
         .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
+        // The window finds its jobs by these names (ta_06 B2).
+        .constant("JOB_KINDS", jobs::JOB_KINDS)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
