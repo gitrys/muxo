@@ -80,3 +80,6 @@ $RECYCLE.BIN/
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+
+# Claude Code: personal settings with local absolute paths
+.claude/settings.local.json
