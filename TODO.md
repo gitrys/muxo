@@ -58,7 +58,7 @@
 
 ## Nach dem MVP
 
-- [ ] ta_01 UX-Flows prüfen
+- [x] ta_01 UX-Flows prüfen (Ergebnis: `audit/2026-11-22_ta01_ux-flows.md`)
 - [ ] ta_06 Code-Architektur-Audit
 - [ ] ta_07 Performance-Check
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
