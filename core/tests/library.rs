@@ -218,6 +218,18 @@ fn adding_a_missing_file_that_is_back_analyses_it_again() {
 }
 
 #[test]
+fn the_first_file_to_analyse_is_the_first_new_one_in_the_order_given() {
+    let dir = TempDir::new("library-first-added");
+    let files = media(&dir.0);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.add_pending(vec![files[0].clone()]);
+    // Listed already, so not taken again: the window shows the first new one (ta_01).
+    let added = library.add_pending(vec![files[0].clone(), files[1].clone()]);
+    assert_eq!(added.already_listed, 1);
+    assert_eq!(added.to_analyze.first(), Some(&files[1]));
+}
+
+#[test]
 fn a_failure_caused_outside_the_file_is_tried_again_on_start() {
     let dir = TempDir::new("library-retry-start");
     let files = media(&dir.0);

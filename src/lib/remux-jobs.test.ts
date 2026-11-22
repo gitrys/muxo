@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
 import {
   describeQuickEditStarted,
+  describeRemuxFinished,
   describeRemuxStarted,
   isDone,
   isRemuxing,
@@ -86,6 +87,7 @@ describe("remux batch", () => {
     expect(batch?.progress).toBe(0.25);
     expect(batch?.running?.id).toBe(4);
     expect(batch?.active).toEqual([5, 4]);
+    expect(batch?.ids).toEqual([5, 4]);
 
     const later = remuxBatch([job(6, "d", "running", { progress: 0 }), job(5, "c", "succeeded", { createdAt: 6 })]);
     expect(later?.total).toBe(2);
@@ -141,6 +143,56 @@ describe("done and review", () => {
     expect(needsReview(ready("a", [3]))).toBe(true);
     expect(needsReview(ready("a", []))).toBe(false);
     expect(needsReview(file("a"))).toBe(false);
+  });
+
+  it("asks for a review of an uncertain TMDB match, unless chosen by hand", () => {
+    const found = (uncertain: boolean, byHand: boolean) => ({
+      found: { id: 1, type: "movie" as const, title: "The Intern", year: 2015, originalLanguage: "en", uncertain },
+      atMs: 0,
+      byHand,
+    });
+    expect(needsReview({ ...ready("a", []), tmdb: found(true, false) })).toBe(true);
+    expect(needsReview({ ...ready("a", []), tmdb: found(false, false) })).toBe(false);
+    expect(needsReview({ ...ready("a", []), tmdb: found(true, true) })).toBe(false);
+    // An episode goes by its series' match.
+    const episode = { ...ready("e", []), series: { name: "Dark", key: "dark", season: 1, episode: 1, lastEpisode: null } };
+    expect(needsReview({ ...episode, tmdb: found(true, false) })).toBe(false);
+    expect(needsReview({ ...episode, seriesTmdb: found(true, false) })).toBe(true);
+  });
+});
+
+describe("remux end message", () => {
+  const files = [file("D:/m/a.mkv", done), file("D:/m/b.mkv", { ...done, warnings: "cut at 1:00" }), file("D:/m/c.mkv")];
+
+  it("says where all files went", () => {
+    const ended = [job(1, "D:/m/a.mkv", "succeeded"), job(2, "D:/m/c.mkv", "succeeded")];
+    expect(describeRemuxFinished(ended, files, "D:/out")).toEqual({
+      text: "Remuxed 2 files to D:/out.",
+      warning: false,
+      wrote: true,
+    });
+  });
+
+  it("names failures with the reason, warnings and cancelled files", () => {
+    const ended = [
+      job(1, "D:/m/a.mkv", "succeeded"),
+      job(2, "D:/m/b.mkv", "succeeded"),
+      job(3, "D:/m/c.mkv", "failed", { error: "disk full" }),
+      job(4, "D:/m/d.mkv", "cancelled"),
+    ];
+    expect(describeRemuxFinished(ended, files, "D:/out")).toEqual({
+      text: "Remuxed 2 of 4 files to D:/out. Failed: D:/m/c.mkv (disk full). With warnings: D:/m/b.mkv. Cancelled: 1.",
+      warning: true,
+      wrote: true,
+    });
+  });
+
+  it("says when everything was cancelled", () => {
+    expect(describeRemuxFinished([job(1, "D:/m/a.mkv", "cancelled")], files, "D:/out")).toEqual({
+      text: "Remux cancelled.",
+      warning: false,
+      wrote: false,
+    });
   });
 });
 

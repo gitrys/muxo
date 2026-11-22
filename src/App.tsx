@@ -42,7 +42,17 @@ import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import { choicesForFiles, sharedSetting } from "@/lib/original-language";
-import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf, type FileRemux } from "@/lib/remux-jobs";
+import {
+  describeRemuxFinished,
+  isRemuxing,
+  latestRemuxJobs,
+  needsReview,
+  quickEditable,
+  remuxBatch,
+  remuxOf,
+  type FileRemux,
+} from "@/lib/remux-jobs";
+import { showToast } from "@/lib/toasts";
 import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -55,13 +65,28 @@ export default function App() {
   const library = useLibrary();
   const { files, error, analysisMs, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
+  const [view, setView] = useState<"files" | "tools">("files");
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
+  // Whether the detail pane is empty now, read after an add (ta_01).
+  const nothingSelected = useRef(true);
+  useEffect(() => {
+    nothingSelected.current = selectedPath === null && rawSelection.ids.size === 0;
+  }, [selectedPath, rawSelection]);
+  // After adding, the first new file is shown, unless the user already looks at one (ta_01).
+  const showAdded = useCallback((first: string | null) => {
+    if (first === null || !nothingSelected.current) return;
+    setView("files");
+    setSelectedPath(first);
+    setSelection({ ids: new Set(), anchor: first });
+  }, []);
   // Dropped files are shown where they land: in the file list of Main.
   const addDropped = useCallback(
     (paths: string[]) => {
       setTab("main");
-      void addPaths(paths);
+      void addPaths(paths).then(showAdded);
     },
-    [addPaths],
+    [addPaths, showAdded],
   );
   const drop = useFileDrop(addDropped);
   const tools = useTools();
@@ -74,9 +99,6 @@ export default function App() {
   const [tmdbHintDismissed, setTmdbHintDismissed] = useState(false);
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
-  const [view, setView] = useState<"files" | "tools">("files");
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
   const [renderMs, setRenderMs] = useState<number | null>(null);
   const version = useAppVersion();
 
@@ -95,8 +117,13 @@ export default function App() {
     0,
   );
   const remux = useRemux();
+  const { openOutputDir } = remux;
+  const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
+  useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
   // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
   const [showDone, setShowDone] = useState(false);
+  // Only the files that need review are listed (ta_01); set from the list or the bar.
+  const [onlyReview, setOnlyReview] = useState(false);
   const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
   const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
   // What the remux button takes: the selected files, else every file that is ready.
@@ -146,11 +173,11 @@ export default function App() {
               <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
               {tools.missing.length > 0 ? "Tools missing" : "Tools"}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => void library.addFiles()}>
+            <Button size="sm" variant="outline" onClick={() => void library.addFiles().then(showAdded)}>
               <FilePlus aria-hidden />
               Add files
             </Button>
-            <Button size="sm" onClick={() => void library.addFolder()}>
+            <Button size="sm" onClick={() => void library.addFolder().then(showAdded)}>
               <FolderPlus aria-hidden />
               Add folder
             </Button>
@@ -292,6 +319,8 @@ export default function App() {
             showDone={showDone}
             onToggleShowDone={() => setShowDone((shown) => !shown)}
             onClearDone={(paths) => void library.clearDone(paths)}
+            onlyReview={onlyReview}
+            onToggleOnlyReview={() => setOnlyReview((only) => !only)}
           />
         </aside>
         <main
@@ -370,6 +399,11 @@ export default function App() {
           count={remuxCount}
           reviewCount={reviewCount}
           selected={remuxSelected}
+          oneOpen={!remuxSelected && selected !== null && view === "files"}
+          onReview={() => {
+            setOnlyReview(true);
+            setView("files");
+          }}
           onChooseOutputDir={() => void remux.chooseOutputDir()}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
@@ -686,6 +720,38 @@ function FileContent({
         />
       );
   }
+}
+
+/**
+ * Tells when a remux batch ended (ta_01): its files leave the list (done ones are hidden), so a
+ * message says what was written where, with "Open folder". Only for batches seen running in this
+ * session, so a start does not repeat old ones.
+ */
+function useRemuxFinished(
+  jobs: Job_Serialize[],
+  files: LibraryFile_Serialize[],
+  outputDir: string | null,
+  onOpen: () => void,
+) {
+  const running = useRef<number[] | null>(null);
+  useEffect(() => {
+    const batch = remuxBatch(jobs);
+    if (batch !== null) {
+      running.current = batch.ids;
+      return;
+    }
+    const ids = running.current;
+    if (ids === null) return;
+    running.current = null;
+    const ended = jobs.filter((job) => ids.includes(job.id));
+    if (ended.length === 0) return;
+    const finished = describeRemuxFinished(ended, files, outputDir);
+    showToast(
+      finished.text,
+      finished.warning ? "warning" : "info",
+      finished.wrote && outputDir !== null ? { label: "Open folder", run: onOpen } : undefined,
+    );
+  }, [jobs, files, outputDir, onOpen]);
 }
 
 /** Checks the tools again whenever a tool installation job newly succeeds. */

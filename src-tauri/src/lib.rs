@@ -96,6 +96,9 @@ pub struct AddPathsResult {
     pub excluded_files: u32,
     /// Folders left out by the exclusions, not searched.
     pub excluded_folders: u32,
+    /// The first file taken into the list (new, or back after it was missing), in list order;
+    /// the window shows it when nothing is selected (ta_01).
+    pub first_added: Option<String>,
 }
 
 #[tauri::command]
@@ -146,6 +149,10 @@ async fn add_paths(
         skipped: found.skipped,
         excluded_files: count(found.excluded_files),
         excluded_folders: count(found.excluded_folders),
+        first_added: added
+            .to_analyze
+            .first()
+            .map(|path| path.to_string_lossy().into_owned()),
     };
     start_analysis(&app, &jobs, Arc::clone(&library), added.to_analyze);
     start_tmdb_lookup(&jobs, &library, &secrets);

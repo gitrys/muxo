@@ -599,3 +599,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Andere alte Kodierungen als Windows-1252 (z. B. kyrillisch, polnisch) werden nicht erkannt und falsch gelesen; dafür bräuchte es später eine Wahl je Spur.
   - Der Ordner der Kopien ist nicht einstellbar (anders als `added_subtitles_directory` der alten App).
   - Das Zuordnen zu Staffelfolgen (Inventar 7.2) bleibt „Später“.
+
+## D35 – UX-Verbesserungen aus dem Audit ta_01
+
+*2026-11-22*
+
+- **Anlass:** Audit `audit/2026-11-22_ta01_ux-flows.md`, Punkte 1, 2, 3 und 5.
+- **Entscheidung:**
+  - **Nach dem Hinzufügen** (Dialog oder Ziehen) zeigt Muxo die erste neu aufgenommene Datei, wenn nichts ausgewählt ist; `add_paths` gibt sie als `firstAdded` zurück. Ist schon etwas ausgewählt, bleibt die Auswahl, damit Muxo die Arbeit nicht unterbricht.
+  - **Ende einer Remux-Charge:** Eine Meldung sagt, wie viele Dateien wohin geschrieben wurden, welche mit welchem Grund fehlschlugen, welche Warnungen haben und wie viele abgebrochen wurden; mit „Open folder“, wenn etwas geschrieben wurde. Mit Fehlern oder Warnungen bleibt sie stehen. Nur für Chargen, die in dieser Sitzung liefen. Quick-Edit bekommt keine Endmeldung (Sekunden, Meldung beim Start).
+  - **„Needs review“** umfasst eine behaltene Spur ohne Sprache und einen unsicheren TMDB-Treffer, der nicht von Hand gewählt wurde. Die Dateizeile zeigt „TMDB uncertain“; über der Liste filtert „Needs review · N“ auf diese Dateien; „N need review“ in der Leiste schaltet den Filter ein. Erledigte Fälle verlassen die gefilterte Ansicht von selbst.
+  - **Remux-Knopf:** Ist eine einzelne Datei in den Details offen, heißt er „Remux all N ready“, weil er nicht die offene, sondern alle bereiten Dateien nimmt.
+- **Begründung:** Jeder Punkt betrifft einen häufigen Durchgang (Einlesen, Prüfen, Remux) und spart einen Klick, ein Suchen oder ein Missverständnis; siehe Audit.
+- **Folgen:** Toasts können eine Aktion tragen (`ToastAction`). Übertragen von Spuränderungen auf andere Dateien (Audit-Punkt 4) und die Punkte 6 und 7 sind nicht umgesetzt.

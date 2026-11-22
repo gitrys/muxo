@@ -124,8 +124,9 @@ export function useLibrary() {
   }, [apply]);
 
   /** Adds files and folders: from the dialogs and from drag and drop. */
-  const addPaths = useCallback(async (paths: string[]) => {
-    if (paths.length === 0) return;
+  /** Resolves to the first file taken into the list, for the window to show (ta_01); else null. */
+  const addPaths = useCallback(async (paths: string[]): Promise<string | null> => {
+    if (paths.length === 0) return null;
     setError(null);
     analysisStart.current = performance.now();
     setAnalysisMs(null);
@@ -134,28 +135,29 @@ export function useLibrary() {
       if (result.status === "ok") {
         showToast(describeAdded(result.data), result.data.skipped.length > 0 ? "warning" : "info");
         if (result.data.added === 0) analysisStart.current = null;
-      } else {
-        analysisStart.current = null;
-        setError(result.error.message);
+        return result.data.firstAdded;
       }
+      analysisStart.current = null;
+      setError(result.error.message);
     } catch (e: unknown) {
       analysisStart.current = null;
       setError(`Adding failed: ${String(e)}`);
     }
+    return null;
   }, []);
 
   const pick = useCallback(
-    async (options: Parameters<typeof open>[0]) => {
+    async (options: Parameters<typeof open>[0]): Promise<string | null> => {
       setError(null);
       let selected: string | string[] | null;
       try {
         selected = await open(options);
       } catch (e: unknown) {
         setError(`The dialog could not be opened: ${String(e)}`);
-        return;
+        return null;
       }
-      if (selected === null) return;
-      await addPaths(Array.isArray(selected) ? selected : [selected]);
+      if (selected === null) return null;
+      return addPaths(Array.isArray(selected) ? selected : [selected]);
     },
     [addPaths],
   );

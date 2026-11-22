@@ -75,21 +75,28 @@ export function RemuxBar({
   count,
   reviewCount,
   selected,
+  oneOpen,
   measurements,
   onChooseOutputDir,
   onOpenOutputDir,
   onRemux,
+  onReview,
 }: {
   outputDir: string | null;
   /** Files the button remuxes: the selected ones, or all ready ones. */
   count: number;
-  /** Of those, the files with a kept track without a language (Inventar 6.6). */
+  /** Of those, the files to look at first: a kept track without a language (Inventar 6.6) or an
+   * uncertain TMDB match (ta_01). */
   reviewCount: number;
   selected: boolean;
+  /** One file is open in the details, which has its own Remux: the button says "all" (ta_01). */
+  oneOpen: boolean;
   measurements: ReactNode;
   onChooseOutputDir: () => void;
   onOpenOutputDir: () => void;
   onRemux: () => void;
+  /** Shows only the files that need review in the list. */
+  onReview: () => void;
 }) {
   return (
     <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground">
@@ -119,19 +126,24 @@ export function RemuxBar({
         </Button>
       </span>
       {reviewCount > 0 && (
-        <span
-          className="flex shrink-0 items-center gap-1 text-warning tabular-nums"
-          title="These files keep a track without a language; they are remuxed with it as undetermined. Set the language in the track table if you know it."
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 shrink-0 px-2 text-xs text-warning tabular-nums hover:text-warning"
+          title="Files with a kept track without a language (remuxed as undetermined) or an uncertain TMDB match. Shows only them in the list."
+          onClick={onReview}
         >
-          <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+          <TriangleAlert aria-hidden />
           {reviewCount} need{reviewCount === 1 ? "s" : ""} review
-        </span>
+        </Button>
       )}
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
         {count === 0
           ? "Nothing to remux"
-          : `Remux ${count} ${selected ? "selected" : "ready"}`}
+          : selected
+            ? `Remux ${count} selected`
+            : `Remux ${oneOpen ? "all " : ""}${count} ready`}
       </Button>
     </footer>
   );

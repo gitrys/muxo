@@ -25,6 +25,19 @@ export function Toaster() {
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
           )}
           <span className="min-w-0 flex-1 select-text break-words">{toast.text}</span>
+          {toast.action && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-my-1 h-7 shrink-0 px-2 text-xs"
+              onClick={() => {
+                toast.action?.run();
+                dismissToast(toast.id);
+              }}
+            >
+              {toast.action.label}
+            </Button>
+          )}
           {toast.tone === "warning" && <CopyButton text={toast.text} />}
           <Button
             size="icon"

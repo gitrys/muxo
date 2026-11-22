@@ -14,7 +14,7 @@ export const commands = {
 	 *  exclusions name, D31). Returns once the files are listed; the analysis continues in the
 	 *  background and reports each file with `LibraryChanged`.
 	 */
-	addPaths: (paths: string[], options?: InvokeOptions) => typedError<AddPathsResult, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
+	addPaths: (paths: string[], options?: InvokeOptions) => typedError<AddPathsResult_Serialize, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
 	/**  What the folder search leaves out (D31). */
 	exclusions: (options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("exclusions", undefined, options)),
 	defaultExclusions: (options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("default_exclusions", undefined, options)),
@@ -198,7 +198,10 @@ export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg
 
 /* Types */
 /**  What adding files and folders did. */
-export type AddPathsResult = {
+export type AddPathsResult = AddPathsResult_Serialize | AddPathsResult_Deserialize;
+
+/**  What adding files and folders did. */
+export type AddPathsResult_Deserialize = {
 	added: number,
 	alreadyListed: number,
 	/**  Folders or paths that could not be searched; the rest was added. */
@@ -207,6 +210,28 @@ export type AddPathsResult = {
 	excludedFiles: number,
 	/**  Folders left out by the exclusions, not searched. */
 	excludedFolders: number,
+	/**
+	 *  The first file taken into the list (new, or back after it was missing), in list order;
+	 *  the window shows it when nothing is selected (ta_01).
+	 */
+	firstAdded?: string | null,
+};
+
+/**  What adding files and folders did. */
+export type AddPathsResult_Serialize = {
+	added: number,
+	alreadyListed: number,
+	/**  Folders or paths that could not be searched; the rest was added. */
+	skipped: SkippedPath[],
+	/**  Video files left out by the exclusions (D31). */
+	excludedFiles: number,
+	/**  Folders left out by the exclusions, not searched. */
+	excludedFolders: number,
+	/**
+	 *  The first file taken into the list (new, or back after it was missing), in list order;
+	 *  the window shows it when nothing is selected (ta_01).
+	 */
+	firstAdded: string | null,
 };
 
 /**  What adding subtitle files did (D34). */

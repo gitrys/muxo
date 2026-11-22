@@ -30,3 +30,15 @@ describe("toasts", () => {
     expect(texts[texts.length - 1]).toBe(`Message ${MAX_TOASTS + 1}`);
   });
 });
+
+describe("toast actions", () => {
+  it("keeps an action with its toast", () => {
+    const run = vi.fn();
+    const id = showToast("Remuxed 2 files.", "info", { label: "Open folder", run });
+    const toast = currentToasts().find((t) => t.id === id);
+    expect(toast?.action?.label).toBe("Open folder");
+    toast?.action?.run();
+    expect(run).toHaveBeenCalledOnce();
+    dismissToast(id);
+  });
+});

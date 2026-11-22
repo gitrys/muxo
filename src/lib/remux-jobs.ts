@@ -5,6 +5,7 @@ import type {
   RemuxStarted,
   Remuxed_Serialize,
 } from "@/bindings";
+import { tmdbUncertain } from "./tmdb-match";
 
 /** Job kind of the remux (core: remux::JOB_KIND); the subject is the file's path. */
 export const REMUX_KIND = "remux-file";
@@ -70,6 +71,8 @@ export type RemuxBatch = {
   running: Job_Serialize | undefined;
   /** Ids of the queued and running jobs, for "Cancel all". */
   active: number[];
+  /** Ids of every job of the batch, to tell what it did once it ended (ta_01). */
+  ids: number[];
 };
 
 export function remuxBatch(jobs: Job_Serialize[]): RemuxBatch | null {
@@ -86,6 +89,62 @@ export function remuxBatch(jobs: Job_Serialize[]): RemuxBatch | null {
     progress: (ended + (running?.progress ?? 0)) / batch.length,
     running,
     active: active.map((job) => job.id),
+    ids: batch.map((job) => job.id),
+  };
+}
+
+/** What an ended remux batch did, for the message at its end (ta_01). */
+export type RemuxFinished = {
+  text: string;
+  /** A file failed or was written with warnings: the message stays until closed. */
+  warning: boolean;
+  /** At least one file was written, so "Open folder" leads to it. */
+  wrote: boolean;
+};
+
+function nameOf(path: string, files: LibraryFile_Serialize[]): string {
+  return files.find((f) => f.path === path)?.name ?? path.split(/[\\/]/).pop() ?? path;
+}
+
+/**
+ * One message for the ended jobs of a remux batch: how many files were written and where, which
+ * failed (with the reason), which have warnings, how many were cancelled.
+ */
+export function describeRemuxFinished(
+  batch: Job_Serialize[],
+  files: LibraryFile_Serialize[],
+  outputDir: string | null,
+): RemuxFinished {
+  const subject = (job: Job_Serialize) => job.subject ?? "";
+  const succeeded = batch.filter((job) => job.state === "succeeded");
+  const failed = batch.filter((job) => job.state === "failed" || job.state === "interrupted");
+  const cancelled = batch.filter((job) => job.state === "cancelled");
+  const warned = succeeded.filter((job) => {
+    const remuxed = files.find((f) => f.path === subject(job))?.remuxed;
+    return remuxed !== null && remuxed !== undefined && remuxed.warnings !== null;
+  });
+  if (succeeded.length === 0 && failed.length === 0) {
+    return { text: "Remux cancelled.", warning: false, wrote: false };
+  }
+  const where = outputDir === null ? "" : ` to ${outputDir}`;
+  const count = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+  const parts = [
+    succeeded.length === batch.length
+      ? `Remuxed ${count(succeeded.length)}${where}.`
+      : `Remuxed ${succeeded.length} of ${count(batch.length)}${where}.`,
+  ];
+  if (failed.length > 0) {
+    const list = failed.map((job) => `${nameOf(subject(job), files)} (${job.error ?? "no reason given"})`);
+    parts.push(`Failed: ${list.join("; ")}.`);
+  }
+  if (warned.length > 0) {
+    parts.push(`With warnings: ${warned.map((job) => nameOf(subject(job), files)).join(", ")}.`);
+  }
+  if (cancelled.length > 0) parts.push(`Cancelled: ${cancelled.length}.`);
+  return {
+    text: parts.join(" "),
+    warning: failed.length > 0 || warned.length > 0,
+    wrote: succeeded.length > 0,
   };
 }
 
@@ -107,9 +166,14 @@ export function isDone(file: LibraryFile_Serialize, job: Job_Serialize | undefin
   return remuxOf(file, job)?.kind === "done";
 }
 
-/** True if a kept audio or subtitle track of the file has no language (Inventar 6.6). */
+/**
+ * True if the file is worth a look before the remux (ta_01): a kept audio or subtitle track has
+ * no language (Inventar 6.6), or TMDB's match is uncertain (its original language decides the
+ * proposal).
+ */
 export function needsReview(file: LibraryFile_Serialize): boolean {
-  return file.status.status === "ready" && file.status.proposal.unknownLanguages.length > 0;
+  if (file.status.status !== "ready") return false;
+  return file.status.proposal.unknownLanguages.length > 0 || tmdbUncertain(file);
 }
 
 /** One sentence about what starting Quick-Edit did. */

@@ -6,7 +6,10 @@
 
 export type ToastTone = "info" | "warning";
 
-export type Toast = { id: number; text: string; tone: ToastTone };
+/** A button on a toast, e.g. "Open folder" (ta_01); it closes the toast when used. */
+export type ToastAction = { label: string; run: () => void };
+
+export type Toast = { id: number; text: string; tone: ToastTone; action?: ToastAction };
 
 /** How long an info stays. */
 export const INFO_MS = 6000;
@@ -22,9 +25,9 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-export function showToast(text: string, tone: ToastTone = "info"): number {
+export function showToast(text: string, tone: ToastTone = "info", action?: ToastAction): number {
   const id = nextId++;
-  const kept = [...toasts, { id, text, tone }];
+  const kept = [...toasts, action === undefined ? { id, text, tone } : { id, text, tone, action }];
   for (const dropped of kept.slice(0, Math.max(0, kept.length - MAX_TOASTS))) clearTimer(dropped.id);
   toasts = kept.slice(-MAX_TOASTS);
   if (tone === "info") timers.set(id, setTimeout(() => dismissToast(id), INFO_MS));

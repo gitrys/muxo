@@ -21,8 +21,9 @@ import {
   seasonLabel,
   visibleOrder,
 } from "@/lib/file-groups";
-import { isDone, remuxOf } from "@/lib/remux-jobs";
+import { isDone, needsReview, remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
+import { tmdbUncertain } from "@/lib/tmdb-match";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,9 @@ type FileListProps = {
   onToggleShowDone: () => void;
   /** Takes the done files out of the list (not off the disk). */
   onClearDone: (paths: string[]) => void;
+  /** Only the files that need review are listed (ta_01). */
+  onlyReview: boolean;
+  onToggleOnlyReview: () => void;
 };
 
 /**
@@ -66,6 +70,8 @@ export function FileList({
   showDone,
   onToggleShowDone,
   onClearDone,
+  onlyReview,
+  onToggleOnlyReview,
 }: FileListProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -74,10 +80,13 @@ export function FileList({
   const rows = useRef(new Map<string, HTMLButtonElement>());
 
   const done = useMemo(() => files.filter((f) => isDone(f, remuxJobs.get(f.path))), [files, remuxJobs]);
+  const reviewCount = useMemo(() => files.filter(needsReview).length, [files]);
   const shown = useMemo(() => {
     const hidden = showDone ? new Set<string>() : new Set(done.map((f) => f.path));
-    return files.filter((f) => !hidden.has(f.path) && matchesQuery(f, query));
-  }, [files, query, done, showDone]);
+    return files.filter(
+      (f) => !hidden.has(f.path) && matchesQuery(f, query) && (!onlyReview || needsReview(f)),
+    );
+  }, [files, query, done, showDone, onlyReview]);
   const groups = useMemo(() => groupFiles(shown), [shown]);
   const order = useMemo(() => visibleOrder(groups, collapsed), [groups, collapsed]);
 
@@ -217,6 +226,19 @@ export function FileList({
             className="h-8 w-full rounded-md border bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           />
         </label>
+        {(reviewCount > 0 || onlyReview) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={onlyReview}
+            title="Files with a kept track without a language or an uncertain TMDB match"
+            onClick={onToggleOnlyReview}
+            className={cn("h-7 justify-start px-2 text-xs tabular-nums", onlyReview ? "bg-accent" : "text-warning")}
+          >
+            <TriangleAlert aria-hidden />
+            {onlyReview ? `Showing ${reviewCount} that need review · Show all` : `Needs review · ${reviewCount}`}
+          </Button>
+        )}
         {(query.trim() !== "" || selection.ids.size > 1) && (
           <p className="flex gap-2 px-0.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
             {query.trim() !== "" && (
@@ -230,13 +252,21 @@ export function FileList({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        {shown.length === 0 && (
-          <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-            {query.trim() === "" && done.length > 0 && !showDone
-              ? "All files are done and hidden."
-              : "No file matches the search."}
-          </p>
-        )}
+        {shown.length === 0 &&
+          (onlyReview && files.length > 0 ? (
+            <p className="flex flex-col items-center gap-2 px-2 py-6 text-center text-sm text-muted-foreground">
+              No file needs review{query.trim() === "" ? "" : " among the search results"}.
+              <Button size="sm" variant="outline" onClick={onToggleOnlyReview}>
+                Show all files
+              </Button>
+            </p>
+          ) : (
+            <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+              {query.trim() === "" && done.length > 0 && !showDone
+                ? "All files are done and hidden."
+                : "No file matches the search."}
+            </p>
+          ))}
 
         {groups.movies.length > 0 && (
           <section aria-label="Movies" className="mb-2">
@@ -351,10 +381,23 @@ function FileLine({
   analysing: boolean;
 }) {
   const remux = file.status.status === "ready" ? remuxOf(file, job) : null;
-  return remux === null ? <FileStatusLine status={file.status} analysing={analysing} /> : <RemuxStateLine remux={remux} />;
+  return remux === null ? (
+    <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={tmdbUncertain(file)} />
+  ) : (
+    <RemuxStateLine remux={remux} />
+  );
 }
 
-function FileStatusLine({ status, analysing }: { status: FileStatus_Serialize; analysing: boolean }) {
+function FileStatusLine({
+  status,
+  analysing,
+  uncertainMatch,
+}: {
+  status: FileStatus_Serialize;
+  analysing: boolean;
+  /** TMDB's match is uncertain (ta_01): shown so it can be checked without opening the file. */
+  uncertainMatch: boolean;
+}) {
   switch (status.status) {
     case "pending":
       return analysing ? (
@@ -381,6 +424,15 @@ function FileStatusLine({ status, analysing }: { status: FileStatus_Serialize; a
             >
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
               language unknown
+            </span>
+          )}
+          {uncertainMatch && (
+            <span
+              className="flex items-center gap-1 text-warning"
+              title="TMDB's match is uncertain; its original language decides the proposal. Check it under TMDB in the details."
+            >
+              <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              TMDB uncertain
             </span>
           )}
         </span>
