@@ -666,3 +666,15 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Unverändert:** Fehler eines Befehls (z. B. Remux nicht gestartet, Liste nicht gespeichert, Regeln nicht lesbar, Jobs nicht verfügbar) bleiben als Banner, wo sie entstehen (D33); sie sind selten und gehören zum gerade Getanen.
 - **Begründung:** Eine Oberfläche, die beim Arbeiten springt, lässt Klicks danebengehen. Fortschritt und Zählungen haben deshalb feste Plätze; Hinweise über einen Zustand liegen über dem Inhalt in der Ecke, wo die Toasts schon sind, statt ihn zu schieben. Ein Overlay oben hätte dauerhaft den Kopf der Details verdeckt.
 - **Folgen:** Bei 800 px Breite und drei gleichzeitigen Arbeiten wird die Leiste unten eng; die Meldungen kürzen sich, Zähler und „Cancel“ bleiben. Bei schmaler Dateiliste wird der Text der Fußzeile gekürzt (ganzer Text im `title`). Toasts unten rechts können kurz einen Teil der Details verdecken.
+
+## D39 – Spurtabelle: Flag-Buchstaben, Legende hinter einem Knopf, Stift nur bei Bedarf
+
+*2026-11-23*
+
+- **Anlass:** Wunsch des Nutzers: Die sechs Flag-Spalten waren zu breit, die Legende über der Tabelle nahm Platz, und die Stifte waren zu groß und immer sichtbar.
+- **Entscheidung:**
+  - **Flag-Spalten** heißen D, F, HI, C, O, E (`FLAGS[…].short` in `lib/track-flags.ts`) statt „Default“, „Forced“, „HI“, „Comm.“, „Orig.“, „Enabled“; der volle Name steht im Tooltip und für Screenreader. Jede Spalte ist `2rem` statt `4.25rem` breit, die Tabelle rund 200 px schmaler. „Changes“ und die Begründungen nennen die Flags weiter ausgeschrieben (`label`).
+  - **Legende** hinter dem Knopf „Legend“ neben „Revert all changes“: ein Popover mit den Marken (an, Default-Spur, „set by you“, „VI“), den Flag-Buchstaben (aus derselben Liste wie die Spaltenköpfe), dem Hinweis zum Ändern und den Tasten einer Zeile. Neu dafür `@radix-ui/react-popover` (MIT, keine neue Lizenz) als `ui/popover.tsx` aus der alten App.
+  - **Stift** zum Umbenennen: 20 px statt 24 px, Symbol 12 px; sichtbar nur in der aktiven Zeile, beim Darüberfahren und bei Tastaturfokus, wie die Pfeile zum Verschieben. Unsichtbar behält er seinen Platz, damit nichts springt. F2 öffnet das Feld wie bisher.
+- **Begründung:** Die Tabelle ist das Wichtigste in den Details; was man nur am Anfang nachschlägt (Legende) oder nur an einer Zeile braucht (Stift), soll keinen dauernden Platz kosten.
+- **Folgen:** Wer die Buchstaben nicht kennt, braucht anfangs den Tooltip oder die Legende. Der Stift ist für Mausnutzer erst beim Darüberfahren zu sehen.

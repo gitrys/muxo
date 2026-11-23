@@ -10,6 +10,7 @@ import {
   FilePlus,
   FileQuestion,
   Film,
+  Info,
   Pencil,
   RotateCcw,
   TriangleAlert,
@@ -27,6 +28,7 @@ import type {
   Track_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { changesOf, keptPositions } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
@@ -35,7 +37,7 @@ import { cn } from "@/lib/utils";
 // position, action, ID, type, language (with "was …"), title, codec, channels, cues, six flags,
 // changes against the file, why
 const COLUMNS =
-  "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,4.25rem)_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,2rem)_16rem_4rem]";
 
 const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
@@ -296,7 +298,8 @@ function TableHeader() {
               : `${FLAGS[key].title}. Click to switch.`
           }
         >
-          {FLAGS[key].label}
+          <span aria-hidden>{FLAGS[key].short}</span>
+          <span className="sr-only">{FLAGS[key].title}</span>
         </span>
       ))}
       <span role="columnheader" title="What the remux writes differently from the file now">
@@ -344,30 +347,74 @@ function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Seriali
           <RotateCcw aria-hidden />
           Revert all changes
         </Button>
-      </p>
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-        <span className="flex items-center gap-1">
-          <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm border border-primary bg-primary text-primary-foreground">
-            <Check className="h-2.5 w-2.5" aria-hidden />
-          </span>
-          on
-        </span>
-        <span className="flex items-center gap-1">
-          <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-primary">
-            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          </span>
-          default track (one per kind)
-        </span>
-        <span className="flex items-center gap-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
-          set by you
-        </span>
-        <span>Click a language or the pencil to change it. Click a value you set again to return to the proposal.</span>
-      </p>
-      <p className="text-muted-foreground">
-        Keys on a row: ↑ ↓ row · Space keep / remove · F2 name · Ctrl+L language · Alt+↑ ↓ move · Enter why
+        <TrackLegend />
       </p>
     </div>
+  );
+}
+
+/**
+ * What the marks, flag letters and keys of the table mean, behind a button so they take no room
+ * above the table (D39). The flag letters come from the same list as the column heads.
+ */
+function TrackLegend() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs">
+          <Info aria-hidden />
+          Legend
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="flex w-96 flex-col gap-3 text-xs">
+        <section aria-label="Marks" className="flex flex-col gap-1.5">
+          <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Marks</h3>
+          <span className="flex items-center gap-2">
+            <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm border border-primary bg-primary text-primary-foreground">
+              <Check className="h-2.5 w-2.5" aria-hidden />
+            </span>
+            Flag on
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-primary">
+              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+            </span>
+            Default track (one per kind)
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="inline-flex h-3.5 w-3.5 items-center justify-center" aria-hidden>
+              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+            </span>
+            Set by you
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground">VI</span>
+            Visual impaired (audio description)
+          </span>
+        </section>
+        <section aria-label="Flags" className="flex flex-col gap-1.5">
+          <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Flags</h3>
+          <dl className="grid grid-cols-[2rem_1fr] gap-x-2 gap-y-1">
+            {FLAG_KEYS.map((key) => (
+              <div key={key} className="contents">
+                <dt className="font-mono font-semibold">{FLAGS[key].short}</dt>
+                <dd>{FLAGS[key].title}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        <section aria-label="Changing" className="flex flex-col gap-1.5">
+          <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Changing</h3>
+          <p>
+            Click a language or the pencil to change it. Click a value you set again to return to the
+            proposal.
+          </p>
+          <p className="text-muted-foreground">
+            Keys on a row: ↑ ↓ row · Space keep / remove · F2 name · Ctrl+L language · Alt+↑ ↓ move · Enter why
+          </p>
+        </section>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -724,16 +771,21 @@ function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: Cell
           VI
         </span>
       )}
+      {/* Small and only in the active row, under the mouse or with focus (D39); it keeps its place
+          while hidden, so nothing moves. F2 opens the field as well. */}
       <Button
         size="sm"
         variant="ghost"
         tabIndex={tabIndex}
-        className="h-6 w-6 shrink-0 p-0"
+        className={cn(
+          "h-5 w-5 shrink-0 p-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+          tabIndex === 0 && "opacity-100",
+        )}
         aria-label={`Rename track ${track.id}`}
         title="Rename (F2)"
         onClick={() => onEdit(true, false)}
       >
-        <Pencil className="h-3.5 w-3.5" aria-hidden />
+        <Pencil className="size-3" aria-hidden />
       </Button>
     </span>
   );

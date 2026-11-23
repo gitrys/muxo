@@ -2,14 +2,17 @@ import type { TrackKind } from "@/bindings";
 
 export type FlagKey = "default" | "forced" | "hearingImpaired" | "commentary" | "original" | "enabled";
 
-/** Short label (column heads, change lists) and full name of every flag. */
-export const FLAGS: Record<FlagKey, { label: string; title: string }> = {
-  default: { label: "Default", title: "Default track" },
-  forced: { label: "Forced", title: "Forced display" },
-  hearingImpaired: { label: "HI", title: "Hearing impaired" },
-  commentary: { label: "Comm.", title: "Commentary" },
-  original: { label: "Orig.", title: "Original language" },
-  enabled: { label: "Enabled", title: "Track is enabled" },
+/**
+ * Every flag: `short` heads its column (D39, explained in the legend), `label` names it in change
+ * lists and reasons, `title` is the full name.
+ */
+export const FLAGS: Record<FlagKey, { short: string; label: string; title: string }> = {
+  default: { short: "D", label: "Default", title: "Default track" },
+  forced: { short: "F", label: "Forced", title: "Forced display" },
+  hearingImpaired: { short: "HI", label: "HI", title: "Hearing impaired" },
+  commentary: { short: "C", label: "Comm.", title: "Commentary" },
+  original: { short: "O", label: "Orig.", title: "Original language" },
+  enabled: { short: "E", label: "Enabled", title: "Track is enabled" },
 };
 
 /** Every flag, in the order the table shows them. */
