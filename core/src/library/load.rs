@@ -127,6 +127,8 @@ impl Library {
                     .as_deref()
                     .and_then(|json| serde_json::from_str(json).ok()),
                 series_tmdb: None,
+                // The size of the last analysis; a changed file is analysed again and updates it.
+                size: row.size.map(|bytes| bytes as f64),
                 external: match row.external.as_deref().map(serde_json::from_str) {
                     None => Vec::new(),
                     Some(Ok(external)) => external,

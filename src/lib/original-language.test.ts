@@ -56,6 +56,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
     remuxed: null,
     tmdb: null,
     seriesTmdb: null,
+    size: null,
   };
 }
 

@@ -75,7 +75,6 @@ function ActivityPart({ activity, onCancel }: { activity: Activity; onCancel: (i
 export function RemuxBar({
   outputDir,
   count,
-  reviewCount,
   selected,
   oneOpen,
   activities,
@@ -83,14 +82,11 @@ export function RemuxBar({
   onChooseOutputDir,
   onOpenOutputDir,
   onRemux,
-  onReview,
 }: {
   outputDir: string | null;
-  /** Files the button remuxes: the selected ones, or all ready ones. */
+  /** Files the button remuxes: the selected ones, or all ready ones. The files to review first
+   * show in the quick filter "Review" of the file list (D41), not here. */
   count: number;
-  /** Of those, the files to look at first: a kept track without a language (Inventar 6.6) or an
-   * uncertain TMDB match (ta_01). */
-  reviewCount: number;
   selected: boolean;
   /** One file is open in the details, which has its own Remux: the button says "all" (ta_01). */
   oneOpen: boolean;
@@ -100,8 +96,6 @@ export function RemuxBar({
   onChooseOutputDir: () => void;
   onOpenOutputDir: () => void;
   onRemux: () => void;
-  /** Shows only the files that need review in the list. */
-  onReview: () => void;
 }) {
   return (
     <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground">
@@ -134,18 +128,6 @@ export function RemuxBar({
           Change…
         </Button>
       </span>
-      {reviewCount > 0 && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 shrink-0 px-2 text-xs text-warning tabular-nums hover:text-warning"
-          title="Files with a kept track without a language (remuxed as undetermined) or an uncertain TMDB match. Shows only them in the list."
-          onClick={onReview}
-        >
-          <TriangleAlert aria-hidden />
-          {reviewCount} need{reviewCount === 1 ? "s" : ""} review
-        </Button>
-      )}
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
         {count === 0

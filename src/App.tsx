@@ -29,7 +29,7 @@ import { useTools } from "@/hooks/use-tools";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
-import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf } from "@/lib/remux-jobs";
+import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -98,7 +98,7 @@ export default function App() {
   useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
   // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
   const [showDone, setShowDone] = useState(false);
-  // The quick filter of the file list (D41); "Review" is also set from the bar below.
+  // The quick filter of the file list (D41).
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
   const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
   const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
@@ -108,7 +108,6 @@ export default function App() {
     ? files.filter((f) => selection.ids.has(f.path))
     : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f)));
   const remuxCount = remuxSelected ? selection.ids.size : remuxTargets.length;
-  const reviewCount = remuxTargets.filter(needsReview).length;
   // A drop from the folder sidebar (D43): videos and folders into the list, subtitles to the file.
   const applyDrop = (plan: DropPlan) => {
     if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
@@ -381,13 +380,8 @@ export default function App() {
         <RemuxBar
           outputDir={remux.outputDir}
           count={remuxCount}
-          reviewCount={reviewCount}
           selected={remuxSelected}
           oneOpen={!remuxSelected && selected !== null && view === "files"}
-          onReview={() => {
-            setFileFilter("review");
-            setView("files");
-          }}
           onChooseOutputDir={() => void remux.chooseOutputDir()}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}

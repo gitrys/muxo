@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EntryKind, FolderEntry } from "@/bindings";
 import {
+  ancestorPaths,
   breadcrumb,
   cacheLook,
   cachedLook,
@@ -102,6 +103,12 @@ describe("paths inside a favorite", () => {
     expect(parentPath("")).toBe("");
     expect(childPath("", "Season 1")).toBe("Season 1");
     expect(childPath("Show\\Season 1", "Subs")).toBe("Show/Season 1/Subs");
+  });
+
+  it("lists the folders above, from the favorite down to the parent", () => {
+    expect(ancestorPaths("Show\\Season 1\\Subs")).toEqual(["", "Show", "Show/Season 1"]);
+    expect(ancestorPaths("Show")).toEqual([""]);
+    expect(ancestorPaths("")).toEqual([]);
   });
 
   it("builds the clickable path above", () => {

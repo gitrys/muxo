@@ -12,6 +12,7 @@ import {
 import { messageOf, unwrap } from "@/lib/backend";
 import {
   FILTERABLE_KINDS,
+  ancestorPaths,
   cacheLook,
   clampWidth,
   createRequestGate,
@@ -89,7 +90,13 @@ export function useFolderSidebar() {
       setFilter("");
       if (record) {
         const { places, index } = history.current;
-        if (!samePlace(places[index] ?? null, target)) {
+        if (places.length === 0) {
+          // The first folder since the start, often a remembered subfolder: the folders above it
+          // come first, so "back" goes up to where it was entered from (the history is not kept
+          // across a restart).
+          const above = ancestorPaths(target.relPath).map((relPath) => ({ favoriteId: target.favoriteId, relPath }));
+          history.current = { places: [...above, target], index: above.length };
+        } else if (!samePlace(places[index] ?? null, target)) {
           history.current = { places: [...places.slice(0, index + 1), target], index: index + 1 };
         }
       }

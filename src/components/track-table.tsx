@@ -35,12 +35,15 @@ import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
 import { cn } from "@/lib/utils";
 
-// position, action, ID, type, language (with "was …"), title, codec, channels, cues, the flags (six
-// letter columns, D39, or one column of words, D42), changes against the file, why
+// position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
+// the flags (six letter columns, D39, or one column of words, D42), changes against the file, why
 const COLUMNS_LETTERS =
-  "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,2rem)_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_repeat(6,2rem)_16rem_4rem]";
 const COLUMNS_WORDS =
-  "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_22.25rem_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_19.5rem_16rem_4rem]";
+
+/** One place per flag word, sized to the word (Default, Forced, SDH, Comm., Original, Enabled). */
+const FLAG_WORD_COLUMNS = "grid-cols-[3.25rem_3rem_2.5rem_3rem_3.5rem_3.5rem] gap-0.5";
 
 /** How the flags show (setting, D42); read by the head, the rows and the legend. */
 const FlagStyleContext = createContext<FlagStyle>("letters");
@@ -292,7 +295,12 @@ function TableHeader() {
       <span role="columnheader" title="Track ID in the file">
         ID
       </span>
-      <span role="columnheader">Type</span>
+      <span
+        role="columnheader"
+        title="Kind of track; below it the codec and, for subtitles, the number of entries (few entries usually mean forced subtitles)"
+      >
+        Type
+      </span>
       <span
         role="columnheader"
         title="The language tag of the file (IETF), unless you changed it; click to change it"
@@ -300,11 +308,7 @@ function TableHeader() {
         Lang
       </span>
       <span role="columnheader">Title</span>
-      <span role="columnheader">Codec</span>
       <span role="columnheader">Ch.</span>
-      <span role="columnheader" title="Entries of a subtitle track; few entries usually mean forced subtitles">
-        Cues
-      </span>
       {words ? (
         <span role="columnheader" title="Click a flag to switch it; Default is one per kind (audio, subtitles)">
           Flags
@@ -545,6 +549,16 @@ function TrackRow({
             <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
             {kind.label}
           </span>
+          {/* Codec and, for subtitles, the cues under the kind instead of columns of their own. */}
+          <span className="truncate text-2xs text-muted-foreground" title={track.codec}>
+            {track.codec}
+            {track.kind === "subtitles" && (
+              <>
+                {" · "}
+                <CueCount track={track} /> cues
+              </>
+            )}
+          </span>
           {track.external && (
             <ExternalMark source={track.external} tabIndex={inner} onRemove={onRemoveExternal} />
           )}
@@ -569,18 +583,12 @@ function TrackRow({
             onChange={onChange}
           />
         </span>
-        <span role="cell" className="truncate text-xs text-muted-foreground" title={track.codec}>
-          {track.codec}
-        </span>
         <span role="cell" className="tabular-nums text-muted-foreground">
           {track.channels ?? "–"}
         </span>
-        <span role="cell" className="tabular-nums text-muted-foreground">
-          <CueCount track={track} />
-        </span>
         {words ? (
           // One fixed place per flag, the same in every row, so a word always sits in the same place.
-          <span role="cell" className="grid grid-cols-[repeat(6,3.5rem)] gap-1">
+          <span role="cell" className={cn("grid", FLAG_WORD_COLUMNS)}>
             {FLAG_KEYS.map((key) =>
               flagsFor(track.kind).includes(key) ? (
                 <FlagWord
@@ -1090,7 +1098,6 @@ function ManualDot() {
 
 /** Entries of a subtitle track: "~" marks an estimate from the index, "?" an unknown count. */
 function CueCount({ track }: { track: Track_Serialize }) {
-  if (track.kind !== "subtitles") return <>–</>;
   if (track.cues === null) {
     return <span title="The number of entries could not be determined.">?</span>;
   }
@@ -1104,7 +1111,8 @@ function CueCount({ track }: { track: Track_Serialize }) {
 
 function LanguageBadge({ code }: { code: string | null }) {
   return (
-    <span className="inline-flex min-w-6 justify-center rounded-sm bg-muted px-1 font-mono text-2xs font-semibold uppercase">
+    // 12 px, one step above the 11 px of the other marks: still lower than the row's 20 px line.
+    <span className="inline-flex min-w-6 justify-center rounded-sm bg-muted px-1 font-mono text-xs font-semibold uppercase">
       {code ?? "und"}
     </span>
   );

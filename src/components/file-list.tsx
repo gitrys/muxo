@@ -24,7 +24,7 @@ import {
   visibleOrder,
 } from "@/lib/file-groups";
 import { FILE_FILTERS, filterCounts, matchesFilter, type FileFilter } from "@/lib/file-filter";
-import { listStatus } from "@/lib/list-status";
+import { listStatus, totalBytes } from "@/lib/list-status";
 import { appDropZoneRef } from "@/lib/app-drag";
 import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan, type DropTarget } from "@/lib/drop-plan";
 import { isDone, isRemuxing, remuxOf } from "@/lib/remux-jobs";
@@ -55,7 +55,7 @@ type FileListProps = {
   onToggleShowDone: () => void;
   /** Takes the done files out of the list (not off the disk). */
   onClearDone: (paths: string[]) => void;
-  /** The quick filter shown as chips (D41); "review" is also set from the bar below. */
+  /** The quick filter shown as chips (D41). */
   filter: FileFilter;
   onFilter: (filter: FileFilter) => void;
   onAddFiles: () => void;
@@ -129,14 +129,17 @@ export function FileList({
     [searched, filter, remuxJobs],
   );
   const groups = useMemo(() => groupFiles(shown), [shown]);
+  const searching = query.trim() !== "";
   const status = listStatus({
     total: files.length,
     shown: shown.length,
-    searching: query.trim() !== "",
+    searching,
     filtered: filter !== "all",
     selected: selection.ids.size,
     done: done.length,
     showDone,
+    // The size of the files counted first: the shown ones while searching or filtering.
+    bytes: totalBytes(searching || filter !== "all" ? shown : files),
   });
   const order = useMemo(() => visibleOrder(groups, collapsed), [groups, collapsed]);
 
@@ -258,8 +261,9 @@ export function FileList({
             )}
           >
             {id === "review" && (
-              <span
-                className={cn("h-1.5 w-1.5 rounded-full bg-warning", counts.review === 0 && "opacity-0")}
+              // Invisible without cases, so the chips never shift.
+              <TriangleAlert
+                className={cn("h-3 w-3 shrink-0 text-warning", counts.review === 0 && "opacity-0")}
                 aria-hidden
               />
             )}
@@ -342,7 +346,16 @@ export function FileList({
     <div ref={listZone} className={cn("flex h-full flex-col", dropOn === LIST_DROP && DROP_FRAME)}>
       {header}
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2 outline-hidden" tabIndex={-1} onKeyDown={onListKeyDown}>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto p-2 outline-hidden"
+        tabIndex={-1}
+        onKeyDown={onListKeyDown}
+        // A click on empty space clears the multi-selection like Esc; the open file stays.
+        onClick={(event) => {
+          const onControl = (event.target as Element).closest("button, a, input");
+          if (!onControl && selection.ids.size > 0) onChange(current, { ids: new Set(), anchor: selection.anchor });
+        }}
+      >
         {shown.length === 0 &&
           (filter !== "all" ? (
             <p className="flex flex-col items-center gap-2 px-2 py-6 text-center text-sm text-muted-foreground">

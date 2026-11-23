@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listStatus, type ListCounts } from "./list-status";
+import { listStatus, totalBytes, type ListCounts } from "./list-status";
 
 const base: ListCounts = {
   total: 420,
@@ -9,6 +9,7 @@ const base: ListCounts = {
   selected: 0,
   done: 0,
   showDone: false,
+  bytes: 0,
 };
 
 describe("listStatus", () => {
@@ -30,5 +31,14 @@ describe("listStatus", () => {
     expect(listStatus({ ...base, selected: 1 })).toBe("420 files");
     expect(listStatus({ ...base, selected: 2, done: 3 })).toBe("420 files · 2 selected · 3 done hidden");
     expect(listStatus({ ...base, done: 3, showDone: true })).toBe("420 files · 3 done");
+  });
+
+  it("adds the size of the files counted, once known", () => {
+    const gb = 1024 ** 3;
+    expect(listStatus({ ...base, bytes: 12.4 * gb })).toBe("420 files · 12.4 GB");
+    expect(listStatus({ ...base, filtered: true, shown: 3, bytes: 4.1 * gb, selected: 2 })).toBe(
+      "3 of 420 files · 4.1 GB · 2 selected",
+    );
+    expect(totalBytes([{ size: 100 }, { size: null }, {}, { size: 24 }])).toBe(124);
   });
 });

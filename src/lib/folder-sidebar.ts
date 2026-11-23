@@ -125,6 +125,12 @@ export function parentPath(relPath: string): string {
   return pathParts(relPath).slice(0, -1).join("/");
 }
 
+/** The folders above `relPath`, from the favorite itself ("") down to the parent. */
+export function ancestorPaths(relPath: string): string[] {
+  const parts = pathParts(relPath);
+  return parts.map((_, depth) => parts.slice(0, depth).join("/"));
+}
+
 /** A folder inside `relPath`. The backend writes it back in its own form. */
 export function childPath(relPath: string, name: string): string {
   return [...pathParts(relPath), name].join("/");

@@ -695,6 +695,11 @@ export type LibraryFile_Deserialize = {
 	tmdb?: TmdbFound_Deserialize | null,
 	/**  TMDB's answer for the file's series, if it is an episode. */
 	seriesTmdb?: TmdbFound_Deserialize | null,
+	/**
+	 *  Bytes when the file was analysed last; `None` before its first analysis. For the size of
+	 *  the list in its footer, so it is not read from the disk again.
+	 */
+	size?: number | null,
 };
 
 export type LibraryFile_Serialize = {
@@ -722,6 +727,11 @@ export type LibraryFile_Serialize = {
 	tmdb: TmdbFound_Serialize | null,
 	/**  TMDB's answer for the file's series, if it is an episode. */
 	seriesTmdb: TmdbFound_Serialize | null,
+	/**
+	 *  Bytes when the file was analysed last; `None` before its first analysis. For the size of
+	 *  the list in its footer, so it is not read from the disk again.
+	 */
+	size: number | null,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;

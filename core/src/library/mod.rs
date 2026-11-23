@@ -146,7 +146,7 @@ impl FileStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryFile {
     /// Full path, also the key of the entry.
@@ -172,6 +172,9 @@ pub struct LibraryFile {
     pub tmdb: Option<TmdbFound>,
     /// TMDB's answer for the file's series, if it is an episode.
     pub series_tmdb: Option<TmdbFound>,
+    /// Bytes when the file was analysed last; `None` before its first analysis. For the size of
+    /// the list in its footer, so it is not read from the disk again.
+    pub size: Option<f64>,
     /// Subtitle files added to the video (D34); their tracks follow the file's own in `status`.
     #[serde(skip)]
     pub(crate) external: Vec<ExternalSubtitle>,
@@ -318,7 +321,7 @@ pub struct Remuxed {
     pub in_place: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySnapshot {
     pub files: Vec<LibraryFile>,
@@ -515,6 +518,7 @@ impl Library {
                 remuxed: None,
                 tmdb: None,
                 series_tmdb,
+                size: None,
                 external: Vec::new(),
             });
             new_rows.push((key, name));
@@ -590,6 +594,9 @@ impl Library {
         };
         // A new analysis means the file is looked at anew: its remux is no longer the last word.
         file.remuxed = None;
+        if let Some(stamp) = stamp {
+            file.size = Some(stamp.size as f64);
+        }
         let status = file.status.key();
         let edits = file.edits.to_json();
         self.save(|t| {

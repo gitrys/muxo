@@ -134,6 +134,13 @@ fn the_list_and_its_results_survive_a_restart() {
     let snapshot = library.snapshot();
     let names: Vec<_> = snapshot.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["a.mkv", "b.mp4", "c.mkv"], "order is kept");
+    // The size of the last analysis comes back with the list (the footer adds them up).
+    let sizes: Vec<_> = snapshot.files.iter().map(|f| f.size).collect();
+    let on_disk: Vec<_> = files
+        .iter()
+        .map(|f| Some(fs::metadata(f).unwrap().len() as f64))
+        .collect();
+    assert_eq!(sizes, on_disk);
     assert!(
         matches!(status_of(&library, &files[0]), FileStatus::Ready { ref tracks, .. } if tracks.len() == 7)
     );
