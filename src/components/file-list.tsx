@@ -161,6 +161,20 @@ export function FileList({
     }
   }
 
+  // A click on empty space in the list gives it the focus (tabIndex -1, not a Tab stop): there
+  // Ctrl+A selects every file shown and Esc clears, as on a row, instead of selecting page text.
+  function onListKeyDown(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    const action = actionOf(FILE_LIST_SHORTCUTS, event);
+    if (action === "selectAll") {
+      event.preventDefault();
+      const first = current ?? order[0];
+      if (first !== undefined) onChange(first, { ids: new Set(order), anchor: first });
+    } else if (action === "clearSelection") {
+      onChange(current, { ids: new Set(), anchor: selection.anchor });
+    }
+  }
+
   if (files.length === 0) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -237,7 +251,7 @@ export function FileList({
         </label>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="min-h-0 flex-1 overflow-y-auto p-2 outline-hidden" tabIndex={-1} onKeyDown={onListKeyDown}>
         {shown.length === 0 &&
           (onlyReview && files.length > 0 ? (
             <p className="flex flex-col items-center gap-2 px-2 py-6 text-center text-sm text-muted-foreground">

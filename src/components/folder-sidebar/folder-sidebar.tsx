@@ -252,23 +252,26 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
           state.commitWidth(next);
         }}
       />
-      {/* Left padding as in the folded rail: "Hide folders" sits exactly where "Show folders" does. */}
-      <div className="flex items-center gap-1 border-b py-2 pr-3 pl-1.5">
+      {/* Left padding as in the folded rail: "Hide folders" sits exactly where "Show folders" does. The other
+          buttons are 28 px and the title shortens, so nothing runs out of a narrow sidebar. */}
+      <div className="flex items-center gap-1 overflow-hidden border-b py-2 pr-3 pl-1.5">
         <Button
           variant="ghost"
           size="icon-sm"
+          className="shrink-0"
           onClick={() => state.setOpen(false)}
           aria-label="Hide folders"
           title="Hide folders"
         >
           <PanelLeftClose />
         </Button>
-        <h2 className="flex-1 text-sm font-semibold">Folders</h2>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Folders</h2>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant={isFiltered ? "secondary" : "ghost"}
               size="icon-sm"
+              className="size-7 shrink-0"
               aria-label="Choose which file types to show"
               title={isFiltered ? "Filter on · choose what to show" : "Showing all file types · choose what to show"}
             >
@@ -293,6 +296,7 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
         <Button
           variant={sidebar.sort === "newest" ? "secondary" : "ghost"}
           size="icon-sm"
+          className="size-7 shrink-0"
           onClick={state.toggleSort}
           aria-pressed={sidebar.sort === "newest"}
           aria-label="Newest first"
@@ -303,6 +307,7 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
         <Button
           variant="ghost"
           size="icon-sm"
+          className="size-7 shrink-0"
           onClick={() => void state.addFavorite()}
           aria-label="Add favorite folder"
           title="Add favorite folder"
@@ -313,6 +318,7 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
           <Button
             variant={editing ? "secondary" : "ghost"}
             size="icon-sm"
+            className="size-7 shrink-0"
             onClick={() => setEditing((on) => !on)}
             aria-pressed={editing}
             aria-label={editing ? "Done editing favorites" : "Edit favorites"}

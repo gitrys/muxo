@@ -16,6 +16,7 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
+import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
@@ -37,6 +38,7 @@ import { cn } from "@/lib/utils";
 export default function App() {
   const library = useLibrary();
   const folders = useFolderSidebar();
+  useNoPageSelectAll();
   const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
   const [view, setView] = useState<"files" | "tools">("files");
