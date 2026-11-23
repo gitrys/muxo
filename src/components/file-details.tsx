@@ -1,13 +1,12 @@
+import { useState } from "react";
 import { Captions, CircleAlert, FileQuestion, FolderOpen, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
 import type { LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
-import { FileOriginalLanguage, OriginalLanguagePicker } from "@/components/original-language-picker";
+import { OriginalLanguageDialog, OriginalLanguageRow, SelectionLanguageChip } from "@/components/original-language-dialog";
 import { FileRemuxNotice, QuickEditButton } from "@/components/remux-status";
-import { TmdbMatchRow } from "@/components/tmdb-match";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
-import { choicesForFiles, sharedSetting } from "@/lib/original-language";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
 
 /** Several files selected: what can be done with all of them. */
@@ -30,23 +29,19 @@ export function SelectionDetails({
   onClear: () => void;
 }) {
   const count = files.length;
+  const [languageOpen, setLanguageOpen] = useState(false);
   return (
     <div className="flex flex-col gap-3 p-4">
       <h2 className="text-base font-bold tabular-nums">{count} files selected</h2>
       <p className="text-sm text-muted-foreground">
         Ctrl+click adds or removes a file, Shift+click selects a range, Esc clears the selection.
       </p>
-      <section className="flex flex-col gap-1.5">
-        <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Original language of {count} files
-        </h3>
-        <OriginalLanguagePicker
-          label={`Original language of ${count} files`}
-          choices={choicesForFiles(files)}
-          current={sharedSetting(files)}
-          onSet={onSetOriginal}
-        />
-      </section>
+      <SelectionLanguageChip files={files} onOpen={() => setLanguageOpen(true)} />
+      <OriginalLanguageDialog
+        open={languageOpen}
+        onOpenChange={setLanguageOpen}
+        target={{ kind: "files", files, onSet: onSetOriginal }}
+      />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={onReanalyze}>
           <RefreshCw aria-hidden />
@@ -104,6 +99,7 @@ type FileDetailsProps = {
 
 /** The selected file: its path with actions, its original language, then its tracks or why there are none. */
 export function FileDetails({ file, remux, tmdb, removedCollapsed, analysing, actions }: FileDetailsProps) {
+  const [languageOpen, setLanguageOpen] = useState(false);
   if (!file) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -174,14 +170,21 @@ export function FileDetails({ file, remux, tmdb, removedCollapsed, analysing, ac
           Remove from list
         </Button>
       </div>
-      <FileOriginalLanguage
-        // Each file starts with its own scope (this file or its series).
+      <OriginalLanguageRow file={file} onOpen={() => setLanguageOpen(true)} />
+      <OriginalLanguageDialog
+        // Each file starts with its own scope (this file or its series) and its own search.
         key={file.path}
-        file={file}
-        onSetFile={actions.setOriginal}
-        onSetSeries={actions.setSeriesOriginal}
+        open={languageOpen}
+        onOpenChange={setLanguageOpen}
+        target={{
+          kind: "file",
+          file,
+          tmdb,
+          onSetFile: actions.setOriginal,
+          onSetSeries: actions.setSeriesOriginal,
+          onOpenTmdbSettings: actions.openTmdbSettings,
+        }}
       />
-      <TmdbMatchRow file={file} tmdb={tmdb} onOpenSettings={actions.openTmdbSettings} />
       {file.notice && (
         <div
           role="status"

@@ -183,6 +183,28 @@ pub struct TmdbOption {
     pub original_language: Option<LanguageTag>,
     /// 0 to 1: how alike the title is to the searched one.
     pub similarity: f64,
+    /// The poster on TMDB's image server, as a path like `/abc.jpg` (D40); checked with
+    /// [`checked_poster`], `None` without one. The window puts the image server in front.
+    pub poster: Option<String>,
+}
+
+/// A poster path from TMDB, only in the form `/name.jpg` (letters, digits, `._-`; jpg, png or
+/// webp). Anything else is dropped, so an answer from TMDB can never put another address into
+/// the window (D40).
+pub fn checked_poster(raw: Option<&str>) -> Option<String> {
+    let path = raw?;
+    let name = path.strip_prefix('/')?;
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    let (stem, ext) = name.rsplit_once('.')?;
+    let image = ["jpg", "jpeg", "png", "webp"]
+        .iter()
+        .any(|e| e.eq_ignore_ascii_case(ext));
+    (name.len() <= 100
+        && !stem.is_empty()
+        && !name.contains("..")
+        && name.chars().all(allowed)
+        && image)
+        .then(|| path.to_owned())
 }
 
 /// What a lookup is for: a film (by its path) or a whole series (by its series key, D18).
@@ -427,6 +449,7 @@ impl Tmdb {
                     title: found.title,
                     year: found.year,
                     original_language: found.original_language,
+                    poster: checked_poster(result.poster_path.as_deref()),
                 });
             }
         }
@@ -630,6 +653,7 @@ struct SearchResult {
     release_date: Option<String>,
     first_air_date: Option<String>,
     original_language: Option<String>,
+    poster_path: Option<String>,
 }
 
 /// The sure match (most similar title, from 0.8 on), else TMDB's first result, marked uncertain.

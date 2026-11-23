@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::AppError;
 use muxo_core::db::Db;
-use muxo_core::tmdb::{ApiKey, Query, Tmdb, TmdbLimits, TmdbTransport, TmdbType};
+use muxo_core::tmdb::{ApiKey, Query, Tmdb, TmdbLimits, TmdbTransport, TmdbType, checked_poster};
 
 struct TempDir(PathBuf);
 
@@ -271,9 +271,9 @@ fn answers_are_cached_matches_for_30_days_not_found_for_a_day() {
 #[test]
 fn the_user_search_lists_films_and_series_by_similarity() {
     let films = r#"{"results":[
-        {"id":1,"title":"Inception: The Cobol Job","release_date":"2010-12-07","original_language":"en"},
+        {"id":1,"title":"Inception: The Cobol Job","release_date":"2010-12-07","original_language":"en","poster_path":"https://example.com/x.jpg"},
         {"id":27205,"title":"Inception","release_date":"2010-07-15","original_language":"en"}]}"#;
-    let series = r#"{"results":[{"id":5,"name":"Inception","first_air_date":"2020-01-01","original_language":"ko"}]}"#;
+    let series = r#"{"results":[{"id":5,"name":"Inception","first_air_date":"2020-01-01","original_language":"ko","poster_path":"/qJ2tW6WMUDux911r6m7haRef0WH.jpg"}]}"#;
     // Films with the year find nothing, so they are asked without it.
     let fake = Fake::answering(&[(200, NONE), (200, films), (200, series)]);
     let tmdb = Tmdb::new(fake.clone(), None);
@@ -291,6 +291,13 @@ fn the_user_search_lists_films_and_series_by_similarity() {
         "most similar first; with the same similarity films before series"
     );
     assert_eq!(options[0].similarity, 1.0);
+    // Posters come as checked paths; an address instead of a path is dropped (D40).
+    assert_eq!(options[0].poster, None);
+    assert_eq!(
+        options[1].poster.as_deref(),
+        Some("/qJ2tW6WMUDux911r6m7haRef0WH.jpg")
+    );
+    assert_eq!(options[2].poster, None);
     assert_eq!(
         options[1].original_language.as_ref().unwrap().as_str(),
         "ko"
@@ -465,4 +472,31 @@ fn the_key_never_goes_to_the_log() {
         assert!(!line.contains("0123456789abcdef"), "{line}");
         assert!(!line.contains("Inception"), "titles stay out too: {line}");
     }
+}
+
+#[test]
+fn only_plain_poster_paths_are_taken() {
+    for good in [
+        "/abc.jpg",
+        "/qJ2tW6WMUDux911r6m7haRef0WH.jpg",
+        "/a-b_c.PNG",
+        "/x.webp",
+    ] {
+        assert_eq!(checked_poster(Some(good)).as_deref(), Some(good), "{good}");
+    }
+    for bad in [
+        "abc.jpg",
+        "https://example.com/abc.jpg",
+        "//example.com/abc.jpg",
+        "/../abc.jpg",
+        "/a b.jpg",
+        "/abc.svg",
+        "/.jpg",
+        "/abc",
+        "/a/b.jpg",
+        "/a\"b.jpg",
+    ] {
+        assert_eq!(checked_poster(Some(bad)), None, "{bad}");
+    }
+    assert_eq!(checked_poster(None), None);
 }

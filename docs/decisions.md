@@ -499,7 +499,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - In den Details einer Datei steht unter der Originalsprache die Zeile „TMDB“ mit dem Treffer (bei Episoden der Treffer der Serie, für alle Folgen). „Change…“ / „Search…“ öffnet darunter eine Suche (kein Dialog): Titel und Jahr sind mit dem vorbelegt, was Muxo gesucht hat, die Ergebnisse erscheinen sofort. Die Liste zeigt Filme und Serien gemischt, nach Ähnlichkeit sortiert (je Art höchstens 10, ohne Treffer mit Jahr noch einmal ohne Jahr), mit Sprache und Prozent.
   - **Wahl:** Die Oberfläche schickt nur Art und TMDB-ID; das Backend liest den Titel bei TMDB selbst nach (`/movie/{id}`, `/tv/{id}`) und speichert ihn als Antwort „von Hand“ (`by_hand`), nie als „unsicher“. „Not on TMDB“ speichert „nicht gefunden“ von Hand; dann entscheidet das Original-Flag der Datei.
   - Eine Antwort von Hand ersetzt der automatische Job nie. „Look up again“ verwirft die Antwort (auch eine von Hand) und lässt den Job neu suchen, ohne Cache für diesen Titel (Nachtrag Gleichstand). Die Suche von Hand fragt TMDB immer direkt, ohne Cache, aber mit derselben Anfragebegrenzung.
-  - Keine Poster (Inventar 4.2, Entscheidung des Nutzers): Titel, Jahr, Art und Sprache reichen zum Unterscheiden, und es gehen keine Bilder von TMDB in die App.
+  - Keine Poster (Inventar 4.2, Entscheidung des Nutzers): Titel, Jahr, Art und Sprache reichen zum Unterscheiden, und es gehen keine Bilder von TMDB in die App. (Ersetzt durch D40: mit Postern.)
   - „Sprache direkt wählen“ aus dem alten Dialog bleibt die Originalsprache von Hand (D18), die vor TMDB gilt.
 - **Folgen:** Die Ähnlichkeit kommt aus JSON als `number | null` (specta für `f64`); `null` zählt als 0 %.
 
@@ -678,3 +678,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Stift** zum Umbenennen: 20 px statt 24 px, Symbol 12 px; sichtbar nur in der aktiven Zeile, beim Darüberfahren und bei Tastaturfokus, wie die Pfeile zum Verschieben. Unsichtbar behält er seinen Platz, damit nichts springt. F2 öffnet das Feld wie bisher.
 - **Begründung:** Die Tabelle ist das Wichtigste in den Details; was man nur am Anfang nachschlägt (Legende) oder nur an einer Zeile braucht (Stift), soll keinen dauernden Platz kosten.
 - **Folgen:** Wer die Buchstaben nicht kennt, braucht anfangs den Tooltip oder die Legende. Der Stift ist für Mausnutzer erst beim Darüberfahren zu sehen.
+
+## D40 – Originalsprache als Chip, ein Dialog mit Sprachwahl und TMDB-Suche mit Postern
+
+*2026-11-23*
+
+- **Anlass:** Wunsch des Nutzers, wie in der alten App (`video-inspector.tsx`, `language-selection-modal.tsx`): TMDB schlägt die Originalsprache vor; wer sie ändern will, klickt darauf und wählt in einem Dialog. Die Entscheidung „keine Poster“ (D29, 6b) war ihm nicht bewusst; er will sie wie in der alten App.
+- **Entscheidung:**
+  - **Details:** Statt der Zeilen „Original language“ (mit der Auswahl) und „TMDB“ (mit eingeklappter Suche) eine Zeile: Chip „Original language: EN ▾“ und daneben die Herkunft, wie das Backend sie für den Vorschlag nennt (`originalLanguageReason`, vor der Analyse aus Hand-, Serien- oder TMDB-Wert, `languageSource`); ein unsicherer Treffer in `text-warning` mit Symbol. Die Wiederholung über der Spurtabelle entfällt.
+  - **Dialog** (`original-language-dialog.tsx`, `@radix-ui/react-dialog`, MIT, als `ui/dialog.tsx`): „Pick directly“ (bei Episoden „This file / Whole series“, Automatic, Sprachen der Profile, „Other…“) und, für eine Datei, der Abschnitt TMDB (`TmdbSection`): jetziger Treffer mit „Look up again“ und „Not on TMDB“, Suche „Title“/„Year“ (vorausgefüllt), Ergebnisliste mit kleinem Poster, Titel, Jahr, Art, Sprache, Trefferquote; ein Klick übernimmt sofort, rechts eine Vorschau mit großem Poster und „Use“ (ab 1024 px Fensterbreite). Ohne Key „Add a key“. Eine Wahl, die klappt, schließt den Dialog; Fehler bleiben darin.
+  - **Mehrfachauswahl:** Chip „Original language of N files: EN / mixed / automatic ▾“ öffnet denselben Dialog nur mit „Pick directly“; ein TMDB-Treffer für mehrere Dateien zugleich passt nicht.
+  - **Poster:** `TmdbOption.poster` trägt den Pfad aus TMDBs Antwort, nur in der Form `/name.jpg` (Buchstaben, Ziffern, `._-`; jpg, jpeg, png, webp), sonst nichts (`tmdb::checked_poster`). Das Fenster setzt `https://image.tmdb.org/t/p/` und die Größe davor (w92 Liste, w342 Vorschau) und lädt ohne Referrer. Gespeicherte Treffer bleiben ohne Poster, keine Migration.
+- **Begründung:** Ein Ort für die Originalsprache statt zwei Zeilen und einer Wiederholung; die Herkunft steht dabei, wo man sie liest. Poster helfen, gleichnamige Titel auseinanderzuhalten. Nur geprüfte Pfade, damit eine TMDB-Antwort keine fremde Adresse ins Fenster bringt.
+- **Folgen:**
+  - Für Poster ruft das Fenster selbst TMDBs Bildserver ab; TMDB sieht dabei die IP-Adresse wie bei jeder Anfrage, aber keinen Key und keinen Titel, nur den Bildpfad. Settings › TMDB sagt es unter „What Muxo sends“.
+  - Ohne Netz fehlen die Bilder („No image“), alles andere geht.
+  - Neue Laufzeit-Abhängigkeit `@radix-ui/react-dialog` (MIT, keine neue Lizenz).

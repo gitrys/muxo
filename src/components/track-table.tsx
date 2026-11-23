@@ -312,18 +312,16 @@ function TableHeader() {
   );
 }
 
-/** Which profile applies, where the original language comes from, warnings and the user's changes. */
+/**
+ * Which profile applies, warnings and the user's changes. The original language and where it
+ * comes from stand in the row above (D40).
+ */
 function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Serialize; onRevertAll: () => void }) {
   return (
     <div className="flex flex-col gap-1 border-b px-4 py-2 text-xs">
       <p>
         <span className="font-semibold">Profile:</span> {proposal.profile ?? "none"}{" "}
         <span className="text-muted-foreground">· {proposal.profileReason}</span>
-      </p>
-      <p className="flex flex-wrap items-center gap-1">
-        <span className="font-semibold">Original language:</span>
-        {proposal.originalLanguage ? <LanguageBadge code={proposal.originalLanguage} /> : "unknown"}
-        <span className="text-muted-foreground">· {proposal.originalLanguageReason}</span>
       </p>
       {proposal.warnings.map((warning) => (
         <p key={warning} role="status" className="flex items-center gap-1.5 text-warning">

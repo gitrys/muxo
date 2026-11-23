@@ -1,71 +1,13 @@
 import { useId, useState, type FormEvent } from "react";
 import { CircleAlert } from "lucide-react";
-import type { LibraryFile_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { choicesForFile } from "@/lib/original-language";
 import { cn } from "@/lib/utils";
 
-const CHIP =
+// The toggle chips of the style guide, also used by the original-language dialog (D40).
+export const CHIP =
   "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
-const CHIP_ON = "border-foreground bg-foreground font-semibold text-background";
-const CHIP_OFF = "border-border hover:bg-muted";
-
-type FileOriginalLanguageProps = {
-  file: LibraryFile_Serialize;
-  onSetFile: (paths: string[], language: string | null) => Promise<string | null>;
-  onSetSeries: (seriesKey: string, language: string | null) => Promise<string | null>;
-};
-
-/** Original language of one file, or of its whole series when it is an episode. */
-export function FileOriginalLanguage({ file, onSetFile, onSetSeries }: FileOriginalLanguageProps) {
-  const series = file.series;
-  // Starts where the value that applies is set: the series, unless the file has its own.
-  const [scope, setScope] = useState<"file" | "series">(
-    series && file.originalLanguage === null && file.seriesLanguage !== null ? "series" : "file",
-  );
-  const forSeries = series !== null && scope === "series";
-
-  return (
-    <div className="flex flex-col gap-2 border-b px-4 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Original language
-        </span>
-        {series && (
-          <div role="group" aria-label="Set the original language for" className="flex gap-1">
-            <button
-              type="button"
-              aria-pressed={!forSeries}
-              onClick={() => setScope("file")}
-              className={cn(CHIP, !forSeries ? CHIP_ON : CHIP_OFF)}
-            >
-              This file
-            </button>
-            <button
-              type="button"
-              aria-pressed={forSeries}
-              onClick={() => setScope("series")}
-              className={cn(CHIP, forSeries ? CHIP_ON : CHIP_OFF)}
-            >
-              Whole series “{series.name}”
-            </button>
-          </div>
-        )}
-      </div>
-      <OriginalLanguagePicker
-        label={forSeries ? `Original language of the series ${series.name}` : `Original language of ${file.name}`}
-        choices={choicesForFile(file)}
-        current={forSeries ? file.seriesLanguage : file.originalLanguage}
-        onSet={(language) => (forSeries ? onSetSeries(series.key, language) : onSetFile([file.path], language))}
-      />
-      {forSeries && file.originalLanguage !== null && (
-        <p className="text-xs text-muted-foreground">
-          This file has its own setting ({file.originalLanguage}), which wins over the series.
-        </p>
-      )}
-    </div>
-  );
-}
+export const CHIP_ON = "border-foreground bg-foreground font-semibold text-background";
+export const CHIP_OFF = "border-border hover:bg-muted";
 
 type OriginalLanguagePickerProps = {
   /** Names the group for screen readers, e.g. "Original language of Movie.mkv". */

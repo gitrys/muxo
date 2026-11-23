@@ -1234,6 +1234,11 @@ export type TmdbOption_Deserialize = {
 	originalLanguage?: LanguageTag | null,
 	/**  0 to 1: how alike the title is to the searched one. */
 	similarity: number | null,
+	/**
+	 *  The poster on TMDB's image server, as a path like `/abc.jpg` (D40); checked with
+	 *  [`checked_poster`], `None` without one. The window puts the image server in front.
+	 */
+	poster?: string | null,
 };
 
 /**  One result of a search by the user (6b), for the list to choose from. */
@@ -1245,6 +1250,11 @@ export type TmdbOption_Serialize = {
 	originalLanguage: LanguageTag | null,
 	/**  0 to 1: how alike the title is to the searched one. */
 	similarity: number | null,
+	/**
+	 *  The poster on TMDB's image server, as a path like `/abc.jpg` (D40); checked with
+	 *  [`checked_poster`], `None` without one. The window puts the image server in front.
+	 */
+	poster: string | null,
 };
 
 /**  What TMDB knows a title as. */

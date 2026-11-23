@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryFile_Serialize } from "@/bindings";
-import { describeMatch, matchLanguage, matchTone, percentOf, tmdbOfFile, yearOf } from "./tmdb-match";
+import { describeMatch, matchLanguage, matchTone, percentOf, posterUrl, tmdbOfFile, yearOf } from "./tmdb-match";
 
 const answer = (id: number) => ({
   found: { id, type: "movie" as const, title: "T", year: null, originalLanguage: "en", uncertain: false },
@@ -50,5 +50,18 @@ describe("TMDB match display", () => {
     expect(yearOf(" 2010 ")).toBe(2010);
     expect(yearOf("")).toBeNull();
     expect(yearOf("10")).toBeNull();
+  });
+});
+
+describe("posterUrl", () => {
+  it("puts TMDB's image server and the size in front of a checked path (D40)", () => {
+    expect(posterUrl("/abc.jpg", "w92")).toBe("https://image.tmdb.org/t/p/w92/abc.jpg");
+    expect(posterUrl("/abc.jpg", "w342")).toBe("https://image.tmdb.org/t/p/w342/abc.jpg");
+  });
+
+  it("gives nothing without a poster", () => {
+    expect(posterUrl(null, "w92")).toBeNull();
+    expect(posterUrl(undefined, "w92")).toBeNull();
+    expect(posterUrl("", "w92")).toBeNull();
   });
 });

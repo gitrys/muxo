@@ -54,3 +54,11 @@ export function yearOf(text: string): number | null {
   const digits = text.trim();
   return /^\d{4}$/.test(digits) ? Number(digits) : null;
 }
+
+/** TMDB's image server; the backend sends only checked paths like `/abc.jpg` (D40). */
+const POSTER_BASE = "https://image.tmdb.org/t/p/";
+
+/** The address of a poster in a size TMDB offers: w92 for a list, w342 for the preview. */
+export function posterUrl(path: string | null | undefined, size: "w92" | "w342"): string | null {
+  return path ? `${POSTER_BASE}${size}${path}` : null;
+}
