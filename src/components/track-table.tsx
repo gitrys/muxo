@@ -37,11 +37,12 @@ import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
-// the flags (six letter columns, D39, or one column of words, D42), changes against the file, why
+// the flags (six letter columns, D39, or one column of words, D42; 1rem of room after them before
+// the changes), changes against the file, why
 const COLUMNS_LETTERS =
-  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_8.5rem_16rem_4rem]";
+  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_9.5rem_16rem_4rem]";
 const COLUMNS_WORDS =
-  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_20rem_16rem_4rem]";
+  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_21rem_16rem_4rem]";
 /** The gap between all columns of the head and the rows. */
 const COLUMN_GAP = "gap-x-2";
 /**
@@ -49,8 +50,8 @@ const COLUMN_GAP = "gap-x-2";
  * `min-w-max`, so the title column takes what is left and not the width of the longest title:
  * every file shows its columns in the same places (D39).
  */
-const MIN_WIDTH_LETTERS = "min-w-[81.25rem]";
-const MIN_WIDTH_WORDS = "min-w-[92.75rem]";
+const MIN_WIDTH_LETTERS = "min-w-[82.25rem]";
+const MIN_WIDTH_WORDS = "min-w-[93.75rem]";
 
 /**
  * The six flag boxes in one column with their own grid (8.5rem), so they sit 24 px apart instead of
