@@ -50,6 +50,22 @@ export function addWords(list: readonly string[], input: string): string[] {
   return next;
 }
 
+/**
+ * Formats on more than one row of the subtitle formats (D45, gitrys/muxo#26), with their row
+ * numbers (from 1): the rank of the first row counts for all. Ignoring case and empty formats.
+ */
+export function sharedFormats(rows: readonly [string, string][]): { format: string; rows: number[] }[] {
+  const byFormat = new Map<string, { format: string; rows: number[] }>();
+  rows.forEach(([, format], index) => {
+    const name = format.trim();
+    if (name === "") return;
+    const entry = byFormat.get(name.toLowerCase()) ?? { format: name, rows: [] };
+    entry.rows.push(index + 1);
+    byFormat.set(name.toLowerCase(), entry);
+  });
+  return [...byFormat.values()].filter((entry) => entry.rows.length > 1);
+}
+
 /** "New profile", or "New profile 2", 3, … when the name is taken (names compare ignoring case). */
 export function newProfileName(profiles: readonly Profile_Serialize[]): string {
   const taken = new Set(profiles.map((p) => p.name.trim().toLowerCase()));

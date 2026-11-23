@@ -1,15 +1,17 @@
 import type { ReactNode } from "react";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { removeAt, replaceAt } from "@/lib/rule-draft";
+import { moveItem, removeAt, replaceAt } from "@/lib/rule-draft";
+import { ItemActions } from "./list-controls";
 import { FIELD } from "./settings-form";
 
 type Column = { header: string; placeholder: string; width: string };
 
 /**
- * Rows of "from → to" (style guide "Zuordnungstabelle"): mkvmerge codec → format name, codec →
- * label, channel count → label. Each row has two fields and a remove button; "Add" appends an
- * empty row. The backend checks the rows when the rules are saved.
+ * Rows of "from → to" (style guide "Zuordnungstabelle"): subtitle codec → format, codec → label,
+ * channel count → label. Each row has two fields and a remove button; "Add" appends an empty row.
+ * With `ranked` the order counts: each row shows its rank and can move up and down (D45). The
+ * backend checks the rows when the rules are saved.
  */
 export function PairTable<A>({
   rows,
@@ -20,6 +22,7 @@ export function PairTable<A>({
   emptyRow,
   renderFrom,
   disabled,
+  ranked,
   onChange,
 }: {
   rows: [A, string][];
@@ -32,6 +35,8 @@ export function PairTable<A>({
   /** The field of the first column, for its value type (text, number). */
   renderFrom: (value: A, props: { ariaLabel: string; placeholder: string; className: string }, set: (value: A) => void) => ReactNode;
   disabled: boolean;
+  /** The order is a rank: a rank number in front, up and down besides remove. Names the move group. */
+  ranked?: string;
   onChange: (rows: [A, string][]) => void;
 }) {
   return (
@@ -42,6 +47,11 @@ export function PairTable<A>({
             role="row"
             className="flex items-center gap-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground"
           >
+            {ranked && (
+              <span role="columnheader" className="w-5 text-right" title="Rank: the topmost row wins">
+                #
+              </span>
+            )}
             <span role="columnheader" className={from.width}>
               {from.header}
             </span>
@@ -52,6 +62,11 @@ export function PairTable<A>({
           </div>
           {rows.map(([first, second], index) => (
             <div role="row" key={index} className="flex items-center gap-2">
+              {ranked && (
+                <span role="cell" className="w-5 text-right text-xs tabular-nums text-muted-foreground">
+                  {index + 1}.
+                </span>
+              )}
               <span role="cell">
                 {renderFrom(
                   first,
@@ -76,17 +91,29 @@ export function PairTable<A>({
                 />
               </span>
               <span role="cell">
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-7"
-                  aria-label={`Remove row ${index + 1} of ${label}`}
-                  title="Remove"
-                  disabled={disabled}
-                  onClick={() => onChange(removeAt(rows, index))}
-                >
-                  <Trash2 aria-hidden />
-                </Button>
+                {ranked ? (
+                  <ItemActions
+                    group={ranked}
+                    index={index}
+                    count={rows.length}
+                    label={`row ${index + 1} of ${label}`}
+                    disabled={disabled}
+                    onMove={(delta) => onChange(moveItem(rows, index, delta))}
+                    onRemove={() => onChange(removeAt(rows, index))}
+                  />
+                ) : (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7"
+                    aria-label={`Remove row ${index + 1} of ${label}`}
+                    title="Remove"
+                    disabled={disabled}
+                    onClick={() => onChange(removeAt(rows, index))}
+                  >
+                    <Trash2 aria-hidden />
+                  </Button>
+                )}
               </span>
             </div>
           ))}

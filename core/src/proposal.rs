@@ -343,8 +343,12 @@ pub fn propose_with(
             };
             proposal.position_manual = by_hand(i).is_some();
             // What the table shows for codec and channels: the names of the rules, as in the
-            // track names (D24), not mkvmerge's raw ones.
-            proposal.codec = rules.naming.codec_label(&info.track.codec);
+            // track names (D24), not mkvmerge's raw ones; for subtitles the format (D45).
+            proposal.codec = if info.track.kind == TrackKind::Subtitles {
+                rules.subtitle_duplicates.format_name(&info.track.codec)
+            } else {
+                rules.naming.codec_label(&info.track.codec)
+            };
             proposal.channels = info.track.channels.map(|n| rules.naming.channels_label(n));
             proposal
         })
@@ -2434,7 +2438,11 @@ mod tests {
         odd.channels = Some(10);
         let mut surround = audio(1, "en");
         surround.channels = Some(6);
-        let p = propose_default(&[video(), surround, odd]);
+        let mut pgs = sub(3, "en", "");
+        pgs.codec = "HDMV PGS".to_owned();
+        let p = propose_default(&[video(), surround, odd, pgs]);
+        // Subtitles show their format (D45).
+        assert_eq!(get(&p, 3).codec, "PGS");
         let audio = get(&p, 1);
         assert_eq!(
             (audio.codec.as_str(), audio.channels.as_deref()),

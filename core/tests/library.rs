@@ -1038,6 +1038,40 @@ fn unreadable_saved_rules_give_the_defaults_and_are_kept_until_saved() {
 }
 
 #[test]
+fn saved_rules_from_before_one_format_list_keep_their_format_order() {
+    let dir = TempDir::new("library-rules-formats");
+    let db = open(&dir.0);
+    // Saved with an old version: ranked format names apart from the codec → format pairs.
+    let mut old = serde_json::to_value(RuleSet::default()).unwrap();
+    let duplicates = old["subtitleDuplicates"].as_object_mut().unwrap();
+    duplicates.insert(
+        "formatPriority".to_owned(),
+        serde_json::json!(["PGS", "SRT"]),
+    );
+    let stored = old.to_string();
+    db.write(|t| t.execute("INSERT INTO rules (id, rule_set) VALUES (1, ?1)", [&stored]))
+        .unwrap();
+
+    let (library, _) = Library::load(db).unwrap();
+    assert_eq!(
+        library.snapshot().rules_notice,
+        None,
+        "old rules are read, not refused"
+    );
+    let codecs: Vec<&str> = library
+        .rules()
+        .subtitle_duplicates
+        .formats
+        .iter()
+        .map(|(c, _)| c.as_str())
+        .collect();
+    assert_eq!(
+        codecs,
+        ["HDMV PGS", "SubRip/SRT", "SubStationAlpha", "VobSub"]
+    );
+}
+
+#[test]
 fn without_a_database_rules_apply_in_memory() {
     let mut library = Library::in_memory();
     let rules = RuleSet {

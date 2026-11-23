@@ -15,6 +15,7 @@ import {
   pageChanged,
   removeAt,
   replaceAt,
+  sharedFormats,
   videoChoiceOf,
 } from "./rule-draft";
 
@@ -36,9 +37,24 @@ function rules(profiles: Profile_Serialize[]): RuleSet_Serialize {
       codecs: [],
     },
     languageCorrections: [],
-    subtitleDuplicates: { dubKeywords: [], formatPriority: [], formats: [] },
+    subtitleDuplicates: { dubKeywords: [], formats: [] },
   };
 }
+
+describe("subtitle formats", () => {
+  it("names formats on several rows with their rows, ignoring case and empty ones", () => {
+    const rows: [string, string][] = [
+      ["SubRip/SRT", "SRT"],
+      ["SubStationAlpha", "ASS"],
+      ["HDMV PGS", "PGS"],
+      ["ASS", "ass"],
+      ["X", ""],
+      ["Y", " "],
+    ];
+    expect(sharedFormats(rows)).toEqual([{ format: "ASS", rows: [2, 4] }]);
+    expect(sharedFormats([["SubRip/SRT", "SRT"]])).toEqual([]);
+  });
+});
 
 describe("list changes", () => {
   it("moves an item within the list and stops at the edges", () => {

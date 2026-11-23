@@ -123,14 +123,16 @@ pub struct LanguageCorrection {
 pub struct SubtitleDuplicates {
     /// Words in a title that mark subtitles made for a dub.
     pub dub_keywords: Vec<String>,
-    /// Format names, best first: of kept subtitles with the same name and language only the best
-    /// format stays (the first in file order when none is ranked).
-    pub format_priority: Vec<String>,
-    /// mkvmerge's codec name → format name; other codecs keep mkvmerge's name.
+    /// The subtitle formats (D45, gitrys/muxo#26), best first: mkvmerge's codec name → the format
+    /// the track table shows. Of kept subtitles with the same name and language only the one in
+    /// the best format stays; several codecs may share a format, the topmost row counts. Codecs
+    /// not listed keep mkvmerge's name and rank after all listed ones (the first in file order
+    /// wins among them).
     pub formats: Vec<(String, String)>,
 }
 
 impl SubtitleDuplicates {
+    /// The format of a subtitle codec, else mkvmerge's name.
     pub fn format_name(&self, codec: &str) -> String {
         self.formats
             .iter()
@@ -138,13 +140,67 @@ impl SubtitleDuplicates {
             .map_or_else(|| codec.to_owned(), |(_, format)| format.clone())
     }
 
-    /// The format's place in the priority (0 is best); `None` when it is not listed.
+    /// The codec's place in the order (0 is best): the topmost row with its format; `None` when
+    /// the codec is not listed.
     pub fn rank(&self, codec: &str) -> Option<usize> {
-        let format = self.format_name(codec);
-        self.format_priority
+        let (_, format) = self
+            .formats
             .iter()
-            .position(|f| f.eq_ignore_ascii_case(&format))
+            .find(|(name, _)| name.eq_ignore_ascii_case(codec))?;
+        self.formats
+            .iter()
+            .position(|(_, f)| f.eq_ignore_ascii_case(format))
     }
+}
+
+/// Turns stored rules from before D45 into the current form: the old ranked format names
+/// (`formatPriority`) and codec → format pairs (`formats`) become one ordered list. Pairs follow
+/// the rank of their format, unranked pairs come after them in their old order; ranked formats no
+/// codec led to (like "SSA", which mkvmerge reports as "SubStationAlpha") had no effect and go.
+/// Rules already in the current form stay as they are.
+pub fn migrate_stored(rules: &mut serde_json::Value) {
+    let Some(duplicates) = rules
+        .get_mut("subtitleDuplicates")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(priority) = duplicates.remove("formatPriority") else {
+        return;
+    };
+    let ranked: Vec<String> = priority
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|f| f.as_str().map(str::to_lowercase))
+                .collect()
+        })
+        .unwrap_or_default();
+    let pairs: Vec<serde_json::Value> = duplicates
+        .get("formats")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let format_of = |pair: &serde_json::Value| {
+        pair.get(1)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_lowercase)
+    };
+    let rank_of = |pair: &serde_json::Value| {
+        format_of(pair)
+            .and_then(|f| ranked.iter().position(|r| *r == f))
+            .unwrap_or(usize::MAX)
+    };
+    let mut ordered: Vec<(usize, usize, serde_json::Value)> = pairs
+        .into_iter()
+        .enumerate()
+        .map(|(i, pair)| (rank_of(&pair), i, pair))
+        .collect();
+    ordered.sort_by_key(|(rank, i, _)| (*rank, *i));
+    duplicates.insert(
+        "formats".to_owned(),
+        serde_json::Value::Array(ordered.into_iter().map(|(_, _, pair)| pair).collect()),
+    );
 }
 
 /// How a video track is named (D24).
@@ -307,11 +363,7 @@ impl RuleSet {
         let duplicates = &mut self.subtitle_duplicates;
         duplicates.dub_keywords =
             checked_words(std::mem::take(&mut duplicates.dub_keywords), "Dub keywords")?;
-        duplicates.format_priority = checked_words(
-            std::mem::take(&mut duplicates.format_priority),
-            "Format priority",
-        )?;
-        checked_codec_pairs(&mut duplicates.formats, "Format names", "format name")?;
+        checked_codec_pairs(&mut duplicates.formats, "Subtitle formats", "format")?;
 
         let naming = &mut self.naming;
         if let VideoNaming::Template(template) = &naming.video {
@@ -572,8 +624,8 @@ impl Default for RuleSet {
             .collect(),
             subtitle_duplicates: SubtitleDuplicates {
                 dub_keywords: words(&["(dub)", "dubbed", "dubtitle"]),
-                format_priority: words(&["SRT", "ASS", "PGS", "VobSub", "SSA"]),
-                // mkvmerge reports ASS and SSA both as "SubStationAlpha"; both count as ASS.
+                // Best first. mkvmerge reports ASS and SSA both as "SubStationAlpha"; both count
+                // as ASS.
                 formats: [
                     ("SubRip/SRT", "SRT"),
                     ("SubStationAlpha", "ASS"),
@@ -766,12 +818,10 @@ mod tests {
     fn the_check_tidies_word_lists() {
         let mut rules = RuleSet::default();
         rules.keywords.sdh = words(&[" SDH ", "cc", "sdh", "CC"]);
-        rules.subtitle_duplicates.format_priority = words(&["SRT", "srt", " ASS"]);
         rules.subtitle_duplicates.formats = vec![(" HDMV PGS ".to_owned(), " PGS ".to_owned())];
         rules.language_corrections[0].keywords = words(&["English", "english ", "eng"]);
         let rules = rules.checked().unwrap();
         assert_eq!(rules.keywords.sdh, ["SDH", "cc"]);
-        assert_eq!(rules.subtitle_duplicates.format_priority, ["SRT", "ASS"]);
         assert_eq!(
             rules.subtitle_duplicates.formats,
             [("HDMV PGS".to_owned(), "PGS".to_owned())]
@@ -779,6 +829,52 @@ mod tests {
         assert_eq!(rules.language_corrections[0].keywords, ["English", "eng"]);
         // The defaults have nothing to tidy.
         assert_eq!(RuleSet::default().checked().unwrap(), RuleSet::default());
+    }
+
+    #[test]
+    fn the_row_order_of_the_subtitle_formats_is_the_rank() {
+        let duplicates = SubtitleDuplicates {
+            dub_keywords: Vec::new(),
+            formats: [
+                ("SubRip/SRT", "SRT"),
+                ("SubStationAlpha", "ASS"),
+                ("HDMV PGS", "PGS"),
+                ("ASS", "ass"),
+            ]
+            .into_iter()
+            .map(|(c, f)| (c.to_owned(), f.to_owned()))
+            .collect(),
+        };
+        assert_eq!(duplicates.rank("subrip/srt"), Some(0));
+        assert_eq!(duplicates.rank("HDMV PGS"), Some(2));
+        // Several codecs with one format: the topmost row counts.
+        assert_eq!(duplicates.rank("ASS"), Some(1));
+        assert_eq!(duplicates.rank("VobSub"), None);
+        assert_eq!(duplicates.format_name("HDMV PGS"), "PGS");
+        assert_eq!(duplicates.format_name("VobSub"), "VobSub");
+    }
+
+    #[test]
+    fn stored_rules_from_before_d45_get_one_format_list() {
+        // The old defaults: the rank put SRT, ASS, PGS, VobSub first; "SSA" had no codec.
+        let mut old = serde_json::json!({ "subtitleDuplicates": {
+            "dubKeywords": ["dubbed"],
+            "formatPriority": ["PGS", "SRT", "SSA"],
+            "formats": [["SubRip/SRT", "SRT"], ["SubStationAlpha", "ASS"], ["HDMV PGS", "PGS"], ["VobSub", "VobSub"]],
+        }});
+        migrate_stored(&mut old);
+        assert_eq!(
+            old,
+            serde_json::json!({ "subtitleDuplicates": {
+                "dubKeywords": ["dubbed"],
+                "formats": [["HDMV PGS", "PGS"], ["SubRip/SRT", "SRT"], ["SubStationAlpha", "ASS"], ["VobSub", "VobSub"]],
+            }})
+        );
+        // Current rules stay as they are.
+        let current = serde_json::to_value(RuleSet::default()).unwrap();
+        let mut again = current.clone();
+        migrate_stored(&mut again);
+        assert_eq!(again, current);
     }
 
     #[test]
@@ -806,7 +902,7 @@ mod tests {
                 .formats
                 .push(("VobSub".to_owned(), " ".to_owned()));
         });
-        assert!(half.starts_with("Format names, row 5"), "{half}");
+        assert!(half.starts_with("Subtitle formats, row 5"), "{half}");
         let twice = refused(&|r| {
             r.subtitle_duplicates
                 .formats

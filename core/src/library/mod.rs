@@ -729,9 +729,12 @@ fn checked_name(name: &str) -> Result<String, AppError> {
     Ok(name.to_owned())
 }
 
-/// Saved rules, checked like rules from the editor; the reason when they cannot be used.
+/// Saved rules, brought to the current form (`rules::migrate_stored`) and checked like rules from
+/// the editor; the reason when they cannot be used.
 fn read_rules(json: &str) -> Result<RuleSet, String> {
-    let rules: RuleSet = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    crate::rules::migrate_stored(&mut value);
+    let rules: RuleSet = serde_json::from_value(value).map_err(|e| e.to_string())?;
     rules.checked().map_err(|e| e.to_string())
 }
 

@@ -1163,11 +1163,12 @@ export type SubtitleDuplicates = {
 	/**  Words in a title that mark subtitles made for a dub. */
 	dubKeywords: string[],
 	/**
-	 *  Format names, best first: of kept subtitles with the same name and language only the best
-	 *  format stays (the first in file order when none is ranked).
+	 *  The subtitle formats (D45, gitrys/muxo#26), best first: mkvmerge's codec name → the format
+	 *  the track table shows. Of kept subtitles with the same name and language only the one in
+	 *  the best format stays; several codecs may share a format, the topmost row counts. Codecs
+	 *  not listed keep mkvmerge's name and rank after all listed ones (the first in file order
+	 *  wins among them).
 	 */
-	formatPriority: string[],
-	/**  mkvmerge's codec name → format name; other codecs keep mkvmerge's name. */
 	formats: ([string, string])[],
 };
 
