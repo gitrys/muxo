@@ -129,9 +129,9 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 10.1 | Serverliste mit Wake-on-LAN | `wol-card.tsx`, `send-wol` | Später | Umgesetzt in D50: Settings › Servers, „Send Wake on LAN“ im Server-Knopf |
-| 10.2 | Server per SSH in den Ruhezustand schicken, mit Countdown | `suspend-server`, `use-suspend-countdown.tsx` | Später | Mit `russh` (D4); geplant als 2b (D50): eigener Schlüssel, polkit, ohne Countdown |
+| 10.2 | Server per SSH in den Ruhezustand schicken, mit Countdown | `suspend-server`, `use-suspend-countdown.tsx` | Später | Mit `russh` (D4). Backend umgesetzt in D51: eigener ed25519-Schlüssel je Server, `restrict,command=…`, polkit oder sudo, ohne Countdown; Oberfläche folgt (2b-2) |
 | 10.3 | Statusleiste mit Online-Status der Server, Port-Erkennung | `system-status-bar.tsx`, `check-system-status`, `detect-server-ports` | Später | Online-Status umgesetzt in D50 (Prüf-Port je Server, Knopf in der Kopfleiste); keine automatische Port-Erkennung |
-| 10.4 | SSH-Zugangsdaten verschlüsselt speichern | `set-wol-server-credential`, `credentials.enc` | Später | Über `keyring` statt eigener Verschlüsselung |
+| 10.4 | SSH-Zugangsdaten verschlüsselt speichern | `set-wol-server-credential`, `credentials.enc` | Später | Umgesetzt in D51 anders als in der alten App: kein Passwort gespeichert, nur Muxos privater Schlüssel im Schlüsselbund |
 
 ## 11. Oberfläche und App
 

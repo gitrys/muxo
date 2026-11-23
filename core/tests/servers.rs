@@ -12,7 +12,7 @@ use std::time::Duration;
 use muxo_core::AppError;
 use muxo_core::db::Db;
 use muxo_core::servers::monitor::{self, ServerMonitor, ServerState, ServerStatus};
-use muxo_core::servers::{ServerInput, Servers, wol};
+use muxo_core::servers::{ServerInput, Servers, SuspendVia, wol};
 
 /// A fresh data folder per test; removed when dropped (best effort).
 struct TempDir(PathBuf);
@@ -40,6 +40,9 @@ fn input(name: &str, address: &str, check_port: u16) -> ServerInput {
         broadcast: "255.255.255.255".to_owned(),
         wol_port: 9,
         check_port,
+        ssh_user: String::new(),
+        ssh_port: 22,
+        suspend_via: SuspendVia::Polkit,
     }
 }
 
@@ -249,4 +252,86 @@ fn the_monitor_reports_each_server_and_its_changes() {
             state: ServerState::Online
         }
     );
+}
+
+#[test]
+fn servers_saved_before_ssh_are_migrated_with_the_defaults() {
+    let dir = TempDir::new("migrate-v1");
+    // The servers table as saved by Muxo with D50 (schema v1), with one server.
+    let connection = rusqlite::Connection::open(dir.0.join(muxo_core::db::FILE_NAME)).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE schema_versions (table_name TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL);
+             INSERT INTO schema_versions VALUES ('servers', 1);
+             CREATE TABLE servers (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, address TEXT NOT NULL,
+                 mac TEXT NOT NULL, broadcast TEXT NOT NULL, wol_port INTEGER NOT NULL,
+                 check_port INTEGER NOT NULL, position INTEGER NOT NULL
+             );
+             INSERT INTO servers (name, address, mac, broadcast, wol_port, check_port, position)
+             VALUES ('NAS', 'nas.local', 'AA:BB:CC:01:02:03', '255.255.255.255', 9, 22, 0);",
+        )
+        .unwrap();
+    drop(connection);
+
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    assert_eq!(muxo_core::db::schema_version(&db, "servers").unwrap(), 2);
+    let servers = Servers::load(db).unwrap();
+    let nas = &servers.list()[0];
+    assert_eq!(
+        (nas.name.as_str(), nas.ssh_user.as_str(), nas.ssh_port),
+        ("NAS", "", 22)
+    );
+    assert_eq!(nas.suspend_via, SuspendVia::Polkit);
+    assert!(!nas.ssh_ready && nas.host_key.is_none());
+}
+
+#[test]
+fn changing_where_ssh_goes_voids_the_setup_and_other_fields_keep_it() {
+    let mut servers = Servers::in_memory();
+    let ssh = |user: &str, port: u16, via: SuspendVia| ServerInput {
+        ssh_user: user.to_owned(),
+        ssh_port: port,
+        suspend_via: via,
+        ..input("NAS", "nas", 22)
+    };
+    let id = servers
+        .add(&ssh("media", 22, SuspendVia::Polkit))
+        .unwrap()
+        .id;
+    let set_up = |servers: &mut Servers| {
+        servers.set_host_key(id, "ssh-ed25519 AAAA").unwrap();
+        servers.set_ssh_ready(id, true).unwrap();
+    };
+    set_up(&mut servers);
+    let kept = servers
+        .update(
+            id,
+            &ServerInput {
+                name: "Box".to_owned(),
+                ..ssh("media", 22, SuspendVia::Polkit)
+            },
+        )
+        .unwrap();
+    assert!(kept.ssh_ready && kept.host_key.is_some());
+    for changed in [
+        ssh("other", 22, SuspendVia::Polkit),
+        ssh("media", 2222, SuspendVia::Polkit),
+        ssh("media", 22, SuspendVia::Sudo),
+        ServerInput {
+            address: "10.0.0.9".to_owned(),
+            ..ssh("media", 22, SuspendVia::Polkit)
+        },
+    ] {
+        set_up(&mut servers);
+        let voided = servers.update(id, &changed).unwrap();
+        assert!(
+            !voided.ssh_ready && voided.host_key.is_none(),
+            "{changed:?}"
+        );
+    }
+    assert!(matches!(
+        servers.add(&ssh("root;reboot", 22, SuspendVia::Polkit)),
+        Err(AppError::InvalidInput(_))
+    ));
 }

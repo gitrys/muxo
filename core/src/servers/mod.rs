@@ -1,8 +1,9 @@
-//! The user's servers (Inventar 10, D50): a list to wake by Wake on LAN and to watch whether they are
-//! online. In the `servers` table; without a database (D16) in memory only. Suspending by SSH
-//! follows in plan 2b.
+//! The user's servers (Inventar 10, D50): a list to wake by Wake on LAN, to watch whether they are
+//! online, and to suspend by SSH (D51). In the `servers` table; without a database (D16) in memory
+//! only. The SSH key of a server is in the system keyring (`ssh`), never here.
 
 pub mod monitor;
+pub mod ssh;
 pub mod wol;
 
 use std::net::Ipv4Addr;
@@ -17,7 +18,8 @@ use crate::db::{Db, TableMigrations};
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "servers",
-    steps: &["CREATE TABLE servers (
+    steps: &[
+        "CREATE TABLE servers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         address TEXT NOT NULL,
@@ -26,15 +28,61 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         wol_port INTEGER NOT NULL,
         check_port INTEGER NOT NULL,
         position INTEGER NOT NULL
-    );"],
+    );",
+        // D51: suspend by SSH. `host_key` is the server's key as first seen (OpenSSH format);
+        // `ssh_set_up_at` is set once Muxo's key is on the server.
+        "ALTER TABLE servers ADD COLUMN ssh_user TEXT NOT NULL DEFAULT '';
+         ALTER TABLE servers ADD COLUMN ssh_port INTEGER NOT NULL DEFAULT 22;
+         ALTER TABLE servers ADD COLUMN suspend_via TEXT NOT NULL DEFAULT 'polkit';
+         ALTER TABLE servers ADD COLUMN host_key TEXT;
+         ALTER TABLE servers ADD COLUMN ssh_set_up_at INTEGER;",
+    ],
 };
 
 /// Longest name of a server, in characters.
 pub const MAX_NAME_CHARS: usize = 100;
 /// Longest host name (RFC 1035: 253 characters).
 const MAX_ADDRESS_CHARS: usize = 253;
+/// Longest SSH user name; Linux allows 32 characters.
+const MAX_USER_CHARS: usize = 32;
 /// Where a magic packet usually goes: the whole local network (the settings start with it).
 const DEFAULT_BROADCAST: &str = "255.255.255.255";
+
+/// How `systemctl suspend` gets the right to suspend on the server (D51).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SuspendVia {
+    /// A polkit rule allows the user `org.freedesktop.login1.suspend`: no sudo.
+    #[default]
+    Polkit,
+    /// A sudoers rule allows the user only this command without a password.
+    Sudo,
+}
+
+impl SuspendVia {
+    fn key(self) -> &'static str {
+        match self {
+            SuspendVia::Polkit => "polkit",
+            SuspendVia::Sudo => "sudo",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<SuspendVia> {
+        match key {
+            "polkit" => Some(SuspendVia::Polkit),
+            "sudo" => Some(SuspendVia::Sudo),
+            _ => None,
+        }
+    }
+
+    /// The only command Muxo's key may run on the server (`command=` in authorized_keys).
+    pub fn command(self) -> &'static str {
+        match self {
+            SuspendVia::Polkit => "systemctl suspend",
+            SuspendVia::Sudo => "sudo -n systemctl suspend",
+        }
+    }
+}
 
 /// A saved server, as checked when it was saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -42,7 +90,7 @@ const DEFAULT_BROADCAST: &str = "255.255.255.255";
 pub struct Server {
     pub id: u32,
     pub name: String,
-    /// Host name or IP address, for the online check.
+    /// Host name or IP address, for the online check and SSH.
     pub address: String,
     /// "AA:BB:CC:DD:EE:FF".
     pub mac: String,
@@ -51,6 +99,27 @@ pub struct Server {
     pub wol_port: u16,
     /// The TCP port whose answer counts as "online".
     pub check_port: u16,
+    /// The user Muxo's key is set up for; "" while suspend is not wanted.
+    pub ssh_user: String,
+    pub ssh_port: u16,
+    pub suspend_via: SuspendVia,
+    /// Muxo's key is on the server and in the keyring: suspend works with one click.
+    pub ssh_ready: bool,
+    /// The server's host key as first seen, in OpenSSH format; a different one is refused.
+    #[serde(skip)]
+    pub host_key: Option<String>,
+}
+
+impl Server {
+    /// The fields that, when changed, make the setup void: another host, user or command.
+    fn ssh_target(&self) -> (&str, &str, u16, SuspendVia) {
+        (
+            &self.address,
+            &self.ssh_user,
+            self.ssh_port,
+            self.suspend_via,
+        )
+    }
 }
 
 /// A server as the settings send it; not trusted until [`ServerInput::check`].
@@ -63,6 +132,9 @@ pub struct ServerInput {
     pub broadcast: String,
     pub wol_port: u16,
     pub check_port: u16,
+    pub ssh_user: String,
+    pub ssh_port: u16,
+    pub suspend_via: SuspendVia,
 }
 
 impl ServerInput {
@@ -95,9 +167,17 @@ impl ServerInput {
                 "\"{broadcast}\" is not an IPv4 address (usually {DEFAULT_BROADCAST})."
             ));
         }
+        let ssh_user = self.ssh_user.trim();
+        if !valid_user(ssh_user) {
+            return invalid(format!(
+                "\"{ssh_user}\" is not a user name. Use letters, digits, '_', '-' and '.', \
+                 at most {MAX_USER_CHARS}."
+            ));
+        }
         for (label, port) in [
             ("Wake-on-LAN port", self.wol_port),
             ("Check port", self.check_port),
+            ("SSH port", self.ssh_port),
         ] {
             if port == 0 {
                 return invalid(format!("The {label} must be between 1 and 65535."));
@@ -111,8 +191,23 @@ impl ServerInput {
             broadcast: broadcast.to_owned(),
             wol_port: self.wol_port,
             check_port: self.check_port,
+            ssh_user: ssh_user.to_owned(),
+            ssh_port: self.ssh_port,
+            suspend_via: self.suspend_via,
+            ssh_ready: false,
+            host_key: None,
         })
     }
+}
+
+/// An SSH user name, or "" (no suspend). It goes into the shell commands of the guide and into
+/// polkit and sudoers rules, so only the characters user names have.
+fn valid_user(user: &str) -> bool {
+    user.chars().count() <= MAX_USER_CHARS
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// "aa-bb-cc-dd-ee-ff", "AA:BB:…" or "aabbccddeeff" as "AA:BB:CC:DD:EE:FF"; `None` otherwise.
@@ -144,6 +239,9 @@ pub fn lock(servers: &Mutex<Servers>) -> MutexGuard<'_, Servers> {
     servers.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A row as read, before its check.
+type Row = (u32, ServerInput, Option<String>, bool);
+
 impl Servers {
     /// Servers that are not saved (no database).
     pub fn in_memory() -> Servers {
@@ -153,9 +251,10 @@ impl Servers {
     /// Reads the table. A row that does not pass the checks of [`ServerInput::check`] is left
     /// out with a log line rather than shown with values that cannot work.
     pub fn load(db: Arc<Db>) -> Result<Servers, AppError> {
-        let rows = db.read(|c| {
+        let rows: Vec<Row> = db.read(|c| {
             let mut statement = c.prepare(
-                "SELECT id, name, address, mac, broadcast, wol_port, check_port FROM servers
+                "SELECT id, name, address, mac, broadcast, wol_port, check_port, ssh_user,
+                 ssh_port, suspend_via, host_key, ssh_set_up_at FROM servers
                  ORDER BY position, id",
             )?;
             statement
@@ -163,6 +262,7 @@ impl Servers {
                     let port = |i: usize| -> rusqlite::Result<u16> {
                         Ok(u16::try_from(r.get::<_, i64>(i)?).unwrap_or(0))
                     };
+                    let via: String = r.get(9)?;
                     Ok((
                         r.get::<_, u32>(0)?,
                         ServerInput {
@@ -172,15 +272,26 @@ impl Servers {
                             broadcast: r.get(4)?,
                             wol_port: port(5)?,
                             check_port: port(6)?,
+                            ssh_user: r.get(7)?,
+                            ssh_port: port(8)?,
+                            // An unknown way (a newer Muxo) falls back to the default; the
+                            // command on the server does not change by that.
+                            suspend_via: SuspendVia::from_key(&via).unwrap_or_default(),
                         },
+                        r.get::<_, Option<String>>(10)?,
+                        r.get::<_, Option<i64>>(11)?.is_some(),
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })?;
         let list = rows
             .into_iter()
-            .filter_map(|(id, input)| match input.check(id) {
-                Ok(server) => Some(server),
+            .filter_map(|(id, input, host_key, ssh_ready)| match input.check(id) {
+                Ok(server) => Some(Server {
+                    host_key,
+                    ssh_ready,
+                    ..server
+                }),
                 Err(e) => {
                     log::warn!("Server {id} in the database is left out: {e}");
                     None
@@ -211,8 +322,9 @@ impl Servers {
                 let id = db.write(|t| {
                     t.execute(
                         "INSERT INTO servers
-                         (name, address, mac, broadcast, wol_port, check_port, position)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                         (name, address, mac, broadcast, wol_port, check_port, ssh_user, ssh_port,
+                          suspend_via, position)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         params![
                             checked.name,
                             checked.address,
@@ -220,6 +332,9 @@ impl Servers {
                             checked.broadcast,
                             checked.wol_port,
                             checked.check_port,
+                            checked.ssh_user,
+                            checked.ssh_port,
+                            checked.suspend_via.key(),
                             position
                         ],
                     )?;
@@ -236,14 +351,30 @@ impl Servers {
     }
 
     /// Replaces every field of server `id`; the input comes from the window and is not trusted.
+    /// A changed address, SSH user, SSH port or way to suspend voids the SSH setup (the host key
+    /// and the command on the server no longer fit): `ssh_ready` turns false, and the caller
+    /// forgets the key in the keyring.
     pub fn update(&mut self, id: u32, input: &ServerInput) -> Result<Server, AppError> {
-        let server = input.check(id)?;
+        let checked = input.check(id)?;
         let index = self.index(id)?;
+        let old = self.get(id)?;
+        let server = if old.ssh_target() == checked.ssh_target() {
+            Server {
+                ssh_ready: old.ssh_ready,
+                host_key: old.host_key.clone(),
+                ..checked
+            }
+        } else {
+            checked
+        };
         if let Some(db) = &self.db {
             db.write(|t| {
                 t.execute(
                     "UPDATE servers SET name = ?2, address = ?3, mac = ?4, broadcast = ?5,
-                     wol_port = ?6, check_port = ?7 WHERE id = ?1",
+                     wol_port = ?6, check_port = ?7, ssh_user = ?8, ssh_port = ?9,
+                     suspend_via = ?10, host_key = ?11,
+                     ssh_set_up_at = CASE WHEN ?12 THEN ssh_set_up_at ELSE NULL END
+                     WHERE id = ?1",
                     params![
                         id,
                         server.name,
@@ -251,7 +382,12 @@ impl Servers {
                         server.mac,
                         server.broadcast,
                         server.wol_port,
-                        server.check_port
+                        server.check_port,
+                        server.ssh_user,
+                        server.ssh_port,
+                        server.suspend_via.key(),
+                        server.host_key,
+                        server.ssh_ready
                     ],
                 )
             })?;
@@ -283,6 +419,51 @@ impl Servers {
         Ok(())
     }
 
+    /// Remembers the host key the server showed the first time (trust on first use, D51).
+    pub fn set_host_key(&mut self, id: u32, host_key: &str) -> Result<(), AppError> {
+        let index = self.index(id)?;
+        if let Some(db) = &self.db {
+            db.write(|t| {
+                t.execute(
+                    "UPDATE servers SET host_key = ?2 WHERE id = ?1",
+                    params![id, host_key],
+                )
+            })?;
+        }
+        if let Some(server) = self.list.get_mut(index) {
+            server.host_key = Some(host_key.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Marks Muxo's key as set up on the server, or (`false`) forgets the setup and the host key.
+    pub fn set_ssh_ready(&mut self, id: u32, ready: bool) -> Result<(), AppError> {
+        let index = self.index(id)?;
+        if let Some(db) = &self.db {
+            db.write(|t| {
+                if ready {
+                    t.execute(
+                        "UPDATE servers SET ssh_set_up_at = CAST(strftime('%s', 'now') AS INTEGER)
+                         WHERE id = ?1",
+                        [id],
+                    )
+                } else {
+                    t.execute(
+                        "UPDATE servers SET ssh_set_up_at = NULL, host_key = NULL WHERE id = ?1",
+                        [id],
+                    )
+                }
+            })?;
+        }
+        if let Some(server) = self.list.get_mut(index) {
+            server.ssh_ready = ready;
+            if !ready {
+                server.host_key = None;
+            }
+        }
+        Ok(())
+    }
+
     fn index(&self, id: u32) -> Result<usize, AppError> {
         self.list
             .iter()
@@ -304,5 +485,15 @@ mod tests {
         assert_eq!(normalise_mac("aa:bb:cc:01:02"), None);
         assert_eq!(normalise_mac("aa:bb:cc:01:02:0g"), None);
         assert_eq!(normalise_mac("aa:bbcc:01:02:03"), None);
+    }
+
+    #[test]
+    fn user_names_that_fit_into_rules_and_commands() {
+        assert!(valid_user(""));
+        assert!(valid_user("media_user-1.x"));
+        assert!(!valid_user("-o"));
+        assert!(!valid_user("a b"));
+        assert!(!valid_user("root;reboot"));
+        assert!(!valid_user(&"a".repeat(33)));
     }
 }

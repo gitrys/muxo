@@ -1,6 +1,7 @@
 //! The TMDB API key (MVP 6, D29): kept only in the system keyring (Windows Credential Manager,
 //! Secret Service on Linux), never in SQLite, logs or the frontend (brief). Without a keyring
 //! (e.g. WSL without gnome-keyring) the key counts for this session only, as the user decided.
+//! The SSH keys of the servers (D51) are named entries in the same keyring ([`SecretVault`]).
 
 use std::sync::Mutex;
 
@@ -29,12 +30,40 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self) -> Result<(), StoreError>;
 }
 
-/// The system keyring through the `keyring` crate.
-pub struct KeyringStore;
+/// One entry of the system keyring through the `keyring` crate, under the service "muxo".
+pub struct KeyringStore {
+    name: String,
+}
 
 impl KeyringStore {
-    fn entry() -> Result<keyring::Entry, StoreError> {
-        keyring::Entry::new(SERVICE, TMDB_USER).map_err(store_error)
+    /// The entry of the TMDB key.
+    pub fn tmdb() -> KeyringStore {
+        KeyringStore::named(TMDB_USER)
+    }
+
+    pub fn named(name: &str) -> KeyringStore {
+        KeyringStore {
+            name: name.to_owned(),
+        }
+    }
+
+    fn entry(&self) -> Result<keyring::Entry, StoreError> {
+        keyring::Entry::new(SERVICE, &self.name).map_err(store_error)
+    }
+}
+
+/// Named entries of a keyring (D51): one per server for its SSH key. The app uses [`Keyring`];
+/// tests use a stand-in.
+pub trait SecretVault: Send + Sync {
+    fn entry(&self, name: &str) -> Box<dyn SecretStore>;
+}
+
+/// The system keyring.
+pub struct Keyring;
+
+impl SecretVault for Keyring {
+    fn entry(&self, name: &str) -> Box<dyn SecretStore> {
+        Box::new(KeyringStore::named(name))
     }
 }
 
@@ -49,7 +78,7 @@ fn store_error(e: keyring::Error) -> StoreError {
 
 impl SecretStore for KeyringStore {
     fn get(&self) -> Result<Option<String>, StoreError> {
-        match Self::entry()?.get_password() {
+        match self.entry()?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(store_error(e)),
@@ -57,11 +86,11 @@ impl SecretStore for KeyringStore {
     }
 
     fn set(&self, value: &str) -> Result<(), StoreError> {
-        Self::entry()?.set_password(value).map_err(store_error)
+        self.entry()?.set_password(value).map_err(store_error)
     }
 
     fn delete(&self) -> Result<(), StoreError> {
-        match Self::entry()?.delete_credential() {
+        match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(store_error(e)),
         }

@@ -179,6 +179,9 @@ function ServerForm({
     broadcast: initial.broadcast,
     wolPort: initial.wolPort,
     checkPort: initial.checkPort,
+    sshUser: initial.sshUser,
+    sshPort: initial.sshPort,
+    suspendVia: initial.suspendVia,
   });
   // Ports beyond 65535 cannot be sent at all; everything else the backend checks and explains.
   const [portError, setPortError] = useState<string | null>(null);

@@ -22,9 +22,10 @@ use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::{Exclusions, SkippedPath};
-use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
+use muxo_core::secrets::{KeyStatus, Keyring, KeyringStore, Secrets};
 use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
+use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{Appearance, Settings, Theme};
 use muxo_core::tmdb::{
@@ -87,6 +88,17 @@ type SharedLister = Arc<Lister>;
 
 /// The online check of the servers (D50); `None` when its thread could not start.
 struct Monitor(Option<ServerMonitor>);
+
+/// The SSH keys of the servers in the system keyring (D51).
+type SharedSshKeys = Arc<SshKeys>;
+
+/// The servers after a setup, and the host key the server showed ("SHA256:…").
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SshSetUp {
+    pub servers: Vec<Server>,
+    pub fingerprint: String,
+}
 
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
@@ -743,14 +755,20 @@ fn add_server(
 fn update_server(
     servers: State<'_, SharedServers>,
     monitor: State<'_, Monitor>,
+    keys: State<'_, SharedSshKeys>,
     id: u32,
     server: ServerInput,
 ) -> Result<Vec<Server>, AppError> {
-    let list = {
+    let (list, voided) = {
         let mut servers = servers::lock(&servers);
-        servers.update(id, &server)?;
-        servers.list().to_vec()
+        let was_ready = servers.get(id)?.ssh_ready;
+        let updated = servers.update(id, &server)?;
+        (servers.list().to_vec(), was_ready && !updated.ssh_ready)
     };
+    // Another host, user or command: the old key no longer fits (D51).
+    if voided && let Err(e) = keys.forget(id) {
+        log::warn!("The SSH key of server {id} stays in the keyring: {e}");
+    }
     check_servers_now(&monitor);
     Ok(list)
 }
@@ -760,6 +778,7 @@ fn update_server(
 fn remove_server(
     servers: State<'_, SharedServers>,
     monitor: State<'_, Monitor>,
+    keys: State<'_, SharedSshKeys>,
     id: u32,
 ) -> Result<Vec<Server>, AppError> {
     let list = {
@@ -767,8 +786,73 @@ fn remove_server(
         servers.remove(id)?;
         servers.list().to_vec()
     };
+    if let Err(e) = keys.forget(id) {
+        log::warn!("The SSH key of removed server {id} stays in the keyring: {e}");
+    }
     check_servers_now(&monitor);
     Ok(list)
+}
+
+/// Sets up suspend by SSH with the user's password, used once and never kept (D51).
+#[tauri::command]
+#[specta::specta]
+async fn set_up_server_ssh(
+    servers: State<'_, SharedServers>,
+    keys: State<'_, SharedSshKeys>,
+    id: u32,
+    password: String,
+) -> Result<SshSetUp, AppError> {
+    let (servers, keys) = (Arc::clone(&servers), Arc::clone(&keys));
+    run_blocking("Setting up SSH", move || {
+        let fingerprint = ssh::set_up(&servers, &keys, id, &password)?;
+        drop(password);
+        Ok(SshSetUp {
+            servers: servers::lock(&servers).list().to_vec(),
+            fingerprint,
+        })
+    })
+    .await
+}
+
+/// Logs in with Muxo's key without running anything; returns the host key fingerprint.
+#[tauri::command]
+#[specta::specta]
+async fn test_server_ssh(
+    servers: State<'_, SharedServers>,
+    keys: State<'_, SharedSshKeys>,
+    id: u32,
+) -> Result<String, AppError> {
+    let (servers, keys) = (Arc::clone(&servers), Arc::clone(&keys));
+    run_blocking("Testing SSH", move || ssh::test(&servers, &keys, id)).await
+}
+
+/// Suspends server `id` by SSH, then checks it often so "offline" shows soon.
+#[tauri::command]
+#[specta::specta]
+async fn suspend_server(
+    servers: State<'_, SharedServers>,
+    keys: State<'_, SharedSshKeys>,
+    monitor: State<'_, Monitor>,
+    id: u32,
+) -> Result<SuspendOutcome, AppError> {
+    let (servers, keys) = (Arc::clone(&servers), Arc::clone(&keys));
+    let outcome = run_blocking("Suspending", move || ssh::suspend(&servers, &keys, id)).await?;
+    if let Some(monitor) = &monitor.0 {
+        monitor.check_often();
+    }
+    Ok(outcome)
+}
+
+/// Forgets the SSH setup of server `id` (key and host key); returns all servers.
+#[tauri::command]
+#[specta::specta]
+fn reset_server_ssh(
+    servers: State<'_, SharedServers>,
+    keys: State<'_, SharedSshKeys>,
+    id: u32,
+) -> Result<Vec<Server>, AppError> {
+    ssh::reset(&servers, &keys, id)?;
+    Ok(servers::lock(&servers).list().to_vec())
 }
 
 /// Whether each server is online now; later changes come as `ServerStatusChanged`.
@@ -1594,7 +1678,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             update_server,
             remove_server,
             server_statuses,
-            wake_server
+            wake_server,
+            set_up_server_ssh,
+            test_server_ssh,
+            suspend_server,
+            reset_server_ssh
         ])
         .events(collect_events![
             LibraryChanged,
@@ -1649,7 +1737,7 @@ pub fn run() {
             app.manage(managed_log_dir);
 
             // The TMDB key from the system keyring (D29), for the lookup job and the settings.
-            let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore)));
+            let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore::tmdb())));
             // The automatic search until the saved tool folders are read (D30).
             let tools: SharedTools = Arc::new(ToolLocator::new(platform::default_tool_roots()));
             // The copies of added subtitles go to the data folder (D34); none without one.
@@ -1723,6 +1811,7 @@ pub fn run() {
             let server_list: SharedServers = Arc::new(Mutex::new(server_list));
             app.manage(Monitor(start_server_monitor(handle, &server_list)));
             app.manage(server_list);
+            app.manage::<SharedSshKeys>(Arc::new(SshKeys::new(Arc::new(Keyring))));
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);
             restore_window(handle, settings.window());

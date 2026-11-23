@@ -8,6 +8,9 @@ export const NEW_SERVER: ServerInput = {
   broadcast: "255.255.255.255",
   wolPort: 9,
   checkPort: 22,
+  sshUser: "",
+  sshPort: 22,
+  suspendVia: "polkit",
 };
 
 /** What the header button's dot says about all servers together. */

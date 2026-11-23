@@ -227,6 +227,14 @@ export const commands = {
 	serverStatuses: (options?: InvokeOptions) => typedError<ServerStatus[], AppError>(__TAURI_INVOKE("server_statuses", undefined, options)),
 	/**  Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon. */
 	wakeServer: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("wake_server", { id }, options)),
+	/**  Sets up suspend by SSH with the user's password, used once and never kept (D51). */
+	setUpServerSsh: (id: number, password: string, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("set_up_server_ssh", { id, password }, options)),
+	/**  Logs in with Muxo's key without running anything; returns the host key fingerprint. */
+	testServerSsh: (id: number, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("test_server_ssh", { id }, options)),
+	/**  Suspends server `id` by SSH, then checks it often so "offline" shows soon. */
+	suspendServer: (id: number, options?: InvokeOptions) => typedError<SuspendOutcome, AppError>(__TAURI_INVOKE("suspend_server", { id }, options)),
+	/**  Forgets the SSH setup of server `id` (key and host key); returns all servers. */
+	resetServerSsh: (id: number, options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("reset_server_ssh", { id }, options)),
 };
 
 /** Events */
@@ -1198,7 +1206,7 @@ export type SeriesInfo_Serialize = {
 export type Server = {
 	id: number,
 	name: string,
-	/**  Host name or IP address, for the online check. */
+	/**  Host name or IP address, for the online check and SSH. */
 	address: string,
 	/**  "AA:BB:CC:DD:EE:FF". */
 	mac: string,
@@ -1207,6 +1215,12 @@ export type Server = {
 	wolPort: number,
 	/**  The TCP port whose answer counts as "online". */
 	checkPort: number,
+	/**  The user Muxo's key is set up for; "" while suspend is not wanted. */
+	sshUser: string,
+	sshPort: number,
+	suspendVia: SuspendVia,
+	/**  Muxo's key is on the server and in the keyring: suspend works with one click. */
+	sshReady: boolean,
 };
 
 /**  A server as the settings send it; not trusted until [`ServerInput::check`]. */
@@ -1217,6 +1231,9 @@ export type ServerInput = {
 	broadcast: string,
 	wolPort: number,
 	checkPort: number,
+	sshUser: string,
+	sshPort: number,
+	suspendVia: SuspendVia,
 };
 
 export type ServerState = 
@@ -1248,6 +1265,12 @@ export type SortMode =
 "name" | 
 /**  Folders first, then the most recently changed file first. */
 "newest";
+
+/**  The servers after a setup, and the host key the server showed ("SHA256:…"). */
+export type SshSetUp = {
+	servers: Server[],
+	fingerprint: string,
+};
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */
 export type SubtitleDuplicates = {
@@ -1287,6 +1310,20 @@ export type SubtitleTemplates = {
 	sdh: string,
 	commentary: string,
 };
+
+/**  What a suspend ended with. */
+export type SuspendOutcome = 
+/**  The server answered that the command succeeded. */
+"confirmed" | 
+/**  The connection ended without an answer, as it does when the server falls asleep at once. */
+"connectionLost";
+
+/**  How `systemctl suspend` gets the right to suspend on the server (D51). */
+export type SuspendVia = 
+/**  A polkit rule allows the user `org.freedesktop.login1.suspend`: no sudo. */
+"polkit" | 
+/**  A sudoers rule allows the user only this command without a password. */
+"sudo";
 
 /**  A proposed text value (language, name) next to the one in the file, for the comparison. */
 export type TextDecision = TextDecision_Serialize | TextDecision_Deserialize;
