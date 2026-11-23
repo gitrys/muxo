@@ -37,9 +37,10 @@ describe("file list keys", () => {
 });
 
 describe("overview", () => {
-  it("lists every key of the file list and the track table", () => {
+  it("lists every key of the file list, and the track table has no row keys (D47)", () => {
     const areas = SHORTCUT_OVERVIEW.map((group) => group.area);
     expect(areas).toContain("File list");
+    expect(areas.filter((area) => area.startsWith("Track table"))).toEqual([]);
     const fileList = SHORTCUT_OVERVIEW.find((group) => group.area === "File list");
     expect(fileList?.lines.length).toBe(FILE_LIST_SHORTCUTS.length + 2);
   });

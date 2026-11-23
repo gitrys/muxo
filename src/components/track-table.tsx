@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useId, useState, type KeyboardEvent } from "react";
 import {
   AudioLines,
   Captions,
@@ -33,7 +33,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import { changesOf, keptPositions } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
-import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
@@ -140,7 +139,7 @@ type Field = "name" | "language";
  * Tracks of one file as the remux writes them (D22, D23), all at a glance: kept tracks first in
  * the proposed order, then the removed ones; each row with its values, what changes against the
  * file ("Changes", "was …") and, on request, why. Rows as a grid with table roles (style guide 6).
- * One tab stop: the arrow keys move between rows, other keys act on the focused row (track-keys).
+ * No keys of its own (D47): Tab reaches every control in order, as anywhere else.
  */
 export function TrackTable({
   fileName,
@@ -155,20 +154,15 @@ export function TrackTable({
   onRemoveExternal,
 }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
-  const [active, setActive] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ id: number; field: Field } | null>(null);
   // `null` follows the setting until the user toggles the group of this file.
   const [removedHidden, setRemovedHidden] = useState<boolean | null>(null);
   const hideRemoved = removedHidden ?? removedCollapsed;
   const removedGroupId = useId();
-  const rows = useRef(new Map<number, HTMLDivElement>());
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const positions = keptPositions(proposal);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
-  // Collapsed rows are not shown, so the arrow keys skip them.
-  const shown = [...kept, ...(hideRemoved ? [] : removed)].map((p) => p.id);
-  const tabStop = active !== null && shown.includes(active) ? active : shown[0];
 
   function toggle(id: number) {
     setOpen((current) => {
@@ -176,12 +170,6 @@ export function TrackTable({
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  }
-
-  function focusRow(id: number | undefined) {
-    if (id === undefined) return;
-    setActive(id);
-    rows.current.get(id)?.focus();
   }
 
   /** Where a kept track stands among the kept tracks of its kind, for the move buttons. */
@@ -192,32 +180,6 @@ export function TrackTable({
     return { up: p.keep && index > 0, down: p.keep && index >= 0 && index < ofKind.length - 1 };
   }
 
-  function act(p: TrackProposal_Serialize, action: RowAction) {
-    const index = shown.indexOf(p.id);
-    switch (action) {
-      case "previous":
-        return focusRow(shown[index - 1]);
-      case "next":
-        return focusRow(shown[index + 1]);
-      case "first":
-        return focusRow(shown[0]);
-      case "last":
-        return focusRow(shown[shown.length - 1]);
-      case "toggleKeep":
-        return void onChange(p.id, { flag: "keep", value: !p.keep });
-      case "rename":
-        return setEditing({ id: p.id, field: "name" });
-      case "language":
-        return setEditing({ id: p.id, field: "language" });
-      case "moveUp":
-        return movable(p).up ? onMove(p.id, "up") : undefined;
-      case "moveDown":
-        return movable(p).down ? onMove(p.id, "down") : undefined;
-      case "toggleWhy":
-        return toggle(p.id);
-    }
-  }
-
   const row = (p: TrackProposal_Serialize) => {
     const track = byId.get(p.id);
     if (!track) return null;
@@ -226,11 +188,6 @@ export function TrackTable({
     return (
       <TrackRow
         key={p.id}
-        rowRef={(element) => {
-          if (element) rows.current.set(p.id, element);
-          else rows.current.delete(p.id);
-        }}
-        tabStop={p.id === tabStop}
         track={track}
         proposal={p}
         position={position?.proposed ?? null}
@@ -239,11 +196,15 @@ export function TrackTable({
         editing={editing?.id === p.id ? editing.field : null}
         canMoveUp={canMove.up}
         canMoveDown={canMove.down}
-        onFocusRow={() => setActive(p.id)}
-        onAction={(action) => act(p, action)}
         onEdit={(field, refocus) => {
+          const closed = editing?.id === p.id ? editing.field : null;
           setEditing(field === null ? null : { id: p.id, field });
-          if (field === null && refocus) rows.current.get(p.id)?.focus();
+          // After Enter or Esc the focus goes back to what opened the field, once it is shown again.
+          if (field === null && refocus && closed !== null) {
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLElement>(`[data-edit-opener="${p.id}-${closed}"]`)?.focus(),
+            );
+          }
         }}
         onMove={(direction) => onMove(p.id, direction)}
         onToggle={() => toggle(p.id)}
@@ -459,9 +420,6 @@ function TrackLegend() {
             Click a language or the pencil to change it. Click a value you set again to return to the
             proposal.
           </p>
-          <p className="text-muted-foreground">
-            Keys on a row: ↑ ↓ row · Space keep / remove · F2 name · Ctrl+L language · Alt+↑ ↓ move · Enter why
-          </p>
         </section>
       </PopoverContent>
     </Popover>
@@ -469,9 +427,6 @@ function TrackLegend() {
 }
 
 type TrackRowProps = {
-  rowRef: (element: HTMLDivElement | null) => void;
-  /** The one row Tab reaches (the table is a single tab stop). */
-  tabStop: boolean;
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
   /** Position after the remux; `null` for a removed track. */
@@ -483,9 +438,7 @@ type TrackRowProps = {
   editing: Field | null;
   canMoveUp: boolean;
   canMoveDown: boolean;
-  onFocusRow: () => void;
-  onAction: (action: RowAction) => void;
-  /** Opens a field, or closes it (`null`); `refocus` puts the focus back on the row. */
+  /** Opens a field, or closes it (`null`); `refocus` puts the focus back on what opened it. */
   onEdit: (field: Field | null, refocus: boolean) => void;
   onMove: (direction: MoveDirection) => void;
   onToggle: () => void;
@@ -496,8 +449,6 @@ type TrackRowProps = {
 };
 
 function TrackRow({
-  rowRef,
-  tabStop,
   track,
   proposal,
   position,
@@ -506,8 +457,6 @@ function TrackRow({
   editing,
   canMoveUp,
   canMoveDown,
-  onFocusRow,
-  onAction,
   onEdit,
   onMove,
   onToggle,
@@ -520,32 +469,14 @@ function TrackRow({
   const kind = KIND[track.kind];
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
-  // The row's controls are reached with Tab only in the active row, so Tab does not walk
-  // through every control of every row (style guide "Tastatur in der Spurtabelle").
-  const inner = tabStop ? 0 : -1;
-
-  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
-    // Fields and buttons in the row keep their own keys.
-    if (event.target !== event.currentTarget) return;
-    const action = rowAction(event);
-    if (action === null) return;
-    event.preventDefault();
-    onAction(action);
-  }
 
   return (
     <>
       <div
-        ref={rowRef}
         role="row"
-        tabIndex={tabStop ? 0 : -1}
-        aria-keyshortcuts={ROW_SHORTCUTS}
-        onFocus={onFocusRow}
-        onKeyDown={keyDown}
         className={cn(
           "group grid items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
           COLUMN_GAP,
-          "outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           !proposal.keep && "opacity-70",
           columns,
         )}
@@ -564,7 +495,6 @@ function TrackRow({
           <KeepSwitch
             track={track}
             proposal={proposal}
-            tabIndex={inner}
             onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
           />
         </span>
@@ -590,7 +520,7 @@ function TrackRow({
             )}
           </span>
           {track.external && (
-            <ExternalMark source={track.external} tabIndex={inner} onRemove={onRemoveExternal} />
+            <ExternalMark source={track.external} onRemove={onRemoveExternal} />
           )}
         </span>
         <span role="cell" className="min-w-0">
@@ -598,7 +528,6 @@ function TrackRow({
             track={track}
             proposal={proposal}
             editing={editing === "language"}
-            tabIndex={inner}
             onEdit={(open, refocus) => onEdit(open ? "language" : null, refocus)}
             onChange={onChange}
           />
@@ -608,7 +537,6 @@ function TrackRow({
             track={track}
             proposal={proposal}
             editing={editing === "name"}
-            tabIndex={inner}
             onEdit={(open, refocus) => onEdit(open ? "name" : null, refocus)}
             onChange={onChange}
           />
@@ -632,7 +560,6 @@ function TrackRow({
                   kept={proposal.keep}
                   inFile={track.flags[key]}
                   decision={proposal[key]}
-                  tabIndex={inner}
                   onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
                 />
               ) : (
@@ -651,7 +578,6 @@ function TrackRow({
                 kept={proposal.keep}
                 inFile={track.flags[key]}
                 decision={proposal[key]}
-                tabIndex={inner}
                 onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
               />
             ))}
@@ -669,7 +595,6 @@ function TrackRow({
             size="sm"
             variant="ghost"
             className="h-6 px-2 text-xs"
-            tabIndex={inner}
             aria-expanded={expanded}
             aria-controls={reasonsId}
             aria-label={`Why: reasons for track ${track.id}`}
@@ -704,15 +629,7 @@ function TrackRow({
  * Marks a track from an added subtitle file (D34): its file name, "file not found" when Muxo's
  * copy is gone (the remux is refused then), and a button to take it away.
  */
-function ExternalMark({
-  source,
-  tabIndex,
-  onRemove,
-}: {
-  source: ExternalSource_Serialize;
-  tabIndex: number;
-  onRemove?: () => void;
-}) {
+function ExternalMark({ source, onRemove }: { source: ExternalSource_Serialize; onRemove?: () => void }) {
   return (
     <span className="flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
       {source.missing ? (
@@ -731,7 +648,6 @@ function ExternalMark({
           size="icon"
           variant="ghost"
           className="size-5 shrink-0"
-          tabIndex={tabIndex}
           aria-label={`Remove the added subtitle ${source.fileName}`}
           title="Remove this added subtitle (the file on disk stays)"
           onClick={onRemove}
@@ -743,7 +659,7 @@ function ExternalMark({
   );
 }
 
-/** One of the two small arrows that move a kept track within its kind (Alt+↑ / Alt+↓). */
+/** One of the two small arrows that move a kept track within its kind. */
 function MoveButton({
   direction,
   trackId,
@@ -759,11 +675,10 @@ function MoveButton({
   return (
     <button
       type="button"
-      tabIndex={-1}
       disabled={disabled}
       onClick={() => onMove(direction)}
       aria-label={`Move track ${trackId} ${direction}`}
-      title={direction === "up" ? "Move up (Alt+↑)" : "Move down (Alt+↓)"}
+      title={direction === "up" ? "Move up" : "Move down"}
       className="flex h-3 w-4 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
     >
       <Arrow className="h-3 w-3" aria-hidden />
@@ -774,17 +689,15 @@ function MoveButton({
 type CellEditProps = {
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
-  /** The field is open (by a click, F2 or Ctrl+L). */
+  /** The field is open (by a click). */
   editing: boolean;
-  /** 0 in the active row, else -1 (see `TrackRow`). */
-  tabIndex: number;
-  /** Opens or closes the field; `refocus` puts the focus back on the row. */
+  /** Opens or closes the field; `refocus` puts the focus back on what opened it. */
   onEdit: (open: boolean, refocus: boolean) => void;
   onChange: OnChange;
 };
 
-/** The track's language: click (or Ctrl+L) to type another code (Enter saves, Esc cancels, empty: the file's). */
-function LanguageCell({ track, proposal, editing, tabIndex, onEdit, onChange }: CellEditProps) {
+/** The track's language: click to type another code (Enter saves, Esc cancels, empty: the file's). */
+function LanguageCell({ track, proposal, editing, onEdit, onChange }: CellEditProps) {
   const { language } = proposal;
   const was = language.value !== language.inFile ? `was ${(language.inFile ?? "und").toUpperCase()}` : null;
   if (editing) {
@@ -803,10 +716,10 @@ function LanguageCell({ track, proposal, editing, tabIndex, onEdit, onChange }: 
     <span className="flex min-w-0 items-center gap-1.5">
       <button
         type="button"
-        tabIndex={tabIndex}
+        data-edit-opener={`${track.id}-language`}
         onClick={() => onEdit(true, false)}
         aria-label={`Language of track ${track.id}: ${language.value ?? "und"}. Change`}
-        title="Click or Ctrl+L to change the language"
+        title="Click to change the language"
         className={cn("flex items-center gap-1 rounded-sm hover:bg-accent", FOCUS)}
       >
         <LanguageBadge code={language.value} />
@@ -818,11 +731,11 @@ function LanguageCell({ track, proposal, editing, tabIndex, onEdit, onChange }: 
 }
 
 /**
- * The track's name: the pencil (or F2) opens a field (Enter saves, Esc cancels, empty: no title).
+ * The track's name: the pencil opens a field (Enter saves, Esc cancels, empty: no title).
  * A name that differs from the file shows the file's below it, as in the old app (D42); a click
  * on it takes it, as if typed by hand.
  */
-function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: CellEditProps) {
+function NameCell({ track, proposal, editing, onEdit, onChange }: CellEditProps) {
   const { name } = proposal;
   const changed = (name.value ?? "") !== (name.inFile ?? "");
   if (editing) {
@@ -859,18 +772,15 @@ function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: Cell
             VI
           </span>
         )}
-        {/* Small and only in the active row, under the mouse or with focus (D39); it keeps its place
-            while hidden, so nothing moves. F2 opens the field as well. */}
+        {/* Small and only under the mouse or with focus in the row (D39); it keeps its place while
+            hidden, so nothing moves. */}
         <Button
           size="sm"
           variant="ghost"
-          tabIndex={tabIndex}
-          className={cn(
-            "h-5 w-5 shrink-0 p-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
-            tabIndex === 0 && "opacity-100",
-          )}
+          data-edit-opener={`${track.id}-name`}
+          className="h-5 w-5 shrink-0 p-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
           aria-label={`Rename track ${track.id}`}
-          title="Rename (F2)"
+          title="Rename"
           onClick={() => onEdit(true, false)}
         >
           <Pencil className="size-3" aria-hidden />
@@ -880,7 +790,6 @@ function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: Cell
         (fileName ? (
           <button
             type="button"
-            tabIndex={tabIndex}
             title="Click to use the title from the file"
             onClick={() => onChange({ flag: "name", value: fileName })}
             className={cn("self-start truncate rounded-sm text-2xs text-warning underline-offset-2 hover:underline", FOCUS)}
@@ -897,7 +806,7 @@ function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: Cell
 /**
  * A field typed in a table cell: Enter saves (the backend checks the value and answers with a
  * message shown below), Esc or leaving the field cancels. After Enter or Esc the focus goes back
- * to the row (`onDone(true)`); leaving the field leaves it where the user put it.
+ * to the button that opened it (`onDone(true)`); leaving the field leaves it where the user put it.
  */
 function TextEdit({
   label,
@@ -942,7 +851,7 @@ function TextEdit({
     // der Tabelle").
     <span className="relative flex min-w-0">
       <input
-        // Opened on purpose (click, F2, Ctrl+L); the field is what the user works on now.
+        // Opened on purpose (a click); the field is what the user works on now.
         autoFocus
         type="text"
         value={value}
@@ -985,19 +894,16 @@ function TextEdit({
 function KeepSwitch({
   track,
   proposal,
-  tabIndex,
   onSwitch,
 }: {
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
-  tabIndex: number;
   onSwitch: () => void;
 }) {
   return (
     <button
       type="button"
       role="switch"
-      tabIndex={tabIndex}
       aria-checked={proposal.keep}
       aria-label={`Keep track ${track.id}`}
       title={proposal.keep ? "Kept – click to remove" : "Removed – click to keep"}
@@ -1033,8 +939,6 @@ type FlagCellProps = {
   kept: boolean;
   inFile: boolean;
   decision: Decision_Serialize;
-  /** 0 in the active row, else -1 (see `TrackRow`). */
-  tabIndex: number;
   onSwitch: () => void;
 };
 
@@ -1043,7 +947,7 @@ type FlagCellProps = {
  * round choice, since a player takes one default track per kind. A dot on its corner if the user
  * set the value (style guide "Flag-Spalten").
  */
-function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex, onSwitch }: FlagCellProps) {
+function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch }: FlagCellProps) {
   if (!applicable) {
     return (
       <span className="text-muted-foreground">
@@ -1062,7 +966,6 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex,
         <button
           type="button"
           // Default is chosen per kind but can also be cleared, so a pressed button, not a radio.
-          tabIndex={tabIndex}
           {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
           aria-label={`${title}, track ${trackId}`}
           disabled={!kept}
@@ -1102,14 +1005,13 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex,
  * One flag as a word on a button (setting "Words", D42), as in the old app: tinted when on, the dot
  * "set by you" in its corner. Same meaning, title and keys as `FlagCell`.
  */
-function FlagWord({ flag, trackId, kept, inFile, decision, tabIndex, onSwitch }: Omit<FlagCellProps, "applicable">) {
+function FlagWord({ flag, trackId, kept, inFile, decision, onSwitch }: Omit<FlagCellProps, "applicable">) {
   const { title, word } = FLAGS[flag];
   const on = kept ? decision.value : inFile;
   const choice = flag === "default";
   return (
     <button
       type="button"
-      tabIndex={tabIndex}
       {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
       aria-label={`${title}, track ${trackId}`}
       disabled={!kept}

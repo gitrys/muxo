@@ -61,32 +61,6 @@ export function shownKeys(combo: KeyCombo): string[] {
   );
 }
 
-/** What a key does on a focused row of the track table (D23). */
-export type RowAction =
-  | "previous"
-  | "next"
-  | "first"
-  | "last"
-  | "toggleKeep"
-  | "rename"
-  | "language"
-  | "moveUp"
-  | "moveDown"
-  | "toggleWhy";
-
-export const TRACK_ROW_SHORTCUTS: readonly Shortcut<RowAction>[] = [
-  { action: "previous", keys: [{ key: "ArrowUp" }], description: "Previous track" },
-  { action: "next", keys: [{ key: "ArrowDown" }], description: "Next track" },
-  { action: "first", keys: [{ key: "Home" }], description: "First track" },
-  { action: "last", keys: [{ key: "End" }], description: "Last track" },
-  { action: "toggleKeep", keys: [{ key: " " }], description: "Keep or remove the track" },
-  { action: "rename", keys: [{ key: "F2" }], description: "Edit the track name" },
-  { action: "language", keys: [{ key: "l", ctrl: true }], description: "Edit the language" },
-  { action: "moveUp", keys: [{ key: "ArrowUp", alt: true }], description: "Move the track up within its kind" },
-  { action: "moveDown", keys: [{ key: "ArrowDown", alt: true }], description: "Move the track down within its kind" },
-  { action: "toggleWhy", keys: [{ key: "Enter" }], description: "Show or hide why" },
-];
-
 /** What a key does on a focused row of the file list. */
 export type FileListAction =
   | "previous"
@@ -146,7 +120,6 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
       { keys: [["A–Z"]], description: "Jump to the name that starts with the letters typed" },
     ],
   },
-  { area: "Track table (a row has the focus)", lines: linesOf(TRACK_ROW_SHORTCUTS) },
   {
     area: "Fields in the track table",
     lines: [

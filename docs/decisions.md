@@ -777,3 +777,12 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Hinweis:** Findet eine Analyse eine Kanalzahl ohne Kanal-Namen oder einen Untertitel-Codec ohne Format, die vorher in keiner Datei vorkam, erscheint ein Hinweis (D38) mit „Add names“; der Knopf öffnet Settings an der Tabelle (zuerst Channel names, sonst Subtitle formats; `SettingsSection id`, Sprung in `SettingsView`) und quittiert den Hinweis. Werte, die durch gespeicherte Regeln einen Namen bekommen, fallen aus dem Hinweis. Audio- und Video-Codecs ohne Namen stehen nur in der Liste, ohne Hinweis (Vorschlag, vom Nutzer nicht verlangt).
 - **Begründung:** Fehlende Zuordnungen fielen bisher erst in fertigen Spurnamen auf („14 ch“). Nur Neues zu melden hält den Hinweis selten; alles Weitere steht dauerhaft in der Liste.
 - **Folgen:** Ein von Hand geschlossener Hinweis kommt erst mit einem weiteren neuen Wert wieder (D38) und nennt dann alle noch nicht quittierten. Die Tabelle wächst mit jeder Datei um wenige kleine Zeilen. Geprüft im Browser mit nachgebildetem Backend und den echten Analysen der Testdateien: Hinweis, Sprung zur Tabelle, „+“, Rang und Hinweis bei doppeltem Format, „Forget…“, kein Überstand bei 1000 und 1400 px.
+
+## D47 – Keine eigenen Tasten in der Spurtabelle
+
+*2026-11-23*
+
+- **Anlass:** Der Nutzer braucht die Tastensteuerung der Spurtabelle nicht („brauch ich nicht, tastatursteuerung kann raus / auch aus der tabelle / auch aus der legende“) und hat AGENTS.md dafür freigegeben. Gefragt nach dem Umfang: nur die Spurtabelle; Dateiliste und Seitenleiste behalten ihre Kürzel, auch Strg+A und Entf (zweimal) in der Dateiliste.
+- **Entscheidung:** Die Spurtabelle verliert ↑/↓, Pos1/Ende, Leertaste, F2, Strg+L, Alt+↑/↓ und Enter („Why“) sowie das Modell „eine Zeile ist der Tab-Stopp“ (D23, D39): Zeilen sind nicht mehr fokussierbar, Tab erreicht alle Bedienelemente der Reihe nach, auch die Verschieben-Pfeile, die vorher nur per Alt+↑/↓ erreichbar waren. Enter/Esc in Feldern bleiben (Grundbedienbarkeit); danach geht der Fokus auf den Öffner des Felds zurück statt auf die Zeile. `lib/track-keys.ts` und `TRACK_ROW_SHORTCUTS` entfallen, ebenso der Tasten-Satz der Legende und der Abschnitt „Track table“ in Settings › Keyboard. AGENTS.md Teil B, Abschnitt 11 sagt das jetzt so.
+- **Begründung:** Was niemand nutzt, macht die Tabelle nur schwerer zu verstehen (Tooltips mit Tasten, eigene Fokuslogik).
+- **Folgen:** Eine Datei mit vielen Spuren hat viele Tab-Stopps (bei 251 Spuren weit zu tabben); mit der Maus ändert sich nichts.
