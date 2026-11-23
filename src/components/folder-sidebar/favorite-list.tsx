@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, Folder, Trash2, Unplug } from "lucide-react";
+import { ChevronDown, ChevronUp, Folder, FolderPlus, Trash2, Unplug } from "lucide-react";
 import type { Favorite, MoveDirection } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -48,6 +48,8 @@ type FavoriteListProps = {
   onRename: (id: number, label: string) => void;
   onMove: (id: number, direction: MoveDirection) => void;
   onRemove: (id: number) => void;
+  /** The "Add folder" tile after the last favorite. */
+  onAdd: () => void;
 };
 
 export function FavoriteList({
@@ -59,6 +61,7 @@ export function FavoriteList({
   onRename,
   onMove,
   onRemove,
+  onAdd,
 }: FavoriteListProps) {
   if (editing) {
     return (
@@ -107,8 +110,10 @@ export function FavoriteList({
     );
   }
 
+  // As many tiles per row as fit at 7.5rem each: two at the default width, one at the narrowest
+  // (so names stay readable), more in a wide sidebar. Adding is the last tile.
   return (
-    <ul className="flex flex-col gap-0.5 p-1.5" aria-label="Favorite folders">
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1 p-1.5" aria-label="Favorite folders">
       {favorites.map((favorite) => {
         const active = favorite.id === activeId;
         const offline = unreachable.has(favorite.id);
@@ -120,7 +125,8 @@ export function FavoriteList({
               onClick={() => onSelect(favorite.id)}
               title={offline ? `${favorite.path}\nNot reachable at the last try` : favorite.path}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors",
+                // The transparent border keeps the tile as high as the dashed "Add folder" tile.
+                "flex w-full items-center gap-2 rounded-md border border-transparent px-2 py-1 text-left text-sm transition-colors",
                 "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                 active
                   ? "bg-accent font-medium text-accent-foreground"
@@ -139,6 +145,21 @@ export function FavoriteList({
           </li>
         );
       })}
+      <li>
+        <button
+          type="button"
+          onClick={onAdd}
+          title="Add a favorite folder"
+          className={cn(
+            "flex w-full items-center gap-2 rounded-md border border-dashed px-2 py-1 text-left text-sm text-muted-foreground transition-colors",
+            "hover:border-solid hover:bg-accent/60 hover:text-foreground",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+          )}
+        >
+          <FolderPlus className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">Add folder</span>
+        </button>
+      </li>
     </ul>
   );
 }

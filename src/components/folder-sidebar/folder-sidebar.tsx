@@ -479,16 +479,6 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
         >
           {sidebar.sort === "newest" ? <ClockArrowDown /> : <ArrowDownAZ />}
         </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="size-7 shrink-0"
-          onClick={() => void state.addFavorite()}
-          aria-label="Add favorite folder"
-          title="Add favorite folder"
-        >
-          <FolderPlus />
-        </Button>
         {state.favorites.length > 0 && (
           <Button
             variant={editing ? "secondary" : "ghost"}
@@ -524,6 +514,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
           onRename={state.renameFavorite}
           onMove={state.moveFavorite}
           onRemove={(id) => void state.removeFavorite(id)}
+          onAdd={() => void state.addFavorite()}
         />
       )}
 
