@@ -42,6 +42,7 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
     remuxed,
     tmdb: null,
     seriesTmdb: null,
+    title: { title: "", year: null },
     size: null,
   };
 }

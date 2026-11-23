@@ -31,6 +31,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
     remuxed: null,
     tmdb: null,
     seriesTmdb: null,
+    title: { title: "", year: null },
     size: null,
   };
 }

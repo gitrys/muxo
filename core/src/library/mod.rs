@@ -173,12 +173,28 @@ pub struct LibraryFile {
     pub tmdb: Option<TmdbFound>,
     /// TMDB's answer for the file's series, if it is an episode.
     pub series_tmdb: Option<TmdbFound>,
+    /// Title and year for the heading of the details (D49), from the file name; derived, not
+    /// stored, like `series`.
+    pub title: title::TitleYear,
     /// Bytes when the file was analysed last; `None` before its first analysis. For the size of
     /// the list in its footer, so it is not read from the disk again.
     pub size: Option<f64>,
     /// Subtitle files added to the video (D34); their tracks follow the file's own in `status`.
     #[serde(skip)]
     pub(crate) external: Vec<ExternalSubtitle>,
+}
+
+/// A file name without its extension.
+fn stem_of(name: &str) -> String {
+    Path::new(name).file_stem().map_or_else(
+        || name.to_owned(),
+        |stem| stem.to_string_lossy().into_owned(),
+    )
+}
+
+/// The heading of a file's details (D49) from its name.
+fn heading_of(name: &str, series: Option<&SeriesInfo>) -> title::TitleYear {
+    title::heading(&stem_of(name), series.is_some())
 }
 
 /// The file's own tracks followed by those of its added subtitles (D34), each marked missing
@@ -192,10 +208,7 @@ fn with_external(own: Vec<Track>, external: &[ExternalSubtitle]) -> Vec<Track> {
 impl LibraryFile {
     /// The file name without its extension: the video title when the rules say so (D24).
     fn title_stem(&self) -> String {
-        Path::new(&self.name).file_stem().map_or_else(
-            || self.name.clone(),
-            |stem| stem.to_string_lossy().into_owned(),
-        )
+        stem_of(&self.name)
     }
 
     /// The original language for the proposal when one is known from outside the file: set by
@@ -560,6 +573,7 @@ impl Library {
                 .as_ref()
                 .and_then(|s| self.series_tmdb.get(&s.key).cloned());
             self.files.push(LibraryFile {
+                title: heading_of(&name, series.as_ref()),
                 path: key.clone(),
                 name: name.clone(),
                 status: FileStatus::Pending,

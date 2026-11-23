@@ -3,8 +3,12 @@
 //! (`shared/title-year.ts`): a year only counts when it is plausible, so "Blade Runner 2049" keeps
 //! its whole title; dots, underscores and dashes become spaces.
 
-/// A title to search for, with the year when the name gives one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+use serde::Serialize;
+use specta::Type;
+
+/// A title to search for, with the year when the name gives one. Also the heading of the file's
+/// details (D49).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct TitleYear {
     pub title: String,
     pub year: Option<u32>,
@@ -23,6 +27,19 @@ pub fn title_and_year(stem: &str) -> TitleYear {
     TitleYear {
         title: spaced(stem),
         year: None,
+    }
+}
+
+/// The heading of a file's details (D49): title and year of a film, as for the TMDB search; an
+/// episode keeps its file name, since the series name alone would not tell the episodes apart.
+pub fn heading(stem: &str, episode: bool) -> TitleYear {
+    if episode {
+        TitleYear {
+            title: stem.trim().to_owned(),
+            year: None,
+        }
+    } else {
+        title_and_year(stem)
     }
 }
 
@@ -114,6 +131,24 @@ mod tests {
     fn parse(stem: &str) -> (String, Option<u32>) {
         let found = title_and_year(stem);
         (found.title, found.year)
+    }
+
+    #[test]
+    fn heading_of_a_film_and_of_an_episode() {
+        assert_eq!(
+            heading("Retirement.Plan.2023.1080p", false),
+            TitleYear {
+                title: "Retirement Plan".into(),
+                year: Some(2023)
+            }
+        );
+        assert_eq!(
+            heading("Show.S01E02.Pilot.1080p", true),
+            TitleYear {
+                title: "Show.S01E02.Pilot.1080p".into(),
+                year: None
+            }
+        );
     }
 
     #[test]

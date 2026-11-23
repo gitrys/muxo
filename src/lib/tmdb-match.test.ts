@@ -20,6 +20,7 @@ function file(series: boolean): LibraryFile_Serialize {
     remuxed: null,
     tmdb: answer(1),
     seriesTmdb: answer(2),
+    title: { title: "", year: null },
     size: null,
   };
 }

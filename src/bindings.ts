@@ -710,6 +710,11 @@ export type LibraryFile_Deserialize = {
 	/**  TMDB's answer for the file's series, if it is an episode. */
 	seriesTmdb?: TmdbFound_Deserialize | null,
 	/**
+	 *  Title and year for the heading of the details (D49), from the file name; derived, not
+	 *  stored, like `series`.
+	 */
+	title: TitleYear_Deserialize,
+	/**
 	 *  Bytes when the file was analysed last; `None` before its first analysis. For the size of
 	 *  the list in its footer, so it is not read from the disk again.
 	 */
@@ -741,6 +746,11 @@ export type LibraryFile_Serialize = {
 	tmdb: TmdbFound_Serialize | null,
 	/**  TMDB's answer for the file's series, if it is an episode. */
 	seriesTmdb: TmdbFound_Serialize | null,
+	/**
+	 *  Title and year for the heading of the details (D49), from the file name; derived, not
+	 *  stored, like `series`.
+	 */
+	title: TitleYear_Serialize,
 	/**
 	 *  Bytes when the file was analysed last; `None` before its first analysis. For the size of
 	 *  the list in its footer, so it is not read from the disk again.
@@ -1264,6 +1274,30 @@ export type Theme = "system" | "light" | "dark";
 export type TitleKind = {
 	kind: SubtitleKind,
 	reason: string,
+};
+
+/**
+ *  A title to search for, with the year when the name gives one. Also the heading of the file's
+ *  details (D49).
+ */
+export type TitleYear = TitleYear_Serialize | TitleYear_Deserialize;
+
+/**
+ *  A title to search for, with the year when the name gives one. Also the heading of the file's
+ *  details (D49).
+ */
+export type TitleYear_Deserialize = {
+	title: string,
+	year?: number | null,
+};
+
+/**
+ *  A title to search for, with the year when the name gives one. Also the heading of the file's
+ *  details (D49).
+ */
+export type TitleYear_Serialize = {
+	title: string,
+	year: number | null,
 };
 
 /**  The answer TMDB gave for a file or series: a match, or `None` for "nothing found". */

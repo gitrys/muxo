@@ -107,6 +107,7 @@ impl Library {
                 .as_ref()
                 .and_then(|s| series_languages.get(&s.key).cloned());
             let mut file = LibraryFile {
+                title: heading_of(&row.name, series.as_ref()),
                 series,
                 path: row.path.clone(),
                 name: row.name.clone(),

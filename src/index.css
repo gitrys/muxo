@@ -158,9 +158,8 @@
   }
 
   html {
-    /* Reserve the scrollbar's width permanently so Radix's body scroll lock (while a menu or dialog is open)
-       never shifts the page sideways. */
-    scrollbar-gutter: stable;
+    /* No scrollbar-gutter here: the page itself never scrolls (only areas inside it do), so a reserved
+       gutter only showed as an empty strip at the right edge, and Radix's scroll lock has nothing to shift. */
     background-color: hsl(var(--background));
   }
 

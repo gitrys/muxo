@@ -14,6 +14,7 @@ function file(name: string, series: SeriesInfo_Serialize | null = null): Library
     remuxed: null,
     tmdb: null,
     seriesTmdb: null,
+    title: { title: "", year: null },
     size: null,
   };
 }

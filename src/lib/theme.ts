@@ -28,6 +28,18 @@ export function cacheTheme(theme: Theme): void {
 
 const darkQuery = () => window.matchMedia("(prefers-color-scheme: dark)");
 
+/** Whether the system shows dark now. */
+export function systemDark(): boolean {
+  return darkQuery().matches;
+}
+
+/** Calls `onChange` whenever the system switches between light and dark; returns the unsubscribe. */
+export function subscribeSystemDark(onChange: () => void): () => void {
+  const query = darkQuery();
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
 /**
  * Colours the page in `theme`; for "system" it follows the system, also when it changes later.
  * Returns a function that stops following.

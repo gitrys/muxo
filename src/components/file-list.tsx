@@ -494,7 +494,8 @@ function FileLine({
   );
 }
 
-function FileStatusLine({
+/** A file's status as the list and the details heading show it (D49). */
+export function FileStatusLine({
   status,
   analysing,
   uncertainMatch,

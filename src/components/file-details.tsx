@@ -2,14 +2,24 @@ import { useState } from "react";
 import { Captions, CircleAlert, FileQuestion, FolderOpen, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
 import type { FlagStyle, LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
-import { OriginalLanguageDialog, OriginalLanguageRow, SelectionLanguageChip } from "@/components/original-language-dialog";
-import { FileRemuxNotice, QuickEditButton } from "@/components/remux-status";
+import { FileStatusLine } from "@/components/file-list";
+import {
+  INFO_CHIP,
+  OriginalLanguageChip,
+  OriginalLanguageDialog,
+  OriginalLanguageSource,
+  SelectionLanguageChip,
+} from "@/components/original-language-dialog";
+import { FileRemuxNotice, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import { appDropZoneRef } from "@/lib/app-drag";
 import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan } from "@/lib/drop-plan";
+import { countsLabel, keptTracks } from "@/lib/file-heading";
+import { formatSize } from "@/lib/folder-sidebar";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+import { tmdbUncertain } from "@/lib/tmdb-match";
 import { cn } from "@/lib/utils";
 
 /** Several files selected: what can be done with all of them. */
@@ -109,7 +119,11 @@ type FileDetailsProps = {
   actions: FileActions;
 };
 
-/** The selected file: its path with actions, its original language, then its tracks or why there are none. */
+/**
+ * The selected file: a heading as in the old app (D49) with title, year and status, chips for the
+ * original language, the kept tracks and the size, the path, and the actions beside it; then its
+ * tracks or why there are none.
+ */
 export function FileDetails({
   file,
   remux,
@@ -131,6 +145,8 @@ export function FileDetails({
     );
   }
   const locked = isRemuxing(remux);
+  const kept = keptTracks(file);
+  const size = formatSize(file.size);
   // Subtitles go to the open file; videos and folders dropped here go into the list.
   const target = { kind: "file", path: file.path, locked } as const;
   const dropZone = appDropZoneRef({
@@ -146,67 +162,97 @@ export function FileDetails({
   });
   return (
     <div ref={dropZone} className={cn("flex min-h-full flex-col", dropFrame && DROP_FRAME)}>
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <span className="min-w-0 flex-1 truncate select-text text-xs text-muted-foreground" title={file.path}>
-          {file.path}
-        </span>
-        <Button
-          size="sm"
-          className="shrink-0"
-          onClick={() => actions.remux(file.path)}
-          disabled={file.status.status !== "ready" || locked}
-        >
-          <Shuffle aria-hidden />
-          {remux?.kind === "done" ? "Remux again" : "Remux"}
-        </Button>
-        {file.status.status === "ready" && (
-          <QuickEditButton
-            // A new file starts without a pending question.
-            key={file.path}
-            quickEdit={file.status.proposal.quickEdit}
-            disabled={locked}
-            onConfirm={() => actions.quickEdit(file.path)}
-          />
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => actions.reanalyze(file.path)}
-          // A pending file waits for its analysis already (a stopped one is retried in the job);
-          // one in a remux is locked until the remux ends.
-          disabled={file.status.status === "pending" || locked}
-        >
-          <RefreshCw aria-hidden />
-          Re-analyse
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => actions.addSubtitles(file.path)}
-          // The file is changed by adding: not while it waits for or is in a remux.
-          disabled={file.status.status === "missing" || locked}
-        >
-          <Captions aria-hidden />
-          Add subtitle…
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={() => actions.reveal(file.path)}
-          disabled={file.status.status === "missing"}
-        >
-          <FolderOpen aria-hidden />
-          Show in folder
-        </Button>
-        <Button size="sm" variant="outline" className="shrink-0" onClick={() => actions.remove(file.path)}>
-          <X aria-hidden />
-          Remove from list
-        </Button>
+      <div className="flex gap-4 border-b px-4 pt-3.5 pb-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex min-w-0 items-baseline gap-2.5">
+            <h2 className="truncate text-xl font-bold tracking-tight" title={file.name}>
+              {file.title.title || file.name}
+            </h2>
+            {file.title.year !== null && (
+              <span className="shrink-0 text-base text-muted-foreground tabular-nums">{file.title.year}</span>
+            )}
+            <span className="shrink-0 self-center">
+              {remux === null ? (
+                <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={tmdbUncertain(file)} />
+              ) : (
+                <RemuxStateLine remux={remux} />
+              )}
+            </span>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <OriginalLanguageChip file={file} onOpen={() => setLanguageOpen(true)} />
+            {kept?.videoFormat && (
+              <span className={INFO_CHIP} title="Video format">
+                {kept.videoFormat}
+              </span>
+            )}
+            {kept && <span className={INFO_CHIP}>{countsLabel(kept)}</span>}
+            {size !== "" && <span className={INFO_CHIP}>{size}</span>}
+            <OriginalLanguageSource file={file} />
+          </div>
+          <p className="truncate font-mono text-2xs text-muted-foreground select-text" title={file.path}>
+            {file.path}
+          </p>
+        </div>
+        {/* Beside the heading, at most half the width so the heading keeps room; they wrap onto more lines. */}
+        <div className="flex max-w-1/2 shrink-0 flex-wrap content-start items-start justify-end gap-1.5">
+          <Button
+            size="sm"
+            className="shrink-0"
+            onClick={() => actions.remux(file.path)}
+            disabled={file.status.status !== "ready" || locked}
+          >
+            <Shuffle aria-hidden />
+            {remux?.kind === "done" ? "Remux again" : "Remux"}
+          </Button>
+          {file.status.status === "ready" && (
+            <QuickEditButton
+              // A new file starts without a pending question.
+              key={file.path}
+              quickEdit={file.status.proposal.quickEdit}
+              disabled={locked}
+              onConfirm={() => actions.quickEdit(file.path)}
+            />
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => actions.reanalyze(file.path)}
+            // A pending file waits for its analysis already (a stopped one is retried in the job);
+            // one in a remux is locked until the remux ends.
+            disabled={file.status.status === "pending" || locked}
+          >
+            <RefreshCw aria-hidden />
+            Re-analyse
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => actions.addSubtitles(file.path)}
+            // The file is changed by adding: not while it waits for or is in a remux.
+            disabled={file.status.status === "missing" || locked}
+          >
+            <Captions aria-hidden />
+            Add subtitle…
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => actions.reveal(file.path)}
+            disabled={file.status.status === "missing"}
+          >
+            <FolderOpen aria-hidden />
+            Show in folder
+          </Button>
+          <Button size="sm" variant="outline" className="shrink-0" onClick={() => actions.remove(file.path)}>
+            <X aria-hidden />
+            Remove from list
+          </Button>
+        </div>
       </div>
-      <OriginalLanguageRow file={file} onOpen={() => setLanguageOpen(true)} />
       <OriginalLanguageDialog
         // Each file starts with its own scope (this file or its series) and its own search.
         key={file.path}

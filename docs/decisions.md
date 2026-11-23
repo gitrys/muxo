@@ -800,3 +800,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Mehrere Dateien:** kompakt (`w-[40rem]`), „N files“, „Now: EN / mixed / automatic“ mit „Undo“, wenn eine von ihnen von Hand gesetzt ist; nur „Pick directly“.
 - **Begründung:** Ein Dialog, der beim Laden wächst, verschiebt, wohin man klicken will. Die Sprachen der Profile sind die, für die es Regeln gibt; Namen statt nackter Codes lesen sich schneller.
 - **Folgen:** Eine Sprache außerhalb der Profile wählt man über „Other language“. Die Sprachliste kennt nur zweistellige Codes; dreistellige (z. B. `yue`) tippt man als Code. Geprüft im Browser mit nachgebildetem Backend (echte Analysen der Testdateien, nachgebildete TMDB-Treffer mit 1,2 s Verzögerung): gleiche Größe vor und nach der Suche (960 × 672 px bei 1400 × 900), Pillen „EN English“/„DE German“ aus den Standardprofilen, „Other language“ („jap“ → Japanese), Filter, Sortierung, Folge, mehrere Dateien, ohne Key, 1000 × 700 px.
+
+## D49 – Kopf der Details wie in der alten App, Hell/Dunkel-Knopf, kein Rand für die Scrollleiste
+
+*2026-11-23*
+
+- **Anlass:** Wunsch des Nutzers: den Kopf der Details wie in der alten App (Titel, Jahr, Status, Chips für Originalsprache, Spuren und Größe, Pfad darunter), einen Hell/Dunkel-Schalter oben in der Leiste, und weg mit dem schmalen dunklen Streifen am rechten Fensterrand.
+- **Entscheidung:**
+  - **Streifen:** `html { scrollbar-gutter: stable }` entfällt. Die Regel hielt rechts dauerhaft Platz für eine Scrollleiste frei, damit die Seite beim Öffnen eines Menüs nicht springt. Seit `<main>` `relative` ist, scrollt die Seite selbst nie (nur Bereiche darin); der freie Platz war nur noch ein leerer Streifen, und die Scroll-Sperre von Radix hat ohne Seiten-Scrollleiste nichts zu verschieben.
+  - **Hell/Dunkel:** ein Knopf rechts in der Kopfleiste auf jedem Tab. Ein Klick schaltet auf das Gegenteil dessen, was gerade zu sehen ist (bei „System“ nach dem System), und speichert es wie Settings › Appearance; „System“ bleibt dort wählbar. Was zu sehen ist, folgt dem System auch während die App läuft (`useSyncExternalStore` auf die Media-Query).
+  - **Titel und Jahr** kommen aus dem Backend (`LibraryFile.title`, `title::heading`), mit denselben Regeln wie die TMDB-Suche; abgeleitet aus dem Namen, nicht gespeichert, wie `series`. Eine Folge behält ihren Dateinamen ohne Jahr, weil der Serienname allein die Folgen nicht unterscheidet (wie in der alten App).
+  - **Kopf:** Zeile 1 Titel, Jahr, Status (dieselbe Anzeige wie in der Dateiliste, auch Remux-Zustand); Zeile 2 Chips „Original language“, Videoformat, „N audio · N subtitles“ (behaltene Spuren laut Vorschlag, `keptTracks`) und Größe, danach die Herkunft der Originalsprache; Zeile 3 der Pfad. Die Knöpfe der Datei stehen rechts daneben und brechen um. Die eigene Zeile der Originalsprache (D40) entfällt.
+- **Begründung:** Der Titel sagt schneller als der Pfad, welche Datei offen ist; die Chips fassen zusammen, was sonst nur die Tabelle zeigt. Den Titel im Backend zu bilden, hält die Regeln an einer Stelle.
+- **Folgen:** Die Größe steht wie in der Fußzeile der Dateiliste mit einer Nachkommastelle („160.9 MB“, alte App: zwei). Vor der Analyse fehlen Spur- und Größen-Chips.

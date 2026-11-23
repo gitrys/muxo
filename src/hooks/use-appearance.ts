@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { commands, type Appearance } from "@/bindings";
-import { applyTheme, cacheTheme, cachedTheme } from "@/lib/theme";
+import { applyTheme, cacheTheme, cachedTheme, isDark, subscribeSystemDark, systemDark } from "@/lib/theme";
 import { useBackendValue } from "./use-backend-value";
 
 /**
@@ -16,11 +16,19 @@ export function useAppearance() {
     cacheTheme(theme);
     return applyTheme(theme);
   }, [theme]);
+  // What shows now: for "system" it follows the system, also when it changes later.
+  const dark = isDark(theme, useSyncExternalStore(subscribeSystemDark, systemDark));
 
+  const save = (next: Appearance) => appearance.save(() => commands.setAppearance(next));
   return {
     appearance: appearance.value,
     error: appearance.error,
     busy: appearance.busy,
-    save: (next: Appearance) => appearance.save(() => commands.setAppearance(next)),
+    dark,
+    save,
+    /** The header's switch (D49): the opposite of what shows now; "System" stays in the settings. */
+    toggleDark: () => {
+      if (appearance.value) void save({ ...appearance.value, theme: dark ? "light" : "dark" });
+    },
   };
 }

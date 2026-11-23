@@ -11,6 +11,7 @@ import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/
 import { RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { ToolsPanel } from "@/components/tools-panel";
 import { Button } from "@/components/ui/button";
 import { useFileDrop } from "@/hooks/use-file-drop";
@@ -223,8 +224,8 @@ export default function App() {
         {/* From the bindings, so it is there at the first paint and nothing shifts. */}
         <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>
         <AppTabs current={tab} settingsChanged={rules.changed} onChange={setTab} />
-        {tab === "main" && (
-          <div className="ml-auto flex items-center gap-2 py-2">
+        <div className="ml-auto flex items-center gap-2 py-2">
+          {tab === "main" && (
             <Button
               size="sm"
               variant="ghost"
@@ -239,8 +240,9 @@ export default function App() {
               Tools
               {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
             </Button>
-          </div>
-        )}
+          )}
+          <ThemeToggle appearance={appearance} />
+        </div>
       </header>
 
       {library.warning && (

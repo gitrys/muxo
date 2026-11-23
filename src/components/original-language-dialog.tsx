@@ -15,37 +15,49 @@ type Tmdb = ReturnType<typeof useTmdb>;
 /** Sets the language by hand; resolves to an error message, or null on success. */
 type SetLanguage = (language: string | null) => Promise<string | null>;
 
-// Style guide "Info-Chip", clickable.
-const LANGUAGE_CHIP =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-pill border bg-card px-2.5 text-2xs font-medium text-foreground/80 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
+// Style guide "Info-Chip"; the clickable one has a border, hover and focus.
+export const INFO_CHIP =
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-pill bg-muted px-2.5 text-2xs font-medium text-foreground/80 tabular-nums";
+const LANGUAGE_CHIP = cn(
+  INFO_CHIP,
+  "border bg-card hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+);
 
 /**
- * The original language of the open file in the details (D40), as in the old app: a chip with the
- * code and, beside it, where it comes from. The chip opens the dialog to change it.
+ * The original language of the open file in its details heading (D40, D49), as in the old app: a
+ * chip with the code that opens the dialog. Where it comes from follows the other chips.
  */
-export function OriginalLanguageRow({ file, onOpen }: { file: LibraryFile_Serialize; onOpen: () => void }) {
-  const { code, source, uncertain } = languageSource(file);
+export function OriginalLanguageChip({ file, onOpen }: { file: LibraryFile_Serialize; onOpen: () => void }) {
+  const { code } = languageSource(file);
   return (
-    <div className="flex min-w-0 items-center gap-2 border-b px-4 py-2 text-xs">
-      <button
-        type="button"
-        onClick={onOpen}
-        title="Original language (from TMDB or set by you): decides which tracks are kept. Click to change."
-        className={LANGUAGE_CHIP}
-      >
-        Original language: <span className="font-semibold uppercase">{code ?? "—"}</span>
-        <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden />
-      </button>
-      <span
-        className={cn("flex min-w-0 items-center gap-1 select-text", uncertain ? "text-warning" : "text-muted-foreground")}
-      >
-        {uncertain && <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-        <span className="truncate" title={source}>
-          {source}
-        </span>
-        {uncertain && <span className="sr-only">(uncertain match)</span>}
+    <button
+      type="button"
+      onClick={onOpen}
+      title="Original language (from TMDB or set by you): decides which tracks are kept. Click to change."
+      className={LANGUAGE_CHIP}
+    >
+      Original language: <span className="font-semibold uppercase">{code ?? "—"}</span>
+      <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden />
+    </button>
+  );
+}
+
+/** Where the open file's original language comes from; warns about an uncertain TMDB match. */
+export function OriginalLanguageSource({ file }: { file: LibraryFile_Serialize }) {
+  const { source, uncertain } = languageSource(file);
+  return (
+    <span
+      className={cn(
+        "flex min-w-0 items-center gap-1 text-xs select-text",
+        uncertain ? "text-warning" : "text-muted-foreground",
+      )}
+    >
+      {uncertain && <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+      <span className="truncate" title={source}>
+        {source}
       </span>
-    </div>
+      {uncertain && <span className="sr-only">(uncertain match)</span>}
+    </span>
   );
 }
 
