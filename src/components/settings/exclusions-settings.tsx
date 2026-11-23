@@ -31,7 +31,7 @@ function SidecarSection() {
         name="Add subtitles next to the video"
         hint="When a video is analysed, subtitle files beside it that carry its name (Film.de.srt for Film.mkv) are copied into Muxo's data folder and added as tracks. Language, forced and SDH come from the file name."
         disabled={sidecars.busy}
-        onReset={sidecars.on === false ? () => void sidecars.set(true) : undefined}
+        onReset={sidecars.on === false ? () => void sidecars.set(true) : null}
       >
         {sidecars.on === null ? (
           <span className="text-xs text-muted-foreground">Reading…</span>
@@ -103,7 +103,7 @@ export function ExclusionsSettings() {
           onReset={
             defaults !== null && !sameList(saved[list.field], defaults[list.field])
               ? () => void exclusions.save({ ...saved, [list.field]: defaults[list.field] })
-              : undefined
+              : null
           }
         >
           <div className="flex flex-col gap-2 py-3">

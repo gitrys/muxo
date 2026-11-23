@@ -324,7 +324,9 @@ export default function App() {
           />
         </aside>
         <main
-          className="min-w-0 flex-1 overflow-auto"
+          // `relative`: absolutely placed content (the `sr-only` texts of the track table) is placed
+          // and clipped in here; else it took the page as its box and made the whole window scroll.
+          className="relative min-w-0 flex-1 overflow-auto"
           aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
         >
           {tab === "settings" ? (

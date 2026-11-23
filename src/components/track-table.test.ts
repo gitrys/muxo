@@ -24,6 +24,8 @@ function proposal(overrides: Partial<TrackProposal_Serialize>): TrackProposal_Se
     enabled: unchanged(true),
     language: text("en"),
     name: text("English"),
+    codec: "SubRip/SRT",
+    channels: null,
     ...overrides,
   };
 }

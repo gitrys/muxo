@@ -163,7 +163,7 @@ function LimitsSection() {
           onReset={
             defaults !== null && shown[row.field] !== defaults[row.field]
               ? () => setDraft({ ...shown, [row.field]: defaults[row.field] })
-              : undefined
+              : null
           }
         >
           <NumberField

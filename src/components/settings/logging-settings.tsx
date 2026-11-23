@@ -43,7 +43,7 @@ export function LoggingSettings() {
           name="Level"
           hint="Info notes jobs and problems; Debug also each program run and TMDB request (never the key). Messages of the libraries Muxo uses go in from Warn on."
           disabled={log.busy}
-          onReset={current.level === "info" ? undefined : () => void log.setLevel("info")}
+          onReset={current.level === "info" ? null : () => void log.setLevel("info")}
         >
           <SegmentedControl
             value={current.level}

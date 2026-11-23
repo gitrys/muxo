@@ -19,10 +19,12 @@ export function SettingsSection({
   /** Controls next to the title, e.g. move and delete for a profile. */
   actions?: ReactNode;
   /**
-   * Set only while the section differs from its default (D26, reset per part): a dot marks it and
-   * "Reset" puts the whole section back, in the draft. Needs a text `title` for the button's name.
+   * A function while the section differs from its default (D26, reset per part): a dot marks it and
+   * "Reset" puts the whole section back, in the draft. `null` while it is at its default: both keep
+   * their place unseen, so nothing moves when they appear. Left out: the section has no reset.
+   * Needs a text `title` for the button's name.
    */
-  onReset?: () => void;
+  onReset?: (() => void) | null;
   disabled?: boolean;
   children: ReactNode;
 }) {
@@ -31,9 +33,11 @@ export function SettingsSection({
       <div className="flex min-h-7 items-center gap-2">
         <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
-          {onReset && <ChangedDot />}
+          {onReset !== undefined && <ChangedDot hidden={onReset === null} />}
         </h3>
-        {onReset && <ResetButton name={typeof title === "string" ? title : "section"} disabled={disabled} onReset={onReset} />}
+        {onReset !== undefined && (
+          <ResetButton name={typeof title === "string" ? title : "section"} disabled={disabled} onReset={onReset} />
+        )}
         {actions}
       </div>
       <div className="divide-y divide-border rounded-lg border bg-card px-4">{children}</div>
@@ -41,8 +45,12 @@ export function SettingsSection({
   );
 }
 
-/** Marks a value that differs from its default (style guide "Geänderter Wert"). */
-export function ChangedDot() {
+/**
+ * Marks a value that differs from its default (style guide "Geänderter Wert"). `hidden`: the value
+ * is at its default; the dot keeps its place unseen.
+ */
+export function ChangedDot({ hidden = false }: { hidden?: boolean }) {
+  if (hidden) return <span className="invisible h-1.5 w-1.5 shrink-0" aria-hidden />;
   return (
     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="Changed from default">
       <span className="sr-only">Changed from default</span>
@@ -50,16 +58,31 @@ export function ChangedDot() {
   );
 }
 
-/** Puts one value back to its default, in the draft (style guide "Geänderter Wert"). */
-export function ResetButton({ name, disabled, onReset }: { name: string; disabled?: boolean; onReset: () => void }) {
+/**
+ * Puts one value back to its default, in the draft (style guide "Geänderter Wert"). `onReset`
+ * `null`: the value is at its default; the button keeps its place unseen and out of reach, so a
+ * text beside it never wraps anew when it appears.
+ */
+export function ResetButton({
+  name,
+  disabled,
+  onReset,
+}: {
+  name: string;
+  disabled?: boolean;
+  onReset: (() => void) | null;
+}) {
+  const unseen = onReset === null;
   return (
     <Button
       size="sm"
       variant="ghost"
-      className="h-7 shrink-0 px-2 text-xs"
+      className={cn("h-7 shrink-0 px-2 text-xs", unseen && "invisible")}
       aria-label={`Reset ${name} to default`}
-      disabled={disabled}
-      onClick={onReset}
+      aria-hidden={unseen || undefined}
+      tabIndex={unseen ? -1 : undefined}
+      disabled={disabled || unseen}
+      onClick={onReset ?? undefined}
     >
       Reset
     </Button>
@@ -82,11 +105,16 @@ export function SettingRow({
   name: string;
   hint?: ReactNode;
   stacked?: boolean;
-  /** Set only while the value differs from its default. */
-  onReset?: () => void;
+  /**
+   * A function while the value differs from its default; `null` while it is at its default (dot
+   * and "Reset" keep their place unseen, so nothing wraps or grows when they appear); left out
+   * for a setting without a default.
+   */
+  onReset?: (() => void) | null;
   disabled?: boolean;
   children: ReactNode;
 }) {
+  const resettable = onReset !== undefined;
   return (
     <div
       data-setting={name}
@@ -95,9 +123,9 @@ export function SettingRow({
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex items-center gap-1.5 text-sm font-medium">
           {name}
-          {onReset && <ChangedDot />}
+          {resettable && <ChangedDot hidden={onReset === null} />}
           {/* Below the name the control takes the width, so "Reset" goes next to the name. */}
-          {stacked && onReset && <ResetButton name={name} disabled={disabled} onReset={onReset} />}
+          {stacked && resettable && <ResetButton name={name} disabled={disabled} onReset={onReset} />}
         </span>
         {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
       </div>
@@ -105,7 +133,7 @@ export function SettingRow({
         children
       ) : (
         <span className="flex shrink-0 items-center gap-2">
-          {onReset && <ResetButton name={name} disabled={disabled} onReset={onReset} />}
+          {resettable && <ResetButton name={name} disabled={disabled} onReset={onReset} />}
           {children}
         </span>
       )}

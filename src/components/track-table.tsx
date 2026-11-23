@@ -30,6 +30,7 @@ import type {
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import { changesOf, keptPositions } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
@@ -38,9 +39,18 @@ import { cn } from "@/lib/utils";
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
 // the flags (six letter columns, D39, or one column of words, D42), changes against the file, why
 const COLUMNS_LETTERS =
-  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_8.5rem_16rem_4rem]";
+  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_8.5rem_16rem_4rem]";
 const COLUMNS_WORDS =
-  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_20rem_16rem_4rem]";
+  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_20rem_16rem_4rem]";
+/** The gap between all columns of the head and the rows. */
+const COLUMN_GAP = "gap-x-2";
+/**
+ * The table's least width: the columns, 9 gaps of 0.5rem and the 2rem padding. Fixed instead of
+ * `min-w-max`, so the title column takes what is left and not the width of the longest title:
+ * every file shows its columns in the same places (D39).
+ */
+const MIN_WIDTH_LETTERS = "min-w-[81.25rem]";
+const MIN_WIDTH_WORDS = "min-w-[92.75rem]";
 
 /**
  * The six flag boxes in one column with their own grid (8.5rem), so they sit 24 px apart instead of
@@ -247,9 +257,13 @@ export function TrackTable({
     // `inert` takes the whole table out of focus and clicks while it is locked; the notice above
     // it says why (FileRemuxNotice).
     <FlagStyleContext.Provider value={flagStyle}>
-    <div className={cn("flex min-w-max flex-col", locked && "opacity-60")} inert={locked}>
+    <div className={cn("flex min-w-fit flex-col", locked && "opacity-60")} inert={locked}>
       <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} />
-      <div role="table" aria-label={`Tracks of ${fileName}`} className="min-w-max">
+      <div
+        role="table"
+        aria-label={`Tracks of ${fileName}`}
+        className={flagStyle === "words" ? MIN_WIDTH_WORDS : MIN_WIDTH_LETTERS}
+      >
         <TableHeader />
         {kept.map(row)}
         {removed.length > 0 && (
@@ -289,7 +303,8 @@ function TableHeader() {
     <div
       role="row"
       className={cn(
-        "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4",
+        "sticky top-0 z-10 grid h-8 items-center border-b bg-card px-4",
+        COLUMN_GAP,
         "text-2xs font-semibold uppercase tracking-wider text-muted-foreground",
         columns,
       )}
@@ -527,7 +542,8 @@ function TrackRow({
         onFocus={onFocusRow}
         onKeyDown={keyDown}
         className={cn(
-          "group grid items-center gap-x-3 border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+          "group grid items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+          COLUMN_GAP,
           "outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           !proposal.keep && "opacity-70",
           columns,
@@ -560,12 +576,15 @@ function TrackRow({
             {kind.label}
           </span>
           {/* Codec and, for subtitles, the cues under the kind instead of columns of their own. */}
-          <span className="truncate text-2xs text-muted-foreground" title={track.codec}>
-            {track.codec}
+          <span
+            className="truncate text-2xs text-muted-foreground"
+            title={proposal.codec === track.codec ? track.codec : `${proposal.codec} (${track.codec} in the file)`}
+          >
+            {proposal.codec}
             {track.kind === "subtitles" && (
               <>
                 {" · "}
-                <CueCount track={track} /> cues
+                <CueCount track={track} /> {track.cues === 1 ? "cue" : "cues"}
               </>
             )}
           </span>
@@ -593,8 +612,12 @@ function TrackRow({
             onChange={onChange}
           />
         </span>
-        <span role="cell" className="tabular-nums text-muted-foreground">
-          {track.channels ?? "–"}
+        <span
+          role="cell"
+          className="truncate tabular-nums text-muted-foreground"
+          title={track.channels == null ? undefined : `${track.channels} channels`}
+        >
+          {proposal.channels ?? "–"}
         </span>
         {words ? (
           // One fixed place per flag, the same in every row, so a word always sits in the same place.
@@ -816,9 +839,11 @@ function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: Cell
   return (
     <span className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate select-text" title={name.value ?? undefined}>
-          {name.value ?? <span className="text-muted-foreground">No title</span>}
-        </span>
+        {name.value === null ? (
+          <span className="text-muted-foreground">No title</span>
+        ) : (
+          <MiddleTruncated text={name.value} />
+        )}
         {name.manual && <ManualDot />}
         {proposal.subtitleKind && (
           <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
@@ -1109,6 +1134,23 @@ function FlagWord({ flag, trackId, kept, inFile, decision, tabIndex, onSwitch }:
         </>
       )}
     </button>
+  );
+}
+
+/** Characters a long title keeps at its end ("…1080p, AC3 5.1"). */
+const TITLE_TAIL = 14;
+
+/**
+ * A long title cut in the middle: its start shrinks with "…", its end stays readable. The whole
+ * title is in the tooltip and is copied as one text.
+ */
+function MiddleTruncated({ text }: { text: string }) {
+  const { head, tail } = splitForMiddleTruncation(text, TITLE_TAIL);
+  return (
+    <span className="flex min-w-0 select-text" title={text}>
+      {head && <span className="min-w-0 truncate">{head}</span>}
+      <span className="shrink-0 whitespace-pre">{tail}</span>
+    </span>
   );
 }
 

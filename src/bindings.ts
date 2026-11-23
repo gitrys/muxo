@@ -1419,6 +1419,10 @@ export type TrackProposal_Deserialize = {
 	/**  The track's language as the rules use it (canonical form, D22). */
 	language: TextDecision_Deserialize,
 	name: TextDecision_Deserialize,
+	/**  The codec by the names of the rules ("AC-3" → "AC3"), else mkvmerge's. */
+	codec: string,
+	/**  The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels. */
+	channels?: string | null,
 };
 
 export type TrackProposal_Serialize = {
@@ -1442,6 +1446,10 @@ export type TrackProposal_Serialize = {
 	/**  The track's language as the rules use it (canonical form, D22). */
 	language: TextDecision_Serialize,
 	name: TextDecision_Serialize,
+	/**  The codec by the names of the rules ("AC-3" → "AC3"), else mkvmerge's. */
+	codec: string,
+	/**  The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels. */
+	channels: string | null,
 };
 
 export type Track_Deserialize = {

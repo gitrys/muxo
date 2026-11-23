@@ -49,6 +49,8 @@ function proposal(id: number, overrides: Partial<TrackProposal_Serialize> = {}):
     enabled: same(true),
     language: { value: "de", inFile: "de", reason: null, manual: false },
     name: { value: "Deutsch", inFile: "Deutsch", reason: null, manual: false },
+    codec: "SubRip/SRT",
+    channels: null,
     ...overrides,
   };
 }

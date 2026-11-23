@@ -49,7 +49,7 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
           name="Theme"
           hint="System follows the light or dark setting of your computer."
           disabled={busy}
-          onReset={current.theme === "system" ? undefined : () => void appearance.save({ ...current, theme: "system" })}
+          onReset={current.theme === "system" ? null : () => void appearance.save({ ...current, theme: "system" })}
         >
           <SegmentedControl
             value={current.theme}
@@ -65,7 +65,7 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
           disabled={busy}
           onReset={
             current.removedTracks === "expanded"
-              ? undefined
+              ? null
               : () => void appearance.save({ ...current, removedTracks: "expanded" })
           }
         >
@@ -83,7 +83,7 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
           disabled={busy}
           onReset={
             current.flagStyle === "letters"
-              ? undefined
+              ? null
               : () => void appearance.save({ ...current, flagStyle: "letters" })
           }
         >

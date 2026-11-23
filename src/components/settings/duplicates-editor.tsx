@@ -16,7 +16,7 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
   const resetOf = <K extends keyof SubtitleDuplicates>(key: K) =>
     defaults !== null && !samePart(duplicates[key], defaults.subtitleDuplicates[key])
       ? () => set({ [key]: defaults.subtitleDuplicates[key] })
-      : undefined;
+      : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -51,7 +51,7 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
 
       <SettingsSection title="Format names" disabled={disabled} onReset={resetOf("formats")}>
         <p className="py-3 text-xs text-muted-foreground">
-          The codec as mkvmerge reports it (column “Codec” in the track table) and the format name the priority above
+          The codec as mkvmerge reports it (in the tooltip of the codec under “Type” in the track table) and the format name the priority above
           uses. Codecs not listed keep mkvmerge’s name.
         </p>
         <PairTable

@@ -45,7 +45,7 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
         onReset={
           defaults !== null && !samePart(rules.keywords, defaults.keywords)
             ? () => onChange((r) => ({ ...r, keywords: defaults.keywords }))
-            : undefined
+            : null
         }
       >
         <p className="py-3 text-xs text-muted-foreground">
@@ -75,7 +75,7 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
         onReset={
           defaults !== null && !samePart(cues, defaults.forcedByCues)
             ? () => onChange((r) => ({ ...r, forcedByCues: defaults.forcedByCues }))
-            : undefined
+            : null
         }
       >
         <p className="py-3 text-xs text-muted-foreground">

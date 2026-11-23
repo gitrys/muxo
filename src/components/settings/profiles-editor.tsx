@@ -124,14 +124,17 @@ function ProfileEditor({
           {profile.originalLanguages.length === 0 && (
             <span className="rounded-pill bg-muted px-1.5 text-2xs font-medium">Fallback</span>
           )}
-          {changed && <ChangedDot />}
+          <ChangedDot hidden={!changed} />
         </span>
       }
       actions={
         <span className="flex items-center gap-1">
-          {changed && original && (
-            <ResetButton name={`profile ${name}`} disabled={disabled} onReset={() => onChange(() => original)} />
-          )}
+          {/* Always there, unseen while unchanged, so the header does not move (D26). */}
+          <ResetButton
+            name={`profile ${name}`}
+            disabled={disabled}
+            onReset={changed && original ? () => onChange(() => original) : null}
+          />
           <ItemActions
             group="profile"
             index={index}
@@ -316,7 +319,7 @@ export function ProfilesEditor({
           onReset={
             defaults !== null && defaults.removeUnlisted !== rules.removeUnlisted
               ? () => onChange((r) => ({ ...r, removeUnlisted: defaults.removeUnlisted }))
-              : undefined
+              : null
           }
         >
           <Switch

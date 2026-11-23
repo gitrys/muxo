@@ -65,6 +65,10 @@ pub struct TrackProposal {
     /// The track's language as the rules use it (canonical form, D22).
     pub language: TextDecision,
     pub name: TextDecision,
+    /// The codec by the names of the rules ("AC-3" → "AC3"), else mkvmerge's.
+    pub codec: String,
+    /// The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels.
+    pub channels: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -338,6 +342,10 @@ pub fn propose_with(
                 info.unchanged(&keep[i])
             };
             proposal.position_manual = by_hand(i).is_some();
+            // What the table shows for codec and channels: the names of the rules, as in the
+            // track names (D24), not mkvmerge's raw ones.
+            proposal.codec = rules.naming.codec_label(&info.track.codec);
+            proposal.channels = info.track.channels.map(|n| rules.naming.channels_label(n));
             proposal
         })
         .collect::<Vec<_>>();
@@ -515,6 +523,9 @@ impl<'a> Info<'a> {
             enabled: keep_flag(flags.enabled),
             language: self.language_decision(),
             name: self.name_decision(),
+            // Set with the rules by `propose_with`.
+            codec: self.track.codec.clone(),
+            channels: None,
         }
     }
 
@@ -655,6 +666,9 @@ impl<'a> Info<'a> {
             enabled: by_you(manual.enabled).unwrap_or(keep_flag(flags.enabled)),
             language: self.language_decision(),
             name: self.name_decision(),
+            // Set with the rules by `propose_with`.
+            codec: self.track.codec.clone(),
+            channels: None,
         }
     }
 }
@@ -2411,6 +2425,27 @@ mod tests {
         let naming = RuleSet::default().naming;
         assert_eq!(naming.channels_label(10), "10 ch");
         assert_eq!(naming.codec_label("dts-hd master audio"), "DTS-HD MA");
+    }
+
+    #[test]
+    fn every_track_carries_codec_and_channels_by_the_names_of_the_rules() {
+        let mut odd = audio(2, "en");
+        odd.codec = "ALAC".to_owned();
+        odd.channels = Some(10);
+        let mut surround = audio(1, "en");
+        surround.channels = Some(6);
+        let p = propose_default(&[video(), surround, odd]);
+        let audio = get(&p, 1);
+        assert_eq!(
+            (audio.codec.as_str(), audio.channels.as_deref()),
+            ("AC3", Some("5.1"))
+        );
+        let odd = get(&p, 2);
+        assert_eq!(
+            (odd.codec.as_str(), odd.channels.as_deref()),
+            ("ALAC", Some("10 ch"))
+        );
+        assert_eq!(get(&p, 0).channels, None);
     }
 
     #[test]

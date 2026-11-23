@@ -28,7 +28,7 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
   const resetOf = <K extends keyof Naming>(key: K) =>
     defaults !== null && !samePart(naming[key], defaults.naming[key])
       ? () => setNaming({ [key]: defaults.naming[key] })
-      : undefined;
+      : null;
   // The template typed last, so switching to "File name" and back keeps it.
   const [lastTemplate, setLastTemplate] = useState(
     typeof naming.video === "object" ? naming.video.template : "{language}",
@@ -113,7 +113,8 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
 
       <SettingsSection title="Channel names" disabled={disabled} onReset={resetOf("channels")}>
         <p className="py-3 text-xs text-muted-foreground">
-          What {"{channels}"} shows for a channel count. Counts not listed show as “N ch”.
+          What {"{channels}"} and the column “Ch.” of the track table show for a channel count. Counts not listed show as
+          “N ch”.
         </p>
         <PairTable
           rows={naming.channels}
@@ -132,7 +133,7 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
 
       <SettingsSection title="Codec names" disabled={disabled} onReset={resetOf("codecs")}>
         <p className="py-3 text-xs text-muted-foreground">
-          What {"{codec}"} shows: the codec as mkvmerge reports it (column “Codec” in the track table) and its name.
+          What {"{codec}"} and the track table (under “Type”) show: the codec as mkvmerge reports it (in the tooltip there) and its name.
           Codecs not listed keep mkvmerge’s name.
         </p>
         <PairTable

@@ -15,7 +15,7 @@ export function LanguageCorrectionEditor({ rules, defaults, disabled, onChange }
       onReset={
         defaults !== null && !samePart(corrections, defaults.languageCorrections)
           ? () => onChange((r) => ({ ...r, languageCorrections: defaults.languageCorrections }))
-          : undefined
+          : null
       }
     >
       <p className="py-3 text-xs text-muted-foreground">
