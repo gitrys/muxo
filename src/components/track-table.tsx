@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils";
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
 // the flags (six letter columns, D39, or one column of words, D42), changes against the file, why
 const COLUMNS_LETTERS =
-  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_repeat(6,1.5rem)_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_repeat(6,1.25rem)_16rem_4rem]";
 const COLUMNS_WORDS =
   "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_20rem_16rem_4rem]";
 
