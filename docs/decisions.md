@@ -696,3 +696,15 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Für Poster ruft das Fenster selbst TMDBs Bildserver ab; TMDB sieht dabei die IP-Adresse wie bei jeder Anfrage, aber keinen Key und keinen Titel, nur den Bildpfad. Settings › TMDB sagt es unter „What Muxo sends“.
   - Ohne Netz fehlen die Bilder („No image“), alles andere geht.
   - Neue Laufzeit-Abhängigkeit `@radix-ui/react-dialog` (MIT, keine neue Lizenz).
+
+## D41 – Kopf der Dateiliste wie in der alten App: Hinzufügen, Suche, Schnellfilter
+
+*2026-11-23*
+
+- **Anlass:** Wunsch des Nutzers nach der alten App (`main-queue.tsx`): „Add files“ und „Add folder“ in der Spalte der Liste statt rechts oben, dazu die Schnellfilter All / Review / Ready / In place.
+- **Entscheidung:**
+  - **Kopf der Dateiliste**, drei feste Zeilen: „Add files“ und „Add folder“ (`outline`, je halbe Breite), das Suchfeld, die Filter-Chips. Die obere Leiste behält rechts nur „Tools“.
+  - **Schnellfilter** (`lib/file-filter.ts`): Review = `needsReview` (behaltene Spur ohne Sprache oder unsicherer TMDB-Treffer); Ready = analysiert, nichts zu prüfen, nicht erledigt; In place = Quick-Edit kann den Vorschlag schreiben (`quickEditable`); All = alles. Die Zahlen gelten nach Suche und Ausblenden erledigter Dateien, vor dem Filter, wie in der alten App. Der Filter ändert nur die Anzeige, nie, was geremuxt wird.
+  - **Ersetzt den Review-Schalter** aus D35/D38: „N need review“ in der Leiste unten schaltet den Chip „Review“ ein, ausgeschaltet wird mit „All“. Die Fußzeile zeigt bei aktivem Filter „3 of 420 files“; ihr „Show all“ entfällt. Leer: „No file matches this filter.“ mit „Show all files“.
+- **Begründung:** Hinzufügen gehört zur Liste, in die es geht; die Chips machen die häufigen Sichten mit einem Klick erreichbar und zeigen, wie viele es jeweils sind.
+- **Folgen:** Die Chips stehen in einer Zeile ohne Umbruch, damit eine Zahl mit einer Stelle mehr nichts verschiebt; der Punkt bei „Review“ hat immer seinen Platz. Bei der Listenbreite von 320 px ist die Zeile fast voll; sehr große Zahlen können den letzten Chip abschneiden.

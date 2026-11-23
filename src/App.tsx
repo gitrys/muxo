@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, FilePlus, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
+import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import { APP_VERSION, type LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { CopyButton } from "@/components/copy-button";
@@ -25,6 +25,7 @@ import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
+import type { FileFilter } from "@/lib/file-filter";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
@@ -95,8 +96,8 @@ export default function App() {
   useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
   // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
   const [showDone, setShowDone] = useState(false);
-  // Only the files that need review are listed (ta_01); set from the list or the bar.
-  const [onlyReview, setOnlyReview] = useState(false);
+  // The quick filter of the file list (D41); "Review" is also set from the bar below.
+  const [fileFilter, setFileFilter] = useState<FileFilter>("all");
   const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
   const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
   // What the remux button takes: the selected files, else every file that is ready.
@@ -195,14 +196,6 @@ export default function App() {
               <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
               Tools
               {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void library.addFiles().then(showAdded)}>
-              <FilePlus aria-hidden />
-              Add files
-            </Button>
-            <Button size="sm" onClick={() => void library.addFolder().then(showAdded)}>
-              <FolderPlus aria-hidden />
-              Add folder
             </Button>
           </div>
         )}
@@ -309,8 +302,10 @@ export default function App() {
             showDone={showDone}
             onToggleShowDone={() => setShowDone((shown) => !shown)}
             onClearDone={(paths) => void library.clearDone(paths)}
-            onlyReview={onlyReview}
-            onToggleOnlyReview={() => setOnlyReview((only) => !only)}
+            filter={fileFilter}
+            onFilter={setFileFilter}
+            onAddFiles={() => void library.addFiles().then(showAdded)}
+            onAddFolder={() => void library.addFolder().then(showAdded)}
           />
         </aside>
         <main
@@ -373,7 +368,7 @@ export default function App() {
           selected={remuxSelected}
           oneOpen={!remuxSelected && selected !== null && view === "files"}
           onReview={() => {
-            setOnlyReview(true);
+            setFileFilter("review");
             setView("files");
           }}
           onChooseOutputDir={() => void remux.chooseOutputDir()}

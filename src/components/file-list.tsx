@@ -5,7 +5,9 @@ import {
   CircleAlert,
   CircleCheck,
   Clock,
+  FilePlus,
   FileQuestion,
+  FolderPlus,
   LoaderCircle,
   Search,
   TriangleAlert,
@@ -21,8 +23,9 @@ import {
   seasonLabel,
   visibleOrder,
 } from "@/lib/file-groups";
+import { FILE_FILTERS, filterCounts, matchesFilter, type FileFilter } from "@/lib/file-filter";
 import { listStatus } from "@/lib/list-status";
-import { isDone, needsReview, remuxOf } from "@/lib/remux-jobs";
+import { isDone, remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { tmdbUncertain } from "@/lib/tmdb-match";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
@@ -50,9 +53,11 @@ type FileListProps = {
   onToggleShowDone: () => void;
   /** Takes the done files out of the list (not off the disk). */
   onClearDone: (paths: string[]) => void;
-  /** Only the files that need review are listed (ta_01). */
-  onlyReview: boolean;
-  onToggleOnlyReview: () => void;
+  /** The quick filter shown as chips (D41); "review" is also set from the bar below. */
+  filter: FileFilter;
+  onFilter: (filter: FileFilter) => void;
+  onAddFiles: () => void;
+  onAddFolder: () => void;
 };
 
 /**
@@ -71,8 +76,10 @@ export function FileList({
   showDone,
   onToggleShowDone,
   onClearDone,
-  onlyReview,
-  onToggleOnlyReview,
+  filter,
+  onFilter,
+  onAddFiles,
+  onAddFolder,
 }: FileListProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -81,18 +88,22 @@ export function FileList({
   const rows = useRef(new Map<string, HTMLButtonElement>());
 
   const done = useMemo(() => files.filter((f) => isDone(f, remuxJobs.get(f.path))), [files, remuxJobs]);
-  const shown = useMemo(() => {
+  // Search and hidden done files first; the chips count these, then their filter applies (D41).
+  const searched = useMemo(() => {
     const hidden = showDone ? new Set<string>() : new Set(done.map((f) => f.path));
-    return files.filter(
-      (f) => !hidden.has(f.path) && matchesQuery(f, query) && (!onlyReview || needsReview(f)),
-    );
-  }, [files, query, done, showDone, onlyReview]);
+    return files.filter((f) => !hidden.has(f.path) && matchesQuery(f, query));
+  }, [files, query, done, showDone]);
+  const counts = useMemo(() => filterCounts(searched, remuxJobs), [searched, remuxJobs]);
+  const shown = useMemo(
+    () => searched.filter((f) => matchesFilter(f, filter, remuxJobs)),
+    [searched, filter, remuxJobs],
+  );
   const groups = useMemo(() => groupFiles(shown), [shown]);
   const status = listStatus({
     total: files.length,
     shown: shown.length,
     searching: query.trim() !== "",
-    onlyReview,
+    filtered: filter !== "all",
     selected: selection.ids.size,
     done: done.length,
     showDone,
@@ -175,11 +186,69 @@ export function FileList({
     }
   }
 
+  // Always the same three lines (D41): adding, search, quick filters; nothing comes and goes.
+  const header = (
+    <div className="flex flex-col gap-1.5 border-b p-2">
+      <div className="flex gap-1.5">
+        <Button size="sm" variant="outline" className="min-w-0 flex-1" onClick={onAddFiles}>
+          <FilePlus aria-hidden />
+          Add files
+        </Button>
+        <Button size="sm" variant="outline" className="min-w-0 flex-1" onClick={onAddFolder}>
+          <FolderPlus aria-hidden />
+          Add folder
+        </Button>
+      </div>
+      <label className="relative block">
+        <span className="sr-only">Search files</span>
+        <Search
+          className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search files"
+          className="h-8 w-full rounded-md border bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </label>
+      {/* One line that never wraps, so a count with one more digit moves nothing below. */}
+      <div role="group" aria-label="Show" className="flex flex-nowrap gap-1 overflow-hidden">
+        {FILE_FILTERS.map(({ id, label, title }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={filter === id}
+            title={title}
+            onClick={() => onFilter(id)}
+            className={cn(
+              "inline-flex h-7 shrink-0 items-center gap-1 rounded-pill border px-2 text-xs outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              filter === id ? "border-foreground bg-foreground font-semibold text-background" : "border-border hover:bg-muted",
+            )}
+          >
+            {id === "review" && (
+              <span
+                className={cn("h-1.5 w-1.5 rounded-full bg-warning", counts.review === 0 && "opacity-0")}
+                aria-hidden
+              />
+            )}
+            {label}
+            <span className="tabular-nums opacity-70">{counts[id]}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   if (files.length === 0) {
     return (
-      <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-        No files yet. Add files or a folder, or drop them onto the window.
-      </p>
+      <div className="flex h-full flex-col">
+        {header}
+        <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+          No files yet. Add files or a folder, or drop them onto the window.
+        </p>
+      </div>
     );
   }
 
@@ -234,29 +303,14 @@ export function FileList({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-col gap-1.5 border-b p-2">
-        <label className="relative block">
-          <span className="sr-only">Search files</span>
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search files"
-            className="h-8 w-full rounded-md border bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </label>
-      </div>
+      {header}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2 outline-hidden" tabIndex={-1} onKeyDown={onListKeyDown}>
         {shown.length === 0 &&
-          (onlyReview && files.length > 0 ? (
+          (filter !== "all" ? (
             <p className="flex flex-col items-center gap-2 px-2 py-6 text-center text-sm text-muted-foreground">
-              No file needs review{query.trim() === "" ? "" : " among the search results"}.
-              <Button size="sm" variant="outline" onClick={onToggleOnlyReview}>
+              No file matches this filter{query.trim() === "" ? "" : " among the search results"}.
+              <Button size="sm" variant="outline" onClick={() => onFilter("all")}>
                 Show all files
               </Button>
             </p>
@@ -314,18 +368,6 @@ export function FileList({
         <span className="min-w-0 flex-1 truncate tabular-nums" aria-live="polite" title={status}>
           {status}
         </span>
-        {onlyReview && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 shrink-0 px-2 text-xs"
-            aria-pressed={onlyReview}
-            title="Shows every file again, not only those that need review"
-            onClick={onToggleOnlyReview}
-          >
-            Show all
-          </Button>
-        )}
         {done.length > 0 && (
           <>
             <Button

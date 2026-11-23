@@ -5,7 +5,7 @@ const base: ListCounts = {
   total: 420,
   shown: 420,
   searching: false,
-  onlyReview: false,
+  filtered: false,
   selected: 0,
   done: 0,
   showDone: false,
@@ -22,9 +22,8 @@ describe("listStatus", () => {
     expect(listStatus({ ...base, searching: true, shown: 12 })).toBe("12 of 420 files");
   });
 
-  it("says how many need review while only those show", () => {
-    expect(listStatus({ ...base, onlyReview: true, shown: 3 })).toBe("3 need review");
-    expect(listStatus({ ...base, onlyReview: true, shown: 1 })).toBe("1 needs review");
+  it("says how many a quick filter shows", () => {
+    expect(listStatus({ ...base, filtered: true, shown: 3 })).toBe("3 of 420 files");
   });
 
   it("adds the selection and the done files", () => {
