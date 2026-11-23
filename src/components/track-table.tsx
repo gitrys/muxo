@@ -38,9 +38,15 @@ import { cn } from "@/lib/utils";
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
 // the flags (six letter columns, D39, or one column of words, D42), changes against the file, why
 const COLUMNS_LETTERS =
-  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_repeat(6,1.25rem)_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_8.5rem_16rem_4rem]";
 const COLUMNS_WORDS =
   "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_20rem_16rem_4rem]";
+
+/**
+ * The six flag boxes in one column with their own grid (8.5rem), so they sit 24 px apart instead of
+ * a column each with the table's 12 px gap between (D39); the head uses the same grid.
+ */
+const FLAG_LETTER_COLUMNS = "grid-cols-[repeat(6,1rem)] gap-x-2 justify-items-center";
 
 /** One place per flag word, sized to the word (Default, Forced, SDH, Comm., Original, Enabled). */
 const FLAG_WORD_COLUMNS = "grid-cols-[3.25rem_3rem_2.5rem_3rem_3.5rem_3.5rem] gap-1";
@@ -313,20 +319,24 @@ function TableHeader() {
         <span role="columnheader" title="Click a flag to switch it; Default is one per kind (audio, subtitles)">
           Flags
         </span>
-      ) : FLAG_KEYS.map((key) => (
-        <span
-          key={key}
-          role="columnheader"
-          title={
-            key === "default"
-              ? "Default track: one per kind (audio, subtitles). Click to choose; click again to clear."
-              : `${FLAGS[key].title}. Click to switch.`
-          }
-        >
-          <span aria-hidden>{FLAGS[key].short}</span>
-          <span className="sr-only">{FLAGS[key].title}</span>
+      ) : (
+        <span role="columnheader" className={cn("grid", FLAG_LETTER_COLUMNS)}>
+          <span className="sr-only">Flags</span>
+          {FLAG_KEYS.map((key) => (
+            <span
+              key={key}
+              aria-hidden
+              title={
+                key === "default"
+                  ? "Default track: one per kind (audio, subtitles). Click to choose; click again to clear."
+                  : `${FLAGS[key].title}. Click to switch.`
+              }
+            >
+              {FLAGS[key].short}
+            </span>
+          ))}
         </span>
-      ))}
+      )}
       <span role="columnheader" title="What the remux writes differently from the file now">
         Changes
       </span>
@@ -606,19 +616,23 @@ function TrackRow({
               ),
             )}
           </span>
-        ) : FLAG_KEYS.map((key) => (
-          <FlagCell
-            key={key}
-            flag={key}
-            trackId={track.id}
-            applicable={flagsFor(track.kind).includes(key)}
-            kept={proposal.keep}
-            inFile={track.flags[key]}
-            decision={proposal[key]}
-            tabIndex={inner}
-            onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
-          />
-        ))}
+        ) : (
+          <span role="cell" className={cn("grid items-center", FLAG_LETTER_COLUMNS)}>
+            {FLAG_KEYS.map((key) => (
+              <FlagCell
+                key={key}
+                flag={key}
+                trackId={track.id}
+                applicable={flagsFor(track.kind).includes(key)}
+                kept={proposal.keep}
+                inFile={track.flags[key]}
+                decision={proposal[key]}
+                tabIndex={inner}
+                onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
+              />
+            ))}
+          </span>
+        )}
         <span
           role="cell"
           className="truncate text-xs text-muted-foreground"
@@ -999,15 +1013,16 @@ type FlagCellProps = {
 };
 
 /**
- * One flag of one track: a checkbox (ticked = on), for Default a round choice, since a player
- * takes one default track per kind. A dot beside it if the user set the value (style guide
- * "Flag-Spalten").
+ * One flag of one track, a place in the row's flag grid: a checkbox (ticked = on), for Default a
+ * round choice, since a player takes one default track per kind. A dot on its corner if the user
+ * set the value (style guide "Flag-Spalten").
  */
 function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex, onSwitch }: FlagCellProps) {
   if (!applicable) {
     return (
-      <span role="cell" className="text-muted-foreground" aria-label="Not applicable">
-        –
+      <span className="text-muted-foreground">
+        <span aria-hidden>–</span>
+        <span className="sr-only">{FLAGS[flag].title}: not applicable</span>
       </span>
     );
   }
@@ -1015,8 +1030,8 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex,
   const on = kept ? decision.value : inFile;
   const choice = flag === "default";
   return (
-    <span role="cell" className="flex items-center">
-      {/* The dot "set by you" sits on the box's corner, as on the flag words, so the column stays narrow. */}
+    <span className="flex items-center">
+      {/* The dot "set by you" sits on the box's corner, as on the flag words, so the place stays narrow. */}
       <span className="relative inline-flex">
         <button
           type="button"
