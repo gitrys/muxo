@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::AppError;
-use crate::{folders, jobs, library, seen, settings, tmdb};
+use crate::{folders, jobs, library, seen, servers, settings, tmdb};
 
 /// File name of the database inside the data folder.
 pub const FILE_NAME: &str = "muxo.db";
@@ -31,6 +31,7 @@ const TABLES: &[&TableMigrations] = &[
     &tmdb::CACHE_MIGRATIONS,
     &folders::favorites::MIGRATIONS,
     &seen::MIGRATIONS,
+    &servers::MIGRATIONS,
 ];
 
 /// How long a statement waits for a lock held by another connection (e.g. a second app instance).

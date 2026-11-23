@@ -25,6 +25,7 @@ pub mod scan;
 pub mod secrets;
 pub mod seen;
 pub mod series;
+pub mod servers;
 pub mod settings;
 pub mod sidecar;
 pub mod title;

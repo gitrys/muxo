@@ -11,6 +11,7 @@ import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/
 import { RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
+import { ServerMenu } from "@/components/server-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToolsPanel } from "@/components/tools-panel";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import { useRemux } from "@/hooks/use-remux";
 import { useRemuxFinished } from "@/hooks/use-remux-finished";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
+import { useServers } from "@/hooks/use-servers";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import type { DropPlan } from "@/lib/drop-plan";
@@ -89,6 +91,7 @@ export default function App() {
   // The quick choices of the original-language dialog: the saved profiles' languages (D48).
   const quickLanguages = useMemo(() => profileLanguages(rules.saved), [rules.saved]);
   const appearance = useAppearance();
+  const servers = useServers();
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
   // A section of Settings to scroll to once shown, e.g. from a notice (D46).
@@ -241,6 +244,13 @@ export default function App() {
               {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
             </Button>
           )}
+          <ServerMenu
+            servers={servers}
+            onOpenSettings={() => {
+              setSettingsPage("servers");
+              setTab("settings");
+            }}
+          />
           <ThemeToggle appearance={appearance} />
         </div>
       </header>
@@ -365,6 +375,7 @@ export default function App() {
               tmdb={tmdb}
               tools={tools}
               appearance={appearance}
+              servers={servers}
               page={settingsPage}
               onPage={setSettingsPage}
               anchor={settingsAnchor}

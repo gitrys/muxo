@@ -813,3 +813,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Kopf:** Zeile 1 Titel, Jahr, Status (dieselbe Anzeige wie in der Dateiliste, auch Remux-Zustand); Zeile 2 Chips „Original language“, Videoformat, „N audio · N subtitles“ (behaltene Spuren laut Vorschlag, `keptTracks`) und Größe, danach die Herkunft der Originalsprache; Zeile 3 der Pfad. Die Knöpfe der Datei stehen rechts daneben und brechen um. Die eigene Zeile der Originalsprache (D40) entfällt.
 - **Begründung:** Der Titel sagt schneller als der Pfad, welche Datei offen ist; die Chips fassen zusammen, was sonst nur die Tabelle zeigt. Den Titel im Backend zu bilden, hält die Regeln an einer Stelle.
 - **Folgen:** Die Größe steht wie in der Fußzeile der Dateiliste mit einer Nachkommastelle („160.9 MB“, alte App: zwei). Vor der Analyse fehlen Spur- und Größen-Chips.
+
+## D50 – Server: Liste, Online-Status, Wake on LAN (Plan 2a)
+
+*2026-11-23*
+
+- **Anlass:** Wunsch des Nutzers: oben neben „Tools“ ein Knopf für seine Server mit Anzeige online/offline; ein Klick zeigt die Server mit „Send Wake on LAN“ und „Suspend“. Inventar 10.1 und 10.3. Suspend per SSH folgt als Plan 2b.
+- **Entscheidung:**
+  - **Tabelle `servers`** (eigene Schema-Version, `core/src/servers/`): Name, Adresse (Hostname oder IP), MAC, Broadcast-Adresse, WoL-Port, Prüf-Port, Reihenfolge. Geprüft wird beim Speichern und beim Lesen gleich (`ServerInput::check`); eine Zeile, die die Prüfung nicht besteht, wird beim Lesen mit Log-Eintrag ausgelassen. Die MAC wird als `AA:BB:CC:DD:EE:FF` gespeichert (`:`, `-` oder ohne Trenner werden angenommen). Die Spalten für SSH (Benutzer, Port, Fingerabdruck) kommen mit 2b als eigener Migrationsschritt, nicht schon leer jetzt.
+  - **Wake on LAN:** Magic Packet (6 × `FF`, 16 × MAC) per UDP an Broadcast-Adresse und WoL-Port (Standard `255.255.255.255`, 9), mit der Standardbibliothek, ohne Sonderrechte. Erfolg heißt nur: das Paket hat den Rechner verlassen.
+  - **Online:** Ein Thread im Backend (`ServerMonitor`) baut alle 15 s eine TCP-Verbindung zum Prüf-Port jedes Servers auf (2 s Zeitlimit, alle Server gleichzeitig), nach Wake on LAN drei Minuten lang alle 3 s, nach Anlegen, Ändern oder Löschen sofort. Zustände „checking“ (noch nicht oder mit alter Adresse geprüft), „online“, „offline“. Änderungen gehen als Event `ServerStatusChanged` ans Fenster. Port statt Ping, weil Ping unter Linux Sonderrechte braucht.
+  - **Oberfläche:** Settings › Services › Servers (Liste, Formular, Löschen mit Rückfrage) und der Server-Knopf in der Kopfleiste auf jedem Tab (Punkt für alle zusammen, Menü je Server). „Suspend“ steht schon im Menü, gesperrt mit „not set up yet“, bis 2b es einrichtet.
+- **Begründung:** Das Backend besitzt Liste und Status, die Oberfläche zeigt nur. Ein TCP-Port sagt auch, ob der Dienst bereit ist, den man braucht (SSH, Dateifreigabe).
+- **Folgen:** Ob ein Server wirklich aufwacht (WoL im BIOS, Router), lässt sich nur am echten Gerät prüfen. Geprüft: Tests gegen echte Datenbank und echte lokale Sockets (UDP-Empfänger, offener und geschlossener TCP-Port, Monitor meldet Änderung); im Browser mit nachgebildetem Backend Anlegen (auch falsche MAC), Ändern mit Esc, Löschen, Menü mit einem und zwei Servern, Hinweis nach Wake on LAN.

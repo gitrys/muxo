@@ -216,12 +216,24 @@ export const commands = {
 	 *  progress arrives with `JobsChanged`.
 	 */
 	installTool: (tool: ToolPackage, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("install_tool", { tool }, options)),
+	/**  The servers in the order they were added (D50). */
+	servers: (options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("servers", undefined, options)),
+	/**  Adds a server from the settings; returns all servers. It is checked at once. */
+	addServer: (server: ServerInput, options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("add_server", { server }, options)),
+	/**  Replaces the fields of server `id`; returns all servers. It is checked again at once. */
+	updateServer: (id: number, server: ServerInput, options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("update_server", { id, server }, options)),
+	removeServer: (id: number, options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("remove_server", { id }, options)),
+	/**  Whether each server is online now; later changes come as `ServerStatusChanged`. */
+	serverStatuses: (options?: InvokeOptions) => typedError<ServerStatus[], AppError>(__TAURI_INVOKE("server_statuses", undefined, options)),
+	/**  Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon. */
+	wakeServer: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("wake_server", { id }, options)),
 };
 
 /** Events */
 export const events = {
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
+	serverStatusChanged: makeEvent<ServerStatusChanged, ServerStatusChanged>("server-status-changed"),
 };
 
 /* Constants */
@@ -1181,6 +1193,43 @@ export type SeriesInfo_Serialize = {
 	/**  Last episode of a file with several (`S02E02-E03` → 3); `None` for a single episode. */
 	lastEpisode: number | null,
 };
+
+/**  A saved server, as checked when it was saved. */
+export type Server = {
+	id: number,
+	name: string,
+	/**  Host name or IP address, for the online check. */
+	address: string,
+	/**  "AA:BB:CC:DD:EE:FF". */
+	mac: string,
+	/**  IPv4 address the magic packet is sent to. */
+	broadcast: string,
+	wolPort: number,
+	/**  The TCP port whose answer counts as "online". */
+	checkPort: number,
+};
+
+/**  A server as the settings send it; not trusted until [`ServerInput::check`]. */
+export type ServerInput = {
+	name: string,
+	address: string,
+	mac: string,
+	broadcast: string,
+	wolPort: number,
+	checkPort: number,
+};
+
+export type ServerState = 
+/**  Not checked yet (new, changed or just started). */
+"checking" | "online" | "offline";
+
+export type ServerStatus = {
+	id: number,
+	state: ServerState,
+};
+
+/**  Whether the servers are online, sent whenever one changes (D50). */
+export type ServerStatusChanged = ServerStatus[];
 
 /**  A path that could not be searched, and why. */
 export type SkippedPath = {

@@ -24,6 +24,8 @@ use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::{Exclusions, SkippedPath};
 use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
 use muxo_core::seen::SeenValue;
+use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
+use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{Appearance, Settings, Theme};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
@@ -83,6 +85,9 @@ type SharedFavorites = Arc<Mutex<Favorites>>;
 /// Reads the folders of the sidebar with a time limit (D37).
 type SharedLister = Arc<Lister>;
 
+/// The online check of the servers (D50); `None` when its thread could not start.
+struct Monitor(Option<ServerMonitor>);
+
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
     settings
@@ -116,6 +121,10 @@ pub struct LibraryChanged(LibrarySnapshot);
 /// Sent after every change of a job, with all jobs.
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct JobsChanged(JobsSnapshot);
+
+/// Whether the servers are online, sent whenever one changes (D50).
+#[derive(Debug, Clone, Serialize, Type, Event)]
+pub struct ServerStatusChanged(Vec<ServerStatus>);
 
 /// What adding files and folders did.
 #[derive(Debug, Clone, Serialize, Type)]
@@ -702,6 +711,101 @@ fn remove_favorite_folder(
     let mut favorites = folders::lock(&favorites);
     favorites.remove(id)?;
     Ok(favorites.list().to_vec())
+}
+
+/// The servers in the order they were added (D50).
+#[tauri::command]
+#[specta::specta]
+fn servers(servers: State<'_, SharedServers>) -> Result<Vec<Server>, AppError> {
+    Ok(servers::lock(&servers).list().to_vec())
+}
+
+/// Adds a server from the settings; returns all servers. It is checked at once.
+#[tauri::command]
+#[specta::specta]
+fn add_server(
+    servers: State<'_, SharedServers>,
+    monitor: State<'_, Monitor>,
+    server: ServerInput,
+) -> Result<Vec<Server>, AppError> {
+    let list = {
+        let mut servers = servers::lock(&servers);
+        servers.add(&server)?;
+        servers.list().to_vec()
+    };
+    check_servers_now(&monitor);
+    Ok(list)
+}
+
+/// Replaces the fields of server `id`; returns all servers. It is checked again at once.
+#[tauri::command]
+#[specta::specta]
+fn update_server(
+    servers: State<'_, SharedServers>,
+    monitor: State<'_, Monitor>,
+    id: u32,
+    server: ServerInput,
+) -> Result<Vec<Server>, AppError> {
+    let list = {
+        let mut servers = servers::lock(&servers);
+        servers.update(id, &server)?;
+        servers.list().to_vec()
+    };
+    check_servers_now(&monitor);
+    Ok(list)
+}
+
+#[tauri::command]
+#[specta::specta]
+fn remove_server(
+    servers: State<'_, SharedServers>,
+    monitor: State<'_, Monitor>,
+    id: u32,
+) -> Result<Vec<Server>, AppError> {
+    let list = {
+        let mut servers = servers::lock(&servers);
+        servers.remove(id)?;
+        servers.list().to_vec()
+    };
+    check_servers_now(&monitor);
+    Ok(list)
+}
+
+/// Whether each server is online now; later changes come as `ServerStatusChanged`.
+#[tauri::command]
+#[specta::specta]
+fn server_statuses(monitor: State<'_, Monitor>) -> Result<Vec<ServerStatus>, AppError> {
+    monitor
+        .0
+        .as_ref()
+        .map(ServerMonitor::statuses)
+        .ok_or_else(|| {
+            AppError::Internal(
+                "The online check of the servers is not running; see the log.".to_owned(),
+            )
+        })
+}
+
+/// Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon.
+#[tauri::command]
+#[specta::specta]
+fn wake_server(
+    servers: State<'_, SharedServers>,
+    monitor: State<'_, Monitor>,
+    id: u32,
+) -> Result<(), AppError> {
+    let server = servers::lock(&servers).get(id)?.clone();
+    wol::wake(&server)?;
+    if let Some(monitor) = &monitor.0 {
+        monitor.check_often();
+    }
+    Ok(())
+}
+
+fn check_servers_now(monitor: &Monitor) {
+    if let Some(monitor) = &monitor.0 {
+        monitor.check_now();
+    }
 }
 
 /// One folder of favorite `id` (`relPath` inside it, "" for the favorite). Reads on a background
@@ -1367,6 +1471,18 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
     }
 }
 
+/// Starts the online check of the servers (D50); its changes go to the window.
+fn start_server_monitor(app: &AppHandle, servers: &SharedServers) -> Option<ServerMonitor> {
+    let app = app.clone();
+    ServerMonitor::start(Arc::clone(servers), move |statuses| {
+        if let Err(e) = ServerStatusChanged(statuses).emit(&app) {
+            log::warn!("Sending ServerStatusChanged failed: {e}");
+        }
+    })
+    .inspect_err(|e| log::error!("{e}"))
+    .ok()
+}
+
 /// At most one `LibraryChanged` per interval from background work; enough for a smooth list,
 /// while the window keeps time to parse the snapshots of big lists (audit ta_07, D36).
 const LIBRARY_SEND_INTERVAL: Duration = Duration::from_millis(150);
@@ -1472,9 +1588,19 @@ fn specta_builder() -> Builder<tauri::Wry> {
             jobs_snapshot,
             cancel_job,
             retry_job,
-            install_tool
+            install_tool,
+            servers,
+            add_server,
+            update_server,
+            remove_server,
+            server_statuses,
+            wake_server
         ])
-        .events(collect_events![LibraryChanged, JobsChanged])
+        .events(collect_events![
+            LibraryChanged,
+            JobsChanged,
+            ServerStatusChanged
+        ])
         // The file dialog filters with the same endings the folder search uses (D17).
         .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
         // The subtitle file dialog offers the formats Muxo adds (D34).
@@ -1530,6 +1656,8 @@ pub fn run() {
             let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
             // The favorite folders of the sidebar (D37); in memory only without a database.
             let mut favorites = Favorites::in_memory();
+            // The servers (D50); in memory only without a database.
+            let mut server_list = Servers::in_memory();
             // The list first: the analysis job kind works on it.
             let (jobs, library, sender, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
@@ -1544,6 +1672,10 @@ pub fn run() {
                     favorites = Favorites::load(Arc::clone(&db)).unwrap_or_else(|e| {
                         log::error!("The favorite folders could not be read: {e}");
                         Favorites::in_memory()
+                    });
+                    server_list = Servers::load(Arc::clone(&db)).unwrap_or_else(|e| {
+                        log::error!("The servers could not be read: {e}");
+                        Servers::in_memory()
                     });
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let sender = library_sender(handle, &library)?;
@@ -1588,6 +1720,9 @@ pub fn run() {
             app.manage(Subtitles(subtitle_store));
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));
+            let server_list: SharedServers = Arc::new(Mutex::new(server_list));
+            app.manage(Monitor(start_server_monitor(handle, &server_list)));
+            app.manage(server_list);
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);
             restore_window(handle, settings.window());

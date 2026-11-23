@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
+import type { useServers } from "@/hooks/use-servers";
 import type { useRules } from "@/hooks/use-rules";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import type { useTools } from "@/hooks/use-tools";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 import { AppearanceSettings } from "./appearance-settings";
+import { ServersSettings } from "./servers-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
 import { ExclusionsSettings } from "./exclusions-settings";
 import { KeyboardSettings } from "./keyboard-settings";
@@ -24,7 +26,7 @@ type Rules = ReturnType<typeof useRules>;
 /** A page of the settings: one of the rule pages, or one that saves on its own (D29–D33). */
 export type SettingsPage = RulePage | OtherPage;
 
-type OtherPage = "exclusions" | "tmdb" | "tools" | "appearance" | "keyboard" | "logging";
+type OtherPage = "exclusions" | "tmdb" | "tools" | "servers" | "appearance" | "keyboard" | "logging";
 
 /** The pages outside the rules, in the order of their groups in the navigation. */
 const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: string }[] = [
@@ -48,6 +50,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "Tools",
     description:
       "Where Muxo takes MKVToolNix and ffmpeg from. By default it finds them by itself; choose a folder to use your own.",
+  },
+  {
+    id: "servers",
+    group: "Services",
+    title: "Servers",
+    description: "Servers to wake by Wake on LAN; the header shows whether they are online.",
   },
   {
     id: "appearance",
@@ -115,6 +123,7 @@ export function SettingsView({
   tmdb,
   tools,
   appearance,
+  servers,
   page,
   onPage,
   anchor = null,
@@ -124,6 +133,7 @@ export function SettingsView({
   tmdb: ReturnType<typeof useTmdb>;
   tools: ReturnType<typeof useTools>;
   appearance: ReturnType<typeof useAppearance>;
+  servers: ReturnType<typeof useServers>;
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
   /** A section to scroll to once it is shown (`SettingsSection` `id`), e.g. from a notice (D46). */
@@ -197,6 +207,7 @@ export function SettingsView({
                 tmdb={tmdb}
                 tools={tools}
                 appearance={appearance}
+                servers={servers}
               />
             ) : rules.draft === null ? (
               rules.error === null && (
@@ -221,11 +232,13 @@ function OtherPageContent({
   tmdb,
   tools,
   appearance,
+  servers,
 }: {
   page: OtherPage;
   tmdb: ReturnType<typeof useTmdb>;
   tools: ReturnType<typeof useTools>;
   appearance: ReturnType<typeof useAppearance>;
+  servers: ReturnType<typeof useServers>;
 }) {
   switch (page) {
     case "exclusions":
@@ -234,6 +247,8 @@ function OtherPageContent({
       return <TmdbSettings tmdb={tmdb} />;
     case "tools":
       return <ToolsSettings tools={tools} />;
+    case "servers":
+      return <ServersSettings servers={servers} />;
     case "appearance":
       return <AppearanceSettings appearance={appearance} />;
     case "keyboard":
