@@ -82,6 +82,8 @@ export const commands = {
 	resetRules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("reset_rules", undefined, options)),
 	/**  The default rules, for the editor to show and reset single parts to. */
 	defaultRules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("default_rules", undefined, options)),
+	/**  Every language with a two-letter code and its English name, by name (D48). */
+	allLanguages: (options?: InvokeOptions) => typedError<LanguageName[], AppError>(__TAURI_INVOKE("all_languages", undefined, options)),
 	/**
 	 *  The kind a subtitle with this title gets from `keywords` (the editor's draft), with the reason:
 	 *  the test field of the rule editor. Only the title counts (no flags, cues or changes).
@@ -651,6 +653,12 @@ export type Keywords = {
 export type LanguageCorrection = {
 	keywords: string[],
 	language: LanguageTag,
+};
+
+/**  A language with its English name, for choosing one in the window (D48). */
+export type LanguageName = {
+	code: string,
+	name: string,
 };
 
 /**  What a profile slot names as language. */

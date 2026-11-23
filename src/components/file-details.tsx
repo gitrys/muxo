@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 /** Several files selected: what can be done with all of them. */
 export function SelectionDetails({
   files,
+  quickLanguages,
   onSetOriginal,
   onReanalyze,
   quickEditCount,
@@ -23,6 +24,8 @@ export function SelectionDetails({
   onClear,
 }: {
   files: LibraryFile_Serialize[];
+  /** The original languages of the profiles, the quick choices of the dialog (D48). */
+  quickLanguages: string[];
   onSetOriginal: (language: string | null) => Promise<string | null>;
   onReanalyze: () => void;
   /** Selected files Quick-Edit can write now; the others are skipped with the reason. */
@@ -43,7 +46,7 @@ export function SelectionDetails({
       <OriginalLanguageDialog
         open={languageOpen}
         onOpenChange={setLanguageOpen}
-        target={{ kind: "files", files, onSet: onSetOriginal }}
+        target={{ kind: "files", files, quickLanguages, onSet: onSetOriginal }}
       />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={onReanalyze}>
@@ -100,12 +103,23 @@ type FileDetailsProps = {
   removedCollapsed: boolean;
   /** Letters or words for the flags (setting, D42). */
   flagStyle: FlagStyle;
+  /** The original languages of the profiles, the quick choices of the dialog (D48). */
+  quickLanguages: string[];
   analysing: boolean;
   actions: FileActions;
 };
 
 /** The selected file: its path with actions, its original language, then its tracks or why there are none. */
-export function FileDetails({ file, remux, tmdb, removedCollapsed, flagStyle, analysing, actions }: FileDetailsProps) {
+export function FileDetails({
+  file,
+  remux,
+  tmdb,
+  removedCollapsed,
+  flagStyle,
+  quickLanguages,
+  analysing,
+  actions,
+}: FileDetailsProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
   // Framed while subtitles dragged from the sidebar would go to this file (D43).
   const [dropFrame, setDropFrame] = useState(false);
@@ -202,6 +216,7 @@ export function FileDetails({ file, remux, tmdb, removedCollapsed, flagStyle, an
           kind: "file",
           file,
           tmdb,
+          quickLanguages,
           onSetFile: actions.setOriginal,
           onSetSeries: actions.setSeriesOriginal,
           onOpenTmdbSettings: actions.openTmdbSettings,

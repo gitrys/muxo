@@ -1,4 +1,4 @@
-import type { LibraryFile_Serialize, TmdbFound_Serialize, TmdbMatch_Serialize, TmdbType } from "@/bindings";
+import type { LibraryFile_Serialize, TmdbFound_Serialize, TmdbType } from "@/bindings";
 
 /** Where a file's TMDB answer is kept (D29): its series' for an episode, its own for a film. */
 export type FileTmdb = {
@@ -21,15 +21,15 @@ export function tmdbUncertain(file: LibraryFile_Serialize): boolean {
 
 const TYPE_LABEL: Record<TmdbType, string> = { movie: "Movie", tv: "Series" };
 
+/** "Movie" or "Series". */
+export function typeLabel(type: TmdbType): string {
+  return TYPE_LABEL[type];
+}
+
 /** "Inception (2010) · Movie". */
 export function describeMatch(match: { title: string; year: number | null; type: TmdbType }): string {
   const year = match.year === null ? "" : ` (${match.year})`;
   return `${match.title}${year} · ${TYPE_LABEL[match.type]}`;
-}
-
-/** The language of a match for the list: "EN", or "no language". */
-export function matchLanguage(match: Pick<TmdbMatch_Serialize, "originalLanguage">): string {
-  return match.originalLanguage === null ? "no language" : match.originalLanguage.toUpperCase();
 }
 
 /**

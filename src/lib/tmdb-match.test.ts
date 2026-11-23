@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryFile_Serialize } from "@/bindings";
-import { describeMatch, matchLanguage, matchTone, percentOf, posterUrl, tmdbOfFile, yearOf } from "./tmdb-match";
+import { describeMatch, matchTone, percentOf, posterUrl, tmdbOfFile, yearOf } from "./tmdb-match";
 
 const answer = (id: number) => ({
   found: { id, type: "movie" as const, title: "T", year: null, originalLanguage: "en", uncertain: false },
@@ -33,8 +33,6 @@ describe("TMDB match display", () => {
   it("describes a match and its language", () => {
     expect(describeMatch({ title: "Inception", year: 2010, type: "movie" })).toBe("Inception (2010) · Movie");
     expect(describeMatch({ title: "Dark", year: null, type: "tv" })).toBe("Dark · Series");
-    expect(matchLanguage({ originalLanguage: "de" })).toBe("DE");
-    expect(matchLanguage({ originalLanguage: null })).toBe("no language");
   });
 
   it("grades the similarity like the old app", () => {

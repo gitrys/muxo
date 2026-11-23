@@ -28,6 +28,7 @@ import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
+import { profileLanguages } from "@/lib/language-dialog";
 import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf } from "@/lib/remux-jobs";
@@ -84,6 +85,8 @@ export default function App() {
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const rules = useRules();
   const tmdb = useTmdb();
+  // The quick choices of the original-language dialog: the saved profiles' languages (D48).
+  const quickLanguages = useMemo(() => profileLanguages(rules.saved), [rules.saved]);
   const appearance = useAppearance();
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
@@ -384,6 +387,7 @@ export default function App() {
           ) : selection.ids.size > 1 ? (
             <SelectionDetails
               files={files.filter((file) => selection.ids.has(file.path))}
+              quickLanguages={quickLanguages}
               onSetOriginal={(language) => library.setOriginalLanguage([...selection.ids], language)}
               onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
               quickEditCount={quickEditable(files.filter((file) => selection.ids.has(file.path)), remuxJobs).length}
@@ -398,6 +402,7 @@ export default function App() {
               tmdb={tmdb}
               removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
               flagStyle={appearance.appearance?.flagStyle ?? "letters"}
+              quickLanguages={quickLanguages}
               analysing={analysing}
               actions={fileActions}
             />

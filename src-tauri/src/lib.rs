@@ -14,7 +14,7 @@ use muxo_core::external::{self, SubtitleStore};
 use muxo_core::folders::favorites::CheckedFolder;
 use muxo_core::folders::{self, Favorite, FavoriteListing, Favorites, FolderSidebar, Lister};
 use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
-use muxo_core::language::LanguageTag;
+use muxo_core::language::{self, LanguageName, LanguageTag};
 use muxo_core::library::{self, Library, LibrarySnapshot};
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
@@ -540,6 +540,13 @@ fn set_rules(
     };
     send_library(&app);
     Ok(saved)
+}
+
+/// Every language with a two-letter code and its English name, by name (D48).
+#[tauri::command]
+#[specta::specta]
+fn all_languages() -> Result<Vec<LanguageName>, AppError> {
+    Ok(language::all_languages())
 }
 
 /// The default rules, for the editor to show and reset single parts to.
@@ -1423,6 +1430,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_rules,
             reset_rules,
             default_rules,
+            all_languages,
             explain_subtitle_title,
             preview_track_names,
             output_dir,

@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { ChevronDown, TriangleAlert } from "lucide-react";
+import { ChevronDown, CircleAlert, Film, Files, TriangleAlert } from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
-import { CHIP, CHIP_OFF, CHIP_ON, OriginalLanguagePicker } from "@/components/original-language-picker";
-import { TmdbSection } from "@/components/tmdb-match";
+import { CHIP, CHIP_OFF, CHIP_ON, CodeBadge, LanguagePills, useLanguageNames } from "@/components/original-language-picker";
+import { TmdbPreview, TmdbResults, useTmdbSearch } from "@/components/tmdb-match";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { useTmdb } from "@/hooks/use-tmdb";
-import { choicesForFile, choicesForFiles, languageSource, sharedSetting } from "@/lib/original-language";
+import { languageLabel } from "@/lib/language-dialog";
+import { languageSource, sharedSetting } from "@/lib/original-language";
 import { cn } from "@/lib/utils";
 
 type Tmdb = ReturnType<typeof useTmdb>;
@@ -66,16 +68,20 @@ type Target =
       kind: "file";
       file: LibraryFile_Serialize;
       tmdb: Tmdb;
+      /** The original languages of the profiles, the quick choices (D48). */
+      quickLanguages: string[];
       onSetFile: (paths: string[], language: string | null) => Promise<string | null>;
       onSetSeries: (seriesKey: string, language: string | null) => Promise<string | null>;
       onOpenTmdbSettings: () => void;
     }
-  | { kind: "files"; files: LibraryFile_Serialize[]; onSet: SetLanguage };
+  | { kind: "files"; files: LibraryFile_Serialize[]; quickLanguages: string[]; onSet: SetLanguage };
 
 /**
- * Changing the original language (D40), after the old app's dialog: pick it directly (for an
- * episode for the file or its whole series), or, for one file, choose the TMDB match it comes
- * from. A choice that works closes the dialog; an error stays in it.
+ * Changing the original language (D40, D48), after the old app's dialog: the file and what
+ * applies now on top (with "Undo" for a language set by hand), then the language picked directly
+ * from the profiles' languages, or, for one file, the TMDB match it comes from with a poster on
+ * the right. For one file the dialog has its full size from the start, so nothing grows when the
+ * results come. A choice that works closes it; an error stays in it.
  */
 export function OriginalLanguageDialog({
   open,
@@ -87,62 +93,230 @@ export function OriginalLanguageDialog({
   target: Target;
 }) {
   const close = () => onOpenChange(false);
-  // Closes once the backend took the choice; a message keeps the dialog open to show it.
-  const closingAfter =
-    <A extends unknown[]>(set: (...args: A) => Promise<string | null>) =>
-    async (...args: A): Promise<string | null> => {
-      const message = await set(...args);
-      if (message === null) close();
-      return message;
-    };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[56rem]">
-        <div className="flex flex-col gap-1.5 border-b px-5 pt-4 pr-12 pb-3">
-          <DialogTitle>Original language</DialogTitle>
-          <DialogDescription className="truncate">
-            {target.kind === "file"
-              ? target.file.series
-                ? `${target.file.name} · episode of “${target.file.series.name}”`
-                : target.file.name
-              : `Applies to all ${target.files.length} selected files`}
-          </DialogDescription>
-        </div>
-        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-4">
-          {target.kind === "file" ? (
-            <>
-              <PickForFile
-                file={target.file}
-                onSetFile={closingAfter(target.onSetFile)}
-                onSetSeries={closingAfter(target.onSetSeries)}
-              />
-              <TmdbSection
-                // A new file starts a new search.
-                key={target.file.path}
-                file={target.file}
-                tmdb={target.tmdb}
-                onOpenSettings={() => {
-                  close();
-                  target.onOpenTmdbSettings();
-                }}
-                onDone={close}
-              />
-            </>
-          ) : (
-            <section aria-labelledby="pick-directly-title" className="flex flex-col gap-2">
-              <PickTitle />
-              <OriginalLanguagePicker
-                label={`Original language of ${target.files.length} files`}
-                choices={choicesForFiles(target.files)}
-                current={sharedSetting(target.files)}
-                onSet={closingAfter(target.onSet)}
-              />
-            </section>
-          )}
-        </div>
+      <DialogContent className={target.kind === "file" ? "h-[42rem] w-[60rem]" : "w-[40rem]"}>
+        {target.kind === "file" ? (
+          <FileLanguage target={target} close={close} />
+        ) : (
+          <FilesLanguage target={target} close={close} />
+        )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Closes once the backend took the choice; a message keeps the dialog open to show it. */
+function closingAfter(set: Promise<string | null>, close: () => void): Promise<string | null> {
+  return set.then((message) => {
+    if (message === null) close();
+    return message;
+  });
+}
+
+function FileLanguage({ target, close }: { target: Extract<Target, { kind: "file" }>; close: () => void }) {
+  const { file } = target;
+  const series = file.series;
+  // Starts where the value that applies is set: the series, unless the file has its own.
+  const [scope, setScope] = useState<"file" | "series">(
+    series && file.originalLanguage === null && file.seriesLanguage !== null ? "series" : "file",
+  );
+  const forSeries = series !== null && scope === "series";
+  const languages = useLanguageNames();
+  const search = useTmdbSearch(file, target.tmdb, close);
+  const now = languageSource(file);
+  const setByHand = forSeries ? file.seriesLanguage : file.originalLanguage;
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const setLanguage = (language: string | null) =>
+    forSeries ? target.onSetSeries(series.key, language) : target.onSetFile([file.path], language);
+  const undo = async () => setUndoError(await setLanguage(null));
+
+  return (
+    <>
+      <header className="flex flex-col gap-1.5 border-b px-5 pt-4 pr-12 pb-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <DialogTitle>Original language</DialogTitle>
+          <span className={cn(HEAD_CHIP, "max-w-[22rem]")} title={file.path}>
+            <Film className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="truncate">{file.name}</span>
+          </span>
+          {series && (
+            <div role="group" aria-label="Set the original language for" className="flex gap-1">
+              <button
+                type="button"
+                aria-pressed={!forSeries}
+                onClick={() => setScope("file")}
+                className={cn(CHIP, !forSeries ? CHIP_ON : CHIP_OFF)}
+              >
+                This file
+              </button>
+              <button
+                type="button"
+                aria-pressed={forSeries}
+                onClick={() => setScope("series")}
+                className={cn(CHIP, forSeries ? CHIP_ON : CHIP_OFF)}
+              >
+                Whole series “{series.name}”
+              </button>
+            </div>
+          )}
+          <NowChip
+            code={now.code}
+            source={now.source}
+            names={languages.names}
+            onUndo={setByHand !== null ? () => void undo() : null}
+          />
+        </div>
+        <DialogDescription>
+          Decides which audio and subtitle tracks are kept. Pick the language directly or find the{" "}
+          {series ? "series" : "movie"} on TMDB.
+        </DialogDescription>
+        {forSeries && file.originalLanguage !== null && (
+          <p className="text-xs text-muted-foreground">
+            This file has its own setting ({file.originalLanguage}), which wins over the series.
+          </p>
+        )}
+        {undoError && <ErrorLine text={undoError} />}
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-5 py-4">
+          <section aria-labelledby="pick-directly-title" className="flex flex-col gap-2">
+            <PickTitle />
+            <LanguagePills
+              label={forSeries ? `Original language of the series ${series.name}` : `Original language of ${file.name}`}
+              choices={target.quickLanguages}
+              current={now.code}
+              onSet={(language) => closingAfter(setLanguage(language), close)}
+            />
+          </section>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden>
+            <span className="flex-1 border-t" />
+            or find the {series ? "series" : "movie"} on TMDB
+            <span className="flex-1 border-t" />
+          </div>
+          <TmdbResults
+            search={search}
+            names={languages.names}
+            onOpenSettings={() => {
+              close();
+              target.onOpenTmdbSettings();
+            }}
+          />
+        </div>
+        {/* Its place is there from the start (D48); in a narrow window the list alone remains. */}
+        <aside aria-label="Preview" className="hidden w-64 shrink-0 flex-col gap-2 overflow-y-auto border-l px-4 py-4 lg:flex">
+          <TmdbPreview search={search} names={languages.names} />
+        </aside>
+      </div>
+
+      <footer className="flex justify-end border-t px-5 py-3">
+        <Button size="sm" variant="outline" onClick={close}>
+          Cancel
+        </Button>
+      </footer>
+    </>
+  );
+}
+
+/** Several selected files: what they share now and the language picked directly, without TMDB. */
+function FilesLanguage({ target, close }: { target: Extract<Target, { kind: "files" }>; close: () => void }) {
+  const { files } = target;
+  const languages = useLanguageNames();
+  const shared = sharedSetting(files);
+  const anyByHand = files.some((file) => file.originalLanguage !== null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+
+  return (
+    <>
+      <header className="flex flex-col gap-1.5 border-b px-5 pt-4 pr-12 pb-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <DialogTitle>Original language</DialogTitle>
+          <span className={HEAD_CHIP}>
+            <Files className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            {files.length} files
+          </span>
+          <NowChip
+            code={shared ?? null}
+            empty={shared === undefined ? "mixed" : "automatic"}
+            source={shared ? "set by you" : null}
+            names={languages.names}
+            onUndo={anyByHand ? () => void target.onSet(null).then(setUndoError) : null}
+          />
+        </div>
+        <DialogDescription>Decides which audio and subtitle tracks are kept, in all {files.length} files.</DialogDescription>
+        {undoError && <ErrorLine text={undoError} />}
+      </header>
+      <section aria-labelledby="pick-directly-title" className="flex flex-col gap-2 px-5 py-4">
+        <PickTitle />
+        <LanguagePills
+          label={`Original language of ${files.length} files`}
+          choices={target.quickLanguages}
+          current={shared ?? null}
+          onSet={(language) => closingAfter(target.onSet(language), close)}
+        />
+      </section>
+      <footer className="flex justify-end border-t px-5 py-3">
+        <Button size="sm" variant="outline" onClick={close}>
+          Cancel
+        </Button>
+      </footer>
+    </>
+  );
+}
+
+// The chips in the dialog's head (style guide "Info-Chip").
+const HEAD_CHIP = "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-pill border px-2.5 text-xs";
+
+/**
+ * What applies now and where it comes from; "Undo" while it is set by hand, which makes it
+ * automatic again (D48, in place of the old "Automatic" chip).
+ */
+function NowChip({
+  code,
+  empty = "not known",
+  source,
+  names,
+  onUndo,
+}: {
+  code: string | null;
+  /** What stands without a language, e.g. "mixed" for several files. */
+  empty?: string;
+  /** Where it comes from; `null`: nothing to say. */
+  source: string | null;
+  names: ReadonlyMap<string, string>;
+  onUndo: (() => void) | null;
+}) {
+  return (
+    <span className={cn(HEAD_CHIP, "min-w-0")}>
+      <span className="shrink-0">Now:</span>
+      {code !== null && <CodeBadge code={code} />}
+      <span className="shrink-0 font-medium">{code === null ? empty : languageLabel(names, code)}</span>
+      {source !== null && (
+        <span className="min-w-0 truncate text-muted-foreground" title={source}>
+          · {source}
+        </span>
+      )}
+      {onUndo && (
+        <button
+          type="button"
+          onClick={onUndo}
+          title="Back to automatic: TMDB or the Original flag in the file decides"
+          className="shrink-0 rounded-sm font-medium text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Undo
+        </button>
+      )}
+    </span>
+  );
+}
+
+function ErrorLine({ text }: { text: string }) {
+  return (
+    <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="select-text">{text}</span>
+    </p>
   );
 }
 
@@ -151,61 +325,5 @@ function PickTitle() {
     <h3 id="pick-directly-title" className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
       Pick directly
     </h3>
-  );
-}
-
-/** By hand for one file, or for its whole series when it is an episode. */
-function PickForFile({
-  file,
-  onSetFile,
-  onSetSeries,
-}: {
-  file: LibraryFile_Serialize;
-  onSetFile: (paths: string[], language: string | null) => Promise<string | null>;
-  onSetSeries: (seriesKey: string, language: string | null) => Promise<string | null>;
-}) {
-  const series = file.series;
-  // Starts where the value that applies is set: the series, unless the file has its own.
-  const [scope, setScope] = useState<"file" | "series">(
-    series && file.originalLanguage === null && file.seriesLanguage !== null ? "series" : "file",
-  );
-  const forSeries = series !== null && scope === "series";
-  return (
-    <section aria-labelledby="pick-directly-title" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <PickTitle />
-        {series && (
-          <div role="group" aria-label="Set the original language for" className="flex gap-1">
-            <button
-              type="button"
-              aria-pressed={!forSeries}
-              onClick={() => setScope("file")}
-              className={cn(CHIP, !forSeries ? CHIP_ON : CHIP_OFF)}
-            >
-              This file
-            </button>
-            <button
-              type="button"
-              aria-pressed={forSeries}
-              onClick={() => setScope("series")}
-              className={cn(CHIP, forSeries ? CHIP_ON : CHIP_OFF)}
-            >
-              Whole series “{series.name}”
-            </button>
-          </div>
-        )}
-      </div>
-      <OriginalLanguagePicker
-        label={forSeries ? `Original language of the series ${series.name}` : `Original language of ${file.name}`}
-        choices={choicesForFile(file)}
-        current={forSeries ? file.seriesLanguage : file.originalLanguage}
-        onSet={(language) => (forSeries ? onSetSeries(series.key, language) : onSetFile([file.path], language))}
-      />
-      {forSeries && file.originalLanguage !== null && (
-        <p className="text-xs text-muted-foreground">
-          This file has its own setting ({file.originalLanguage}), which wins over the series.
-        </p>
-      )}
-    </section>
   );
 }

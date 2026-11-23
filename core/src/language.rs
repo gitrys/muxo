@@ -175,9 +175,46 @@ fn bibliographic_to_terminology(code: &str) -> Option<&'static str> {
     })
 }
 
+/// A language with its English name, for choosing one in the window (D48).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct LanguageName {
+    pub code: String,
+    pub name: String,
+}
+
+/// Every language with a two-letter code (ISO 639-1), by name: what "Other language" offers.
+pub fn all_languages() -> Vec<LanguageName> {
+    let letters = || b'a'..=b'z';
+    let mut languages: Vec<LanguageName> = letters()
+        .flat_map(|first| letters().map(move |second| [first, second]))
+        .filter_map(|code| {
+            let code = std::str::from_utf8(&code).ok()?.to_owned();
+            isolang::Language::from_639_1(&code)?;
+            let name = LanguageTag(code.clone()).display_name();
+            Some(LanguageName { code, name })
+        })
+        .collect();
+    languages.sort_by(|a, b| a.name.cmp(&b.name));
+    languages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_two_letter_language_has_its_name() {
+        let all = all_languages();
+        assert!(all.len() > 150, "{}", all.len());
+        let name = |code: &str| all.iter().find(|l| l.code == code).map(|l| l.name.as_str());
+        assert_eq!(name("en"), Some("English"));
+        assert_eq!(name("de"), Some("German"));
+        assert_eq!(name("el"), Some("Greek"));
+        assert!(
+            all.windows(2).all(|w| w[0].name <= w[1].name),
+            "sorted by name"
+        );
+    }
 
     fn tag(s: &str) -> LanguageTag {
         LanguageTag::parse(s).unwrap_or_else(|| panic!("{s} should parse"))
