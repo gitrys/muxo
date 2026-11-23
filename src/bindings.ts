@@ -153,9 +153,14 @@ export const commands = {
 	 *  One folder of favorite `id` (`relPath` inside it, "" for the favorite). Reads on a background
 	 *  thread with a time limit, so a sleeping drive never stops the window (D37).
 	 */
-	listFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<FavoriteListing, AppError>(__TAURI_INVOKE("list_favorite_folder", { id, relPath }, options)),
+	listFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<FavoriteListing_Serialize, AppError>(__TAURI_INVOKE("list_favorite_folder", { id, relPath }, options)),
 	/**  Shows an entry of a favorite in the file manager. */
 	revealFavoriteEntry: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_favorite_entry", { id, relPath }, options)),
+	/**
+	 *  For each subtitle file name, the index in `videos` (file names) of the one video it surely
+	 *  belongs to, else null (D44). Names only; the disk is not touched.
+	 */
+	suggestVideos: (subtitles: string[], videos: string[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("suggest_videos", { subtitles, videos }, options)),
 	/**  Opens a folder of a favorite in the file manager. */
 	openFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_favorite_folder", { id, relPath }, options)),
 	/**  How the folder sidebar looks (D37). */
@@ -409,11 +414,27 @@ export type Favorite = {
 };
 
 /**  One folder of a favorite, as the window shows it. */
-export type FavoriteListing = {
+export type FavoriteListing = FavoriteListing_Serialize | FavoriteListing_Deserialize;
+
+/**  One folder of a favorite, as the window shows it. */
+export type FavoriteListing_Deserialize = {
 	favoriteId: number,
 	/**  The folder inside the favorite, written the same way every time; "" for the favorite. */
 	relPath: string,
-	entries: FolderEntry[],
+	/**  The folder itself, e.g. to add all of it to the list (D44). */
+	path: string,
+	entries: FolderEntry_Deserialize[],
+	truncated: boolean,
+};
+
+/**  One folder of a favorite, as the window shows it. */
+export type FavoriteListing_Serialize = {
+	favoriteId: number,
+	/**  The folder inside the favorite, written the same way every time; "" for the favorite. */
+	relPath: string,
+	/**  The folder itself, e.g. to add all of it to the list (D44). */
+	path: string,
+	entries: FolderEntry_Serialize[],
 	truncated: boolean,
 };
 
@@ -457,7 +478,9 @@ proposal: Proposal_Serialize } | { status: "failed"; error: AppError } |
  */
 export type FlagStyle = "letters" | "words";
 
-export type FolderEntry = {
+export type FolderEntry = FolderEntry_Serialize | FolderEntry_Deserialize;
+
+export type FolderEntry_Deserialize = {
 	name: string,
 	/**  Inside the favorite, with the system's separator. */
 	relPath: string,
@@ -468,6 +491,23 @@ export type FolderEntry = {
 	size: number | null,
 	/**  Milliseconds since 1970-01-01 UTC; 0 when unknown. */
 	modifiedMs: number | null,
+	/**  What the name of a subtitle says (D44); `None` for other kinds. */
+	subtitle?: SubtitleTags | null,
+};
+
+export type FolderEntry_Serialize = {
+	name: string,
+	/**  Inside the favorite, with the system's separator. */
+	relPath: string,
+	/**  The full path, e.g. to add the file to the list. */
+	path: string,
+	kind: EntryKind,
+	/**  Bytes; 0 for folders and when unknown. */
+	size: number | null,
+	/**  Milliseconds since 1970-01-01 UTC; 0 when unknown. */
+	modifiedMs: number | null,
+	/**  What the name of a subtitle says (D44); `None` for other kinds. */
+	subtitle: SubtitleTags | null,
 };
 
 /**  How the sidebar looks; kept in the settings. */
@@ -1128,6 +1168,15 @@ export type SubtitleSlot = {
 	kind: SubtitleKind,
 	/**  The first kept subtitle track on such a slot becomes the default track. */
 	default: boolean,
+};
+
+/**  The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt". */
+export type SubtitleTags = {
+	/**  Lowercase code of 2 or 3 letters, "" when the name has none. */
+	language: string,
+	forced: boolean,
+	hearingImpaired: boolean,
+	commentary: boolean,
 };
 
 export type SubtitleTemplates = {

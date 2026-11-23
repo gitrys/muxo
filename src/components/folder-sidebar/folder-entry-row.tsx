@@ -4,10 +4,12 @@ import { appDragSource } from "@/lib/app-drag-source";
 import type { DragItem } from "@/lib/app-drag";
 import { extensionLabel, formatSize, splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import type { Modifiers } from "@/lib/selection";
+import { subtitleChips } from "@/lib/sidebar-subtitles";
 import { cn } from "@/lib/utils";
 
 // Taken over from MKV Track Worker (folder-sidebar/folder-entry-row.tsx), with Muxo's row styles
-// (file list). Folders, videos and subtitles can be dragged into the app (D43).
+// (file list). Folders, videos and subtitles can be dragged into the app (D43); subtitles show
+// the chips of their name and whether they fit the open file (D44).
 
 /** Tints from the chart tokens; the label text carries the meaning, the color only helps scanning. */
 const KIND_LABEL_CLASS: Record<Exclude<EntryKind, "directory">, string> = {
@@ -24,17 +26,32 @@ type FolderEntryRowProps = {
   current: boolean;
   selected: boolean;
   onSelect: (mods: Modifiers) => void;
+  /** Double-click: a folder opens, a video goes into the list (D44). */
   onOpen: () => void;
   /** What a drag from this row carries: the whole selection if the row belongs to it (D43). */
   getDragItems: () => DragItem[];
+  /** A subtitle that surely belongs to the file open in the details (D44). */
+  fitsOpenFile?: boolean;
 };
 
 const DRAGGABLE: ReadonlySet<EntryKind> = new Set(["directory", "video", "subtitle"]);
 
-export function FolderEntryRow({ entry, optionId, current, selected, onSelect, onOpen, getDragItems }: FolderEntryRowProps) {
+const FITS_HINT = "Fits the file open on the right · Alt+Enter adds it there";
+
+export function FolderEntryRow({
+  entry,
+  optionId,
+  current,
+  selected,
+  onSelect,
+  onOpen,
+  getDragItems,
+  fitsOpenFile = false,
+}: FolderEntryRowProps) {
   // In-app dragging, not the native drag and drop: a native drop got lost on a quick release (D43).
   const dragSource = DRAGGABLE.has(entry.kind) ? appDragSource(getDragItems) : null;
   const { head, tail } = splitForMiddleTruncation(entry.name);
+  const chips = subtitleChips(entry.subtitle);
   // Archives open in a later part (D37); other files are only shown.
   const dimmed = entry.kind === "archive" || entry.kind === "other";
   return (
@@ -42,12 +59,13 @@ export function FolderEntryRow({ entry, optionId, current, selected, onSelect, o
       id={optionId}
       role="option"
       aria-selected={selected}
-      title={entry.name}
+      aria-label={fitsOpenFile ? `${entry.name} (fits the open file)` : undefined}
+      title={[entry.name, ...chips.hidden, fitsOpenFile && FITS_HINT].filter(Boolean).join("\n")}
       onPointerDown={dragSource?.onPointerDown}
       onClick={(e) => onSelect({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
       // Keeps Shift+click from selecting text.
       onMouseDown={(e) => e.shiftKey && e.preventDefault()}
-      onDoubleClick={() => entry.kind === "directory" && onOpen()}
+      onDoubleClick={() => (entry.kind === "directory" || entry.kind === "video") && onOpen()}
       className={cn(
         "flex min-w-0 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-xs select-none",
         selected ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-accent",
@@ -75,6 +93,16 @@ export function FolderEntryRow({ entry, optionId, current, selected, onSelect, o
         {head && <span className="min-w-0 truncate">{head}</span>}
         <span className="shrink-0 whitespace-pre">{tail}</span>
       </span>
+      {fitsOpenFile && (
+        <span aria-hidden className="shrink-0 rounded-sm border border-primary/50 px-1 text-2xs leading-4 text-primary">
+          fits
+        </span>
+      )}
+      {chips.shown.map((chip) => (
+        <span key={chip} aria-hidden className="shrink-0 rounded-sm border px-1 text-2xs leading-4 text-muted-foreground">
+          {chip}
+        </span>
+      ))}
       {entry.kind !== "directory" && (
         <span className="shrink-0 text-muted-foreground tabular-nums">{formatSize(entry.size)}</span>
       )}

@@ -132,6 +132,20 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
       { keys: [["Shift", "Click"]], description: "Select the files from the last one clicked" },
     ],
   },
+  {
+    // The keys of the folder sidebar (D37, D44), handled in folder-sidebar.tsx.
+    area: "Folder sidebar (the list has the focus)",
+    lines: [
+      { keys: [["↑"], ["↓"], ["Home"], ["End"]], description: "Move; with Shift the selection grows" },
+      { keys: [["Ctrl", "A"]], description: "Select all entries" },
+      { keys: [["Esc"]], description: "Clear the selection" },
+      { keys: [["Enter"], ["Double-click"]], description: "Open a folder, or add the selected videos to the list" },
+      { keys: [["Alt", "Enter"]], description: "Add the selected subtitles to the file open on the right" },
+      { keys: [["Backspace"]], description: "Up one folder" },
+      { keys: [["Shift", "F10"], ["Menu"]], description: "Open the menu of the entry (or right-click)" },
+      { keys: [["A–Z"]], description: "Jump to the name that starts with the letters typed" },
+    ],
+  },
   { area: "Track table (a row has the focus)", lines: linesOf(TRACK_ROW_SHORTCUTS) },
   {
     area: "Fields in the track table",

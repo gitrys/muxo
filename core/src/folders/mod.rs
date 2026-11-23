@@ -89,6 +89,8 @@ pub struct FavoriteListing {
     pub favorite_id: u32,
     /// The folder inside the favorite, written the same way every time; "" for the favorite.
     pub rel_path: String,
+    /// The folder itself, e.g. to add all of it to the list (D44).
+    pub path: String,
     pub entries: Vec<FolderEntry>,
     pub truncated: bool,
 }
@@ -150,6 +152,7 @@ pub fn list_favorite_with(
     Ok(FavoriteListing {
         favorite_id: id,
         rel_path,
+        path: listing.path,
         entries: listing.entries,
         truncated: listing.truncated,
     })

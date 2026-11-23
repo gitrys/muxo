@@ -700,6 +700,23 @@ async fn reveal_favorite_entry(
     .await
 }
 
+/// For each subtitle file name, the index in `videos` (file names) of the one video it surely
+/// belongs to, else null (D44). Names only; the disk is not touched.
+#[tauri::command]
+#[specta::specta]
+async fn suggest_videos(
+    subtitles: Vec<String>,
+    videos: Vec<String>,
+) -> Result<Vec<Option<u32>>, AppError> {
+    run_blocking("Matching subtitles to videos", move || {
+        Ok(muxo_core::sidecar::sure_videos(&subtitles, &videos)
+            .into_iter()
+            .map(|index| index.and_then(|i| u32::try_from(i).ok()))
+            .collect())
+    })
+    .await
+}
+
 /// Opens a folder of a favorite in the file manager.
 #[tauri::command]
 #[specta::specta]
@@ -1397,6 +1414,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_favorite_folder,
             list_favorite_folder,
             reveal_favorite_entry,
+            suggest_videos,
             open_favorite_folder,
             folder_sidebar,
             set_folder_sidebar,

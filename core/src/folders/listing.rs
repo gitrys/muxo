@@ -47,12 +47,39 @@ pub struct FolderEntry {
     pub size: f64,
     /// Milliseconds since 1970-01-01 UTC; 0 when unknown.
     pub modified_ms: f64,
+    /// What the name of a subtitle says (D44); `None` for other kinds.
+    pub subtitle: Option<SubtitleTags>,
+}
+
+/// The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleTags {
+    /// Lowercase code of 2 or 3 letters, "" when the name has none.
+    pub language: String,
+    pub forced: bool,
+    pub hearing_impaired: bool,
+    pub commentary: bool,
+}
+
+impl SubtitleTags {
+    fn of(name: &str) -> Self {
+        let info = sidecar::read_name(name);
+        Self {
+            language: info.language,
+            forced: info.forced,
+            hearing_impaired: info.hearing_impaired,
+            commentary: info.commentary,
+        }
+    }
 }
 
 /// The entries of one folder, folders first, then by name ("Ep 2" before "Ep 10").
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
+    /// The folder itself, e.g. to add all of it to the list (D44).
+    pub path: String,
     pub entries: Vec<FolderEntry>,
     /// More than [`MAX_ENTRIES`] were there; only the first are listed.
     pub truncated: bool,
@@ -124,6 +151,7 @@ pub fn list(root: &Path, folder: &Path) -> Result<Listing, AppError> {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
             FolderEntry {
+                subtitle: (kind == EntryKind::Subtitle).then(|| SubtitleTags::of(&name)),
                 name,
                 rel_path,
                 path: path.to_string_lossy().into_owned(),
@@ -133,7 +161,11 @@ pub fn list(root: &Path, folder: &Path) -> Result<Listing, AppError> {
             }
         })
         .collect();
-    Ok(Listing { entries, truncated })
+    Ok(Listing {
+        path: folder.to_string_lossy().into_owned(),
+        entries,
+        truncated,
+    })
 }
 
 fn is_hidden(name: &str) -> bool {

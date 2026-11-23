@@ -7,7 +7,7 @@ import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
-import { FolderSidebar } from "@/components/folder-sidebar/folder-sidebar";
+import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
@@ -113,6 +113,13 @@ export default function App() {
   const applyDrop = (plan: DropPlan) => {
     if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
     if (plan.subtitlesTo !== null) void library.addSubtitleFiles(plan.subtitlesTo, plan.subtitles);
+  };
+  // The folder sidebar adds without dragging (D44): menu, Enter, Alt+Enter, "Add this folder".
+  const sidebarTargets: SidebarTargets = {
+    files: files.map((f) => ({ path: f.path, name: f.name, locked: isRemuxing(remuxOfFile(f)) })),
+    openFile: view === "files" && !remuxSelected && selected !== null ? selected.path : null,
+    addToList: (paths) => void addPaths(paths).then(showAdded),
+    addSubtitles: (file, subtitles) => void library.addSubtitleFiles(file, subtitles),
   };
   const fileActions: FileActions = {
     drop: applyDrop,
@@ -291,7 +298,7 @@ export default function App() {
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
         {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in Settings. */}
         {folders.sidebar.open ? (
-          <FolderSidebar state={folders} hidden={tab !== "main"} />
+          <FolderSidebar state={folders} targets={sidebarTargets} hidden={tab !== "main"} />
         ) : (
           tab === "main" && (
             <FolderRail favorites={folders.favorites} onExpand={() => folders.setOpen(true)} onOpenFavorite={folders.openOn} />

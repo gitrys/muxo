@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use muxo_core::AppError;
 use muxo_core::db::Db;
 use muxo_core::edits::MoveDirection;
-use muxo_core::folders::listing::{self, MAX_ENTRIES};
+use muxo_core::folders::listing::{self, MAX_ENTRIES, SubtitleTags};
 use muxo_core::folders::{
     self, EntryKind, Favorites, FolderSidebar, Lister, Listing, MAX_WIDTH, SortMode,
 };
@@ -91,6 +91,18 @@ fn a_folder_lists_folders_first_in_natural_order_without_hidden_files() {
     assert_eq!(video.rel_path, "b.mkv");
     assert_eq!(PathBuf::from(&video.path), tmp.0.join("b.mkv"));
     assert_eq!(found.entries[0].size, 0.0);
+    // The folder's own path (to add all of it) and the tags of subtitles (D44).
+    assert_eq!(PathBuf::from(&found.path), tmp.0);
+    assert_eq!(
+        found.entries[2].subtitle,
+        Some(SubtitleTags {
+            language: "de".to_owned(),
+            forced: true,
+            hearing_impaired: false,
+            commentary: false,
+        })
+    );
+    assert_eq!(video.subtitle, None);
 }
 
 #[test]
@@ -128,6 +140,7 @@ fn favorites_are_kept_with_their_order_name_and_open_folder() {
     };
     let listed = folders::list_favorite(&favorites, &Lister::default(), m.id, "Season 1").unwrap();
     assert_eq!(listed.rel_path, "Season 1");
+    assert_eq!(PathBuf::from(&listed.path), movies.join("Season 1"));
     drop(favorites);
     drop(db);
 
@@ -216,6 +229,7 @@ fn a_hanging_folder_times_out_gets_no_second_thread_and_blocks_nothing_else() {
             reads.fetch_add(1, Ordering::SeqCst);
             asleep.lock().unwrap().recv().unwrap();
             Ok(Listing {
+                path: String::new(),
                 entries: Vec::new(),
                 truncated: false,
             })

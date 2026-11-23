@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use crate::series;
+
 /// Subtitle formats Muxo adds: text subtitles mkvmerge reads. VobSub (`.sub`) is left out: it
 /// needs its `.idx` (as in the old app).
 pub const SUBTITLE_EXTENSIONS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
@@ -144,6 +146,94 @@ pub fn belongs_to(subtitle_name: &str, video_name: &str) -> bool {
     !video.is_empty() && normalized(&read_name(subtitle_name).base_name) == video
 }
 
+/// Shortest name that counts for a sure match by name ("heat" alone is too weak).
+const MIN_SURE_KEY: usize = 6;
+
+/// What a file name says for matching: its season and episode, and its name in letters and digits.
+struct MatchKey {
+    episode: Option<(u32, u32)>,
+    name: String,
+}
+
+fn episode_of(file_name: &str) -> Option<(u32, u32)> {
+    let info = series::detect(Path::new(file_name))?;
+    Some((info.season, info.episode?))
+}
+
+/// A trailing "subs", "sub", "subtitle(s)" (with "_" before it) says nothing about the video.
+fn without_subs_word(base: &str) -> &str {
+    for word in ["subtitles", "subtitle", "subs", "sub"] {
+        let Some(start) = base.len().checked_sub(word.len()) else {
+            continue;
+        };
+        if base
+            .get(start..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(word))
+        {
+            let rest = &base[..start];
+            return rest.strip_suffix('_').unwrap_or(rest);
+        }
+    }
+    base
+}
+
+/// For each subtitle file name, the index of the one video in `videos` (file names) it surely
+/// belongs to, else `None` (D44). Taken over from the old app (`findConfidentVideoForSubtitle`):
+/// - a subtitle with season and episode fits the one video with the same ones;
+/// - else its name without tags fits the one video of the same name, or the one whose name
+///   starts the other ("The Intern (2015).mkv" ↔ "The.Intern.2015.720p.BluRay.de.srt"),
+///   both at least 6 letters and digits long.
+///
+/// Several candidates mean none: a suggestion must not guess. Unlike [`belongs_to`] the folders
+/// may differ, as in a folder of downloaded subtitles.
+pub fn sure_videos(
+    subtitles: &[impl AsRef<str>],
+    videos: &[impl AsRef<str>],
+) -> Vec<Option<usize>> {
+    let keys: Vec<MatchKey> = videos
+        .iter()
+        .map(|video| {
+            let video = video.as_ref();
+            let stem = video.rsplit_once('.').map_or(video, |(stem, _)| stem);
+            MatchKey {
+                episode: episode_of(video),
+                name: normalized(stem),
+            }
+        })
+        .collect();
+    subtitles
+        .iter()
+        .map(|subtitle| sure_video(subtitle.as_ref(), &keys))
+        .collect()
+}
+
+fn sure_video(subtitle: &str, videos: &[MatchKey]) -> Option<usize> {
+    if let Some(episode) = episode_of(subtitle) {
+        return single(videos, |key| key.episode == Some(episode));
+    }
+    let name = normalized(without_subs_word(&read_name(subtitle).base_name));
+    if name.len() < MIN_SURE_KEY {
+        return None;
+    }
+    // A video of exactly this name wins over longer variants ("… Extended").
+    if videos.iter().any(|key| key.name == name) {
+        return single(videos, |key| key.name == name);
+    }
+    single(videos, |key| {
+        key.name.len() >= MIN_SURE_KEY
+            && (name.starts_with(&key.name) || key.name.starts_with(&name))
+    })
+}
+
+/// The index of the one video that fits; `None` for none or several.
+fn single(videos: &[MatchKey], fits: impl Fn(&MatchKey) -> bool) -> Option<usize> {
+    let mut hits = videos.iter().enumerate().filter(|(_, key)| fits(key));
+    match (hits.next(), hits.next()) {
+        (Some((index, _)), None) => Some(index),
+        _ => None,
+    }
+}
+
 /// The character set of a text subtitle for mkvmerge (D34): `UTF-8` when the bytes are UTF-8
 /// (with or without byte order mark), `None` for a UTF-16 byte order mark (mkvmerge reads that
 /// itself), else `windows-1252`, the usual one of older Western subtitles. mkvmerge would
@@ -266,6 +356,48 @@ mod tests {
                 "{subtitle} / {video}"
             );
         }
+    }
+
+    /// The old app's cases (`tests/subtitle-video-match-confident.test.ts`).
+    #[test]
+    fn a_subtitle_surely_fits_one_video_or_none() {
+        let sure = |subtitle: &str, videos: &[&str]| sure_videos(&[subtitle], videos)[0];
+        // Never just because it is the only video.
+        let sub = "The.Intern.2015.720p.BluRay.x264-SPARKS.de.srt";
+        assert_eq!(sure(sub, &["Collateral (2004).mkv"]), None);
+        // A release name fits the clean name, and the other way round.
+        let movies = ["The Intern (2015).mkv", "Heat (1995).mkv"];
+        assert_eq!(
+            sure(
+                "The.Intern.2015.720p.BluRay.x264-SPARKS.de.forced.srt",
+                &movies
+            ),
+            Some(0)
+        );
+        let movies = ["Heat.1995.2160p.UHD.BluRay.mkv", "Ronin (1998).mkv"];
+        assert_eq!(sure("Ronin (1998).de.srt", &movies), Some(1));
+        assert_eq!(sure("Heat.1995.de.srt", &movies), Some(0));
+        // The exact name wins over a longer variant.
+        let movies = ["The Intern (2015).mkv", "The Intern (2015) Extended.mkv"];
+        assert_eq!(sure("The.Intern.2015.de.srt", &movies), Some(0));
+        // Several fit, or the name is too short: none.
+        assert_eq!(
+            sure("Heat.1995.de.srt", &["Heat (1995).mkv", "Heat 1995.mkv"]),
+            None
+        );
+        let movies = ["Ronin (1998) Part.mkv", "Ronin (1998) Cut.mkv"];
+        assert_eq!(sure("Ronin.1998.de.srt", &movies), None);
+        assert_eq!(sure("Up.de.srt", &["Up (2009).mkv"]), None);
+        // Series: season and episode, exactly one hit.
+        let episodes = ["Dark.S01E02.mkv", "Dark.S01E03.mkv", "Other.S02E03.mkv"];
+        assert_eq!(sure("Dark.S01E03.de.srt", &episodes), Some(1));
+        assert_eq!(sure("Dark.S01E09.de.srt", &episodes), None);
+        assert_eq!(sure("x.srt", &[] as &[&str]), None);
+        // A trailing "subs" word does not count.
+        assert_eq!(
+            sure("Collateral.2004_subs.de.srt", &["Collateral (2004).mkv"]),
+            Some(0)
+        );
     }
 
     #[test]
