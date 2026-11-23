@@ -2,7 +2,7 @@
  * What the folder sidebar shows (D37), without the window: filtering and sorting the entries,
  * names and labels, the path above, typing to jump. The backend lists and checks the folders.
  */
-import type { EntryKind, FolderEntry, SortMode } from "@/bindings";
+import type { EntryKind, FolderEntry, FolderSidebar_Serialize, SortMode } from "@/bindings";
 
 /** The kinds the filter can hide; folders always show, to move around (as in the backend). */
 export const FILTERABLE_KINDS: EntryKind[] = ["video", "subtitle", "archive", "other"];
@@ -13,6 +13,54 @@ export const MAX_WIDTH = 560;
 
 export function clampWidth(width: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)));
+}
+
+/**
+ * Remembers whether the sidebar was open and how wide, in this browser profile, only for the
+ * first paint, like the theme (D32): the saved setting arrives from the backend a moment later
+ * and replaces it. Without it the sidebar would jump open after the start (D37).
+ */
+const LOOK_KEY = "muxo-folder-sidebar";
+
+export type CachedLook = { open: boolean; width: number };
+
+export function cachedLook(): CachedLook {
+  try {
+    const raw = window.localStorage.getItem(LOOK_KEY);
+    const value: unknown = raw === null ? null : JSON.parse(raw);
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "open" in value &&
+      "width" in value &&
+      typeof value.open === "boolean" &&
+      typeof value.width === "number" &&
+      Number.isFinite(value.width)
+    ) {
+      return { open: value.open, width: clampWidth(value.width) };
+    }
+  } catch {
+    // No storage, or a value that cannot be read: the defaults, until the backend answers.
+  }
+  return { open: false, width: DEFAULT_WIDTH };
+}
+
+export function cacheLook(look: CachedLook): void {
+  try {
+    window.localStorage.setItem(LOOK_KEY, JSON.stringify({ open: look.open, width: look.width }));
+  } catch {
+    // Without storage the first paint shows the defaults; the setting applies right after.
+  }
+}
+
+/** The look before the backend answers: the defaults, with open and width from the last start. */
+export function initialSidebar(): FolderSidebar_Serialize {
+  return {
+    visibleKinds: FILTERABLE_KINDS,
+    sort: "name",
+    activeFavorite: null,
+    ...cachedLook(),
+  };
 }
 
 /** The entries to show: of the visible kinds, matching the name filter, in the chosen order. */

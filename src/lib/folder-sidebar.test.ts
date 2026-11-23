@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EntryKind, FolderEntry } from "@/bindings";
 import {
   breadcrumb,
+  cacheLook,
+  cachedLook,
   childPath,
   clampWidth,
   createRequestGate,
   extensionLabel,
   favoriteInitials,
   formatSize,
+  initialSidebar,
   parentPath,
   splitForMiddleTruncation,
   typeAheadIndex,
@@ -139,5 +142,53 @@ describe("createRequestGate", () => {
     // The slow drive answers last: its answer is dropped.
     expect(gate.isCurrent(clicked)).toBe(true);
     expect(gate.isCurrent(slow)).toBe(false);
+  });
+});
+
+describe("first paint of the sidebar", () => {
+  /** A localStorage that lives in memory; `broken` throws like a profile without storage. */
+  const useStorage = (values: Record<string, string> = {}, broken = false) => {
+    const store = new Map(Object.entries(values));
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => {
+          if (broken) throw new Error("no storage");
+          return store.get(key) ?? null;
+        },
+        setItem: (key: string, value: string) => {
+          if (broken) throw new Error("no storage");
+          store.set(key, value);
+        },
+      },
+    });
+    return store;
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("starts open and as wide as at the last start, so it does not jump open", () => {
+    useStorage();
+    cacheLook({ open: true, width: 333 });
+    const first = initialSidebar();
+    expect(first.open).toBe(true);
+    expect(first.width).toBe(333);
+    expect(first.sort).toBe("name");
+  });
+
+  it("falls back to closed and the default width without a usable value", () => {
+    useStorage({ "muxo-folder-sidebar": "not json" });
+    expect(cachedLook()).toEqual({ open: false, width: 280 });
+    useStorage({ "muxo-folder-sidebar": JSON.stringify({ open: "yes", width: 300 }) });
+    expect(cachedLook()).toEqual({ open: false, width: 280 });
+    useStorage({}, true);
+    expect(cachedLook()).toEqual({ open: false, width: 280 });
+    expect(() => cacheLook({ open: true, width: 300 })).not.toThrow();
+  });
+
+  it("keeps a remembered width within bounds", () => {
+    useStorage({ "muxo-folder-sidebar": JSON.stringify({ open: true, width: 5000 }) });
+    expect(cachedLook()).toEqual({ open: true, width: 560 });
   });
 });

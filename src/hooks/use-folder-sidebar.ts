@@ -11,24 +11,17 @@ import {
 } from "@/bindings";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
-  DEFAULT_WIDTH,
   FILTERABLE_KINDS,
+  cacheLook,
   clampWidth,
   createRequestGate,
+  initialSidebar,
   parentPath,
   pathParts,
 } from "@/lib/folder-sidebar";
 
 /** A folder of a favorite; `relPath` "" is the favorite itself. */
 export type Place = { favoriteId: number; relPath: string };
-
-const DEFAULT_SIDEBAR: FolderSidebar_Serialize = {
-  open: false,
-  width: DEFAULT_WIDTH,
-  visibleKinds: FILTERABLE_KINDS,
-  sort: "name",
-  activeFavorite: null,
-};
 
 function samePlace(a: Place | null, b: Place | null): boolean {
   return (
@@ -48,7 +41,8 @@ type ListResult = Awaited<ReturnType<typeof commands.listFavoriteFolder>>;
  */
 export function useFolderSidebar() {
   const [favorites, setFavorites] = useState<Favorite[]>([]);
-  const [sidebar, setSidebar] = useState<FolderSidebar_Serialize>(DEFAULT_SIDEBAR);
+  // Open and width from the last start, so the first paint does not jump (D37).
+  const [sidebar, setSidebar] = useState<FolderSidebar_Serialize>(initialSidebar);
   const [ready, setReady] = useState(false);
   // What is open, or being opened.
   const [place, setPlace] = useState<Place | null>(null);
@@ -64,7 +58,14 @@ export function useFolderSidebar() {
   // Visited folders, for the back and forward mouse buttons.
   const history = useRef<{ places: Place[]; index: number }>({ places: [], index: -1 });
   // The newest look, so quick changes in a row build on each other.
-  const latestSidebar = useRef(DEFAULT_SIDEBAR);
+  const latestSidebar = useRef(sidebar);
+
+  /** Shows a look and remembers open and width for the next first paint. */
+  const showSidebar = useCallback((look: FolderSidebar_Serialize) => {
+    latestSidebar.current = look;
+    setSidebar(look);
+    cacheLook(look);
+  }, []);
 
   const markReachable = useCallback((id: number, reachable: boolean) => {
     setUnreachable((current) => {
@@ -136,17 +137,15 @@ export function useFolderSidebar() {
   /** Saves a change of the look; shown at once, then as the backend kept it. */
   const saveSidebar = useCallback((patch: Partial<FolderSidebar_Serialize>) => {
     const next = { ...latestSidebar.current, ...patch };
-    latestSidebar.current = next;
-    setSidebar(next);
+    showSidebar(next);
     unwrap(() => commands.setFolderSidebar(next), "The folder sidebar could not be saved")
       .then((kept) => {
         // Only the answer to the last change counts.
         if (latestSidebar.current !== next) return;
-        latestSidebar.current = kept;
-        setSidebar(kept);
+        showSidebar(kept);
       })
       .catch((e: unknown) => setError(messageOf(e)));
-  }, []);
+  }, [showSidebar]);
 
   const openFavorite = useCallback(
     (list: Favorite[], id: number) => {
@@ -165,8 +164,7 @@ export function useFolderSidebar() {
       .then(([list, look]) => {
         if (!active) return;
         setFavorites(list);
-        latestSidebar.current = look;
-        setSidebar(look);
+        showSidebar(look);
         setReady(true);
         // The favorite open last, else the first.
         const id = list.some((f) => f.id === look.activeFavorite) ? look.activeFavorite : list[0]?.id;
@@ -180,7 +178,7 @@ export function useFolderSidebar() {
     return () => {
       active = false;
     };
-  }, [openFavorite]);
+  }, [openFavorite, showSidebar]);
 
   const selectFavorite = (id: number) => {
     openFavorite(favorites, id);
