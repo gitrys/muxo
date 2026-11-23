@@ -652,6 +652,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Liegt der gemerkte Unterordner auf einem schlafenden Laufwerk, versucht Muxo danach den Favoriten selbst; „not reachable“ erscheint dann erst nach etwa 10 s. Das Fenster bleibt bedienbar.
   - Archive werden nur angezeigt (Teil 4), gezogen wird noch nichts (Teil 2). Kennzeichen für Sprache, forced und HI bei Untertiteln fehlen noch.
 - **Nachtrag 2026-11-23 (erster Anstrich):** Nach einem Neustart zeigte das Fenster die Leiste erst eingeklappt und klappte sie einen Moment später auf, weil der gespeicherte Wert asynchron vom Backend kommt. Wie beim Farbschema (D32) merkt sich die Seite jetzt „offen“ und die Breite in `localStorage` (`muxo-folder-sidebar`, nur für den ersten Anstrich); maßgeblich bleibt der Wert aus dem Backend. Ohne Speicher oder mit ungültigem Wert gilt der Standard. Beim ersten Start nach dem Update ist der Zwischenspeicher noch leer. Die Namen der Favoriten kommen weiter einen Moment später vom Backend; sie werden bewusst nicht zwischengespeichert, damit keine zweite Kopie der Pfade veralten kann.
+- **Nachtrag 2026-11-23 (Ein- und Ausklappen links):** Auf Wunsch des Nutzers gibt es den Knopf „Folders“ rechts oben im Kopf nicht mehr. Ein- und ausgeklappt wird an derselben Stelle links: eingeklappt mit „Show folders“ oben in der schmalen Leiste, offen mit „Hide folders“ (`PanelLeftClose`) ganz links im Kopf der Leiste, mit demselben Abstand zum Rand.
 
 ## D38 – Nichts verschiebt sich: Fortschritt unten, Hinweise als Toasts, feste Fußzeile der Liste
 

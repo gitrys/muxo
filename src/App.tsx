@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, FilePlus, FolderPlus, FolderTree, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
+import { CircleAlert, FilePlus, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import { APP_VERSION, type LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { CopyButton } from "@/components/copy-button";
@@ -180,17 +180,6 @@ export default function App() {
         <AppTabs current={tab} settingsChanged={rules.changed} onChange={setTab} />
         {tab === "main" && (
           <div className="ml-auto flex items-center gap-2 py-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={folders.sidebar.open}
-              onClick={() => folders.setOpen(!folders.sidebar.open)}
-              title={folders.sidebar.open ? "Fold the folder sidebar in" : "Show the folder sidebar"}
-              className={cn(folders.sidebar.open && "bg-accent")}
-            >
-              <FolderTree aria-hidden />
-              Folders
-            </Button>
             <Button
               size="sm"
               variant="ghost"

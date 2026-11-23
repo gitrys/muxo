@@ -10,6 +10,7 @@ import {
   FilterX,
   FolderPlus,
   Loader2,
+  PanelLeftClose,
   Pencil,
   RefreshCw,
   SearchX,
@@ -251,7 +252,17 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
           state.commitWidth(next);
         }}
       />
-      <div className="flex items-center gap-1 border-b px-3 py-2">
+      {/* Left padding as in the folded rail: "Hide folders" sits exactly where "Show folders" does. */}
+      <div className="flex items-center gap-1 border-b py-2 pr-3 pl-1.5">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => state.setOpen(false)}
+          aria-label="Hide folders"
+          title="Hide folders"
+        >
+          <PanelLeftClose />
+        </Button>
         <h2 className="flex-1 text-sm font-semibold">Folders</h2>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
