@@ -30,7 +30,7 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, AppInfo, crash_log, mkvmerge, platform, scan, sidecar};
+use muxo_core::{AppError, crash_log, mkvmerge, platform, scan, sidecar};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -131,12 +131,6 @@ pub struct AddPathsResult {
     /// The first file taken into the list (new, or back after it was missing), in list order;
     /// the window shows it when nothing is selected (ta_01).
     pub first_added: Option<String>,
-}
-
-#[tauri::command]
-#[specta::specta]
-fn app_info() -> Result<AppInfo, AppError> {
-    Ok(muxo_core::app_info())
 }
 
 /// The current file list, for the first render; later changes arrive as `LibraryChanged`.
@@ -1360,7 +1354,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // Commands resolve to { status: "ok", data } or { status: "error", error: AppError }.
         .error_handling(ErrorHandlingMode::Result)
         .commands(collect_commands![
-            app_info,
             library_snapshot,
             add_paths,
             exclusions,
@@ -1430,6 +1423,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
         // The window finds its jobs by these names (ta_06 B2).
         .constant("JOB_KINDS", jobs::JOB_KINDS)
+        // Known at the first paint, so the header does not shift when it arrives.
+        .constant("APP_VERSION", muxo_core::app_info().version)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

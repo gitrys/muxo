@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, FilePlus, FolderPlus, FolderTree, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
-import type { LibraryFile_Serialize } from "@/bindings";
+import { APP_VERSION, type LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { CopyButton } from "@/components/copy-button";
@@ -14,7 +14,6 @@ import { Toaster } from "@/components/toaster";
 import { TmdbKeyHint, TmdbStatus } from "@/components/tmdb-status";
 import { ToolsPanel } from "@/components/tools-panel";
 import { Button } from "@/components/ui/button";
-import { useAppVersion } from "@/hooks/use-app-version";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
@@ -75,7 +74,6 @@ export default function App() {
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
   const [renderMs, setRenderMs] = useState<number | null>(null);
-  const version = useAppVersion();
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
   const analysisJob = latestAnalysis(jobs.jobs);
@@ -155,7 +153,8 @@ export default function App() {
 
       <header className="flex min-h-12 items-center gap-3 border-b bg-card px-4">
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
-        {version && <span className="text-xs text-muted-foreground tabular-nums">{version}</span>}
+        {/* From the bindings, so it is there at the first paint and nothing shifts. */}
+        <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>
         <AppTabs current={tab} settingsChanged={rules.changed} onChange={setTab} />
         {tab === "main" && (
           <div className="ml-auto flex items-center gap-2 py-2">
@@ -175,10 +174,14 @@ export default function App() {
               variant="ghost"
               aria-pressed={view === "tools"}
               onClick={() => setView(view === "tools" ? "files" : "tools")}
+              // The label stays "Tools", so nothing shifts once the check is done; what is missing
+              // shows in the icon, here and in the "Missing tools" banner.
+              title={tools.missing.length > 0 ? "Tools missing" : undefined}
               className={cn(view === "tools" && "bg-accent")}
             >
               <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
-              {tools.missing.length > 0 ? "Tools missing" : "Tools"}
+              Tools
+              {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
             </Button>
             <Button size="sm" variant="outline" onClick={() => void library.addFiles().then(showAdded)}>
               <FilePlus aria-hidden />

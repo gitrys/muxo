@@ -6,7 +6,6 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	appInfo: (options?: InvokeOptions) => typedError<AppInfo, AppError>(__TAURI_INVOKE("app_info", undefined, options)),
 	/**  The current file list, for the first render; later changes arrive as `LibraryChanged`. */
 	librarySnapshot: (options?: InvokeOptions) => typedError<LibrarySnapshot_Serialize, AppError>(__TAURI_INVOKE("library_snapshot", undefined, options)),
 	/**
@@ -213,6 +212,8 @@ export const events = {
 };
 
 /* Constants */
+export const APP_VERSION = "0.1.0" as const;
+
 export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
@@ -289,12 +290,6 @@ export type AppError =
 { kind: "invalidState"; message: string } | 
 /**  A value typed by the user that cannot be used (e.g. an unknown language code). */
 { kind: "invalidInput"; message: string };
-
-/**  Name and version of the application. */
-export type AppInfo = {
-	name: string,
-	version: string,
-};
 
 /**  The look of the app (D32). */
 export type Appearance = {
