@@ -64,5 +64,8 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
     }
   }
 
-  return { value, error, busy, save, update, act };
+  /** Takes a value the backend sent with another answer, e.g. the list after a setup. */
+  const replace = (data: T) => setValue(data);
+
+  return { value, error, busy, save, update, act, replace };
 }

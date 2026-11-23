@@ -201,3 +201,12 @@ export const QUICK_EDIT_BLOCKER_TEXT: Record<QuickEditBlocker, string> = {
   moved: "Tracks are reordered, which needs a remux.",
   nothing: "Nothing to change: the file already has these values.",
 };
+
+/** How many remux or Quick-Edit jobs are queued or running: writing files (asked before a suspend, D51). */
+export function writingJobs(jobs: Job_Serialize[]): number {
+  return jobs.filter(
+    (job) =>
+      (job.kind === JOB_KINDS.remux || job.kind === JOB_KINDS.quickEdit) &&
+      (job.state === "queued" || job.state === "running"),
+  ).length;
+}

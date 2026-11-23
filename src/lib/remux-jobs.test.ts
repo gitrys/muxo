@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize, type JobState, type LibraryFile_Serialize } from "@/bindings";
 import {
   describeQuickEditStarted,
   describeRemuxFinished,
@@ -11,6 +11,7 @@ import {
   quickEditable,
   remuxBatch,
   remuxOf,
+  writingJobs,
 } from "./remux-jobs";
 
 function job(id: number, subject: string, state: JobState, extra: Partial<Job_Serialize> = {}): Job_Serialize {
@@ -215,5 +216,18 @@ describe("quick edit", () => {
     expect(
       describeQuickEditStarted({ queued: 0, skipped: [{ name: "b.mkv", reason: "tracks are removed, which needs a remux" }] }),
     ).toBe("1 skipped: b.mkv (tracks are removed, which needs a remux).");
+  });
+});
+
+describe("writing jobs", () => {
+  it("counts queued and running remux and Quick-Edit jobs, nothing else", () => {
+    const jobs = [
+      job(1, "/a.mkv", "running"),
+      job(2, "/b.mkv", "queued", { kind: JOB_KINDS.quickEdit }),
+      job(3, "/c.mkv", "succeeded"),
+      job(4, "/d.mkv", "running", { kind: JOB_KINDS.analysis }),
+    ];
+    expect(writingJobs(jobs)).toBe(2);
+    expect(writingJobs([])).toBe(0);
   });
 });

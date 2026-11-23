@@ -1,11 +1,17 @@
 import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { CircleAlert, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
-import type { Server, ServerInput } from "@/bindings";
+import type { Server, ServerInput, SuspendVia } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useServers } from "@/hooks/use-servers";
 import { dotClass, NEW_SERVER, STATE_LABEL } from "@/lib/servers";
 import { cn } from "@/lib/utils";
-import { FIELD, NumberField, SettingsSection } from "./settings-form";
+import { ServerSsh } from "./server-ssh";
+import { FIELD, NumberField, SegmentedControl, SettingsSection } from "./settings-form";
+
+const SUSPEND_VIA: { value: SuspendVia; label: string }[] = [
+  { value: "polkit", label: "polkit" },
+  { value: "sudo", label: "sudo" },
+];
 
 type Servers = ReturnType<typeof useServers>;
 
@@ -13,8 +19,8 @@ type Servers = ReturnType<typeof useServers>;
 type Editing = null | "new" | number;
 
 /**
- * Settings › Servers (D50): the servers to wake by Wake on LAN and to watch in the header, saved
- * on each change. Suspending by SSH follows (plan 2b).
+ * Settings › Servers (D50, D51): the servers to wake by Wake on LAN, to watch in the header and to
+ * suspend by SSH, saved on each change.
  */
 export function ServersSettings({ servers }: { servers: Servers }) {
   const [editing, setEditing] = useState<Editing>(null);
@@ -109,47 +115,50 @@ function ServerRow({
   const [asking, setAsking] = useState(false);
   const state = servers.stateOf(server.id);
   return (
-    <div className="flex min-w-0 items-center gap-3 py-3">
-      <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass(state))} aria-hidden />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm font-medium">{server.name}</span>
-        <span className="truncate text-xs text-muted-foreground select-text">
-          {server.address} · port {server.checkPort} · {server.mac}
-        </span>
+    <div className="flex flex-col gap-2 py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass(state))} aria-hidden />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm font-medium">{server.name}</span>
+          <span className="truncate text-xs text-muted-foreground select-text">
+            {server.address} · port {server.checkPort} · {server.mac}
+          </span>
+        </div>
+        <span className="shrink-0 text-xs text-muted-foreground">{STATE_LABEL[state]}</span>
+        {asking ? (
+          <span role="group" aria-label={`Remove ${server.name}?`} className="flex shrink-0 items-center gap-2">
+            <span className="text-xs text-muted-foreground">Remove {server.name}?</span>
+            <Button
+              size="sm"
+              variant="destructive"
+              autoFocus
+              disabled={servers.busy}
+              onClick={() => void servers.remove(server.id)}
+            >
+              Remove
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+          </span>
+        ) : (
+          <span className="flex shrink-0 items-center gap-1">
+            <Button size="icon-sm" variant="ghost" aria-label={`Edit ${server.name}`} disabled={locked} onClick={onEdit}>
+              <Pencil aria-hidden />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Remove ${server.name}`}
+              disabled={locked}
+              onClick={() => setAsking(true)}
+            >
+              <Trash2 aria-hidden />
+            </Button>
+          </span>
+        )}
       </div>
-      <span className="shrink-0 text-xs text-muted-foreground">{STATE_LABEL[state]}</span>
-      {asking ? (
-        <span role="group" aria-label={`Remove ${server.name}?`} className="flex shrink-0 items-center gap-2">
-          <span className="text-xs text-muted-foreground">Remove {server.name}?</span>
-          <Button
-            size="sm"
-            variant="destructive"
-            autoFocus
-            disabled={servers.busy}
-            onClick={() => void servers.remove(server.id)}
-          >
-            Remove
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-            Cancel
-          </Button>
-        </span>
-      ) : (
-        <span className="flex shrink-0 items-center gap-1">
-          <Button size="icon-sm" variant="ghost" aria-label={`Edit ${server.name}`} disabled={locked} onClick={onEdit}>
-            <Pencil aria-hidden />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Remove ${server.name}`}
-            disabled={locked}
-            onClick={() => setAsking(true)}
-          >
-            <Trash2 aria-hidden />
-          </Button>
-        </span>
-      )}
+      <ServerSsh server={server} servers={servers} locked={locked} />
     </div>
   );
 }
@@ -189,7 +198,7 @@ function ServerForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const badPort = [draft.wolPort, draft.checkPort].some((p) => p < 1 || p > PORT_MAX);
+    const badPort = [draft.wolPort, draft.checkPort, draft.sshPort].some((p) => p < 1 || p > PORT_MAX);
     setPortError(badPort ? `Ports are numbers from 1 to ${PORT_MAX}.` : null);
     if (!badPort) void onSave(draft);
   };
@@ -200,6 +209,14 @@ function ServerForm({
     }
   };
   const shown = portError ?? error;
+  // Another host, user, port or way to suspend needs a new setup (D51): said before saving.
+  const voidsSetUp =
+    "sshReady" in initial &&
+    initial.sshReady === true &&
+    (draft.address.trim() !== initial.address ||
+      draft.sshUser.trim() !== initial.sshUser ||
+      draft.sshPort !== initial.sshPort ||
+      draft.suspendVia !== initial.suspendVia);
 
   return (
     <form onSubmit={submit} onKeyDown={escape} aria-label={title} className="flex flex-col gap-3 py-3">
@@ -271,7 +288,39 @@ function ServerForm({
             </span>
           }
         </Field>
+        <Field label="SSH user" hint="To suspend by SSH; empty if not wanted">
+          {(id) => (
+            <input
+              id={id}
+              className={FIELD}
+              value={draft.sshUser}
+              placeholder="e.g. media"
+              autoComplete="off"
+              onChange={(e) => set("sshUser")(e.target.value)}
+            />
+          )}
+        </Field>
+        <Field label="SSH" hint="Port, and what gives the right to suspend (polkit is recommended)">
+          {
+            <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
+              Port
+              <NumberField value={draft.sshPort} label="SSH port" maxLength={5} disabled={busy} onChange={set("sshPort")} />
+              <SegmentedControl
+                value={draft.suspendVia}
+                options={SUSPEND_VIA}
+                label="Suspend via"
+                disabled={busy}
+                onChange={set("suspendVia")}
+              />
+            </span>
+          }
+        </Field>
       </div>
+      {voidsSetUp && (
+        <p className="text-xs text-warning">
+          Saving this changes where or how Muxo suspends the server: set up suspend again afterwards.
+        </p>
+      )}
       {shown && <ErrorLine message={shown} />}
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" disabled={busy}>

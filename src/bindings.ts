@@ -235,6 +235,13 @@ export const commands = {
 	suspendServer: (id: number, options?: InvokeOptions) => typedError<SuspendOutcome, AppError>(__TAURI_INVOKE("suspend_server", { id }, options)),
 	/**  Forgets the SSH setup of server `id` (key and host key); returns all servers. */
 	resetServerSsh: (id: number, options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("reset_server_ssh", { id }, options)),
+	/**
+	 *  The authorized_keys line of server `id`, for a server that takes no passwords; makes the key
+	 *  in the keyring when there is none yet (D51).
+	 */
+	serverSshKeyLine: (id: number, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("server_ssh_key_line", { id }, options)),
+	/**  Finishes a setup by hand once the line is on the server: logs in with the key. */
+	confirmServerSsh: (id: number, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("confirm_server_ssh", { id }, options)),
 };
 
 /** Events */

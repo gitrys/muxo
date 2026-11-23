@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
-import { commands, events, type ServerInput, type ServerState } from "@/bindings";
+import { commands, events, type ServerInput, type ServerState, type SuspendOutcome } from "@/bindings";
 import { messageOf, unwrap } from "@/lib/backend";
 import { statusMap } from "@/lib/servers";
 import { useBackendValue } from "./use-backend-value";
+
+/** What an SSH action ended with, for a line under the server. */
+export type SshReply = { ok: boolean; text: string };
+
+const failed = (e: unknown): SshReply => ({ ok: false, text: messageOf(e) });
 
 /**
  * The servers (D50): the list the backend keeps, whether each is online (first the snapshot,
@@ -54,6 +59,36 @@ export function useServers() {
     add: (server: ServerInput) => list.save(() => commands.addServer(server)),
     update: (id: number, server: ServerInput) => list.save(() => commands.updateServer(id, server)),
     remove: (id: number) => list.save(() => commands.removeServer(id)),
+    /** Sets up suspend by SSH with the password, used once and never kept (D51). */
+    setUp: (id: number, password: string): Promise<SshReply> =>
+      unwrap(() => commands.setUpServerSsh(id, password), "SSH could not be set up").then((done) => {
+        list.replace(done.servers);
+        return { ok: true, text: `Ready: Muxo's key is on the server (host key ${done.fingerprint}).` };
+      }, failed),
+    /** The authorized_keys line, for a server that takes no passwords. */
+    keyLine: (id: number): Promise<SshReply> =>
+      unwrap(() => commands.serverSshKeyLine(id), "The key could not be made").then(
+        (line) => ({ ok: true, text: line }),
+        failed,
+      ),
+    /** Checks the line added by hand and finishes the setup. */
+    confirm: (id: number): Promise<SshReply> =>
+      unwrap(() => commands.confirmServerSsh(id), "The key could not be checked").then((done) => {
+        list.replace(done.servers);
+        return { ok: true, text: `Ready: Muxo's key works (host key ${done.fingerprint}).` };
+      }, failed),
+    test: (id: number): Promise<SshReply> =>
+      unwrap(() => commands.testServerSsh(id), "The SSH test failed").then(
+        (fingerprint) => ({ ok: true, text: `Muxo's key works (host key ${fingerprint}). Suspend is ready.` }),
+        failed,
+      ),
+    reset: (id: number) => list.save(() => commands.resetServerSsh(id)),
+    /** Resolves to the outcome, or to the message why the server did not suspend. */
+    suspend: (id: number): Promise<SuspendOutcome | string> =>
+      unwrap(() => commands.suspendServer(id), "Suspend failed").then(
+        (outcome) => outcome,
+        (e: unknown) => messageOf(e),
+      ),
     /** Resolves to the message when the packet could not be sent, else null. */
     wake: (id: number): Promise<string | null> =>
       unwrap(() => commands.wakeServer(id), "Wake on LAN could not be sent").then(

@@ -104,9 +104,68 @@ pub enum SuspendOutcome {
     ConnectionLost,
 }
 
-/// Sets up suspend for server `id` with the user's `password`, used once and not kept: makes a
-/// key, keeps it in the keyring, appends it to authorized_keys and logs in with it to check.
-/// Returns the server's host key fingerprint ("SHA256:…").
+/// The key of server `id` from the keyring; a new one, kept there first, when there is none.
+/// Returns it and whether it was made now. Without a keyring nothing is made, so nothing on the
+/// server can depend on a key that is lost.
+fn key_of(keys: &SshKeys, server: &Server) -> Result<(PrivateKey, bool), AppError> {
+    if let Some(pem) = keys.get(server.id)? {
+        let key = PrivateKey::from_openssh(pem.as_bytes()).map_err(|e| {
+            AppError::InvalidState(format!(
+                "The SSH key of {} in the keyring cannot be read ({e}). Reset and set it up again.",
+                server.name
+            ))
+        })?;
+        return Ok((key, false));
+    }
+    let mut key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+        .map_err(|e| AppError::Internal(format!("No SSH key could be made: {e}.")))?;
+    key.set_comment(key_comment(server.id));
+    let private = key
+        .to_openssh(LineEnding::LF)
+        .map_err(|e| AppError::Internal(format!("The SSH key could not be written: {e}.")))?;
+    keys.set(server.id, &private)?;
+    Ok((key, true))
+}
+
+fn public_line(server: &Server, key: &PrivateKey) -> Result<String, AppError> {
+    let public = key
+        .public_key()
+        .to_openssh()
+        .map_err(|e| AppError::Internal(format!("The SSH key could not be written: {e}.")))?;
+    Ok(authorized_line(server, &public))
+}
+
+/// The authorized_keys line of server `id`, to add by hand on a server that takes no passwords
+/// over SSH. Makes the key (in the keyring) when there is none yet; [`confirm`] finishes.
+pub fn key_line(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<String, AppError> {
+    let server = ssh_server(servers, id)?;
+    let (key, _) = key_of(keys, &server)?;
+    public_line(&server, &key)
+}
+
+/// Finishes a setup by hand: logs in with the key whose line the user added, remembers the host
+/// key the server shows (first use) and marks the server ready. Returns its fingerprint.
+pub fn confirm(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<String, AppError> {
+    let server = ssh_server(servers, id)?;
+    if keys.get(id)?.is_none() {
+        return Err(AppError::InvalidState(format!(
+            "{} has no key to check yet. Show the line for authorized_keys first.",
+            server.name
+        )));
+    }
+    let (key, _) = key_of(keys, &server)?;
+    let host_key = run(async {
+        let (mut session, seen) = connect(&server).await?;
+        login_with_key(&mut session, &server, Arc::new(key)).await?;
+        let _ = session.disconnect(Disconnect::ByApplication, "", "").await;
+        Ok(seen)
+    })?;
+    mark_ready(servers, &server, &host_key)
+}
+
+/// Sets up suspend for server `id` with the user's `password`, used once and not kept: takes the
+/// server's key (made and kept in the keyring first when there is none), appends it to
+/// authorized_keys and logs in with it to check. Returns the host key fingerprint ("SHA256:…").
 pub fn set_up(
     servers: &SharedServers,
     keys: &SshKeys,
@@ -114,19 +173,9 @@ pub fn set_up(
     password: &str,
 ) -> Result<String, AppError> {
     let server = ssh_server(servers, id)?;
-    let mut key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
-        .map_err(|e| AppError::Internal(format!("No SSH key could be made: {e}.")))?;
-    key.set_comment(key_comment(id));
-    let public = key
-        .public_key()
-        .to_openssh()
-        .map_err(|e| AppError::Internal(format!("The SSH key could not be written: {e}.")))?;
-    let private = key
-        .to_openssh(LineEnding::LF)
-        .map_err(|e| AppError::Internal(format!("The SSH key could not be written: {e}.")))?;
     // Into the keyring first: without one, nothing is changed on the server.
-    keys.set(id, &private)?;
-    let line = authorized_line(&server, &public);
+    let (key, made) = key_of(keys, &server)?;
+    let line = public_line(&server, &key)?;
     let key = Arc::new(key);
     let result = run(async {
         let (mut session, seen) = connect(&server).await?;
@@ -149,19 +198,28 @@ pub fn set_up(
     let host_key = match result {
         Ok(host_key) => host_key,
         Err(e) => {
-            if let Err(forget) = keys.forget(id) {
+            // A key made for this attempt is dropped; one shown before may be on the server.
+            if made && let Err(forget) = keys.forget(id) {
                 log::warn!("The unused SSH key of server {id} stays in the keyring: {forget}");
             }
             return Err(e);
         }
     };
+    mark_ready(servers, &server, &host_key)
+}
+
+fn mark_ready(
+    servers: &SharedServers,
+    server: &Server,
+    host_key: &PublicKey,
+) -> Result<String, AppError> {
     let fingerprint = host_key.fingerprint(HashAlg::Sha256).to_string();
     let openssh = host_key
         .to_openssh()
         .map_err(|e| AppError::Internal(format!("The host key could not be written: {e}.")))?;
     let mut list = lock(servers);
-    list.set_host_key(id, &openssh)?;
-    list.set_ssh_ready(id, true)?;
+    list.set_host_key(server.id, &openssh)?;
+    list.set_ssh_ready(server.id, true)?;
     log::info!("SSH suspend set up for {} ({fingerprint})", server.name);
     Ok(fingerprint)
 }

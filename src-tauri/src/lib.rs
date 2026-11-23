@@ -814,6 +814,37 @@ async fn set_up_server_ssh(
     .await
 }
 
+/// The authorized_keys line of server `id`, for a server that takes no passwords; makes the key
+/// in the keyring when there is none yet (D51).
+#[tauri::command]
+#[specta::specta]
+fn server_ssh_key_line(
+    servers: State<'_, SharedServers>,
+    keys: State<'_, SharedSshKeys>,
+    id: u32,
+) -> Result<String, AppError> {
+    ssh::key_line(&servers, &keys, id)
+}
+
+/// Finishes a setup by hand once the line is on the server: logs in with the key.
+#[tauri::command]
+#[specta::specta]
+async fn confirm_server_ssh(
+    servers: State<'_, SharedServers>,
+    keys: State<'_, SharedSshKeys>,
+    id: u32,
+) -> Result<SshSetUp, AppError> {
+    let (servers, keys) = (Arc::clone(&servers), Arc::clone(&keys));
+    run_blocking("Checking the key", move || {
+        let fingerprint = ssh::confirm(&servers, &keys, id)?;
+        Ok(SshSetUp {
+            servers: servers::lock(&servers).list().to_vec(),
+            fingerprint,
+        })
+    })
+    .await
+}
+
 /// Logs in with Muxo's key without running anything; returns the host key fingerprint.
 #[tauri::command]
 #[specta::specta]
@@ -1682,7 +1713,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_up_server_ssh,
             test_server_ssh,
             suspend_server,
-            reset_server_ssh
+            reset_server_ssh,
+            server_ssh_key_line,
+            confirm_server_ssh
         ])
         .events(collect_events![
             LibraryChanged,

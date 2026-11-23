@@ -34,7 +34,7 @@ import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
 import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
-import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf } from "@/lib/remux-jobs";
+import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf, writingJobs } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -246,6 +246,7 @@ export default function App() {
           )}
           <ServerMenu
             servers={servers}
+            writing={writingJobs(jobs.jobs)}
             onOpenSettings={() => {
               setSettingsPage("servers");
               setTab("settings");

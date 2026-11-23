@@ -451,3 +451,45 @@ fn reset_forgets_the_key_and_suspend_asks_for_a_setup() {
     let asked = message(ssh::suspend(&servers, &keys, id));
     assert!(asked.contains("not set up for NAS yet"), "{asked}");
 }
+
+#[test]
+fn a_line_added_by_hand_is_confirmed_and_reused_by_a_later_setup() {
+    let running = start(&[MethodKind::PublicKey]);
+    let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
+    let keys = SshKeys::new(Arc::new(Vault::new(true)));
+    let asked = message(ssh::confirm(&servers, &keys, id));
+    assert!(asked.contains("Show the line"), "{asked}");
+
+    let line = ssh::key_line(&servers, &keys, id).unwrap();
+    assert!(
+        line.starts_with("restrict,command=\"systemctl suspend\" ssh-ed25519 "),
+        "{line}"
+    );
+    assert_eq!(
+        ssh::key_line(&servers, &keys, id).unwrap(),
+        line,
+        "the same key each time"
+    );
+    // The user adds the line on the server.
+    running
+        .server
+        .recorded
+        .lock()
+        .unwrap()
+        .lines
+        .push(line.clone());
+    let fingerprint = ssh::confirm(&servers, &keys, id).unwrap();
+    assert!(fingerprint.starts_with("SHA256:"));
+    assert!(servers.lock().unwrap().get(id).unwrap().ssh_ready);
+    assert_eq!(
+        ssh::suspend(&servers, &keys, id).unwrap(),
+        SuspendOutcome::Confirmed
+    );
+
+    // A setup by password on another server keeps the key whose line is already out there.
+    let other = start(&[MethodKind::Password, MethodKind::PublicKey]);
+    let (servers, id) = servers_with(other.port, SuspendVia::Polkit);
+    let shown = ssh::key_line(&servers, &keys, id).unwrap();
+    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    assert_eq!(other.server.recorded.lock().unwrap().lines, vec![shown]);
+}
