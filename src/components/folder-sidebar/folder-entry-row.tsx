@@ -1,11 +1,13 @@
 import { Folder } from "lucide-react";
 import type { EntryKind, FolderEntry } from "@/bindings";
+import { appDragSource } from "@/lib/app-drag-source";
+import type { DragItem } from "@/lib/app-drag";
 import { extensionLabel, formatSize, splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import type { Modifiers } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
 // Taken over from MKV Track Worker (folder-sidebar/folder-entry-row.tsx), with Muxo's row styles
-// (file list). Dragging follows in part 2 of D37.
+// (file list). Folders, videos and subtitles can be dragged into the app (D43).
 
 /** Tints from the chart tokens; the label text carries the meaning, the color only helps scanning. */
 const KIND_LABEL_CLASS: Record<Exclude<EntryKind, "directory">, string> = {
@@ -23,9 +25,15 @@ type FolderEntryRowProps = {
   selected: boolean;
   onSelect: (mods: Modifiers) => void;
   onOpen: () => void;
+  /** What a drag from this row carries: the whole selection if the row belongs to it (D43). */
+  getDragItems: () => DragItem[];
 };
 
-export function FolderEntryRow({ entry, optionId, current, selected, onSelect, onOpen }: FolderEntryRowProps) {
+const DRAGGABLE: ReadonlySet<EntryKind> = new Set(["directory", "video", "subtitle"]);
+
+export function FolderEntryRow({ entry, optionId, current, selected, onSelect, onOpen, getDragItems }: FolderEntryRowProps) {
+  // In-app dragging, not the native drag and drop: a native drop got lost on a quick release (D43).
+  const dragSource = DRAGGABLE.has(entry.kind) ? appDragSource(getDragItems) : null;
   const { head, tail } = splitForMiddleTruncation(entry.name);
   // Archives open in a later part (D37); other files are only shown.
   const dimmed = entry.kind === "archive" || entry.kind === "other";
@@ -35,6 +43,7 @@ export function FolderEntryRow({ entry, optionId, current, selected, onSelect, o
       role="option"
       aria-selected={selected}
       title={entry.name}
+      onPointerDown={dragSource?.onPointerDown}
       onClick={(e) => onSelect({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
       // Keeps Shift+click from selecting text.
       onMouseDown={(e) => e.shiftKey && e.preventDefault()}
@@ -43,7 +52,7 @@ export function FolderEntryRow({ entry, optionId, current, selected, onSelect, o
         "flex min-w-0 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-xs select-none",
         selected ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-accent",
         current && "border-primary/50",
-        entry.kind === "directory" ? "cursor-pointer" : "cursor-default",
+        entry.kind === "directory" ? "cursor-pointer" : dragSource ? "cursor-grab" : "cursor-default",
         dimmed && "opacity-60",
       )}
     >

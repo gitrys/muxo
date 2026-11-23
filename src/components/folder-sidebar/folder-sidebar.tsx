@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import type { EntryKind } from "@/bindings";
+import type { DragItem, DragKind } from "@/lib/app-drag";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
 import {
@@ -101,6 +102,14 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
   }, [cursor]);
 
   const isSelected = (path: string) => (selection.ids.size > 0 ? selection.ids.has(path) : path === cursor);
+
+  // A drag carries the whole selection when it starts on a selected row, else just its row (D43).
+  const dragItemsFor = (path: string): DragItem[] => {
+    const paths = selection.ids.size > 1 && selection.ids.has(path) ? selection.ids : new Set([path]);
+    return entries
+      .filter((e) => paths.has(e.path) && (e.kind === "directory" || e.kind === "video" || e.kind === "subtitle"))
+      .map((e) => ({ path: e.path, name: e.name, kind: e.kind as DragKind }));
+  };
   const selectedCount = selection.ids.size > 0 ? selection.ids.size : cursor !== null ? 1 : 0;
 
   const choose = (path: string, mods: Modifiers) => {
@@ -224,6 +233,7 @@ export function FolderSidebar({ state, hidden = false }: FolderSidebarProps) {
               selected={isSelected(entry.path)}
               onSelect={(mods) => choose(entry.path, mods)}
               onOpen={() => state.openEntry(entry)}
+              getDragItems={() => dragItemsFor(entry.path)}
             />
           </div>
         ))}

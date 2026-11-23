@@ -65,7 +65,8 @@
 - [x] ta_07 Performance-Check (Ergebnis: `audit/2026-11-22_ta07_performance.md`; P1-a und P2-a umgesetzt, D36; Messung danach: dieselben 420 Dateien in 6,9 s statt 16,3 s)
 - [ ] Ordner-Seitenleiste (Inventar 2, auf Wunsch vorgezogen, D37)
   - [x] Teil 1: Favoriten, Navigation, Filter, Sortierung, Breite, Einklappen; kein Einfrieren bei schlafenden Laufwerken; Unterordner je Favorit merken; Tippen springt zum Namen
-  - [ ] Teil 2: Ziehen auf Dateiliste, Datei und Spurtabelle; Kontextmenü; Hinzufügen per Doppelklick/Enter und „Add this folder“; passende Untertitel zur offenen Datei hervorheben
+  - [x] Teil 2a: Ziehen auf Dateiliste, Datei und Spurtabelle (D43)
+  - [ ] Teil 2b: Kontextmenü; Hinzufügen per Doppelklick/Enter und „Add this folder“; passende Untertitel zur offenen Datei hervorheben
   - [ ] Teil 3: Ordner beobachten, „neu seit dem letzten Besuch“, Papierkorb; Status der Videos („in der Liste“, „geremuxt“) und „schon hinzugefügt“ bei Untertiteln
   - [ ] Teil 4: Archive (ZIP; RAR und 7z nach Klärung der Lizenz)
 - [ ] Untertitel auf eine Staffel ziehen und den Folgen zuordnen (Inventar 7.2)

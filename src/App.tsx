@@ -3,6 +3,7 @@ import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lu
 import { APP_VERSION, type LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { CopyButton } from "@/components/copy-button";
+import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
@@ -25,6 +26,7 @@ import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
+import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf } from "@/lib/remux-jobs";
@@ -107,7 +109,13 @@ export default function App() {
     : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f)));
   const remuxCount = remuxSelected ? selection.ids.size : remuxTargets.length;
   const reviewCount = remuxTargets.filter(needsReview).length;
+  // A drop from the folder sidebar (D43): videos and folders into the list, subtitles to the file.
+  const applyDrop = (plan: DropPlan) => {
+    if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
+    if (plan.subtitlesTo !== null) void library.addSubtitleFiles(plan.subtitlesTo, plan.subtitles);
+  };
   const fileActions: FileActions = {
+    drop: applyDrop,
     remux: (path) => void remux.remux([path]),
     quickEdit: (path) => void remux.quickEdit([path]),
     cancelJob: (id) => void jobs.cancelJob(id),
@@ -306,6 +314,7 @@ export default function App() {
             onFilter={setFileFilter}
             onAddFiles={() => void library.addFiles().then(showAdded)}
             onAddFolder={() => void library.addFolder().then(showAdded)}
+            onDrop={applyDrop}
           />
         </aside>
         <main
@@ -380,6 +389,7 @@ export default function App() {
         />
       )}
       <Toaster />
+      <AppDragPreview />
     </div>
   );
 }

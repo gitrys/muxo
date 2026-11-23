@@ -7,7 +7,10 @@ import { FileRemuxNotice, QuickEditButton } from "@/components/remux-status";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
+import { appDropZoneRef } from "@/lib/app-drag";
+import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan } from "@/lib/drop-plan";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+import { cn } from "@/lib/utils";
 
 /** Several files selected: what can be done with all of them. */
 export function SelectionDetails({
@@ -65,6 +68,8 @@ export function SelectionDetails({
  * new action changes this type and its two ends, not every component in between.
  */
 export type FileActions = {
+  /** A drop from the folder sidebar (D43). */
+  drop: (plan: DropPlan) => void;
   remux: (path: string) => void;
   /** Writes the proposal into the file itself (Quick-Edit, D28). */
   quickEdit: (path: string) => void;
@@ -102,6 +107,8 @@ type FileDetailsProps = {
 /** The selected file: its path with actions, its original language, then its tracks or why there are none. */
 export function FileDetails({ file, remux, tmdb, removedCollapsed, flagStyle, analysing, actions }: FileDetailsProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
+  // Framed while subtitles dragged from the sidebar would go to this file (D43).
+  const [dropFrame, setDropFrame] = useState(false);
   if (!file) {
     return (
       <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
@@ -110,8 +117,21 @@ export function FileDetails({ file, remux, tmdb, removedCollapsed, flagStyle, an
     );
   }
   const locked = isRemuxing(remux);
+  // Subtitles go to the open file; videos and folders dropped here go into the list.
+  const target = { kind: "file", path: file.path, locked } as const;
+  const dropZone = appDropZoneRef({
+    accepts: (items) => acceptsDrop(dropPlan(items, target)),
+    onOver: (items, isTarget) => {
+      if (isTarget) setDropFrame(dropPlan(items, target).subtitlesTo !== null);
+    },
+    onLeave: () => setDropFrame(false),
+    onDrop: (items) => {
+      setDropFrame(false);
+      actions.drop(dropPlan(items, target));
+    },
+  });
   return (
-    <div className="flex flex-col">
+    <div ref={dropZone} className={cn("flex min-h-full flex-col", dropFrame && DROP_FRAME)}>
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <span className="min-w-0 flex-1 truncate select-text text-xs text-muted-foreground" title={file.path}>
           {file.path}

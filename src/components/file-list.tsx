@@ -25,7 +25,9 @@ import {
 } from "@/lib/file-groups";
 import { FILE_FILTERS, filterCounts, matchesFilter, type FileFilter } from "@/lib/file-filter";
 import { listStatus } from "@/lib/list-status";
-import { isDone, remuxOf } from "@/lib/remux-jobs";
+import { appDropZoneRef } from "@/lib/app-drag";
+import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan, type DropTarget } from "@/lib/drop-plan";
+import { isDone, isRemuxing, remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { tmdbUncertain } from "@/lib/tmdb-match";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
@@ -58,7 +60,12 @@ type FileListProps = {
   onFilter: (filter: FileFilter) => void;
   onAddFiles: () => void;
   onAddFolder: () => void;
+  /** A drop from the folder sidebar (D43): videos and folders into the list, subtitles to a file. */
+  onDrop: (plan: DropPlan) => void;
 };
+
+/** `dropOn` for a drop on the list as such (not on one of its files); no path looks like it. */
+const LIST_DROP = "\u0000list";
 
 /**
  * The files, grouped into movies and series (seasons, episodes), with search and multi-selection
@@ -80,12 +87,35 @@ export function FileList({
   onFilter,
   onAddFiles,
   onAddFolder,
+  onDrop,
 }: FileListProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   // The file the first Delete press was on and how many files it would remove.
   const [armed, setArmed] = useState<{ path: string; count: number } | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
+  // Where a drop from the sidebar would land: LIST_DROP, a file path, or nothing (D43).
+  const [dropOn, setDropOn] = useState<string | null>(null);
+
+  // A drop zone for the list or one file. The frame goes where something lands: on a file only
+  // when subtitles go to it; videos and folders dropped on a file go into the list, so the list
+  // is framed then.
+  const dropZone = (target: DropTarget) =>
+    appDropZoneRef({
+      accepts: (items) => acceptsDrop(dropPlan(items, target)),
+      onOver: (items, isTarget) => {
+        const plan = dropPlan(items, target);
+        const frame = !isTarget || !acceptsDrop(plan) ? null : plan.subtitlesTo ?? LIST_DROP;
+        if (frame !== null) setDropOn(frame);
+        else if (isTarget) setDropOn(null);
+      },
+      onLeave: () => setDropOn(null),
+      onDrop: (items) => {
+        setDropOn(null);
+        onDrop(dropPlan(items, target));
+      },
+    });
+  const listZone = dropZone({ kind: "list" });
 
   const done = useMemo(() => files.filter((f) => isDone(f, remuxJobs.get(f.path))), [files, remuxJobs]);
   // Search and hidden done files first; the chips count these, then their filter applies (D41).
@@ -243,7 +273,7 @@ export function FileList({
 
   if (files.length === 0) {
     return (
-      <div className="flex h-full flex-col">
+      <div ref={listZone} className={cn("flex h-full flex-col", dropOn === LIST_DROP && DROP_FRAME)}>
         {header}
         <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
           No files yet. Add files or a folder, or drop them onto the window.
@@ -259,11 +289,17 @@ export function FileList({
     const isCurrent = file.path === current;
     const inSelection = selection.ids.has(file.path);
     const code = file.series ? episodeCode(file.series) : null;
+    const rowZone = dropZone({
+      kind: "file",
+      path: file.path,
+      locked: isRemuxing(remuxOf(file, remuxJobs.get(file.path))),
+    });
     return (
       <li key={file.path}>
         <button
           type="button"
           ref={(el) => {
+            rowZone(el);
             if (el) rows.current.set(file.path, el);
             else rows.current.delete(file.path);
           }}
@@ -283,6 +319,7 @@ export function FileList({
             "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
             inSelection && "bg-primary/10 hover:bg-primary/15",
             isCurrent && "border-primary/50",
+            dropOn === file.path && DROP_FRAME,
           )}
         >
           <span className="flex items-baseline gap-2">
@@ -302,7 +339,7 @@ export function FileList({
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div ref={listZone} className={cn("flex h-full flex-col", dropOn === LIST_DROP && DROP_FRAME)}>
       {header}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2 outline-hidden" tabIndex={-1} onKeyDown={onListKeyDown}>

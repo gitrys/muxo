@@ -5,8 +5,7 @@
  * converted to Tailwind 4. Rules for using them: docs/style-guide.md.
  *
  * Left out for now (later features, see docs/feature-inventory.md): further colour schemes and the "Custom"
- * scheme (data-font / data-radius / data-pills), scheme previews, --chart-* colours, the subtitle-tab
- * animation and the drag cursor of the folder sidebar.
+ * scheme (data-font / data-radius / data-pills), scheme previews and the subtitle-tab animation.
  */
 
 /* `dark:` applies below an element with the class `dark`. */
@@ -175,6 +174,21 @@
   textarea,
   [contenteditable="true"] {
     @apply select-text;
+  }
+
+  /* While dragging inside the app (D43, lib/app-drag.ts): no text selection, and the cursor says
+     whether the place under it takes the drop. */
+  html[data-app-drag],
+  html[data-app-drag] * {
+    @apply select-none;
+  }
+  html[data-app-drag="accept"],
+  html[data-app-drag="accept"] * {
+    cursor: grabbing !important;
+  }
+  html[data-app-drag="reject"],
+  html[data-app-drag="reject"] * {
+    cursor: not-allowed !important;
   }
 
   /* Thin scrollbars, same rules as the old app. Engines that support scrollbar-width / scrollbar-color (current

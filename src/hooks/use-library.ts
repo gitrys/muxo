@@ -266,6 +266,22 @@ export function useLibrary() {
   }, []);
 
   /** Adds subtitle files to the file `path` (D34): chosen in the dialog, copied and read by the backend. */
+  /** Adds subtitle files to the listed file `path` (D34): from the dialog or dragged from the sidebar (D43). */
+  const addSubtitleFiles = useCallback(async (path: string, files: string[]) => {
+    if (files.length === 0) return;
+    setError(null);
+    try {
+      const result = await commands.addSubtitles(path, files);
+      if (result.status === "ok") {
+        showToast(describeSubtitlesAdded(result.data), result.data.failed.length > 0 ? "warning" : "info");
+      } else {
+        setError(result.error.message);
+      }
+    } catch (e: unknown) {
+      setError(`Adding the subtitles failed: ${String(e)}`);
+    }
+  }, []);
+
   const addSubtitles = useCallback(async (path: string) => {
     setError(null);
     let picked: string | string[] | null;
@@ -281,19 +297,8 @@ export function useLibrary() {
       return;
     }
     if (picked === null) return;
-    const files = Array.isArray(picked) ? picked : [picked];
-    if (files.length === 0) return;
-    try {
-      const result = await commands.addSubtitles(path, files);
-      if (result.status === "ok") {
-        showToast(describeSubtitlesAdded(result.data), result.data.failed.length > 0 ? "warning" : "info");
-      } else {
-        setError(result.error.message);
-      }
-    } catch (e: unknown) {
-      setError(`Adding the subtitles failed: ${String(e)}`);
-    }
-  }, []);
+    await addSubtitleFiles(path, Array.isArray(picked) ? picked : [picked]);
+  }, [addSubtitleFiles]);
 
   /** Takes an added subtitle away; Muxo's copy goes, the file on disk stays. */
   const removeSubtitle = useCallback(async (path: string, trackId: number) => {
@@ -334,6 +339,7 @@ export function useLibrary() {
     revertEdits,
     revealFile,
     addSubtitles,
+    addSubtitleFiles,
     removeSubtitle,
   };
 }
