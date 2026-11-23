@@ -2,22 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, FilePlus, FolderPlus, FolderTree, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import { APP_VERSION, type LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
-import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { CopyButton } from "@/components/copy-button";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar } from "@/components/folder-sidebar/folder-sidebar";
-import { RemuxBanner, RemuxBar } from "@/components/remux-status";
+import { RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
-import { TmdbKeyHint, TmdbStatus } from "@/components/tmdb-status";
 import { ToolsPanel } from "@/components/tools-panel";
 import { Button } from "@/components/ui/button";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
+import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
 import { useRemuxFinished } from "@/hooks/use-remux-finished";
@@ -25,6 +24,7 @@ import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
+import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 export default function App() {
   const library = useLibrary();
   const folders = useFolderSidebar();
-  const { files, error, analysisMs, addPaths } = library;
+  const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -79,21 +79,14 @@ export default function App() {
   const rules = useRules();
   const tmdb = useTmdb();
   const appearance = useAppearance();
-  // The hint about a missing TMDB key, until dismissed in this session.
-  const [tmdbHintDismissed, setTmdbHintDismissed] = useState(false);
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
-  const [renderMs, setRenderMs] = useState<number | null>(null);
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
   const analysisJob = latestAnalysis(jobs.jobs);
   // Without the job system (jobs.error) the analysis runs on a thread and cannot be watched.
   const analysing = isActive(analysisJob) || jobs.error !== null;
   const pendingCount = files.filter((f) => f.status.status === "pending").length;
-  const trackCount = files.reduce(
-    (sum, file) => sum + (file.status.status === "ready" ? file.status.tracks.length : 0),
-    0,
-  );
   const remux = useRemux();
   const { openOutputDir } = remux;
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
@@ -134,13 +127,37 @@ export default function App() {
   };
 
   function changeSelection(path: string | null, next: MultiSelection) {
-    // Time until the next frame is painted with the new table (two frames: commit, then paint).
-    const start = performance.now();
     setView("files");
     setSelectedPath(path);
     setSelection(next);
-    requestAnimationFrame(() => requestAnimationFrame(() => setRenderMs(performance.now() - start)));
   }
+
+  // Notices instead of banners, so nothing above the list moves (D38). Each goes by itself once
+  // its reason is gone; closed by hand, it comes back only with a new occurrence.
+  const retryJob = (id: number) => void jobs.retryJob(id);
+  useNotice(analysisStoppedNotice(jobs.jobs, pendingCount, retryJob));
+  useNotice(tmdbStoppedNotice(jobs.jobs, retryJob));
+  useNotice(
+    tmdb.status?.state === "none" && files.length > 0
+      ? {
+          key: "tmdb-key",
+          text: "Muxo can look up the original language of films and series on TMDB. It needs your own free API key.",
+          tone: "info",
+          action: { label: "Add a key", run: fileActions.openTmdbSettings },
+        }
+      : null,
+  );
+  const missingTools = tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ");
+  useNotice(
+    missingTools !== ""
+      ? {
+          key: `tools-${missingTools}`,
+          text: `Missing tools: ${missingTools}. Files cannot be analysed or changed completely without them.`,
+          tone: "warning",
+          action: { label: "Show tools", run: () => setView("tools") },
+        }
+      : null,
+  );
 
   return (
     <div className="relative flex h-screen flex-col">
@@ -254,31 +271,6 @@ export default function App() {
       {/* What concerns the file list shows with it, in Main only. */}
       {tab === "main" && (
         <>
-          <AnalysisStatus
-            job={analysisJob}
-            pending={pendingCount}
-            onCancel={(id) => void jobs.cancelJob(id)}
-            onRetry={(id) => void jobs.retryJob(id)}
-          />
-
-          <RemuxBanner jobs={jobs.jobs} onCancel={(id) => void jobs.cancelJob(id)} />
-
-          <TmdbStatus
-            jobs={jobs.jobs}
-            onCancel={(id) => void jobs.cancelJob(id)}
-            onRetry={(id) => void jobs.retryJob(id)}
-          />
-
-          {tmdb.status?.state === "none" && files.length > 0 && !tmdbHintDismissed && (
-            <TmdbKeyHint
-              onOpenSettings={() => {
-                setSettingsPage("tmdb");
-                setTab("settings");
-              }}
-              onDismiss={() => setTmdbHintDismissed(true)}
-            />
-          )}
-
           {remux.error && (
             <div
               role="alert"
@@ -290,22 +282,6 @@ export default function App() {
             </div>
           )}
 
-          {tools.missing.length > 0 && view !== "tools" && (
-            <div
-              role="status"
-              className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
-            >
-              <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
-              <span>
-                Missing tools:{" "}
-                {tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ")}. Files
-                cannot be analysed or changed completely without them.
-              </span>
-              <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => setView("tools")}>
-                Show tools
-              </Button>
-            </div>
-          )}
 
           {error && (
             <div
@@ -412,17 +388,8 @@ export default function App() {
           onChooseOutputDir={() => void remux.chooseOutputDir()}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
-          measurements={
-            <>
-              <span>{files.length} files</span>
-              <span aria-hidden>·</span>
-              <span>{trackCount} tracks</span>
-              <span aria-hidden>·</span>
-              <span>Analysis: {analysisMs === null ? "–" : `${Math.round(analysisMs)} ms`}</span>
-              <span aria-hidden>·</span>
-              <span>Table shown after: {renderMs === null ? "–" : `${Math.round(renderMs)} ms`}</span>
-            </>
-          }
+          activities={activities(jobs.jobs)}
+          onCancel={(id) => void jobs.cancelJob(id)}
         />
       )}
       <Toaster />
@@ -430,7 +397,7 @@ export default function App() {
   );
 }
 
-/** Tool state at a glance; the button text says the same in words. */
+/** Tool state at a glance; the title and a screen-reader text say it in words. */
 function ToolsIcon({ checking, missing, warning }: { checking: boolean; missing: boolean; warning: boolean }) {
   if (checking) return <LoaderCircle className="animate-spin" aria-hidden />;
   if (missing) return <CircleAlert className="text-destructive" aria-hidden />;

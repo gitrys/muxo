@@ -21,6 +21,7 @@ import {
   seasonLabel,
   visibleOrder,
 } from "@/lib/file-groups";
+import { listStatus } from "@/lib/list-status";
 import { isDone, needsReview, remuxOf } from "@/lib/remux-jobs";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { tmdbUncertain } from "@/lib/tmdb-match";
@@ -80,7 +81,6 @@ export function FileList({
   const rows = useRef(new Map<string, HTMLButtonElement>());
 
   const done = useMemo(() => files.filter((f) => isDone(f, remuxJobs.get(f.path))), [files, remuxJobs]);
-  const reviewCount = useMemo(() => files.filter(needsReview).length, [files]);
   const shown = useMemo(() => {
     const hidden = showDone ? new Set<string>() : new Set(done.map((f) => f.path));
     return files.filter(
@@ -88,6 +88,15 @@ export function FileList({
     );
   }, [files, query, done, showDone, onlyReview]);
   const groups = useMemo(() => groupFiles(shown), [shown]);
+  const status = listStatus({
+    total: files.length,
+    shown: shown.length,
+    searching: query.trim() !== "",
+    onlyReview,
+    selected: selection.ids.size,
+    done: done.length,
+    showDone,
+  });
   const order = useMemo(() => visibleOrder(groups, collapsed), [groups, collapsed]);
 
   useEffect(() => {
@@ -226,29 +235,6 @@ export function FileList({
             className="h-8 w-full rounded-md border bg-background pr-2.5 pl-8 text-sm placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           />
         </label>
-        {(reviewCount > 0 || onlyReview) && (
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={onlyReview}
-            title="Files with a kept track without a language or an uncertain TMDB match"
-            onClick={onToggleOnlyReview}
-            className={cn("h-7 justify-start px-2 text-xs tabular-nums", onlyReview ? "bg-accent" : "text-warning")}
-          >
-            <TriangleAlert aria-hidden />
-            {onlyReview ? `Showing ${reviewCount} that need review · Show all` : `Needs review · ${reviewCount}`}
-          </Button>
-        )}
-        {(query.trim() !== "" || selection.ids.size > 1) && (
-          <p className="flex gap-2 px-0.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            {query.trim() !== "" && (
-              <span>
-                {shown.length} of {files.length} files
-              </span>
-            )}
-            {selection.ids.size > 1 && <span>{selection.ids.size} selected</span>}
-          </p>
-        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -309,32 +295,46 @@ export function FileList({
         ))}
       </div>
 
-      {done.length > 0 && (
-        <div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-          <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-          <span className="min-w-0 flex-1 tabular-nums" aria-live="polite">
-            {done.length} done{showDone ? "" : " · hidden"}
-          </span>
+      {/* Always there with the same height, so nothing in the list moves when it changes (D38). */}
+      <div className="flex h-11 shrink-0 items-center gap-1 border-t px-3 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate tabular-nums" aria-live="polite" title={status}>
+          {status}
+        </span>
+        {onlyReview && (
           <Button
             size="sm"
             variant="ghost"
-            className="h-7 px-2 text-xs"
-            aria-pressed={showDone}
-            onClick={onToggleShowDone}
+            className="h-7 shrink-0 px-2 text-xs"
+            aria-pressed={onlyReview}
+            title="Shows every file again, not only those that need review"
+            onClick={onToggleOnlyReview}
           >
-            {showDone ? "Hide done" : "Show done"}
+            Show all
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            title="Takes the done files out of the list; the files on disk stay"
-            onClick={() => onClearDone(done.map((f) => f.path))}
-          >
-            Clear done
-          </Button>
-        </div>
-      )}
+        )}
+        {done.length > 0 && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              aria-pressed={showDone}
+              onClick={onToggleShowDone}
+            >
+              {showDone ? "Hide done" : "Show done"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              title="Takes the done files out of the list; the files on disk stay"
+              onClick={() => onClearDone(done.map((f) => f.path))}
+            >
+              Clear done
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

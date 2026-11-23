@@ -1,0 +1,109 @@
+/**
+ * What runs in the background and what stopped (D38): the bar at the bottom of Main shows what
+ * runs, a toast tells what stopped. Derived from the jobs the backend sends, nothing kept here.
+ */
+import { JOB_KINDS, type Job_Serialize } from "@/bindings";
+import { remuxBatch } from "@/lib/remux-jobs";
+import type { Notice } from "@/lib/toasts";
+
+/** The newest analysis job, if any (the backend sends jobs newest first). */
+export function latestAnalysis(jobs: Job_Serialize[]): Job_Serialize | undefined {
+  return jobs.find((job) => job.kind === JOB_KINDS.analysis);
+}
+
+/** The newest TMDB lookup, if any. */
+export function latestTmdbLookup(jobs: Job_Serialize[]): Job_Serialize | undefined {
+  return jobs.find((job) => job.kind === JOB_KINDS.tmdbLookup);
+}
+
+export function isActive(job: Job_Serialize | undefined): boolean {
+  return job !== undefined && (job.state === "queued" || job.state === "running");
+}
+
+function isStopped(job: Job_Serialize): boolean {
+  return job.state === "cancelled" || job.state === "failed" || job.state === "interrupted";
+}
+
+/** One running piece of work, as the bottom bar shows it. */
+export type Activity = {
+  key: "remux" | "analysis" | "tmdb";
+  /** "Remuxing 2 of 5 files", "Analysis", "TMDB lookup". */
+  label: string;
+  /** What it does now, e.g. "Analysed 120 of 451 files"; null when nothing more is known. */
+  detail: string | null;
+  /** 0 to 1; null when unknown. */
+  progress: number | null;
+  /** The jobs "Cancel" stops. */
+  cancel: number[];
+};
+
+function waitingOr(job: Job_Serialize, fallback: string): string {
+  return job.state === "queued" ? "Waiting…" : (job.message ?? fallback);
+}
+
+/** What runs now, in this order: remux, analysis, TMDB lookup. */
+export function activities(jobs: Job_Serialize[]): Activity[] {
+  const running: Activity[] = [];
+  const batch = remuxBatch(jobs);
+  if (batch !== null) {
+    const current = Math.min(batch.ended + 1, batch.total);
+    running.push({
+      key: "remux",
+      label: `Remuxing ${current} of ${batch.total} ${batch.total === 1 ? "file" : "files"}`,
+      detail: batch.running?.message ?? "Waiting…",
+      progress: batch.progress,
+      cancel: batch.active,
+    });
+  }
+  const analysis = latestAnalysis(jobs);
+  if (analysis !== undefined && isActive(analysis)) {
+    running.push({
+      key: "analysis",
+      label: "Analysis",
+      detail: waitingOr(analysis, "Starting…"),
+      progress: analysis.progress,
+      cancel: [analysis.id],
+    });
+  }
+  const tmdb = latestTmdbLookup(jobs);
+  if (tmdb !== undefined && isActive(tmdb)) {
+    running.push({
+      key: "tmdb",
+      label: "TMDB lookup",
+      detail: waitingOr(tmdb, "Starting…"),
+      progress: tmdb.progress,
+      cancel: [tmdb.id],
+    });
+  }
+  return running;
+}
+
+/** After an analysis that stopped with files left unanalysed: a notice with Retry. */
+export function analysisStoppedNotice(
+  jobs: Job_Serialize[],
+  pending: number,
+  onRetry: (id: number) => void,
+): Notice | null {
+  const job = latestAnalysis(jobs);
+  if (job === undefined || !isStopped(job) || pending === 0) return null;
+  const files = `${pending} ${pending === 1 ? "file is" : "files are"} not analysed`;
+  return {
+    key: `analysis-${job.id}-${job.state}`,
+    text: job.state === "failed" && job.error ? `Analysis stopped: ${files}. ${job.error}` : `Analysis stopped: ${files}.`,
+    tone: "warning",
+    action: { label: "Retry", run: () => onRetry(job.id) },
+  };
+}
+
+/** After a TMDB lookup that failed or was interrupted: a notice with Retry (D29). */
+export function tmdbStoppedNotice(jobs: Job_Serialize[], onRetry: (id: number) => void): Notice | null {
+  const job = latestTmdbLookup(jobs);
+  if (job === undefined || (job.state !== "failed" && job.state !== "interrupted")) return null;
+  const what = "TMDB lookup stopped; the remaining files keep the language from the file.";
+  return {
+    key: `tmdb-${job.id}-${job.state}`,
+    text: job.error ? `${what} ${job.error}` : what,
+    tone: "warning",
+    action: { label: "Retry", run: () => onRetry(job.id) },
+  };
+}

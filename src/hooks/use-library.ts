@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   commands,
@@ -14,10 +14,6 @@ import {
 import { showToast } from "@/lib/toasts";
 
 const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null };
-
-function isSettled(snapshot: LibrarySnapshot_Serialize): boolean {
-  return snapshot.files.every((file) => file.status.status !== "pending");
-}
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -77,17 +73,8 @@ export function describeReanalysed(queued: number, requested: number): string {
 export function useLibrary() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot_Serialize>(EMPTY);
   const [error, setError] = useState<string | null>(null);
-  const [analysisMs, setAnalysisMs] = useState<number | null>(null);
-  // Start of the last "add", to measure how long the analysis took.
-  const analysisStart = useRef<number | null>(null);
 
-  const apply = useCallback((next: LibrarySnapshot_Serialize) => {
-    setSnapshot(next);
-    if (analysisStart.current !== null && isSettled(next)) {
-      setAnalysisMs(performance.now() - analysisStart.current);
-      analysisStart.current = null;
-    }
-  }, []);
+  const apply = useCallback((next: LibrarySnapshot_Serialize) => setSnapshot(next), []);
 
   useEffect(() => {
     let active = true;
@@ -128,19 +115,14 @@ export function useLibrary() {
   const addPaths = useCallback(async (paths: string[]): Promise<string | null> => {
     if (paths.length === 0) return null;
     setError(null);
-    analysisStart.current = performance.now();
-    setAnalysisMs(null);
     try {
       const result = await commands.addPaths(paths);
       if (result.status === "ok") {
         showToast(describeAdded(result.data), result.data.skipped.length > 0 ? "warning" : "info");
-        if (result.data.added === 0) analysisStart.current = null;
         return result.data.firstAdded;
       }
-      analysisStart.current = null;
       setError(result.error.message);
     } catch (e: unknown) {
-      analysisStart.current = null;
       setError(`Adding failed: ${String(e)}`);
     }
     return null;
@@ -207,19 +189,14 @@ export function useLibrary() {
   const reanalyzeFiles = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
     setError(null);
-    analysisStart.current = performance.now();
-    setAnalysisMs(null);
     try {
       const result = await commands.reanalyzeFiles(paths);
       if (result.status === "ok") {
         showToast(describeReanalysed(result.data, paths.length), result.data === 0 ? "warning" : "info");
-        if (result.data === 0) analysisStart.current = null;
       } else {
-        analysisStart.current = null;
         setError(result.error.message);
       }
     } catch (e: unknown) {
-      analysisStart.current = null;
       setError(`Re-analysing failed: ${String(e)}`);
     }
   }, []);
@@ -344,7 +321,6 @@ export function useLibrary() {
     warning: snapshot.warning,
     rulesNotice: snapshot.rulesNotice,
     error,
-    analysisMs,
     addPaths,
     addFolder,
     addFiles,

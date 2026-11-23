@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   CircleAlert,
   CircleCheck,
@@ -11,10 +11,11 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import type { Job_Serialize, QuickEdit_Serialize } from "@/bindings";
+import type { QuickEdit_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
-import { QUICK_EDIT_BLOCKER_TEXT, isQuickEdit, remuxBatch, type FileRemux } from "@/lib/remux-jobs";
+import type { Activity } from "@/lib/activity";
+import { QUICK_EDIT_BLOCKER_TEXT, isQuickEdit, type FileRemux } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
 function ProgressBar({ value, label }: { value: number | null; label: string }) {
@@ -36,39 +37,40 @@ function ProgressBar({ value, label }: { value: number | null; label: string }) 
   );
 }
 
-/** The remux jobs running now, as one batch: "Remuxing 2 of 5 files", with "Cancel all". */
-export function RemuxBanner({ jobs, onCancel }: { jobs: Job_Serialize[]; onCancel: (id: number) => void }) {
-  const batch = remuxBatch(jobs);
-  if (batch === null) return null;
-  const current = Math.min(batch.ended + 1, batch.total);
+/**
+ * One piece of work running now, in the bottom bar (D38): "Analysis · Analysed 120 of 451 files",
+ * a short bar and Cancel. Inside the bar, so nothing above moves while it comes and goes.
+ */
+function ActivityPart({ activity, onCancel }: { activity: Activity; onCancel: (id: number) => void }) {
   return (
-    <div className="mx-4 mt-3 flex flex-col gap-1.5 rounded-lg border px-3 py-2" aria-live="polite">
-      <div className="flex items-center gap-2 text-sm">
-        <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden />
-        <span className="font-medium tabular-nums">
-          Remuxing {current} of {batch.total} {batch.total === 1 ? "file" : "files"}
+    <span className="flex min-w-0 items-center gap-1.5">
+      <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+      <span className="shrink-0 font-medium text-foreground tabular-nums">{activity.label}</span>
+      {activity.detail && (
+        <span className="min-w-0 truncate tabular-nums" title={activity.detail}>
+          {activity.detail}
         </span>
-        <span className="min-w-0 truncate text-muted-foreground tabular-nums">
-          {batch.running?.message ?? "Waiting…"}
-        </span>
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-auto shrink-0"
-          onClick={() => batch.active.forEach((id) => onCancel(id))}
-        >
-          <X aria-hidden />
-          Cancel all
-        </Button>
-      </div>
-      <ProgressBar value={batch.progress} label="Remux progress" />
-    </div>
+      )}
+      <span className="w-16 shrink-0">
+        <ProgressBar value={activity.progress} label={`${activity.label} progress`} />
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-7 shrink-0 px-2 text-xs"
+        onClick={() => activity.cancel.forEach((id) => onCancel(id))}
+        aria-label={`Cancel ${activity.label}`}
+      >
+        <X aria-hidden />
+        {activity.cancel.length > 1 ? "Cancel all" : "Cancel"}
+      </Button>
+    </span>
   );
 }
 
 /**
- * The bar at the bottom of Main: the output folder with "Change…", the remux button, and the
- * measurements of the feasibility test (D14) on the left.
+ * The bar at the bottom of Main: on the left what runs now (remux, analysis, TMDB lookup, D38),
+ * then the output folder with "Change…" and the remux button. Its height never changes.
  */
 export function RemuxBar({
   outputDir,
@@ -76,7 +78,8 @@ export function RemuxBar({
   reviewCount,
   selected,
   oneOpen,
-  measurements,
+  activities,
+  onCancel,
   onChooseOutputDir,
   onOpenOutputDir,
   onRemux,
@@ -91,7 +94,9 @@ export function RemuxBar({
   selected: boolean;
   /** One file is open in the details, which has its own Remux: the button says "all" (ta_01). */
   oneOpen: boolean;
-  measurements: ReactNode;
+  /** What runs now; nothing shown when empty. */
+  activities: Activity[];
+  onCancel: (id: number) => void;
   onChooseOutputDir: () => void;
   onOpenOutputDir: () => void;
   onRemux: () => void;
@@ -100,8 +105,12 @@ export function RemuxBar({
 }) {
   return (
     <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground">
-      <span className="flex items-center gap-3 tabular-nums">{measurements}</span>
-      <span className="ml-auto flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-4" aria-live="polite">
+        {activities.map((activity) => (
+          <ActivityPart key={activity.key} activity={activity} onCancel={onCancel} />
+        ))}
+      </div>
+      <span className="flex min-w-0 shrink items-center gap-1.5">
         <span className="shrink-0">Output folder:</span>
         {outputDir === null ? (
           <span className="italic">not chosen</span>

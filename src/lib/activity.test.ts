@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+import { JOB_KINDS, type Job_Serialize, type JobState } from "@/bindings";
+import { activities, analysisStoppedNotice, tmdbStoppedNotice } from "./activity";
+
+function job(id: number, kind: string, state: JobState, extra: Partial<Job_Serialize> = {}): Job_Serialize {
+  return {
+    id,
+    kind,
+    title: kind,
+    subject: null,
+    state,
+    progress: null,
+    message: null,
+    error: null,
+    attempts: 1,
+    createdAt: id,
+    updatedAt: id,
+    ...extra,
+  };
+}
+
+describe("activities", () => {
+  it("is empty while nothing runs", () => {
+    expect(activities([])).toEqual([]);
+    expect(activities([job(1, JOB_KINDS.analysis, "succeeded"), job(2, JOB_KINDS.tmdbLookup, "failed")])).toEqual([]);
+  });
+
+  it("lists remux, analysis and TMDB lookup in this order, with progress and what Cancel stops", () => {
+    const jobs = [
+      job(9, JOB_KINDS.tmdbLookup, "queued"),
+      job(8, JOB_KINDS.analysis, "running", { progress: 0.25, message: "Analysed 1 of 4 files" }),
+      job(7, JOB_KINDS.remux, "queued", { subject: "b" }),
+      job(6, JOB_KINDS.remux, "running", { subject: "a", progress: 0.5, message: "Muxing" }),
+    ];
+    const shown = activities(jobs);
+    expect(shown.map((a) => a.key)).toEqual(["remux", "analysis", "tmdb"]);
+    expect(shown[0]).toMatchObject({ label: "Remuxing 1 of 2 files", detail: "Muxing", progress: 0.25 });
+    expect([...shown[0].cancel].sort()).toEqual([6, 7]);
+    expect(shown[1]).toMatchObject({ detail: "Analysed 1 of 4 files", progress: 0.25, cancel: [8] });
+    expect(shown[2]).toMatchObject({ detail: "Waiting…", progress: null, cancel: [9] });
+  });
+
+  it("looks only at the newest analysis", () => {
+    const jobs = [job(5, JOB_KINDS.analysis, "succeeded"), job(4, JOB_KINDS.analysis, "running")];
+    expect(activities(jobs)).toEqual([]);
+  });
+});
+
+describe("notices of stopped work", () => {
+  it("tells about a stopped analysis that left files, with Retry for that job", () => {
+    const retry = vi.fn();
+    const jobs = [job(3, JOB_KINDS.analysis, "failed", { error: "mkvmerge is missing." })];
+    const notice = analysisStoppedNotice(jobs, 2, retry);
+    expect(notice?.text).toBe("Analysis stopped: 2 files are not analysed. mkvmerge is missing.");
+    notice?.action?.run();
+    expect(retry).toHaveBeenCalledWith(3);
+    // Nothing left to analyse, or the analysis runs again: no notice.
+    expect(analysisStoppedNotice(jobs, 0, retry)).toBeNull();
+    expect(analysisStoppedNotice([job(4, JOB_KINDS.analysis, "queued"), ...jobs], 2, retry)).toBeNull();
+  });
+
+  it("gives each stopped job its own key, so a new failure shows again", () => {
+    const first = analysisStoppedNotice([job(3, JOB_KINDS.analysis, "cancelled")], 1, () => {});
+    const next = analysisStoppedNotice([job(5, JOB_KINDS.analysis, "cancelled")], 1, () => {});
+    expect(first?.key).not.toBe(next?.key);
+  });
+
+  it("tells about a failed or interrupted TMDB lookup, not about a cancelled one", () => {
+    const failed = tmdbStoppedNotice([job(2, JOB_KINDS.tmdbLookup, "failed", { error: "The key was rejected." })], () => {});
+    expect(failed?.text).toContain("The key was rejected.");
+    expect(tmdbStoppedNotice([job(2, JOB_KINDS.tmdbLookup, "interrupted")], () => {})).not.toBeNull();
+    expect(tmdbStoppedNotice([job(2, JOB_KINDS.tmdbLookup, "cancelled")], () => {})).toBeNull();
+  });
+});
