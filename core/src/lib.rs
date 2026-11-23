@@ -10,6 +10,7 @@ pub mod edits;
 mod error;
 pub mod external;
 pub mod ffprobe;
+pub mod folders;
 pub mod jobs;
 pub mod language;
 pub mod library;

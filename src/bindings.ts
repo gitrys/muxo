@@ -142,6 +142,27 @@ export const commands = {
 	 *  the frontend.
 	 */
 	openOutputDir: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_output_dir", undefined, options)),
+	/**  The favorite folders of the sidebar, in the order the user chose (D37). */
+	favoriteFolders: (options?: InvokeOptions) => typedError<Favorite[], AppError>(__TAURI_INVOKE("favorite_folders", undefined, options)),
+	/**  Adds a folder chosen in the dialog as the last favorite; returns all favorites. */
+	addFavoriteFolder: (path: string, options?: InvokeOptions) => typedError<Favorite[], AppError>(__TAURI_INVOKE("add_favorite_folder", { path }, options)),
+	renameFavoriteFolder: (id: number, label: string, options?: InvokeOptions) => typedError<Favorite[], AppError>(__TAURI_INVOKE("rename_favorite_folder", { id, label }, options)),
+	moveFavoriteFolder: (id: number, direction: MoveDirection, options?: InvokeOptions) => typedError<Favorite[], AppError>(__TAURI_INVOKE("move_favorite_folder", { id, direction }, options)),
+	/**  Takes a folder out of the favorites; the folder itself stays. */
+	removeFavoriteFolder: (id: number, options?: InvokeOptions) => typedError<Favorite[], AppError>(__TAURI_INVOKE("remove_favorite_folder", { id }, options)),
+	/**
+	 *  One folder of favorite `id` (`relPath` inside it, "" for the favorite). Reads on a background
+	 *  thread with a time limit, so a sleeping drive never stops the window (D37).
+	 */
+	listFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<FavoriteListing, AppError>(__TAURI_INVOKE("list_favorite_folder", { id, relPath }, options)),
+	/**  Shows an entry of a favorite in the file manager. */
+	revealFavoriteEntry: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_favorite_entry", { id, relPath }, options)),
+	/**  Opens a folder of a favorite in the file manager. */
+	openFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_favorite_folder", { id, relPath }, options)),
+	/**  How the folder sidebar looks (D37). */
+	folderSidebar: (options?: InvokeOptions) => typedError<FolderSidebar_Serialize, AppError>(__TAURI_INVOKE("folder_sidebar", undefined, options)),
+	/**  Saves it; returns it as kept (width within bounds, valid kinds). */
+	setFolderSidebar: (sidebar: FolderSidebar_Deserialize, options?: InvokeOptions) => typedError<FolderSidebar_Serialize, AppError>(__TAURI_INVOKE("set_folder_sidebar", { sidebar }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -315,6 +336,8 @@ export type Decision_Serialize = {
 	manual: boolean,
 };
 
+export type EntryKind = "directory" | "video" | "subtitle" | "archive" | "other";
+
 /**
  *  What the folder search leaves out (Inventar 1.2, D31): subfolders and files whose name matches
  *  an entry. An entry is compared with the whole name, without case; `*` stands for any number of
@@ -369,6 +392,23 @@ export type ExternalSource_Serialize = {
 	missing: boolean,
 };
 
+export type Favorite = {
+	id: number,
+	label: string,
+	path: string,
+	/**  The folder inside it that was open last (idea 4 of D37); "" for the favorite itself. */
+	lastRelPath: string,
+};
+
+/**  One folder of a favorite, as the window shows it. */
+export type FavoriteListing = {
+	favoriteId: number,
+	/**  The folder inside the favorite, written the same way every time; "" for the favorite. */
+	relPath: string,
+	entries: FolderEntry[],
+	truncated: boolean,
+};
+
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
 
 export type FileStatus_Deserialize = 
@@ -402,6 +442,44 @@ tracks: Track_Serialize[];
 proposal: Proposal_Serialize } | { status: "failed"; error: AppError } | 
 /**  The file no longer exists at its path (found on start); it stays until the user removes it. */
 { status: "missing" };
+
+export type FolderEntry = {
+	name: string,
+	/**  Inside the favorite, with the system's separator. */
+	relPath: string,
+	/**  The full path, e.g. to add the file to the list. */
+	path: string,
+	kind: EntryKind,
+	/**  Bytes; 0 for folders and when unknown. */
+	size: number | null,
+	/**  Milliseconds since 1970-01-01 UTC; 0 when unknown. */
+	modifiedMs: number | null,
+};
+
+/**  How the sidebar looks; kept in the settings. */
+export type FolderSidebar = FolderSidebar_Serialize | FolderSidebar_Deserialize;
+
+/**  How the sidebar looks; kept in the settings. */
+export type FolderSidebar_Deserialize = {
+	/**  Shown, or only the narrow rail. */
+	open: boolean,
+	width: number,
+	visibleKinds: EntryKind[],
+	sort: SortMode,
+	/**  The favorite open last. */
+	activeFavorite?: number | null,
+};
+
+/**  How the sidebar looks; kept in the settings. */
+export type FolderSidebar_Serialize = {
+	/**  Shown, or only the narrow rail. */
+	open: boolean,
+	width: number,
+	visibleKinds: EntryKind[],
+	sort: SortMode,
+	/**  The favorite open last. */
+	activeFavorite: number | null,
+};
 
 /**  A subtitle with far fewer entries than the longest one it is compared with is likely forced. */
 export type ForcedByCues = {
@@ -1009,6 +1087,12 @@ export type SkippedRemux = {
 	name: string,
 	reason: string,
 };
+
+export type SortMode = 
+/**  Folders first, then by name. */
+"name" | 
+/**  Folders first, then the most recently changed file first. */
+"newest";
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */
 export type SubtitleDuplicates = {

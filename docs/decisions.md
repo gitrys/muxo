@@ -631,3 +631,23 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Fertige Jobs jenseits der neuesten 200 verschwinden aus der Jobliste. „Done“ einer Datei bleibt, es steht in der Liste, nicht im Job.
   - `JobsChanged` sendet weiter bei jedem Fortschrittsschritt alle Jobs; die Tabelle bleibt aber klein.
   - Die Job-Kinds bauen ihren Snapshot weiter unter dem Lock (einige ms je Datei bei großen Listen); ihn wegzulassen ändert die Schnittstelle von vier Kinds und bleibt offen.
+
+## D37 – Ordner-Seitenleiste, Teil 1: Favoriten und Navigation
+
+*2026-11-23*
+
+- **Anlass:** Der Nutzer will Muxo erst benutzen, wenn es kann, was die alte App konnte, und hat dafür die Ordner-Seitenleiste vorgezogen (Inventar 2, im Brief unter „Soll später kommen“). Sie kommt in Teilen: 1 Favoriten und Navigation; 2 Ziehen auf Dateiliste, Datei und Spurtabelle, Kontextmenü; 3 Beobachten, „neu seit dem letzten Besuch“, Status der Dateien, Papierkorb; 4 Archive. Untertitel einer Staffel zuordnen (7.2) ist eigenständig.
+- **Entscheidung:**
+  - **Favorit plus Pfad darin:** Die Oberfläche nennt einen Ordner nie mit vollem Pfad, nur als Favorit-ID und relativen Pfad. `folders::listing::resolve` lehnt `..`, Wurzel und Laufwerk ab. Links innerhalb eines Favoriten werden verfolgt, wie in der alten App; sie können also aus dem Favoriten führen. Das ist die eigene Ablage des Nutzers.
+  - **Favoriten** in der Tabelle `favorite_folders` (eigene Schema-Version): Name, Pfad, Reihenfolge und der zuletzt geöffnete Unterordner (Idee 4). Ist der gemerkte Unterordner weg, öffnet der Favorit oben. Ein Ordner ist nur einmal Favorit (unter Windows ohne Groß-/Kleinschreibung).
+  - **Eine Ebene je Aufruf** (`folders::listing::list`): Ordner, Video, Untertitel, Archiv, Sonstiges (Endungen wie `scan` und `sidecar`); Punkt-Dateien, `desktop.ini` und `thumbs.db` fallen weg; Ordner zuerst, dann natürliche Reihenfolge ohne Groß-/Kleinschreibung; höchstens 2000 Einträge.
+  - **Kein Einfrieren** (Wunsch des Nutzers): Auflisten, Favorit hinzufügen, „Show in folder“ und „Open“ sind `async`-Commands und berühren die Platte nur im Hintergrund. Beim Lesen ist weder die Favoritenliste noch eine andere Sperre gehalten; ein Test prüft das mit einem hängenden Lesen. `Lister` wartet höchstens 5 s und meldet dann „did not answer“ (`AppError::Io`); ein Ordner, der noch hängt, bekommt keinen zweiten Thread. Im Fenster gewinnt der neueste Klick (`createRequestGate`), eine späte Antwort wird verworfen. Ein Favorit, dessen Laufwerk nicht antwortet, ist markiert, bis er wieder antwortet.
+  - **Bedienung** wie in der alten App: Kopf mit Filter nach Art, Sortierung (Name bzw. neueste zuerst nach Änderungszeit), Favorit hinzufügen, Favoriten bearbeiten (umbenennen, verschieben, entfernen); Pfad zum Anklicken, „Hoch“, Namensfilter; Tastatur (Pfeile, Pos1/Ende, Umschalt, Strg+A, Enter, Rücktaste, Esc); Maustasten Zurück/Vor; Breite 220–560 px ziehbar; eingeklappt eine schmale Leiste mit den Kürzeln der Favoriten. Neu: Tippen springt zum Namen (Idee 5), ein wiederholter Buchstabe geht zum nächsten Treffer.
+  - **Layout:** Im Main-Tab drei Spalten (Seitenleiste, Dateiliste, Details); Knopf „Folders“ im Kopf; in Settings ausgeblendet. Offen oder eingeklappt, Breite, sichtbare Arten, Sortierung und der zuletzt aktive Favorit stehen in `settings` (`folder_sidebar`).
+  - **Neue Abhängigkeit** `@radix-ui/react-dropdown-menu` für das Filter-Menü, als `ui/dropdown-menu.tsx` aus der alten App (ohne Animationsklassen, Muxo hat kein Animations-Plugin). Neu ist dadurch die Lizenz 0BSD (`tslib`), permissiv und mit GPL-3 vereinbar; die übrigen neuen Laufzeitpakete sind MIT. Die Tokens `--chart-1` bis `--chart-5` kommen unverändert aus der alten App (Kennung der Dateiart).
+- **Begründung:** Die Seitenleiste ist der Weg der alten App, Dateien und Untertitel aus Download- und Untertitelordnern in die App zu holen. Die Aufteilung hält jeden Plan prüfbar. Favorit plus Pfad statt freier Pfade begrenzt, was die Oberfläche lesen lassen kann. Die Zeitgrenze folgt der alten App (5 s); ohne sie würde ein schlafendes NAS das Fenster sperren.
+- **Folgen:**
+  - Das JS-Bundle wächst von 440 auf 552 kB (gzip 126 → 163 kB), vor allem durch Radix; Vite warnt ab 500 kB. Das Kontextmenü in Teil 2 nutzt dieselben Pakete.
+  - Ein Thread, der an einem schlafenden Laufwerk hängt, endet erst, wenn es antwortet; je Ordner höchstens einer.
+  - Liegt der gemerkte Unterordner auf einem schlafenden Laufwerk, versucht Muxo danach den Favoriten selbst; „not reachable“ erscheint dann erst nach etwa 10 s. Das Fenster bleibt bedienbar.
+  - Archive werden nur angezeigt (Teil 4), gezogen wird noch nichts (Teil 2). Kennzeichen für Sprache, forced und HI bei Untertiteln fehlen noch.

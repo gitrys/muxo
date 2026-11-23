@@ -13,6 +13,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::folders::FolderSidebar;
 use crate::logging::LogLevel;
 use crate::scan::Exclusions;
 use crate::tmdb::TmdbLimits;
@@ -35,6 +36,7 @@ const APPEARANCE: &str = "appearance";
 const WINDOW: &str = "window";
 const LOG_LEVEL: &str = "log_level";
 const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
+const FOLDER_SIDEBAR: &str = "folder_sidebar";
 
 /// Light or dark (Inventar 11.1, D32); `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -75,6 +77,7 @@ pub struct Settings {
     log_level: LogLevel,
     /// Subtitle files next to a video come with it (D34); on unless switched off.
     sidecar_subtitles: bool,
+    folder_sidebar: FolderSidebar,
 }
 
 impl Settings {
@@ -102,6 +105,9 @@ impl Settings {
         let window = read::<WindowState>(&db, WINDOW)?;
         let log_level = read::<LogLevel>(&db, LOG_LEVEL)?.unwrap_or_default();
         let sidecar_subtitles = read::<bool>(&db, SIDECAR_SUBTITLES)?.unwrap_or(true);
+        let folder_sidebar = read::<FolderSidebar>(&db, FOLDER_SIDEBAR)?
+            .unwrap_or_default()
+            .checked();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -112,6 +118,7 @@ impl Settings {
             window,
             log_level,
             sidecar_subtitles,
+            folder_sidebar,
         })
     }
 
@@ -228,6 +235,22 @@ impl Settings {
         self.write(SIDECAR_SUBTITLES, &on)?;
         self.sidecar_subtitles = on;
         Ok(on)
+    }
+
+    /// How the folder sidebar looks (D37).
+    pub fn folder_sidebar(&self) -> &FolderSidebar {
+        &self.folder_sidebar
+    }
+
+    /// Saves it within bounds and returns it as kept (see [`FolderSidebar::checked`]).
+    pub fn set_folder_sidebar(
+        &mut self,
+        sidebar: FolderSidebar,
+    ) -> Result<FolderSidebar, AppError> {
+        let sidebar = sidebar.checked();
+        self.write(FOLDER_SIDEBAR, &sidebar)?;
+        self.folder_sidebar = sidebar.clone();
+        Ok(sidebar)
     }
 
     /// Saves one setting; without a database only the memory changes.

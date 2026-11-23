@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, FilePlus, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
+import { CircleAlert, FilePlus, FolderPlus, FolderTree, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { AnalysisStatus, isActive, latestAnalysis } from "@/components/analysis-status";
 import { CopyButton } from "@/components/copy-button";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
+import { FolderRail } from "@/components/folder-sidebar/folder-rail";
+import { FolderSidebar } from "@/components/folder-sidebar/folder-sidebar";
 import { RemuxBanner, RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
@@ -14,6 +16,7 @@ import { ToolsPanel } from "@/components/tools-panel";
 import { Button } from "@/components/ui/button";
 import { useAppVersion } from "@/hooks/use-app-version";
 import { useFileDrop } from "@/hooks/use-file-drop";
+import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -34,6 +37,7 @@ import { cn } from "@/lib/utils";
  */
 export default function App() {
   const library = useLibrary();
+  const folders = useFolderSidebar();
   const { files, error, analysisMs, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
   const [view, setView] = useState<"files" | "tools">("files");
@@ -155,6 +159,17 @@ export default function App() {
         <AppTabs current={tab} settingsChanged={rules.changed} onChange={setTab} />
         {tab === "main" && (
           <div className="ml-auto flex items-center gap-2 py-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={folders.sidebar.open}
+              onClick={() => folders.setOpen(!folders.sidebar.open)}
+              title={folders.sidebar.open ? "Fold the folder sidebar in" : "Show the folder sidebar"}
+              className={cn(folders.sidebar.open && "bg-accent")}
+            >
+              <FolderTree aria-hidden />
+              Folders
+            </Button>
             <Button
               size="sm"
               variant="ghost"
@@ -298,6 +313,14 @@ export default function App() {
       )}
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
+        {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in Settings. */}
+        {folders.sidebar.open ? (
+          <FolderSidebar state={folders} hidden={tab !== "main"} />
+        ) : (
+          tab === "main" && (
+            <FolderRail favorites={folders.favorites} onExpand={() => folders.setOpen(true)} onOpenFavorite={folders.openOn} />
+          )
+        )}
         {/* Hidden, not unmounted, in Settings: the list keeps its scroll position. */}
         <aside className={cn("flex w-80 shrink-0 flex-col border-r", tab !== "main" && "hidden")} aria-label="File list">
           <FileList

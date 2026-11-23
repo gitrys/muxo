@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import type { EntryKind, FolderEntry } from "@/bindings";
+import {
+  breadcrumb,
+  childPath,
+  clampWidth,
+  createRequestGate,
+  extensionLabel,
+  favoriteInitials,
+  formatSize,
+  parentPath,
+  splitForMiddleTruncation,
+  typeAheadIndex,
+  visibleEntries,
+} from "./folder-sidebar";
+
+const entry = (name: string, kind: EntryKind, modifiedMs = 0): FolderEntry => ({
+  name,
+  relPath: name,
+  path: `/root/${name}`,
+  kind,
+  size: 1,
+  modifiedMs,
+});
+
+describe("visibleEntries", () => {
+  const entries = [
+    entry("Season 1", "directory", 5),
+    entry("old.mkv", "video", 1),
+    entry("new.de.srt", "subtitle", 9),
+    entry("pack.zip", "archive", 3),
+  ];
+
+  it("hides the kinds switched off but always shows folders", () => {
+    expect(visibleEntries(entries, ["subtitle"], "", "name").map((e) => e.name)).toEqual([
+      "Season 1",
+      "new.de.srt",
+    ]);
+  });
+
+  it("filters by a part of the name, without case", () => {
+    expect(visibleEntries(entries, ["video", "subtitle", "archive"], "MKV", "name").map((e) => e.name)).toEqual([
+      "old.mkv",
+    ]);
+  });
+
+  it("sorts the newest file first and keeps folders on top", () => {
+    expect(visibleEntries(entries, ["video", "subtitle", "archive"], "", "newest").map((e) => e.name)).toEqual([
+      "Season 1",
+      "new.de.srt",
+      "pack.zip",
+      "old.mkv",
+    ]);
+  });
+});
+
+describe("names and labels", () => {
+  it("labels a file by its ending", () => {
+    expect(extensionLabel("movie.de.forced.srt")).toBe("SRT");
+    expect(extensionLabel("README")).toBe("FILE");
+    expect(extensionLabel(".hidden")).toBe("FILE");
+    expect(extensionLabel("a.matroska")).toBe("MATR");
+  });
+
+  it("keeps the end of a long name whole", () => {
+    expect(splitForMiddleTruncation("short.srt")).toEqual({ head: "", tail: "short.srt" });
+    expect(splitForMiddleTruncation("A very long movie name.de.forced.srt")).toEqual({
+      head: "A very long movie na",
+      tail: "me.de.forced.srt",
+    });
+  });
+
+  it("formats sizes", () => {
+    expect(formatSize(null)).toBe("");
+    expect(formatSize(0)).toBe("");
+    expect(formatSize(12)).toBe("12 B");
+    expect(formatSize(1536)).toBe("1.5 KB");
+    expect(formatSize(1.4 * 1024 ** 3)).toBe("1.4 GB");
+    expect(formatSize(250 * 1024 ** 2)).toBe("250 MB");
+  });
+
+  it("shortens favorite names", () => {
+    expect(favoriteInitials("Movies 4K")).toBe("M4");
+    expect(favoriteInitials("Incoming")).toBe("IN");
+    expect(favoriteInitials("  ")).toBe("?");
+  });
+
+  it("clamps the width", () => {
+    expect(clampWidth(100)).toBe(220);
+    expect(clampWidth(300.4)).toBe(300);
+    expect(clampWidth(9999)).toBe(560);
+  });
+});
+
+describe("paths inside a favorite", () => {
+  it("goes up and down with either separator", () => {
+    expect(parentPath("Season 1\\Subs")).toBe("Season 1");
+    expect(parentPath("Season 1")).toBe("");
+    expect(parentPath("")).toBe("");
+    expect(childPath("", "Season 1")).toBe("Season 1");
+    expect(childPath("Show\\Season 1", "Subs")).toBe("Show/Season 1/Subs");
+  });
+
+  it("builds the clickable path above", () => {
+    expect(breadcrumb("Downloads", "Show\\Season 1")).toEqual([
+      { label: "Downloads", relPath: "" },
+      { label: "Show", relPath: "Show" },
+      { label: "Season 1", relPath: "Show/Season 1" },
+    ]);
+  });
+});
+
+describe("typeAheadIndex", () => {
+  const names = ["Alpha", "Star Trek", "Stargate", "star wars", "Zulu"];
+
+  it("jumps to the first name starting with the typed letters", () => {
+    expect(typeAheadIndex(names, "sta", 0)).toBe(1);
+    expect(typeAheadIndex(names, "stargate", 0)).toBe(2);
+    expect(typeAheadIndex(names, "z", 0)).toBe(4);
+    expect(typeAheadIndex(names, "q", 0)).toBe(-1);
+  });
+
+  it("goes on to the next name with the same letter typed again, and wraps", () => {
+    expect(typeAheadIndex(names, "s", 1)).toBe(2);
+    expect(typeAheadIndex(names, "ss", 2)).toBe(3);
+    expect(typeAheadIndex(names, "s", 3)).toBe(1);
+  });
+
+  it("keeps the current row while it still fits the longer text", () => {
+    expect(typeAheadIndex(names, "star w", 3)).toBe(3);
+  });
+});
+
+describe("createRequestGate", () => {
+  it("accepts only the answer to the newest request", () => {
+    const gate = createRequestGate();
+    const slow = gate.next();
+    const clicked = gate.next();
+    // The slow drive answers last: its answer is dropped.
+    expect(gate.isCurrent(clicked)).toBe(true);
+    expect(gate.isCurrent(slow)).toBe(false);
+  });
+});

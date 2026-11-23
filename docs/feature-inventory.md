@@ -31,10 +31,10 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 2.1 | Dateibrowser neben der Warteschlange (Ordner öffnen, eine Ebene hoch, Tastaturnavigation) | `folder-sidebar/` | Später | Ersatz wäre der Explorer plus Drag & Drop |
-| 2.2 | Favoriten-Ordner | `favorite-list.tsx`, `favorite_folders` | Später | Nur sinnvoll zusammen mit 2.1 |
+| 2.1 | Dateibrowser neben der Warteschlange (Ordner öffnen, eine Ebene hoch, Tastaturnavigation) | `folder-sidebar/` | Später | Auf Wunsch des Nutzers vorgezogen (D37): Teil 1 Navigation mit Pfad, „Hoch“, Namensfilter, Tastatur, Tippen springt zum Namen, Zeitgrenze 5 s ohne Einfrieren |
+| 2.2 | Favoriten-Ordner | `favorite-list.tsx`, `favorite_folders` | Später | Vorgezogen (D37, Teil 1): Tabelle `favorite_folders`, umbenennen, verschieben, entfernen; jeder Favorit merkt sich seinen Unterordner |
 | 2.3 | Ordner beobachten, neue Dateien seit dem letzten Besuch markieren | `watch-favorite-folder`, `mark-folder-seen` | Später | |
-| 2.4 | Filter nach Dateiart, Sortierung, einstellbare Breite | `folderSidebarVisibleKinds`, `folderSidebarSort`, `resize-handle.tsx` | Später | |
+| 2.4 | Filter nach Dateiart, Sortierung, einstellbare Breite | `folderSidebarVisibleKinds`, `folderSidebarSort`, `resize-handle.tsx` | Später | Vorgezogen (D37, Teil 1), gespeichert in `settings`; dazu Einklappen auf eine schmale Leiste |
 | 2.5 | Dateien in den Papierkorb verschieben | `trash-favorite-entries` | Später | |
 | 2.6 | Untertitel aus Archiven (ZIP/RAR) entpacken | `extract-archive-entry` | Später | Laut D4 mit Rust-Paketen statt 7-Zip |
 | 2.7 | Untertitel aus der Seitenleiste einer Datei zuordnen (Alt+Enter, Kontextmenü) | `folder-sidebar.tsx` | Später | Braucht 2.1; das Hinzufügen selbst (7.1) ist MVP |

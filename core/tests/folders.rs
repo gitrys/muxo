@@ -1,0 +1,322 @@
+//! The folder sidebar (D37) against real folders and a real SQLite file in a temporary folder.
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use muxo_core::AppError;
+use muxo_core::db::Db;
+use muxo_core::edits::MoveDirection;
+use muxo_core::folders::listing::{self, MAX_ENTRIES};
+use muxo_core::folders::{
+    self, EntryKind, Favorites, FolderSidebar, Lister, Listing, MAX_WIDTH, SortMode,
+};
+use muxo_core::settings::Settings;
+
+/// A fresh folder per test; removed when dropped (best effort: Windows keeps open files).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-folders-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    fn file(&self, rel: &str, bytes: usize) {
+        let path = self.0.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![0u8; bytes]).unwrap();
+    }
+
+    fn dir(&self, rel: &str) {
+        std::fs::create_dir_all(self.0.join(rel)).unwrap();
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wait_until(what: &str, condition: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < end, "timed out waiting until {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_folder_lists_folders_first_in_natural_order_without_hidden_files() {
+    let tmp = TempDir::new("list");
+    tmp.dir("Season 10");
+    tmp.dir("Season 2");
+    tmp.file("b.mkv", 1234);
+    tmp.file("A.de.forced.srt", 10);
+    tmp.file("x.zip", 10);
+    tmp.file("notes.txt", 10);
+    tmp.file(".hidden", 10);
+    tmp.file("Thumbs.db", 10);
+    tmp.file("desktop.ini", 10);
+
+    let found = listing::list(&tmp.0, &tmp.0).unwrap();
+    let names: Vec<(&str, EntryKind)> = found
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.kind))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Season 2", EntryKind::Directory),
+            ("Season 10", EntryKind::Directory),
+            ("A.de.forced.srt", EntryKind::Subtitle),
+            ("b.mkv", EntryKind::Video),
+            ("notes.txt", EntryKind::Other),
+            ("x.zip", EntryKind::Archive),
+        ]
+    );
+    assert!(!found.truncated);
+    let video = &found.entries[3];
+    assert_eq!(video.size, 1234.0);
+    assert!(video.modified_ms > 0.0);
+    assert_eq!(video.rel_path, "b.mkv");
+    assert_eq!(PathBuf::from(&video.path), tmp.0.join("b.mkv"));
+    assert_eq!(found.entries[0].size, 0.0);
+}
+
+#[test]
+fn a_huge_folder_is_cut_at_the_limit() {
+    let tmp = TempDir::new("huge");
+    for i in 0..=MAX_ENTRIES {
+        tmp.file(&format!("f{i}.txt"), 0);
+    }
+    let found = listing::list(&tmp.0, &tmp.0).unwrap();
+    assert!(found.truncated);
+    assert_eq!(found.entries.len(), MAX_ENTRIES);
+}
+
+#[test]
+fn favorites_are_kept_with_their_order_name_and_open_folder() {
+    let tmp = TempDir::new("favorites");
+    let movies = tmp.0.join("Movies");
+    let subs = tmp.0.join("Subs");
+    tmp.dir("Movies/Season 1");
+    tmp.dir("Subs");
+    let db_dir = tmp.0.join("db");
+    let db = Arc::new(Db::open_in(&db_dir).unwrap());
+
+    let favorites = Mutex::new(Favorites::load(Arc::clone(&db)).unwrap());
+    let (m, s) = {
+        let mut f = favorites.lock().unwrap();
+        let m = f.add(&movies.to_string_lossy()).unwrap();
+        let s = f.add(&subs.to_string_lossy()).unwrap();
+        assert_eq!(m.label, "Movies");
+        f.rename(s.id, "  My subtitles ").unwrap();
+        f.move_by(s.id, MoveDirection::Up).unwrap();
+        // At the edge nothing happens.
+        f.move_by(s.id, MoveDirection::Up).unwrap();
+        (m, s)
+    };
+    let listed = folders::list_favorite(&favorites, &Lister::default(), m.id, "Season 1").unwrap();
+    assert_eq!(listed.rel_path, "Season 1");
+    drop(favorites);
+    drop(db);
+
+    let db = Arc::new(Db::open_in(&db_dir).unwrap());
+    let reloaded = Favorites::load(db).unwrap();
+    let list: Vec<(u32, &str, &str)> = reloaded
+        .list()
+        .iter()
+        .map(|f| (f.id, f.label.as_str(), f.last_rel_path.as_str()))
+        .collect();
+    assert_eq!(
+        list,
+        [(s.id, "My subtitles", ""), (m.id, "Movies", "Season 1")]
+    );
+
+    let mut reloaded = reloaded;
+    reloaded.remove(s.id).unwrap();
+    assert_eq!(reloaded.list().len(), 1);
+    assert!(matches!(reloaded.get(s.id), Err(AppError::InvalidState(_))));
+}
+
+#[test]
+fn favorites_refuse_what_is_not_a_new_folder_or_a_name() {
+    let tmp = TempDir::new("favorites-refuse");
+    tmp.file("file.txt", 1);
+    let mut favorites = Favorites::in_memory();
+    let refused = |result: Result<_, AppError>| matches!(result, Err(AppError::InvalidInput(_)));
+
+    assert!(refused(favorites.add("relative/folder")));
+    assert!(refused(
+        favorites.add(&tmp.0.join("missing").to_string_lossy())
+    ));
+    assert!(refused(
+        favorites.add(&tmp.0.join("file.txt").to_string_lossy())
+    ));
+    let added = favorites.add(&tmp.0.to_string_lossy()).unwrap();
+    let again = format!("{}{}", tmp.0.display(), std::path::MAIN_SEPARATOR);
+    assert!(refused(favorites.add(&again)), "the same folder twice");
+    assert!(refused(favorites.rename(added.id, "   ")));
+    assert!(refused(favorites.rename(added.id, &"x".repeat(101))));
+}
+
+#[test]
+fn a_path_leaving_the_favorite_or_an_unknown_favorite_is_refused() {
+    let tmp = TempDir::new("escape");
+    let mut favorites = Favorites::in_memory();
+    let id = favorites.add(&tmp.0.to_string_lossy()).unwrap().id;
+    let favorites = Mutex::new(favorites);
+    let lister = Lister::default();
+    for bad in ["..", "a/../../x", "/"] {
+        assert!(
+            matches!(
+                folders::list_favorite(&favorites, &lister, id, bad),
+                Err(AppError::InvalidInput(_))
+            ),
+            "{bad:?} was accepted"
+        );
+    }
+    assert!(matches!(
+        folders::list_favorite(&favorites, &lister, id + 1, ""),
+        Err(AppError::InvalidState(_))
+    ));
+    assert!(matches!(
+        folders::list_favorite(&favorites, &lister, id, "missing"),
+        Err(AppError::Io(_))
+    ));
+}
+
+#[test]
+fn a_hanging_folder_times_out_gets_no_second_thread_and_blocks_nothing_else() {
+    let tmp = TempDir::new("hang");
+    tmp.dir("Asleep");
+    tmp.file("Awake/a.mkv", 1);
+    let mut favorites = Favorites::in_memory();
+    let id = favorites.add(&tmp.0.to_string_lossy()).unwrap().id;
+    let favorites = Arc::new(Mutex::new(favorites));
+    let lister = Arc::new(Lister::default());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (wake, asleep) = mpsc::channel::<()>();
+    let asleep = Arc::new(Mutex::new(asleep));
+
+    // Like a sleeping network drive: the read hangs until it is woken.
+    let hanging = |reads: &Arc<AtomicUsize>, asleep: &Arc<Mutex<mpsc::Receiver<()>>>| {
+        let (reads, asleep) = (Arc::clone(reads), Arc::clone(asleep));
+        move |_: &Path, _: &Path| -> Result<Listing, AppError> {
+            reads.fetch_add(1, Ordering::SeqCst);
+            asleep.lock().unwrap().recv().unwrap();
+            Ok(Listing {
+                entries: Vec::new(),
+                truncated: false,
+            })
+        }
+    };
+    let short = Duration::from_millis(200);
+    // The first request waits for the hanging read, on its own thread like a command.
+    let waiting = {
+        let (favorites, lister) = (Arc::clone(&favorites), Arc::clone(&lister));
+        let read = hanging(&reads, &asleep);
+        std::thread::spawn(move || {
+            folders::list_favorite_with(
+                &favorites,
+                &lister,
+                id,
+                "Asleep",
+                Duration::from_secs(3),
+                read,
+            )
+        })
+    };
+    wait_until("the read hangs", || {
+        lister.is_running(&tmp.0.join("Asleep"))
+    });
+
+    // Meanwhile the favorites are free and another folder lists at once.
+    let started = Instant::now();
+    let names: Vec<String> = folders::list_favorite(&favorites, &lister, id, "Awake")
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["a.mkv"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "waited {:?}",
+        started.elapsed()
+    );
+
+    let first = waiting.join().unwrap();
+    assert!(matches!(first, Err(AppError::Io(_))), "{first:?}");
+    assert!(lister.is_running(&tmp.0.join("Asleep")));
+
+    // Asking again joins the hanging read instead of starting another.
+    let second = folders::list_favorite_with(
+        &favorites,
+        &lister,
+        id,
+        "Asleep",
+        short,
+        hanging(&reads, &asleep),
+    );
+    assert!(matches!(second, Err(AppError::Io(_))));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    // Once the drive answers, the next request reads afresh.
+    wake.send(()).unwrap();
+    wait_until("the hanging read ends", || {
+        !lister.is_running(&tmp.0.join("Asleep"))
+    });
+    wake.send(()).unwrap();
+    folders::list_favorite_with(
+        &favorites,
+        &lister,
+        id,
+        "Asleep",
+        short,
+        hanging(&reads, &asleep),
+    )
+    .unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn the_sidebar_settings_stay_within_bounds_and_are_kept() {
+    let tmp = TempDir::new("sidebar-settings");
+    let db = Arc::new(Db::open_in(&tmp.0).unwrap());
+    let mut settings = Settings::load(Arc::clone(&db)).unwrap();
+    assert_eq!(*settings.folder_sidebar(), FolderSidebar::default());
+
+    let kept = settings
+        .set_folder_sidebar(FolderSidebar {
+            open: true,
+            width: 9999,
+            visible_kinds: vec![EntryKind::Directory],
+            sort: SortMode::Newest,
+            active_favorite: Some(3),
+        })
+        .unwrap();
+    assert_eq!(kept.width, MAX_WIDTH);
+    assert_eq!(kept.visible_kinds, folders::FILTERABLE_KINDS.to_vec());
+    let kept = settings
+        .set_folder_sidebar(FolderSidebar {
+            visible_kinds: vec![EntryKind::Subtitle, EntryKind::Subtitle],
+            ..kept
+        })
+        .unwrap();
+    assert_eq!(kept.visible_kinds, [EntryKind::Subtitle]);
+    drop(settings);
+
+    let settings = Settings::load(db).unwrap();
+    assert_eq!(*settings.folder_sidebar(), kept);
+}

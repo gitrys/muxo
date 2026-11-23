@@ -11,6 +11,8 @@ use muxo_core::coalesce::Coalescer;
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::external::{self, SubtitleStore};
+use muxo_core::folders::favorites::CheckedFolder;
+use muxo_core::folders::{self, Favorite, FavoriteListing, Favorites, FolderSidebar, Lister};
 use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library, LibrarySnapshot};
@@ -73,6 +75,12 @@ struct Subtitles(Option<Arc<SubtitleStore>>);
 
 /// Sends `LibraryChanged` (D36): at once for commands, at a bounded rate for background work.
 struct LibrarySender(Arc<Coalescer>);
+
+/// The favorite folders of the sidebar (D37), shared with the background reads.
+type SharedFavorites = Arc<Mutex<Favorites>>;
+
+/// Reads the folders of the sidebar with a time limit (D37).
+type SharedLister = Arc<Lister>;
 
 fn lock_settings(settings: &SharedSettings) -> std::sync::MutexGuard<'_, Settings> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
@@ -602,6 +610,139 @@ fn open_output_dir(settings: State<'_, SharedSettings>) -> Result<(), AppError> 
         .map(Path::to_path_buf)
         .ok_or_else(|| AppError::InvalidState("No output folder is chosen yet.".to_owned()))?;
     platform::open_folder(&dir)
+}
+
+/// The favorite folders of the sidebar, in the order the user chose (D37).
+#[tauri::command]
+#[specta::specta]
+fn favorite_folders(favorites: State<'_, SharedFavorites>) -> Result<Vec<Favorite>, AppError> {
+    Ok(folders::lock(&favorites).list().to_vec())
+}
+
+/// Adds a folder chosen in the dialog as the last favorite; returns all favorites.
+#[tauri::command]
+#[specta::specta]
+async fn add_favorite_folder(
+    favorites: State<'_, SharedFavorites>,
+    path: String,
+) -> Result<Vec<Favorite>, AppError> {
+    let favorites = Arc::clone(&favorites);
+    // Checking the folder touches the disk, which can hang on a sleeping drive: in the
+    // background, and without holding the favorites.
+    run_blocking("Adding the favorite", move || {
+        let folder = CheckedFolder::check(&path)?;
+        let mut favorites = folders::lock(&favorites);
+        favorites.add_checked(folder)?;
+        Ok(favorites.list().to_vec())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+fn rename_favorite_folder(
+    favorites: State<'_, SharedFavorites>,
+    id: u32,
+    label: String,
+) -> Result<Vec<Favorite>, AppError> {
+    let mut favorites = folders::lock(&favorites);
+    favorites.rename(id, &label)?;
+    Ok(favorites.list().to_vec())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn move_favorite_folder(
+    favorites: State<'_, SharedFavorites>,
+    id: u32,
+    direction: MoveDirection,
+) -> Result<Vec<Favorite>, AppError> {
+    let mut favorites = folders::lock(&favorites);
+    favorites.move_by(id, direction)?;
+    Ok(favorites.list().to_vec())
+}
+
+/// Takes a folder out of the favorites; the folder itself stays.
+#[tauri::command]
+#[specta::specta]
+fn remove_favorite_folder(
+    favorites: State<'_, SharedFavorites>,
+    id: u32,
+) -> Result<Vec<Favorite>, AppError> {
+    let mut favorites = folders::lock(&favorites);
+    favorites.remove(id)?;
+    Ok(favorites.list().to_vec())
+}
+
+/// One folder of favorite `id` (`relPath` inside it, "" for the favorite). Reads on a background
+/// thread with a time limit, so a sleeping drive never stops the window (D37).
+#[tauri::command]
+#[specta::specta]
+async fn list_favorite_folder(
+    favorites: State<'_, SharedFavorites>,
+    lister: State<'_, SharedLister>,
+    id: u32,
+    rel_path: String,
+) -> Result<FavoriteListing, AppError> {
+    let (favorites, lister) = (Arc::clone(&favorites), Arc::clone(&lister));
+    run_blocking("Reading the folder", move || {
+        folders::list_favorite(&favorites, &lister, id, &rel_path)
+    })
+    .await
+}
+
+/// Shows an entry of a favorite in the file manager.
+#[tauri::command]
+#[specta::specta]
+async fn reveal_favorite_entry(
+    favorites: State<'_, SharedFavorites>,
+    id: u32,
+    rel_path: String,
+) -> Result<(), AppError> {
+    let path = folders::path_in(&favorites, id, &rel_path)?;
+    run_blocking("Showing the file", move || {
+        platform::reveal_in_file_manager(&path)
+    })
+    .await
+}
+
+/// Opens a folder of a favorite in the file manager.
+#[tauri::command]
+#[specta::specta]
+async fn open_favorite_folder(
+    favorites: State<'_, SharedFavorites>,
+    id: u32,
+    rel_path: String,
+) -> Result<(), AppError> {
+    let path = folders::path_in(&favorites, id, &rel_path)?;
+    run_blocking("Opening the folder", move || platform::open_folder(&path)).await
+}
+
+/// How the folder sidebar looks (D37).
+#[tauri::command]
+#[specta::specta]
+fn folder_sidebar(settings: State<'_, SharedSettings>) -> Result<FolderSidebar, AppError> {
+    Ok(lock_settings(&settings).folder_sidebar().clone())
+}
+
+/// Saves it; returns it as kept (width within bounds, valid kinds).
+#[tauri::command]
+#[specta::specta]
+fn set_folder_sidebar(
+    settings: State<'_, SharedSettings>,
+    sidebar: FolderSidebar,
+) -> Result<FolderSidebar, AppError> {
+    lock_settings(&settings).set_folder_sidebar(sidebar)
+}
+
+/// Runs `work` on a background thread: for anything that touches a disk that may hang.
+async fn run_blocking<T: Send + 'static>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| AppError::Internal(format!("{what} failed: {e}.")))?
 }
 
 /// The folder of `muxo.log` and `crash.log`; `None` without a data folder.
@@ -1256,6 +1397,16 @@ fn specta_builder() -> Builder<tauri::Wry> {
             retry_tmdb_lookup,
             reveal_remuxed,
             open_output_dir,
+            favorite_folders,
+            add_favorite_folder,
+            rename_favorite_folder,
+            move_favorite_folder,
+            remove_favorite_folder,
+            list_favorite_folder,
+            reveal_favorite_entry,
+            open_favorite_folder,
+            folder_sidebar,
+            set_folder_sidebar,
             reveal_file,
             tool_status,
             set_tool_folder,
@@ -1324,6 +1475,8 @@ pub fn run() {
             let tools: SharedTools = Arc::new(ToolLocator::new(platform::default_tool_roots()));
             // The copies of added subtitles go to the data folder (D34); none without one.
             let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
+            // The favorite folders of the sidebar (D37); in memory only without a database.
+            let mut favorites = Favorites::in_memory();
             // The list first: the analysis job kind works on it.
             let (jobs, library, sender, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
@@ -1335,6 +1488,10 @@ pub fn run() {
                     });
                     apply_log_level(&settings);
                     apply_tool_folders(&settings, &tools);
+                    favorites = Favorites::load(Arc::clone(&db)).unwrap_or_else(|e| {
+                        log::error!("The favorite folders could not be read: {e}");
+                        Favorites::in_memory()
+                    });
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let sender = library_sender(handle, &library)?;
                     let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
@@ -1376,6 +1533,8 @@ pub fn run() {
             };
             app.manage(LibrarySender(sender));
             app.manage(Subtitles(subtitle_store));
+            app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
+            app.manage::<SharedLister>(Arc::new(Lister::default()));
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);
             restore_window(handle, settings.window());

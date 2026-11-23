@@ -43,6 +43,12 @@
   --category-video: 258 90% 64%;
   --category-audio: 172 66% 31%;
   --category-subtitle: 27 96% 38%;
+  /* Categorical tints, e.g. the file kinds in the folder sidebar (from the old app, D37). */
+  --chart-1: 12 76% 61%;
+  --chart-2: 173 58% 39%;
+  --chart-3: 197 37% 24%;
+  --chart-4: 43 74% 66%;
+  --chart-5: 27 87% 67%;
   --radius: 0.5rem;
   /* Chips, pills, progress bars and switches (rounded-pill). Fully round by default (style guide 5). */
   --radius-pill: 9999px;
@@ -77,6 +83,11 @@
   --category-video: 255 92% 76%;
   --category-audio: 172 66% 50%;
   --category-subtitle: 27 96% 61%;
+  --chart-1: 326 100% 71%;
+  --chart-2: 135 94% 65%;
+  --chart-3: 191 97% 77%;
+  --chart-4: 31 100% 71%;
+  --chart-5: 65 92% 76%;
 }
 
 /* Tailwind classes for the tokens. `inline` puts the value into the class, so the tokens above stay the only
@@ -108,6 +119,11 @@
   --color-category-video: hsl(var(--category-video));
   --color-category-audio: hsl(var(--category-audio));
   --color-category-subtitle: hsl(var(--category-subtitle));
+  --color-chart-1: hsl(var(--chart-1));
+  --color-chart-2: hsl(var(--chart-2));
+  --color-chart-3: hsl(var(--chart-3));
+  --color-chart-4: hsl(var(--chart-4));
+  --color-chart-5: hsl(var(--chart-5));
 
   /* Every radius step follows --radius and never goes below 0 (style guide 5). The bare `rounded` class keeps
      Tailwind's fixed value; use `rounded-sm` instead. */
