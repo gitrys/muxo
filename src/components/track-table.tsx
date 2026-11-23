@@ -38,12 +38,12 @@ import { cn } from "@/lib/utils";
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
 // the flags (six letter columns, D39, or one column of words, D42), changes against the file, why
 const COLUMNS_LETTERS =
-  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_repeat(6,2rem)_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_repeat(6,1.5rem)_16rem_4rem]";
 const COLUMNS_WORDS =
-  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_19.5rem_16rem_4rem]";
+  "grid-cols-[4rem_7rem_2.5rem_9rem_8.75rem_minmax(14rem,1fr)_4.5rem_20rem_16rem_4rem]";
 
 /** One place per flag word, sized to the word (Default, Forced, SDH, Comm., Original, Enabled). */
-const FLAG_WORD_COLUMNS = "grid-cols-[3.25rem_3rem_2.5rem_3rem_3.5rem_3.5rem] gap-0.5";
+const FLAG_WORD_COLUMNS = "grid-cols-[3.25rem_3rem_2.5rem_3rem_3.5rem_3.5rem] gap-1";
 
 /** How the flags show (setting, D42); read by the head, the rows and the legend. */
 const FlagStyleContext = createContext<FlagStyle>("letters");
@@ -1015,33 +1015,44 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex,
   const on = kept ? decision.value : inFile;
   const choice = flag === "default";
   return (
-    <span role="cell" className="flex items-center gap-1">
-      <button
-        type="button"
-        // Default is chosen per kind but can also be cleared, so a pressed button, not a radio.
-        tabIndex={tabIndex}
-        {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
-        aria-label={`${title}, track ${trackId}`}
-        disabled={!kept}
-        onClick={onSwitch}
-        title={
-          kept
-            ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
-            : `${title} in the file. Keep the track to change its flags.`
-        }
-        className={cn(
-          "inline-flex h-4 w-4 shrink-0 items-center justify-center border disabled:opacity-50",
-          choice ? "rounded-full" : "rounded-sm",
-          FOCUS,
-          on && !choice && "border-primary bg-primary text-primary-foreground",
-          on && choice && "border-primary",
-          !on && "border-input bg-background",
+    <span role="cell" className="flex items-center">
+      {/* The dot "set by you" sits on the box's corner, as on the flag words, so the column stays narrow. */}
+      <span className="relative inline-flex">
+        <button
+          type="button"
+          // Default is chosen per kind but can also be cleared, so a pressed button, not a radio.
+          tabIndex={tabIndex}
+          {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
+          aria-label={`${title}, track ${trackId}`}
+          disabled={!kept}
+          onClick={onSwitch}
+          title={
+            kept
+              ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
+              : `${title} in the file. Keep the track to change its flags.`
+          }
+          className={cn(
+            "inline-flex h-4 w-4 shrink-0 items-center justify-center border disabled:opacity-50",
+            choice ? "rounded-full" : "rounded-sm",
+            FOCUS,
+            on && !choice && "border-primary bg-primary text-primary-foreground",
+            on && choice && "border-primary",
+            !on && "border-input bg-background",
+          )}
+        >
+          {on && !choice && <Check className="h-3 w-3" aria-hidden />}
+          {on && choice && <span className="h-2 w-2 rounded-full bg-primary" aria-hidden />}
+        </button>
+        {kept && decision.manual && (
+          <>
+            <span
+              className="pointer-events-none absolute -top-1 -right-1 h-2 w-2 rounded-full border-2 border-card bg-primary"
+              aria-hidden
+            />
+            <span className="sr-only"> (set by you)</span>
+          </>
         )}
-      >
-        {on && !choice && <Check className="h-3 w-3" aria-hidden />}
-        {on && choice && <span className="h-2 w-2 rounded-full bg-primary" aria-hidden />}
-      </button>
-      {kept && decision.manual && <ManualDot />}
+      </span>
     </span>
   );
 }
