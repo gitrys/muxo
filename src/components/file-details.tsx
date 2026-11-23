@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Captions, CircleAlert, FileQuestion, FolderOpen, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
-import type { LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
+import type { FlagStyle, LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { OriginalLanguageDialog, OriginalLanguageRow, SelectionLanguageChip } from "@/components/original-language-dialog";
 import { FileRemuxNotice, QuickEditButton } from "@/components/remux-status";
@@ -93,12 +93,14 @@ type FileDetailsProps = {
   tmdb: ReturnType<typeof useTmdb>;
   /** The removed tracks start collapsed (D32). */
   removedCollapsed: boolean;
+  /** Letters or words for the flags (setting, D42). */
+  flagStyle: FlagStyle;
   analysing: boolean;
   actions: FileActions;
 };
 
 /** The selected file: its path with actions, its original language, then its tracks or why there are none. */
-export function FileDetails({ file, remux, tmdb, removedCollapsed, analysing, actions }: FileDetailsProps) {
+export function FileDetails({ file, remux, tmdb, removedCollapsed, flagStyle, analysing, actions }: FileDetailsProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
   if (!file) {
     return (
@@ -204,6 +206,7 @@ export function FileDetails({ file, remux, tmdb, removedCollapsed, analysing, ac
         file={file}
         locked={locked}
         removedCollapsed={removedCollapsed}
+          flagStyle={flagStyle}
         analysing={analysing}
         onEdit={(trackId, change) => actions.editTrack(file.path, trackId, change)}
         onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
@@ -219,6 +222,8 @@ type FileContentProps = {
   /** The file waits for or is in a remux: the tracks are shown but not usable. */
   locked: boolean;
   removedCollapsed: boolean;
+  /** Letters or words for the flags (setting, D42). */
+  flagStyle: FlagStyle;
   analysing: boolean;
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onMove: (trackId: number, direction: MoveDirection) => void;
@@ -230,6 +235,7 @@ function FileContent({
   file,
   locked,
   removedCollapsed,
+  flagStyle,
   analysing,
   onEdit,
   onRevert,
@@ -290,6 +296,7 @@ function FileContent({
           onMove={onMove}
           locked={locked}
           removedCollapsed={removedCollapsed}
+          flagStyle={flagStyle}
           onRemoveExternal={onRemoveExternal}
         />
       );

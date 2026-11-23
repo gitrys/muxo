@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   AudioLines,
   Captions,
@@ -19,6 +19,7 @@ import {
 import type {
   Decision_Serialize,
   ExternalSource_Serialize,
+  FlagStyle,
   MoveDirection,
   Proposal_Serialize,
   SubtitleKind,
@@ -34,10 +35,19 @@ import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { ROW_SHORTCUTS, rowAction, type RowAction } from "@/lib/track-keys";
 import { cn } from "@/lib/utils";
 
-// position, action, ID, type, language (with "was …"), title, codec, channels, cues, six flags,
-// changes against the file, why
-const COLUMNS =
+// position, action, ID, type, language (with "was …"), title, codec, channels, cues, the flags (six
+// letter columns, D39, or one column of words, D42), changes against the file, why
+const COLUMNS_LETTERS =
   "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_repeat(6,2rem)_16rem_4rem]";
+const COLUMNS_WORDS =
+  "grid-cols-[4rem_7rem_2.5rem_7.5rem_8.75rem_minmax(14rem,1fr)_10rem_4.5rem_4.5rem_22.25rem_16rem_4rem]";
+
+/** How the flags show (setting, D42); read by the head, the rows and the legend. */
+const FlagStyleContext = createContext<FlagStyle>("letters");
+
+function useColumns(): string {
+  return useContext(FlagStyleContext) === "words" ? COLUMNS_WORDS : COLUMNS_LETTERS;
+}
 
 const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
@@ -98,6 +108,8 @@ type TrackTableProps = {
   locked?: boolean;
   /** The removed tracks start collapsed (setting, D32); a click on their group toggles them. */
   removedCollapsed?: boolean;
+  /** The flags as letters in six columns or as words in one (setting, D42). */
+  flagStyle?: FlagStyle;
   /** Takes an added subtitle file away (D34). */
   onRemoveExternal?: (trackId: number) => void;
 };
@@ -119,6 +131,7 @@ export function TrackTable({
   onMove,
   locked = false,
   removedCollapsed = false,
+  flagStyle = "letters",
   onRemoveExternal,
 }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
@@ -224,6 +237,7 @@ export function TrackTable({
   return (
     // `inert` takes the whole table out of focus and clicks while it is locked; the notice above
     // it says why (FileRemuxNotice).
+    <FlagStyleContext.Provider value={flagStyle}>
     <div className={cn("flex min-w-max flex-col", locked && "opacity-60")} inert={locked}>
       <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} />
       <div role="table" aria-label={`Tracks of ${fileName}`} className="min-w-max">
@@ -255,17 +269,20 @@ export function TrackTable({
         </div>
       </div>
     </div>
+    </FlagStyleContext.Provider>
   );
 }
 
 function TableHeader() {
+  const columns = useColumns();
+  const words = useContext(FlagStyleContext) === "words";
   return (
     <div
       role="row"
       className={cn(
         "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4",
         "text-2xs font-semibold uppercase tracking-wider text-muted-foreground",
-        COLUMNS,
+        columns,
       )}
     >
       <span role="columnheader" title="Position after the remux">
@@ -288,7 +305,11 @@ function TableHeader() {
       <span role="columnheader" title="Entries of a subtitle track; few entries usually mean forced subtitles">
         Cues
       </span>
-      {FLAG_KEYS.map((key) => (
+      {words ? (
+        <span role="columnheader" title="Click a flag to switch it; Default is one per kind (audio, subtitles)">
+          Flags
+        </span>
+      ) : FLAG_KEYS.map((key) => (
         <span
           key={key}
           role="columnheader"
@@ -356,6 +377,7 @@ function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Seriali
  * above the table (D39). The flag letters come from the same list as the column heads.
  */
 function TrackLegend() {
+  const words = useContext(FlagStyleContext) === "words";
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -392,10 +414,10 @@ function TrackLegend() {
         </section>
         <section aria-label="Flags" className="flex flex-col gap-1.5">
           <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Flags</h3>
-          <dl className="grid grid-cols-[2rem_1fr] gap-x-2 gap-y-1">
+          <dl className={cn("grid gap-x-2 gap-y-1", words ? "grid-cols-[4rem_1fr]" : "grid-cols-[2rem_1fr]")}>
             {FLAG_KEYS.map((key) => (
               <div key={key} className="contents">
-                <dt className="font-mono font-semibold">{FLAGS[key].short}</dt>
+                <dt className={cn("font-semibold", !words && "font-mono")}>{words ? FLAGS[key].word : FLAGS[key].short}</dt>
                 <dd>{FLAGS[key].title}</dd>
               </div>
             ))}
@@ -463,6 +485,8 @@ function TrackRow({
   onRevert,
   onRemoveExternal,
 }: TrackRowProps) {
+  const columns = useColumns();
+  const words = useContext(FlagStyleContext) === "words";
   const kind = KIND[track.kind];
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
@@ -492,7 +516,7 @@ function TrackRow({
           "group grid items-center gap-x-3 border-b px-4 py-1.5 text-sm hover:bg-accent/50",
           "outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           !proposal.keep && "opacity-70",
-          COLUMNS,
+          columns,
         )}
       >
         <span role="cell" className="flex items-center gap-1 tabular-nums">
@@ -554,7 +578,27 @@ function TrackRow({
         <span role="cell" className="tabular-nums text-muted-foreground">
           <CueCount track={track} />
         </span>
-        {FLAG_KEYS.map((key) => (
+        {words ? (
+          // One fixed place per flag, the same in every row, so a word always sits in the same place.
+          <span role="cell" className="grid grid-cols-[repeat(6,3.5rem)] gap-1">
+            {FLAG_KEYS.map((key) =>
+              flagsFor(track.kind).includes(key) ? (
+                <FlagWord
+                  key={key}
+                  flag={key}
+                  trackId={track.id}
+                  kept={proposal.keep}
+                  inFile={track.flags[key]}
+                  decision={proposal[key]}
+                  tabIndex={inner}
+                  onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
+                />
+              ) : (
+                <span key={key} aria-hidden />
+              ),
+            )}
+          </span>
+        ) : FLAG_KEYS.map((key) => (
           <FlagCell
             key={key}
             flag={key}
@@ -727,7 +771,11 @@ function LanguageCell({ track, proposal, editing, tabIndex, onEdit, onChange }: 
   );
 }
 
-/** The track's name: the pencil (or F2) opens a field (Enter saves, Esc cancels, empty: no title). */
+/**
+ * The track's name: the pencil (or F2) opens a field (Enter saves, Esc cancels, empty: no title).
+ * A name that differs from the file shows the file's below it, as in the old app (D42); a click
+ * on it takes it, as if typed by hand.
+ */
 function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: CellEditProps) {
   const { name } = proposal;
   const changed = (name.value ?? "") !== (name.inFile ?? "");
@@ -742,49 +790,58 @@ function NameCell({ track, proposal, editing, tabIndex, onEdit, onChange }: Cell
       />
     );
   }
+  const fileName = name.inFile;
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <span className="truncate select-text" title={name.value ?? undefined}>
-        {name.value ?? <span className="text-muted-foreground">No title</span>}
-      </span>
-      {name.manual && <ManualDot />}
-      {changed && (
-        <span
-          className="max-w-[40%] shrink-0 truncate text-2xs text-muted-foreground"
-          title={`In the file: ${name.inFile ?? "no title"}`}
-        >
-          was {name.inFile ? `“${name.inFile}”` : "no title"}
+    <span className="flex min-w-0 flex-col">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate select-text" title={name.value ?? undefined}>
+          {name.value ?? <span className="text-muted-foreground">No title</span>}
         </span>
-      )}
-      {proposal.subtitleKind && (
-        <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
-          {SUBTITLE_KIND[proposal.subtitleKind]}
-        </span>
-      )}
-      {track.flags.visualImpaired && (
-        <span
-          title="Visual impaired (audio description)"
-          className="shrink-0 rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
-        >
-          VI
-        </span>
-      )}
-      {/* Small and only in the active row, under the mouse or with focus (D39); it keeps its place
-          while hidden, so nothing moves. F2 opens the field as well. */}
-      <Button
-        size="sm"
-        variant="ghost"
-        tabIndex={tabIndex}
-        className={cn(
-          "h-5 w-5 shrink-0 p-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
-          tabIndex === 0 && "opacity-100",
+        {name.manual && <ManualDot />}
+        {proposal.subtitleKind && (
+          <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
+            {SUBTITLE_KIND[proposal.subtitleKind]}
+          </span>
         )}
-        aria-label={`Rename track ${track.id}`}
-        title="Rename (F2)"
-        onClick={() => onEdit(true, false)}
-      >
-        <Pencil className="size-3" aria-hidden />
-      </Button>
+        {track.flags.visualImpaired && (
+          <span
+            title="Visual impaired (audio description)"
+            className="shrink-0 rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
+          >
+            VI
+          </span>
+        )}
+        {/* Small and only in the active row, under the mouse or with focus (D39); it keeps its place
+            while hidden, so nothing moves. F2 opens the field as well. */}
+        <Button
+          size="sm"
+          variant="ghost"
+          tabIndex={tabIndex}
+          className={cn(
+            "h-5 w-5 shrink-0 p-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+            tabIndex === 0 && "opacity-100",
+          )}
+          aria-label={`Rename track ${track.id}`}
+          title="Rename (F2)"
+          onClick={() => onEdit(true, false)}
+        >
+          <Pencil className="size-3" aria-hidden />
+        </Button>
+      </span>
+      {changed &&
+        (fileName ? (
+          <button
+            type="button"
+            tabIndex={tabIndex}
+            title="Click to use the title from the file"
+            onClick={() => onChange({ flag: "name", value: fileName })}
+            className={cn("self-start truncate rounded-sm text-2xs text-warning underline-offset-2 hover:underline", FOCUS)}
+          >
+            was “{fileName}”
+          </button>
+        ) : (
+          <span className="truncate text-2xs text-warning">no title in the file</span>
+        ))}
     </span>
   );
 }
@@ -978,6 +1035,46 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, tabIndex,
       </button>
       {kept && decision.manual && <ManualDot />}
     </span>
+  );
+}
+
+/**
+ * One flag as a word on a button (setting "Words", D42), as in the old app: tinted when on, the dot
+ * "set by you" in its corner. Same meaning, title and keys as `FlagCell`.
+ */
+function FlagWord({ flag, trackId, kept, inFile, decision, tabIndex, onSwitch }: Omit<FlagCellProps, "applicable">) {
+  const { title, word } = FLAGS[flag];
+  const on = kept ? decision.value : inFile;
+  const choice = flag === "default";
+  return (
+    <button
+      type="button"
+      tabIndex={tabIndex}
+      {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
+      aria-label={`${title}, track ${trackId}`}
+      disabled={!kept}
+      onClick={onSwitch}
+      title={
+        kept
+          ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
+          : `${title} in the file. Keep the track to change its flags.`
+      }
+      className={cn(
+        "relative inline-flex h-6 w-full items-center justify-center rounded-md border px-1 text-2xs font-medium transition-colors disabled:opacity-50",
+        FOCUS,
+        on
+          ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/20"
+          : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      {word}
+      {kept && decision.manual && (
+        <>
+          <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full border-2 border-card bg-primary" aria-hidden />
+          <span className="sr-only"> (set by you)</span>
+        </>
+      )}
+    </button>
   );
 }
 

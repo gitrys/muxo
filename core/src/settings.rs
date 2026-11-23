@@ -57,12 +57,25 @@ pub enum RemovedTracks {
     Collapsed,
 }
 
+/// How the track table shows the flags (D42): one letter per column (D39) or a word per flag in
+/// one column, as in the old app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FlagStyle {
+    #[default]
+    Letters,
+    Words,
+}
+
 /// The look of the app (D32).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: Theme,
     pub removed_tracks: RemovedTracks,
+    /// Missing in looks saved before D42, which then show letters.
+    #[serde(default)]
+    pub flag_style: FlagStyle,
 }
 
 #[derive(Debug, Default)]

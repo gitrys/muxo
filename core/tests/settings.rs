@@ -225,7 +225,7 @@ fn exclusions_start_with_the_defaults_and_survive_a_restart() {
 
 #[test]
 fn appearance_and_window_survive_a_restart() {
-    use muxo_core::settings::{Appearance, RemovedTracks, Theme};
+    use muxo_core::settings::{Appearance, FlagStyle, RemovedTracks, Theme};
     use muxo_core::window_state::WindowState;
     let dir = TempDir::new("settings-appearance");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
@@ -235,11 +235,13 @@ fn appearance_and_window_survive_a_restart() {
         settings.appearance().removed_tracks,
         RemovedTracks::Expanded
     );
+    assert_eq!(settings.appearance().flag_style, FlagStyle::Letters);
     assert_eq!(settings.window(), None);
 
     let look = Appearance {
         theme: Theme::Dark,
         removed_tracks: RemovedTracks::Collapsed,
+        flag_style: FlagStyle::Words,
     };
     settings.set_appearance(look).unwrap();
     let window = WindowState {
@@ -255,6 +257,24 @@ fn appearance_and_window_survive_a_restart() {
     let settings = Settings::load(open(&dir.0)).unwrap();
     assert_eq!(settings.appearance(), look);
     assert_eq!(settings.window(), Some(window));
+
+    // A look saved before the flag style (D42) keeps its values and shows letters.
+    open(&dir.0)
+        .write(|t| {
+            t.execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
+                [r#"{"theme":"dark","removedTracks":"collapsed"}"#],
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().appearance(),
+        Appearance {
+            theme: Theme::Dark,
+            removed_tracks: RemovedTracks::Collapsed,
+            flag_style: FlagStyle::Letters,
+        }
+    );
 
     // A value from a newer or broken version counts as the default.
     open(&dir.0)

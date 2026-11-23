@@ -181,9 +181,9 @@ export const commands = {
 	/**  Checks and saves the TMDB limits; they apply from the next request and cache read on. */
 	setTmdbLimits: (limits: TmdbLimits, options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("set_tmdb_limits", { limits }, options)),
 	/**  The look of the app: theme and how removed tracks show (D32). */
-	appearance: (options?: InvokeOptions) => typedError<Appearance, AppError>(__TAURI_INVOKE("appearance", undefined, options)),
+	appearance: (options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("appearance", undefined, options)),
 	/**  Saves the look; the theme also goes to the window frame. The page itself switches its colours. */
-	setAppearance: (appearance: Appearance, options?: InvokeOptions) => typedError<Appearance, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
+	setAppearance: (appearance: Appearance_Deserialize, options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
 	logSettings: (options?: InvokeOptions) => typedError<LogSettings_Serialize, AppError>(__TAURI_INVOKE("log_settings", undefined, options)),
 	/**  Saves the level; it applies from the next message on. */
 	setLogLevel: (level: LogLevel, options?: InvokeOptions) => typedError<LogLevel, AppError>(__TAURI_INVOKE("set_log_level", { level }, options)),
@@ -292,9 +292,22 @@ export type AppError =
 { kind: "invalidInput"; message: string };
 
 /**  The look of the app (D32). */
-export type Appearance = {
+export type Appearance = Appearance_Serialize | Appearance_Deserialize;
+
+/**  The look of the app (D32). */
+export type Appearance_Deserialize = {
 	theme: Theme,
 	removedTracks: RemovedTracks,
+	/**  Missing in looks saved before D42, which then show letters. */
+	flagStyle?: FlagStyle,
+};
+
+/**  The look of the app (D32). */
+export type Appearance_Serialize = {
+	theme: Theme,
+	removedTracks: RemovedTracks,
+	/**  Missing in looks saved before D42, which then show letters. */
+	flagStyle: FlagStyle,
 };
 
 export type AudioSlot = {
@@ -437,6 +450,12 @@ tracks: Track_Serialize[];
 proposal: Proposal_Serialize } | { status: "failed"; error: AppError } | 
 /**  The file no longer exists at its path (found on start); it stays until the user removes it. */
 { status: "missing" };
+
+/**
+ *  How the track table shows the flags (D42): one letter per column (D39) or a word per flag in
+ *  one column, as in the old app.
+ */
+export type FlagStyle = "letters" | "words";
 
 export type FolderEntry = {
 	name: string,

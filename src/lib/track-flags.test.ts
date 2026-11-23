@@ -6,4 +6,9 @@ describe("FLAGS", () => {
     expect(FLAG_KEYS.map((key) => FLAGS[key].short)).toEqual(["D", "F", "HI", "C", "O", "E"]);
     expect(new Set(FLAG_KEYS.map((key) => FLAGS[key].short)).size).toBe(FLAG_KEYS.length);
   });
+
+  it("gives every flag its own word for the setting Words (D42)", () => {
+    expect(FLAG_KEYS.map((key) => FLAGS[key].word)).toEqual(["Default", "Forced", "SDH", "Comm.", "Original", "Enabled"]);
+    expect(new Set(FLAG_KEYS.map((key) => FLAGS[key].word)).size).toBe(FLAG_KEYS.length);
+  });
 });

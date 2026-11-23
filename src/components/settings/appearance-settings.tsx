@@ -1,5 +1,5 @@
 import { CircleAlert, LoaderCircle } from "lucide-react";
-import type { RemovedTracks, Theme } from "@/bindings";
+import type { FlagStyle, RemovedTracks, Theme } from "@/bindings";
 import type { useAppearance } from "@/hooks/use-appearance";
 import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
@@ -14,7 +14,12 @@ const REMOVED: { value: RemovedTracks; label: string }[] = [
   { value: "collapsed", label: "Collapsed" },
 ];
 
-/** Settings › Appearance (D32): theme and how removed tracks show, saved on each change. */
+const FLAG_STYLES: { value: FlagStyle; label: string }[] = [
+  { value: "letters", label: "Letters" },
+  { value: "words", label: "Words" },
+];
+
+/** Settings › Appearance (D32): theme, how removed tracks and the flags show, saved on each change. */
 export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
   const current = appearance.appearance;
   if (current === null) {
@@ -70,6 +75,24 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
             label="Removed tracks"
             disabled={busy}
             onChange={(removedTracks) => void appearance.save({ ...current, removedTracks })}
+          />
+        </SettingRow>
+        <SettingRow
+          name="Flags"
+          hint="How the track table shows the flags: one letter per column (D, F, HI, C, O, E), or a word per flag in one column, as in the old app."
+          disabled={busy}
+          onReset={
+            current.flagStyle === "letters"
+              ? undefined
+              : () => void appearance.save({ ...current, flagStyle: "letters" })
+          }
+        >
+          <SegmentedControl
+            value={current.flagStyle}
+            options={FLAG_STYLES}
+            label="Flags"
+            disabled={busy}
+            onChange={(flagStyle) => void appearance.save({ ...current, flagStyle })}
           />
         </SettingRow>
       </SettingsSection>

@@ -353,6 +353,7 @@ export default function App() {
               remux={selected === null ? null : remuxOfFile(selected)}
               tmdb={tmdb}
               removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
+              flagStyle={appearance.appearance?.flagStyle ?? "letters"}
               analysing={analysing}
               actions={fileActions}
             />

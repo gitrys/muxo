@@ -708,3 +708,14 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Ersetzt den Review-Schalter** aus D35/D38: „N need review“ in der Leiste unten schaltet den Chip „Review“ ein, ausgeschaltet wird mit „All“. Die Fußzeile zeigt bei aktivem Filter „3 of 420 files“; ihr „Show all“ entfällt. Leer: „No file matches this filter.“ mit „Show all files“.
 - **Begründung:** Hinzufügen gehört zur Liste, in die es geht; die Chips machen die häufigen Sichten mit einem Klick erreichbar und zeigen, wie viele es jeweils sind.
 - **Folgen:** Die Chips stehen in einer Zeile ohne Umbruch, damit eine Zahl mit einer Stelle mehr nichts verschiebt; der Punkt bei „Review“ hat immer seinen Platz. Bei der Listenbreite von 320 px ist die Zeile fast voll; sehr große Zahlen können den letzten Chip abschneiden.
+
+## D42 – „was …“ unter dem Titel zum Übernehmen, Flags als Buchstaben oder Wörter
+
+*2026-11-23*
+
+- **Anlass:** Wünsche des Nutzers nach der alten App (`track-row.tsx`, `track-flags-cell.tsx`): Der Titel aus der Datei steht unter dem Titel und lässt sich mit einem Klick übernehmen; die Flags wahlweise wie jetzt als Buchstaben (D39) oder wie in der alten App als Wörter.
+- **Entscheidung:**
+  - **Titel:** Unterscheidet sich der Titel von dem in der Datei, steht darunter in derselben Spalte `was “…”` in `text-warning` als Knopf; ein Klick setzt den Titel aus der Datei, als wäre er von Hand eingegeben (`editTrack`, `name`). Hat die Datei keinen Titel, steht dort „no title in the file“ ohne Klick. Das kehrt die Anordnung aus dem Fenstertest 3c-2b-1 bewusst um (dort stand „was …“ in derselben Zeile, damit die Zeilen gleich hoch bleiben): Der Nutzer will es wie in der alten App. Die Sprache behält ihr „was …“ in derselben Zeile, ohne Klick (die alte App hatte dort keinen).
+  - **Einstellung „Flags“** in Settings › Appearance (`Appearance.flag_style`, `letters` oder `words`, Standard `letters`): `letters` wie D39; `words` eine Spalte „Flags“ mit sechs festen Plätzen (Default, Forced, SDH, Comm., Original, Enabled; `FLAGS[…].word`), je ein Knopf mit dem Wort, eingeschaltet getönt (`border-primary/45 bg-primary/10 text-primary`), „set by you“ als Punkt in der Ecke; ein Flag, das zur Spurart nicht passt, lässt seinen Platz leer. „Enabled“ hat einen eigenen Platz, weil Muxo kein Zeilenmenü hat wie die alte App. Die Legende zeigt die Form, die gilt. Eine gespeicherte Darstellung ohne das Feld liest sich als `letters`; keine Migration.
+- **Begründung:** Den Wert aus der Datei zurückzuholen ist mit einem Klick schneller als Tippen. Wörter lesen sich ohne Legende, Buchstaben sparen Platz; der Nutzer will beides.
+- **Folgen:** Zeilen mit geändertem Titel sind höher. Mit „Words“ ist die Tabelle wieder breiter (eine Spalte von rund 22 rem statt sechs zu 2 rem).

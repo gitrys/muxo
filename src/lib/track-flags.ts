@@ -3,16 +3,17 @@ import type { TrackKind } from "@/bindings";
 export type FlagKey = "default" | "forced" | "hearingImpaired" | "commentary" | "original" | "enabled";
 
 /**
- * Every flag: `short` heads its column (D39, explained in the legend), `label` names it in change
- * lists and reasons, `title` is the full name.
+ * Every flag: `short` heads its column (D39, explained in the legend), `word` is its button with
+ * the setting "Words" (D42, as in the old app), `label` names it in change lists and reasons,
+ * `title` is the full name.
  */
-export const FLAGS: Record<FlagKey, { short: string; label: string; title: string }> = {
-  default: { short: "D", label: "Default", title: "Default track" },
-  forced: { short: "F", label: "Forced", title: "Forced display" },
-  hearingImpaired: { short: "HI", label: "HI", title: "Hearing impaired" },
-  commentary: { short: "C", label: "Comm.", title: "Commentary" },
-  original: { short: "O", label: "Orig.", title: "Original language" },
-  enabled: { short: "E", label: "Enabled", title: "Track is enabled" },
+export const FLAGS: Record<FlagKey, { short: string; word: string; label: string; title: string }> = {
+  default: { short: "D", word: "Default", label: "Default", title: "Default track" },
+  forced: { short: "F", word: "Forced", label: "Forced", title: "Forced display" },
+  hearingImpaired: { short: "HI", word: "SDH", label: "HI", title: "Hearing impaired" },
+  commentary: { short: "C", word: "Comm.", label: "Comm.", title: "Commentary" },
+  original: { short: "O", word: "Original", label: "Orig.", title: "Original language" },
+  enabled: { short: "E", word: "Enabled", label: "Enabled", title: "Track is enabled" },
 };
 
 /** Every flag, in the order the table shows them. */
