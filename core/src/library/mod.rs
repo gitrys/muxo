@@ -23,6 +23,7 @@ use crate::mkvmerge::{Track, TrackKind};
 use crate::proposal::{self, GivenOriginal, Proposal};
 use crate::remux::RemuxOutcome;
 use crate::rules::RuleSet;
+use crate::seen::{self, SeenKind, SeenValue};
 use crate::series::{self, SeriesInfo};
 use crate::title;
 use crate::tmdb::{Query, Target, TmdbFound};
@@ -329,6 +330,8 @@ pub struct LibrarySnapshot {
     pub warning: Option<String>,
     /// Set when the saved rules could not be read; the defaults apply until rules are saved.
     pub rules_notice: Option<String>,
+    /// Channel counts and subtitle codecs without a name, new since the last notice (D46).
+    pub new_unnamed: Vec<SeenValue>,
 }
 
 /// Size and modification time of a file when it was analysed; a different value on start means
@@ -379,6 +382,9 @@ pub struct Library {
     /// changes a file.
     rules: Arc<RuleSet>,
     rules_notice: Option<String>,
+    /// Channel counts and subtitle codecs the rules have no name for, seen by an analysis for the
+    /// first time (D46); told to the user until dismissed.
+    new_unnamed: Vec<SeenValue>,
 }
 
 impl Library {
@@ -432,6 +438,51 @@ impl Library {
             files: self.files.clone(),
             warning: self.warning.clone(),
             rules_notice: self.rules_notice.clone(),
+            new_unnamed: self.new_unnamed.clone(),
+        }
+    }
+
+    /// Every channel count and codec seen in analysed files, with the number of files (D46);
+    /// empty without a database.
+    pub fn seen_values(&self) -> Result<Vec<SeenValue>, AppError> {
+        match &self.db {
+            Some(db) => db.read(seen::list),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Forgets the values seen; files analysed later fill the list again.
+    pub fn forget_seen_values(&mut self) -> Result<(), AppError> {
+        self.new_unnamed.clear();
+        match &self.db {
+            Some(db) => db.write(seen::forget),
+            None => Ok(()),
+        }
+    }
+
+    /// The user saw the notice of new values without a name.
+    pub fn dismiss_new_unnamed(&mut self) {
+        self.new_unnamed.clear();
+    }
+
+    /// Records the values of an analysed file (D46) and keeps those seen for the first time that
+    /// the rules have no name for: channel counts and subtitle codecs. A failure is logged; the
+    /// analysis result stands.
+    fn record_seen(&mut self, key: &str, tracks: &[Track]) {
+        let Some(db) = &self.db else {
+            return;
+        };
+        let new = match db.write(|t| seen::record(t, key, tracks)) {
+            Ok(new) => new,
+            Err(e) => {
+                log::warn!("The track values of {key} could not be noted: {e}");
+                return;
+            }
+        };
+        for value in new {
+            if told_unnamed(&self.rules, &value) && !self.new_unnamed.contains(&value) {
+                self.new_unnamed.push(value);
+            }
         }
     }
 
@@ -473,6 +524,8 @@ impl Library {
         self.rules = Arc::new(rules);
         self.rules_notice = None;
         let rules = Arc::clone(&self.rules);
+        // What got a name meanwhile is no longer news (D46).
+        self.new_unnamed.retain(|value| told_unnamed(&rules, value));
         for file in &mut self.files {
             file.refresh_proposal(&rules);
         }
@@ -560,6 +613,12 @@ impl Library {
         stamp: Option<FileStamp>,
     ) -> bool {
         let key = path_key(path);
+        if !self.files.iter().any(|f| f.path == key) {
+            return false;
+        }
+        if let Ok(tracks) = &result {
+            self.record_seen(&key, tracks);
+        }
         let Some(file) = self.files.iter_mut().find(|f| f.path == key) else {
             return false;
         };
@@ -727,6 +786,23 @@ fn checked_name(name: &str) -> Result<String, AppError> {
         )));
     }
     Ok(name.to_owned())
+}
+
+/// Whether a value seen is one the user is told about while the rules have no name for it (D46):
+/// a channel count without a channel name, or a subtitle codec without a format.
+fn told_unnamed(rules: &RuleSet, value: &SeenValue) -> bool {
+    match (value.kind, value.track_kind) {
+        (SeenKind::Channels, _) => value
+            .value
+            .parse::<u32>()
+            .is_ok_and(|n| !rules.naming.channels.iter().any(|(c, _)| *c == n)),
+        (SeenKind::Codec, TrackKind::Subtitles) => !rules
+            .subtitle_duplicates
+            .formats
+            .iter()
+            .any(|(codec, _)| codec.eq_ignore_ascii_case(&value.value)),
+        _ => false,
+    }
 }
 
 /// Saved rules, brought to the current form (`rules::migrate_stored`) and checked like rules from

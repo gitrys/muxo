@@ -14,9 +14,11 @@ use muxo_core::db::{self, Db};
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, FileStatus, Library, LibraryFile};
+use muxo_core::mkvmerge::TrackKind;
 use muxo_core::proposal::Proposal;
 use muxo_core::remux::RemuxOutcome;
 use muxo_core::rules::{AudioSlot, LanguageRef, RuleSet};
+use muxo_core::seen::SeenKind;
 use muxo_core::settings::Settings;
 use muxo_core::{AppError, mkvmerge, platform};
 
@@ -1069,6 +1071,60 @@ fn saved_rules_from_before_one_format_list_keep_their_format_order() {
         codecs,
         ["HDMV PGS", "SubRip/SRT", "SubStationAlpha", "VobSub"]
     );
+}
+
+#[test]
+fn seen_values_without_a_name_are_noted_once_and_kept() {
+    let dir = TempDir::new("library-seen");
+    let files = media(&dir.0);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    // Rules without channel names and subtitle formats: everything the file has is unnamed.
+    let mut rules = RuleSet::default();
+    rules.naming.channels.clear();
+    rules.subtitle_duplicates.formats.clear();
+    library.set_rules(rules).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(files[..1].to_vec());
+    analyze(&library, &added.to_analyze, Ok(mkvmerge_path()));
+
+    let mut library = library.into_inner().unwrap();
+    let new = library.snapshot().new_unnamed;
+    assert!(!new.is_empty(), "the file has audio with channels");
+    assert!(
+        new.iter().all(|v| v.kind == SeenKind::Channels
+            || (v.kind == SeenKind::Codec && v.track_kind == TrackKind::Subtitles)),
+        "only channels and subtitle codecs are told: {new:?}"
+    );
+    let seen = library.seen_values().unwrap();
+    assert!(
+        seen.iter()
+            .any(|v| v.kind == SeenKind::Codec && v.track_kind == TrackKind::Video)
+    );
+    assert!(seen.iter().all(|v| v.files == 1), "{seen:?}");
+    // Rules that name the channel counts take them off the news; the subtitle codecs stay.
+    let mut rules = library.rules().clone();
+    for value in new.iter().filter(|v| v.kind == SeenKind::Channels) {
+        rules
+            .naming
+            .channels
+            .push((value.value.parse().unwrap(), "x".to_owned()));
+    }
+    library.set_rules(rules).unwrap();
+    let left = library.snapshot().new_unnamed;
+    assert!(left.iter().all(|v| v.kind == SeenKind::Codec), "{left:?}");
+    library.dismiss_new_unnamed();
+    assert!(library.snapshot().new_unnamed.is_empty());
+
+    // A new analysis of the same file is no news; the values stay after a restart.
+    let again = library.reanalyze(&[key(&files[0])]);
+    let library = Mutex::new(library);
+    analyze(&library, &again, Ok(mkvmerge_path()));
+    assert!(library::lock(&library).snapshot().new_unnamed.is_empty());
+    drop(library);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(library.seen_values().unwrap(), seen);
+    library.forget_seen_values().unwrap();
+    assert!(library.seen_values().unwrap().is_empty());
 }
 
 #[test]

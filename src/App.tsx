@@ -28,6 +28,7 @@ import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
+import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
@@ -86,6 +87,8 @@ export default function App() {
   const appearance = useAppearance();
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
+  // A section of Settings to scroll to once shown, e.g. from a notice (D46).
+  const [settingsAnchor, setSettingsAnchor] = useState<string | null>(null);
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
   const analysisJob = latestAnalysis(jobs.jobs);
@@ -152,6 +155,28 @@ export default function App() {
   // Notices instead of banners, so nothing above the list moves (D38). Each goes by itself once
   // its reason is gone; closed by hand, it comes back only with a new occurrence.
   const retryJob = (id: number) => void jobs.retryJob(id);
+  // Channel counts and subtitle codecs an analysis found for the first time without a name (D46):
+  // "Add names" opens the table they belong in; the boxes there list every one seen.
+  const newUnnamedNotice = newUnnamedText(library.newUnnamed);
+  const unnamedChannelsFirst = library.newUnnamed.some((v) => v.kind === "channels");
+  useNotice(
+    newUnnamedNotice === null
+      ? null
+      : {
+          key: `unnamed-${library.newUnnamed.map((v) => `${v.kind}:${v.value}`).join(",")}`,
+          text: newUnnamedNotice,
+          tone: "info",
+          action: {
+            label: "Add names",
+            run: () => {
+              setSettingsPage(unnamedChannelsFirst ? "track-names" : "duplicates");
+              setSettingsAnchor(unnamedChannelsFirst ? "channel-names" : "subtitle-formats");
+              setTab("settings");
+              library.dismissNewUnnamed();
+            },
+          },
+        },
+  );
   useNotice(analysisStoppedNotice(jobs.jobs, pendingCount, retryJob));
   useNotice(tmdbStoppedNotice(jobs.jobs, retryJob));
   useNotice(
@@ -337,6 +362,8 @@ export default function App() {
               appearance={appearance}
               page={settingsPage}
               onPage={setSettingsPage}
+              anchor={settingsAnchor}
+              onAnchorShown={() => setSettingsAnchor(null)}
             />
           ) : view === "tools" ? (
             <ToolsPanel

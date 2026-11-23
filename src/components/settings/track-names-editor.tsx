@@ -2,9 +2,12 @@ import { useState } from "react";
 import { ArrowRight, CircleAlert } from "lucide-react";
 import type { Naming, SubtitleTemplates } from "@/bindings";
 import { useNamePreview } from "@/hooks/use-name-preview";
+import { useSeenValues } from "@/hooks/use-seen-values";
 import { nextChannelCount, samePart, videoChoiceOf, type VideoChoice } from "@/lib/rule-draft";
+import { unnamedChannels, unnamedCodecs } from "@/lib/seen-values";
 import type { RulesEditorProps } from "./list-controls";
 import { PairTable, textFrom } from "./pair-table";
+import { SeenWithoutName } from "./seen-without-name";
 import { FIELD, NumberField, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
 const VIDEO_CHOICES: { value: VideoChoice; label: string }[] = [
@@ -23,6 +26,8 @@ const SUBTITLE_TEMPLATES: { key: keyof SubtitleTemplates; name: string; placehol
 /** Templates and tables for the names the rules give tracks (D24), with a preview of the result. */
 export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesEditorProps) {
   const naming = rules.naming;
+  // Channel counts and codecs seen in analysed files, for "Seen without a name" (D46).
+  const seen = useSeenValues();
   const setNaming = (part: Partial<Naming>) => onChange((r) => ({ ...r, naming: { ...r.naming, ...part } }));
   /** A reset for one part of the naming, while it differs from its default. */
   const resetOf = <K extends keyof Naming>(key: K) =>
@@ -111,24 +116,35 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
         ))}
       </SettingsSection>
 
-      <SettingsSection title="Channel names" disabled={disabled} onReset={resetOf("channels")}>
+      <SettingsSection id="channel-names" title="Channel names" disabled={disabled} onReset={resetOf("channels")}>
         <p className="py-3 text-xs text-muted-foreground">
           What {"{channels}"} and the column “Ch.” of the track table show for a channel count. Counts not listed show as
           “N ch”.
         </p>
-        <PairTable
-          rows={naming.channels}
-          label="Channel names"
-          from={{ header: "Channels", placeholder: "6", width: "w-20" }}
-          to={{ header: "Name", placeholder: "e.g. 5.1", width: "w-32" }}
-          addLabel="Add channel name"
-          emptyRow={[nextChannelCount(naming.channels), ""]}
-          renderFrom={(value, props, set) => (
-            <NumberField value={value} label={props.ariaLabel} maxLength={2} disabled={disabled} onChange={set} />
-          )}
-          disabled={disabled}
-          onChange={(channels) => setNaming({ channels })}
-        />
+        <div className="flex flex-wrap items-start gap-x-10">
+          <PairTable
+            rows={naming.channels}
+            label="Channel names"
+            from={{ header: "Channels", placeholder: "6", width: "w-20" }}
+            to={{ header: "Name", placeholder: "e.g. 5.1", width: "w-32" }}
+            addLabel="Add channel name"
+            emptyRow={[nextChannelCount(naming.channels), ""]}
+            renderFrom={(value, props, set) => (
+              <NumberField value={value} label={props.ariaLabel} maxLength={2} disabled={disabled} onChange={set} />
+            )}
+            disabled={disabled}
+            onChange={(channels) => setNaming({ channels })}
+          />
+          <SeenWithoutName
+            items={unnamedChannels(seen.values, naming.channels)}
+            what="channel count"
+            anySeen={seen.values.length > 0}
+            error={seen.error}
+            disabled={disabled}
+            onAdd={(value) => setNaming({ channels: [...naming.channels, [Number(value), ""]] })}
+            onForget={seen.forget}
+          />
+        </div>
       </SettingsSection>
 
       <SettingsSection title="Codec names" disabled={disabled} onReset={resetOf("codecs")}>
@@ -136,17 +152,28 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
           What {"{codec}"} and the track table (under “Type”) show: the codec as mkvmerge reports it (in the tooltip there) and its name.
           Codecs not listed keep mkvmerge’s name.
         </p>
-        <PairTable
-          rows={naming.codecs}
-          label="Codec names"
-          from={{ header: "mkvmerge codec", placeholder: "e.g. E-AC-3", width: "w-48" }}
-          to={{ header: "Name", placeholder: "e.g. EAC3", width: "w-32" }}
-          addLabel="Add codec name"
-          emptyRow={["", ""]}
-          renderFrom={textFrom(disabled)}
-          disabled={disabled}
-          onChange={(codecs) => setNaming({ codecs })}
-        />
+        <div className="flex flex-wrap items-start gap-x-10">
+          <PairTable
+            rows={naming.codecs}
+            label="Codec names"
+            from={{ header: "mkvmerge codec", placeholder: "e.g. E-AC-3", width: "w-48" }}
+            to={{ header: "Name", placeholder: "e.g. EAC3", width: "w-32" }}
+            addLabel="Add codec name"
+            emptyRow={["", ""]}
+            renderFrom={textFrom(disabled)}
+            disabled={disabled}
+            onChange={(codecs) => setNaming({ codecs })}
+          />
+          <SeenWithoutName
+            items={unnamedCodecs(seen.values, naming.codecs, ["audio", "video"])}
+            what="audio and video codec"
+            anySeen={seen.values.length > 0}
+            error={seen.error}
+            disabled={disabled}
+            onAdd={(value) => setNaming({ codecs: [...naming.codecs, [value, ""]] })}
+            onForget={seen.forget}
+          />
+        </div>
       </SettingsSection>
     </div>
   );

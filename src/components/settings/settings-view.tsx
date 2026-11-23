@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
@@ -117,6 +117,8 @@ export function SettingsView({
   appearance,
   page,
   onPage,
+  anchor = null,
+  onAnchorShown,
 }: {
   rules: Rules;
   tmdb: ReturnType<typeof useTmdb>;
@@ -124,7 +126,18 @@ export function SettingsView({
   appearance: ReturnType<typeof useAppearance>;
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
+  /** A section to scroll to once it is shown (`SettingsSection` `id`), e.g. from a notice (D46). */
+  anchor?: string | null;
+  onAnchorShown?: () => void;
 }) {
+  // The section may come a render later (the rules load first); tried until it is there.
+  useEffect(() => {
+    if (anchor === null) return;
+    const section = document.getElementById(anchor);
+    if (!section) return;
+    section.scrollIntoView({ block: "start" });
+    onAnchorShown?.();
+  });
   const otherPage = OTHER_PAGES.find((p) => p.id === page) ?? null;
   const rulePage = otherPage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
   const heading = rulePage ?? otherPage ?? OTHER_PAGES[0];

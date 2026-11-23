@@ -1,14 +1,19 @@
 import { Info } from "lucide-react";
 import type { SubtitleDuplicates } from "@/bindings";
+import { useSeenValues } from "@/hooks/use-seen-values";
 import { samePart, sharedFormats } from "@/lib/rule-draft";
+import { unnamedCodecs } from "@/lib/seen-values";
 import { ChipList } from "./chip-list";
 import type { RulesEditorProps } from "./list-controls";
 import { PairTable, textFrom } from "./pair-table";
+import { SeenWithoutName } from "./seen-without-name";
 import { SettingRow, SettingsSection } from "./settings-form";
 
 /** Dub keywords (D25) and the subtitle formats, best first (D45), for duplicate subtitles. */
 export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesEditorProps) {
   const duplicates = rules.subtitleDuplicates;
+  // Subtitle codecs seen in analysed files, for "Seen without a name" (D46).
+  const seen = useSeenValues();
   const set = (part: Partial<SubtitleDuplicates>) =>
     onChange((r) => ({ ...r, subtitleDuplicates: { ...r.subtitleDuplicates, ...part } }));
   /** A reset for one field of the duplicates, while it differs from its default. */
@@ -36,25 +41,36 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Subtitle formats" disabled={disabled} onReset={resetOf("formats")}>
+      <SettingsSection id="subtitle-formats" title="Subtitle formats" disabled={disabled} onReset={resetOf("formats")}>
         <p className="py-3 text-xs text-muted-foreground">
           The codec as mkvmerge reports it and its format, best first. The track table shows the format under “Type”.
           Of the subtitles the rules keep with the same name and language, only the one in the best format stays;
           codecs not listed keep mkvmerge’s name and rank after the listed ones, and with equal rank the first in the
           file stays.
         </p>
-        <PairTable
-          rows={duplicates.formats}
-          label="Subtitle formats"
-          from={{ header: "mkvmerge codec", placeholder: "e.g. HDMV PGS", width: "w-48" }}
-          to={{ header: "Format", placeholder: "e.g. PGS", width: "w-32" }}
-          addLabel="Add format"
-          emptyRow={["", ""]}
-          renderFrom={textFrom(disabled)}
-          disabled={disabled}
-          ranked="subtitle-format"
-          onChange={(formats) => set({ formats })}
-        />
+        <div className="flex flex-wrap items-start gap-x-10">
+          <PairTable
+            rows={duplicates.formats}
+            label="Subtitle formats"
+            from={{ header: "mkvmerge codec", placeholder: "e.g. HDMV PGS", width: "w-48" }}
+            to={{ header: "Format", placeholder: "e.g. PGS", width: "w-32" }}
+            addLabel="Add format"
+            emptyRow={["", ""]}
+            renderFrom={textFrom(disabled)}
+            disabled={disabled}
+            ranked="subtitle-format"
+            onChange={(formats) => set({ formats })}
+          />
+          <SeenWithoutName
+            items={unnamedCodecs(seen.values, duplicates.formats, ["subtitles"])}
+            what="subtitle codec"
+            anySeen={seen.values.length > 0}
+            error={seen.error}
+            disabled={disabled}
+            onAdd={(value) => set({ formats: [...duplicates.formats, [value, ""]] })}
+            onForget={seen.forget}
+          />
+        </div>
         {sharedFormats(duplicates.formats).map(({ format, rows }) => (
           <p key={format.toLowerCase()} className="flex items-center gap-1.5 pb-3 text-xs text-muted-foreground">
             <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />

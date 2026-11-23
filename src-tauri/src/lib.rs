@@ -23,6 +23,7 @@ use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::{Exclusions, SkippedPath};
 use muxo_core::secrets::{KeyStatus, KeyringStore, Secrets};
+use muxo_core::seen::SeenValue;
 use muxo_core::settings::{Appearance, Settings, Theme};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
@@ -203,6 +204,34 @@ fn set_exclusions(
     exclusions: Exclusions,
 ) -> Result<Exclusions, AppError> {
     lock_settings(&settings).set_exclusions(&exclusions)
+}
+
+/// Every channel count and codec seen in analysed files, with the number of files (D46).
+#[tauri::command]
+#[specta::specta]
+fn seen_track_values(library: State<'_, SharedLibrary>) -> Result<Vec<SeenValue>, AppError> {
+    library::lock(&library).seen_values()
+}
+
+/// Forgets the values seen; later analyses fill the list again.
+#[tauri::command]
+#[specta::specta]
+fn forget_seen_track_values(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+) -> Result<(), AppError> {
+    library::lock(&library).forget_seen_values()?;
+    send_library(&app);
+    Ok(())
+}
+
+/// The user saw the notice of new channel counts and subtitle codecs without a name.
+#[tauri::command]
+#[specta::specta]
+fn dismiss_new_unnamed(app: AppHandle, library: State<'_, SharedLibrary>) -> Result<(), AppError> {
+    library::lock(&library).dismiss_new_unnamed();
+    send_library(&app);
+    Ok(())
 }
 
 /// Removes files from the list (not from the disk). Returns how many were listed.
@@ -1377,6 +1406,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             default_exclusions,
             set_exclusions,
             remove_files,
+            seen_track_values,
+            forget_seen_track_values,
+            dismiss_new_unnamed,
             add_subtitles,
             remove_subtitle,
             sidecar_subtitles,

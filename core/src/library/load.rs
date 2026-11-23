@@ -198,6 +198,19 @@ impl Library {
             ));
         }
         let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
+        // Files analysed before the seen values were noted (D46) fill the list without news;
+        // for the others this adds nothing.
+        let noted = db.write(|t| {
+            for file in &files {
+                if let FileStatus::Ready { tracks, .. } = &file.status {
+                    seen::record_known(t, &file.path, tracks)?;
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = noted {
+            log::warn!("The track values of the listed files could not be noted: {e}");
+        }
         Ok((
             Library {
                 files,
@@ -207,6 +220,7 @@ impl Library {
                 warning,
                 rules: Arc::new(rules),
                 rules_notice,
+                new_unnamed: Vec::new(),
             },
             to_analyze,
         ))

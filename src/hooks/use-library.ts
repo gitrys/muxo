@@ -13,7 +13,7 @@ import {
 } from "@/bindings";
 import { showToast } from "@/lib/toasts";
 
-const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null };
+const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null, newUnnamed: [] };
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -321,10 +321,22 @@ export function useLibrary() {
     }
   }, []);
 
+  /** The user acted on the notice of new channel counts and subtitle codecs without a name (D46). */
+  const dismissNewUnnamed = useCallback(() => {
+    void commands
+      .dismissNewUnnamed()
+      .then((result) => {
+        if (result.status === "error") setError(result.error.message);
+      })
+      .catch((e: unknown) => setError(`The notice could not be closed: ${String(e)}`));
+  }, []);
+
   return {
     files: snapshot.files,
     warning: snapshot.warning,
     rulesNotice: snapshot.rulesNotice,
+    newUnnamed: snapshot.newUnnamed,
+    dismissNewUnnamed,
     error,
     addPaths,
     addFolder,

@@ -24,6 +24,12 @@ export const commands = {
 	setExclusions: (exclusions: Exclusions, options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("set_exclusions", { exclusions }, options)),
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
+	/**  Every channel count and codec seen in analysed files, with the number of files (D46). */
+	seenTrackValues: (options?: InvokeOptions) => typedError<SeenValue[], AppError>(__TAURI_INVOKE("seen_track_values", undefined, options)),
+	/**  Forgets the values seen; later analyses fill the list again. */
+	forgetSeenTrackValues: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("forget_seen_track_values", undefined, options)),
+	/**  The user saw the notice of new channel counts and subtitle codecs without a name. */
+	dismissNewUnnamed: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("dismiss_new_unnamed", undefined, options)),
 	/**
 	 *  Adds subtitle files to the listed file `path` (D34): each is copied into the data folder and
 	 *  read; its track joins the proposal. Not while the file waits for or is in a remux.
@@ -742,6 +748,8 @@ export type LibrarySnapshot_Deserialize = {
 	warning?: string | null,
 	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
 	rulesNotice?: string | null,
+	/**  Channel counts and subtitle codecs without a name, new since the last notice (D46). */
+	newUnnamed: SeenValue[],
 };
 
 export type LibrarySnapshot_Serialize = {
@@ -750,6 +758,8 @@ export type LibrarySnapshot_Serialize = {
 	warning: string | null,
 	/**  Set when the saved rules could not be read; the defaults apply until rules are saved. */
 	rulesNotice: string | null,
+	/**  Channel counts and subtitle codecs without a name, new since the last notice (D46). */
+	newUnnamed: SeenValue[],
 };
 
 /**  From which level on messages are written (D33). */
@@ -1104,6 +1114,20 @@ export type RuleSet_Serialize = {
 	 */
 	languageCorrections: LanguageCorrection[],
 	subtitleDuplicates: SubtitleDuplicates,
+};
+
+export type SeenKind = 
+/**  The channel count of an audio track, as text ("6"). */
+"channels" | 
+/**  mkvmerge's codec name. */
+"codec";
+
+/**  One value and the number of files it was seen in. */
+export type SeenValue = {
+	kind: SeenKind,
+	trackKind: TrackKind,
+	value: string,
+	files: number,
 };
 
 export type SeriesInfo = SeriesInfo_Serialize | SeriesInfo_Deserialize;

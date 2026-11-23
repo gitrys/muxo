@@ -23,6 +23,7 @@ pub mod remux;
 pub mod rules;
 pub mod scan;
 pub mod secrets;
+pub mod seen;
 pub mod series;
 pub mod settings;
 pub mod sidecar;

@@ -9,12 +9,15 @@ export const FIELD =
 
 /** A labelled group of settings rows in one card (style guide "Einstellungsgruppe"). */
 export function SettingsSection({
+  id,
   title,
   actions,
   onReset,
   disabled,
   children,
 }: {
+  /** An anchor a link can open the page at, e.g. from a notice (D46). */
+  id?: string;
   title: ReactNode;
   /** Controls next to the title, e.g. move and delete for a profile. */
   actions?: ReactNode;
@@ -29,7 +32,7 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-1.5">
+    <section id={id} className="flex scroll-mt-4 flex-col gap-1.5">
       <div className="flex min-h-7 items-center gap-2">
         <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
