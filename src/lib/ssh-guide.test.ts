@@ -3,7 +3,7 @@ import { guideSteps, removeKeyCommand } from "./ssh-guide";
 
 describe("guideSteps", () => {
   it("fills in the user and allows only suspend by polkit", () => {
-    const steps = guideSteps({ id: 3, sshUser: "media", suspendVia: "polkit" });
+    const steps = guideSteps({ sshUser: "media", suspendVia: "polkit" });
     expect(steps).toHaveLength(5);
     const rule = steps[1].command ?? "";
     expect(rule).toContain('subject.user == "media"');
@@ -13,10 +13,18 @@ describe("guideSteps", () => {
   });
 
   it("gives the sudoers rule and the sudo command for sudo", () => {
-    const steps = guideSteps({ id: 3, sshUser: "media", suspendVia: "sudo" });
+    const steps = guideSteps({ sshUser: "media", suspendVia: "sudo" });
     expect(steps[1].command).toContain("media ALL=(root) NOPASSWD: /usr/bin/systemctl suspend");
     expect(steps[1].command).toContain("visudo -cf /etc/sudoers.d/muxo");
     expect(steps[2].command).toBe("sudo -n systemctl suspend");
+  });
+});
+
+describe("guideSteps without a user", () => {
+  it("shows the placeholder until the SSH user is entered", () => {
+    const steps = guideSteps({ sshUser: "", suspendVia: "polkit" });
+    expect(steps[1].command).toContain(`subject.user == "<user>"`);
+    expect(steps[0].text).toContain("as <user>");
   });
 });
 

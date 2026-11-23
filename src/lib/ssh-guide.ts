@@ -3,7 +3,10 @@ import type { SuspendVia } from "@/bindings";
 /** One step of the setup guide in Settings › Servers (D51); `command` is shown with "Copy". */
 export type GuideStep = { title: string; text: string; command?: string };
 
-type GuideServer = { id: number; sshUser: string; suspendVia: SuspendVia };
+type GuideServer = { sshUser: string; suspendVia: SuspendVia };
+
+/** Stands for the SSH user in the commands until one is entered. */
+export const USER_PLACEHOLDER = "<user>";
 
 /** The polkit rule: only suspend, only for this user (also with others logged in). */
 function polkitRule(user: string): string {
@@ -28,9 +31,9 @@ function sudoersRule(user: string): string {
   ].join("\n");
 }
 
-/** The steps to run on the server and in Muxo, with the server's user filled in. */
+/** The steps to run on the server and in Muxo, with the server's user filled in (or `<user>`). */
 export function guideSteps(server: GuideServer): GuideStep[] {
-  const user = server.sshUser;
+  const user = server.sshUser === "" ? USER_PLACEHOLDER : server.sshUser;
   const sudo = server.suspendVia === "sudo";
   return [
     {

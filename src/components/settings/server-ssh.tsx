@@ -1,10 +1,9 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, KeyRound, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, KeyRound, LoaderCircle } from "lucide-react";
 import type { Server } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import type { SshReply, useServers } from "@/hooks/use-servers";
-import { guideSteps, removeKeyCommand } from "@/lib/ssh-guide";
 import { cn } from "@/lib/utils";
 import { FIELD } from "./settings-form";
 
@@ -14,18 +13,18 @@ const VIA_LABEL = { polkit: "polkit", sudo: "sudo" } as const;
 
 /**
  * Suspend by SSH for one server in Settings › Servers (D51): whether it is set up, "Set up…" with
- * the password once, "Test", "Reset", and the guide with the commands to run on the server.
+ * the password once, "Test" and "Reset". The guide stands beside the list (`server-guide.tsx`).
  */
 export function ServerSsh({ server, servers, locked }: { server: Server; servers: Servers; locked: boolean }) {
   const [asking, setAsking] = useState<null | "password" | "reset">(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reply, setReply] = useState<SshReply | null>(null);
-  const [guideOpen, setGuideOpen] = useState(false);
 
   if (server.sshUser === "") {
     return (
       <p className="pl-5 text-xs text-muted-foreground">
-        Suspend: enter an SSH user (edit the server) to suspend it from the header.
+        Suspend: enter an SSH user (edit the server) to suspend it from the header; the setup guide shows how to
+        prepare the server.
       </p>
     );
   }
@@ -85,10 +84,6 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
               Set up…
             </Button>
           )}
-          <Button size="sm" variant="ghost" aria-expanded={guideOpen} onClick={() => setGuideOpen((open) => !open)}>
-            {guideOpen ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-            Guide
-          </Button>
         </span>
       </div>
       {asking === "password" && (
@@ -111,7 +106,6 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
         </p>
       )}
       {reply && <ReplyLine reply={reply} />}
-      {guideOpen && <Guide server={server} servers={servers} disabled={off} onReply={setReply} />}
     </div>
   );
 }
@@ -169,7 +163,7 @@ function PasswordForm({
   );
 }
 
-function ReplyLine({ reply }: { reply: SshReply }) {
+export function ReplyLine({ reply }: { reply: SshReply }) {
   const Icon = reply.ok ? CircleCheck : CircleAlert;
   return (
     <p
@@ -182,91 +176,14 @@ function ReplyLine({ reply }: { reply: SshReply }) {
   );
 }
 
-function Command({ text }: { text: string }) {
+/** A command to run on the server, with "Copy". */
+export function Command({ text }: { text: string }) {
   return (
     <div className="flex items-start gap-1">
       <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-2xs whitespace-pre select-text">
         {text}
       </pre>
       <CopyButton text={text} className="shrink-0" />
-    </div>
-  );
-}
-
-/** The steps on the server and in Muxo, then the ways without a password and back. */
-function Guide({
-  server,
-  servers,
-  disabled,
-  onReply,
-}: {
-  server: Server;
-  servers: Servers;
-  disabled: boolean;
-  onReply: (reply: SshReply | null) => void;
-}) {
-  const [line, setLine] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  return (
-    <div className="flex flex-col gap-3 rounded-md border bg-background px-3 py-3">
-      <ol className="flex flex-col gap-3">
-        {guideSteps(server).map((step, i) => (
-          <li key={step.title} className="flex flex-col gap-1">
-            <span className="text-xs font-medium">
-              {i + 1}. {step.title}
-            </span>
-            <span className="text-xs text-muted-foreground">{step.text}</span>
-            {step.command && <Command text={step.command} />}
-          </li>
-        ))}
-      </ol>
-      <div className="flex flex-col gap-1 border-t pt-3">
-        <span className="text-xs font-medium">Server without password login</span>
-        <span className="text-xs text-muted-foreground">
-          Add Muxo&apos;s key yourself: put this line into ~/.ssh/authorized_keys of {server.sshUser}, then click
-          &quot;Check&quot;. It replaces steps 4 and 5.
-        </span>
-        {line === null ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="self-start"
-            disabled={disabled}
-            onClick={async () => {
-              const result = await servers.keyLine(server.id);
-              if (result.ok) setLine(result.text);
-              else onReply(result);
-            }}
-          >
-            Show the line
-          </Button>
-        ) : (
-          <>
-            <Command text={line} />
-            <Button
-              size="sm"
-              variant="outline"
-              className="self-start"
-              disabled={disabled || checking || server.sshReady}
-              onClick={async () => {
-                setChecking(true);
-                onReply(null);
-                onReply(await servers.confirm(server.id));
-                setChecking(false);
-              }}
-            >
-              {checking ? "Checking…" : server.sshReady ? "Checked" : "Check"}
-            </Button>
-          </>
-        )}
-      </div>
-      <div className="flex flex-col gap-1 border-t pt-3">
-        <span className="text-xs font-medium">Remove Muxo&apos;s key from the server</span>
-        <span className="text-xs text-muted-foreground">
-          &quot;Reset&quot; only forgets the key in Muxo. On the server, this removes its line:
-        </span>
-        <Command text={removeKeyCommand(server.id)} />
-      </div>
     </div>
   );
 }

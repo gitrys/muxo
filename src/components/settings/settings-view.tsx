@@ -188,7 +188,13 @@ export function SettingsView({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex-1 px-6 py-4">
-          <div className="flex max-w-[52rem] flex-col gap-5">
+          {/* Servers has the setup guide beside its list (D51), so it may be wider. */}
+          <div
+            className={cn(
+              "flex flex-col gap-5",
+              rulePage === null && otherPage?.id === "servers" ? "max-w-[80rem]" : "max-w-[52rem]",
+            )}
+          >
             <header className="flex items-start gap-3">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="text-xs text-muted-foreground">

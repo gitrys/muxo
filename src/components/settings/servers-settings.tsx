@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { useServers } from "@/hooks/use-servers";
 import { dotClass, NEW_SERVER, STATE_LABEL } from "@/lib/servers";
 import { cn } from "@/lib/utils";
+import { ServerGuide } from "./server-guide";
 import { ServerSsh } from "./server-ssh";
 import { FIELD, NumberField, SegmentedControl, SettingsSection } from "./settings-form";
 
@@ -20,10 +21,12 @@ type Editing = null | "new" | number;
 
 /**
  * Settings › Servers (D50, D51): the servers to wake by Wake on LAN, to watch in the header and to
- * suspend by SSH, saved on each change.
+ * suspend by SSH, saved on each change; beside them (below on narrow windows) the setup guide for
+ * suspend, for the chosen server (the first until another is clicked).
  */
 export function ServersSettings({ servers }: { servers: Servers }) {
   const [editing, setEditing] = useState<Editing>(null);
+  const [chosenId, setChosenId] = useState<number | null>(null);
   const list = servers.servers;
 
   if (list === null) {
@@ -37,65 +40,71 @@ export function ServersSettings({ servers }: { servers: Servers }) {
     );
   }
 
+  const chosen = list.find((s) => s.id === chosenId) ?? list[0] ?? null;
   const save = async (input: ServerInput) => {
     const saved = editing === "new" ? await servers.add(input) : await servers.update(editing ?? 0, input);
     if (saved) setEditing(null);
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsSection
-        title="Servers"
-        actions={
-          <Button size="sm" variant="ghost" disabled={editing !== null} onClick={() => setEditing("new")}>
-            <Plus aria-hidden />
-            Add server
-          </Button>
-        }
-      >
-        {list.length === 0 && editing !== "new" && (
-          <p className="py-3 text-sm text-muted-foreground">
-            No servers yet. Add one to wake it by Wake on LAN and see in the header whether it is online.
-          </p>
-        )}
-        {list.map((server) =>
-          editing === server.id ? (
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_28rem]">
+      <div className="flex min-w-0 flex-col gap-6">
+        <SettingsSection
+          title="Servers"
+          actions={
+            <Button size="sm" variant="ghost" disabled={editing !== null} onClick={() => setEditing("new")}>
+              <Plus aria-hidden />
+              Add server
+            </Button>
+          }
+        >
+          {list.length === 0 && editing !== "new" && (
+            <p className="py-3 text-sm text-muted-foreground">
+              No servers yet. Add one to wake it by Wake on LAN and see in the header whether it is online.
+            </p>
+          )}
+          {list.map((server) =>
+            editing === server.id ? (
+              <ServerForm
+                key={server.id}
+                title={`Edit ${server.name}`}
+                initial={server}
+                busy={servers.busy}
+                error={servers.error}
+                onSave={save}
+                onCancel={() => setEditing(null)}
+              />
+            ) : (
+              <ServerRow
+                key={server.id}
+                server={server}
+                servers={servers}
+                locked={editing !== null}
+                chosen={list.length > 1 && server.id === chosen?.id}
+                onChoose={() => setChosenId(server.id)}
+                onEdit={() => setEditing(server.id)}
+              />
+            ),
+          )}
+          {editing === "new" && (
             <ServerForm
-              key={server.id}
-              title={`Edit ${server.name}`}
-              initial={server}
+              title="New server"
+              initial={NEW_SERVER}
               busy={servers.busy}
               error={servers.error}
               onSave={save}
               onCancel={() => setEditing(null)}
             />
-          ) : (
-            <ServerRow
-              key={server.id}
-              server={server}
-              servers={servers}
-              locked={editing !== null}
-              onEdit={() => setEditing(server.id)}
-            />
-          ),
-        )}
-        {editing === "new" && (
-          <ServerForm
-            title="New server"
-            initial={NEW_SERVER}
-            busy={servers.busy}
-            error={servers.error}
-            onSave={save}
-            onCancel={() => setEditing(null)}
-          />
-        )}
-      </SettingsSection>
-      {editing === null && servers.error && <ErrorLine message={servers.error} />}
-      {servers.statusError && <ErrorLine message={servers.statusError} />}
-      <p className="text-xs text-muted-foreground">
-        A server counts as online when it accepts a connection on its check port (22 is SSH; 445 is Windows file
-        sharing). Muxo checks every 15 seconds, and every few seconds after Wake on LAN.
-      </p>
+          )}
+        </SettingsSection>
+        {editing === null && servers.error && <ErrorLine message={servers.error} />}
+        {servers.statusError && <ErrorLine message={servers.statusError} />}
+        <p className="text-xs text-muted-foreground">
+          A server counts as online when it accepts a connection on its check port (22 is SSH; 445 is Windows file
+          sharing). Muxo checks every 15 seconds, and every few seconds after Wake on LAN.
+        </p>
+      </div>
+    <ServerGuide server={chosen} servers={servers} />
     </div>
   );
 }
@@ -104,12 +113,17 @@ function ServerRow({
   server,
   servers,
   locked,
+  chosen,
+  onChoose,
   onEdit,
 }: {
   server: Server;
   servers: Servers;
   /** Another row is being edited. */
   locked: boolean;
+  /** The guide beside the list is for this server (marked only with several servers). */
+  chosen: boolean;
+  onChoose: () => void;
   onEdit: () => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -117,13 +131,24 @@ function ServerRow({
   return (
     <div className="flex flex-col gap-2 py-3">
       <div className="flex min-w-0 items-center gap-3">
-        <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass(state))} aria-hidden />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium">{server.name}</span>
-          <span className="truncate text-xs text-muted-foreground select-text">
-            {server.address} · port {server.checkPort} · {server.mac}
+        <button
+          type="button"
+          aria-pressed={chosen}
+          title={`Show the setup guide for ${server.name}`}
+          onClick={onChoose}
+          className={cn(
+            "-mx-1.5 flex min-w-0 flex-1 items-center gap-3 rounded-md px-1.5 py-1 text-left hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+            chosen && "bg-accent",
+          )}
+        >
+          <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass(state))} aria-hidden />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-sm font-medium">{server.name}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {server.address} · port {server.checkPort} · {server.mac}
+            </span>
           </span>
-        </div>
+        </button>
         <span className="shrink-0 text-xs text-muted-foreground">{STATE_LABEL[state]}</span>
         {asking ? (
           <span role="group" aria-label={`Remove ${server.name}?`} className="flex shrink-0 items-center gap-2">
