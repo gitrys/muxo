@@ -118,7 +118,7 @@ Er legt bevorzugte Audio- und Untertitelsprachen, ihre Reihenfolge und die Force
 - **Farben:** Design-Tokens aus der alten `src/index.css`, Dark und Light
 - **Besondere Anforderungen:**
   - Große Tabellen (Spurtabelle mit 200+ Zeilen, lange Dateilisten) bleiben flüssig.
-  - Volle Tastaturbedienung für die häufigen Aktionen (Auswahl, Behalten/Entfernen, Reihenfolge)
+  - Grundbedienbarkeit per Tastatur (Tab, sichtbarer Fokus, Enter/Esc); eigene Tastenkürzel nur bei klarem Nutzen (`AGENTS.md`, Abschnitt 11)
   - Langlaufende Aktionen zeigen Fortschritt und blockieren die Oberfläche nicht.
 
 Keine Designentscheidung nur aufgrund persönlicher Präferenz ändern, wenn kein konkreter UX-Grund besteht.
@@ -157,7 +157,7 @@ Details zum Stack und zu den Architekturregeln: `AGENTS.md`, Teil B.
 
 ### Accessibility
 
-Semantisches HTML, Tastaturbedienung, sichtbarer Fokus und zugängliche Namen (`AGENTS.md`, Abschnitt 6). Zustände wie „entfernt“ oder „Forced“ werden nicht nur über Farbe gezeigt.
+Semantisches HTML, Grundbedienbarkeit per Tastatur, sichtbarer Fokus und zugängliche Namen (`AGENTS.md`, Abschnitte 6 und 11). Zustände wie „entfernt“ oder „Forced“ werden nicht nur über Farbe gezeigt.
 
 ### Responsive
 

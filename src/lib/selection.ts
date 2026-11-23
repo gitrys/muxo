@@ -55,3 +55,29 @@ export function pruneSelection(selection: MultiSelection, existing: ReadonlySet<
     anchor: selection.anchor !== null && existing.has(selection.anchor) ? selection.anchor : null,
   };
 }
+
+/**
+ * The current file and the selection without the files that left the list (`removed`: listed
+ * before, gone now). Kept in the state, not only filtered when shown: else files added again came
+ * back selected, and the window thought something was still selected (ta_01, D35). Only files
+ * that were listed are forgotten: a file just added may be chosen before the list with it arrives.
+ */
+export function forgetRemoved(
+  current: string | null,
+  selection: MultiSelection,
+  removed: ReadonlySet<string>,
+): { current: string | null; selection: MultiSelection } {
+  if (removed.size === 0) return { current, selection };
+  const ids = [...selection.ids].filter((id) => !removed.has(id));
+  const anchor = selection.anchor !== null && removed.has(selection.anchor) ? null : selection.anchor;
+  return {
+    current: current !== null && removed.has(current) ? null : current,
+    selection: ids.length === selection.ids.size && anchor === selection.anchor ? selection : { ids: new Set(ids), anchor },
+  };
+}
+
+/** The paths listed in `before` that are not in `after`. */
+export function removedPaths(before: readonly { path: string }[], after: readonly { path: string }[]): Set<string> {
+  const now = new Set(after.map((f) => f.path));
+  return new Set(before.map((f) => f.path).filter((path) => !now.has(path)));
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_SELECTION, nextSelection, pruneSelection, targetsFor } from "./selection";
+import { EMPTY_SELECTION, forgetRemoved, nextSelection, pruneSelection, removedPaths, targetsFor } from "./selection";
 
 const order = ["a", "b", "c", "d"];
 const none = { ctrl: false, shift: false };
@@ -46,5 +46,42 @@ describe("targetsFor and pruneSelection", () => {
     expect([...pruned.ids]).toEqual(["a"]);
     expect(pruned.anchor).toBeNull();
     expect(pruneSelection(selection, new Set(order))).toBe(selection);
+  });
+});
+
+describe("forgetRemoved", () => {
+  const all = ["a", "b", "c"];
+  const files = (paths: string[]) => paths.map((path) => ({ path }));
+
+  it("forgets files that left, so they do not come back selected when added again", () => {
+    const selected = { ids: new Set(all), anchor: "a" };
+    const afterRemove = forgetRemoved("b", selected, removedPaths(files(all), []));
+    expect(afterRemove.current).toBeNull();
+    expect(afterRemove.selection.ids.size).toBe(0);
+    expect(afterRemove.selection.anchor).toBeNull();
+    // The same files are added again: nothing is selected, so the first new one gets shown.
+    const again = forgetRemoved(afterRemove.current, afterRemove.selection, removedPaths([], files(all)));
+    expect(again.current).toBeNull();
+    expect(again.selection.ids.size).toBe(0);
+  });
+
+  it("keeps what is still listed", () => {
+    const selected = { ids: new Set(all), anchor: "c" };
+    const kept = forgetRemoved("a", selected, removedPaths(files(all), files(["a", "c"])));
+    expect(kept.current).toBe("a");
+    expect([...kept.selection.ids]).toEqual(["a", "c"]);
+    expect(kept.selection.anchor).toBe("c");
+  });
+
+  it("keeps a file just added that the list does not show yet", () => {
+    // An older list arrives after the new file was chosen: it was never listed, so it stays.
+    const kept = forgetRemoved("new", { ids: new Set(), anchor: "new" }, removedPaths(files(all), files(all)));
+    expect(kept.current).toBe("new");
+    expect(kept.selection.anchor).toBe("new");
+  });
+
+  it("changes nothing while no file left", () => {
+    const selected = { ids: new Set(["a"]), anchor: "a" };
+    expect(forgetRemoved("a", selected, new Set()).selection).toBe(selected);
   });
 });

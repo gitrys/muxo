@@ -26,7 +26,7 @@ import { useAppearance } from "@/hooks/use-appearance";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import { isRemuxing, latestRemuxJobs, needsReview, quickEditable, remuxOf } from "@/lib/remux-jobs";
-import { EMPTY_SELECTION, pruneSelection, type MultiSelection } from "@/lib/selection";
+import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,12 +41,22 @@ export default function App() {
   const [tab, setTab] = useState<AppTab>("main");
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [rawSelection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
+  const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
+  // Files that left the list leave the current file and the selection, in the state itself, not
+  // only when shown: else they came back selected when added again, and an add did not show the
+  // first new file because something still counted as selected (ta_01, D35).
+  const [listedFiles, setListedFiles] = useState(files);
+  if (listedFiles !== files) {
+    setListedFiles(files);
+    const kept = forgetRemoved(selectedPath, selection, removedPaths(listedFiles, files));
+    if (kept.current !== selectedPath) setSelectedPath(kept.current);
+    if (kept.selection !== selection) setSelection(kept.selection);
+  }
   // Whether the detail pane is empty now, read after an add (ta_01).
   const nothingSelected = useRef(true);
   useEffect(() => {
-    nothingSelected.current = selectedPath === null && rawSelection.ids.size === 0;
-  }, [selectedPath, rawSelection]);
+    nothingSelected.current = selectedPath === null && selection.ids.size === 0;
+  }, [selectedPath, selection]);
   // After adding, the first new file is shown, unless the user already looks at one (ta_01).
   const showAdded = useCallback((first: string | null) => {
     if (first === null || !nothingSelected.current) return;
@@ -80,11 +90,6 @@ export default function App() {
   // Without the job system (jobs.error) the analysis runs on a thread and cannot be watched.
   const analysing = isActive(analysisJob) || jobs.error !== null;
   const pendingCount = files.filter((f) => f.status.status === "pending").length;
-  // Removed files leave the selection (derived, so no extra state update is needed).
-  const selection = useMemo(
-    () => pruneSelection(rawSelection, new Set(files.map((f) => f.path))),
-    [rawSelection, files],
-  );
   const trackCount = files.reduce(
     (sum, file) => sum + (file.status.status === "ready" ? file.status.tracks.length : 0),
     0,
