@@ -563,11 +563,14 @@ export function FileStatusLine({
   status,
   analysing,
   uncertainMatch,
+  quiet = false,
 }: {
   status: FileStatus_Serialize;
   analysing: boolean;
   /** TMDB's match is uncertain (ta_01): shown so it can be checked without opening the file. */
   uncertainMatch: boolean;
+  /** Without the warnings: the details heading, whose page says them in full. */
+  quiet?: boolean;
 }) {
   switch (status.status) {
     case "pending":
@@ -587,7 +590,7 @@ export function FileStatusLine({
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
           {status.tracks.length} {status.tracks.length === 1 ? "track" : "tracks"}
-          {status.proposal.unknownLanguages.length > 0 && (
+          {!quiet && status.proposal.unknownLanguages.length > 0 && (
             // Inventar 6.6: a kept track without a language; the warning above the tracks says which.
             <span
               className="flex shrink-0 items-center gap-1 text-warning"
@@ -597,7 +600,7 @@ export function FileStatusLine({
               language unknown
             </span>
           )}
-          {uncertainMatch && (
+          {!quiet && uncertainMatch && (
             <span
               className="flex shrink-0 items-center gap-1 text-warning"
               title="TMDB's match is uncertain; its original language decides the proposal. Check it under TMDB in the details."

@@ -814,6 +814,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Kopf:** Zeile 1 Titel, Jahr, Status (dieselbe Anzeige wie in der Dateiliste, auch Remux-Zustand); Zeile 2 Chips „Original language“, Videoformat, „N audio · N subtitles“ (behaltene Spuren laut Vorschlag, `keptTracks`) und Größe, danach die Herkunft der Originalsprache; Zeile 3 der Pfad. Die Knöpfe der Datei stehen rechts daneben und brechen um. Die eigene Zeile der Originalsprache (D40) entfällt.
 - **Begründung:** Der Titel sagt schneller als der Pfad, welche Datei offen ist; die Chips fassen zusammen, was sonst nur die Tabelle zeigt. Den Titel im Backend zu bilden, hält die Regeln an einer Stelle.
 - **Folgen:** Die Größe steht wie in der Fußzeile der Dateiliste mit einer Nachkommastelle („160.9 MB“, alte App: zwei). Vor der Analyse fehlen Spur- und Größen-Chips.
+- **Nachtrag: Kopf ohne doppelte Warnungen, Knöpfe in der Titelzeile (2026-11-24):** „TMDB uncertain“ stand dreimal da (Liste, neben dem Titel, Herkunft der Sprache), „language unknown“ ebenso doppelt (neben dem Titel und über der Tabelle). Der Status neben dem Titel zeigt keine Warnungen mehr (`FileStatusLine` mit `quiet`); in den Details stehen sie je einmal, ausführlich: der unsichere TMDB-Treffer neben dem Sprach-Chip, Spuren ohne Sprache über der Tabelle; die Liste behält beide. Die Knöpfe stehen nur noch rechts in der Titelzeile statt als Spalte neben dem ganzen Kopf, die die Chips in einen Umbruch zwang; Chips und Pfad haben die volle Breite.
 
 ## D50 – Server: Liste, Online-Status, Wake on LAN (Plan 2a)
 
