@@ -91,16 +91,25 @@ export function useServers() {
       }, failed),
     test: (id: number): Promise<SshReply> =>
       unwrap(() => commands.testServerSsh(id), "The SSH test failed").then(
-        (fingerprint) => ({ ok: true, text: `Muxo's key works (host key ${fingerprint}). Suspend is ready.` }),
+        (fingerprint) => ({
+          ok: true,
+          text: `Login works (host key ${fingerprint}). Whether the server lets it suspend shows the first suspend.`,
+        }),
         failed,
       ),
     reset: (id: number) => list.save(() => commands.resetServerSsh(id)),
-    /** Resolves to the outcome, or to the message why the server did not suspend. */
-    suspend: (id: number): Promise<SuspendOutcome | string> =>
-      unwrap(() => commands.suspendServer(id), "Suspend failed").then(
+    /**
+     * Resolves to the outcome, or to the message why the server did not suspend. Reads the list
+     * again afterwards: the attempt tells whether the server lets the user suspend (D51).
+     */
+    suspend: async (id: number): Promise<SuspendOutcome | string> => {
+      const result = await unwrap(() => commands.suspendServer(id), "Suspend failed").then(
         (outcome) => outcome,
         (e: unknown) => messageOf(e),
-      ),
+      );
+      await unwrap(commands.servers, "The servers could not be read").then(list.replace, () => undefined);
+      return result;
+    },
     /** Resolves to the message when the packet could not be sent, else null. */
     wake: (id: number): Promise<string | null> =>
       unwrap(() => commands.wakeServer(id), "Wake on LAN could not be sent").then(

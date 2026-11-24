@@ -19,7 +19,7 @@ use russh::{ChannelMsg, Disconnect, MethodKind};
 use serde::Serialize;
 use specta::Type;
 
-use super::{Server, SharedServers, lock};
+use super::{Server, SharedServers, SuspendPermission, lock};
 use crate::AppError;
 use crate::secrets::{SecretVault, StoreError};
 
@@ -243,19 +243,36 @@ pub fn suspend(
     id: u32,
 ) -> Result<SuspendOutcome, AppError> {
     let (server, key) = ready_server(servers, keys, id)?;
-    let outcome = run(async {
+    // What the attempt tells about the server's permission: `None` when it tells nothing (no
+    // connection, a timeout, another failure).
+    let mut learned = None;
+    let result = run(async {
         let (mut session, _) = connect_trusted(&server).await?;
         login_with_key(&mut session, &server, key).await?;
         // The key's forced command runs whatever is asked; the same command reads best in logs.
         match exec(&session, server.suspend_via.command()).await {
             Ok((Some(0), _)) => Ok(SuspendOutcome::Confirmed),
             Ok((None, _)) => Ok(SuspendOutcome::ConnectionLost),
-            Ok((status, errors)) => Err(suspend_refused(&server, status, &errors)),
+            Ok((status, errors)) => {
+                if permission_missing(&errors) {
+                    learned = Some(SuspendPermission::Missing);
+                }
+                Err(suspend_refused(&server, status, &errors))
+            }
             // Asleep before it could answer: the online check tells for sure.
             Err(AppError::Io(_)) => Ok(SuspendOutcome::ConnectionLost),
             Err(e) => Err(e),
         }
-    })?;
+    });
+    if result.is_ok() {
+        learned = Some(SuspendPermission::Ok);
+    }
+    if let Some(permission) = learned
+        && let Err(e) = lock(servers).set_suspend_permission(id, permission)
+    {
+        log::warn!("What suspend showed about {} is not kept: {e}", server.name);
+    }
+    let outcome = result?;
     log::info!("Suspend sent to {}: {outcome:?}", server.name);
     Ok(outcome)
 }
@@ -567,6 +584,19 @@ fn describe_failure(status: Option<u32>, errors: &str) -> String {
     }
 }
 
+/// Whether systemctl or sudo refused for lack of the polkit or sudoers rule.
+fn permission_missing(errors: &str) -> bool {
+    let lower = errors.to_lowercase();
+    [
+        "interactive authentication required",
+        "access denied",
+        "password is required",
+        "not allowed",
+    ]
+    .iter()
+    .any(|sign| lower.contains(sign))
+}
+
 /// Explains why the server refused to suspend, from what systemctl or sudo wrote.
 fn suspend_refused(server: &Server, status: Option<u32>, errors: &str) -> AppError {
     let lower = errors.to_lowercase();
@@ -574,14 +604,14 @@ fn suspend_refused(server: &Server, status: Option<u32>, errors: &str) -> AppErr
         || lower.contains("access denied")
     {
         format!(
-            " {} may not suspend without a password: add the polkit rule (step 2 of the guide in \
-             Settings › Servers).",
+            " {} may not suspend without a password: add the polkit rule on the server (see the \
+             guide in Settings › Servers).",
             server.ssh_user
         )
     } else if lower.contains("password is required") || lower.contains("not allowed") {
         format!(
-            " sudo asks {} for a password: add the sudoers rule (step 2 of the guide in Settings \
-             › Servers).",
+            " sudo asks {} for a password: add the sudoers rule on the server (see the guide in \
+             Settings › Servers).",
             server.ssh_user
         )
     } else {

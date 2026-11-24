@@ -93,7 +93,14 @@ export function ServerMenu({
                 >
                   <Moon aria-hidden />
                   Suspend
-                  {!server.sshReady && <span className="ml-auto text-2xs text-muted-foreground">not set up</span>}
+                  {!server.sshReady ? (
+                    <span className="ml-auto text-2xs text-muted-foreground">not set up</span>
+                  ) : (
+                    // Stays clickable: once the rule is on the server, the next suspend checks again.
+                    server.suspendPermission === "missing" && (
+                      <span className="ml-auto text-2xs text-destructive">permission missing</span>
+                    )
+                  )}
                 </DropdownMenuItem>
               </Fragment>
             );

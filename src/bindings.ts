@@ -1226,8 +1226,10 @@ export type Server = {
 	sshUser: string,
 	sshPort: number,
 	suspendVia: SuspendVia,
-	/**  Muxo's key is on the server and in the keyring: suspend works with one click. */
+	/**  Muxo's key is on the server and in the keyring: it can log in. */
 	sshReady: boolean,
+	/**  Whether the server lets the user suspend; known only after a suspend from Muxo. */
+	suspendPermission: SuspendPermission,
 };
 
 /**  A server as the settings send it; not trusted until [`ServerInput::check`]. */
@@ -1324,6 +1326,18 @@ export type SuspendOutcome =
 "confirmed" | 
 /**  The connection ended without an answer, as it does when the server falls asleep at once. */
 "connectionLost";
+
+/**
+ *  Whether the server lets the SSH user suspend without a password (polkit or sudoers rule,
+ *  D51). Only a suspend from Muxo can tell: the key may run nothing else.
+ */
+export type SuspendPermission = 
+/**  No suspend from Muxo since the setup. */
+"unknown" | 
+/**  A suspend went through (or the server fell asleep before it answered). */
+"ok" | 
+/**  The server refused: the polkit or sudoers rule is missing. */
+"missing";
 
 /**  How `systemctl suspend` gets the right to suspend on the server (D51). */
 export type SuspendVia = 

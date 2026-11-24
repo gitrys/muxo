@@ -31,39 +31,34 @@ function sudoersRule(user: string): string {
   ].join("\n");
 }
 
-/** The steps to run on the server and in Muxo, with the server's user filled in (or `<user>`). */
-export function guideSteps(server: GuideServer): GuideStep[] {
-  const user = server.sshUser === "" ? USER_PLACEHOLDER : server.sshUser;
+/** The user in the commands: the server's, or `<user>` until one is entered. */
+export function guideUser(sshUser: string): string {
+  return sshUser === "" ? USER_PLACEHOLDER : sshUser;
+}
+
+/**
+ * What to do on the server, once (D51): the rule that lets the user suspend without a password,
+ * then a suspend by hand to try it. With the server's user filled in (or `<user>`).
+ */
+export function serverSteps(server: GuideServer): GuideStep[] {
+  const user = guideUser(server.sshUser);
   const sudo = server.suspendVia === "sudo";
   return [
-    {
-      title: "Check systemd",
-      text: `Log in to the server by SSH as ${user} and run this. It prints the systemd version and where systemctl is (usually /usr/bin/systemctl).`,
-      command: "systemctl --version && command -v systemctl",
-    },
     sudo
       ? {
           title: `Let ${user} run only "systemctl suspend" with sudo`,
-          text: "Adds a sudoers rule for this one command and checks it. If step 1 printed another path for systemctl, use that path.",
+          text: `Log in to the server by SSH as ${user} and run this. It adds a sudoers rule for this one command and checks it. Needs systemd; if \`command -v systemctl\` shows another path than /usr/bin/systemctl, use that one.`,
           command: sudoersRule(user),
         }
       : {
           title: `Let ${user} suspend without a password`,
-          text: "Adds a polkit rule that allows only suspend, only for this user. Needs polkit with rules.d (Debian 12, Ubuntu 23.04, Fedora, Arch and newer).",
+          text: `Log in to the server by SSH as ${user} and run this. It adds a polkit rule that allows only suspend, only for this user. Needs systemd and polkit with rules.d (Debian 12, Ubuntu 23.04, Fedora, Arch and newer).`,
           command: polkitRule(user),
         },
     {
-      title: "Try it on the server",
+      title: "Try it",
       text: "It must not ask for a password. The server goes to sleep; wake it with Wake on LAN.",
       command: sudo ? "sudo -n systemctl suspend" : "systemctl suspend",
-    },
-    {
-      title: "Enter the password in Muxo",
-      text: `Edit the server, enter the password of ${user} under "SSH password" once and click Save. Muxo adds its own key, which may only suspend, and does not keep the password.`,
-    },
-    {
-      title: "Test",
-      text: 'Click "Test": Muxo logs in with its key and leaves without running anything. Suspend then works with one click from the header.',
     },
   ];
 }

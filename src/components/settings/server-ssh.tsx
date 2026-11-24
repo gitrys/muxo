@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { CircleAlert, CircleCheck, KeyRound, LoaderCircle } from "lucide-react";
-import type { Server } from "@/bindings";
+import { Check, CircleAlert, CircleCheck, CircleDashed, KeyRound, LoaderCircle, X } from "lucide-react";
+import type { Server, SuspendPermission } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import type { SshReply, useServers } from "@/hooks/use-servers";
@@ -11,9 +11,10 @@ type Servers = ReturnType<typeof useServers>;
 const VIA_LABEL = { polkit: "polkit", sudo: "sudo" } as const;
 
 /**
- * Suspend by SSH for one server in Settings › Servers (D51): whether it is set up, "Test" and
- * "Reset". The password for the setup goes into the server form (one place, with the SSH user);
- * the guide stands below the list (`server-guide.tsx`).
+ * Suspend by SSH for one server in Settings › Servers (D51): two states, the login (Muxo's key on
+ * the server) and the suspend permission on the server (known only after a suspend from Muxo),
+ * with "Test" and "Reset". The password goes into the server form; the guide stands below the
+ * list (`server-guide.tsx`).
  */
 export function ServerSsh({ server, servers, locked }: { server: Server; servers: Servers; locked: boolean }) {
   const [asking, setAsking] = useState(false);
@@ -44,11 +45,8 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <KeyRound className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
         <span className="font-medium">Suspend</span>
-        <span className={server.sshReady ? "text-success" : "text-muted-foreground"}>
-          {server.sshReady ? "Ready" : "Not set up"}
-        </span>
         <span className="min-w-0 truncate text-muted-foreground select-text">
-          · {server.sshUser}@{server.address}:{server.sshPort} · via {VIA_LABEL[server.suspendVia]}
+          {server.sshUser}@{server.address}:{server.sshPort} · via {VIA_LABEL[server.suspendVia]}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {asking ? (
@@ -79,10 +77,16 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
                 Reset
               </Button>
             </>
-          ) : (
-            <span className="text-muted-foreground">Edit the server to enter the SSH password.</span>
-          )}
+          ) : null}
         </span>
+      </div>
+      <div className="flex flex-col gap-1 text-xs">
+        {server.sshReady ? (
+          <State tone="ok" label="Login" text="Muxo's key is on the server." />
+        ) : (
+          <State tone="open" label="Login" text="not set up – edit the server and enter the SSH password." />
+        )}
+        {server.sshReady && <PermissionState permission={server.suspendPermission} via={VIA_LABEL[server.suspendVia]} />}
       </div>
       {busy !== null && (
         <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -93,6 +97,51 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
       {reply && <ReplyLine reply={reply} />}
     </div>
   );
+}
+
+type Tone = "ok" | "open" | "missing";
+
+const TONE = {
+  ok: { Icon: Check, className: "text-success" },
+  open: { Icon: CircleDashed, className: "text-muted-foreground" },
+  missing: { Icon: X, className: "text-destructive" },
+} as const;
+
+/** One state with symbol and text, never colour alone. */
+function State({ tone, label, text }: { tone: Tone; label: string; text: string }) {
+  const { Icon, className } = TONE[tone];
+  return (
+    <span className="flex items-start gap-1.5">
+      <Icon className={cn("mt-px h-3.5 w-3.5 shrink-0", className)} aria-hidden />
+      <span>
+        <span className={cn("font-medium", className)}>{label}:</span>{" "}
+        <span className="text-muted-foreground">{text}</span>
+      </span>
+    </span>
+  );
+}
+
+function PermissionState({ permission, via }: { permission: SuspendPermission; via: string }) {
+  switch (permission) {
+    case "ok":
+      return <State tone="ok" label="Suspend permission" text="checked – a suspend from Muxo went through." />;
+    case "missing":
+      return (
+        <State
+          tone="missing"
+          label="Suspend permission"
+          text={`missing – the server refused. Add the ${via} rule on the server (guide below), then try Suspend again.`}
+        />
+      );
+    case "unknown":
+      return (
+        <State
+          tone="open"
+          label="Suspend permission"
+          text="not checked yet – only a suspend from Muxo can check it, since the key may run nothing else."
+        />
+      );
+  }
 }
 
 export function ReplyLine({ reply }: { reply: SshReply }) {

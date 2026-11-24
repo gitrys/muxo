@@ -13,7 +13,7 @@ use std::time::Duration;
 use muxo_core::AppError;
 use muxo_core::secrets::{SecretStore, SecretVault, StoreError};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
-use muxo_core::servers::{ServerInput, Servers, SharedServers, SuspendVia};
+use muxo_core::servers::{ServerInput, Servers, SharedServers, SuspendPermission, SuspendVia};
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg, Response, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
@@ -424,17 +424,22 @@ fn suspend_reports_a_refusal_and_a_server_that_falls_asleep() {
     let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
     let keys = SshKeys::new(Arc::new(Vault::new(true)));
     ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    let permission = || servers.lock().unwrap().get(id).unwrap().suspend_permission;
+    // Logging in says nothing about the permission on the server.
+    assert_eq!(permission(), SuspendPermission::Unknown);
 
     *running.server.answer.lock().unwrap() = Answer::Refuse;
     let refused = message(ssh::suspend(&servers, &keys, id));
     assert!(refused.contains("refused to suspend (exit 1"), "{refused}");
     assert!(refused.contains("polkit rule"), "{refused}");
+    assert_eq!(permission(), SuspendPermission::Missing);
 
     *running.server.answer.lock().unwrap() = Answer::Vanish;
     assert_eq!(
         ssh::suspend(&servers, &keys, id).unwrap(),
         SuspendOutcome::ConnectionLost
     );
+    assert_eq!(permission(), SuspendPermission::Ok);
 }
 
 #[test]
@@ -444,10 +449,16 @@ fn reset_forgets_the_key_and_suspend_asks_for_a_setup() {
     let vault = Vault::new(true);
     let keys = SshKeys::new(Arc::new(vault.clone()));
     ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    ssh::suspend(&servers, &keys, id).unwrap();
+    assert_eq!(
+        servers.lock().unwrap().get(id).unwrap().suspend_permission,
+        SuspendPermission::Ok
+    );
     ssh::reset(&servers, &keys, id).unwrap();
     assert!(vault.entries.lock().unwrap().is_empty());
     let server = servers.lock().unwrap().get(id).unwrap().clone();
     assert!(!server.ssh_ready && server.host_key.is_none());
+    assert_eq!(server.suspend_permission, SuspendPermission::Unknown);
     let asked = message(ssh::suspend(&servers, &keys, id));
     assert!(asked.contains("not set up for NAS yet"), "{asked}");
 }

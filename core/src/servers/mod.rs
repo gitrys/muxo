@@ -36,8 +36,42 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
          ALTER TABLE servers ADD COLUMN suspend_via TEXT NOT NULL DEFAULT 'polkit';
          ALTER TABLE servers ADD COLUMN host_key TEXT;
          ALTER TABLE servers ADD COLUMN ssh_set_up_at INTEGER;",
+        // D51: whether a suspend from Muxo showed that the server lets the user suspend.
+        "ALTER TABLE servers ADD COLUMN suspend_permission TEXT NOT NULL DEFAULT 'unknown';",
     ],
 };
+
+/// Whether the server lets the SSH user suspend without a password (polkit or sudoers rule,
+/// D51). Only a suspend from Muxo can tell: the key may run nothing else.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SuspendPermission {
+    /// No suspend from Muxo since the setup.
+    #[default]
+    Unknown,
+    /// A suspend went through (or the server fell asleep before it answered).
+    Ok,
+    /// The server refused: the polkit or sudoers rule is missing.
+    Missing,
+}
+
+impl SuspendPermission {
+    fn key(self) -> &'static str {
+        match self {
+            SuspendPermission::Unknown => "unknown",
+            SuspendPermission::Ok => "ok",
+            SuspendPermission::Missing => "missing",
+        }
+    }
+
+    fn from_key(key: &str) -> SuspendPermission {
+        match key {
+            "ok" => SuspendPermission::Ok,
+            "missing" => SuspendPermission::Missing,
+            _ => SuspendPermission::Unknown,
+        }
+    }
+}
 
 /// Longest name of a server, in characters.
 pub const MAX_NAME_CHARS: usize = 100;
@@ -103,8 +137,10 @@ pub struct Server {
     pub ssh_user: String,
     pub ssh_port: u16,
     pub suspend_via: SuspendVia,
-    /// Muxo's key is on the server and in the keyring: suspend works with one click.
+    /// Muxo's key is on the server and in the keyring: it can log in.
     pub ssh_ready: bool,
+    /// Whether the server lets the user suspend; known only after a suspend from Muxo.
+    pub suspend_permission: SuspendPermission,
     /// The server's host key as first seen, in OpenSSH format; a different one is refused.
     #[serde(skip)]
     pub host_key: Option<String>,
@@ -195,6 +231,7 @@ impl ServerInput {
             ssh_port: self.ssh_port,
             suspend_via: self.suspend_via,
             ssh_ready: false,
+            suspend_permission: SuspendPermission::Unknown,
             host_key: None,
         })
     }
@@ -239,8 +276,8 @@ pub fn lock(servers: &Mutex<Servers>) -> MutexGuard<'_, Servers> {
     servers.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A row as read, before its check.
-type Row = (u32, ServerInput, Option<String>, bool);
+/// A row as read, before its check: id, fields, host key, set up, suspend permission.
+type Row = (u32, ServerInput, Option<String>, bool, SuspendPermission);
 
 impl Servers {
     /// Servers that are not saved (no database).
@@ -254,7 +291,7 @@ impl Servers {
         let rows: Vec<Row> = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT id, name, address, mac, broadcast, wol_port, check_port, ssh_user,
-                 ssh_port, suspend_via, host_key, ssh_set_up_at FROM servers
+                 ssh_port, suspend_via, host_key, ssh_set_up_at, suspend_permission FROM servers
                  ORDER BY position, id",
             )?;
             statement
@@ -280,23 +317,27 @@ impl Servers {
                         },
                         r.get::<_, Option<String>>(10)?,
                         r.get::<_, Option<i64>>(11)?.is_some(),
+                        SuspendPermission::from_key(&r.get::<_, String>(12)?),
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })?;
         let list = rows
             .into_iter()
-            .filter_map(|(id, input, host_key, ssh_ready)| match input.check(id) {
-                Ok(server) => Some(Server {
-                    host_key,
-                    ssh_ready,
-                    ..server
-                }),
-                Err(e) => {
-                    log::warn!("Server {id} in the database is left out: {e}");
-                    None
-                }
-            })
+            .filter_map(
+                |(id, input, host_key, ssh_ready, permission)| match input.check(id) {
+                    Ok(server) => Some(Server {
+                        host_key,
+                        ssh_ready,
+                        suspend_permission: permission,
+                        ..server
+                    }),
+                    Err(e) => {
+                        log::warn!("Server {id} in the database is left out: {e}");
+                        None
+                    }
+                },
+            )
             .collect();
         Ok(Servers { db: Some(db), list })
     }
@@ -361,6 +402,7 @@ impl Servers {
         let server = if old.ssh_target() == checked.ssh_target() {
             Server {
                 ssh_ready: old.ssh_ready,
+                suspend_permission: old.suspend_permission,
                 host_key: old.host_key.clone(),
                 ..checked
             }
@@ -373,7 +415,8 @@ impl Servers {
                     "UPDATE servers SET name = ?2, address = ?3, mac = ?4, broadcast = ?5,
                      wol_port = ?6, check_port = ?7, ssh_user = ?8, ssh_port = ?9,
                      suspend_via = ?10, host_key = ?11,
-                     ssh_set_up_at = CASE WHEN ?12 THEN ssh_set_up_at ELSE NULL END
+                     ssh_set_up_at = CASE WHEN ?12 THEN ssh_set_up_at ELSE NULL END,
+                     suspend_permission = ?13
                      WHERE id = ?1",
                     params![
                         id,
@@ -387,7 +430,8 @@ impl Servers {
                         server.ssh_port,
                         server.suspend_via.key(),
                         server.host_key,
-                        server.ssh_ready
+                        server.ssh_ready,
+                        server.suspend_permission.key()
                     ],
                 )
             })?;
@@ -436,7 +480,29 @@ impl Servers {
         Ok(())
     }
 
-    /// Marks Muxo's key as set up on the server, or (`false`) forgets the setup and the host key.
+    /// Remembers what a suspend from Muxo showed about the server's permission (D51).
+    pub fn set_suspend_permission(
+        &mut self,
+        id: u32,
+        permission: SuspendPermission,
+    ) -> Result<(), AppError> {
+        let index = self.index(id)?;
+        if let Some(db) = &self.db {
+            db.write(|t| {
+                t.execute(
+                    "UPDATE servers SET suspend_permission = ?2 WHERE id = ?1",
+                    params![id, permission.key()],
+                )
+            })?;
+        }
+        if let Some(server) = self.list.get_mut(index) {
+            server.suspend_permission = permission;
+        }
+        Ok(())
+    }
+
+    /// Marks Muxo's key as set up on the server, or (`false`) forgets the setup, the host key and
+    /// what is known about the permission.
     pub fn set_ssh_ready(&mut self, id: u32, ready: bool) -> Result<(), AppError> {
         let index = self.index(id)?;
         if let Some(db) = &self.db {
@@ -449,7 +515,8 @@ impl Servers {
                     )
                 } else {
                     t.execute(
-                        "UPDATE servers SET ssh_set_up_at = NULL, host_key = NULL WHERE id = ?1",
+                        "UPDATE servers SET ssh_set_up_at = NULL, host_key = NULL,
+                         suspend_permission = 'unknown' WHERE id = ?1",
                         [id],
                     )
                 }
@@ -459,6 +526,7 @@ impl Servers {
             server.ssh_ready = ready;
             if !ready {
                 server.host_key = None;
+                server.suspend_permission = SuspendPermission::Unknown;
             }
         }
         Ok(())

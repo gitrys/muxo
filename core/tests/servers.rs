@@ -12,7 +12,7 @@ use std::time::Duration;
 use muxo_core::AppError;
 use muxo_core::db::Db;
 use muxo_core::servers::monitor::{self, ServerMonitor, ServerState, ServerStatus};
-use muxo_core::servers::{ServerInput, Servers, SuspendVia, wol};
+use muxo_core::servers::{ServerInput, Servers, SuspendPermission, SuspendVia, wol};
 
 /// A fresh data folder per test; removed when dropped (best effort).
 struct TempDir(PathBuf);
@@ -275,7 +275,7 @@ fn servers_saved_before_ssh_are_migrated_with_the_defaults() {
     drop(connection);
 
     let db = Arc::new(Db::open_in(&dir.0).unwrap());
-    assert_eq!(muxo_core::db::schema_version(&db, "servers").unwrap(), 2);
+    assert_eq!(muxo_core::db::schema_version(&db, "servers").unwrap(), 3);
     let servers = Servers::load(db).unwrap();
     let nas = &servers.list()[0];
     assert_eq!(
@@ -284,6 +284,7 @@ fn servers_saved_before_ssh_are_migrated_with_the_defaults() {
     );
     assert_eq!(nas.suspend_via, SuspendVia::Polkit);
     assert!(!nas.ssh_ready && nas.host_key.is_none());
+    assert_eq!(nas.suspend_permission, SuspendPermission::Unknown);
 }
 
 #[test]
@@ -302,6 +303,9 @@ fn changing_where_ssh_goes_voids_the_setup_and_other_fields_keep_it() {
     let set_up = |servers: &mut Servers| {
         servers.set_host_key(id, "ssh-ed25519 AAAA").unwrap();
         servers.set_ssh_ready(id, true).unwrap();
+        servers
+            .set_suspend_permission(id, SuspendPermission::Ok)
+            .unwrap();
     };
     set_up(&mut servers);
     let kept = servers
@@ -314,6 +318,7 @@ fn changing_where_ssh_goes_voids_the_setup_and_other_fields_keep_it() {
         )
         .unwrap();
     assert!(kept.ssh_ready && kept.host_key.is_some());
+    assert_eq!(kept.suspend_permission, SuspendPermission::Ok);
     for changed in [
         ssh("other", 22, SuspendVia::Polkit),
         ssh("media", 2222, SuspendVia::Polkit),
@@ -329,6 +334,7 @@ fn changing_where_ssh_goes_voids_the_setup_and_other_fields_keep_it() {
             !voided.ssh_ready && voided.host_key.is_none(),
             "{changed:?}"
         );
+        assert_eq!(voided.suspend_permission, SuspendPermission::Unknown);
     }
     assert!(matches!(
         servers.add(&ssh("root;reboot", 22, SuspendVia::Polkit)),
