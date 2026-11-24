@@ -39,6 +39,7 @@ import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf, writingJobs } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
+import { sidebarStatus } from "@/lib/sidebar-status";
 import { cn } from "@/lib/utils";
 
 /**
@@ -124,6 +125,8 @@ export default function App() {
   // The quick filter of the file list (D41).
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
   const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
+  // Marks in the folder sidebar: in the list, done, already added (D55).
+  const entryStatuses = useMemo(() => sidebarStatus(files, jobs.jobs), [files, jobs.jobs]);
   const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
   // What the remux button takes: the selected files, else every file that is ready.
   const remuxSelected = selection.ids.size > 1;
@@ -142,6 +145,7 @@ export default function App() {
     openFile: view === "files" && !remuxSelected && selected !== null ? selected.path : null,
     addToList: (paths) => void addPaths(paths).then(showAdded),
     addSubtitles: (file, subtitles) => void library.addSubtitleFiles(file, subtitles),
+    status: entryStatuses,
   };
   const fileActions: FileActions = {
     drop: applyDrop,

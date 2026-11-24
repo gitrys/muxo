@@ -67,7 +67,8 @@
   - [x] Teil 1: Favoriten, Navigation, Filter, Sortierung, Breite, Einklappen; kein Einfrieren bei schlafenden Laufwerken; Unterordner je Favorit merken; Tippen springt zum Namen
   - [x] Teil 2a: Ziehen auf Dateiliste, Datei und Spurtabelle (D43)
   - [x] Teil 2b: Kontextmenü; Hinzufügen per Doppelklick/Enter und „Add this folder“; Alt+Enter; Kennzeichen an Untertiteln; passende Untertitel zur offenen Datei hervorheben (D44)
-  - [ ] Teil 3: Ordner beobachten, „neu seit dem letzten Besuch“, Papierkorb; Status der Videos („in der Liste“, „geremuxt“) und „schon hinzugefügt“ bei Untertiteln
+  - [ ] Teil 3: Ordner beobachten, „neu seit dem letzten Besuch“, Papierkorb
+    - [x] Status der Videos („in der Liste“, „geremuxt“) und „schon hinzugefügt“ bei Untertiteln (D55)
   - [ ] Teil 4: Archive (ZIP; RAR und 7z nach Klärung der Lizenz)
 - [ ] Untertitel auf eine Staffel ziehen und den Folgen zuordnen (Inventar 7.2)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)

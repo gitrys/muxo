@@ -1,8 +1,9 @@
-import { Folder } from "lucide-react";
+import { Check, CheckCheck, Folder, ListChecks } from "lucide-react";
 import type { EntryKind, FolderEntry } from "@/bindings";
 import { appDragSource } from "@/lib/app-drag-source";
 import type { DragItem } from "@/lib/app-drag";
 import { extensionLabel, formatSize, splitForMiddleTruncation } from "@/lib/folder-sidebar";
+import type { EntryStatus } from "@/lib/sidebar-status";
 import type { Modifiers } from "@/lib/selection";
 import { subtitleChips } from "@/lib/sidebar-subtitles";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,15 @@ type FolderEntryRowProps = {
   getDragItems: () => DragItem[];
   /** A subtitle that surely belongs to the file open in the details (D44). */
   fitsOpenFile?: boolean;
+  /** In the list, done, or already added (D55); null without. */
+  status?: EntryStatus | null;
+};
+
+/** One mark per status, told apart by the symbol, not only the colour (D55). */
+const STATUS_MARK: Record<EntryStatus["kind"], { icon: typeof Check; className: string }> = {
+  listed: { icon: ListChecks, className: "text-muted-foreground" },
+  done: { icon: CheckCheck, className: "text-success" },
+  added: { icon: Check, className: "text-primary" },
 };
 
 const DRAGGABLE: ReadonlySet<EntryKind> = new Set(["directory", "video", "subtitle"]);
@@ -47,6 +57,7 @@ export function FolderEntryRow({
   onOpen,
   getDragItems,
   fitsOpenFile = false,
+  status = null,
 }: FolderEntryRowProps) {
   // In-app dragging, not the native drag and drop: a native drop got lost on a quick release (D43).
   const dragSource = DRAGGABLE.has(entry.kind) ? appDragSource(getDragItems) : null;
@@ -54,13 +65,15 @@ export function FolderEntryRow({
   const chips = subtitleChips(entry.subtitle);
   // Archives open in a later part (D37); other files are only shown.
   const dimmed = entry.kind === "archive" || entry.kind === "other";
+  const notes = [fitsOpenFile && "fits the open file", status?.text].filter(Boolean);
+  const Mark = status === null ? null : STATUS_MARK[status.kind].icon;
   return (
     <div
       id={optionId}
       role="option"
       aria-selected={selected}
-      aria-label={fitsOpenFile ? `${entry.name} (fits the open file)` : undefined}
-      title={[entry.name, ...chips.hidden, fitsOpenFile && FITS_HINT].filter(Boolean).join("\n")}
+      aria-label={notes.length > 0 ? `${entry.name} (${notes.join("; ")})` : undefined}
+      title={[entry.name, ...chips.hidden, status?.text, fitsOpenFile && FITS_HINT].filter(Boolean).join("\n")}
       onPointerDown={dragSource?.onPointerDown}
       onClick={(e) => onSelect({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
       // Keeps Shift+click from selecting text.
@@ -103,6 +116,9 @@ export function FolderEntryRow({
           {chip}
         </span>
       ))}
+      {status !== null && Mark !== null && (
+        <Mark className={cn("h-3.5 w-3.5 shrink-0", STATUS_MARK[status.kind].className)} aria-hidden />
+      )}
       {entry.kind !== "directory" && (
         <span className="shrink-0 text-muted-foreground tabular-nums">{formatSize(entry.size)}</span>
       )}

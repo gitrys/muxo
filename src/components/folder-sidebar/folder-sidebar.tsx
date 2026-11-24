@@ -54,6 +54,7 @@ import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEnt
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
 import { openFileProblem, orderedTargets, type SubtitleTarget } from "@/lib/sidebar-subtitles";
+import { entryStatus, type SidebarStatus } from "@/lib/sidebar-status";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import { FavoriteList } from "./favorite-list";
@@ -90,6 +91,8 @@ export type SidebarTargets = {
   /** Videos and folders into the list, as "Add files" and "Add folder" do. */
   addToList: (paths: string[]) => void;
   addSubtitles: (file: string, subtitles: string[]) => void;
+  /** What the list and the jobs say about videos and subtitles (D55). */
+  status: SidebarStatus;
 };
 
 type FolderSidebarProps = {
@@ -330,6 +333,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                   onOpen={() => openOrAdd(entry)}
                   getDragItems={() => dragItemsFor(entry.path)}
                   fitsOpenFile={targets.openFile !== null && suggestions.get(entry.path) === targets.openFile}
+                  status={entryStatus(targets.status, entry)}
                 />
               </div>
             ))}
