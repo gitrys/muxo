@@ -585,13 +585,23 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
 
       {activeFavorite && place && !editing && (
         <div className="flex items-center gap-1 border-t px-3 py-1.5">
-          <span className="flex-1 truncate text-2xs text-muted-foreground tabular-nums">
+          <span
+            className="flex-1 truncate text-2xs text-muted-foreground tabular-nums"
+            title={
+              listing === null
+                ? undefined
+                : listing.watching
+                  ? "Updates by itself when files change here"
+                  : "Changes here are not picked up automatically · use Refresh"
+            }
+          >
             {listing?.truncated
               ? `Only the first ${listing.entries.length} entries`
               : listing
                 ? `${entries.length} ${entries.length === 1 ? "entry" : "entries"}${isFiltered || state.filter ? " · filtered" : ""}`
                 : ""}
             {selectedCount > 1 ? ` · ${selectedCount} selected` : ""}
+            {listing !== null && !listing.watching ? " · manual refresh" : ""}
           </span>
           <Button
             variant="ghost"

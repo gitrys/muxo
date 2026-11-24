@@ -13,6 +13,10 @@ isolang = { version = "2.4.0", default-features = false, features = ["english_na
 keyring = "4.2.0"
 # The log file (D33); already in the tree through Tauri.
 log = { version = "0.4.35", features = ["std"] }
+# Changes in the folder open in the sidebar (D57): ReadDirectoryChangesW / inotify. Without the
+# default features: they only add macOS FSEvents, which Muxo does not target. 8.x, not 9: 9 adds
+# xxhash-rust under BSL-1.0, which the license list does not allow (D21 addendum).
+notify = { version = "8.2.2", default-features = false }
 # Random numbers for the SSH key of a server (D51); the version russh uses.
 rand = "0.10"
 rusqlite = { version = "0.43.0", features = ["bundled"] }

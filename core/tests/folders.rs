@@ -14,7 +14,7 @@ use muxo_core::db::Db;
 use muxo_core::edits::MoveDirection;
 use muxo_core::folders::listing::{self, MAX_ENTRIES, SubtitleTags};
 use muxo_core::folders::{
-    self, EntryKind, Favorites, FolderSidebar, Lister, Listing, MAX_WIDTH, SortMode,
+    self, EntryKind, Favorites, FolderSidebar, FolderWatcher, Lister, Listing, MAX_WIDTH, SortMode,
 };
 use muxo_core::settings::Settings;
 
@@ -445,4 +445,57 @@ fn only_the_newest_visits_are_kept() {
     assert_eq!(favorites.last_visit(id, "f0"), None);
     assert_eq!(favorites.last_visit(id, "f1"), Some(2));
     assert_eq!(favorites.last_visit(id, &format!("f{max}")), Some(max + 1));
+}
+
+// --- Watching the open folder (D57) ------------------------------------------------------------
+
+/// Waits for the next report of the watcher, or `None` after `wait`.
+fn next_report(reports: &mpsc::Receiver<(u32, String)>, wait: Duration) -> Option<(u32, String)> {
+    reports.recv_timeout(wait).ok()
+}
+
+/// Drops reports still on their way (a burst ends with one after the last change).
+fn drain(reports: &mpsc::Receiver<(u32, String)>) {
+    std::thread::sleep(Duration::from_millis(800));
+    while reports.try_recv().is_ok() {}
+}
+
+#[test]
+fn only_the_open_folder_reports_changes() {
+    let tmp = TempDir::new("watch");
+    tmp.dir("A");
+    tmp.dir("B");
+    let (send, reports) = mpsc::channel();
+    let send = Mutex::new(send);
+    let watcher = FolderWatcher::new(move |id, rel| {
+        let _ = send.lock().unwrap().send((id, rel.to_owned()));
+    });
+
+    assert!(watcher.watch(1, "A", &tmp.0.join("A")));
+    tmp.file("A/arrived.mkv", 1);
+    assert_eq!(
+        next_report(&reports, Duration::from_secs(5)),
+        Some((1, "A".to_owned()))
+    );
+
+    // Another folder replaces it: A no longer reports, B does.
+    assert!(watcher.watch(1, "B", &tmp.0.join("B")));
+    assert_eq!(watcher.watched(), Some((1, "B".to_owned())));
+    drain(&reports);
+    tmp.file("A/later.mkv", 1);
+    assert_eq!(next_report(&reports, Duration::from_millis(1500)), None);
+    tmp.file("B/b.srt", 1);
+    assert_eq!(
+        next_report(&reports, Duration::from_secs(5)),
+        Some((1, "B".to_owned()))
+    );
+
+    // Closing the window stops it; a folder that is gone is not watched, without an error.
+    watcher.stop();
+    assert_eq!(watcher.watched(), None);
+    drain(&reports);
+    tmp.file("B/after-close.srt", 1);
+    assert_eq!(next_report(&reports, Duration::from_millis(1500)), None);
+    assert!(!watcher.watch(1, "gone", &tmp.0.join("gone")));
+    assert_eq!(watcher.watched(), None);
 }

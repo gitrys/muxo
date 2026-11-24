@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   commands,
+  events,
   type EntryKind,
   type Favorite,
   type FavoriteListing,
@@ -24,7 +25,8 @@ import {
 /** A folder of a favorite; `relPath` "" is the favorite itself. */
 export type Place = { favoriteId: number; relPath: string };
 
-function samePlace(a: Place | null, b: Place | null): boolean {
+/** True if both name the same folder, e.g. a change event (D57) and the folder shown. */
+export function samePlace(a: Place | null, b: Place | null): boolean {
   return (
     a !== null &&
     b !== null &&
@@ -80,14 +82,17 @@ export function useFolderSidebar() {
 
   /**
    * Opens `target`. `record` adds it to the visited folders; `fallBack` opens the favorite itself
-   * when a remembered folder inside it is gone.
+   * when a remembered folder inside it is gone. `quiet` (a change in the folder, D57) keeps the
+   * name filter and shows no spinner: the list only takes the new state.
    */
   const load = useCallback(
-    async (target: Place, { record = true, fallBack = false } = {}) => {
+    async (target: Place, { record = true, fallBack = false, quiet = false } = {}) => {
       const request = gate.current.next();
-      setLoading(true);
+      if (!quiet) {
+        setLoading(true);
+        setFilter("");
+      }
       setListError(null);
-      setFilter("");
       if (record) {
         const { places, index } = history.current;
         if (places.length === 0) {
@@ -232,6 +237,22 @@ export function useFolderSidebar() {
   const refresh = () => {
     if (place) void load(place, { record: false });
   };
+
+  // A change in the folder shown (the backend watches it, D57) lists it again; an event of a
+  // folder left meanwhile is ignored.
+  const shownPlace = useRef(place);
+  shownPlace.current = place;
+  useEffect(() => {
+    const stop = events.folderChanged.listen((event) => {
+      const current = shownPlace.current;
+      if (current !== null && samePlace(event.payload, current)) {
+        void load(current, { record: false, quiet: true });
+      }
+    });
+    return () => {
+      void stop.then((unlisten) => unlisten());
+    };
+  }, [load]);
 
   const addFavorite = async () => {
     setError(null);

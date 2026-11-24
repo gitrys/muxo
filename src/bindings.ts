@@ -249,6 +249,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	folderChanged: makeEvent<FolderChanged, FolderChanged>("folder-changed"),
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
 	serverStatusChanged: makeEvent<ServerStatusChanged, ServerStatusChanged>("server-status-changed"),
@@ -467,6 +468,11 @@ export type FavoriteListing_Deserialize = {
 	path: string,
 	entries: FolderEntry_Deserialize[],
 	truncated: boolean,
+	/**
+	 *  Changes come by themselves (D57); false: the sidebar says "manual refresh". Set by the
+	 *  app layer, which watches the folder after listing it.
+	 */
+	watching: boolean,
 };
 
 /**  One folder of a favorite, as the window shows it. */
@@ -478,6 +484,11 @@ export type FavoriteListing_Serialize = {
 	path: string,
 	entries: FolderEntry_Serialize[],
 	truncated: boolean,
+	/**
+	 *  Changes come by themselves (D57); false: the sidebar says "manual refresh". Set by the
+	 *  app layer, which watches the folder after listing it.
+	 */
+	watching: boolean,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -519,6 +530,12 @@ proposal: Proposal_Serialize } | { status: "failed"; error: AppError } |
  *  one column, as in the old app.
  */
 export type FlagStyle = "letters" | "words";
+
+/**  A file in the folder open in the sidebar changed (D57); the sidebar lists it again. */
+export type FolderChanged = {
+	favoriteId: number,
+	relPath: string,
+};
 
 export type FolderEntry = FolderEntry_Serialize | FolderEntry_Deserialize;
 

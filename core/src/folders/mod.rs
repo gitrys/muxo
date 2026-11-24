@@ -4,6 +4,7 @@
 
 pub mod favorites;
 pub mod listing;
+pub mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -13,6 +14,7 @@ use specta::Type;
 
 pub use favorites::{Favorite, Favorites};
 pub use listing::{EntryKind, FolderEntry, Lister, Listing};
+pub use watch::FolderWatcher;
 
 use crate::AppError;
 
@@ -93,6 +95,9 @@ pub struct FavoriteListing {
     pub path: String,
     pub entries: Vec<FolderEntry>,
     pub truncated: bool,
+    /// Changes come by themselves (D57); false: the sidebar says "manual refresh". Set by the
+    /// app layer, which watches the folder after listing it.
+    pub watching: bool,
 }
 
 /// Milliseconds since 1970-01-01 UTC, the unit of the file times.
@@ -175,5 +180,6 @@ pub fn list_favorite_with(
         path: listing.path,
         entries,
         truncated: listing.truncated,
+        watching: false,
     })
 }

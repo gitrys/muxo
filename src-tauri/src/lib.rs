@@ -12,7 +12,9 @@ use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::external::{self, SubtitleStore};
 use muxo_core::folders::favorites::CheckedFolder;
-use muxo_core::folders::{self, Favorite, FavoriteListing, Favorites, FolderSidebar, Lister};
+use muxo_core::folders::{
+    self, Favorite, FavoriteListing, Favorites, FolderSidebar, FolderWatcher, Lister,
+};
 use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
 use muxo_core::library::{self, Library, LibrarySnapshot};
@@ -88,6 +90,7 @@ type SharedFavorites = Arc<Mutex<Favorites>>;
 
 /// Reads the folders of the sidebar with a time limit (D37).
 type SharedLister = Arc<Lister>;
+type SharedWatcher = Arc<FolderWatcher>;
 
 /// The online check of the servers (D50); `None` when its thread could not start.
 struct Monitor(Option<ServerMonitor>);
@@ -140,6 +143,14 @@ pub struct JobsChanged(JobsSnapshot);
 /// Whether the servers are online, sent whenever one changes (D50).
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct ServerStatusChanged(Vec<ServerStatus>);
+
+/// A file in the folder open in the sidebar changed (D57); the sidebar lists it again.
+#[derive(Debug, Clone, Serialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderChanged {
+    favorite_id: u32,
+    rel_path: String,
+}
 
 /// What adding files and folders did.
 #[derive(Debug, Clone, Serialize, Type)]
@@ -721,10 +732,12 @@ fn move_favorite_folder(
 #[specta::specta]
 fn remove_favorite_folder(
     favorites: State<'_, SharedFavorites>,
+    watcher: State<'_, SharedWatcher>,
     id: u32,
 ) -> Result<Vec<Favorite>, AppError> {
     let mut favorites = folders::lock(&favorites);
     favorites.remove(id)?;
+    watcher.stop_favorite(id);
     Ok(favorites.list().to_vec())
 }
 
@@ -934,12 +947,20 @@ fn check_servers_now(monitor: &Monitor) {
 async fn list_favorite_folder(
     favorites: State<'_, SharedFavorites>,
     lister: State<'_, SharedLister>,
+    watcher: State<'_, SharedWatcher>,
     id: u32,
     rel_path: String,
 ) -> Result<FavoriteListing, AppError> {
-    let (favorites, lister) = (Arc::clone(&favorites), Arc::clone(&lister));
+    let (favorites, lister, watcher) = (
+        Arc::clone(&favorites),
+        Arc::clone(&lister),
+        Arc::clone(&watcher),
+    );
     run_blocking("Reading the folder", move || {
-        folders::list_favorite(&favorites, &lister, id, &rel_path)
+        let mut listing = folders::list_favorite(&favorites, &lister, id, &rel_path)?;
+        // Watched only once it could be read: a sleeping drive is awake by then (D57).
+        listing.watching = watcher.watch(id, &listing.rel_path, Path::new(&listing.path));
+        Ok(listing)
     })
     .await
 }
@@ -1747,7 +1768,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .events(collect_events![
             LibraryChanged,
             JobsChanged,
-            ServerStatusChanged
+            ServerStatusChanged,
+            FolderChanged
         ])
         // The file dialog filters with the same endings the folder search uses (D17).
         .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
@@ -1799,6 +1821,9 @@ pub fn run() {
                 // the saver's thread, which itself waits for this (the main) thread.
                 tauri::WindowEvent::CloseRequested { .. } => {
                     save_window(window.app_handle());
+                    if let Some(watcher) = window.try_state::<SharedWatcher>() {
+                        watcher.stop();
+                    }
                     // The folder open in the sidebar counts as visited (D56).
                     if let Some(favorites) = window.try_state::<SharedFavorites>()
                         && let Err(e) = folders::lock(&favorites).leave(folders::now_ms())
@@ -1886,6 +1911,19 @@ pub fn run() {
             app.manage(Subtitles(subtitle_store));
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));
+            // Changes in the folder open in the sidebar (D57).
+            let changed = handle.clone();
+            app.manage::<SharedWatcher>(Arc::new(FolderWatcher::new(
+                move |favorite_id, rel_path| {
+                    let event = FolderChanged {
+                        favorite_id,
+                        rel_path: rel_path.to_owned(),
+                    };
+                    if let Err(e) = event.emit(&changed) {
+                        log::warn!("Sending FolderChanged failed: {e}");
+                    }
+                },
+            )));
             let server_list: SharedServers = Arc::new(Mutex::new(server_list));
             app.manage(Monitor(start_server_monitor(handle, &server_list)));
             app.manage(server_list);

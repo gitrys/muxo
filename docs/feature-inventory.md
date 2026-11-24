@@ -33,7 +33,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 |---|---|---|---|---|
 | 2.1 | Dateibrowser neben der Warteschlange (Ordner öffnen, eine Ebene hoch, Tastaturnavigation) | `folder-sidebar/` | Später | Auf Wunsch des Nutzers vorgezogen (D37): Teil 1 Navigation mit Pfad, „Hoch“, Namensfilter, Tastatur, Tippen springt zum Namen, Zeitgrenze 5 s ohne Einfrieren |
 | 2.2 | Favoriten-Ordner | `favorite-list.tsx`, `favorite_folders` | Später | Vorgezogen (D37, Teil 1): Tabelle `favorite_folders`, umbenennen, verschieben, entfernen; jeder Favorit merkt sich seinen Unterordner |
-| 2.3 | Ordner beobachten, neue Dateien seit dem letzten Besuch markieren | `watch-favorite-folder`, `mark-folder-seen` | Später | „Neu seit dem letzten Besuch“ umgesetzt (D56); Beobachten folgt |
+| 2.3 | Ordner beobachten, neue Dateien seit dem letzten Besuch markieren | `watch-favorite-folder`, `mark-folder-seen` | Später | „Neu seit dem letzten Besuch“ (D56) und Beobachten des offenen Ordners (D57) umgesetzt |
 | 2.4 | Filter nach Dateiart, Sortierung, einstellbare Breite | `folderSidebarVisibleKinds`, `folderSidebarSort`, `resize-handle.tsx` | Später | Vorgezogen (D37, Teil 1), gespeichert in `settings`; dazu Einklappen auf eine schmale Leiste |
 | 2.5 | Dateien in den Papierkorb verschieben | `trash-favorite-entries` | Später | |
 | 2.6 | Untertitel aus Archiven (ZIP/RAR) entpacken | `extract-archive-entry` | Später | Laut D4 mit Rust-Paketen statt 7-Zip |
