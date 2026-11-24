@@ -1,5 +1,5 @@
-import type { Proposal_Serialize, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
-import { FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
+import type { Proposal_Serialize, SubtitleKind, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
+import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 
 /**
  * Where each kept track stands among the kept tracks: in the file's order and in the proposed
@@ -38,19 +38,95 @@ function diffOf(track: Track_Serialize, proposal: TrackProposal_Serialize, posit
   };
 }
 
+/** The kinds of subtitles as the table names them. */
+export const SUBTITLE_KIND: Record<SubtitleKind, string> = {
+  forced: "Forced",
+  full: "Full",
+  sdh: "SDH",
+  commentary: "Commentary",
+};
+
+/** Why a track is where the rules put it: they give no reason of their own for the order. */
+const ORDER_REASON = "Order of the rules: kind, slot, channels, format";
+
 /**
- * What the remux writes differently from the file for one track, in short, for the part
- * "Changes" of an open row and the tooltip of its "Why": "Removed", or e.g. "Moved 2 → 1", "Lang EN → DE", "Name “a” → “b”", "Default on".
- * Empty when the track stays as it is.
+ * One line of an open row: a value of the track (`label`, e.g. "Name “a” → “b”" or "Default on")
+ * and why it is so (`reason`). `changed` is true when the remux writes it differently from the
+ * file; the other lines name a value that stays, so each reason has its value beside it.
+ */
+export type ChangeRow = { label: string; changed: boolean; reason: string | null };
+
+/** "Kept: slot 1 of …" → "Slot 1 of …": the line's label says "Kept" already. */
+function keepReasonText(reason: string): string {
+  const rest = reason.replace(/^(Kept|Removed):\s*/, "");
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+/**
+ * Every line of an open row, in this order: kept or removed, moved, kind, language, name, flags.
+ * A line is there when its value changes or has a reason. A removed track changes nothing but
+ * being removed; its other lines say what the rules would write.
+ */
+export function changeRows(track: Track_Serialize, proposal: TrackProposal_Serialize, position: Position): ChangeRow[] {
+  const diff = diffOf(track, proposal, position);
+  const kept = proposal.keep;
+  const rows: ChangeRow[] = [
+    { label: kept ? "Kept" : "Removed", changed: !kept, reason: keepReasonText(proposal.keepReason) },
+  ];
+  if (kept && diff.moved && position) {
+    rows.push({
+      label: `Moved ${position.inFile} → ${position.proposed}`,
+      changed: true,
+      reason: proposal.positionManual ? "Set by you" : ORDER_REASON,
+    });
+  }
+  if (proposal.subtitleKind && proposal.subtitleKindReason) {
+    rows.push({
+      label: `Kind ${SUBTITLE_KIND[proposal.subtitleKind]}`,
+      changed: false,
+      reason: proposal.subtitleKindReason,
+    });
+  }
+  const { language, name } = proposal;
+  const languageChanged = kept && diff.language;
+  if (languageChanged || language.reason) {
+    rows.push({
+      label: languageChanged
+        ? `Lang ${languageText(language.inFile)} → ${languageText(language.value)}`
+        : `Lang ${languageText(language.value)}`,
+      changed: languageChanged,
+      reason: language.reason,
+    });
+  }
+  const nameChanged = kept && diff.name;
+  if (nameChanged || name.reason) {
+    rows.push({
+      label: nameChanged ? `Name ${nameText(name.inFile)} → ${nameText(name.value)}` : `Name ${nameText(name.value)}`,
+      changed: nameChanged,
+      reason: name.reason,
+    });
+  }
+  for (const key of FLAG_KEYS) {
+    const decision = proposal[key];
+    const flagChanged = kept && diff.flags.includes(key);
+    if (flagChanged || decision.reason) {
+      rows.push({
+        label: `${FLAGS[key].label} ${decision.value ? "on" : "off"}`,
+        changed: flagChanged,
+        reason: decision.reason,
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * What the remux writes differently from the file for one track, in short, for the tooltip of
+ * "Why": "Removed", or e.g. "Moved 2 → 1", "Lang EN → DE", "Name “a” → “b”", "Default on".
+ * Empty when the track stays as it is. The changed lines of `changeRows`, so both say the same.
  */
 export function changesOf(track: Track_Serialize, proposal: TrackProposal_Serialize, position: Position): string[] {
-  if (!proposal.keep) return ["Removed"];
-  const diff = diffOf(track, proposal, position);
-  const changes: string[] = [];
-  if (diff.moved && position) changes.push(`Moved ${position.inFile} → ${position.proposed}`);
-  const { language, name } = proposal;
-  if (diff.language) changes.push(`Lang ${languageText(language.inFile)} → ${languageText(language.value)}`);
-  if (diff.name) changes.push(`Name ${nameText(name.inFile)} → ${nameText(name.value)}`);
-  for (const key of diff.flags) changes.push(`${FLAGS[key].label} ${proposal[key].value ? "on" : "off"}`);
-  return changes;
+  return changeRows(track, proposal, position)
+    .filter((row) => row.changed)
+    .map((row) => row.label);
 }

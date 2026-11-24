@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Proposal_Serialize, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
-import { changesOf, keptPositions } from "./track-changes";
+import { changeRows, changesOf, keptPositions } from "./track-changes";
 
 const flags = {
   default: false,
@@ -104,6 +104,57 @@ describe("changesOf", () => {
       "Name “Deutsch” → no title",
       "Default on",
       "Enabled off",
+    ]);
+  });
+});
+
+describe("changeRows", () => {
+  it("puts each change beside its reason, without the keep reason's prefix", () => {
+    const changed = proposal(1, {
+      keepReason: "Kept: slot 1 of English original (Full de)",
+      subtitleKindReason: "No forced, SDH or commentary hint",
+      language: { value: "de", inFile: null, reason: "Set by you", manual: true },
+      name: { value: "Full German", inFile: "Deutsch", reason: 'Template "Full {language}"', manual: false },
+      default: { value: true, reason: "First kept subtitle track", manual: false },
+    });
+    expect(changeRows(track(1), changed, { inFile: 2, proposed: 1 })).toEqual([
+      { label: "Kept", changed: false, reason: "Slot 1 of English original (Full de)" },
+      { label: "Moved 2 → 1", changed: true, reason: "Order of the rules: kind, slot, channels, format" },
+      { label: "Kind Full", changed: false, reason: "No forced, SDH or commentary hint" },
+      { label: "Lang UND → DE", changed: true, reason: "Set by you" },
+      { label: "Name “Deutsch” → “Full German”", changed: true, reason: 'Template "Full {language}"' },
+      { label: "Default on", changed: true, reason: "First kept subtitle track" },
+    ]);
+  });
+
+  it("keeps a reason whose value stays, marked as unchanged", () => {
+    const rows = changeRows(
+      track(1, { flags: { ...flags, default: true } }),
+      proposal(1, { default: { value: true, reason: "First kept subtitle track", manual: false } }),
+      { inFile: 1, proposed: 1 },
+    );
+    expect(rows).toContainEqual({ label: "Default on", changed: false, reason: "First kept subtitle track" });
+    expect(rows.filter((row) => row.changed)).toEqual([]);
+  });
+
+  it("gives a move by the user the user as reason", () => {
+    const rows = changeRows(track(1), proposal(1, { positionManual: true }), { inFile: 1, proposed: 2 });
+    expect(rows).toContainEqual({ label: "Moved 1 → 2", changed: true, reason: "Set by you" });
+  });
+
+  it("changes nothing but the removal of a removed track", () => {
+    const rows = changeRows(
+      track(1),
+      proposal(1, {
+        keep: false,
+        keepReason: "Removed: no slot of English original takes Full de",
+        name: { value: "Full German", inFile: "Deutsch", reason: 'Template "Full {language}"', manual: false },
+      }),
+      undefined,
+    );
+    expect(rows).toEqual([
+      { label: "Removed", changed: true, reason: "No slot of English original takes Full de" },
+      { label: "Name “Full German”", changed: false, reason: 'Template "Full {language}"' },
     ]);
   });
 });

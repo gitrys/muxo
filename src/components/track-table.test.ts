@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrackProposal_Serialize } from "@/bindings";
 import { flagsFor } from "@/lib/track-flags";
-import { hasManual, reasons } from "./track-table";
+import { hasManual } from "./track-table";
 
 const unchanged = (value: boolean) => ({ value, reason: null, manual: false });
 const byYou = (value: boolean) => ({ value, reason: "Set by you", manual: true });
@@ -29,39 +29,6 @@ function proposal(overrides: Partial<TrackProposal_Serialize>): TrackProposal_Se
     ...overrides,
   };
 }
-
-describe("reasons", () => {
-  it("lists the keep reason, the kind and every value with a reason", () => {
-    expect(
-      reasons(
-        proposal({
-          subtitleKind: "forced",
-          subtitleKindReason: 'Title contains "forced"',
-          default: { value: true, reason: "First kept subtitle track on a default slot", manual: false },
-          forced: { value: true, reason: 'Title contains "forced"', manual: false },
-        }),
-      ),
-    ).toEqual([
-      "Kept: slot 1 of English original (Forced en)",
-      'Kind Forced: Title contains "forced"',
-      "Default on: First kept subtitle track on a default slot",
-      'Forced on: Title contains "forced"',
-    ]);
-  });
-
-  it("names what the user set", () => {
-    expect(
-      reasons(
-        proposal({
-          keepReason: "Kept: set by you",
-          keepManual: true,
-          enabled: byYou(false),
-          language: { value: "de", inFile: "en", reason: "Set by you", manual: true },
-        }),
-      ),
-    ).toEqual(["Kept: set by you", "Language: Set by you", "Enabled off: Set by you"]);
-  });
-});
 
 describe("flagsFor", () => {
   it("offers only the flags a kind of track can carry", () => {

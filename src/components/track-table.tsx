@@ -22,7 +22,6 @@ import type {
   FlagStyle,
   MoveDirection,
   Proposal_Serialize,
-  SubtitleKind,
   TrackChange_Deserialize,
   TrackKind,
   TrackProposal_Serialize,
@@ -31,7 +30,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
-import { changesOf, keptPositions } from "@/lib/track-changes";
+import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { cn } from "@/lib/utils";
 
@@ -78,13 +77,6 @@ const KIND: Record<TrackKind, { label: string; icon: typeof Film; className: str
   other: { label: "Other", icon: FileQuestion, className: "text-muted-foreground" },
 };
 
-const SUBTITLE_KIND: Record<SubtitleKind, string> = {
-  forced: "Forced",
-  full: "Full",
-  sdh: "SDH",
-  commentary: "Commentary",
-};
-
 /** True if the user set anything for this track. */
 export function hasManual(proposal: TrackProposal_Serialize): boolean {
   return (
@@ -94,21 +86,6 @@ export function hasManual(proposal: TrackProposal_Serialize): boolean {
     proposal.name.manual ||
     FLAG_KEYS.some((key) => proposal[key].manual)
   );
-}
-
-/** Every line of "Why" for one track. */
-export function reasons(proposal: TrackProposal_Serialize): string[] {
-  const lines = [proposal.keepReason];
-  if (proposal.subtitleKind && proposal.subtitleKindReason) {
-    lines.push(`Kind ${SUBTITLE_KIND[proposal.subtitleKind]}: ${proposal.subtitleKindReason}`);
-  }
-  if (proposal.language.reason) lines.push(`Language: ${proposal.language.reason}`);
-  if (proposal.name.reason) lines.push(`Name: ${proposal.name.reason}`);
-  for (const key of FLAG_KEYS) {
-    const decision: Decision_Serialize = proposal[key];
-    if (decision.reason) lines.push(`${FLAGS[key].label} ${decision.value ? "on" : "off"}: ${decision.reason}`);
-  }
-  return lines;
 }
 
 /** One change of the user; resolves to an error message, or `null` when it was applied. */
@@ -192,7 +169,7 @@ export function TrackTable({
         track={track}
         proposal={p}
         position={position?.proposed ?? null}
-        changes={changesOf(track, p, position)}
+        rows={changeRows(track, p, position)}
         expanded={open.has(p.id)}
         editing={editing?.id === p.id ? editing.field : null}
         canMoveUp={canMove.up}
@@ -429,8 +406,8 @@ type TrackRowProps = {
   proposal: TrackProposal_Serialize;
   /** Position after the remux; `null` for a removed track. */
   position: number | null;
-  /** What the remux writes differently from the file. */
-  changes: string[];
+  /** What the remux writes for the track and why, line by line (`changeRows`). */
+  rows: ChangeRow[];
   expanded: boolean;
   /** The field open for typing, if any. */
   editing: Field | null;
@@ -450,7 +427,7 @@ function TrackRow({
   track,
   proposal,
   position,
-  changes,
+  rows,
   expanded,
   editing,
   canMoveUp,
@@ -467,6 +444,7 @@ function TrackRow({
   const kind = KIND[track.kind];
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
+  const changes = rows.filter((line) => line.changed).map((line) => line.label);
 
   return (
     <>
@@ -599,28 +577,29 @@ function TrackRow({
       </div>
       {expanded && (
         <div role="row" id={reasonsId} className="flex items-start gap-6 border-b bg-muted/40 px-4 py-2 text-xs">
-          <section role="cell" aria-label="Why" className="flex min-w-0 flex-1 flex-col gap-1">
-            <h4 className={PART_HEADING}>Why</h4>
-            <ul className="flex list-disc flex-col gap-0.5 pl-5 select-text">
-              {reasons(proposal).map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-          </section>
-          <section role="cell" aria-label="Changes" className="flex min-w-0 flex-1 flex-col gap-1">
-            <h4 className={PART_HEADING} title="What the remux writes differently from the file now">
+          {/* One line per value: on the left what the remux writes (changes in medium weight,
+              values that stay muted), on the right why, so each reason sits beside its value. */}
+          <div
+            role="cell"
+            className="grid min-w-0 flex-1 grid-cols-[minmax(12rem,max-content)_1fr] gap-x-6 gap-y-0.5 select-text"
+          >
+            <span className={PART_HEADING} title="What the remux writes; changes against the file stand out">
               Changes
-            </h4>
-            {changes.length > 0 ? (
-              <ul className="flex list-disc flex-col gap-0.5 pl-5 select-text">
-                {changes.map((change) => (
-                  <li key={change}>{change}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-muted-foreground">No changes</p>
-            )}
-          </section>
+            </span>
+            <span className={PART_HEADING}>Why</span>
+            {rows.map((line) => (
+              <div key={line.label} className="contents">
+                <span className={cn("min-w-0", line.changed ? "font-medium" : "text-muted-foreground")}>
+                  {line.label}
+                  {line.changed && <span className="sr-only"> (changed)</span>}
+                </span>
+                <span className="min-w-0">
+                  <span className="sr-only">Why: </span>
+                  {line.reason ?? <span className="text-muted-foreground">–</span>}
+                </span>
+              </div>
+            ))}
+          </div>
           {hasManual(proposal) && (
             <span role="cell">
               <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onRevert}>
