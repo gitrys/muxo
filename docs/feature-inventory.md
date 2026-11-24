@@ -102,7 +102,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 7.3 | Hinzugefügten Untertitel wieder entfernen, Ordner für hinzugefügte Untertitel | `delete-subtitle-file`, `added_subtitles_directory` | MVP | In 8: „Remove“ an der Spur löscht Muxos Kopie, nie das Original; der Ordner ist fest `subtitles/<Video>_<Hash>/` im Datenordner, nicht einstellbar (D34) |
 | 7.4 | Untertitelspur als SRT extrahieren, auch mit HI-Entfernung | `track-row.tsx`, `use-subtitle-extract-actions.ts` | Später | Umgesetzt (D65, D66): „⋯“ › Save as SRT / without HI / Add as track without HI, Speicherort wählbar |
 | 7.5 | Untertitel-Tab: Stapelverarbeitung von SRT-Dateien (Video zuordnen, HI entfernen, synchronisieren, Status, Stopp) | `subtitles-batch/`, `subtitles-tab.tsx` | Später | |
-| 7.6 | Sync mit wählbarer Engine (alass, ffsubsync, autosubsync) und wählbarer Audiospur | `autosubsync-invoke-settings.tsx`, `subtitles-batch-table-row.tsx` | Später | D4: Einbindung von ffsubsync/autosubsync offen |
+| 7.6 | Sync mit wählbarer Engine (alass, ffsubsync, autosubsync) und wählbarer Audiospur | `autosubsync-invoke-settings.tsx`, `subtitles-batch-table-row.tsx` | Später | Teilweise (D68): ein hinzugefügter SRT-Untertitel mit alass, Audiospur wählbar, Engines als Beschreibung mit Optionen in Settings › Subtitle files; ffsubsync/autosubsync folgen (#11 Teil 3b), Stapel mit dem Untertitel-Tab (7.5) |
 | 7.7 | HI-Entfernung mit Vorschau und Einstellungen (leere und reine Musik-Cues entfernen) | `remove-hi-preview-dialog.tsx`, `remove-hi-settings-panel.tsx` | Später | Umgesetzt (D66): Settings › Subtitle files mit den Regeln der alten App und Live-Vorschau an Beispiel-Cues; Vorschau mit echten Cues folgt mit dem Untertitel-Tab (#11 Teil 4) |
 | 7.8 | Untertitel-Vorschaufenster: Cue-Liste mit Filter, Doppelklick spielt ab dieser Stelle | `subtitle-preview-app.tsx` | Später | Braucht mpv (8.1) |
 | 7.9 | Online-Untertitel über SubDL: Suche, Treffer, Download, Kontingent, Cache, API-Key | `online-subtitles-tab/`, `subdl-handlers.ts` | Später | |
@@ -112,7 +112,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 8.1 | Film mit einer bestimmten Untertitelspur abspielen | `track-row.tsx`, `use-movie-mpv-playback.ts` | Später | Umgesetzt (D64): Play-Knopf an jeder Untertitelspur, mpv als eigenes Fenster (D6), mpv optional wie 7-Zip |
-| 8.2 | Untertitel nach dem Sync in mpv prüfen | `subtitles-batch-table-row.tsx` | Später | |
+| 8.2 | Untertitel nach dem Sync in mpv prüfen | `subtitles-batch-table-row.tsx` | Später | Umgesetzt (D68): „Play“ in der Meldung nach dem Sync |
 | 8.3 | Wiedergabegeschwindigkeit einstellen | `playback-speed.ts` | Später | Umgesetzt (D64): Settings › Tools › mpv, 0,5× bis 2× |
 
 ## 9. Tools

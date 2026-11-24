@@ -297,6 +297,22 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Syncs an added subtitle to an audio track (D68); resolves to the job id, or null on failure. */
+  const syncSubtitle = useCallback(
+    async (path: string, trackId: number, audioTrackId: number, engine: string): Promise<number | null> => {
+      setError(null);
+      try {
+        const result = await commands.syncSubtitle({ path, trackId, audioTrackId, engine });
+        if (result.status === "ok") return result.data;
+        setError(result.error.message);
+      } catch (e: unknown) {
+        setError(`The sync could not start: ${String(e)}`);
+      }
+      return null;
+    },
+    [],
+  );
+
   /** Drops the user's changes to several files as one step of the history (D63). */
   const revertAllEdits = useCallback(async (paths: string[]) => {
     setError(null);
@@ -458,6 +474,7 @@ export function useLibrary() {
     revertAllEdits,
     playWithSubtitle,
     extractSubtitle,
+    syncSubtitle,
     stepHistory,
     revealFile,
     addSubtitles,

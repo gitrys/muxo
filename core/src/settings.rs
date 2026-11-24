@@ -18,6 +18,7 @@ use crate::logging::LogLevel;
 use crate::preview;
 use crate::scan::Exclusions;
 use crate::subtitles::hi::HiRules;
+use crate::sync::{self, SyncSettings};
 use crate::tmdb::TmdbLimits;
 use crate::tools::{self, ToolFolders, ToolPackage};
 use crate::window_state::WindowState;
@@ -42,6 +43,7 @@ const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
 const SUBTITLE_FOLDER: &str = "subtitle_folder";
 const HI_RULES: &str = "hi_rules";
+const SYNC: &str = "sync";
 
 /// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
 /// or a subfolder `_subtitles` next to it.
@@ -143,6 +145,8 @@ pub struct Settings {
     playback_speed: Option<f64>,
     subtitle_folder: SubtitleFolder,
     hi_rules: HiRules,
+    /// Engine, check and engine options of the sync (D68).
+    sync: SyncSettings,
 }
 
 impl Settings {
@@ -179,6 +183,9 @@ impl Settings {
         let hi_rules = read::<HiRules>(&db, HI_RULES)?
             .and_then(|rules| checked_hi_rules(rules).ok())
             .unwrap_or_default();
+        let sync = read::<SyncSettings>(&db, SYNC)?
+            .unwrap_or_default()
+            .checked();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -193,6 +200,7 @@ impl Settings {
             playback_speed,
             subtitle_folder,
             hi_rules,
+            sync,
         })
     }
 
@@ -348,6 +356,29 @@ impl Settings {
         self.write(HI_RULES, &rules)?;
         self.hi_rules = rules.clone();
         Ok(rules)
+    }
+
+    /// The sync settings (D68), every value checked against its engine's options.
+    pub fn sync(&self) -> SyncSettings {
+        self.sync.clone().checked()
+    }
+
+    /// Sets them; an unknown engine or a wrong value is refused, not quietly replaced.
+    pub fn set_sync(&mut self, settings: SyncSettings) -> Result<SyncSettings, AppError> {
+        sync::engine(&settings.engine)?;
+        for (id, values) in &settings.options {
+            let engine = sync::engine(id)?;
+            if &sync::resolved_values(engine, Some(values)) != values {
+                return Err(AppError::InvalidInput(format!(
+                    "A sync option of {} is out of its range.",
+                    engine.name
+                )));
+            }
+        }
+        let settings = settings.checked();
+        self.write(SYNC, &settings)?;
+        self.sync = settings.clone();
+        Ok(settings)
     }
 
     /// How the folder sidebar looks (D37).

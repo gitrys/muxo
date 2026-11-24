@@ -126,6 +126,17 @@ export const commands = {
 	 *  an empty text is a cue that would go.
 	 */
 	removeHiPreview: (texts: string[], rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("remove_hi_preview", { texts, rules }, options)),
+	/**  The sync engines (D68): their descriptions and whether each is installed. */
+	syncEngines: (options?: InvokeOptions) => typedError<EngineInfo_Serialize[], AppError>(__TAURI_INVOKE("sync_engines", undefined, options)),
+	/**  The sync settings (D68). */
+	syncSettings: (options?: InvokeOptions) => typedError<SyncSettings_Serialize, AppError>(__TAURI_INVOKE("sync_settings", undefined, options)),
+	setSyncSettings: (sync: SyncSettings_Deserialize, options?: InvokeOptions) => typedError<SyncSettings_Serialize, AppError>(__TAURI_INVOKE("set_sync_settings", { sync }, options)),
+	/**
+	 *  Syncs the added subtitle `trackId` of the listed file `path` to its audio track
+	 *  `audioTrackId` with `engine` (D68), as a job; returns its id. Not while the file is in a
+	 *  remux; the engine's options and the check are taken from the settings now.
+	 */
+	syncSubtitle: (request: SyncRequest, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("sync_subtitle", { request }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -331,7 +342,7 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.1.0" as const;
 
-export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","subtitleExtract":"subtitle-extract","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","subtitleExtract":"subtitle-extract","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
@@ -473,6 +484,52 @@ export type EditsApplied = {
 	/**  Files left out, with the reason. */
 	skipped: SkippedPath[],
 };
+
+/**  An engine as the window sees it: its description and whether it is there. */
+export type EngineInfo = EngineInfo_Serialize | EngineInfo_Deserialize;
+
+/**  An engine as the window sees it: its description and whether it is there. */
+export type EngineInfo_Deserialize = {
+	id: string,
+	name: string,
+	license: string,
+	package: ToolPackage,
+	notes: string[],
+	options: EngineOption_Deserialize[],
+	reportsProgress: boolean,
+	/**  `None`: ready; else why not (e.g. "alass is not installed"). */
+	missing?: string | null,
+};
+
+/**  An engine as the window sees it: its description and whether it is there. */
+export type EngineInfo_Serialize = {
+	id: string,
+	name: string,
+	license: string,
+	package: ToolPackage,
+	notes: string[],
+	options: EngineOption_Serialize[],
+	reportsProgress: boolean,
+	/**  `None`: ready; else why not (e.g. "alass is not installed"). */
+	missing: string | null,
+};
+
+/**  One option of an engine. */
+export type EngineOption = EngineOption_Serialize | EngineOption_Deserialize;
+
+/**  One option of an engine. */
+export type EngineOption_Deserialize = {
+	key: string,
+	label: string,
+	hint?: string | null,
+} & OptionKind;
+
+/**  One option of an engine. */
+export type EngineOption_Serialize = {
+	key: string,
+	label: string,
+	hint: string | null,
+} & OptionKind;
 
 export type EntryKind = "directory" | "video" | "subtitle" | "archive" | "other";
 
@@ -1133,6 +1190,17 @@ export type Naming = {
 	codecs: ([string, string])[],
 };
 
+export type OptionChoice = {
+	value: string,
+	label: string,
+};
+
+/**  The type of an engine option, with its default; the settings and the dialog are made from it. */
+export type OptionKind = { kind: "toggle"; default: boolean } | { kind: "number"; min: number | null; max: number | null; step: number | null; default: number | null } | { kind: "choice"; choices: OptionChoice[]; default: string };
+
+/**  A value of an option as stored: a switch, a number or a choice. */
+export type OptionValue = boolean | number | null | string;
+
 /**
  *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
  *  warning.
@@ -1692,6 +1760,45 @@ export type SuspendVia =
 "polkit" | 
 /**  A sudoers rule allows the user only this command without a password. */
 "sudo";
+
+/**
+ *  What the window asks to sync (D68): the added subtitle of a file, to which audio track, with which
+ *  engine.
+ */
+export type SyncRequest = {
+	path: string,
+	trackId: number,
+	audioTrackId: number,
+	engine: string,
+};
+
+/**
+ *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
+ *  and the options of every engine by its id, so a new engine needs no migration.
+ */
+export type SyncSettings = SyncSettings_Serialize | SyncSettings_Deserialize;
+
+/**
+ *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
+ *  and the options of every engine by its id, so a new engine needs no migration.
+ */
+export type SyncSettings_Deserialize = {
+	engine?: string,
+	/**  Keep the subtitle as it was when the cues moved unevenly (as in the old app). */
+	rejectImplausible?: boolean,
+	options?: { [key in string]: { [key in string]: OptionValue } },
+};
+
+/**
+ *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
+ *  and the options of every engine by its id, so a new engine needs no migration.
+ */
+export type SyncSettings_Serialize = {
+	engine: string,
+	/**  Keep the subtitle as it was when the cues moved unevenly (as in the old app). */
+	rejectImplausible: boolean,
+	options: { [key in string]: { [key in string]: OptionValue } },
+};
 
 /**  A proposed text value (language, name) next to the one in the file, for the comparison. */
 export type TextDecision = TextDecision_Serialize | TextDecision_Deserialize;

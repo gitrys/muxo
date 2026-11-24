@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useId, useState, type KeyboardEvent } from "react";
 import {
   AudioLines,
+  AudioWaveform,
   Captions,
   Check,
   ChevronDown,
@@ -131,6 +132,8 @@ type TrackTableProps = {
   playBlocked?: string | null;
   /** Saves a subtitle track as SRT (D65), also without HI or added as a track (D66); without it no menu. */
   onExtract?: (trackId: number, mode: ExtractMode) => void;
+  /** Syncs an added subtitle to the audio (D68), in a dialog. */
+  onSync?: (trackId: number) => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -171,6 +174,7 @@ export function TrackTable({
   onPlay,
   playBlocked = null,
   onExtract,
+  onSync,
   history,
   onHistory,
   locked = false,
@@ -251,6 +255,7 @@ export function TrackTable({
         onPlay={onPlay && (() => onPlay(p.id))}
         playBlocked={playBlocked}
         onExtract={onExtract && ((mode) => onExtract(p.id, mode))}
+        onSync={onSync && (() => onSync(p.id))}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -591,6 +596,41 @@ function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract:
   );
 }
 
+/**
+ * What can be done with an added subtitle (D68): sync it to the audio. Blocked with the reason while
+ * Muxo's copy is missing or it is no SRT.
+ */
+function AddedSubtitleMenu({ track, onSync }: { track: Track_Serialize; onSync: () => void }) {
+  const blocked = track.external?.missing
+    ? "Muxo's copy of this subtitle is missing"
+    : track.external?.path.toLowerCase().endsWith(".srt")
+      ? null
+      : "Only SRT subtitles can be synced";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="h-6 w-6 text-muted-foreground hover:text-foreground"
+          aria-label={`More for subtitle track ${track.id}`}
+          title="More for this subtitle"
+        >
+          <Ellipsis className="size-3.5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem disabled={blocked !== null} onSelect={onSync} title={blocked ?? undefined}>
+          <AudioWaveform aria-hidden />
+          Sync to audio…
+          {blocked !== null && <span className="sr-only">: {blocked}</span>}
+        </DropdownMenuItem>
+        {blocked !== null && <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">{blocked}.</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** The menu's ways to save a subtitle track (D65, D66). */
 const EXTRACT_ITEMS: { mode: ExtractMode; label: string; Icon: typeof FileDown }[] = [
   { mode: "srt", label: "Save as SRT", Icon: FileDown },
@@ -623,6 +663,8 @@ type TrackRowProps = {
   playBlocked: string | null;
   /** Saves this subtitle track as SRT (D65, D66); only for the file's own subtitle tracks. */
   onExtract?: (mode: ExtractMode) => void;
+  /** Syncs this added subtitle to the audio (D68). */
+  onSync?: () => void;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -646,6 +688,7 @@ function TrackRow({
   onPlay,
   playBlocked,
   onExtract,
+  onSync,
   profileName,
   onOpenSource,
 }: TrackRowProps) {
@@ -705,6 +748,9 @@ function TrackRow({
             )}
             {track.kind === "subtitles" && !track.external && onExtract && (
               <SubtitleMenu track={track} onExtract={onExtract} />
+            )}
+            {track.kind === "subtitles" && track.external && onSync && (
+              <AddedSubtitleMenu track={track} onSync={onSync} />
             )}
           </span>
           {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of

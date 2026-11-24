@@ -60,6 +60,24 @@ impl Library {
         Ok(removed)
     }
 
+    /// After a sync replaced Muxo's copy of the added subtitle `id` of `path` (D68): its cues as they
+    /// are now, UTF-8 (the sync writes that), no longer remuxed; saved.
+    pub fn external_synced(&mut self, path: &str, id: u32, cues: usize) -> Result<(), AppError> {
+        let file = self.listed_mut(path)?;
+        let subtitle = file
+            .external
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| AppError::InvalidState(format!("Track {id} is no added subtitle.")))?;
+        subtitle.track.cues = Some(u32::try_from(cues).unwrap_or(u32::MAX));
+        if let Some(external) = &mut subtitle.track.external {
+            external.charset = Some("UTF-8".to_owned());
+        }
+        file.notice = None;
+        self.after_external_change(path);
+        Ok(())
+    }
+
     /// A notice shown with the listed file `path` until its next change, e.g. subtitles next to
     /// it that could not be added. Not saved: it belongs to what just happened.
     pub fn note(&mut self, path: &str, text: String) {

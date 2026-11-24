@@ -1,0 +1,355 @@
+//! Syncing an added subtitle to the audio (D68) for real: a file whose audio hums exactly during
+//! the cues (alass hears that as speech, checked with alass 2.0), a subtitle next to it shifted by
+//! 2 s, added as Muxo adds it (D34). Needs mkvmerge, ffmpeg and alass (Tools view › Install alass,
+//! or tools/alass/).
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+
+use muxo_core::analysis::{self, AnalysisTools};
+use muxo_core::db::Db;
+use muxo_core::external::SubtitleStore;
+use muxo_core::library::{self, FileStatus, Library};
+use muxo_core::mkvmerge::Track;
+use muxo_core::subtitles::{drift, srt};
+use muxo_core::sync::{self, SyncInput};
+use muxo_core::tools::{self, ToolLocator};
+use muxo_core::{AppError, mkvmerge, platform};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn locator() -> ToolLocator {
+    let locator = ToolLocator::new(vec![repo_root()]);
+    locator.find(&tools::ALASS).unwrap_or_else(|e| {
+        panic!(
+            "{e} These tests need alass: install it in the Tools view, or put it into tools/alass/."
+        )
+    });
+    locator
+}
+
+/// Where the 30 cues start, in ms: uneven gaps, so there is one best fit.
+fn starts() -> Vec<i64> {
+    (0..30).map(|i| 5000 + i * 7000 + (i % 3) * 900).collect()
+}
+
+fn ts(ms: i64) -> String {
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms % 3_600_000 / 60_000,
+        ms % 60_000 / 1000,
+        ms % 1000
+    )
+}
+
+/// The cues with `shift(i)` added to cue i.
+fn subtitle(shift: impl Fn(usize) -> i64) -> String {
+    starts()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let s = s + shift(i);
+            format!(
+                "{}\n{} --> {}\nLine {} Grüße\n",
+                i + 1,
+                ts(s),
+                ts(s + 2500),
+                i + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `media/Film.mkv`: only audio, humming during the cues at [`starts`].
+fn film(dir: &Path) -> PathBuf {
+    let media = dir.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let film = media.join("Film.mkv");
+    let hum: Vec<String> = starts()
+        .iter()
+        .map(|s| {
+            let s = *s as f64 / 1000.0;
+            format!("between(t,{s},{})", s + 2.5)
+        })
+        .collect();
+    let expression = format!(
+        "aevalsrc='0.6*sin(2*PI*300*t)*sin(2*PI*5*t)*({})':s=16000:d=215",
+        hum.join("+")
+    );
+    let ffmpeg = platform::find_tool(&tools::FFMPEG, &[repo_root()]).unwrap();
+    let out = platform::run(
+        &ffmpeg,
+        [
+            "-nostdin".as_ref(),
+            "-v".as_ref(),
+            "error".as_ref(),
+            "-f".as_ref(),
+            "lavfi".as_ref(),
+            "-i".as_ref(),
+            expression.as_ref(),
+            "-c:a".as_ref(),
+            "flac".as_ref(),
+            film.as_os_str(),
+        ],
+        std::time::Duration::from_secs(120),
+    )
+    .unwrap();
+    assert_eq!(out.exit_code, Some(0), "{}", out.messages());
+    film
+}
+
+/// The film analysed with `subtitle` next to it, as Muxo adds it; the library and its tracks.
+fn added(dir: &Path, name: &str, subtitle: &[u8]) -> (Mutex<Library>, PathBuf, Vec<Track>) {
+    let film = film(dir);
+    fs::write(film.with_file_name(name), subtitle).unwrap();
+    let store = SubtitleStore::new(dir.join("data/subtitles"), true);
+    let (library, _) =
+        Library::load(std::sync::Arc::new(Db::open_in(&dir.join("data")).unwrap())).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![film.clone()]);
+    analysis::analyze_with_subtitles(
+        &library,
+        &added.to_analyze,
+        &AnalysisTools {
+            mkvmerge: platform::find_tool(&mkvmerge::TOOL, &[repo_root()]),
+            ffprobe: None,
+        },
+        Some(&store),
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    let tracks = match &library::lock(&library)
+        .file(&film.to_string_lossy())
+        .unwrap()
+        .status
+    {
+        FileStatus::Ready { tracks, .. } => tracks.clone(),
+        other => panic!("not analysed: {other:?}"),
+    };
+    (library, film, tracks)
+}
+
+fn copy_of(tracks: &[Track]) -> (u32, PathBuf, Option<String>) {
+    let track = tracks.iter().find(|t| t.external.is_some()).unwrap();
+    let external = track.external.as_ref().unwrap();
+    (
+        track.id,
+        PathBuf::from(&external.path),
+        external.charset.clone(),
+    )
+}
+
+fn run(
+    film: &Path,
+    copy: &Path,
+    charset: Option<&str>,
+    work: &Path,
+    reject: bool,
+    cancel: bool,
+) -> Result<sync::SyncOutcome, AppError> {
+    let alass = sync::engine("alass").unwrap();
+    sync::sync(
+        alass,
+        &sync::resolved_values(alass, None),
+        &SyncInput {
+            video: film,
+            audio_id: 0,
+            subtitle: copy,
+            charset,
+            work_dir: work,
+        },
+        &locator(),
+        reject,
+        Some(&AtomicBool::new(cancel)),
+        &|_, _| {},
+    )
+}
+
+/// How far each cue of `copy` is from where the audio hums.
+fn misses(copy: &Path) -> Vec<i64> {
+    srt::parse(&fs::read_to_string(copy).unwrap())
+        .iter()
+        .zip(starts())
+        .map(|(cue, s)| (drift::timestamp_ms(&cue.start) - s).abs())
+        .collect()
+}
+
+#[test]
+fn a_shifted_subtitle_is_synced_to_the_audio() {
+    let dir = TempDir::new("sync-shifted");
+    let (library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (id, copy, charset) = copy_of(&tracks);
+    let outcome = run(
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        true,
+        false,
+    )
+    .unwrap();
+    assert!(outcome.applied);
+    assert!(
+        outcome.offset_ms.is_some_and(|ms| (ms + 2000).abs() <= 50),
+        "{outcome:?}"
+    );
+    assert!(
+        misses(&copy).iter().all(|m| *m <= 50),
+        "{:?}",
+        misses(&copy)
+    );
+    assert!(fs::read_to_string(&copy).unwrap().contains("Grüße"));
+    assert!(!dir.0.join("work").exists(), "the work folder goes");
+
+    // The library takes the new copy: its cues, UTF-8.
+    library::lock(&library)
+        .external_synced(&film.to_string_lossy(), id, outcome.cues)
+        .unwrap();
+    let library = library::lock(&library);
+    let FileStatus::Ready { tracks, .. } = &library.file(&film.to_string_lossy()).unwrap().status
+    else {
+        panic!("not ready");
+    };
+    let track = tracks.iter().find(|t| t.id == id).unwrap();
+    assert_eq!(track.cues, Some(30));
+    assert_eq!(
+        track.external.as_ref().unwrap().charset.as_deref(),
+        Some("UTF-8")
+    );
+}
+
+#[test]
+fn a_copy_in_windows_1252_comes_back_as_utf_8() {
+    let dir = TempDir::new("sync-1252");
+    // "Grüße" in windows-1252: ü = FC, ß = DF.
+    let bytes = subtitle(|_| 2000)
+        .replace('ü', "\u{1}")
+        .replace('ß', "\u{2}")
+        .bytes()
+        .map(|b| match b {
+            1 => 0xFC,
+            2 => 0xDF,
+            other => other,
+        })
+        .collect::<Vec<u8>>();
+    let (_library, film, tracks) = added(&dir.0, "Film.de.srt", &bytes);
+    let (_, copy, charset) = copy_of(&tracks);
+    assert_eq!(charset.as_deref(), Some("windows-1252"));
+    assert!(
+        run(
+            &film,
+            &copy,
+            charset.as_deref(),
+            &dir.0.join("work"),
+            true,
+            false
+        )
+        .unwrap()
+        .applied
+    );
+    let synced = fs::read_to_string(&copy).expect("UTF-8 now");
+    assert!(synced.contains("Line 1 Grüße"), "{synced}");
+}
+
+#[test]
+fn an_uneven_result_is_refused_unless_the_check_is_off() {
+    let dir = TempDir::new("sync-uneven");
+    // The first half 2 s late, the second 12 s: alass fits both, the shifts differ by 10 s.
+    let (_library, film, tracks) = added(
+        &dir.0,
+        "Film.en.srt",
+        subtitle(|i| if i < 15 { 2000 } else { 12_000 }).as_bytes(),
+    );
+    let (_, copy, charset) = copy_of(&tracks);
+    let before = fs::read(&copy).unwrap();
+    let outcome = run(
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        true,
+        false,
+    )
+    .unwrap();
+    assert!(!outcome.applied, "{outcome:?}");
+    assert!(outcome.spread_ms.is_some_and(|s| s > 3000));
+    assert_eq!(fs::read(&copy).unwrap(), before, "the copy stays as it was");
+
+    let taken = run(
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(taken.applied);
+    assert_ne!(fs::read(&copy).unwrap(), before);
+}
+
+#[test]
+fn a_cancelled_sync_changes_nothing() {
+    let dir = TempDir::new("sync-cancel");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, charset) = copy_of(&tracks);
+    let before = fs::read(&copy).unwrap();
+    let result = run(
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        true,
+        true,
+    );
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+    assert_eq!(fs::read(&copy).unwrap(), before);
+    assert!(!dir.0.join("work").exists());
+}
+
+#[test]
+fn only_added_subtitles_and_own_audio_tracks_go() {
+    let dir = TempDir::new("sync-tracks");
+    let (_library, _film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 0).as_bytes());
+    let (id, _, _) = copy_of(&tracks);
+    assert!(sync::check_tracks(&tracks, id, 0).is_ok());
+    assert!(matches!(
+        sync::check_tracks(&tracks, 0, 0),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        sync::check_tracks(&tracks, id, id),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        sync::check_tracks(&tracks, 77, 0),
+        Err(AppError::InvalidState(_))
+    ));
+}

@@ -1,3 +1,4 @@
+import { isActiveSync } from "@/lib/subtitle-sync";
 import { isActiveExtract } from "@/lib/subtitle-extract";
 /**
  * What runs in the background and what stopped (D38): the bar at the bottom of Main shows what
@@ -27,7 +28,7 @@ function isStopped(job: Job_Serialize): boolean {
 
 /** One running piece of work, as the bottom bar shows it. */
 export type Activity = {
-  key: "remux" | "analysis" | "tmdb" | "subtitles";
+  key: "remux" | "analysis" | "tmdb" | "subtitles" | "sync";
   /** "Remuxing 2 of 5 files", "Analysis", "TMDB lookup". */
   label: string;
   /** What it does now, e.g. "Analysed 120 of 451 files"; null when nothing more is known. */
@@ -86,6 +87,18 @@ export function activities(jobs: Job_Serialize[]): Activity[] {
       detail: current === undefined ? null : current.state === "queued" ? "Waiting…" : current.title,
       progress: null,
       cancel: extracts.map((job) => job.id),
+    });
+  }
+  // Subtitles synced to the audio (D68): the one running, with the engine's progress.
+  const syncs = jobs.filter(isActiveSync);
+  if (syncs.length > 0) {
+    const current = syncs.find((job) => job.state === "running") ?? syncs[0];
+    running.push({
+      key: "sync",
+      label: syncs.length === 1 ? "Syncing a subtitle" : `Syncing ${syncs.length} subtitles`,
+      detail: current === undefined ? null : waitingOr(current, current.title),
+      progress: current?.progress ?? null,
+      cancel: syncs.map((job) => job.id),
     });
   }
   return running;

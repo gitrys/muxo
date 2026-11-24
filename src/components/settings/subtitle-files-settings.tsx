@@ -5,6 +5,7 @@ import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
+import { SyncSettings } from "./sync-settings";
 
 type Rules = HiRules_Serialize;
 type Flag = { [K in keyof Rules]: Rules[K] extends boolean ? K : never }[keyof Rules];
@@ -105,6 +106,8 @@ export function SubtitleFilesSettings() {
       </SettingsSection>
 
       <HiPreview rules={rules} />
+
+      <SyncSettings />
     </div>
   );
 }

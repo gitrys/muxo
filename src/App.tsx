@@ -9,6 +9,7 @@ import { FileList } from "@/components/file-list";
 import { QuickEditDialog, type FileMenuActions } from "@/components/file-list-menu";
 import { ApplyEditsDialog } from "@/components/apply-edits-dialog";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
+import { SyncDialog } from "@/components/sync-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
@@ -25,6 +26,7 @@ import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
 import { useSubtitleSaved } from "@/hooks/use-subtitle-saved";
+import { useSubtitleSynced } from "@/hooks/use-subtitle-synced";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -127,6 +129,14 @@ export default function App() {
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
   useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
   useSubtitleSaved(jobs.jobs);
+  // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
+  const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
+  const rememberSync = useSubtitleSynced(jobs.jobs, (path, trackId) => void library.playWithSubtitle(path, trackId));
+  const syncFile = syncFor === null ? null : (files.find((f) => f.path === syncFor.path) ?? null);
+  const syncTrack =
+    syncFile?.status.status === "ready" && syncFor !== null
+      ? (syncFile.status.tracks.find((t) => t.id === syncFor.trackId) ?? null)
+      : null;
   // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
   const [showDone, setShowDone] = useState(false);
   // The quick filter of the file list (D41).
@@ -191,6 +201,7 @@ export default function App() {
     stepHistory: (action) => void stepHistory(action),
     play: (path, trackId) => void library.playWithSubtitle(path, trackId),
     extract: (path, trackId, mode) => void library.extractSubtitle(path, trackId, mode),
+    sync: (path, trackId) => setSyncFor({ path, trackId }),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),
@@ -454,6 +465,21 @@ export default function App() {
             onDrop={applyDrop}
             menu={fileMenuActions}
           />
+          {syncFile !== null && syncFor !== null && syncTrack?.external && (
+            <SyncDialog
+              file={syncFile}
+              trackId={syncFor.trackId}
+              subtitleName={syncTrack.external.fileName}
+              onCancel={() => setSyncFor(null)}
+              onStart={(audioTrackId, engine) => {
+                const target = syncFor;
+                setSyncFor(null);
+                void library.syncSubtitle(target.path, target.trackId, audioTrackId, engine).then((id) => {
+                  if (id !== null) rememberSync(id, target.path, target.trackId);
+                });
+              }}
+            />
+          )}
           {applySource !== null && (
             <ApplyEditsDialog
               source={applySource}

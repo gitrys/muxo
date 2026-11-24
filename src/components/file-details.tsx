@@ -116,6 +116,8 @@ export type FileActions = {
   play: (path: string, trackId: number) => void;
   /** Saves a subtitle track as SRT (D65), also without HI or added as a track (D66). */
   extract: (path: string, trackId: number, mode: ExtractMode) => void;
+  /** Opens the dialog that syncs an added subtitle to the audio (D68). */
+  sync: (path: string, trackId: number) => void;
   reanalyze: (path: string) => void;
   reveal: (path: string) => void;
   remove: (path: string) => void;
@@ -322,6 +324,7 @@ export function FileDetails({
         onHistory={actions.stepHistory}
         onPlay={(trackId) => actions.play(file.path, trackId)}
         onExtract={(trackId, mode) => actions.extract(file.path, trackId, mode)}
+        onSync={(trackId) => actions.sync(file.path, trackId)}
         playBlocked={playBlocked}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
@@ -358,6 +361,7 @@ type FileContentProps = {
   onPlay: (trackId: number) => void;
   playBlocked: string | null;
   onExtract: (trackId: number, mode: ExtractMode) => void;
+  onSync: (trackId: number) => void;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   reveal: number | null;
@@ -379,6 +383,7 @@ function FileContent({
   onPlay,
   playBlocked,
   onExtract,
+  onSync,
   onRemoveExternal,
   onOpenSource,
   reveal,
@@ -442,6 +447,7 @@ function FileContent({
           onPlay={onPlay}
           playBlocked={playBlocked}
           onExtract={onExtract}
+          onSync={onSync}
           locked={locked}
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}

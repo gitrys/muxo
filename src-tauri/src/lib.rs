@@ -39,7 +39,7 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar};
+use muxo_core::{AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, sync};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -913,6 +913,89 @@ fn remove_hi_preview(texts: Vec<String>, rules: HiRules) -> Result<Vec<String>, 
         .iter()
         .map(|text| hi::remove_from_text(text, &rules))
         .collect())
+}
+
+/// The sync engines (D68): their descriptions and whether each is installed.
+#[tauri::command]
+#[specta::specta]
+fn sync_engines(tools: State<'_, SharedTools>) -> Result<Vec<sync::EngineInfo>, AppError> {
+    Ok(sync::engine_infos(&tools))
+}
+
+/// The sync settings (D68).
+#[tauri::command]
+#[specta::specta]
+fn sync_settings(settings: State<'_, SharedSettings>) -> Result<sync::SyncSettings, AppError> {
+    Ok(lock_settings(&settings).sync())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn set_sync_settings(
+    settings: State<'_, SharedSettings>,
+    sync: sync::SyncSettings,
+) -> Result<sync::SyncSettings, AppError> {
+    lock_settings(&settings).set_sync(sync)
+}
+
+/// Syncs the added subtitle `trackId` of the listed file `path` to its audio track
+/// `audioTrackId` with `engine` (D68), as a job; returns its id. Not while the file is in a
+/// remux; the engine's options and the check are taken from the settings now.
+#[tauri::command]
+#[specta::specta]
+fn sync_subtitle(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    request: sync::SyncRequest,
+) -> Result<u32, AppError> {
+    let sync::SyncRequest {
+        path,
+        track_id,
+        audio_track_id,
+        engine,
+    } = request;
+    jobs.ensure_not_remuxing(&path)?;
+    let jobs = jobs.manager()?;
+    let engine = sync::engine(&engine)?;
+    tools.find(&engine.program).map_err(|_| {
+        AppError::ToolNotFound(format!(
+            "{} is not installed; install it in the Tools view.",
+            engine.name
+        ))
+    })?;
+    let title = {
+        let library = library::lock(&library);
+        let file = library
+            .file(&path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+        let library::FileStatus::Ready { tracks, .. } = &file.status else {
+            return Err(AppError::InvalidState(format!(
+                "{} is not analysed yet.",
+                file.name
+            )));
+        };
+        sync::check_tracks(tracks, track_id, audio_track_id)?;
+        format!(
+            "Sync subtitle track {track_id} of {} with {}",
+            file.name, engine.name
+        )
+    };
+    let settings = lock_settings(&settings).sync();
+    jobs.enqueue(
+        sync::JOB_KIND,
+        &title,
+        Some(&path),
+        &sync::SyncParams {
+            path: path.clone(),
+            track_id,
+            audio_track_id,
+            engine: engine.id.to_owned(),
+            values: settings.values(engine),
+            reject_implausible: settings.reject_implausible,
+        },
+    )
 }
 
 /// Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
@@ -1910,6 +1993,12 @@ fn start_jobs(
             Arc::clone(&tools),
             library_notifier(&library_sender),
         )),
+        Arc::new(sync::SyncKind::new(
+            Arc::clone(&library),
+            Arc::clone(&tools),
+            data_dir.join("temp"),
+            library_notifier(&library_sender),
+        )),
         Arc::new(extract::ExtractKind::new(
             Arc::clone(&library),
             tools,
@@ -2104,6 +2193,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             default_hi_rules,
             set_hi_rules,
             remove_hi_preview,
+            sync_engines,
+            sync_settings,
+            set_sync_settings,
+            sync_subtitle,
             rules,
             set_rules,
             reset_rules,

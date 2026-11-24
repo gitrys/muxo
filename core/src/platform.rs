@@ -498,17 +498,34 @@ pub fn run_streaming<I, S>(
     program: &Path,
     args: I,
     cancel: Option<&AtomicBool>,
+    on_line: impl FnMut(&str),
+) -> Result<ProcessOutput, AppError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run_streaming_with(program, args, &[], cancel, on_line)
+}
+
+/// Like [`run_streaming`], with environment variables for the program (e.g. where alass finds
+/// ffmpeg, D68). A carriage return ends a line too, so a progress bar that redraws itself (alass:
+/// `\r 3 / 30 [==>  ]`) arrives while it changes; empty pieces are skipped.
+pub fn run_streaming_with<I, S>(
+    program: &Path,
+    args: I,
+    env: &[(&str, &OsStr)],
+    cancel: Option<&AtomicBool>,
     mut on_line: impl FnMut(&str),
 ) -> Result<ProcessOutput, AppError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    use std::io::BufRead;
     use std::sync::mpsc;
 
     let display = program.display().to_string();
     let mut command = Command::new(program);
+    command.envs(env.iter().map(|(key, value)| (*key, *value)));
     command
         .args(args)
         .stdin(Stdio::null())
@@ -522,15 +539,31 @@ where
     let (lines, received) = mpsc::channel::<String>();
     let stdout = child.stdout.take().map(|out| {
         thread::spawn(move || {
-            let mut reader = std::io::BufReader::new(out);
+            let mut reader = out;
             let mut all = Vec::new();
-            let mut line = Vec::new();
-            // A read error ends the reading; the exit code still tells success or failure.
-            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-                all.extend_from_slice(&line);
-                let text = String::from_utf8_lossy(&line);
-                let _ = lines.send(text.trim_end_matches(['\r', '\n']).to_owned());
-                line.clear();
+            let mut pending = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Read as it comes, not line by line: a line ends at "\n" or "\r", so a progress bar
+            // that redraws itself with "\r" is seen while it changes. A read error ends the
+            // reading; the exit code still tells success or failure.
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                all.extend_from_slice(&chunk[..n]);
+                for &byte in &chunk[..n] {
+                    if byte == b'\n' || byte == b'\r' {
+                        if !pending.is_empty() {
+                            let _ = lines.send(String::from_utf8_lossy(&pending).into_owned());
+                            pending.clear();
+                        }
+                    } else {
+                        pending.push(byte);
+                    }
+                }
+            }
+            if !pending.is_empty() {
+                let _ = lines.send(String::from_utf8_lossy(&pending).into_owned());
             }
             all
         })
