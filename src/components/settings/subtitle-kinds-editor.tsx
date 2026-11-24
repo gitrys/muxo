@@ -40,6 +40,7 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
   return (
     <div className="flex flex-col gap-6">
       <SettingsSection
+        id="subtitle-keywords"
         title="Keywords in the title"
         disabled={disabled}
         onReset={
@@ -70,6 +71,7 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
       <TitleTry keywords={rules.keywords} />
 
       <SettingsSection
+        id="forced-by-cues"
         title="Forced by cue count"
         disabled={disabled}
         onReset={

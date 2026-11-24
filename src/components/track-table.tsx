@@ -11,6 +11,7 @@ import {
   FileQuestion,
   Film,
   Info,
+  Link2,
   Pencil,
   RotateCcw,
   TriangleAlert,
@@ -22,6 +23,7 @@ import type {
   FlagStyle,
   MoveDirection,
   Proposal_Serialize,
+  ReasonSource,
   TrackChange_Deserialize,
   TrackKind,
   TrackProposal_Serialize,
@@ -30,6 +32,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
+import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { cn } from "@/lib/utils";
@@ -109,6 +112,8 @@ type TrackTableProps = {
   flagStyle?: FlagStyle;
   /** Takes an added subtitle file away (D34). */
   onRemoveExternal?: (trackId: number) => void;
+  /** Opens the setting behind a reason (D54); without it the reasons have no links. */
+  onOpenSource?: (source: ReasonSource) => void;
 };
 
 type Field = "name" | "language";
@@ -130,6 +135,7 @@ export function TrackTable({
   removedCollapsed = false,
   flagStyle = "letters",
   onRemoveExternal,
+  onOpenSource,
 }: TrackTableProps) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [editing, setEditing] = useState<{ id: number; field: Field } | null>(null);
@@ -169,7 +175,9 @@ export function TrackTable({
         track={track}
         proposal={p}
         position={position?.proposed ?? null}
-        rows={changeRows(track, p, position)}
+        rows={changeRows(track, p, position, proposal.profileIndex)}
+        profileName={proposal.profile}
+        onOpenSource={onOpenSource}
         expanded={open.has(p.id)}
         editing={editing?.id === p.id ? editing.field : null}
         canMoveUp={canMove.up}
@@ -421,6 +429,9 @@ type TrackRowProps = {
   onRevert: () => void;
   /** Takes an added subtitle file away (D34); only for such tracks. */
   onRemoveExternal?: () => void;
+  /** The profile that applies, to name a link to it. */
+  profileName: string | null;
+  onOpenSource?: (source: ReasonSource) => void;
 };
 
 function TrackRow({
@@ -438,6 +449,8 @@ function TrackRow({
   onChange,
   onRevert,
   onRemoveExternal,
+  profileName,
+  onOpenSource,
 }: TrackRowProps) {
   const columns = useColumns();
   const words = useContext(FlagStyleContext) === "words";
@@ -593,9 +606,14 @@ function TrackRow({
                   {line.label}
                   {line.changed && <span className="sr-only"> (changed)</span>}
                 </span>
-                <span className="min-w-0">
-                  <span className="sr-only">Why: </span>
-                  {line.reason ?? <span className="text-muted-foreground">–</span>}
+                <span className="flex min-w-0 items-start gap-1">
+                  <span className="min-w-0">
+                    <span className="sr-only">Why: </span>
+                    {line.reason ?? <span className="text-muted-foreground">–</span>}
+                  </span>
+                  {line.source !== null && onOpenSource && (
+                    <SourceLink source={line.source} profileName={profileName} onOpen={onOpenSource} />
+                  )}
                 </span>
               </div>
             ))}
@@ -611,6 +629,34 @@ function TrackRow({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * A small link behind a reason to the setting it comes from (D54): the settings page at its
+ * section, or for the original language the file's own dialog. Named in its label and tooltip.
+ */
+function SourceLink({
+  source,
+  profileName,
+  onOpen,
+}: {
+  source: ReasonSource;
+  profileName: string | null;
+  onOpen: (source: ReasonSource) => void;
+}) {
+  const { label } = sourceTarget(source, profileName);
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
+      aria-label={`Open setting: ${label}`}
+      title={`Open setting: ${label}`}
+      onClick={() => onOpen(source)}
+    >
+      <Link2 className="size-3" aria-hidden />
+    </Button>
   );
 }
 

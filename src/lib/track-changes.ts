@@ -1,4 +1,4 @@
-import type { Proposal_Serialize, SubtitleKind, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
+import type { Proposal_Serialize, ReasonSource, SubtitleKind, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 
 /**
@@ -52,9 +52,10 @@ const ORDER_REASON = "Order of the rules: kind, slot, channels, format";
 /**
  * One line of an open row: a value of the track (`label`, e.g. "Name “a” → “b”" or "Default on")
  * and why it is so (`reason`). `changed` is true when the remux writes it differently from the
- * file; the other lines name a value that stays, so each reason has its value beside it.
+ * file; the other lines name a value that stays, so each reason has its value beside it. `source`
+ * is the setting behind the reason (D54), `null` when none decides it.
  */
-export type ChangeRow = { label: string; changed: boolean; reason: string | null };
+export type ChangeRow = { label: string; changed: boolean; reason: string | null; source: ReasonSource | null };
 
 /** "Kept: slot 1 of …" → "Slot 1 of …": the line's label says "Kept" already. */
 function keepReasonText(reason: string): string {
@@ -65,19 +66,31 @@ function keepReasonText(reason: string): string {
 /**
  * Every line of an open row, in this order: kept or removed, moved, kind, language, name, flags.
  * A line is there when its value changes or has a reason. A removed track changes nothing but
- * being removed; its other lines say what the rules would write.
+ * being removed; its other lines say what the rules would write. `profileIndex` is the profile
+ * that applies (`Proposal.profileIndex`): the order of the rules comes from it.
  */
-export function changeRows(track: Track_Serialize, proposal: TrackProposal_Serialize, position: Position): ChangeRow[] {
+export function changeRows(
+  track: Track_Serialize,
+  proposal: TrackProposal_Serialize,
+  position: Position,
+  profileIndex: number | null = null,
+): ChangeRow[] {
   const diff = diffOf(track, proposal, position);
   const kept = proposal.keep;
   const rows: ChangeRow[] = [
-    { label: kept ? "Kept" : "Removed", changed: !kept, reason: keepReasonText(proposal.keepReason) },
+    {
+      label: kept ? "Kept" : "Removed",
+      changed: !kept,
+      reason: keepReasonText(proposal.keepReason),
+      source: proposal.keepSource,
+    },
   ];
   if (kept && diff.moved && position) {
     rows.push({
       label: `Moved ${position.inFile} → ${position.proposed}`,
       changed: true,
       reason: proposal.positionManual ? "Set by you" : ORDER_REASON,
+      source: proposal.positionManual || profileIndex === null ? null : { kind: "profile", index: profileIndex },
     });
   }
   if (proposal.subtitleKind && proposal.subtitleKindReason) {
@@ -85,6 +98,7 @@ export function changeRows(track: Track_Serialize, proposal: TrackProposal_Seria
       label: `Kind ${SUBTITLE_KIND[proposal.subtitleKind]}`,
       changed: false,
       reason: proposal.subtitleKindReason,
+      source: proposal.subtitleKindSource,
     });
   }
   const { language, name } = proposal;
@@ -96,6 +110,7 @@ export function changeRows(track: Track_Serialize, proposal: TrackProposal_Seria
         : `Lang ${languageText(language.value)}`,
       changed: languageChanged,
       reason: language.reason,
+      source: language.source,
     });
   }
   const nameChanged = kept && diff.name;
@@ -104,6 +119,7 @@ export function changeRows(track: Track_Serialize, proposal: TrackProposal_Seria
       label: nameChanged ? `Name ${nameText(name.inFile)} → ${nameText(name.value)}` : `Name ${nameText(name.value)}`,
       changed: nameChanged,
       reason: name.reason,
+      source: name.source,
     });
   }
   for (const key of FLAG_KEYS) {
@@ -114,6 +130,7 @@ export function changeRows(track: Track_Serialize, proposal: TrackProposal_Seria
         label: `${FLAGS[key].label} ${decision.value ? "on" : "off"}`,
         changed: flagChanged,
         reason: decision.reason,
+        source: decision.source,
       });
     }
   }

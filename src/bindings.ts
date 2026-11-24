@@ -372,6 +372,8 @@ export type Decision = Decision_Serialize | Decision_Deserialize;
 export type Decision_Deserialize = {
 	value: boolean,
 	reason?: string | null,
+	/**  The setting behind `reason` (D54). */
+	source?: ReasonSource | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
 };
@@ -383,6 +385,8 @@ export type Decision_Deserialize = {
 export type Decision_Serialize = {
 	value: boolean,
 	reason: string | null,
+	/**  The setting behind `reason` (D54). */
+	source: ReasonSource | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
 };
@@ -982,6 +986,8 @@ export type Proposal = Proposal_Serialize | Proposal_Deserialize;
 export type Proposal_Deserialize = {
 	/**  Name of the profile that applies; `None` if none does (the tracks then stay as they are). */
 	profile?: string | null,
+	/**  Its place in the rules' list, for a link to it (D54); the order of the tracks comes from it. */
+	profileIndex?: number | null,
 	profileReason: string,
 	originalLanguage?: LanguageTag | null,
 	originalLanguageReason: string,
@@ -1006,6 +1012,8 @@ export type Proposal_Deserialize = {
 export type Proposal_Serialize = {
 	/**  Name of the profile that applies; `None` if none does (the tracks then stay as they are). */
 	profile: string | null,
+	/**  Its place in the rules' list, for a link to it (D54); the order of the tracks comes from it. */
+	profileIndex: number | null,
 	profileReason: string,
 	originalLanguage: LanguageTag | null,
 	originalLanguageReason: string,
@@ -1082,6 +1090,31 @@ export type QuickEdit_Serialize = {
 	/**  `None`: Quick-Edit can write the proposal. */
 	blocker: QuickEditBlocker | null,
 };
+
+/**
+ *  The setting a reason comes from (D54), so the table can open it beside the reason. `None` in
+ *  its place means no setting decides it: the user set the value, the file has it, or a fixed
+ *  rule does ("video tracks are always kept").
+ */
+export type ReasonSource = 
+/**  One profile, by its place in the rules' list (profiles have no other identity). */
+{ kind: "profile"; index: number } | 
+/**  The profiles as a whole: that none applies, or whether tracks no slot takes are removed. */
+{ kind: "profiles" } | 
+/**  Keywords in the title for forced, SDH and commentary. */
+{ kind: "subtitleKeywords" } | 
+/**  Forced subtitles by their number of entries. */
+{ kind: "forcedByCues" } | 
+/**  A word in the title names the language (D25). */
+{ kind: "languageCorrection" } | 
+/**  Subtitles for a dub are removed (D25). */
+{ kind: "dubSubtitles" } | 
+/**  Of subtitles alike, the preferred format stays (D25). */
+{ kind: "subtitleFormats" } | 
+/**  The name templates (D24), per kind of track. */
+{ kind: "videoName" } | { kind: "audioNames" } | { kind: "subtitleNames" } | 
+/**  The file's original language, not a setting: the file's own dialog sets it (D29). */
+{ kind: "originalLanguage" };
 
 /**  How the track table shows the removed tracks at first (Inventar 3.4, D32). */
 export type RemovedTracks = "expanded" | "collapsed";
@@ -1359,6 +1392,8 @@ export type TextDecision_Deserialize = {
 	/**  The value in the file (a language in canonical form). */
 	inFile?: string | null,
 	reason?: string | null,
+	/**  The setting behind `reason` (D54). */
+	source?: ReasonSource | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
 };
@@ -1370,6 +1405,8 @@ export type TextDecision_Serialize = {
 	/**  The value in the file (a language in canonical form). */
 	inFile: string | null,
 	reason: string | null,
+	/**  The setting behind `reason` (D54). */
+	source: ReasonSource | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
 };
@@ -1580,6 +1617,8 @@ export type TrackProposal_Deserialize = {
 	id: number,
 	keep: boolean,
 	keepReason: string,
+	/**  The setting behind `keep_reason` (D54). */
+	keepSource?: ReasonSource | null,
 	/**  Kept or removed by the user (D23), not by a rule. */
 	keepManual: boolean,
 	/**  Put in its place by the user (D23), not by the rules. */
@@ -1587,6 +1626,8 @@ export type TrackProposal_Deserialize = {
 	/**  Subtitles: the kind Muxo takes the track for. */
 	subtitleKind?: SubtitleKind | null,
 	subtitleKindReason?: string | null,
+	/**  The setting behind `subtitle_kind_reason` (D54). */
+	subtitleKindSource?: ReasonSource | null,
 	default: Decision_Deserialize,
 	forced: Decision_Deserialize,
 	hearingImpaired: Decision_Deserialize,
@@ -1607,6 +1648,8 @@ export type TrackProposal_Serialize = {
 	id: number,
 	keep: boolean,
 	keepReason: string,
+	/**  The setting behind `keep_reason` (D54). */
+	keepSource: ReasonSource | null,
 	/**  Kept or removed by the user (D23), not by a rule. */
 	keepManual: boolean,
 	/**  Put in its place by the user (D23), not by the rules. */
@@ -1614,6 +1657,8 @@ export type TrackProposal_Serialize = {
 	/**  Subtitles: the kind Muxo takes the track for. */
 	subtitleKind: SubtitleKind | null,
 	subtitleKindReason: string | null,
+	/**  The setting behind `subtitle_kind_reason` (D54). */
+	subtitleKindSource: ReasonSource | null,
 	default: Decision_Serialize,
 	forced: Decision_Serialize,
 	hearingImpaired: Decision_Serialize,

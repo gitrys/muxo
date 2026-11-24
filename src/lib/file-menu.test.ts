@@ -27,6 +27,7 @@ function ready(path: string, editCount: number, blocker: QuickEditBlocker | null
       tracks: [],
       proposal: {
         profile: null,
+        profileIndex: null,
         profileReason: "",
         originalLanguage: null,
         originalLanguageReason: "",

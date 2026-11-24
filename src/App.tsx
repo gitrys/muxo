@@ -143,6 +143,11 @@ export default function App() {
       setSettingsPage("tmdb");
       setTab("settings");
     },
+    openSetting: (page, anchor) => {
+      setSettingsPage(page);
+      setSettingsAnchor(anchor);
+      setTab("settings");
+    },
     setOriginal: library.setOriginalLanguage,
     setSeriesOriginal: library.setSeriesOriginalLanguage,
     editTrack: library.editTrack,

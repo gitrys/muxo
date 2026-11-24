@@ -3,19 +3,21 @@ import type { TrackProposal_Serialize } from "@/bindings";
 import { flagsFor } from "@/lib/track-flags";
 import { hasManual } from "./track-table";
 
-const unchanged = (value: boolean) => ({ value, reason: null, manual: false });
-const byYou = (value: boolean) => ({ value, reason: "Set by you", manual: true });
-const text = (value: string | null) => ({ value, inFile: value, reason: null, manual: false });
+const unchanged = (value: boolean) => ({ value, reason: null, source: null, manual: false });
+const byYou = (value: boolean) => ({ value, reason: "Set by you", source: null, manual: true });
+const text = (value: string | null) => ({ value, inFile: value, reason: null, source: null, manual: false });
 
 function proposal(overrides: Partial<TrackProposal_Serialize>): TrackProposal_Serialize {
   return {
     id: 4,
     keep: true,
     keepReason: "Kept: slot 1 of English original (Forced en)",
+    keepSource: null,
     keepManual: false,
     positionManual: false,
     subtitleKind: null,
     subtitleKindReason: null,
+    subtitleKindSource: null,
     default: unchanged(false),
     forced: unchanged(false),
     hearingImpaired: unchanged(false),
@@ -44,6 +46,6 @@ describe("hasManual", () => {
     expect(hasManual(proposal({}))).toBe(false);
     expect(hasManual(proposal({ keepManual: true }))).toBe(true);
     expect(hasManual(proposal({ original: byYou(true) }))).toBe(true);
-    expect(hasManual(proposal({ name: { value: "x", inFile: "y", reason: "Set by you", manual: true } }))).toBe(true);
+    expect(hasManual(proposal({ name: { value: "x", inFile: "y", reason: "Set by you", source: null, manual: true } }))).toBe(true);
   });
 });

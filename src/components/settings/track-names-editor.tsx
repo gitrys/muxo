@@ -43,7 +43,7 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
     <div className="flex flex-col gap-6">
       <NamePreview naming={naming} />
 
-      <SettingsSection title="Video track" disabled={disabled} onReset={resetOf("video")}>
+      <SettingsSection id="video-name" title="Video track" disabled={disabled} onReset={resetOf("video")}>
         <SettingRow
           name="Name"
           hint="File name: the file name without its extension. Template: your own, with {language}. Keep: the name in the file stays."
@@ -76,7 +76,7 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
         )}
       </SettingsSection>
 
-      <SettingsSection title="Audio tracks" disabled={disabled} onReset={resetOf("audio")}>
+      <SettingsSection id="audio-names" title="Audio tracks" disabled={disabled} onReset={resetOf("audio")}>
         <SettingRow
           name="Template"
           hint="Placeholders: {language} (the track's language), {type} (SDH and Commentary, from flags or keywords), {codec} (see Codec names), {channels} (see Channel names). Empty: audio tracks get no name."
@@ -94,7 +94,7 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Subtitles" disabled={disabled} onReset={resetOf("subtitles")}>
+      <SettingsSection id="subtitle-names" title="Subtitles" disabled={disabled} onReset={resetOf("subtitles")}>
         <p className="py-3 text-xs text-muted-foreground">
           One template per kind of subtitle (see Subtitle kinds). Placeholder: {"{language}"}. Empty: such subtitles
           get no name.

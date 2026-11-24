@@ -24,7 +24,7 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection title="Subtitles for a dub" disabled={disabled} onReset={resetOf("dubKeywords")}>
+      <SettingsSection id="dub-subtitles" title="Subtitles for a dub" disabled={disabled} onReset={resetOf("dubKeywords")}>
         <SettingRow
           name="Dub keywords"
           hint="Subtitles with one of these words in the title (as a whole word, ignoring case) are removed, unless you keep them by hand."

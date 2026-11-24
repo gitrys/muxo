@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, type RuleSet_Serialize } from "@/bindings";
+import { prefetchNamePreview } from "@/hooks/use-name-preview";
 import { isChanged } from "@/lib/rule-draft";
 
 /**
@@ -43,6 +44,12 @@ export function useRules() {
       active = false;
     };
   }, []);
+
+  // The name preview of the saved rules, ahead of the page "Track names" (D54): at start, after
+  // saving and after a reset.
+  useEffect(() => {
+    if (saved !== null) void prefetchNamePreview(saved.naming);
+  }, [saved]);
 
   const change = useCallback((update: (rules: RuleSet_Serialize) => RuleSet_Serialize) => {
     setDraft((current) => (current === null ? current : update(current)));

@@ -10,6 +10,7 @@ export function LanguageCorrectionEditor({ rules, defaults, disabled, onChange }
   const corrections = rules.languageCorrections;
   return (
     <SettingsSection
+      id="language-corrections"
       title="Rules, first match wins"
       disabled={disabled}
       onReset={

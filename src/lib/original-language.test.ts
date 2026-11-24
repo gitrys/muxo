@@ -14,6 +14,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
             tracks,
             proposal: {
               profile: null,
+              profileIndex: null,
               profileReason: "",
               originalLanguage: null,
               originalLanguageReason: "",

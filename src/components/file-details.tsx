@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CircleAlert, FileQuestion, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
-import type { FlagStyle, LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
+import type { FlagStyle, LibraryFile_Serialize, MoveDirection, ReasonSource, TrackChange_Deserialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { FileStatusLine } from "@/components/file-list";
 import {
@@ -18,7 +18,9 @@ import { appDropZoneRef } from "@/lib/app-drag";
 import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan } from "@/lib/drop-plan";
 import { countsLabel, keptTracks } from "@/lib/file-heading";
 import { formatSize } from "@/lib/folder-sidebar";
+import { sourceTarget } from "@/lib/reason-source";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+import type { RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 
 /** Several files selected: what can be done with all of them. */
@@ -89,6 +91,8 @@ export type FileActions = {
   retryJob: (id: number) => void;
   revealRemuxed: (path: string) => void;
   openTmdbSettings: () => void;
+  /** Opens a settings page at a section, from the link behind a reason (D54). */
+  openSetting: (page: RulePage, anchor: string) => void;
   setOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   setSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
   editTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
@@ -282,6 +286,11 @@ export function FileDetails({
         onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
         onRevert={(trackId) => actions.revertEdits(file.path, trackId)}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
+        onOpenSource={(source) => {
+          const target = sourceTarget(source, null);
+          if (target.kind === "originalLanguage") setLanguageOpen(true);
+          else actions.openSetting(target.page, target.anchor);
+        }}
       />
     </div>
   );
@@ -299,6 +308,7 @@ type FileContentProps = {
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
   onRemoveExternal: (trackId: number) => void;
+  onOpenSource: (source: ReasonSource) => void;
 };
 
 function FileContent({
@@ -311,6 +321,7 @@ function FileContent({
   onRevert,
   onMove,
   onRemoveExternal,
+  onOpenSource,
 }: FileContentProps) {
   switch (file.status.status) {
     case "missing":
@@ -368,6 +379,7 @@ function FileContent({
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}
           onRemoveExternal={onRemoveExternal}
+          onOpenSource={onOpenSource}
         />
       );
   }

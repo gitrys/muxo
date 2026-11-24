@@ -121,6 +121,7 @@ function ready(
       tracks: [],
       proposal: {
         profile: null,
+        profileIndex: null,
         profileReason: "",
         originalLanguage: null,
         originalLanguageReason: "",

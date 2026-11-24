@@ -14,6 +14,7 @@ import {
   removeAt,
   replaceAt,
 } from "@/lib/rule-draft";
+import { profileAnchor } from "@/lib/reason-source";
 import { ChipList } from "./chip-list";
 import { ItemActions, type Update } from "./list-controls";
 import { ChangedDot, FIELD, ResetButton, SettingRow, SettingsSection, Switch } from "./settings-form";
@@ -110,6 +111,8 @@ function ProfileEditor({
   const changed = differsFromDefault(profile, defaults);
   return (
     <SettingsSection
+      // A reason in the track table links here (D54).
+      id={profileAnchor(index)}
       title={
         <span className="flex items-center gap-2 normal-case tracking-normal">
           <span className="tabular-nums">{index + 1}.</span>
@@ -311,7 +314,7 @@ export function ProfilesEditor({
     onChange((r) => ({ ...r, profiles: replaceAt(r.profiles, index, update(r.profiles[index])) }));
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection title="All profiles">
+      <SettingsSection id="all-profiles" title="All profiles">
         <SettingRow
           name="Remove tracks no slot takes"
           hint="Off: audio and subtitle tracks that match no slot of the profile stay, after the tracks the slots take."

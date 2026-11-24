@@ -112,6 +112,33 @@ function NavEntry({
   );
 }
 
+/** How long a section opened by a link stays at the top while its page still builds (D54). */
+const SETTLE_MS = 1000;
+
+/** What the user does to take over the scrolling; any of them ends `keepAtTop`. */
+const USER_INPUT = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+
+/**
+ * Scrolls `section` to the top and keeps it there for a moment: a part of the page above it that
+ * loads later (e.g. a preview) would push it down otherwise. Ends after `SETTLE_MS` or as soon as
+ * the user scrolls, types or clicks.
+ */
+function keepAtTop(section: HTMLElement) {
+  const scroll = () => section.scrollIntoView({ block: "start" });
+  scroll();
+  const page = section.parentElement;
+  if (!page || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(scroll);
+  observer.observe(page);
+  const stop = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const type of USER_INPUT) window.removeEventListener(type, stop, true);
+  };
+  const timer = setTimeout(stop, SETTLE_MS);
+  for (const type of USER_INPUT) window.addEventListener(type, stop, { capture: true, passive: true });
+}
+
 /**
  * The settings: navigation on the left, the chosen page on the right. Rule pages share one draft
  * and a bar to save it (D26: saved on purpose, since a change makes every proposal again); a dot
@@ -145,7 +172,7 @@ export function SettingsView({
     if (anchor === null) return;
     const section = document.getElementById(anchor);
     if (!section) return;
-    section.scrollIntoView({ block: "start" });
+    keepAtTop(section);
     onAnchorShown?.();
   });
   const otherPage = OTHER_PAGES.find((p) => p.id === page) ?? null;
