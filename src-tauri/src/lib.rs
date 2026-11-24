@@ -31,7 +31,8 @@ use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
-use muxo_core::settings::{Appearance, Settings, Theme};
+use muxo_core::settings::{self, Appearance, Settings, SubtitleFolder, Theme};
+use muxo_core::subtitles::hi::{self, HiRules};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
 };
@@ -814,10 +815,20 @@ fn play_with_subtitle(
 fn extract_subtitle(
     library: State<'_, SharedLibrary>,
     jobs: State<'_, Jobs>,
+    settings: State<'_, SharedSettings>,
     path: String,
     track_id: u32,
+    mode: extract::ExtractMode,
 ) -> Result<u32, AppError> {
+    // Adding a track changes the file's proposal: not while it is in a remux.
+    if mode == extract::ExtractMode::AddNoHi {
+        jobs.ensure_not_remuxing(&path)?;
+    }
     let jobs = jobs.manager()?;
+    let (folder, rules) = {
+        let settings = lock_settings(&settings);
+        (settings.subtitle_folder(), settings.hi_rules().clone())
+    };
     let title = {
         let library = library::lock(&library);
         let file = library
@@ -830,7 +841,17 @@ fn extract_subtitle(
             )));
         };
         extract::extractable(tracks, track_id)?;
-        format!("Save subtitle track {track_id} of {}", file.name)
+        match mode {
+            extract::ExtractMode::Srt => {
+                format!("Save subtitle track {track_id} of {}", file.name)
+            }
+            extract::ExtractMode::NoHi => {
+                format!("Save subtitle track {track_id} of {} without HI", file.name)
+            }
+            extract::ExtractMode::AddNoHi => {
+                format!("Add subtitle track {track_id} of {} without HI", file.name)
+            }
+        }
     };
     jobs.enqueue(
         extract::JOB_KIND,
@@ -839,8 +860,59 @@ fn extract_subtitle(
         &extract::ExtractParams {
             path: path.clone(),
             track_id,
+            mode,
+            folder,
+            rules,
         },
     )
+}
+
+/// Where subtitles saved from a track go (D66).
+#[tauri::command]
+#[specta::specta]
+fn subtitle_folder(settings: State<'_, SharedSettings>) -> Result<SubtitleFolder, AppError> {
+    Ok(lock_settings(&settings).subtitle_folder())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn set_subtitle_folder(
+    settings: State<'_, SharedSettings>,
+    folder: SubtitleFolder,
+) -> Result<SubtitleFolder, AppError> {
+    lock_settings(&settings).set_subtitle_folder(folder)
+}
+
+/// What the HI removal removes (D66).
+#[tauri::command]
+#[specta::specta]
+fn hi_rules(settings: State<'_, SharedSettings>) -> Result<HiRules, AppError> {
+    Ok(lock_settings(&settings).hi_rules().clone())
+}
+
+/// The default HI rules, for "Reset".
+#[tauri::command]
+#[specta::specta]
+fn default_hi_rules() -> HiRules {
+    HiRules::default()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn set_hi_rules(settings: State<'_, SharedSettings>, rules: HiRules) -> Result<HiRules, AppError> {
+    lock_settings(&settings).set_hi_rules(rules)
+}
+
+/// The cue texts `texts` without HI by `rules` (not yet saved), for the preview in the settings;
+/// an empty text is a cue that would go.
+#[tauri::command]
+#[specta::specta]
+fn remove_hi_preview(texts: Vec<String>, rules: HiRules) -> Result<Vec<String>, AppError> {
+    let rules = settings::checked_hi_rules(rules)?;
+    Ok(texts
+        .iter()
+        .map(|text| hi::remove_from_text(text, &rules))
+        .collect())
 }
 
 /// Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
@@ -1793,6 +1865,7 @@ fn start_jobs(
         library_notifier(&library_sender),
         analysis::default_workers(),
     );
+    let subtitle_root = subtitles.as_ref().map(|store| store.root().to_path_buf());
     if let Some(store) = subtitles {
         analyze = analyze.with_subtitles(store);
     }
@@ -1814,7 +1887,12 @@ fn start_jobs(
             Arc::clone(&tools),
             library_notifier(&library_sender),
         )),
-        Arc::new(extract::ExtractKind::new(Arc::clone(&library), tools)),
+        Arc::new(extract::ExtractKind::new(
+            Arc::clone(&library),
+            tools,
+            subtitle_root,
+            library_notifier(&library_sender),
+        )),
         Arc::new(TmdbLookupKind::new(
             library,
             tmdb_client,
@@ -1997,6 +2075,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             play_with_subtitle,
             extract_subtitle,
             reveal_saved_subtitle,
+            subtitle_folder,
+            set_subtitle_folder,
+            hi_rules,
+            default_hi_rules,
+            set_hi_rules,
+            remove_hi_preview,
             rules,
             set_rules,
             reset_rules,

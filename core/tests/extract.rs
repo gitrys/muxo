@@ -1,5 +1,5 @@
-//! Saving a subtitle track as SRT (D65) on copies of the real fixtures. Needs mkvmerge, ffmpeg and
-//! ffprobe, like the other fixture tests.
+//! Saving a subtitle track as SRT (D65), also without HI and added as a track (D66), on copies of
+//! the real fixtures. Needs mkvmerge, ffmpeg and ffprobe, like the other fixture tests.
 
 // Helpers outside #[test] functions fail the test by panicking too (D20).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use muxo_core::analysis::{self, AnalysisTools};
-use muxo_core::extract;
+use muxo_core::external;
+use muxo_core::extract::{self, ExtractTools};
 use muxo_core::mkvmerge::{ExternalSource, Track, TrackKind};
+use muxo_core::settings::SubtitleFolder;
+use muxo_core::subtitles::hi::HiRules;
 use muxo_core::{AppError, platform, tools};
 
 struct TempDir(PathBuf);
@@ -39,6 +42,13 @@ fn tool(tool: &platform::Tool) -> PathBuf {
         .unwrap_or_else(|e| panic!("{e} These tests need it, see tests/fixtures/README.md."))
 }
 
+fn tools() -> ExtractTools {
+    ExtractTools {
+        ffmpeg: tool(&tools::FFMPEG),
+        ffprobe: tool(&tools::FFPROBE),
+    }
+}
+
 /// A copy of the fixture in `dir`, so the SRT lands there, with its tracks and cue counts.
 fn copy_of(dir: &Path, relative: &str) -> (PathBuf, Vec<Track>) {
     let video = dir.join(Path::new(relative).file_name().unwrap());
@@ -51,13 +61,15 @@ fn copy_of(dir: &Path, relative: &str) -> (PathBuf, Vec<Track>) {
     (video, tracks)
 }
 
+/// Saved next to the video, as SRT.
 fn save(video: &Path, tracks: &[Track], id: u32) -> Result<PathBuf, AppError> {
     extract::extract(
-        &tool(&tools::FFMPEG),
-        &tool(&tools::FFPROBE),
+        &tools(),
         video,
         tracks,
         id,
+        video.parent().unwrap(),
+        None,
         None,
     )
 }
@@ -74,14 +86,25 @@ fn first(tracks: &[Track], codec: &str) -> Track {
         .clone()
 }
 
-/// The files in `dir` other than the video.
+/// The files in `dir` other than the video, also in subfolders, by their path in `dir`.
 fn others(dir: &Path, video: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p != video)
-        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-        .collect();
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path == video {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            names.extend(
+                others(&path, video)
+                    .into_iter()
+                    .map(|n| format!("{name}/{n}")),
+            );
+        } else {
+            names.push(name);
+        }
+    }
     names.sort();
     names
 }
@@ -141,11 +164,12 @@ fn a_cancelled_save_leaves_nothing() {
     let track = first(&tracks, "SubRip/SRT");
     let cancelled = AtomicBool::new(true);
     let result = extract::extract(
-        &tool(&tools::FFMPEG),
-        &tool(&tools::FFPROBE),
+        &tools(),
         &video,
         &tracks,
         track.id,
+        &dir.0,
+        None,
         Some(&cancelled),
     );
     assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
@@ -210,13 +234,23 @@ fn the_name_takes_the_language_and_never_an_existing_file() {
     track.language_ietf = Some("de-AT".to_owned());
     let video = Path::new("D:/Films/Film (2020).mkv");
     assert_eq!(
-        extract::srt_name(video, &track),
+        extract::srt_name(video, &track, false),
         "Film (2020).ID7.de-AT.srt"
     );
+    assert_eq!(
+        extract::srt_name(video, &track, true),
+        "Film (2020).ID7.de-AT.no-hi.srt"
+    );
     track.language_ietf = None;
-    assert_eq!(extract::srt_name(video, &track), "Film (2020).ID7.ger.srt");
+    assert_eq!(
+        extract::srt_name(video, &track, false),
+        "Film (2020).ID7.ger.srt"
+    );
     track.language = None;
-    assert_eq!(extract::srt_name(video, &track), "Film (2020).ID7.und.srt");
+    assert_eq!(
+        extract::srt_name(video, &track, false),
+        "Film (2020).ID7.und.srt"
+    );
 
     assert_eq!(
         extract::free_path(&dir.0, "a.ID7.de.srt"),
@@ -228,4 +262,99 @@ fn the_name_takes_the_language_and_never_an_existing_file() {
         extract::free_path(&dir.0, "a.ID7.de.srt"),
         dir.0.join("a.ID7.de.3.srt")
     );
+}
+
+/// The SDH track of the real-world fixture: "[door creaks] SDH line", hearing impaired.
+fn sdh(tracks: &[Track]) -> Track {
+    tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitles && t.flags.hearing_impaired)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn without_hi_the_sounds_go_and_the_name_says_so() {
+    let dir = TempDir::new("extract-no-hi");
+    let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
+    let track = sdh(&tracks);
+    let saved = extract::extract(
+        &tools(),
+        &video,
+        &tracks,
+        track.id,
+        &dir.0,
+        Some(&HiRules::default()),
+        None,
+    )
+    .unwrap();
+    assert!(
+        saved
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".no-hi.srt"),
+        "{saved:?}"
+    );
+    let text = fs::read_to_string(&saved).unwrap();
+    assert!(
+        text.contains("SDH line") && !text.contains("[door creaks]"),
+        "{text}"
+    );
+    assert_eq!(others(&dir.0, &video).len(), 1, "no temporary file left");
+}
+
+#[test]
+fn the_subfolder_is_made_when_chosen() {
+    let dir = TempDir::new("extract-subfolder");
+    let (video, tracks) = copy_of(&dir.0, "movies/test-subtitle-types.mkv");
+    let track = first(&tracks, "SubRip/SRT");
+    let folder = SubtitleFolder::Subfolder.for_video(&video).unwrap();
+    assert_eq!(folder, dir.0.join("_subtitles"));
+    assert_eq!(
+        SubtitleFolder::NextToVideo.for_video(&video).unwrap(),
+        dir.0
+    );
+    let saved = extract::extract(&tools(), &video, &tracks, track.id, &folder, None, None).unwrap();
+    assert_eq!(saved.parent(), Some(folder.as_path()));
+    assert_eq!(
+        others(&dir.0, &video).len(),
+        1,
+        "{:?}",
+        others(&dir.0, &video)
+    );
+}
+
+#[test]
+fn a_subtitle_without_hi_added_as_a_track_is_no_hi_track() {
+    // What the job does for "Add as track without HI": save, then add as "Add subtitle…" does.
+    let dir = TempDir::new("extract-add");
+    let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
+    let track = sdh(&tracks);
+    let saved = extract::extract(
+        &tools(),
+        &video,
+        &tracks,
+        track.id,
+        &dir.0,
+        Some(&HiRules::default()),
+        None,
+    )
+    .unwrap();
+    let store = dir.0.join("store");
+    let added = external::import(
+        &tool(&muxo_core::mkvmerge::TOOL),
+        &store,
+        &video,
+        &saved,
+        1000,
+        None,
+    )
+    .unwrap();
+    let added = added.current_track();
+    assert_eq!(added.kind, TrackKind::Subtitles);
+    assert!(!added.flags.hearing_impaired, "no-hi is no HI track");
+    // The language comes from the file name, as an IETF tag (D34).
+    assert_eq!(added.language_ietf.as_deref(), Some("en"));
+    assert_eq!(track.language_ietf.as_deref(), Some("en"));
 }

@@ -18,6 +18,7 @@ import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { LoggingSettings } from "./logging-settings";
 import { ProfilesEditor } from "./profiles-editor";
+import { SubtitleFilesSettings } from "./subtitle-files-settings";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
 import { TmdbSettings } from "./tmdb-settings";
 import { ToolsSettings } from "./tools-settings";
@@ -28,7 +29,15 @@ type Rules = ReturnType<typeof useRules>;
 /** A page of the settings: one of the rule pages, or one that saves on its own (D29–D33). */
 export type SettingsPage = RulePage | OtherPage;
 
-type OtherPage = "exclusions" | "tmdb" | "tools" | "servers" | "appearance" | "keyboard" | "logging";
+type OtherPage =
+  | "exclusions"
+  | "subtitle-files"
+  | "tmdb"
+  | "tools"
+  | "servers"
+  | "appearance"
+  | "keyboard"
+  | "logging";
 
 /** The pages outside the rules, in the order of their groups in the navigation. */
 const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: string }[] = [
@@ -38,6 +47,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "Adding files",
     description:
       "What comes with a video and what Muxo leaves out when you add a folder: subtitles beside the video, extras, samples.",
+  },
+  {
+    id: "subtitle-files",
+    group: "Files",
+    title: "Subtitle files",
+    description: "Where subtitles saved from a track go, and what “without HI” removes.",
   },
   {
     id: "tmdb",
@@ -301,6 +316,8 @@ function OtherPageContent({
   switch (page) {
     case "exclusions":
       return <ExclusionsSettings />;
+    case "subtitle-files":
+      return <SubtitleFilesSettings />;
     case "tmdb":
       return <TmdbSettings tmdb={tmdb} />;
     case "tools":

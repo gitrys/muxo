@@ -7,6 +7,7 @@ import {
   VIDEO_EXTENSIONS,
   type AddPathsResult,
   type AddSubtitlesResult,
+  type ExtractMode,
   type LibrarySnapshot_Serialize,
   type MoveDirection,
   type TrackChange_Deserialize,
@@ -286,10 +287,10 @@ export function useLibrary() {
   }, []);
 
   /** Saves a subtitle track as SRT next to the video (D65); the job reports when it is done. */
-  const extractSubtitle = useCallback(async (path: string, trackId: number) => {
+  const extractSubtitle = useCallback(async (path: string, trackId: number, mode: ExtractMode) => {
     setError(null);
     try {
-      const result = await commands.extractSubtitle(path, trackId);
+      const result = await commands.extractSubtitle(path, trackId, mode);
       if (result.status === "error") setError(result.error.message);
     } catch (e: unknown) {
       setError(`Saving the subtitle failed: ${String(e)}`);

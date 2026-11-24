@@ -41,5 +41,10 @@ describe("extraction jobs", () => {
       "Save subtitle track 3 of Film.mkv failed: ffmpeg could not save the subtitle",
     );
     expect(describeExtractEnded(job("running"))).toBeNull();
+    expect(
+      describeExtractEnded(
+        job("succeeded", { title: "Add subtitle track 3 of Film.mkv without HI", message: "D:\\Film.ID3.en.no-hi.srt" }),
+      )?.text,
+    ).toBe("Added Film.ID3.en.no-hi.srt as a track");
   });
 });

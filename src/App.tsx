@@ -190,7 +190,7 @@ export default function App() {
     applyEditsToOthers: setApplyFrom,
     stepHistory: (action) => void stepHistory(action),
     play: (path, trackId) => void library.playWithSubtitle(path, trackId),
-    extract: (path, trackId) => void library.extractSubtitle(path, trackId),
+    extract: (path, trackId, mode) => void library.extractSubtitle(path, trackId, mode),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),

@@ -30,6 +30,7 @@ pub mod series;
 pub mod servers;
 pub mod settings;
 pub mod sidecar;
+pub mod subtitles;
 pub mod title;
 pub mod tmdb;
 pub mod tool_install;

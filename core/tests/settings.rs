@@ -324,3 +324,33 @@ fn the_playback_speed_is_checked_and_survives_a_restart() {
     let settings = Settings::load(open(&dir.0)).unwrap();
     assert_eq!(settings.playback_speed(), 1.5);
 }
+
+#[test]
+fn the_subtitle_folder_and_the_hi_rules_survive_a_restart() {
+    use muxo_core::settings::SubtitleFolder;
+    use muxo_core::subtitles::hi::HiRules;
+    let dir = TempDir::new("settings-subtitles");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.subtitle_folder(), SubtitleFolder::NextToVideo);
+    assert_eq!(settings.hi_rules(), &HiRules::default());
+    settings
+        .set_subtitle_folder(SubtitleFolder::Subfolder)
+        .unwrap();
+    let rules = HiRules {
+        between_question: true,
+        custom_pair: true,
+        custom_open: "#".to_owned(),
+        custom_close: "#".to_owned(),
+        ..HiRules::default()
+    };
+    settings.set_hi_rules(rules.clone()).unwrap();
+    let too_long = HiRules {
+        custom_open: "x".repeat(11),
+        ..rules.clone()
+    };
+    assert!(message(settings.set_hi_rules(too_long)).contains("delimiter"));
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.subtitle_folder(), SubtitleFolder::Subfolder);
+    assert_eq!(settings.hi_rules(), &rules);
+}

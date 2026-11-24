@@ -9,8 +9,10 @@ import {
   CircleAlert,
   CopyPlus,
   Ellipsis,
+  Eraser,
   FileDown,
   FilePlus,
+  FilePlus2,
   FileQuestion,
   Film,
   Info,
@@ -25,6 +27,7 @@ import {
 } from "lucide-react";
 import type {
   Decision_Serialize,
+  ExtractMode,
   HistoryState_Serialize,
   ExternalSource_Serialize,
   FlagStyle,
@@ -126,8 +129,8 @@ type TrackTableProps = {
   onPlay?: (trackId: number) => void;
   /** Why playing is not possible now (mpv missing), or `null`. */
   playBlocked?: string | null;
-  /** Saves a subtitle track as SRT next to the video (D65); without it no menu. */
-  onExtract?: (trackId: number) => void;
+  /** Saves a subtitle track as SRT (D65), also without HI or added as a track (D66); without it no menu. */
+  onExtract?: (trackId: number, mode: ExtractMode) => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -247,7 +250,7 @@ export function TrackTable({
         onMove={(direction) => onMove(p.id, direction)}
         onPlay={onPlay && (() => onPlay(p.id))}
         playBlocked={playBlocked}
-        onExtract={onExtract && (() => onExtract(p.id))}
+        onExtract={onExtract && ((mode) => onExtract(p.id, mode))}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -553,10 +556,11 @@ function PlayButton({
 }
 
 /**
- * What else can be done with a subtitle track of the file (D65): save it as SRT next to the video;
- * blocked with the reason for an image subtitle. Later the HI tools join it (issue #11).
+ * What else can be done with a subtitle track of the file: save it as SRT (D65), also without the
+ * text for the hearing impaired, or add that as a track (D66); blocked with the reason for an image
+ * subtitle.
  */
-function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract: () => void }) {
+function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract: (mode: ExtractMode) => void }) {
   const blocked = saveBlocked(track);
   return (
     <DropdownMenu>
@@ -572,11 +576,13 @@ function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract:
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem disabled={blocked !== null} onSelect={onExtract} title={blocked ?? undefined}>
-          <FileDown aria-hidden />
-          Save as SRT
-          {blocked !== null && <span className="sr-only">: {blocked}</span>}
-        </DropdownMenuItem>
+        {EXTRACT_ITEMS.map(({ mode, label, Icon }) => (
+          <DropdownMenuItem key={mode} disabled={blocked !== null} onSelect={() => onExtract(mode)} title={blocked ?? undefined}>
+            <Icon aria-hidden />
+            {label}
+            {blocked !== null && <span className="sr-only">: {blocked}</span>}
+          </DropdownMenuItem>
+        ))}
         {blocked !== null && (
           <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">{blocked}.</p>
         )}
@@ -584,6 +590,13 @@ function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract:
     </DropdownMenu>
   );
 }
+
+/** The menu's ways to save a subtitle track (D65, D66). */
+const EXTRACT_ITEMS: { mode: ExtractMode; label: string; Icon: typeof FileDown }[] = [
+  { mode: "srt", label: "Save as SRT", Icon: FileDown },
+  { mode: "noHi", label: "Save as SRT without HI", Icon: Eraser },
+  { mode: "addNoHi", label: "Add as track without HI", Icon: FilePlus2 },
+];
 
 type TrackRowProps = {
   track: Track_Serialize;
@@ -608,8 +621,8 @@ type TrackRowProps = {
   /** Plays the file with this subtitle track in mpv (D64). */
   onPlay?: () => void;
   playBlocked: string | null;
-  /** Saves this subtitle track as SRT (D65); only for the file's own subtitle tracks. */
-  onExtract?: () => void;
+  /** Saves this subtitle track as SRT (D65, D66); only for the file's own subtitle tracks. */
+  onExtract?: (mode: ExtractMode) => void;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;

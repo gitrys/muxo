@@ -1,6 +1,7 @@
-//! Saves a subtitle track of a file as SRT next to the video (D65, issue #11 part 1, inventory
-//! 7.4), with ffmpeg as the old app did. Only text subtitles can become SRT; image subtitles (PGS,
-//! VobSub) cannot. A job of its own: ffmpeg reads the whole file, which takes a while.
+//! Saves a subtitle track of a file as SRT (D65, issue #11 part 1, inventory 7.4), with ffmpeg as
+//! the old app did, also without the text for the hearing impaired and then added to the file as a
+//! track (D66, part 2). Only text subtitles can become SRT; image subtitles (PGS, VobSub) cannot.
+//! A job of its own: ffmpeg reads the whole file, which takes a while.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,12 +9,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use crate::AppError;
+use crate::external;
 use crate::jobs::{JobContext, JobKind};
-use crate::library::{self, FileStatus, Library};
-use crate::mkvmerge::{Track, TrackKind};
+use crate::library::{self, FileStatus, Library, LibrarySnapshot};
+use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
+use crate::settings::SubtitleFolder;
+use crate::subtitles::hi::{self, HiRules};
 use crate::tools::{self, ToolLocator};
 
 pub const JOB_KIND: &str = "subtitle-extract";
@@ -32,6 +37,25 @@ pub fn is_text_subtitle(codec: &str) -> bool {
     TEXT_SUBTITLE_CODECS
         .iter()
         .any(|name| codec.eq_ignore_ascii_case(name))
+}
+
+/// What becomes of the track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtractMode {
+    /// Saved as SRT (D65).
+    #[default]
+    Srt,
+    /// Saved as SRT without the text for the hearing impaired, "….no-hi.srt" (D66).
+    NoHi,
+    /// As `NoHi`, then added to the file as a subtitle track (D34, D66).
+    AddNoHi,
+}
+
+impl ExtractMode {
+    fn removes_hi(self) -> bool {
+        self != ExtractMode::Srt
+    }
 }
 
 /// The own subtitle track `id` of `tracks`, if it can be saved as SRT; else why not.
@@ -59,8 +83,9 @@ pub fn extractable(tracks: &[Track], id: u32) -> Result<&Track, AppError> {
     Ok(track)
 }
 
-/// "Film.ID3.de.srt": the video's name, the track and its language, as in the old app.
-pub fn srt_name(video: &Path, track: &Track) -> String {
+/// "Film.ID3.de.srt", or "Film.ID3.de.no-hi.srt" without HI: the video's name, the track and its
+/// language, as in the old app. "no-hi" reads as "HI removed" when the file is added (D34).
+pub fn srt_name(video: &Path, track: &Track, no_hi: bool) -> String {
     let stem = video.file_stem().map_or_else(
         || "subtitle".to_owned(),
         |s| s.to_string_lossy().into_owned(),
@@ -78,7 +103,8 @@ pub fn srt_name(video: &Path, track: &Track) -> String {
     } else {
         language
     };
-    format!("{stem}.ID{}.{language}.srt", track.id)
+    let hi = if no_hi { ".no-hi" } else { "" };
+    format!("{stem}.ID{}.{language}{hi}.srt", track.id)
 }
 
 /// A path for `name` in `folder` that no file has: `name`, else "Film.ID3.de.2.srt" and so on.
@@ -123,33 +149,39 @@ fn is_subtitle_stream(ffprobe: &Path, video: &Path, id: u32) -> Result<bool, App
     Ok(String::from_utf8_lossy(&output.stdout).trim() == "subtitle")
 }
 
-/// Saves track `id` of `video` as SRT next to it and returns the new file. ffmpeg writes to a
+/// The temporary file ffmpeg writes before the SRT gets its name.
+fn part_path(folder: &Path, name: &str) -> PathBuf {
+    folder.join(format!(".{name}.muxo-part"))
+}
+
+/// Saves track `id` of `video` as SRT in `folder` (made if missing) and returns the new file;
+/// with `no_hi`, without the text for the hearing impaired by those rules. ffmpeg writes to a
 /// temporary file first, which only gets its name once complete; a cancel or a failure leaves
 /// nothing behind.
 pub fn extract(
-    ffmpeg: &Path,
-    ffprobe: &Path,
+    tools: &ExtractTools,
     video: &Path,
     tracks: &[Track],
     id: u32,
+    folder: &Path,
+    no_hi: Option<&HiRules>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<PathBuf, AppError> {
     if !video.is_file() {
         return Err(AppError::Io(format!("{} does not exist.", video.display())));
     }
     let track = extractable(tracks, id)?;
-    if !is_subtitle_stream(ffprobe, video, id)? {
+    if !is_subtitle_stream(&tools.ffprobe, video, id)? {
         return Err(AppError::ToolFailed(format!(
             "ffmpeg numbers the streams of {} differently; track {id} is not a subtitle there, \
              so nothing was saved.",
             video.display()
         )));
     }
-    let folder = video
-        .parent()
-        .ok_or_else(|| AppError::Io(format!("{} has no folder.", video.display())))?;
-    let name = srt_name(video, track);
-    let part = folder.join(format!(".{name}.muxo-part"));
+    fs::create_dir_all(folder)
+        .map_err(|e| AppError::Io(format!("{} could not be made: {e}.", folder.display())))?;
+    let name = srt_name(video, track, no_hi.is_some());
+    let part = part_path(folder, &name);
     let map = format!("0:{id}");
     let args = [
         "-nostdin".as_ref(),
@@ -166,16 +198,27 @@ pub fn extract(
         "srt".as_ref(),
         part.as_os_str(),
     ];
-    let result = platform::run_cancellable(ffmpeg, args, TIMEOUT, cancel).and_then(|output| {
-        if output.exit_code == Some(0) && part.is_file() {
-            Ok(())
-        } else {
-            Err(AppError::ToolFailed(format!(
-                "ffmpeg could not save the subtitle: {}",
-                output.messages()
-            )))
-        }
-    });
+    let result = platform::run_cancellable(&tools.ffmpeg, args, TIMEOUT, cancel)
+        .and_then(|output| {
+            if output.exit_code == Some(0) && part.is_file() {
+                Ok(())
+            } else {
+                Err(AppError::ToolFailed(format!(
+                    "ffmpeg could not save the subtitle: {}",
+                    output.messages()
+                )))
+            }
+        })
+        .and_then(|()| match no_hi {
+            None => Ok(()),
+            Some(rules) => {
+                let io = |e: std::io::Error| {
+                    AppError::Io(format!("{} could not be read: {e}.", part.display()))
+                };
+                let text = fs::read_to_string(&part).map_err(io)?;
+                fs::write(&part, hi::remove_from_srt(&text, rules)).map_err(io)
+            }
+        });
     if let Err(e) = result {
         let _ = fs::remove_file(&part);
         return Err(e);
@@ -188,13 +231,35 @@ pub fn extract(
     Ok(target)
 }
 
+/// ffmpeg and ffprobe, found.
+pub struct ExtractTools {
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
+}
+
 // --- The job --------------------------------------------------------------------------------
 
+/// What one job does; the folder and the rules are those set when it was asked for, so a retry
+/// does the same.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractParams {
     pub path: String,
     pub track_id: u32,
+    #[serde(default)]
+    pub mode: ExtractMode,
+    #[serde(default)]
+    pub folder: SubtitleFolder,
+    #[serde(default)]
+    pub rules: HiRules,
+}
+
+impl ExtractParams {
+    fn folder(&self) -> Result<PathBuf, AppError> {
+        self.folder
+            .for_video(Path::new(&self.path))
+            .ok_or_else(|| AppError::Io(format!("{} has no folder.", self.path)))
+    }
 }
 
 /// The `subtitle-extract` job kind: one track per job. On success the job's message is the path
@@ -202,11 +267,44 @@ pub struct ExtractParams {
 pub struct ExtractKind {
     library: Arc<Mutex<Library>>,
     tools: Arc<ToolLocator>,
+    /// Where added subtitles are kept (D34); `None` without a data folder.
+    store: Option<PathBuf>,
+    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
 }
 
 impl ExtractKind {
-    pub fn new(library: Arc<Mutex<Library>>, tools: Arc<ToolLocator>) -> Self {
-        ExtractKind { library, tools }
+    pub fn new(
+        library: Arc<Mutex<Library>>,
+        tools: Arc<ToolLocator>,
+        store: Option<PathBuf>,
+        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    ) -> Self {
+        ExtractKind {
+            library,
+            tools,
+            store,
+            notify,
+        }
+    }
+
+    /// Adds `saved` to the file `path` as a subtitle track, as "Add subtitle…" does (D34).
+    fn add(&self, path: &str, saved: &Path) -> Result<(), AppError> {
+        let store = self.store.as_ref().ok_or_else(|| {
+            AppError::InvalidState(
+                "The subtitle was saved, but cannot be added: the data folder is not available."
+                    .to_owned(),
+            )
+        })?;
+        let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
+        let (_, next) = library::lock(&self.library).externals_of(path)?;
+        let added = external::import(&mkvmerge, store, Path::new(path), saved, next, None)?;
+        let snapshot = {
+            let mut library = library::lock(&self.library);
+            library.add_external(path, vec![added])?;
+            library.snapshot()
+        };
+        (self.notify)(snapshot);
+        Ok(())
     }
 }
 
@@ -220,19 +318,30 @@ impl JobKind for ExtractKind {
             .map_err(|e| AppError::Internal(format!("Invalid extraction parameters: {e}.")))?;
         context.check_cancelled()?;
         let tracks = ready_tracks(&self.library, &params.path)?;
-        let ffmpeg = self.tools.find(&tools::FFMPEG)?;
-        let ffprobe = self.tools.find(&tools::FFPROBE)?;
+        let tools = ExtractTools {
+            ffmpeg: self.tools.find(&tools::FFMPEG)?,
+            ffprobe: self.tools.find(&tools::FFPROBE)?,
+        };
+        if params.mode == ExtractMode::AddNoHi && self.store.is_none() {
+            return Err(AppError::InvalidState(
+                "Subtitles cannot be added: the data folder is not available.".to_owned(),
+            ));
+        }
         if let Err(e) = context.progress(None, "Saving the subtitle…") {
             log::warn!("Storing the progress of job {} failed: {e}", context.id());
         }
         let saved = extract(
-            &ffmpeg,
-            &ffprobe,
+            &tools,
             Path::new(&params.path),
             &tracks,
             params.track_id,
+            &params.folder()?,
+            params.mode.removes_hi().then_some(&params.rules),
             Some(context.cancel_flag()),
         )?;
+        if params.mode == ExtractMode::AddNoHi {
+            self.add(&params.path, &saved)?;
+        }
         context.progress(Some(1.0), &saved.to_string_lossy())
     }
 
@@ -242,13 +351,13 @@ impl JobKind for ExtractKind {
             return Ok(());
         };
         let video = Path::new(&params.path);
-        let (Some(folder), Ok(tracks)) =
-            (video.parent(), ready_tracks(&self.library, &params.path))
+        let (Ok(folder), Ok(tracks)) = (params.folder(), ready_tracks(&self.library, &params.path))
         else {
             return Ok(());
         };
         if let Some(track) = tracks.iter().find(|t| t.id == params.track_id) {
-            let _ = fs::remove_file(folder.join(format!(".{}.muxo-part", srt_name(video, track))));
+            let name = srt_name(video, track, params.mode.removes_hi());
+            let _ = fs::remove_file(part_path(&folder, &name));
         }
         Ok(())
     }

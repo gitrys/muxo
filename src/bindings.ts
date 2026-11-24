@@ -107,12 +107,25 @@ export const commands = {
 	 *  Saves the subtitle track `trackId` of the listed file `path` as SRT next to it (D65), as a
 	 *  job; returns its id. Refused at once for a track that cannot become SRT.
 	 */
-	extractSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("extract_subtitle", { path, trackId }, options)),
+	extractSubtitle: (path: string, trackId: number, mode: ExtractMode, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("extract_subtitle", { path, trackId, mode }, options)),
 	/**
 	 *  Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
 	 *  such a job wrote are shown, never one the window names.
 	 */
 	revealSavedSubtitle: (jobId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_saved_subtitle", { jobId }, options)),
+	/**  Where subtitles saved from a track go (D66). */
+	subtitleFolder: (options?: InvokeOptions) => typedError<SubtitleFolder, AppError>(__TAURI_INVOKE("subtitle_folder", undefined, options)),
+	setSubtitleFolder: (folder: SubtitleFolder, options?: InvokeOptions) => typedError<SubtitleFolder, AppError>(__TAURI_INVOKE("set_subtitle_folder", { folder }, options)),
+	/**  What the HI removal removes (D66). */
+	hiRules: (options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("hi_rules", undefined, options)),
+	/**  The default HI rules, for "Reset". */
+	defaultHiRules: (options?: InvokeOptions) => __TAURI_INVOKE<HiRules_Serialize>("default_hi_rules", undefined, options),
+	setHiRules: (rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("set_hi_rules", { rules }, options)),
+	/**
+	 *  The cue texts `texts` without HI by `rules` (not yet saved), for the preview in the settings;
+	 *  an empty text is a cue that would go.
+	 */
+	removeHiPreview: (texts: string[], rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("remove_hi_preview", { texts, rules }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -510,6 +523,15 @@ export type ExternalSource_Serialize = {
 	missing: boolean,
 };
 
+/**  What becomes of the track. */
+export type ExtractMode = 
+/**  Saved as SRT (D65). */
+"srt" | 
+/**  Saved as SRT without the text for the hearing impaired, "….no-hi.srt" (D66). */
+"noHi" | 
+/**  As `NoHi`, then added to the file as a subtitle track (D34, D66). */
+"addNoHi";
+
 export type Favorite = {
 	id: number,
 	label: string,
@@ -696,6 +718,81 @@ export type ForcedByCues = {
 	maxPercent: number,
 	/**  The longest subtitle needs at least this many entries, so short clips prove nothing. */
 	minReference: number,
+};
+
+/**  What the HI removal removes (Settings › Subtitle files); the defaults are the old app's. */
+export type HiRules = HiRules_Serialize | HiRules_Deserialize;
+
+/**  What the HI removal removes (Settings › Subtitle files); the defaults are the old app's. */
+export type HiRules_Deserialize = {
+	/**  Text between `[ ]`. */
+	betweenSquare?: boolean,
+	/**  Text between `( )`. */
+	betweenRound?: boolean,
+	/**  Text between `{ }`. */
+	betweenCurly?: boolean,
+	/**  A cue that is only `?…?`. */
+	betweenQuestion?: boolean,
+	/**  Text between `custom_open` and `custom_close`. */
+	customPair?: boolean,
+	customOpen?: string,
+	customClose?: string,
+	/**  The pairs only count on a line of their own. */
+	onlySeparateLine?: boolean,
+	/**  A speaker label before a colon ("JOHN: Hello"). */
+	beforeColon?: boolean,
+	/**  … only if the label is uppercase. */
+	colonOnlyUppercase?: boolean,
+	/**  … only if the label stands on a line of its own. */
+	colonOnlySeparateLine?: boolean,
+	/**  A line in uppercase ("SCREAMING"), except single letters and YES, NO, WHY, HI, OK. */
+	uppercaseLines?: boolean,
+	/**  The whole cue if it contains one of `contains_fragments`. */
+	contains?: boolean,
+	/**  Fragments, separated by comma or semicolon. */
+	containsFragments?: string,
+	/**  A cue or line of music symbols only (♪, ♫). */
+	onlyMusicSymbols?: boolean,
+	/**  After removal: cues left empty go. */
+	dropEmptyCues?: boolean,
+	/**  After removal: cues left with music symbols only go. */
+	dropMusicOnlyCues?: boolean,
+};
+
+/**  What the HI removal removes (Settings › Subtitle files); the defaults are the old app's. */
+export type HiRules_Serialize = {
+	/**  Text between `[ ]`. */
+	betweenSquare: boolean,
+	/**  Text between `( )`. */
+	betweenRound: boolean,
+	/**  Text between `{ }`. */
+	betweenCurly: boolean,
+	/**  A cue that is only `?…?`. */
+	betweenQuestion: boolean,
+	/**  Text between `custom_open` and `custom_close`. */
+	customPair: boolean,
+	customOpen: string,
+	customClose: string,
+	/**  The pairs only count on a line of their own. */
+	onlySeparateLine: boolean,
+	/**  A speaker label before a colon ("JOHN: Hello"). */
+	beforeColon: boolean,
+	/**  … only if the label is uppercase. */
+	colonOnlyUppercase: boolean,
+	/**  … only if the label stands on a line of its own. */
+	colonOnlySeparateLine: boolean,
+	/**  A line in uppercase ("SCREAMING"), except single letters and YES, NO, WHY, HI, OK. */
+	uppercaseLines: boolean,
+	/**  The whole cue if it contains one of `contains_fragments`. */
+	contains: boolean,
+	/**  Fragments, separated by comma or semicolon. */
+	containsFragments: string,
+	/**  A cue or line of music symbols only (♪, ♫). */
+	onlyMusicSymbols: boolean,
+	/**  After removal: cues left empty go. */
+	dropEmptyCues: boolean,
+	/**  After removal: cues left with music symbols only go. */
+	dropMusicOnlyCues: boolean,
 };
 
 /**  What the buttons say: the change an undo or a redo would take back or make again. */
@@ -1521,6 +1618,12 @@ export type SubtitleDuplicates = {
 	 */
 	formats: ([string, string])[],
 };
+
+/**
+ *  Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
+ *  or a subfolder `_subtitles` next to it.
+ */
+export type SubtitleFolder = "nextToVideo" | "subfolder";
 
 export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
 

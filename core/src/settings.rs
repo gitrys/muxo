@@ -17,6 +17,7 @@ use crate::folders::FolderSidebar;
 use crate::logging::LogLevel;
 use crate::preview;
 use crate::scan::Exclusions;
+use crate::subtitles::hi::HiRules;
 use crate::tmdb::TmdbLimits;
 use crate::tools::{self, ToolFolders, ToolPackage};
 use crate::window_state::WindowState;
@@ -39,6 +40,51 @@ const LOG_LEVEL: &str = "log_level";
 const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
 const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
+const SUBTITLE_FOLDER: &str = "subtitle_folder";
+const HI_RULES: &str = "hi_rules";
+
+/// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
+/// or a subfolder `_subtitles` next to it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SubtitleFolder {
+    #[default]
+    NextToVideo,
+    Subfolder,
+}
+
+impl SubtitleFolder {
+    /// The folder for subtitles saved from `video`.
+    pub fn for_video(self, video: &Path) -> Option<PathBuf> {
+        let folder = video.parent()?;
+        Some(match self {
+            SubtitleFolder::NextToVideo => folder.to_path_buf(),
+            SubtitleFolder::Subfolder => folder.join("_subtitles"),
+        })
+    }
+}
+
+/// Longest custom delimiter and fragment list of the HI rules; more is a typing slip.
+const MAX_HI_DELIMITER: usize = 10;
+const MAX_HI_FRAGMENTS: usize = 200;
+
+/// The HI rules, checked: short delimiters and fragments, no line breaks in them.
+pub fn checked_hi_rules(rules: HiRules) -> Result<HiRules, AppError> {
+    let too_long = |s: &str, max: usize| s.chars().count() > max || s.contains(['\n', '\r']);
+    if too_long(&rules.custom_open, MAX_HI_DELIMITER)
+        || too_long(&rules.custom_close, MAX_HI_DELIMITER)
+    {
+        return Err(AppError::InvalidInput(format!(
+            "A custom delimiter is one line of at most {MAX_HI_DELIMITER} characters."
+        )));
+    }
+    if too_long(&rules.contains_fragments, MAX_HI_FRAGMENTS) {
+        return Err(AppError::InvalidInput(format!(
+            "The fragments are one line of at most {MAX_HI_FRAGMENTS} characters."
+        )));
+    }
+    Ok(rules)
+}
 
 /// Light or dark (Inventar 11.1, D32); `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -95,6 +141,8 @@ pub struct Settings {
     folder_sidebar: FolderSidebar,
     /// mpv's speed for "Play with this subtitle" (D64); `None` is normal speed.
     playback_speed: Option<f64>,
+    subtitle_folder: SubtitleFolder,
+    hi_rules: HiRules,
 }
 
 impl Settings {
@@ -127,6 +175,10 @@ impl Settings {
             .checked();
         let playback_speed = read::<f64>(&db, PLAYBACK_SPEED)?
             .filter(|speed| preview::checked_speed(*speed).is_ok());
+        let subtitle_folder = read::<SubtitleFolder>(&db, SUBTITLE_FOLDER)?.unwrap_or_default();
+        let hi_rules = read::<HiRules>(&db, HI_RULES)?
+            .and_then(|rules| checked_hi_rules(rules).ok())
+            .unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -139,6 +191,8 @@ impl Settings {
             sidecar_subtitles,
             folder_sidebar,
             playback_speed,
+            subtitle_folder,
+            hi_rules,
         })
     }
 
@@ -268,6 +322,32 @@ impl Settings {
         self.write(PLAYBACK_SPEED, &speed)?;
         self.playback_speed = Some(speed);
         Ok(speed)
+    }
+
+    /// Where subtitles saved from a track go (D66).
+    pub fn subtitle_folder(&self) -> SubtitleFolder {
+        self.subtitle_folder
+    }
+
+    pub fn set_subtitle_folder(
+        &mut self,
+        folder: SubtitleFolder,
+    ) -> Result<SubtitleFolder, AppError> {
+        self.write(SUBTITLE_FOLDER, &folder)?;
+        self.subtitle_folder = folder;
+        Ok(folder)
+    }
+
+    /// What the HI removal removes (D66).
+    pub fn hi_rules(&self) -> &HiRules {
+        &self.hi_rules
+    }
+
+    pub fn set_hi_rules(&mut self, rules: HiRules) -> Result<HiRules, AppError> {
+        let rules = checked_hi_rules(rules)?;
+        self.write(HI_RULES, &rules)?;
+        self.hi_rules = rules.clone();
+        Ok(rules)
     }
 
     /// How the folder sidebar looks (D37).
