@@ -58,6 +58,24 @@ describe("activities", () => {
     });
   });
 
+  it("shows silero being set up, also while it waits, and nothing once it is done (D70)", () => {
+    const running = job(5, JOB_KINDS.sileroInstall, "running", {
+      progress: 0.3,
+      message: "Installing PyTorch (CPU)… torch",
+    });
+    expect(activities([running])).toEqual([
+      {
+        key: "silero",
+        label: "Setting up silero",
+        detail: "Installing PyTorch (CPU)… torch",
+        progress: 0.3,
+        cancel: [5],
+      },
+    ]);
+    expect(activities([job(6, JOB_KINDS.sileroInstall, "queued")])[0]?.detail).toBe("Waiting…");
+    expect(activities([job(7, JOB_KINDS.sileroInstall, "succeeded")])).toEqual([]);
+  });
+
   it("looks only at the newest analysis", () => {
     const jobs = [job(5, JOB_KINDS.analysis, "succeeded"), job(4, JOB_KINDS.analysis, "running")];
     expect(activities(jobs)).toEqual([]);

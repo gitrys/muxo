@@ -1,4 +1,4 @@
-import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type SileroStatus_Serialize } from "@/bindings";
 
 /**
  * Syncing an added subtitle to an audio track (D68): which audio tracks the dialog offers, which
@@ -51,4 +51,33 @@ export function describeSyncEnded(job: Job_Serialize): { text: string; applied: 
     default:
       return null;
   }
+}
+
+/** The newest job that sets up silero (D70), if any (the backend sends jobs newest first). */
+export function latestSileroJob(jobs: Job_Serialize[]): Job_Serialize | undefined {
+  return jobs.find((job) => job.kind === JOB_KINDS.sileroInstall);
+}
+
+/**
+ * The line under the silero switch (D70): what is happening, or what the state is. `retry` when
+ * it is on but not set up (never tried, or the last try failed), so a button can try again.
+ */
+export function describeSilero(
+  status: SileroStatus_Serialize,
+  job: Job_Serialize | undefined,
+): { text: string | null; warning: boolean; retry: boolean } {
+  if (job !== undefined && (job.state === "queued" || job.state === "running")) {
+    const percent = job.progress === null ? "" : ` ${Math.round(job.progress * 100)} %`;
+    const text = job.state === "queued" ? "Waiting…" : `${job.message ?? "Setting up…"}${percent}`;
+    return { text, warning: false, retry: false };
+  }
+  if (!status.enabled) {
+    if (status.installed) return { text: "Off. PyTorch and silero stay in Muxo's Python.", warning: false, retry: false };
+    return { text: status.unavailable, warning: false, retry: false };
+  }
+  if (status.installed) return { text: "Ready: choose “silero” under ffsubsync: Speech detection.", warning: false, retry: false };
+  if (status.unavailable !== null) return { text: status.unavailable, warning: true, retry: false };
+  if (job?.state === "failed") return { text: `Setting up failed: ${job.error ?? "unknown error"}`, warning: true, retry: true };
+  if (job?.state === "cancelled" || job?.state === "interrupted") return { text: "Setting up was stopped.", warning: true, retry: true };
+  return { text: "Not set up yet.", warning: true, retry: true };
 }

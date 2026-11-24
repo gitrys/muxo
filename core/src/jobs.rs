@@ -32,6 +32,7 @@ pub struct JobKinds {
     pub tool_install: &'static str,
     pub subtitle_extract: &'static str,
     pub subtitle_sync: &'static str,
+    pub silero_install: &'static str,
 }
 
 pub const JOB_KINDS: JobKinds = JobKinds {
@@ -42,6 +43,7 @@ pub const JOB_KINDS: JobKinds = JobKinds {
     tool_install: crate::tool_install::JOB_KIND,
     subtitle_extract: crate::extract::JOB_KIND,
     subtitle_sync: crate::sync::JOB_KIND,
+    silero_install: crate::python_env::SILERO_JOB_KIND,
 };
 
 // A panicking job must fail on its own instead of ending the app, which needs unwinding:

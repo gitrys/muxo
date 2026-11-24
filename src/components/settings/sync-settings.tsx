@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import {
   commands,
@@ -7,7 +7,10 @@ import {
   type OptionValue,
   type SyncSettings_Serialize,
 } from "@/bindings";
+import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
+import { useJobs } from "@/hooks/use-jobs";
+import { describeSilero, latestSileroJob } from "@/lib/subtitle-sync";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
@@ -23,6 +26,8 @@ function defaultOf(option: EngineOption_Serialize): OptionValue {
 export function SyncSettings() {
   const settings = useBackendValue(commands.syncSettings, "The sync settings");
   const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
+  // Read the engines again after silero changed (its choice comes or goes, D70).
+  const [enginesRead, setEnginesRead] = useState(0);
   useEffect(() => {
     let active = true;
     void commands
@@ -34,7 +39,11 @@ export function SyncSettings() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [enginesRead]);
+  const sileroChanged = () => {
+    setEnginesRead((n) => n + 1);
+    void settings.save(() => commands.syncSettings());
+  };
 
   if (settings.value === null || engines === null) {
     return (
@@ -77,6 +86,7 @@ export function SyncSettings() {
           onChange={(on) => save({ ...current, rejectImplausible: on })}
         />
       </SettingRow>
+      <SileroRow onChanged={sileroChanged} />
       {engines.map((engine) =>
         engine.options.map((option) => {
           const value = current.options[engine.id]?.[option.key] ?? defaultOf(option);
@@ -107,6 +117,81 @@ export function SyncSettings() {
         </p>
       )}
     </SettingsSection>
+  );
+}
+
+/**
+ * silero for ffsubsync (D70): on sets it up as a job (PyTorch for the CPU and silero into Muxo's
+ * Python, shown here and in the bottom bar); off keeps the files. Without Muxo's Python it cannot
+ * be switched on and says why.
+ */
+function SileroRow({ onChanged }: { onChanged: () => void }) {
+  const status = useBackendValue(commands.sileroStatus, "The silero state");
+  const { jobs } = useJobs();
+  const job = latestSileroJob(jobs);
+  const running = job !== undefined && (job.state === "queued" || job.state === "running");
+  // When a setup ends, the state and the engines are read again. Only the end of a run counts, so
+  // the callbacks are taken from a ref instead of starting the effect anew.
+  const reread = useRef(() => {});
+  useEffect(() => {
+    reread.current = () => {
+      void status.save(() => commands.sileroStatus());
+      onChanged();
+    };
+  });
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) reread.current();
+    wasRunning.current = running;
+  }, [running]);
+
+  const value = status.value;
+  const set = (on: boolean) =>
+    void status.save(() => commands.setSilero(on)).then((saved) => {
+      if (saved) onChanged();
+    });
+  const line = value === null ? null : describeSilero(value, job);
+  const name = "silero for ffsubsync";
+  return (
+    <SettingRow
+      name={name}
+      hint={
+        <>
+          More accurate speech detection for ffsubsync. Switching it on downloads PyTorch for the CPU
+          and silero into Muxo's Python (about 0.7 GB more on Windows, 0.9 GB on Linux); switching it off keeps them.
+          {line?.text && (
+            <span
+              role={line.warning ? "alert" : "status"}
+              className={cn("mt-1 flex items-center gap-1.5", line.warning && "text-destructive")}
+            >
+              {line.warning && <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              <span className="select-text">{line.text}</span>
+            </span>
+          )}
+          {status.error && (
+            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
+              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="select-text">{status.error}</span>
+            </span>
+          )}
+        </>
+      }
+      disabled={status.busy}
+    >
+      <span className="flex items-center gap-2">
+        {line?.retry && (
+          <Button size="sm" variant="outline" disabled={status.busy || running} onClick={() => set(true)}>
+            Set up
+          </Button>
+        )}
+        <Switch
+          checked={value?.enabled ?? false}
+          label={name}
+          disabled={value === null || status.busy || (!value.enabled && value.unavailable !== null)}
+          onChange={set}
+        />
+      </span>
+    </SettingRow>
   );
 }
 

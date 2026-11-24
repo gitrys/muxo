@@ -128,6 +128,14 @@ export const commands = {
 	removeHiPreview: (texts: string[], rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("remove_hi_preview", { texts, rules }, options)),
 	/**  The sync engines (D68): their descriptions and whether each is installed. */
 	syncEngines: (options?: InvokeOptions) => typedError<EngineInfo_Serialize[], AppError>(__TAURI_INVOKE("sync_engines", undefined, options)),
+	/**  silero for ffsubsync (D70): switched on, set up, or why it cannot be. */
+	sileroStatus: (options?: InvokeOptions) => typedError<SileroStatus_Serialize, AppError>(__TAURI_INVOKE("silero_status", undefined, options)),
+	/**
+	 *  Switches silero for ffsubsync on or off (D70). On: queues setting it up when it is not there
+	 *  yet (PyTorch for the CPU and silero into Muxo's Python); refused without Muxo's Python. Off:
+	 *  keeps the files, and ffsubsync's speech detection goes back to its default if it was silero.
+	 */
+	setSilero: (on: boolean, options?: InvokeOptions) => typedError<SileroStatus_Serialize, AppError>(__TAURI_INVOKE("set_silero", { on }, options)),
 	/**  The sync settings (D68). */
 	syncSettings: (options?: InvokeOptions) => typedError<SyncSettings_Serialize, AppError>(__TAURI_INVOKE("sync_settings", undefined, options)),
 	setSyncSettings: (sync: SyncSettings_Deserialize, options?: InvokeOptions) => typedError<SyncSettings_Serialize, AppError>(__TAURI_INVOKE("set_sync_settings", { sync }, options)),
@@ -342,7 +350,7 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.1.0" as const;
 
-export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","subtitleExtract":"subtitle-extract","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
@@ -1666,6 +1674,29 @@ export type ServerStatus = {
 /**  Whether the servers are online, sent whenever one changes (D50). */
 export type ServerStatusChanged = ServerStatus[];
 
+/**  silero for ffsubsync (D70) as the settings show it. */
+export type SileroStatus = SileroStatus_Serialize | SileroStatus_Deserialize;
+
+/**  silero for ffsubsync (D70) as the settings show it. */
+export type SileroStatus_Deserialize = {
+	/**  The switch is on. */
+	enabled: boolean,
+	/**  Set up in Muxo's Python. */
+	installed: boolean,
+	/**  Why it cannot be set up now (no Muxo Python), if so. */
+	unavailable?: string | null,
+};
+
+/**  silero for ffsubsync (D70) as the settings show it. */
+export type SileroStatus_Serialize = {
+	/**  The switch is on. */
+	enabled: boolean,
+	/**  Set up in Muxo's Python. */
+	installed: boolean,
+	/**  Why it cannot be set up now (no Muxo Python), if so. */
+	unavailable: string | null,
+};
+
 /**  A path that could not be searched, and why. */
 export type SkippedPath = {
 	path: string,
@@ -1774,30 +1805,37 @@ export type SyncRequest = {
 
 /**
  *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
- *  and the options of every engine by its id, so a new engine needs no migration.
+ *  the options of every engine by its id (so a new engine needs no migration), and whether silero
+ *  is switched on (D70).
  */
 export type SyncSettings = SyncSettings_Serialize | SyncSettings_Deserialize;
 
 /**
  *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
- *  and the options of every engine by its id, so a new engine needs no migration.
+ *  the options of every engine by its id (so a new engine needs no migration), and whether silero
+ *  is switched on (D70).
  */
 export type SyncSettings_Deserialize = {
 	engine?: string,
 	/**  Keep the subtitle as it was when the cues moved unevenly (as in the old app). */
 	rejectImplausible?: boolean,
 	options?: { [key in string]: { [key in string]: OptionValue } },
+	/**  silero for ffsubsync; switching it on sets it up (`set_silero`). */
+	silero?: boolean,
 };
 
 /**
  *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
- *  and the options of every engine by its id, so a new engine needs no migration.
+ *  the options of every engine by its id (so a new engine needs no migration), and whether silero
+ *  is switched on (D70).
  */
 export type SyncSettings_Serialize = {
 	engine: string,
 	/**  Keep the subtitle as it was when the cues moved unevenly (as in the old app). */
 	rejectImplausible: boolean,
 	options: { [key in string]: { [key in string]: OptionValue } },
+	/**  silero for ffsubsync; switching it on sets it up (`set_silero`). */
+	silero: boolean,
 };
 
 /**  A proposed text value (language, name) next to the one in the file, for the comparison. */

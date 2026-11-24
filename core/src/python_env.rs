@@ -20,6 +20,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,9 +28,10 @@ use flate2::read::GzDecoder;
 use serde::Deserialize;
 
 use crate::AppError;
+use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::platform::{self, Streams, Tool, ToolSource};
 use crate::tool_install::{self, InstallEnv, Release};
-use crate::tools::{self, Program, ToolPackage, VersionStyle};
+use crate::tools::{self, Program, ToolLocator, ToolPackage, VersionStyle};
 
 /// The release list of python-build-standalone (astral-sh, MPL-2.0).
 pub const LATEST_URL: &str =
@@ -69,16 +71,293 @@ pub fn python_in(root: &Path) -> PathBuf {
     }
 }
 
+/// The environment folder of a Python program (`<env>/python.exe`, `<env>/bin/python3`).
+pub fn env_root(python: &Path) -> Option<PathBuf> {
+    let parent = python.parent()?;
+    if cfg!(windows) {
+        Some(parent.to_path_buf())
+    } else {
+        parent.parent().map(Path::to_path_buf)
+    }
+}
+
 /// Environment variables for every run of Muxo's Python: no packages from the user's own
-/// site-packages, no pip configuration of the user's, UTF-8 output (ffsubsync prints with `rich`).
-pub fn run_env() -> Vec<(&'static str, OsString)> {
+/// site-packages, no pip configuration of the user's, UTF-8 output (ffsubsync prints with `rich`),
+/// and torch's cache inside the environment (silero, D70) instead of the user's home.
+pub fn run_env(python: &Path) -> Vec<(&'static str, OsString)> {
     let devnull = if cfg!(windows) { "nul" } else { "/dev/null" };
-    vec![
+    let mut vars: Vec<(&'static str, OsString)> = vec![
         ("PYTHONNOUSERSITE", "1".into()),
         ("PYTHONUTF8", "1".into()),
         ("PYTHONIOENCODING", "utf-8".into()),
         ("PIP_CONFIG_FILE", devnull.into()),
+    ];
+    if let Some(root) = env_root(python) {
+        vars.push(("TORCH_HOME", root.join(TORCH_HOME).into_os_string()));
+    }
+    vars
+}
+
+/// Runs `pip install` in the environment of `python` (from `index`, else PyPI); `on_collect` hears
+/// each package pip collects, with their count so far. `what` names them in the error.
+fn pip_install(
+    python: &Path,
+    packages: &[&str],
+    index: Option<&str>,
+    what: &str,
+    cancel: &AtomicBool,
+    mut on_collect: impl FnMut(u32, &str),
+) -> Result<(), AppError> {
+    let mut args: Vec<OsString> = [
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-input",
+        "--no-cache-dir",
+        "--no-warn-script-location",
     ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    if let Some(index) = index {
+        args.extend(["--index-url".into(), index.into()]);
+    }
+    args.extend(packages.iter().map(OsString::from));
+    let vars = run_env(python);
+    let vars: Vec<(&str, &std::ffi::OsStr)> =
+        vars.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let mut collected = 0_u32;
+    let pip = platform::run_streaming_with(
+        python,
+        &args,
+        &vars,
+        Streams::StdoutAndStderr,
+        Some(cancel),
+        |line| {
+            if let Some(package) = line.trim().strip_prefix("Collecting ") {
+                collected += 1;
+                on_collect(collected, package);
+            }
+        },
+    )?;
+    if pip.exit_code == Some(0) {
+        Ok(())
+    } else {
+        Err(AppError::ToolFailed(format!(
+            "pip could not install {what}. {}",
+            tail(&pip.stderr, &pip.stdout)
+        )))
+    }
+}
+
+// --- silero (D70) -----------------------------------------------------------------------------------
+
+/// The job that adds silero to Muxo's Python.
+pub const SILERO_JOB_KIND: &str = "silero-install";
+const SILERO_SUBJECT: &str = "silero";
+/// PyTorch for the CPU: PyPI's Linux build would bring CUDA (several GB).
+const TORCH_INDEX: &str = "https://download.pytorch.org/whl/cpu";
+/// silero's model and code (MIT), from PyPI.
+const SILERO_PACKAGES: &[&str] = &["silero-vad"];
+/// torch's cache inside the environment, and the hub entry ffsubsync asks for.
+const TORCH_HOME: &str = "torch";
+const HUB_REPO: &str = "snakers4_silero-vad";
+/// Muxo's answer to ffsubsync's `torch.hub.load`, with the adapter to silero's chunk size.
+pub const SILERO_SHIM: &str = include_str!("silero_hubconf.py");
+const SILERO_PROBE: &str = "import torch\n\
+m, _ = torch.hub.load('snakers4/silero-vad', 'silero_vad', force_reload=False, onnx=False)\n\
+for _ in range(8):\n    m(torch.zeros(480), 48000).item()\n\
+print('silero ok')";
+
+/// `<env>/torch/hub`.
+fn hub_dir(python: &Path) -> Result<PathBuf, AppError> {
+    env_root(python)
+        .map(|root| root.join(TORCH_HOME).join("hub"))
+        .ok_or_else(|| AppError::Internal(format!("{} has no folder.", python.display())))
+}
+
+/// The hub folders torch looks in: it asks GitHub for the default branch and falls back to the
+/// cached `main` or `master` offline, so both answer.
+fn shim_paths(hub: &Path) -> [PathBuf; 2] {
+    ["main", "master"].map(|branch| hub.join(format!("{HUB_REPO}_{branch}")).join("hubconf.py"))
+}
+
+/// silero is set up for ffsubsync in the environment of `python`: Muxo's shim is in place, as this
+/// Muxo writes it (written after the packages, so it marks a finished installation).
+pub fn silero_ready(python: &Path) -> bool {
+    hub_dir(python).is_ok_and(|hub| {
+        shim_paths(&hub)
+            .iter()
+            .all(|path| fs::read_to_string(path).is_ok_and(|text| text == SILERO_SHIM))
+    })
+}
+
+/// Adds PyTorch (CPU) and silero to the environment of `python` and sets up the shim; probes that
+/// ffsubsync's way of loading it works. On error the shim is gone, so silero counts as missing.
+pub fn install_silero(
+    python: &Path,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(Option<f64>, &str),
+) -> Result<(), AppError> {
+    let hub = hub_dir(python)?;
+    progress(Some(0.0), "Installing PyTorch (CPU)…");
+    pip_install(
+        python,
+        &["torch"],
+        Some(TORCH_INDEX),
+        "PyTorch",
+        cancel,
+        |n, package| {
+            // About ten packages with their dependencies; the download of torch itself is the bulk.
+            progress(
+                Some(0.6 * (f64::from(n) / 10.0).min(1.0)),
+                &format!("Installing PyTorch (CPU)… {package}"),
+            );
+        },
+    )?;
+    tool_install::check_cancel(cancel)?;
+    progress(Some(0.7), "Installing silero…");
+    pip_install(
+        python,
+        SILERO_PACKAGES,
+        None,
+        "silero",
+        cancel,
+        |_, package| {
+            progress(Some(0.75), &format!("Installing silero… {package}"));
+        },
+    )?;
+    tool_install::check_cancel(cancel)?;
+
+    progress(Some(0.85), "Setting up silero for ffsubsync…");
+    let result = write_shim(&hub).and_then(|()| {
+        progress(Some(0.9), "Testing silero…");
+        probe_silero(python, cancel)
+    });
+    if result.is_err() {
+        for path in shim_paths(&hub) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+/// Writes the shim for both branches and marks the repository as trusted, so torch neither
+/// downloads it nor asks on stdin.
+fn write_shim(hub: &Path) -> Result<(), AppError> {
+    for path in shim_paths(hub) {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|e| tool_install::io_error(folder, e))?;
+        }
+        fs::write(&path, SILERO_SHIM).map_err(|e| tool_install::io_error(&path, e))?;
+    }
+    let trusted = hub.join("trusted_list");
+    let list = fs::read_to_string(&trusted).unwrap_or_default();
+    if !list.lines().any(|line| line.trim() == HUB_REPO) {
+        let separator = if list.is_empty() || list.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        fs::write(&trusted, format!("{list}{separator}{HUB_REPO}\n"))
+            .map_err(|e| tool_install::io_error(&trusted, e))?;
+    }
+    Ok(())
+}
+
+/// Loads silero the way ffsubsync does and runs it on ffsubsync's 10 ms windows.
+fn probe_silero(python: &Path, cancel: &AtomicBool) -> Result<(), AppError> {
+    let vars = run_env(python);
+    let vars: Vec<(&str, &std::ffi::OsStr)> =
+        vars.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let output = platform::run_streaming_with(
+        python,
+        ["-c", SILERO_PROBE],
+        &vars,
+        Streams::Stdout,
+        Some(cancel),
+        |_| {},
+    )?;
+    if output.exit_code == Some(0) && String::from_utf8_lossy(&output.stdout).contains("silero ok")
+    {
+        Ok(())
+    } else {
+        Err(AppError::ToolFailed(format!(
+            "silero does not start for ffsubsync. {}",
+            tail(&output.stderr, &output.stdout)
+        )))
+    }
+}
+
+/// Queues adding silero to Muxo's Python; refused while one is queued or running.
+pub fn enqueue_silero(jobs: &JobManager) -> Result<u32, AppError> {
+    if let Some(id) = jobs.find_active(SILERO_JOB_KIND, SILERO_SUBJECT)? {
+        return Err(AppError::InvalidState(format!(
+            "silero is already being installed (job {id})."
+        )));
+    }
+    jobs.enqueue(
+        SILERO_JOB_KIND,
+        "Install silero for ffsubsync",
+        Some(SILERO_SUBJECT),
+        &serde_json::json!({}),
+    )
+}
+
+/// The `silero-install` job kind (D70): adds PyTorch (CPU) and silero to Muxo's own Python.
+pub struct SileroInstallKind {
+    tools: Arc<ToolLocator>,
+}
+
+impl SileroInstallKind {
+    pub fn new(tools: Arc<ToolLocator>) -> Self {
+        SileroInstallKind { tools }
+    }
+}
+
+/// Muxo's own Python, the one silero may be added to; else why not.
+pub fn own_python(tools: &ToolLocator) -> Result<PathBuf, AppError> {
+    let (python, source) = tools.locate(&tools::PYTHON).map_err(|_| {
+        AppError::ToolNotFound(
+            "silero needs \"Python (sync engines)\"; install it in the Tools view first."
+                .to_owned(),
+        )
+    })?;
+    if source == ToolSource::ToolsFolder {
+        Ok(python)
+    } else {
+        Err(AppError::InvalidState(
+            "silero is added only to Muxo's own Python (Tools view › Python (sync engines)), not \
+             to one chosen in the settings or set by MUXO_PYTHON."
+                .to_owned(),
+        ))
+    }
+}
+
+impl JobKind for SileroInstallKind {
+    fn kind(&self) -> &'static str {
+        SILERO_JOB_KIND
+    }
+
+    fn run(&self, _params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        let python = own_python(&self.tools)?;
+        if !silero_ready(&python) {
+            let progress = |fraction: Option<f64>, message: &str| {
+                if let Err(e) = context.progress(fraction, message) {
+                    log::warn!("Storing the progress of job {} failed: {e}", context.id());
+                }
+            };
+            install_silero(&python, context.cancel_flag(), &progress)?;
+        }
+        context.progress(Some(1.0), "silero is ready for ffsubsync.")
+    }
+
+    /// pip leaves either a package or none; without the shim silero counts as missing, and the
+    /// next installation finishes it.
+    fn recover(&self, _params: &serde_json::Value) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 // --- Where it is ---------------------------------------------------------------------------------
@@ -249,7 +528,9 @@ pub fn install(release: &Release, env: &InstallEnv<'_>) -> Result<(), AppError> 
         .map(|d| d.as_millis())
         .unwrap_or_default();
     let name = format!("{}-{millis}", release.version);
-    let result = install_in(release, env, &python_dir, &name);
+    // silero (D70) comes along into the new Python if the current one has it.
+    let silero = current_python(&python_dir).is_some_and(|python| silero_ready(&python));
+    let result = install_in(release, env, &python_dir, &name, silero);
     // Only the download lives here; failing to remove it changes nothing.
     let _ = fs::remove_dir_all(env.work_dir);
     // On success the previous Python goes; on failure the new folder does.
@@ -262,6 +543,7 @@ fn install_in(
     env: &InstallEnv<'_>,
     python_dir: &Path,
     name: &str,
+    silero: bool,
 ) -> Result<(), AppError> {
     let display = ToolPackage::Python.display_name();
     let version = &release.version;
@@ -276,49 +558,20 @@ fn install_in(
     // pip: 50 to 90 %, by the packages it collects (about 22 with their dependencies).
     let engines = ENGINE_PACKAGES.join(" and ");
     (env.progress)(Some(0.5), &format!("Installing {engines}…"));
-    let mut collected = 0_u32;
-    let mut args: Vec<OsString> = [
-        "-m",
-        "pip",
-        "install",
-        "--disable-pip-version-check",
-        "--no-input",
-        "--no-cache-dir",
-        "--no-warn-script-location",
-    ]
-    .iter()
-    .map(OsString::from)
-    .collect();
-    args.extend(ENGINE_PACKAGES.iter().map(OsString::from));
-    let vars = run_env();
-    let vars: Vec<(&str, &std::ffi::OsStr)> =
-        vars.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-    let pip = platform::run_streaming_with(
+    pip_install(
         &python,
-        &args,
-        &vars,
-        Streams::StdoutAndStderr,
-        Some(env.cancel),
-        |line| {
-            let line = line.trim();
-            if let Some(package) = line.strip_prefix("Collecting ") {
-                collected += 1;
-                let done = (f64::from(collected) / 22.0).min(1.0);
-                (env.progress)(
-                    Some(0.5 + 0.35 * done),
-                    &format!("Installing {engines}… {package}"),
-                );
-            } else if line.starts_with("Installing collected packages") {
-                (env.progress)(Some(0.86), &format!("Installing {engines}…"));
-            }
+        ENGINE_PACKAGES,
+        None,
+        &format!("{engines}; nothing was changed"),
+        env.cancel,
+        |collected, package| {
+            let done = (f64::from(collected) / 22.0).min(1.0);
+            (env.progress)(
+                Some(0.5 + 0.35 * done),
+                &format!("Installing {engines}… {package}"),
+            );
         },
     )?;
-    if pip.exit_code != Some(0) {
-        return Err(AppError::ToolFailed(format!(
-            "pip could not install {engines}; nothing was changed. {}",
-            tail(&pip.stderr, &pip.stdout)
-        )));
-    }
     tool_install::check_cancel(env.cancel)?;
 
     (env.progress)(Some(0.92), "Testing the installed Python…");
@@ -335,6 +588,11 @@ fn install_in(
     }
     probe_engines(&python)?;
     tool_install::check_cancel(env.cancel)?;
+    if silero {
+        install_silero(&python, env.cancel, &|_, message| {
+            (env.progress)(Some(0.94), message);
+        })?;
+    }
 
     (env.progress)(Some(0.97), &format!("Installing {display} {version}…"));
     set_current(python_dir, name)
@@ -745,5 +1003,36 @@ mod tests {
         let text = tail(long.as_bytes(), b"");
         assert!(text.starts_with("… ") && text.ends_with("no matching distribution"));
         assert_eq!(tail(b"  ", b"from stdout"), "from stdout");
+    }
+
+    #[test]
+    fn the_shim_marks_silero_as_set_up_and_trusted() {
+        let dir = TempDir::new("silero");
+        let python = fake_environment(&dir.0, "3.12.16-1");
+        let root = env_root(&python).unwrap();
+        assert_eq!(root, dir.0.join("tools").join(FOLDER).join("3.12.16-1"));
+        assert!(!silero_ready(&python));
+        let torch = run_env(&python)
+            .into_iter()
+            .find(|(k, _)| *k == "TORCH_HOME")
+            .map(|(_, v)| PathBuf::from(v));
+        assert_eq!(torch, Some(root.join("torch")));
+
+        let hub = hub_dir(&python).unwrap();
+        fs::create_dir_all(&hub).unwrap();
+        fs::write(hub.join("trusted_list"), "pytorch_vision").unwrap();
+        write_shim(&hub).unwrap();
+        write_shim(&hub).unwrap();
+        assert!(silero_ready(&python));
+        assert_eq!(
+            fs::read_to_string(hub.join("trusted_list")).unwrap(),
+            "pytorch_vision
+snakers4_silero-vad
+"
+        );
+        // An older shim (another Muxo) counts as not set up, so it is written again.
+        fs::write(&shim_paths(&hub)[1], "old").unwrap();
+        assert!(!silero_ready(&python));
+        assert!(SILERO_SHIM.contains("class MuxoChunked"));
     }
 }

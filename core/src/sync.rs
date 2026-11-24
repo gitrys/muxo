@@ -237,12 +237,17 @@ fn python_command(
     let program = input.tools.find(&tools::PYTHON)?;
     let mut all: Vec<OsString> = vec!["-c".into(), entry.into()];
     all.extend(args);
+    let env = python_env::run_env(&program);
     Ok(EngineCommand {
         program,
         args: all,
-        env: python_env::run_env(),
+        env,
     })
 }
+
+/// ffsubsync's speech detection with silero (D70), offered only while silero is switched on and
+/// set up in Muxo's Python.
+pub const SILERO_VAD: &str = "silero";
 
 fn ffsubsync_options() -> Vec<EngineOption> {
     vec![
@@ -261,6 +266,10 @@ fn ffsubsync_options() -> Vec<EngineOption> {
                     OptionChoice {
                         value: "auditok".to_owned(),
                         label: "auditok".to_owned(),
+                    },
+                    OptionChoice {
+                        value: SILERO_VAD.to_owned(),
+                        label: "silero".to_owned(),
                     },
                 ],
                 default: "webrtc".to_owned(),
@@ -499,7 +508,8 @@ pub struct EngineInfo {
     pub missing: Option<String>,
 }
 
-pub fn engine_infos(locator: &ToolLocator) -> Vec<EngineInfo> {
+/// The engines as the window sees them; the choice "silero" only when `silero` (usable, D70).
+pub fn engine_infos(locator: &ToolLocator, silero: bool) -> Vec<EngineInfo> {
     ENGINES
         .iter()
         .map(|engine| EngineInfo {
@@ -508,7 +518,17 @@ pub fn engine_infos(locator: &ToolLocator) -> Vec<EngineInfo> {
             license: engine.license.to_owned(),
             package: engine.package,
             notes: engine.notes.iter().map(|n| (*n).to_owned()).collect(),
-            options: (engine.options)(),
+            options: (engine.options)()
+                .into_iter()
+                .map(|mut option| {
+                    if let OptionKind::Choice { choices, .. } = &mut option.kind
+                        && !silero
+                    {
+                        choices.retain(|choice| choice.value != SILERO_VAD);
+                    }
+                    option
+                })
+                .collect(),
             reports_progress: engine.reports_progress,
             missing: locator.find(&engine.program).err().map(|_| {
                 let package = engine.package.display_name();
@@ -525,10 +545,61 @@ pub fn engine_infos(locator: &ToolLocator) -> Vec<EngineInfo> {
         .collect()
 }
 
+/// `values` for a run: a choice that is not usable now (silero while it is off or missing, D70)
+/// falls back to the option's default.
+pub fn usable_values(engine: &Engine, mut values: OptionValues, silero: bool) -> OptionValues {
+    if silero {
+        return values;
+    }
+    for option in (engine.options)() {
+        if let OptionKind::Choice { default, .. } = option.kind
+            && values.get(&option.key) == Some(&OptionValue::Choice(SILERO_VAD.to_owned()))
+        {
+            values.insert(option.key, OptionValue::Choice(default));
+        }
+    }
+    values
+}
+
+/// silero for ffsubsync (D70) as the settings show it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SileroStatus {
+    /// The switch is on.
+    pub enabled: bool,
+    /// Set up in Muxo's Python.
+    pub installed: bool,
+    /// Why it cannot be set up now (no Muxo Python), if so.
+    pub unavailable: Option<String>,
+}
+
+impl SileroStatus {
+    /// ffsubsync may use silero: switched on and set up.
+    pub fn usable(&self) -> bool {
+        self.enabled && self.installed
+    }
+}
+
+pub fn silero_status(locator: &ToolLocator, enabled: bool) -> SileroStatus {
+    match python_env::own_python(locator) {
+        Ok(python) => SileroStatus {
+            enabled,
+            installed: python_env::silero_ready(&python),
+            unavailable: None,
+        },
+        Err(e) => SileroStatus {
+            enabled,
+            installed: false,
+            unavailable: Some(e.to_string()),
+        },
+    }
+}
+
 // --- Settings --------------------------------------------------------------------------------------
 
 /// The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
-/// and the options of every engine by its id, so a new engine needs no migration.
+/// the options of every engine by its id (so a new engine needs no migration), and whether silero
+/// is switched on (D70).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SyncSettings {
@@ -536,6 +607,8 @@ pub struct SyncSettings {
     /// Keep the subtitle as it was when the cues moved unevenly (as in the old app).
     pub reject_implausible: bool,
     pub options: BTreeMap<String, OptionValues>,
+    /// silero for ffsubsync; switching it on sets it up (`set_silero`).
+    pub silero: bool,
 }
 
 impl Default for SyncSettings {
@@ -544,6 +617,7 @@ impl Default for SyncSettings {
             engine: ENGINES[0].id.to_owned(),
             reject_implausible: true,
             options: BTreeMap::new(),
+            silero: false,
         }
     }
 }
@@ -1225,11 +1299,51 @@ mod tests {
     #[test]
     fn a_missing_python_names_the_package() {
         let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-tools")]);
-        let infos = engine_infos(&locator);
+        let infos = engine_infos(&locator, false);
         let ffsubsync = infos.iter().find(|e| e.id == "ffsubsync").unwrap();
         assert_eq!(
             ffsubsync.missing.as_deref(),
             Some("ffsubsync needs \"Python (sync engines)\"; install it in the Tools view.")
+        );
+    }
+
+    #[test]
+    fn silero_is_offered_and_used_only_when_usable() {
+        let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-tools")]);
+        let vad_choices = |silero: bool| -> Vec<String> {
+            let infos = engine_infos(&locator, silero);
+            let ffsubsync = infos.iter().find(|e| e.id == "ffsubsync").unwrap();
+            let vad = ffsubsync.options.iter().find(|o| o.key == "vad").unwrap();
+            match &vad.kind {
+                OptionKind::Choice { choices, .. } => {
+                    choices.iter().map(|c| c.value.clone()).collect()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(vad_choices(false), ["webrtc", "auditok"]);
+        assert_eq!(vad_choices(true), ["webrtc", "auditok", "silero"]);
+
+        // A stored "silero" is kept as a setting, but a run without silero takes WebRTC.
+        let ffsubsync = engine("ffsubsync").unwrap();
+        let mut stored = resolved_values(ffsubsync, None);
+        stored.insert("vad".to_owned(), OptionValue::Choice("silero".to_owned()));
+        assert_eq!(resolved_values(ffsubsync, Some(&stored)), stored);
+        let run = usable_values(ffsubsync, stored.clone(), false);
+        assert_eq!(
+            run.get("vad"),
+            Some(&OptionValue::Choice("webrtc".to_owned()))
+        );
+        assert_eq!(usable_values(ffsubsync, stored.clone(), true), stored);
+
+        // Without Muxo's Python silero cannot be set up, and says why.
+        let status = silero_status(&locator, true);
+        assert!(!status.installed && !status.usable());
+        assert!(
+            status
+                .unavailable
+                .unwrap()
+                .contains("Python (sync engines)")
         );
     }
 }

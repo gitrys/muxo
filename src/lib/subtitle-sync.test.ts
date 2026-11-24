@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
-import { audioChoices, defaultAudio, describeSyncEnded, isActiveSync } from "./subtitle-sync";
+import { audioChoices, defaultAudio, describeSilero, describeSyncEnded, isActiveSync, latestSileroJob } from "./subtitle-sync";
 
 function file(): LibraryFile_Serialize {
   const audio = (id: number, language: string, codec: string) => ({ id, kind: "audio", language, external: null, codec });
@@ -69,5 +69,56 @@ describe("subtitle sync", () => {
     expect(describeSyncEnded(job("running"))).toBeNull();
     expect(isActiveSync(job("queued"))).toBe(true);
     expect(isActiveSync(job("succeeded"))).toBe(false);
+  });
+});
+
+describe("silero (D70)", () => {
+  const silero = (state: Job_Serialize["state"], extra: Partial<Job_Serialize> = {}): Job_Serialize => ({
+    id: 4,
+    kind: JOB_KINDS.sileroInstall,
+    title: "Install silero for ffsubsync",
+    subject: "silero",
+    state,
+    progress: null,
+    message: null,
+    error: null,
+    attempts: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    ...extra,
+  });
+  const status = (enabled: boolean, installed: boolean, unavailable: string | null = null) => ({
+    enabled,
+    installed,
+    unavailable,
+  });
+
+  it("shows the setup while it runs, with its progress", () => {
+    const running = silero("running", { progress: 0.42, message: "Installing PyTorch (CPU)… torch" });
+    expect(describeSilero(status(true, false), running)).toEqual({
+      text: "Installing PyTorch (CPU)… torch 42 %",
+      warning: false,
+      retry: false,
+    });
+    expect(describeSilero(status(true, false), silero("queued")).text).toBe("Waiting…");
+    expect(latestSileroJob([running])).toBe(running);
+  });
+
+  it("tells ready, off with the files kept, and why it cannot be set up", () => {
+    expect(describeSilero(status(true, true), silero("succeeded")).text).toMatch(/^Ready/);
+    expect(describeSilero(status(false, true), undefined).text).toMatch(/stay in Muxo's Python/);
+    expect(describeSilero(status(false, false), undefined).text).toBeNull();
+    const noPython = describeSilero(status(false, false, "silero needs Python"), undefined);
+    expect(noPython).toEqual({ text: "silero needs Python", warning: false, retry: false });
+  });
+
+  it("offers to try again when it is on but not set up", () => {
+    expect(describeSilero(status(true, false), silero("failed", { error: "pip could not install PyTorch." }))).toEqual({
+      text: "Setting up failed: pip could not install PyTorch.",
+      warning: true,
+      retry: true,
+    });
+    expect(describeSilero(status(true, false), silero("interrupted")).retry).toBe(true);
+    expect(describeSilero(status(true, false), undefined)).toEqual({ text: "Not set up yet.", warning: true, retry: true });
   });
 });

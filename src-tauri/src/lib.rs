@@ -22,6 +22,7 @@ use muxo_core::library::{
 };
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
+use muxo_core::python_env;
 use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
@@ -918,8 +919,13 @@ fn remove_hi_preview(texts: Vec<String>, rules: HiRules) -> Result<Vec<String>, 
 /// The sync engines (D68): their descriptions and whether each is installed.
 #[tauri::command]
 #[specta::specta]
-fn sync_engines(tools: State<'_, SharedTools>) -> Result<Vec<sync::EngineInfo>, AppError> {
-    Ok(sync::engine_infos(&tools))
+fn sync_engines(
+    tools: State<'_, SharedTools>,
+    settings: State<'_, SharedSettings>,
+) -> Result<Vec<sync::EngineInfo>, AppError> {
+    let enabled = lock_settings(&settings).sync().silero;
+    let silero = sync::silero_status(&tools, enabled).usable();
+    Ok(sync::engine_infos(&tools, silero))
 }
 
 /// The sync settings (D68).
@@ -933,9 +939,62 @@ fn sync_settings(settings: State<'_, SharedSettings>) -> Result<sync::SyncSettin
 #[specta::specta]
 fn set_sync_settings(
     settings: State<'_, SharedSettings>,
-    sync: sync::SyncSettings,
+    mut sync: sync::SyncSettings,
 ) -> Result<sync::SyncSettings, AppError> {
-    lock_settings(&settings).set_sync(sync)
+    let mut settings = lock_settings(&settings);
+    // The silero switch changes only through set_silero, which also sets it up (D70).
+    sync.silero = settings.sync().silero;
+    settings.set_sync(sync)
+}
+
+/// silero for ffsubsync (D70): switched on, set up, or why it cannot be.
+#[tauri::command]
+#[specta::specta]
+fn silero_status(
+    tools: State<'_, SharedTools>,
+    settings: State<'_, SharedSettings>,
+) -> Result<sync::SileroStatus, AppError> {
+    let enabled = lock_settings(&settings).sync().silero;
+    Ok(sync::silero_status(&tools, enabled))
+}
+
+/// Switches silero for ffsubsync on or off (D70). On: queues setting it up when it is not there
+/// yet (PyTorch for the CPU and silero into Muxo's Python); refused without Muxo's Python. Off:
+/// keeps the files, and ffsubsync's speech detection goes back to its default if it was silero.
+#[tauri::command]
+#[specta::specta]
+fn set_silero(
+    tools: State<'_, SharedTools>,
+    settings: State<'_, SharedSettings>,
+    jobs: State<'_, Jobs>,
+    on: bool,
+) -> Result<sync::SileroStatus, AppError> {
+    let status = sync::silero_status(&tools, on);
+    if on && let Some(reason) = &status.unavailable {
+        return Err(AppError::InvalidState(reason.clone()));
+    }
+    {
+        let mut settings = lock_settings(&settings);
+        let mut current = settings.sync();
+        current.silero = on;
+        if !on {
+            for engine in sync::ENGINES {
+                let values = sync::usable_values(engine, current.values(engine), false);
+                current.options.insert(engine.id.to_owned(), values);
+            }
+        }
+        settings.set_sync(current)?;
+    }
+    if on && !status.installed {
+        let jobs = jobs.manager()?;
+        if jobs
+            .find_active(python_env::SILERO_JOB_KIND, "silero")?
+            .is_none()
+        {
+            python_env::enqueue_silero(jobs)?;
+        }
+    }
+    Ok(status)
 }
 
 /// Syncs the added subtitle `trackId` of the listed file `path` to its audio track
@@ -983,6 +1042,7 @@ fn sync_subtitle(
         )
     };
     let settings = lock_settings(&settings).sync();
+    let silero = sync::silero_status(&tools, settings.silero).usable();
     jobs.enqueue(
         sync::JOB_KIND,
         &title,
@@ -992,7 +1052,7 @@ fn sync_subtitle(
             track_id,
             audio_track_id,
             engine: engine.id.to_owned(),
-            values: settings.values(engine),
+            values: sync::usable_values(engine, settings.values(engine), silero),
             reject_implausible: settings.reject_implausible,
         },
     )
@@ -1999,6 +2059,7 @@ fn start_jobs(
             data_dir.join("temp"),
             library_notifier(&library_sender),
         )),
+        Arc::new(python_env::SileroInstallKind::new(Arc::clone(&tools))),
         Arc::new(extract::ExtractKind::new(
             Arc::clone(&library),
             tools,
@@ -2194,6 +2255,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_hi_rules,
             remove_hi_preview,
             sync_engines,
+            silero_status,
+            set_silero,
             sync_settings,
             set_sync_settings,
             sync_subtitle,

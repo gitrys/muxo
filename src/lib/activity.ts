@@ -28,7 +28,7 @@ function isStopped(job: Job_Serialize): boolean {
 
 /** One running piece of work, as the bottom bar shows it. */
 export type Activity = {
-  key: "remux" | "analysis" | "tmdb" | "subtitles" | "sync";
+  key: "remux" | "analysis" | "tmdb" | "subtitles" | "sync" | "silero";
   /** "Remuxing 2 of 5 files", "Analysis", "TMDB lookup". */
   label: string;
   /** What it does now, e.g. "Analysed 120 of 451 files"; null when nothing more is known. */
@@ -99,6 +99,17 @@ export function activities(jobs: Job_Serialize[]): Activity[] {
       detail: current === undefined ? null : waitingOr(current, current.title),
       progress: current?.progress ?? null,
       cancel: syncs.map((job) => job.id),
+    });
+  }
+  // silero being set up for ffsubsync (D70): minutes of download, also after leaving the settings.
+  const silero = jobs.find((job) => job.kind === JOB_KINDS.sileroInstall);
+  if (silero !== undefined && isActive(silero)) {
+    running.push({
+      key: "silero",
+      label: "Setting up silero",
+      detail: waitingOr(silero, "Starting…"),
+      progress: silero.progress,
+      cancel: [silero.id],
     });
   }
   return running;

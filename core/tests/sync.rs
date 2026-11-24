@@ -436,3 +436,60 @@ fn autosubsync_doubting_its_fit_is_refused_unless_the_check_is_off() {
         misses(&copy)
     );
 }
+
+/// The adapter in Muxo's shim for silero (D70), in Muxo's Python: a stand-in model must get whole
+/// 512-sample chunks (1536 at ffsubsync's 48 kHz) in order, and every window the latest
+/// probability; then the real model, loaded the way ffsubsync loads it, must take ffsubsync's
+/// 10 ms windows. Without the adapter both fail ("Input audio chunk is too short").
+#[test]
+fn the_silero_adapter_feeds_the_model_whole_chunks() {
+    let locator = locator();
+    let python = locator.find(&tools::PYTHON).unwrap();
+    assert!(
+        muxo_core::python_env::silero_ready(&python),
+        "This test needs silero in Muxo's Python: switch on silero under Settings › Subtitle files \
+         › Sync."
+    );
+    let script = r#"
+import importlib.util, os, torch
+hub = os.path.join(os.environ["TORCH_HOME"], "hub", "snakers4_silero-vad_master", "hubconf.py")
+spec = importlib.util.spec_from_file_location("muxo_hubconf", hub)
+shim = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(shim)
+
+calls = []
+def fake(chunk, rate):
+    calls.append((chunk.numel(), float(chunk[0])))
+    return torch.tensor(len(calls) / 100)
+adapter = shim.MuxoChunked(fake)
+answers = [adapter(torch.full((480,), float(i)), 48000).item() for i in range(50)]
+assert [n for n, _ in calls] == [1536] * 15, calls
+assert [first for _, first in calls][:3] == [0.0, 3.0, 6.0], calls
+assert answers[2] == 0.0 and abs(answers[3] - 0.01) < 1e-6 and abs(answers[-1] - 0.15) < 1e-6, answers
+
+model, _ = torch.hub.load("snakers4/silero-vad", "silero_vad", force_reload=False, onnx=False)
+# torch.hub loads the shim as a module of its own: compare by name.
+assert type(model).__name__ == "MuxoChunked", type(model)
+probabilities = [model(torch.zeros(480), 48000).item() for _ in range(100)]
+assert all(0.0 <= p <= 1.0 for p in probabilities), probabilities
+print("adapter ok")
+"#;
+    let vars = muxo_core::python_env::run_env(&python);
+    let vars: Vec<(&str, &std::ffi::OsStr)> =
+        vars.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let output = platform::run_streaming_with(
+        &python,
+        ["-c", script],
+        &vars,
+        platform::Streams::Stdout,
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert!(
+        output.exit_code == Some(0)
+            && String::from_utf8_lossy(&output.stdout).contains("adapter ok"),
+        "{}",
+        output.messages()
+    );
+}
