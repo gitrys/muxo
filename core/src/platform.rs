@@ -504,16 +504,26 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    run_streaming_with(program, args, &[], cancel, on_line)
+    run_streaming_with(program, args, &[], Streams::Stdout, cancel, on_line)
+}
+
+/// Which output of a program [`run_streaming_with`] hands over line by line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Streams {
+    Stdout,
+    /// Also stderr, where e.g. ffsubsync draws its progress bar (D69).
+    StdoutAndStderr,
 }
 
 /// Like [`run_streaming`], with environment variables for the program (e.g. where alass finds
-/// ffmpeg, D68). A carriage return ends a line too, so a progress bar that redraws itself (alass:
-/// `\r 3 / 30 [==>  ]`) arrives while it changes; empty pieces are skipped.
+/// ffmpeg, D68) and the choice of the streams read. A carriage return ends a line too, so a
+/// progress bar that redraws itself (alass: `\r 3 / 30 [==>  ]`) arrives while it changes; empty
+/// pieces are skipped.
 pub fn run_streaming_with<I, S>(
     program: &Path,
     args: I,
     env: &[(&str, &OsStr)],
+    streams: Streams,
     cancel: Option<&AtomicBool>,
     mut on_line: impl FnMut(&str),
 ) -> Result<ProcessOutput, AppError>
@@ -537,38 +547,14 @@ where
 
     // The lines come over a channel, so waiting for one never stops the cancel check.
     let (lines, received) = mpsc::channel::<String>();
-    let stdout = child.stdout.take().map(|out| {
-        thread::spawn(move || {
-            let mut reader = out;
-            let mut all = Vec::new();
-            let mut pending = Vec::new();
-            let mut chunk = [0u8; 4096];
-            // Read as it comes, not line by line: a line ends at "\n" or "\r", so a progress bar
-            // that redraws itself with "\r" is seen while it changes. A read error ends the
-            // reading; the exit code still tells success or failure.
-            while let Ok(n) = reader.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                all.extend_from_slice(&chunk[..n]);
-                for &byte in &chunk[..n] {
-                    if byte == b'\n' || byte == b'\r' {
-                        if !pending.is_empty() {
-                            let _ = lines.send(String::from_utf8_lossy(&pending).into_owned());
-                            pending.clear();
-                        }
-                    } else {
-                        pending.push(byte);
-                    }
-                }
-            }
-            if !pending.is_empty() {
-                let _ = lines.send(String::from_utf8_lossy(&pending).into_owned());
-            }
-            all
-        })
+    let stderr = child.stderr.take().map(|err| match streams {
+        Streams::Stdout => read_to_end_on_thread(err),
+        Streams::StdoutAndStderr => read_lines_on_thread(err, lines.clone()),
     });
-    let stderr = child.stderr.take().map(read_to_end_on_thread);
+    let stdout = child
+        .stdout
+        .take()
+        .map(|out| read_lines_on_thread(out, lines));
 
     let status = loop {
         while let Ok(line) = received.try_recv() {
@@ -597,14 +583,49 @@ where
 
     log::debug!("{display} ended with exit code {:?}", status.code());
     let stdout = stdout.map(join_reader).unwrap_or_default();
-    // The reader has ended, so every line it sent is in the channel now.
+    let stderr = stderr.map(join_reader).unwrap_or_default();
+    // The readers have ended, so every line they sent is in the channel now.
     for line in received.try_iter() {
         on_line(&line);
     }
     Ok(ProcessOutput {
         exit_code: status.code(),
         stdout,
-        stderr: stderr.map(join_reader).unwrap_or_default(),
+        stderr,
+    })
+}
+
+/// Reads `reader` as it comes, not line by line, and sends each line: a line ends at "\n" or
+/// "\r", so a progress bar that redraws itself with "\r" is seen while it changes. Returns all
+/// that was read. A read error ends the reading; the exit code still tells success or failure.
+fn read_lines_on_thread<R: Read + Send + 'static>(
+    mut reader: R,
+    lines: std::sync::mpsc::Sender<String>,
+) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let mut pending = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&chunk[..n]);
+            for &byte in &chunk[..n] {
+                if byte == b'\n' || byte == b'\r' {
+                    if !pending.is_empty() {
+                        let _ = lines.send(String::from_utf8_lossy(&pending).into_owned());
+                        pending.clear();
+                    }
+                } else {
+                    pending.push(byte);
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let _ = lines.send(String::from_utf8_lossy(&pending).into_owned());
+        }
+        all
     })
 }
 

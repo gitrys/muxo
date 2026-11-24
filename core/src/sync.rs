@@ -22,6 +22,7 @@ use crate::jobs::{JobContext, JobKind};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::platform;
+use crate::python_env;
 use crate::subtitles::{drift, srt};
 use crate::tools::{self, ToolLocator, ToolPackage};
 
@@ -114,6 +115,11 @@ pub struct Engine {
     pub command: fn(&EngineInput<'_>, &OptionValues) -> Result<EngineCommand, AppError>,
     /// The progress (0 to 1) in a line the engine printed, if it has one.
     pub progress: fn(&str) -> Option<f64>,
+    /// Where it prints that progress.
+    pub streams: platform::Streams,
+    /// The exit code with which it says its own check found no good fit, though it wrote a
+    /// result (autosubsync: 1). Treated like an implausible result.
+    pub doubt_exit_code: Option<i32>,
     /// Where Muxo looks for it, to tell whether it is there.
     pub program: platform::Tool,
 }
@@ -203,19 +209,243 @@ fn alass_progress(line: &str) -> Option<f64> {
     (total > 0.0).then(|| (done / total).clamp(0.0, 1.0))
 }
 
+/// A number option as a whole number for an argument ("3", not "3.0").
+fn whole(values: &OptionValues, key: &str, default: f64) -> OsString {
+    let n = match values.get(key) {
+        Some(OptionValue::Number(n)) => *n,
+        _ => default,
+    };
+    format!("{n:.0}").into()
+}
+
+/// The folder of Muxo's ffmpeg (the engines also need ffprobe, which sits next to it).
+fn ffmpeg_dir(tools: &ToolLocator) -> Result<PathBuf, AppError> {
+    let ffmpeg = tools.find(&tools::FFMPEG)?;
+    ffmpeg
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| AppError::Internal(format!("{} has no folder.", ffmpeg.display())))
+}
+
+/// A run of an engine in Muxo's Python (D69): its entry point by `-c`, so the launchers pip
+/// writes (with the folder's path inside) are not needed and a moved `tools/` still works.
+fn python_command(
+    input: &EngineInput<'_>,
+    entry: &str,
+    args: Vec<OsString>,
+) -> Result<EngineCommand, AppError> {
+    let program = input.tools.find(&tools::PYTHON)?;
+    let mut all: Vec<OsString> = vec!["-c".into(), entry.into()];
+    all.extend(args);
+    Ok(EngineCommand {
+        program,
+        args: all,
+        env: python_env::run_env(),
+    })
+}
+
+fn ffsubsync_options() -> Vec<EngineOption> {
+    vec![
+        option(
+            "vad",
+            "Speech detection",
+            Some(
+                "How ffsubsync finds speech in the audio; auditok is an alternative when WebRTC finds too little.",
+            ),
+            OptionKind::Choice {
+                choices: vec![
+                    OptionChoice {
+                        value: "webrtc".to_owned(),
+                        label: "WebRTC".to_owned(),
+                    },
+                    OptionChoice {
+                        value: "auditok".to_owned(),
+                        label: "auditok".to_owned(),
+                    },
+                ],
+                default: "webrtc".to_owned(),
+            },
+        ),
+        option(
+            "maxOffset",
+            "Largest shift (s)",
+            Some("Shifts beyond this are not considered."),
+            OptionKind::Number {
+                min: 1.0,
+                max: 3600.0,
+                step: 1.0,
+                default: 60.0,
+            },
+        ),
+        option(
+            "guessFps",
+            "Guess frame rate",
+            Some("Corrects subtitles made for another frame rate (e.g. 25 vs 23.976)."),
+            OptionKind::Toggle { default: true },
+        ),
+        option(
+            "fineFps",
+            "Fine frame rate search",
+            Some("Searches the frame rate ratio more finely (golden-section search); slower."),
+            OptionKind::Toggle { default: false },
+        ),
+    ]
+}
+
+fn ffsubsync_command(
+    input: &EngineInput<'_>,
+    values: &OptionValues,
+) -> Result<EngineCommand, AppError> {
+    let vad = match values.get("vad") {
+        Some(OptionValue::Choice(vad)) => vad.clone(),
+        _ => "webrtc".to_owned(),
+    };
+    let mut args: Vec<OsString> = vec![
+        input.reference.as_os_str().to_owned(),
+        "-i".into(),
+        input.subtitle.as_os_str().to_owned(),
+        "-o".into(),
+        input.output.as_os_str().to_owned(),
+        "--ffmpeg-path".into(),
+        ffmpeg_dir(input.tools)?.into_os_string(),
+        "--vad".into(),
+        vad.into(),
+        "--max-offset-seconds".into(),
+        whole(values, "maxOffset", 60.0),
+    ];
+    if values.get("guessFps") == Some(&OptionValue::Toggle(false)) {
+        args.push("--no-fix-framerate".into());
+    }
+    if values.get("fineFps") == Some(&OptionValue::Toggle(true)) {
+        args.push("--gss".into());
+    }
+    python_command(
+        input,
+        "import sys; from ffsubsync import main; sys.exit(main())",
+        args,
+    )
+}
+
+/// ffsubsync draws " 45%|####      | 97/215.0 [00:00<00:00, …]" on stderr.
+fn ffsubsync_progress(line: &str) -> Option<f64> {
+    let (percent, _) = line.split_once("%|")?;
+    let percent: f64 = percent.trim().parse().ok()?;
+    (0.0..=100.0).contains(&percent).then_some(percent / 100.0)
+}
+
+fn autosubsync_options() -> Vec<EngineOption> {
+    vec![
+        option(
+            "maxShift",
+            "Largest shift (s)",
+            Some("Shifts beyond this are not considered."),
+            OptionKind::Number {
+                min: 1.0,
+                max: 600.0,
+                step: 1.0,
+                default: 20.0,
+            },
+        ),
+        option(
+            "guessFps",
+            "Guess frame rate",
+            Some("Corrects subtitles made for another frame rate (e.g. 25 vs 23.976)."),
+            OptionKind::Toggle { default: true },
+        ),
+        option(
+            "parallelism",
+            "Parallel processes",
+            None,
+            OptionKind::Number {
+                min: 1.0,
+                max: 16.0,
+                step: 1.0,
+                default: 3.0,
+            },
+        ),
+    ]
+}
+
+fn autosubsync_command(
+    input: &EngineInput<'_>,
+    values: &OptionValues,
+) -> Result<EngineCommand, AppError> {
+    let mut args: Vec<OsString> = vec![
+        input.reference.as_os_str().to_owned(),
+        input.subtitle.as_os_str().to_owned(),
+        input.output.as_os_str().to_owned(),
+        "--max_shift_secs".into(),
+        whole(values, "maxShift", 20.0),
+        "--parallelism".into(),
+        whole(values, "parallelism", 3.0),
+    ];
+    if values.get("guessFps") == Some(&OptionValue::Toggle(false)) {
+        args.extend(["--fixed_skew".into(), "1".into()]);
+    }
+    let mut command = python_command(
+        input,
+        "import sys; from autosubsync.main import cli_packaged; sys.exit(cli_packaged())",
+        args,
+    )?;
+    // autosubsync runs "ffmpeg" from the PATH: Muxo's own goes first.
+    let mut paths = vec![ffmpeg_dir(input.tools)?];
+    if let Some(existing) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    let path = std::env::join_paths(paths)
+        .map_err(|e| AppError::Internal(format!("The PATH for autosubsync: {e}.")))?;
+    command.env.push(("PATH", path));
+    Ok(command)
+}
+
 /// The engines Muxo offers, in the order of the settings; the first is the default.
-pub const ENGINES: &[Engine] = &[Engine {
-    id: "alass",
-    name: "alass",
-    license: "GPL-3.0",
-    package: ToolPackage::Alass,
-    notes: &[],
-    options: alass_options,
-    reports_progress: true,
-    command: alass_command,
-    progress: alass_progress,
-    program: tools::ALASS,
-}];
+pub const ENGINES: &[Engine] = &[
+    Engine {
+        id: "alass",
+        name: "alass",
+        license: "GPL-3.0",
+        package: ToolPackage::Alass,
+        notes: &[],
+        options: alass_options,
+        reports_progress: true,
+        command: alass_command,
+        progress: alass_progress,
+        streams: platform::Streams::Stdout,
+        doubt_exit_code: None,
+        program: tools::ALASS,
+    },
+    Engine {
+        id: "ffsubsync",
+        name: "ffsubsync",
+        license: "MIT",
+        package: ToolPackage::Python,
+        notes: &[],
+        options: ffsubsync_options,
+        reports_progress: true,
+        command: ffsubsync_command,
+        progress: ffsubsync_progress,
+        streams: platform::Streams::StdoutAndStderr,
+        doubt_exit_code: None,
+        program: tools::PYTHON,
+    },
+    Engine {
+        id: "autosubsync",
+        name: "autosubsync",
+        license: "MIT",
+        package: ToolPackage::Python,
+        notes: &[
+            "Checks its own result: when it finds no good fit, the subtitle stays as it was, \
+             unless \"Reject implausible sync\" is off.",
+        ],
+        options: autosubsync_options,
+        reports_progress: false,
+        command: autosubsync_command,
+        progress: |_| None,
+        streams: platform::Streams::Stdout,
+        doubt_exit_code: Some(1),
+        program: tools::PYTHON,
+    },
+];
 
 pub fn engine(id: &str) -> Result<&'static Engine, AppError> {
     ENGINES
@@ -281,10 +511,15 @@ pub fn engine_infos(locator: &ToolLocator) -> Vec<EngineInfo> {
             options: (engine.options)(),
             reports_progress: engine.reports_progress,
             missing: locator.find(&engine.program).err().map(|_| {
-                format!(
-                    "{} is not installed; install it in the Tools view.",
-                    engine.name
-                )
+                let package = engine.package.display_name();
+                if package == engine.name {
+                    format!("{package} is not installed; install it in the Tools view.")
+                } else {
+                    format!(
+                        "{} needs \"{package}\"; install it in the Tools view.",
+                        engine.name
+                    )
+                }
             }),
         })
         .collect()
@@ -398,6 +633,8 @@ pub struct SyncOutcome {
     pub spread_ms: Option<i64>,
     /// The cues the synced subtitle has.
     pub cues: usize,
+    /// The engine's own check found no good fit (autosubsync).
+    pub engine_doubted: bool,
 }
 
 /// What a sync works on.
@@ -523,16 +760,25 @@ fn sync_in(
         .iter()
         .map(|(key, value)| (*key, value.as_os_str()))
         .collect();
-    let ran =
-        platform::run_streaming_with(&command.program, &command.args, &env, cancel, |line| {
+    let ran = platform::run_streaming_with(
+        &command.program,
+        &command.args,
+        &env,
+        engine.streams,
+        cancel,
+        |line| {
             if let Some(done) = (engine.progress)(line) {
                 progress(
                     Some(0.1 + 0.85 * done),
                     &format!("Syncing with {name}… {:.0} %", done * 100.0),
                 );
             }
-        })?;
-    if ran.exit_code != Some(0) || !synced.is_file() {
+        },
+    )?;
+    let doubted = engine.doubt_exit_code.is_some()
+        && ran.exit_code == engine.doubt_exit_code
+        && synced.is_file();
+    if !doubted && (ran.exit_code != Some(0) || !synced.is_file()) {
         return Err(AppError::ToolFailed(format!(
             "{name} could not sync the subtitle: {}",
             ran.messages()
@@ -543,12 +789,13 @@ fn sync_in(
         String::from_utf8_lossy(&fs::read(&synced).map_err(|e| io(&synced, e))?).into_owned();
     let after = srt::parse(&text);
     let verdict = drift::evaluate(&cues, &after, reject_implausible);
-    if !verdict.applied {
+    if !verdict.applied || (doubted && reject_implausible) {
         return Ok(SyncOutcome {
             applied: false,
             offset_ms: verdict.offset_ms,
             spread_ms: verdict.spread_ms,
             cues: after.len(),
+            engine_doubted: doubted,
         });
     }
     // Replaced in one step: a crash leaves the old copy or the new one, not half of either.
@@ -563,6 +810,7 @@ fn sync_in(
         offset_ms: verdict.offset_ms,
         spread_ms: verdict.spread_ms,
         cues: after.len(),
+        engine_doubted: doubted,
     })
 }
 
@@ -730,6 +978,12 @@ impl JobKind for SyncKind {
                     engine.name
                 ),
             }
+        } else if outcome.engine_doubted {
+            format!(
+                "Not applied: {} found no good fit for {subtitle_name}, so the subtitle stays as \
+                 it was. Turn off \"Reject implausible sync\" to take its result anyway.",
+                engine.name
+            )
         } else {
             format!(
                 "Not applied: {} moved the cues of {subtitle_name} unevenly{}, so the subtitle \
@@ -837,5 +1091,145 @@ mod tests {
     fn shifts_read_with_a_sign() {
         assert_eq!(shift_words(1234), "+1.2 s");
         assert_eq!(shift_words(-500), "−0.5 s");
+    }
+
+    #[test]
+    fn ffsubsync_progress_reads_its_bar() {
+        assert_eq!(
+            ffsubsync_progress(" 45%|####5     | 97/215.0 [00:00<00:00, 1723.57it/s]"),
+            Some(0.45)
+        );
+        assert_eq!(
+            ffsubsync_progress("100%|##########| 215.0/215.0 [00:00<00:00]"),
+            Some(1.0)
+        );
+        assert_eq!(ffsubsync_progress("INFO     computing alignments..."), None);
+    }
+
+    /// A tools folder with empty stand-ins for Python and ffmpeg, enough to build the commands.
+    fn fake_tools(name: &str) -> (PathBuf, ToolLocator) {
+        let root =
+            std::env::temp_dir().join(format!("muxo-test-engines-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let ffmpeg = root.join("tools").join("ffmpeg").join("bin");
+        fs::create_dir_all(&ffmpeg).unwrap();
+        fs::write(ffmpeg.join(platform::executable_name("ffmpeg")), "").unwrap();
+        // Muxo's Python is the one tools/python/current.txt names (D69).
+        let python = python_env::python_in(&root.join("tools").join("python").join("test"));
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        fs::write(
+            root.join("tools").join("python").join("current.txt"),
+            "test
+",
+        )
+        .unwrap();
+        let locator = ToolLocator::new(vec![root.clone()]);
+        (root, locator)
+    }
+
+    fn args_of(command: &EngineCommand) -> Vec<String> {
+        command
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_python_engines_run_their_entry_point_with_the_options() {
+        let (root, locator) = fake_tools("commands");
+        let input = EngineInput {
+            reference: Path::new("audio.wav"),
+            subtitle: Path::new("input.srt"),
+            output: Path::new("output.srt"),
+            tools: &locator,
+        };
+        let ffmpeg_dir = root.join("tools").join("ffmpeg").join("bin");
+
+        let ffsubsync = engine("ffsubsync").unwrap();
+        let mut values = resolved_values(ffsubsync, None);
+        let command = (ffsubsync.command)(&input, &values).unwrap();
+        assert!(
+            command
+                .program
+                .starts_with(root.join("tools").join("python"))
+        );
+        let args = args_of(&command);
+        assert_eq!(args[0], "-c");
+        assert!(args[1].contains("from ffsubsync import main"));
+        assert_eq!(
+            args[2..],
+            [
+                "audio.wav".to_owned(),
+                "-i".to_owned(),
+                "input.srt".to_owned(),
+                "-o".to_owned(),
+                "output.srt".to_owned(),
+                "--ffmpeg-path".to_owned(),
+                ffmpeg_dir.to_string_lossy().into_owned(),
+                "--vad".to_owned(),
+                "webrtc".to_owned(),
+                "--max-offset-seconds".to_owned(),
+                "60".to_owned(),
+            ]
+        );
+        assert!(
+            command
+                .env
+                .iter()
+                .any(|(k, v)| *k == "PYTHONNOUSERSITE" && v == "1")
+        );
+        values.insert("vad".to_owned(), OptionValue::Choice("auditok".to_owned()));
+        values.insert("guessFps".to_owned(), OptionValue::Toggle(false));
+        values.insert("fineFps".to_owned(), OptionValue::Toggle(true));
+        let args = args_of(&(ffsubsync.command)(&input, &values).unwrap());
+        assert!(args.contains(&"auditok".to_owned()));
+        assert!(args.contains(&"--no-fix-framerate".to_owned()));
+        assert!(args.contains(&"--gss".to_owned()));
+
+        let autosubsync = engine("autosubsync").unwrap();
+        let mut values = resolved_values(autosubsync, None);
+        values.insert("parallelism".to_owned(), OptionValue::Number(2.0));
+        values.insert("guessFps".to_owned(), OptionValue::Toggle(false));
+        let command = (autosubsync.command)(&input, &values).unwrap();
+        let args = args_of(&command);
+        assert!(args[1].contains("from autosubsync.main import cli_packaged"));
+        assert_eq!(
+            args[2..],
+            [
+                "audio.wav",
+                "input.srt",
+                "output.srt",
+                "--max_shift_secs",
+                "20",
+                "--parallelism",
+                "2",
+                "--fixed_skew",
+                "1",
+            ]
+            .map(str::to_owned)
+        );
+        // Its "ffmpeg" comes from the PATH: Muxo's own is first there.
+        let path = command
+            .env
+            .iter()
+            .find(|(k, _)| *k == "PATH")
+            .map(|(_, v)| v.clone())
+            .unwrap();
+        assert_eq!(std::env::split_paths(&path).next(), Some(ffmpeg_dir));
+        assert_eq!(autosubsync.doubt_exit_code, Some(1));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_python_names_the_package() {
+        let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-tools")]);
+        let infos = engine_infos(&locator);
+        let ffsubsync = infos.iter().find(|e| e.id == "ffsubsync").unwrap();
+        assert_eq!(
+            ffsubsync.missing.as_deref(),
+            Some("ffsubsync needs \"Python (sync engines)\"; install it in the Tools view.")
+        );
     }
 }

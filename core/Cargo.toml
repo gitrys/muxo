@@ -35,6 +35,8 @@ tokio = { version = "1", features = ["rt", "net", "time"] }
 # rustls only: no gzip, so a download arrives byte for byte as published (checksum, length).
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
+tar = { version = "0.4.46", default-features = false }
+flate2 = "1.1.11"
 
 [lints]
 workspace = true

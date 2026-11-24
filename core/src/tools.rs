@@ -11,6 +11,7 @@ use specta::Type;
 use crate::AppError;
 use crate::mkvmerge;
 use crate::platform::{self, InstallRoute, Tool, ToolSource};
+use crate::python_env;
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -68,6 +69,15 @@ pub const ALASS: Tool = Tool {
     env_var: "MUXO_ALASS",
 };
 
+/// Python with the sync engines ffsubsync and autosubsync, optional (D69): Muxo's own environment
+/// below `tools/python/` (python-build-standalone), found by [`python_env::locate`], never one
+/// from the `PATH`, which would lack them.
+pub const PYTHON: Tool = Tool {
+    name: if cfg!(windows) { "python" } else { "python3" },
+    folder: "python",
+    env_var: "MUXO_PYTHON",
+};
+
 /// Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
 /// warning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -90,6 +100,8 @@ pub enum ToolPackage {
     Ffmpeg,
     #[serde(rename = "alass")]
     Alass,
+    #[serde(rename = "python")]
+    Python,
 }
 
 impl ToolPackage {
@@ -99,6 +111,7 @@ impl ToolPackage {
             ToolPackage::MkvToolNix => "mkvtoolnix",
             ToolPackage::Ffmpeg => "ffmpeg",
             ToolPackage::Alass => "alass",
+            ToolPackage::Python => "python",
         }
     }
 
@@ -116,12 +129,14 @@ pub enum VersionStyle {
     Ffmpeg,
     /// `alass-cli --version` prints `alass-cli 2.0.0`.
     Alass,
+    /// `python --version` prints `Python 3.12.16`.
+    Python,
 }
 
 impl VersionStyle {
     fn argument(self) -> &'static str {
         match self {
-            VersionStyle::MkvToolNix | VersionStyle::Alass => "--version",
+            VersionStyle::MkvToolNix | VersionStyle::Alass | VersionStyle::Python => "--version",
             VersionStyle::Ffmpeg => "-version",
         }
     }
@@ -148,7 +163,7 @@ struct PackageInfo {
     everywhere: bool,
 }
 
-const PACKAGES: [PackageInfo; 3] = [
+const PACKAGES: [PackageInfo; 4] = [
     PackageInfo {
         package: ToolPackage::MkvToolNix,
         display_name: "MKVToolNix",
@@ -194,6 +209,19 @@ const PACKAGES: [PackageInfo; 3] = [
         }],
         apt_package: "",
         archive_dir: "bin",
+        optional: true,
+        everywhere: true,
+    },
+    PackageInfo {
+        package: ToolPackage::Python,
+        display_name: "Python (sync engines)",
+        programs: &[Program {
+            tool: PYTHON,
+            style: VersionStyle::Python,
+        }],
+        apt_package: "",
+        // Installed as a whole tree by `python_env`, not program by program.
+        archive_dir: "",
         optional: true,
         everywhere: true,
     },
@@ -302,6 +330,9 @@ pub struct ToolFolders {
     /// Missing in settings saved before D67.
     #[serde(default)]
     pub alass: Option<String>,
+    /// Missing in settings saved before D69.
+    #[serde(default)]
+    pub python: Option<String>,
 }
 
 impl ToolFolders {
@@ -310,6 +341,7 @@ impl ToolFolders {
             ToolPackage::MkvToolNix => self.mkvtoolnix.as_deref(),
             ToolPackage::Ffmpeg => self.ffmpeg.as_deref(),
             ToolPackage::Alass => self.alass.as_deref(),
+            ToolPackage::Python => self.python.as_deref(),
         }
     }
 
@@ -318,6 +350,7 @@ impl ToolFolders {
             ToolPackage::MkvToolNix => self.mkvtoolnix = folder,
             ToolPackage::Ffmpeg => self.ffmpeg = folder,
             ToolPackage::Alass => self.alass = folder,
+            ToolPackage::Python => self.python = folder,
         }
     }
 }
@@ -389,6 +422,10 @@ impl ToolLocator {
                 .map(|folder| (package, PathBuf::from(folder)))
         });
         let Some((package, folder)) = chosen else {
+            // Python only from Muxo's own environment (D69): one from the PATH lacks the engines.
+            if package_of(tool) == Some(ToolPackage::Python) {
+                return python_env::locate(tool, &self.roots);
+            }
             return platform::locate_tool(tool, &self.roots);
         };
         let path = folder.join(platform::executable_name(tool.name));
@@ -548,7 +585,7 @@ fn check_package(
         .all(|p| matches!(p.state, ProgramState::Found { .. }));
     let warning = match info.package {
         ToolPackage::MkvToolNix => mkvtoolnix_warning(&programs),
-        ToolPackage::Ffmpeg | ToolPackage::Alass => None,
+        ToolPackage::Ffmpeg | ToolPackage::Alass | ToolPackage::Python => None,
     };
     let hint = (!ready).then(|| match chosen {
         // Installing does not help while a folder is chosen: Muxo looks only there.
@@ -626,6 +663,7 @@ pub fn parse_version(style: VersionStyle, name: &str, output: &str) -> Option<St
         VersionStyle::MkvToolNix => format!("{name} v"),
         VersionStyle::Ffmpeg => format!("{name} version "),
         VersionStyle::Alass => format!("{name} "),
+        VersionStyle::Python => "Python ".to_owned(),
     };
     let start = output.find(&marker)? + marker.len();
     let version: String = output[start..]
@@ -688,6 +726,11 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
 }
 
 fn install_hint(info: &PackageInfo, route: InstallRoute) -> String {
+    if info.package == ToolPackage::Python {
+        return "Optional, for the sync engines ffsubsync and autosubsync. Install it with the \
+                button: Muxo sets up its own Python in tools/python/ (about 250–330 MB)."
+            .to_owned();
+    }
     if info.everywhere {
         return format!(
             "Optional. Install it with the button, or put {} into tools/{}/ next to Muxo.",
@@ -748,6 +791,29 @@ mod tests {
     }
 
     #[test]
+    fn python_gives_its_version_and_is_never_taken_from_the_path() {
+        // Checked output of python-build-standalone 3.12.16 (Windows and Linux).
+        assert_eq!(
+            parse_version(VersionStyle::Python, "python", "Python 3.12.16\r\n"),
+            Some("3.12.16".to_owned())
+        );
+        let python = package_info(ToolPackage::Python);
+        assert!(python.optional && python.everywhere);
+        assert!(install_hint(python, InstallRoute::Apt).contains("tools/python/"));
+        // Only below the roots: a Python on the PATH lacks the engines (D69).
+        let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-python")]);
+        match locator.locate(&PYTHON) {
+            Err(AppError::ToolNotFound(message)) => {
+                assert!(
+                    message.contains("Install it in the Tools view"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected ToolNotFound, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn mpv_gives_its_version_in_the_first_line() {
         assert_eq!(
             mpv_version(
@@ -784,10 +850,14 @@ mod tests {
             ToolPackage::MkvToolNix,
             ToolPackage::Ffmpeg,
             ToolPackage::Alass,
+            ToolPackage::Python,
         ] {
             // Exhaustive on purpose: a new ToolPackage does not compile until it is listed above.
             match package {
-                ToolPackage::MkvToolNix | ToolPackage::Ffmpeg | ToolPackage::Alass => {}
+                ToolPackage::MkvToolNix
+                | ToolPackage::Ffmpeg
+                | ToolPackage::Alass
+                | ToolPackage::Python => {}
             }
             assert_eq!(package_info(package).package, package);
         }

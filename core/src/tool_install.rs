@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::AppError;
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::platform;
+use crate::python_env;
 use crate::tools::{self, InstallSpec, ToolPackage};
 
 /// The only hosts Muxo contacts for tools.
@@ -251,11 +252,11 @@ fn network_error(url: &str, reason: &str) -> AppError {
     AppError::ToolFailed(format!("Downloading from {url} failed: {reason}."))
 }
 
-fn io_error(path: &Path, e: io::Error) -> AppError {
+pub(crate) fn io_error(path: &Path, e: io::Error) -> AppError {
     AppError::Io(format!("{}: {e}.", path.display()))
 }
 
-fn cancelled() -> AppError {
+pub(crate) fn cancelled() -> AppError {
     AppError::Cancelled("The installation was cancelled.".to_owned())
 }
 
@@ -322,6 +323,7 @@ pub fn latest_release(
             parse_alass_latest(&json, alass_asset())
                 .ok_or_else(|| unreadable("release list", ALASS_LATEST_URL))?
         }
+        ToolPackage::Python => python_env::latest_release(transport),
     }
 }
 
@@ -471,13 +473,13 @@ fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
     Ok(path)
 }
 
-fn backup_dir(tools_root: &Path, package: ToolPackage) -> PathBuf {
+pub(crate) fn backup_dir(tools_root: &Path, package: ToolPackage) -> PathBuf {
     tools_root.join(BACKUP_DIR).join(package.key())
 }
 
 /// Removes `tools/_backup` once no package has a backup in it. `remove_dir` only removes an empty
 /// folder, so failing here means another backup is still there and must stay.
-fn remove_empty_backup_root(tools_root: &Path) {
+pub(crate) fn remove_empty_backup_root(tools_root: &Path) {
     let _ = fs::remove_dir(tools_root.join(BACKUP_DIR));
 }
 
@@ -498,18 +500,15 @@ pub fn install(
     result
 }
 
-fn install_in(spec: &InstallSpec, release: &Release, env: &InstallEnv<'_>) -> Result<(), AppError> {
-    let name = &spec.display_name;
+/// Downloads `release` into the work folder and checks it against its published SHA-256. The
+/// download takes the progress from 0 to `share`; returns the downloaded file.
+pub(crate) fn download_verified(
+    name: &str,
+    release: &Release,
+    env: &InstallEnv<'_>,
+    share: f64,
+) -> Result<PathBuf, AppError> {
     let version = &release.version;
-    let check_cancel = || {
-        if env.cancel.load(Ordering::Relaxed) {
-            Err(cancelled())
-        } else {
-            Ok(())
-        }
-    };
-
-    // Download: 0 to 80 %.
     let archive = safe_join(env.work_dir, &release.archive_name)?;
     let mut last_percent = None;
     (env.progress)(Some(0.0), &format!("Downloading {name} {version}…"));
@@ -523,16 +522,16 @@ fn install_in(spec: &InstallSpec, release: &Release, env: &InstallEnv<'_>) -> Re
                 if last_percent != Some(percent) {
                     last_percent = Some(percent);
                     (env.progress)(
-                        Some(0.8 * received as f64 / total as f64),
+                        Some(share * received as f64 / total as f64),
                         &format!("Downloading {name} {version}… {percent} %"),
                     );
                 }
             }
         },
     )?;
-    check_cancel()?;
+    check_cancel(env.cancel)?;
 
-    (env.progress)(Some(0.82), "Checking the download…");
+    (env.progress)(Some(share + 0.02), "Checking the download…");
     let actual = sha256_of(&archive)?;
     if actual != release.sha256 {
         return Err(AppError::ToolFailed(format!(
@@ -540,7 +539,25 @@ fn install_in(spec: &InstallSpec, release: &Release, env: &InstallEnv<'_>) -> Re
             release.sha256
         )));
     }
-    check_cancel()?;
+    check_cancel(env.cancel)?;
+    Ok(archive)
+}
+
+pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<(), AppError> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(cancelled())
+    } else {
+        Ok(())
+    }
+}
+
+fn install_in(spec: &InstallSpec, release: &Release, env: &InstallEnv<'_>) -> Result<(), AppError> {
+    let name = &spec.display_name;
+    let version = &release.version;
+    let check_cancel = || check_cancel(env.cancel);
+
+    // Download: 0 to 80 %.
+    let archive = download_verified(name, release, env, 0.8)?;
 
     (env.progress)(Some(0.86), "Unpacking…");
     let files = planned_files(spec);
@@ -757,7 +774,11 @@ fn restore(tools_root: &Path, backup: &Path, marker: &Marker) -> Result<(), AppE
 
 /// Restores an installation of `package` that stopped half way (its marker is still there).
 /// Returns whether there was one. Without a marker, a leftover backup folder is only removed.
+/// Python is swapped as a whole folder and restored by [`python_env::restore_pending`].
 pub fn restore_pending(tools_root: &Path, package: ToolPackage) -> Result<bool, AppError> {
+    if package == ToolPackage::Python {
+        return python_env::restore_pending(tools_root);
+    }
     let backup = backup_dir(tools_root, package);
     let marker_path = backup.join(MARKER_FILE);
     if !marker_path.is_file() {
@@ -842,17 +863,18 @@ impl JobKind for ToolInstallKind {
         let release = latest_release(package, self.transport.as_ref())?;
         context.check_cancelled()?;
         let work_dir = self.temp_dir.join(package.key());
-        install(
-            &spec,
-            &release,
-            &InstallEnv {
-                transport: self.transport.as_ref(),
-                tools_root: &self.tools_root,
-                work_dir: &work_dir,
-                cancel: context.cancel_flag(),
-                progress: &progress,
-            },
-        )?;
+        let env = InstallEnv {
+            transport: self.transport.as_ref(),
+            tools_root: &self.tools_root,
+            work_dir: &work_dir,
+            cancel: context.cancel_flag(),
+            progress: &progress,
+        };
+        if package == ToolPackage::Python {
+            python_env::install(&release, &env)?;
+        } else {
+            install(&spec, &release, &env)?;
+        }
         (self.on_installed)(package);
         Ok(())
     }

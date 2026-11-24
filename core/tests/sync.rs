@@ -1,7 +1,8 @@
 //! Syncing an added subtitle to the audio (D68) for real: a file whose audio hums exactly during
 //! the cues (alass hears that as speech, checked with alass 2.0), a subtitle next to it shifted by
 //! 2 s, added as Muxo adds it (D34). Needs mkvmerge, ffmpeg and alass (Tools view › Install alass,
-//! or tools/alass/).
+//! or tools/alass/); the tests of ffsubsync and autosubsync (D69) need Muxo's Python with them
+//! (Tools view › Install Python (sync engines), or MUXO_PYTHON).
 
 // Helpers outside #[test] functions fail the test by panicking too (D20).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -47,6 +48,11 @@ fn locator() -> ToolLocator {
     locator.find(&tools::ALASS).unwrap_or_else(|e| {
         panic!(
             "{e} These tests need alass: install it in the Tools view, or put it into tools/alass/."
+        )
+    });
+    locator.find(&tools::PYTHON).unwrap_or_else(|e| {
+        panic!(
+            "{e} These tests need Muxo's Python with ffsubsync and autosubsync: install \"Python              (sync engines)\" in the Tools view."
         )
     });
     locator
@@ -174,10 +180,22 @@ fn run(
     reject: bool,
     cancel: bool,
 ) -> Result<sync::SyncOutcome, AppError> {
-    let alass = sync::engine("alass").unwrap();
+    run_with("alass", film, copy, charset, work, reject, cancel)
+}
+
+fn run_with(
+    engine: &str,
+    film: &Path,
+    copy: &Path,
+    charset: Option<&str>,
+    work: &Path,
+    reject: bool,
+    cancel: bool,
+) -> Result<sync::SyncOutcome, AppError> {
+    let engine = sync::engine(engine).unwrap();
     sync::sync(
-        alass,
-        &sync::resolved_values(alass, None),
+        engine,
+        &sync::resolved_values(engine, None),
         &SyncInput {
             video: film,
             audio_id: 0,
@@ -352,4 +370,69 @@ fn only_added_subtitles_and_own_audio_tracks_go() {
         sync::check_tracks(&tracks, 77, 0),
         Err(AppError::InvalidState(_))
     ));
+}
+
+#[test]
+fn ffsubsync_syncs_a_shifted_subtitle() {
+    let dir = TempDir::new("sync-ffsubsync");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, charset) = copy_of(&tracks);
+    let outcome = run_with(
+        "ffsubsync",
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        true,
+        false,
+    )
+    .unwrap();
+    // ffsubsync 0.5.1 found -1.95 s here (Windows and Linux).
+    assert!(outcome.applied && !outcome.engine_doubted, "{outcome:?}");
+    assert!(
+        misses(&copy).iter().all(|m| *m <= 100),
+        "{:?}",
+        misses(&copy)
+    );
+    assert!(fs::read_to_string(&copy).unwrap().contains("Grüße"));
+    assert!(!dir.0.join("work").exists());
+}
+
+#[test]
+fn autosubsync_doubting_its_fit_is_refused_unless_the_check_is_off() {
+    // autosubsync is trained on speech: on the hum it finds -1.65 s but calls the fit poor
+    // (exit code 1, quality 0.13 < 0.75; autosubsync 1.0.2, Windows and Linux).
+    let dir = TempDir::new("sync-autosubsync");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, charset) = copy_of(&tracks);
+    let before = fs::read(&copy).unwrap();
+    let refused = run_with(
+        "autosubsync",
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        true,
+        false,
+    )
+    .unwrap();
+    assert!(!refused.applied && refused.engine_doubted, "{refused:?}");
+    assert_eq!(fs::read(&copy).unwrap(), before, "the copy stays as it was");
+
+    let taken = run_with(
+        "autosubsync",
+        &film,
+        &copy,
+        charset.as_deref(),
+        &dir.0.join("work"),
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(taken.applied && taken.engine_doubted, "{taken:?}");
+    assert!(
+        misses(&copy).iter().all(|m| *m <= 500),
+        "{:?}",
+        misses(&copy)
+    );
 }

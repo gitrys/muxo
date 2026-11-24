@@ -20,6 +20,7 @@ pub mod mkvmerge;
 pub mod platform;
 pub mod preview;
 pub mod proposal;
+pub mod python_env;
 pub mod quick_edit;
 pub mod remux;
 pub mod rules;

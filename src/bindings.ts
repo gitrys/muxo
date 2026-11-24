@@ -1971,7 +1971,7 @@ export type TmdbOption_Serialize = {
 export type TmdbType = "movie" | "tv";
 
 /**  A package of programs that is installed as a whole. */
-export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass";
+export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass" | "python";
 
 /**  Where a tool was found. */
 export type ToolSource = 
