@@ -37,6 +37,33 @@ pub const FFMPEG: Tool = Tool {
     env_var: "MUXO_FFMPEG",
 };
 
+/// 7-Zip, optional (D61): opens RAR and 7z archives in the folder sidebar. Not installed by
+/// Muxo: the full 7-Zip with RAR support comes as an installer; Muxo looks for it.
+pub const SEVEN_ZIP: Tool = Tool {
+    name: "7z",
+    folder: "7zip",
+    env_var: "MUXO_7ZIP",
+};
+
+/// The name of 7-Zip's own Linux build (`7zip` package: `7zz`).
+const SEVEN_ZIP_LINUX: Tool = Tool {
+    name: "7zz",
+    folder: "7zip",
+    env_var: "MUXO_7ZIP",
+};
+
+/// Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionalToolStatus {
+    pub display_name: String,
+    /// What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar".
+    pub purpose: String,
+    pub state: ProgramState,
+    /// Where to get it, while it is missing.
+    pub hint: Option<String>,
+}
+
 /// A package of programs that is installed as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum ToolPackage {
@@ -210,6 +237,8 @@ pub struct PackageStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ToolsStatus {
     pub packages: Vec<PackageStatus>,
+    /// 7-Zip for RAR and 7z (D61).
+    pub seven_zip: OptionalToolStatus,
 }
 
 /// The folder the user chose for each package (D30); `None` means the automatic search.
@@ -269,6 +298,26 @@ impl ToolLocator {
         self.locate(tool).map(|(path, _)| path)
     }
 
+    /// 7-Zip (D61): `MUXO_7ZIP`, `tools/7zip/`, the `PATH` (`7z`, or `7zz` on Linux), and on
+    /// Windows its usual install folder, where the installer puts it without touching the `PATH`.
+    pub fn seven_zip(&self) -> Option<(PathBuf, ToolSource)> {
+        if let Ok(found) = platform::locate_tool(&SEVEN_ZIP, &self.roots) {
+            return Some(found);
+        }
+        if !cfg!(windows)
+            && let Ok(found) = platform::locate_tool(&SEVEN_ZIP_LINUX, &self.roots)
+        {
+            return Some(found);
+        }
+        ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+            .iter()
+            .filter(|_| cfg!(windows))
+            .filter_map(std::env::var_os)
+            .map(|dir| PathBuf::from(dir).join("7-Zip").join("7z.exe"))
+            .find(|path| path.is_file())
+            .map(|path| (path, ToolSource::Installed))
+    }
+
     /// Like [`ToolLocator::find`], and also tells where the tool was found. A chosen folder is the
     /// only place looked at: a program missing there is missing, so a wrong folder shows.
     pub fn locate(&self, tool: &Tool) -> Result<(PathBuf, ToolSource), AppError> {
@@ -323,7 +372,53 @@ pub fn check_tools(locator: &ToolLocator) -> ToolsStatus {
             .iter()
             .map(|info| check_package(info, locator, folders.get(info.package), route))
             .collect(),
+        seven_zip: check_seven_zip(locator),
     }
+}
+
+/// Finds 7-Zip and reads its version from the banner it prints without arguments.
+fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
+    let state = match locator.seven_zip() {
+        None => ProgramState::Missing,
+        Some((path, source)) => match platform::run(&path, ["i"], VERSION_TIMEOUT) {
+            Ok(output) if output.exit_code == Some(0) => ProgramState::Found {
+                path: path.to_string_lossy().into_owned(),
+                source,
+                version: seven_zip_version(&String::from_utf8_lossy(&output.stdout)),
+            },
+            Ok(output) => ProgramState::Broken {
+                path: path.to_string_lossy().into_owned(),
+                error: format!("7-Zip ended with exit code {:?}.", output.exit_code),
+            },
+            Err(e) => ProgramState::Broken {
+                path: path.to_string_lossy().into_owned(),
+                error: e.to_string(),
+            },
+        },
+    };
+    let hint = matches!(state, ProgramState::Missing).then(|| {
+        if cfg!(windows) {
+            "Install 7-Zip from 7-zip.org, or put 7z.exe and 7z.dll into tools/7zip/.".to_owned()
+        } else {
+            "Install 7-Zip (Debian/Ubuntu: the packages 7zip and, for RAR, 7zip-rar).".to_owned()
+        }
+    });
+    OptionalToolStatus {
+        display_name: "7-Zip".to_owned(),
+        purpose: "Opens RAR and 7z archives in the folder sidebar".to_owned(),
+        state,
+        hint,
+    }
+}
+
+/// The version in 7-Zip's banner ("7-Zip 24.08 (x64) : Copyright …", "7-Zip (z) 26.00 …").
+pub fn seven_zip_version(output: &str) -> Option<String> {
+    let line = output
+        .lines()
+        .find(|l| l.trim_start().starts_with("7-Zip"))?;
+    line.split_whitespace()
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.'))
+        .map(str::to_owned)
 }
 
 fn check_package(
@@ -497,6 +592,21 @@ fn install_hint(info: &PackageInfo, route: InstallRoute) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_7_zip_banner_gives_the_version() {
+        assert_eq!(
+            seven_zip_version(
+                "\n7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06\n"
+            ),
+            Some("26.06".to_owned())
+        );
+        assert_eq!(
+            seven_zip_version("7-Zip (z) 26.00 (x64) : Copyright (c) 1999-2026 Igor Pavlov"),
+            Some("26.00".to_owned())
+        );
+        assert_eq!(seven_zip_version("something else"), None);
+    }
 
     #[test]
     fn every_tool_package_has_its_entry() {

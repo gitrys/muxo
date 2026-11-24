@@ -155,6 +155,7 @@ export default function App() {
     addToList: (paths) => void addPaths(paths).then(showAdded),
     addSubtitles: (file, subtitles) => void library.addSubtitleFiles(file, subtitles),
     status: entryStatuses,
+    sevenZip: tools.status?.sevenZip.state.kind === "found",
   };
   const fileActions: FileActions = {
     drop: applyDrop,

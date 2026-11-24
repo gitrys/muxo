@@ -1,19 +1,25 @@
-//! ZIP archives in the folder sidebar (D59), as in the old app (`archive-listing.ts`): browsed like
+//! Archives in the folder sidebar (D59, D61), as in the old app (`archive-listing.ts`): browsed like
 //! folders and read only; a subtitle inside one is read straight out of it when it is added to a
 //! file (D34), so nothing is unpacked to disk. An entry has a path like any file, the archive's path
 //! followed by the path inside it ("D:\Subs\film.zip\English\film.srt"); [`locate`] splits it.
 //!
+//! ZIP is read with the `zip` crate (D59); RAR and 7z with an external 7-Zip (D61), which is
+//! optional: without it they are not opened.
+//!
 //! A crafted archive cannot point outside itself: only names [`zip::read::ZipFile::enclosed_name`]
-//! accepts are used ("..", absolute paths and the like are left out). At most
-//! [`MAX_ARCHIVE_ENTRIES`] are read, and an entry at most [`MAX_ENTRY_BYTES`] (zip bombs).
+//! accepts are used, and from 7-Zip only names without "..", "." or a root ("..", absolute paths
+//! and the like are left out). At most [`MAX_ARCHIVE_ENTRIES`] are read, and an entry at most
+//! [`MAX_ENTRY_BYTES`] (zip bombs), also while 7-Zip writes it.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use super::listing::{self, EntryKind, FolderEntry, Listing, MAX_ENTRIES, SubtitleTags};
 use crate::AppError;
+use crate::platform;
 
 /// Entries of an archive that are read; the rest is left out ("truncated").
 pub const MAX_ARCHIVE_ENTRIES: usize = 10_000;
@@ -24,17 +30,39 @@ pub const MAX_ENTRY_BYTES: u64 = 20 * 1024 * 1024;
 /// Folders packers add that nobody wants to see (macOS resource forks).
 const HIDDEN_FOLDERS: [&str; 1] = ["__MACOSX"];
 
-/// Whether a file of this name can be opened like a folder: ZIP only for now (RAR and 7z need a
-/// tool whose license is not settled yet).
+/// How long 7-Zip may take to list an archive or unpack one entry.
+const SEVEN_ZIP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The extensions of archives that open like folders: ZIP by Muxo, RAR and 7z with 7-Zip.
+const ARCHIVE_EXTENSIONS: [&str; 3] = ["zip", "rar", "7z"];
+
+/// Whether a file of this name is an archive that opens like a folder (ZIP; RAR and 7z with
+/// 7-Zip, D61).
 pub fn is_openable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ARCHIVE_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+fn is_zip(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
+/// The 7-Zip a RAR or 7z archive needs, or why it cannot be opened.
+fn needs_seven_zip(seven_zip: Option<&Path>) -> Result<&Path, AppError> {
+    seven_zip.ok_or_else(|| {
+        AppError::ToolNotFound(
+            "RAR and 7z archives open with 7-Zip, which was not found; see Settings › Tools."
+                .to_owned(),
+        )
+    })
+}
+
 /// The archive `path` lies in and the path inside it ("/"-separated, "" for the archive itself):
-/// the first part of `path` that is a ZIP file. `None` outside archives. Reads the disk (only for
-/// parts named "*.zip").
+/// the first part of `path` that is an archive file. `None` outside archives. Reads the disk (only
+/// for parts named like an archive).
 pub fn locate(path: &Path) -> Option<(PathBuf, String)> {
     let parts: Vec<Component<'_>> = path.components().collect();
     let mut current = PathBuf::new();
@@ -53,11 +81,15 @@ pub fn locate(path: &Path) -> Option<(PathBuf, String)> {
 }
 
 /// One entry of the archive's index: "/"-separated path inside it, without a trailing slash.
-struct IndexEntry {
-    name: String,
-    is_dir: bool,
-    size: u64,
-    modified_ms: f64,
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: f64,
+    /// The name as 7-Zip wrote it, to ask it for this entry; empty for ZIP.
+    raw: String,
+    encrypted: bool,
 }
 
 fn unreadable(archive: &Path) -> impl Fn(zip::result::ZipError) -> AppError + '_ {
@@ -93,7 +125,18 @@ fn safe_name(entry: &zip::read::ZipFile<'_, File>) -> Option<String> {
 }
 
 /// The archive's index, at most [`MAX_ARCHIVE_ENTRIES`] entries; `true` when there were more.
-fn read_index(archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
+fn read_index(
+    archive: &Path,
+    seven_zip: Option<&Path>,
+) -> Result<(Vec<IndexEntry>, bool), AppError> {
+    if is_zip(archive) {
+        read_zip_index(archive)
+    } else {
+        seven_zip_index(needs_seven_zip(seven_zip)?, archive)
+    }
+}
+
+fn read_zip_index(archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
     let mut zip = open(archive)?;
     let total = zip.len();
     let mut entries = Vec::new();
@@ -116,9 +159,100 @@ fn read_index(archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
                     t.second(),
                 )
             }),
+            raw: String::new(),
+            encrypted: entry.encrypted(),
         });
     }
     Ok((entries, total > MAX_ARCHIVE_ENTRIES))
+}
+
+/// The index 7-Zip lists for a RAR or 7z archive (D61).
+fn seven_zip_index(exe: &Path, archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
+    let output = platform::run(
+        exe,
+        [
+            "l".as_ref(),
+            "-slt".as_ref(),
+            "-ba".as_ref(),
+            "-sccUTF-8".as_ref(),
+            "--".as_ref(),
+            archive.as_os_str(),
+        ],
+        SEVEN_ZIP_TIMEOUT,
+    )?;
+    if output.exit_code != Some(0) {
+        return Err(AppError::Io(format!(
+            "7-Zip could not read the archive {}: {}",
+            archive.display(),
+            output.messages()
+        )));
+    }
+    Ok(parse_seven_zip_listing(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+/// The entries of `7z l -slt -ba`: blocks of "Key = value" lines, one per entry. Names with "..",
+/// "." or a root are left out; at most [`MAX_ARCHIVE_ENTRIES`].
+pub fn parse_seven_zip_listing(text: &str) -> (Vec<IndexEntry>, bool) {
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for block in text.replace("\r\n", "\n").split("\n\n") {
+        let field = |key: &str| {
+            block.lines().find_map(|line| {
+                line.strip_prefix(key)
+                    .and_then(|rest| rest.strip_prefix(" = ").or(rest.strip_prefix(" =")))
+                    .map(str::trim)
+            })
+        };
+        let Some(raw) = field("Path") else {
+            continue;
+        };
+        let Some(name) = safe_seven_zip_name(raw) else {
+            continue;
+        };
+        if entries.len() >= MAX_ARCHIVE_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let is_dir =
+            field("Folder") == Some("+") || field("Attributes").is_some_and(|a| a.starts_with('D'));
+        entries.push(IndexEntry {
+            name,
+            is_dir,
+            size: field("Size").and_then(|v| v.parse().ok()).unwrap_or(0),
+            modified_ms: field("Modified").map_or(0.0, seven_zip_time_ms),
+            raw: raw.to_owned(),
+            encrypted: field("Encrypted") == Some("+"),
+        });
+    }
+    (entries, truncated)
+}
+
+/// A name inside the archive written with "/", or `None` for one that could point outside it.
+fn safe_seven_zip_name(raw: &str) -> Option<String> {
+    if raw.starts_with(['/', '\\']) {
+        return None;
+    }
+    let parts: Vec<&str> = raw.split(['/', '\\']).collect();
+    let bad = |part: &&str| part.is_empty() || *part == "." || *part == ".." || part.contains(':');
+    (!parts.iter().any(bad)).then(|| parts.join("/"))
+}
+
+/// "2026-11-24 13:41:43.3546696" as milliseconds since 1970, close enough to sort by.
+fn seven_zip_time_ms(value: &str) -> f64 {
+    let numbers: Vec<u16> = value
+        .split(|c: char| !c.is_ascii_digit())
+        .take(6)
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    match numbers.as_slice() {
+        [y, mo, d, h, mi, s, ..] => {
+            let small = |n: u16| u8::try_from(n).unwrap_or(0);
+            zip_time_ms(*y, small(*mo), small(*d), small(*h), small(*mi), small(*s))
+        }
+        _ => 0.0,
+    }
 }
 
 /// A ZIP time (local, without zone) as milliseconds since 1970, close enough to sort by.
@@ -138,8 +272,13 @@ fn zip_time_ms(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) 
 
 /// The folder `inner` of `archive` (inside favorite `root`), listed like a folder: subfolders
 /// first, then by name; read only, so nothing is new and nothing can be removed.
-pub fn list(root: &Path, archive: &Path, inner: &str) -> Result<Listing, AppError> {
-    let (index, mut truncated) = read_index(archive)?;
+pub fn list(
+    root: &Path,
+    archive: &Path,
+    inner: &str,
+    seven_zip: Option<&Path>,
+) -> Result<Listing, AppError> {
+    let (index, mut truncated) = read_index(archive, seven_zip)?;
     let prefix = if inner.is_empty() {
         String::new()
     } else {
@@ -233,9 +372,23 @@ pub fn list(root: &Path, archive: &Path, inner: &str) -> Result<Listing, AppErro
     })
 }
 
+fn too_big(inner: &str) -> AppError {
+    AppError::InvalidInput(format!(
+        "\"{inner}\" is larger than {} MB; a subtitle is far smaller.",
+        MAX_ENTRY_BYTES / (1024 * 1024)
+    ))
+}
+
 /// The bytes of file `inner` of `archive`, e.g. a subtitle being added (D34); refused above
-/// [`MAX_ENTRY_BYTES`], encrypted or packed in a way this build cannot read.
-pub fn read_entry(archive: &Path, inner: &str) -> Result<Vec<u8>, AppError> {
+/// [`MAX_ENTRY_BYTES`], encrypted or packed in a way that cannot be read.
+pub fn read_entry(
+    archive: &Path,
+    inner: &str,
+    seven_zip: Option<&Path>,
+) -> Result<Vec<u8>, AppError> {
+    if !is_zip(archive) {
+        return read_seven_zip_entry(needs_seven_zip(seven_zip)?, archive, inner);
+    }
     let mut zip = open(archive)?;
     let mut found = None;
     for index in 0..zip.len().min(MAX_ARCHIVE_ENTRIES) {
@@ -257,14 +410,8 @@ pub fn read_entry(archive: &Path, inner: &str) -> Result<Vec<u8>, AppError> {
             archive.display()
         ))
     })?;
-    let too_big = || {
-        AppError::InvalidInput(format!(
-            "\"{inner}\" is larger than {} MB; a subtitle is far smaller.",
-            MAX_ENTRY_BYTES / (1024 * 1024)
-        ))
-    };
     if entry.size() > MAX_ENTRY_BYTES {
-        return Err(too_big());
+        return Err(too_big(inner));
     }
     let mut data = Vec::new();
     entry
@@ -277,7 +424,55 @@ pub fn read_entry(archive: &Path, inner: &str) -> Result<Vec<u8>, AppError> {
             ))
         })?;
     if data.len() as u64 > MAX_ENTRY_BYTES {
-        return Err(too_big());
+        return Err(too_big(inner));
     }
     Ok(data)
+}
+
+/// One entry of a RAR or 7z archive, unpacked by 7-Zip to its output and cut off above
+/// [`MAX_ENTRY_BYTES`]. 7-Zip ends without error for a name it does not find, so the entry is
+/// looked up in the index first; `-spd` keeps wildcards in a name from matching others.
+fn read_seven_zip_entry(exe: &Path, archive: &Path, inner: &str) -> Result<Vec<u8>, AppError> {
+    let (index, _) = seven_zip_index(exe, archive)?;
+    let Some(entry) = index.iter().find(|e| !e.is_dir && e.name == inner) else {
+        return Err(AppError::Io(format!(
+            "\"{inner}\" is not in the archive {}.",
+            archive.display()
+        )));
+    };
+    if entry.encrypted {
+        return Err(AppError::InvalidInput(format!(
+            "\"{inner}\" in {} is encrypted.",
+            archive.display()
+        )));
+    }
+    if entry.size > MAX_ENTRY_BYTES {
+        return Err(too_big(inner));
+    }
+    let output = platform::run_capped(
+        exe,
+        [
+            "e".as_ref(),
+            "-so".as_ref(),
+            "-spd".as_ref(),
+            "-sccUTF-8".as_ref(),
+            "--".as_ref(),
+            archive.as_os_str(),
+            entry.raw.as_ref(),
+        ],
+        SEVEN_ZIP_TIMEOUT,
+        MAX_ENTRY_BYTES,
+    )
+    .map_err(|e| match e {
+        AppError::InvalidInput(_) => too_big(inner),
+        other => other,
+    })?;
+    if output.exit_code != Some(0) {
+        return Err(AppError::Io(format!(
+            "7-Zip could not unpack \"{inner}\" from {}: {}",
+            archive.display(),
+            output.messages()
+        )));
+    }
+    Ok(output.stdout)
 }

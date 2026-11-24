@@ -19,7 +19,6 @@ import {
   createRequestGate,
   initialSidebar,
   parentPath,
-  opensLikeFolder,
   pathParts,
   trashMessage,
 } from "@/lib/folder-sidebar";
@@ -218,8 +217,9 @@ export function useFolderSidebar() {
   };
 
   const openEntry = (entry: FolderEntry) => {
-    // A folder, or a ZIP archive, which opens like one (D59).
-    if (place && opensLikeFolder(entry)) void load({ favoriteId: place.favoriteId, relPath: entry.relPath });
+    // A folder, or an archive, which opens like one (D59, D61); the sidebar offers only those it can open.
+    if (place && (entry.kind === "directory" || entry.kind === "archive"))
+      void load({ favoriteId: place.favoriteId, relPath: entry.relPath });
   };
 
   const navigateTo = (relPath: string) => {

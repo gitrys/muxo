@@ -399,6 +399,7 @@ fn import_all_takes_each_file_once_counts_ids_on_and_names_failures() {
         &originals,
         &[],
         1000,
+        None,
     );
     let ids: Vec<u32> = imported.added.iter().map(|e| e.id).collect();
     assert_eq!(ids, vec![1000, 1001]);
@@ -418,6 +419,7 @@ fn import_all_takes_each_file_once_counts_ids_on_and_names_failures() {
         &[de.clone(), en.clone()],
         &imported.added,
         1002,
+        None,
     );
     assert!(again.added.is_empty());
     assert_eq!(again.known, vec![de, en]);
@@ -446,6 +448,7 @@ fn a_subtitle_inside_a_zip_is_added_without_unpacking_it() {
         std::slice::from_ref(&original),
         &[],
         1000,
+        None,
     );
     assert!(imported.failed.is_empty(), "{:?}", imported.failed);
     let added = &imported.added[0];

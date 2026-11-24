@@ -65,6 +65,8 @@ pub enum ToolSource {
     ToolsFolder,
     /// A folder on the `PATH`.
     Path,
+    /// Where the program's own installer puts it, e.g. `C:\Program Files\7-Zip` (D61).
+    Installed,
 }
 
 /// Finds a tool: first the environment variable, then `<root>/tools/<folder>/` for each root,
@@ -357,6 +359,35 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_with(program, args, timeout, cancel, None)
+}
+
+/// Like [`run`], but reads at most `max_stdout` bytes of what the program writes: one that writes
+/// more is stopped and refused (`AppError::InvalidInput`), e.g. 7-Zip unpacking a zip bomb (D61).
+pub fn run_capped<I, S>(
+    program: &Path,
+    args: I,
+    timeout: Duration,
+    max_stdout: u64,
+) -> Result<ProcessOutput, AppError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run_with(program, args, timeout, None, Some(max_stdout))
+}
+
+fn run_with<I, S>(
+    program: &Path,
+    args: I,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    max_stdout: Option<u64>,
+) -> Result<ProcessOutput, AppError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let display = program.display().to_string();
     let mut command = Command::new(program);
     command
@@ -370,7 +401,11 @@ where
         .map_err(|e| AppError::ToolFailed(format!("{display} could not be started: {e}.")))?;
 
     // Read both pipes on their own threads so a full pipe cannot block the program.
-    let stdout = child.stdout.take().map(read_to_end_on_thread);
+    let over = std::sync::Arc::new(AtomicBool::new(false));
+    let stdout = child
+        .stdout
+        .take()
+        .map(|out| read_limited_on_thread(out, max_stdout, std::sync::Arc::clone(&over)));
     let stderr = child.stderr.take().map(read_to_end_on_thread);
 
     let started = Instant::now();
@@ -382,6 +417,14 @@ where
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(AppError::Cancelled(format!("{display} was cancelled.")));
+            }
+            Ok(None) if over.load(Ordering::Relaxed) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AppError::InvalidInput(format!(
+                    "{display} wrote more than {} MB.",
+                    max_stdout.unwrap_or(0) / (1024 * 1024)
+                )));
             }
             Ok(None) if started.elapsed() >= timeout => {
                 // Ending an already finished child can fail; the timeout error is what matters.
@@ -400,6 +443,13 @@ where
             }
         }
     };
+    // It may have ended right after writing too much.
+    if over.load(Ordering::Relaxed) {
+        return Err(AppError::InvalidInput(format!(
+            "{display} wrote more than {} MB.",
+            max_stdout.unwrap_or(0) / (1024 * 1024)
+        )));
+    }
     log::debug!(
         "{display} ended with exit code {:?} after {} ms",
         status.code(),
@@ -523,6 +573,26 @@ fn spawn_when_not_busy(
             result => return result,
         }
     }
+}
+
+/// Reads at most `limit` bytes (all without one); one more than that sets `over` and stops.
+fn read_limited_on_thread<R: Read + Send + 'static>(
+    reader: R,
+    limit: Option<u64>,
+    over: std::sync::Arc<AtomicBool>,
+) -> thread::JoinHandle<Vec<u8>> {
+    let Some(limit) = limit else {
+        return read_to_end_on_thread(reader);
+    };
+    thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = reader.take(limit + 1).read_to_end(&mut buffer);
+        if buffer.len() as u64 > limit {
+            over.store(true, Ordering::Relaxed);
+            buffer.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        }
+        buffer
+    })
 }
 
 fn read_to_end_on_thread<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<Vec<u8>> {

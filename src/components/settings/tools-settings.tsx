@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Search } from "lucide-react";
 import type { PackageStatus_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { ProgramTable } from "@/components/tools-panel";
+import { OptionalToolCard, ProgramTable } from "@/components/tools-panel";
 import type { useTools } from "@/hooks/use-tools";
 import { SettingRow, SettingsSection } from "./settings-form";
 
@@ -30,6 +30,11 @@ export function ToolsSettings({ tools }: { tools: Tools }) {
       {tools.status.packages.map((pkg) => (
         <PackageSettings key={pkg.package} pkg={pkg} tools={tools} />
       ))}
+      <SettingsSection title={`${tools.status.sevenZip.displayName} (optional)`}>
+        <SettingRow name="Status" stacked>
+          <OptionalToolCard tool={tools.status.sevenZip} />
+        </SettingRow>
+      </SettingsSection>
     </div>
   );
 }

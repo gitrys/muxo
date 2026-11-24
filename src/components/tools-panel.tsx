@@ -13,6 +13,7 @@ import {
 import {
   JOB_KINDS,
   type Job_Serialize,
+  type OptionalToolStatus_Serialize,
   type PackageStatus_Serialize,
   type ProgramStatus_Serialize,
   type ToolPackage,
@@ -46,6 +47,7 @@ const SOURCE_LABELS: Record<ToolSource, string> = {
   envVar: "Environment variable",
   toolsFolder: "tools folder",
   path: "PATH",
+  installed: "installed",
 };
 
 /** The external tools Muxo needs: per package each program with state, version and location. */
@@ -99,6 +101,12 @@ export function ToolsPanel({ status, checking, error, onCheck, onOpenSettings, .
       {status?.packages.map((pkg) => (
         <PackageCard key={pkg.package} pkg={pkg} {...jobActions} />
       ))}
+      {status && (
+        <section aria-label={status.sevenZip.displayName} className="flex flex-col gap-2 rounded-lg border bg-card p-4">
+          <h3 className="text-sm font-semibold">{status.sevenZip.displayName}</h3>
+          <OptionalToolCard tool={status.sevenZip} />
+        </section>
+      )}
     </section>
   );
 }
@@ -256,7 +264,24 @@ function InstallArea({
   );
 }
 
-function ProgramRow({ program }: { program: ProgramStatus_Serialize }) {
+/**
+ * 7-Zip, optional (D61): opens RAR and 7z in the folder sidebar. Muxo does not install it; missing
+ * it is no fault, so it says "Not installed" and where to get it, without a warning.
+ */
+export function OptionalToolCard({ tool }: { tool: OptionalToolStatus_Serialize }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-xs text-muted-foreground">
+        {tool.purpose}. Optional{tool.hint ? ` – ${tool.hint}` : "."}
+      </p>
+      <div role="table" aria-label={`${tool.displayName} program`} className="text-sm">
+        <ProgramRow program={{ name: tool.displayName, state: tool.state }} optional />
+      </div>
+    </div>
+  );
+}
+
+function ProgramRow({ program, optional = false }: { program: ProgramStatus_Serialize; optional?: boolean }) {
   const { state } = program;
   return (
     <div role="row" className="grid grid-cols-[8rem_7rem_6rem_1fr] items-start gap-3 border-b py-1.5 last:border-b-0">
@@ -270,12 +295,18 @@ function ProgramRow({ program }: { program: ProgramStatus_Serialize }) {
             Found
           </span>
         )}
-        {state.kind === "missing" && (
-          <span className="flex items-center gap-1.5 text-destructive">
-            <CircleX className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            Missing
-          </span>
-        )}
+        {state.kind === "missing" &&
+          (optional ? (
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              <CircleX className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              Not installed
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-destructive">
+              <CircleX className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              Missing
+            </span>
+          ))}
         {state.kind === "broken" && (
           <span className="flex items-center gap-1.5 text-destructive">
             <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />

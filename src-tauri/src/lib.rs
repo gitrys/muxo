@@ -321,8 +321,19 @@ async fn add_subtitles(
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
     let video = PathBuf::from(&path);
     let originals: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let locator = Arc::clone(&tools);
     let imported = tauri::async_runtime::spawn_blocking(move || {
-        external::import_all(&mkvmerge, store.root(), &video, &originals, &known, next)
+        // A subtitle inside a RAR or 7z archive is read with 7-Zip (D61).
+        let seven_zip = locator.seven_zip().map(|(path, _)| path);
+        external::import_all(
+            &mkvmerge,
+            store.root(),
+            &video,
+            &originals,
+            &known,
+            next,
+            seven_zip.as_deref(),
+        )
     })
     .await
     .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
@@ -948,16 +959,21 @@ async fn list_favorite_folder(
     favorites: State<'_, SharedFavorites>,
     lister: State<'_, SharedLister>,
     watcher: State<'_, SharedWatcher>,
+    tools: State<'_, SharedTools>,
     id: u32,
     rel_path: String,
 ) -> Result<FavoriteListing, AppError> {
-    let (favorites, lister, watcher) = (
+    let (favorites, lister, watcher, tools) = (
         Arc::clone(&favorites),
         Arc::clone(&lister),
         Arc::clone(&watcher),
+        Arc::clone(&tools),
     );
     run_blocking("Reading the folder", move || {
-        let mut listing = folders::list_favorite(&favorites, &lister, id, &rel_path)?;
+        // RAR and 7z open with 7-Zip when it is there (D61).
+        let seven_zip = tools.seven_zip().map(|(path, _)| path);
+        let mut listing =
+            folders::list_favorite_using(&favorites, &lister, id, &rel_path, seven_zip)?;
         // Watched only once it could be read: a sleeping drive is awake by then (D57). An archive
         // is read only and not watched (D59).
         listing.watching = if listing.in_archive {

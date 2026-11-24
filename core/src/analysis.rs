@@ -158,7 +158,8 @@ fn import_sidecars(
         .externals_of(&video.to_string_lossy())
         .ok()?;
     let sidecars = external::sidecars_of(video);
-    let imported = external::import_all(mkvmerge, store.root(), video, &sidecars, &known, next);
+    let imported =
+        external::import_all(mkvmerge, store.root(), video, &sidecars, &known, next, None);
     // Those added before are passed over quietly: picked up again on each analysis.
     let failed = imported
         .failed

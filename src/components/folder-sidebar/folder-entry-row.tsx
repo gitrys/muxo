@@ -35,8 +35,10 @@ type FolderEntryRowProps = {
   fitsOpenFile?: boolean;
   /** In the list, done, or already added (D55); null without. */
   status?: EntryStatus | null;
-  /** The row lies inside a ZIP archive (D59): only subtitles can be dragged. */
+  /** The row lies inside an archive (D59): only subtitles can be dragged. */
   inArchive?: boolean;
+  /** 7-Zip is there: RAR and 7z open (D61). */
+  sevenZip?: boolean;
 };
 
 /** One mark per status, told apart by the symbol, not only the colour (D55). */
@@ -64,11 +66,12 @@ export function FolderEntryRow({
   fitsOpenFile = false,
   status = null,
   inArchive = false,
+  sevenZip = false,
 }: FolderEntryRowProps) {
   // In-app dragging, not the native drag and drop: a native drop got lost on a quick release (D43).
   const draggable = inArchive ? entry.kind === "subtitle" : DRAGGABLE.has(entry.kind);
   const dragSource = draggable ? appDragSource(getDragItems) : null;
-  const opens = opensLikeFolder(entry);
+  const opens = opensLikeFolder(entry, sevenZip);
   const { head, tail } = splitForMiddleTruncation(entry.name);
   const chips = subtitleChips(entry.subtitle);
   // ZIP archives open like folders (D59); RAR, 7z and other files are only shown.
@@ -81,7 +84,7 @@ export function FolderEntryRow({
       role="option"
       aria-selected={selected}
       aria-label={notes.length > 0 ? `${entry.name} (${notes.join("; ")})` : undefined}
-      title={[entry.name, ...chips.hidden, entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT, archiveHint(entry)]
+      title={[entry.name, ...chips.hidden, entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT, archiveHint(entry, sevenZip)]
         .filter(Boolean)
         .join("\n")}
       onPointerDown={dragSource?.onPointerDown}

@@ -230,12 +230,17 @@ describe("trashMessage", () => {
 });
 
 describe("opensLikeFolder", () => {
-  it("opens folders and ZIP archives, not RAR or 7z (D59)", () => {
+  it("opens folders and ZIP archives; RAR and 7z only with 7-Zip (D59, D61)", () => {
     expect(opensLikeFolder({ kind: "directory", name: "Season 1" })).toBe(true);
     expect(opensLikeFolder({ kind: "archive", name: "Subs.ZIP" })).toBe(true);
     expect(opensLikeFolder({ kind: "archive", name: "subs.rar" })).toBe(false);
-    expect(opensLikeFolder({ kind: "video", name: "film.zip.mkv" })).toBe(false);
-    expect(archiveHint({ kind: "archive", name: "subs.7z" })).toBe("RAR and 7z can't be opened yet");
+    expect(opensLikeFolder({ kind: "archive", name: "subs.rar" }, true)).toBe(true);
+    expect(opensLikeFolder({ kind: "archive", name: "subs.7Z" }, true)).toBe(true);
+    expect(opensLikeFolder({ kind: "video", name: "film.zip.mkv" }, true)).toBe(false);
+    expect(archiveHint({ kind: "archive", name: "subs.7z" })).toBe(
+      "RAR and 7z open with 7-Zip, which was not found (Settings › Tools)",
+    );
+    expect(archiveHint({ kind: "archive", name: "subs.7z" }, true)).toBeNull();
     expect(archiveHint({ kind: "archive", name: "subs.zip" })).toBeNull();
     expect(archiveHint({ kind: "subtitle", name: "a.srt" })).toBeNull();
   });

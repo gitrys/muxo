@@ -730,15 +730,15 @@ fn a_subtitle_is_read_out_of_the_zip_within_bounds() {
     );
     let zip = tmp.0.join("subs.zip");
     assert_eq!(
-        folders::archive::read_entry(&zip, "a/Film.de.srt").unwrap(),
+        folders::archive::read_entry(&zip, "a/Film.de.srt", None).unwrap(),
         b"Hallo"
     );
     assert!(matches!(
-        folders::archive::read_entry(&zip, "huge.srt"),
+        folders::archive::read_entry(&zip, "huge.srt", None),
         Err(AppError::InvalidInput(_))
     ));
     assert!(matches!(
-        folders::archive::read_entry(&zip, "missing.srt"),
+        folders::archive::read_entry(&zip, "missing.srt", None),
         Err(AppError::Io(_))
     ));
     // The path of an entry finds its archive; a folder named like an archive is no archive.
@@ -777,4 +777,152 @@ fn a_broken_or_huge_zip_is_reported_or_cut() {
     let listed = folders::list_favorite(&favorites, &lister, id, "many.zip").unwrap();
     assert!(listed.truncated);
     assert_eq!(listed.entries.len(), 3);
+}
+
+// --- RAR and 7z with 7-Zip (D61) ----------------------------------------------------------------
+
+/// 7-Zip as Muxo finds it; these tests need it, as others need mkvmerge.
+fn seven_zip() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    muxo_core::tools::ToolLocator::new(vec![root])
+        .seven_zip()
+        .map(|(path, _)| path)
+        .unwrap_or_else(|| {
+            panic!(
+                "These tests need 7-Zip: install it (Windows: 7-zip.org; Debian/Ubuntu: apt install 7zip) \
+                 or set MUXO_7ZIP."
+            )
+        })
+}
+
+/// Packs `dir` into `archive` with 7-Zip.
+fn pack_7z(exe: &Path, dir: &Path, archive: &Path) {
+    let out = muxo_core::platform::run(
+        exe,
+        [
+            std::ffi::OsStr::new("a"),
+            std::ffi::OsStr::new("-bso0"),
+            std::ffi::OsStr::new("-bsp0"),
+            archive.as_os_str(),
+            dir.join("*").as_os_str(),
+        ],
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert_eq!(out.exit_code, Some(0), "{}", out.messages());
+}
+
+#[test]
+fn the_7_zip_listing_keeps_names_inside_the_archive() {
+    let text = "Path = English\r\nSize = 0\r\nModified = 2026-11-24 13:41:43.35\r\nAttributes = D\r\nEncrypted = -\r\n\r\n\
+                Path = English\\Film.en.srt\r\nSize = 2\r\nModified = 2026-11-24 13:41:43.35\r\nAttributes = A\r\nEncrypted = -\r\n\r\n\
+                Path = ..\\evil.srt\r\nSize = 1\r\n\r\n\
+                Path = C:\\Windows\\evil.srt\r\nSize = 1\r\n\r\n\
+                Path = /etc/evil.srt\r\nSize = 1\r\n\r\n\
+                Path = Secret.srt\r\nSize = 9\r\nFolder = -\r\nEncrypted = +\r\n";
+    let (entries, truncated) = folders::archive::parse_seven_zip_listing(text);
+    assert!(!truncated);
+    let names: Vec<(&str, bool, u64)> = entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.is_dir, e.size))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("English", true, 0),
+            ("English/Film.en.srt", false, 2),
+            ("Secret.srt", false, 9)
+        ]
+    );
+    assert!(entries[1].modified_ms > 0.0);
+}
+
+#[test]
+fn a_7z_opens_like_a_folder_and_gives_its_subtitles() {
+    let exe = seven_zip();
+    let tmp = TempDir::new("seven-zip");
+    tmp.file("src/Film.de.srt", 5);
+    std::fs::write(tmp.0.join("src/Film.de.srt"), b"Hallo").unwrap();
+    tmp.file("src/English/Film.en.srt", 2);
+    tmp.dir("Subs");
+    pack_7z(&exe, &tmp.0.join("src"), &tmp.0.join("Subs/film.7z"));
+
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.join("Subs").to_string_lossy())
+        .unwrap()
+        .id;
+    let lister = Lister::default();
+    let root = folders::list_favorite_using(&favorites, &lister, id, "film.7z", Some(exe.clone()))
+        .unwrap();
+    assert!(root.in_archive);
+    assert_eq!(
+        names(&root),
+        [
+            ("English".to_owned(), EntryKind::Directory),
+            ("Film.de.srt".to_owned(), EntryKind::Subtitle),
+        ]
+    );
+    let english = folders::list_favorite_using(
+        &favorites,
+        &lister,
+        id,
+        "film.7z/English",
+        Some(exe.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        names(&english),
+        [("Film.en.srt".to_owned(), EntryKind::Subtitle)]
+    );
+    // Without 7-Zip it says what is missing.
+    let without = folders::list_favorite_using(&favorites, &lister, id, "film.7z", None);
+    assert!(
+        matches!(without, Err(AppError::ToolNotFound(_))),
+        "{without:?}"
+    );
+
+    let archive = tmp.0.join("Subs/film.7z");
+    assert_eq!(
+        folders::archive::read_entry(&archive, "Film.de.srt", Some(&exe)).unwrap(),
+        b"Hallo"
+    );
+    assert!(matches!(
+        folders::archive::read_entry(&archive, "missing.srt", Some(&exe)),
+        Err(AppError::Io(_))
+    ));
+}
+
+#[test]
+fn a_7_zip_entry_is_cut_off_above_the_limit() {
+    let exe = seven_zip();
+    let tmp = TempDir::new("seven-zip-big");
+    let big = usize::try_from(folders::archive::MAX_ENTRY_BYTES).unwrap() + 1;
+    std::fs::create_dir_all(tmp.0.join("src")).unwrap();
+    std::fs::write(tmp.0.join("src/huge.srt"), vec![0u8; big]).unwrap();
+    pack_7z(&exe, &tmp.0.join("src"), &tmp.0.join("big.7z"));
+    let archive = tmp.0.join("big.7z");
+    // Refused by the size in the index...
+    assert!(matches!(
+        folders::archive::read_entry(&archive, "huge.srt", Some(&exe)),
+        Err(AppError::InvalidInput(_))
+    ));
+    // ...and cut off while reading, should an index lie about it.
+    let capped = muxo_core::platform::run_capped(
+        &exe,
+        [
+            std::ffi::OsStr::new("e"),
+            std::ffi::OsStr::new("-so"),
+            archive.as_os_str(),
+            std::ffi::OsStr::new("huge.srt"),
+        ],
+        Duration::from_secs(60),
+        1024 * 1024,
+    );
+    assert!(
+        matches!(capped, Err(AppError::InvalidInput(_))),
+        "{capped:?}"
+    );
 }

@@ -222,22 +222,37 @@ pub fn list_favorite(
     id: u32,
     rel: &str,
 ) -> Result<FavoriteListing, AppError> {
+    list_favorite_using(favorites, lister, id, rel, None)
+}
+
+/// [`list_favorite`] with 7-Zip for RAR and 7z archives (D61); `None` opens only ZIP.
+pub fn list_favorite_using(
+    favorites: &Mutex<Favorites>,
+    lister: &Lister,
+    id: u32,
+    rel: &str,
+    seven_zip: Option<PathBuf>,
+) -> Result<FavoriteListing, AppError> {
     let mut listed = list_favorite_with(
         favorites,
         lister,
         id,
         rel,
         listing::LIST_TIMEOUT,
-        read_folder,
+        move |root, folder| read_folder(root, folder, seven_zip.as_deref()),
     )?;
     listed.can_trash = !listed.in_archive && !platform::is_network_path(Path::new(&listed.path));
     Ok(listed)
 }
 
-/// Reads `folder` of favorite `root`: a folder on disk, or one inside a ZIP archive (D59).
-pub fn read_folder(root: &Path, folder: &Path) -> Result<Listing, AppError> {
+/// Reads `folder` of favorite `root`: a folder on disk, or one inside an archive (D59, D61).
+pub fn read_folder(
+    root: &Path,
+    folder: &Path,
+    seven_zip: Option<&Path>,
+) -> Result<Listing, AppError> {
     match archive::locate(folder) {
-        Some((zip, inner)) => archive::list(root, &zip, &inner),
+        Some((found, inner)) => archive::list(root, &found, &inner, seven_zip),
         None => listing::list(root, folder),
     }
 }

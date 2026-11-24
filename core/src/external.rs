@@ -138,6 +138,7 @@ pub fn import_all(
     originals: &[PathBuf],
     known: &[ExternalSubtitle],
     next: u32,
+    seven_zip: Option<&Path>,
 ) -> Imported {
     let mut imported = Imported::default();
     let mut next = next;
@@ -149,7 +150,7 @@ pub fn import_all(
             imported.known.push(original.clone());
             continue;
         }
-        match import(mkvmerge, root, video, original, next) {
+        match import(mkvmerge, root, video, original, next, seven_zip) {
             Ok(subtitle) => {
                 imported.added.push(subtitle);
                 next = next.saturating_add(1);
@@ -172,6 +173,7 @@ pub fn import(
     video: &Path,
     original: &Path,
     id: u32,
+    seven_zip: Option<&Path>,
 ) -> Result<ExternalSubtitle, AppError> {
     let file_name = original
         .file_name()
@@ -182,7 +184,7 @@ pub fn import(
             "{file_name} is no subtitle file Muxo adds (.srt, .ass, .ssa or .vtt)."
         )));
     }
-    let content = read_original(original)?;
+    let content = read_original(original, seven_zip)?;
     let folder = folder_for(root, video);
     fs::create_dir_all(&folder).map_err(|e| {
         AppError::Io(format!(
@@ -208,14 +210,14 @@ pub fn import(
     }
 }
 
-/// The bytes of `original`: a file, or a subtitle inside a ZIP archive the sidebar shows (D59),
-/// read straight out of it.
-fn read_original(original: &Path) -> Result<Vec<u8>, AppError> {
+/// The bytes of `original`: a file, or a subtitle inside an archive the sidebar shows (D59; RAR
+/// and 7z with 7-Zip, D61), read straight out of it.
+fn read_original(original: &Path, seven_zip: Option<&Path>) -> Result<Vec<u8>, AppError> {
     if !original.is_file()
         && let Some((zip, inner)) = folders::archive::locate(original)
         && !inner.is_empty()
     {
-        return folders::archive::read_entry(&zip, &inner);
+        return folders::archive::read_entry(&zip, &inner, seven_zip);
     }
     fs::read(original)
         .map_err(|e| AppError::Io(format!("{} could not be read: {e}.", original.display())))

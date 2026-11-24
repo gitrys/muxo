@@ -932,6 +932,29 @@ export type Naming = {
 	codecs: ([string, string])[],
 };
 
+/**  Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning. */
+export type OptionalToolStatus = OptionalToolStatus_Serialize | OptionalToolStatus_Deserialize;
+
+/**  Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning. */
+export type OptionalToolStatus_Deserialize = {
+	displayName: string,
+	/**  What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar". */
+	purpose: string,
+	state: ProgramState_Deserialize,
+	/**  Where to get it, while it is missing. */
+	hint?: string | null,
+};
+
+/**  Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning. */
+export type OptionalToolStatus_Serialize = {
+	displayName: string,
+	/**  What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar". */
+	purpose: string,
+	state: ProgramState_Serialize,
+	/**  Where to get it, while it is missing. */
+	hint: string | null,
+};
+
 export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
 
 export type PackageStatus_Deserialize = {
@@ -1626,16 +1649,22 @@ export type ToolSource =
 /**  `tools/<folder>/` next to the app (or the repository's `tools/` during development). */
 "toolsFolder" | 
 /**  A folder on the `PATH`. */
-"path";
+"path" | 
+/**  Where the program's own installer puts it, e.g. `C:\Program Files\7-Zip` (D61). */
+"installed";
 
 export type ToolsStatus = ToolsStatus_Serialize | ToolsStatus_Deserialize;
 
 export type ToolsStatus_Deserialize = {
 	packages: PackageStatus_Deserialize[],
+	/**  7-Zip for RAR and 7z (D61). */
+	sevenZip: OptionalToolStatus_Deserialize,
 };
 
 export type ToolsStatus_Serialize = {
 	packages: PackageStatus_Serialize[],
+	/**  7-Zip for RAR and 7z (D61). */
+	sevenZip: OptionalToolStatus_Serialize,
 };
 
 export type Track = Track_Serialize | Track_Deserialize;

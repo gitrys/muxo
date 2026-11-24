@@ -93,6 +93,8 @@ export type SidebarTargets = {
   addSubtitles: (file: string, subtitles: string[]) => void;
   /** What the list and the jobs say about videos and subtitles (D55). */
   status: SidebarStatus;
+  /** 7-Zip is there: RAR and 7z open like folders (D61). */
+  sevenZip: boolean;
 };
 
 type FolderSidebarProps = {
@@ -171,7 +173,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
   };
   // Enter and double-click: a folder opens, a video goes into the list with the selected videos.
   const openOrAdd = (entry: FolderEntry) => {
-    if (opensLikeFolder(entry)) state.openEntry(entry);
+    if (opensLikeFolder(entry, targets.sevenZip)) state.openEntry(entry);
     else if (entry.kind === "video" && !inArchive) addToList(entriesFor(entry.path).filter((e) => e.kind === "video"));
   };
   const copyPaths = async (paths: string[]) => {
@@ -337,6 +339,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                   onOpen={() => openOrAdd(entry)}
                   getDragItems={() => dragItemsFor(entry.path)}
                   inArchive={inArchive}
+                  sevenZip={targets.sevenZip}
                   fitsOpenFile={targets.openFile !== null && suggestions.get(entry.path) === targets.openFile}
                   status={entryStatus(targets.status, entry)}
                 />
