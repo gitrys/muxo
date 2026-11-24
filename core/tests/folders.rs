@@ -232,6 +232,7 @@ fn a_hanging_folder_times_out_gets_no_second_thread_and_blocks_nothing_else() {
                 path: String::new(),
                 entries: Vec::new(),
                 truncated: false,
+                in_archive: false,
             })
         }
     };
@@ -610,4 +611,170 @@ fn the_recycle_bin_takes_between_one_and_the_most_entries() {
         |_| Ok(()),
     );
     assert!(matches!(result, Err(AppError::InvalidState(_))));
+}
+
+// --- ZIP archives (D59) -------------------------------------------------------------------------
+
+/// Writes a ZIP with `files` (name, bytes), deflated as subtitle archives are.
+fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in files {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+fn names(listing: &folders::FavoriteListing) -> Vec<(String, EntryKind)> {
+    listing
+        .entries
+        .iter()
+        .map(|e| (e.name.clone(), e.kind))
+        .collect()
+}
+
+#[test]
+fn a_zip_opens_like_a_folder_read_only() {
+    let tmp = TempDir::new("zip-list");
+    tmp.dir("Subs");
+    write_zip(
+        &tmp.0.join("Subs/film.zip"),
+        &[
+            ("Film.en.srt", b"1\n00:00:01,000 --> 00:00:02,000\nHi\n"),
+            ("English/Film.en.sdh.srt", b"sdh"),
+            ("Deep/Er/notes.txt", b"x"),
+            ("__MACOSX/._Film.en.srt", b"junk"),
+            ("../evil.srt", b"outside"),
+        ],
+    );
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.join("Subs").to_string_lossy())
+        .unwrap()
+        .id;
+    let lister = Lister::default();
+
+    // In the folder, the ZIP is an archive entry.
+    let outside = folders::list_favorite(&favorites, &lister, id, "").unwrap();
+    assert_eq!(
+        names(&outside),
+        [("film.zip".to_owned(), EntryKind::Archive)]
+    );
+    assert!(!outside.in_archive);
+
+    // Opened: folders first, the macOS junk and the name pointing outside left out.
+    let root = folders::list_favorite(&favorites, &lister, id, "film.zip").unwrap();
+    assert!(root.in_archive);
+    assert!(!root.can_trash);
+    assert_eq!(
+        names(&root),
+        [
+            ("Deep".to_owned(), EntryKind::Directory),
+            ("English".to_owned(), EntryKind::Directory),
+            ("Film.en.srt".to_owned(), EntryKind::Subtitle),
+        ]
+    );
+    let srt = &root.entries[2];
+    assert_eq!(
+        PathBuf::from(&srt.path),
+        tmp.0.join("Subs").join("film.zip").join("Film.en.srt")
+    );
+    assert_eq!(
+        PathBuf::from(&srt.rel_path),
+        Path::new("film.zip").join("Film.en.srt")
+    );
+    assert!(!srt.is_new, "nothing inside an archive is new");
+    assert!(srt.modified_ms > 0.0);
+
+    // A folder inside, also one that only shows in the paths below it.
+    let english = folders::list_favorite(&favorites, &lister, id, "film.zip/English").unwrap();
+    assert_eq!(
+        names(&english),
+        [("Film.en.sdh.srt".to_owned(), EntryKind::Subtitle)]
+    );
+    let deep = folders::list_favorite(&favorites, &lister, id, "film.zip/Deep").unwrap();
+    assert_eq!(names(&deep), [("Er".to_owned(), EntryKind::Directory)]);
+    assert!(folders::list_favorite(&favorites, &lister, id, "film.zip/Missing").is_err());
+
+    // Read only: the Recycle Bin refuses entries inside, the archive itself may go.
+    let refused = folders::trash_entries_with(
+        &favorites,
+        id,
+        &["film.zip/Film.en.srt".to_owned()],
+        |_| false,
+        |_| Err("must not be called".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(
+        refused.failed[0].reason,
+        "Entries inside archives cannot be removed"
+    );
+    assert_eq!(
+        folders::on_disk(&tmp.0.join("Subs/film.zip/English/Film.en.sdh.srt")),
+        tmp.0.join("Subs/film.zip")
+    );
+}
+
+#[test]
+fn a_subtitle_is_read_out_of_the_zip_within_bounds() {
+    let tmp = TempDir::new("zip-read");
+    let big = vec![0u8; usize::try_from(folders::archive::MAX_ENTRY_BYTES).unwrap() + 1];
+    write_zip(
+        &tmp.0.join("subs.zip"),
+        &[("a/Film.de.srt", b"Hallo"), ("huge.srt", &big)],
+    );
+    let zip = tmp.0.join("subs.zip");
+    assert_eq!(
+        folders::archive::read_entry(&zip, "a/Film.de.srt").unwrap(),
+        b"Hallo"
+    );
+    assert!(matches!(
+        folders::archive::read_entry(&zip, "huge.srt"),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        folders::archive::read_entry(&zip, "missing.srt"),
+        Err(AppError::Io(_))
+    ));
+    // The path of an entry finds its archive; a folder named like an archive is no archive.
+    let (found, inner) = folders::archive::locate(&zip.join("a").join("Film.de.srt")).unwrap();
+    assert_eq!((found, inner.as_str()), (zip.clone(), "a/Film.de.srt"));
+    tmp.dir("folder.zip");
+    assert_eq!(
+        folders::archive::locate(&tmp.0.join("folder.zip/x.srt")),
+        None
+    );
+}
+
+#[test]
+fn a_broken_or_huge_zip_is_reported_or_cut() {
+    let tmp = TempDir::new("zip-bounds");
+    tmp.file("broken.zip", 64);
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.to_string_lossy())
+        .unwrap()
+        .id;
+    let lister = Lister::default();
+    let broken = folders::list_favorite(&favorites, &lister, id, "broken.zip");
+    assert!(matches!(broken, Err(AppError::Io(_))), "{broken:?}");
+
+    let many: Vec<(String, Vec<u8>)> = (0..=folders::archive::MAX_ARCHIVE_ENTRIES)
+        .map(|i| (format!("d{}/f{i}.srt", i % 3), Vec::new()))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = many
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    write_zip(&tmp.0.join("many.zip"), &refs);
+    let listed = folders::list_favorite(&favorites, &lister, id, "many.zip").unwrap();
+    assert!(listed.truncated);
+    assert_eq!(listed.entries.len(), 3);
 }

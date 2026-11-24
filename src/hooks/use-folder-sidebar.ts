@@ -19,6 +19,7 @@ import {
   createRequestGate,
   initialSidebar,
   parentPath,
+  opensLikeFolder,
   pathParts,
   trashMessage,
 } from "@/lib/folder-sidebar";
@@ -217,7 +218,8 @@ export function useFolderSidebar() {
   };
 
   const openEntry = (entry: FolderEntry) => {
-    if (place && entry.kind === "directory") void load({ favoriteId: place.favoriteId, relPath: entry.relPath });
+    // A folder, or a ZIP archive, which opens like one (D59).
+    if (place && opensLikeFolder(entry)) void load({ favoriteId: place.favoriteId, relPath: entry.relPath });
   };
 
   const navigateTo = (relPath: string) => {
@@ -332,7 +334,12 @@ export function useFolderSidebar() {
   const trash = async (items: FolderEntry[]) => {
     if (!place || items.length === 0) return;
     if (listing !== null && !listing.canTrash) {
-      showToast("Network folders have no Recycle Bin: delete in the file manager instead.", "warning");
+      showToast(
+        listing.inArchive
+          ? "Entries inside archives cannot be removed."
+          : "Network folders have no Recycle Bin: delete in the file manager instead.",
+        "warning",
+      );
       return;
     }
     const shownPlace = place;

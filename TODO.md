@@ -73,6 +73,8 @@
     - [x] Ordner beobachten (D57)
     - [x] Papierkorb, Kontextmenü und Entf (D58)
   - [ ] Teil 4: Archive (ZIP; RAR und 7z nach Klärung der Lizenz)
+    - [x] ZIP öffnen und Untertitel daraus verwenden (D59)
+    - [ ] RAR und 7z (Werkzeug und Lizenz klären)
 - [ ] Untertitel auf eine Staffel ziehen und den Folgen zuordnen (Inventar 7.2)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - [ ] Changelog ab dem ersten nutzbaren Build: aus den Commit-Nachrichten erzeugen (z. B. `git-cliff`), nicht von Hand pflegen

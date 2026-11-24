@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::AppError;
+use crate::folders;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::sidecar;
@@ -181,8 +182,7 @@ pub fn import(
             "{file_name} is no subtitle file Muxo adds (.srt, .ass, .ssa or .vtt)."
         )));
     }
-    let content = fs::read(original)
-        .map_err(|e| AppError::Io(format!("{} could not be read: {e}.", original.display())))?;
+    let content = read_original(original)?;
     let folder = folder_for(root, video);
     fs::create_dir_all(&folder).map_err(|e| {
         AppError::Io(format!(
@@ -206,6 +206,19 @@ pub fn import(
             Err(error)
         }
     }
+}
+
+/// The bytes of `original`: a file, or a subtitle inside a ZIP archive the sidebar shows (D59),
+/// read straight out of it.
+fn read_original(original: &Path) -> Result<Vec<u8>, AppError> {
+    if !original.is_file()
+        && let Some((zip, inner)) = folders::archive::locate(original)
+        && !inner.is_empty()
+    {
+        return folders::archive::read_entry(&zip, &inner);
+    }
+    fs::read(original)
+        .map_err(|e| AppError::Io(format!("{} could not be read: {e}.", original.display())))
 }
 
 fn read_copy(

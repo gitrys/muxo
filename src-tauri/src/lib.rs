@@ -958,8 +958,14 @@ async fn list_favorite_folder(
     );
     run_blocking("Reading the folder", move || {
         let mut listing = folders::list_favorite(&favorites, &lister, id, &rel_path)?;
-        // Watched only once it could be read: a sleeping drive is awake by then (D57).
-        listing.watching = watcher.watch(id, &listing.rel_path, Path::new(&listing.path));
+        // Watched only once it could be read: a sleeping drive is awake by then (D57). An archive
+        // is read only and not watched (D59).
+        listing.watching = if listing.in_archive {
+            watcher.stop();
+            false
+        } else {
+            watcher.watch(id, &listing.rel_path, Path::new(&listing.path))
+        };
         Ok(listing)
     })
     .await
@@ -991,7 +997,8 @@ async fn reveal_favorite_entry(
 ) -> Result<(), AppError> {
     let path = folders::path_in(&favorites, id, &rel_path)?;
     run_blocking("Showing the file", move || {
-        platform::reveal_in_file_manager(&path)
+        // Inside an archive: the archive itself (D59).
+        platform::reveal_in_file_manager(&folders::on_disk(&path))
     })
     .await
 }
@@ -1022,7 +1029,16 @@ async fn open_favorite_folder(
     rel_path: String,
 ) -> Result<(), AppError> {
     let path = folders::path_in(&favorites, id, &rel_path)?;
-    run_blocking("Opening the folder", move || platform::open_folder(&path)).await
+    run_blocking("Opening the folder", move || {
+        // A folder inside an archive: the archive shown in its folder (D59).
+        let on_disk = folders::on_disk(&path);
+        if on_disk == path {
+            platform::open_folder(&path)
+        } else {
+            platform::reveal_in_file_manager(&on_disk)
+        }
+    })
+    .await
 }
 
 /// How the folder sidebar looks (D37).

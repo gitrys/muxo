@@ -15,6 +15,8 @@ import {
   parentPath,
   splitForMiddleTruncation,
   trashMessage,
+  opensLikeFolder,
+  archiveHint,
   typeAheadIndex,
   visibleEntries,
 } from "./folder-sidebar";
@@ -224,5 +226,17 @@ describe("trashMessage", () => {
     expect(message.text).toBe(
       "Moved to the Recycle Bin. Restore from there if needed. 2 items not moved: the favorite folder (The favorite folder itself cannot be removed here); b.srt (It is no longer there).",
     );
+  });
+});
+
+describe("opensLikeFolder", () => {
+  it("opens folders and ZIP archives, not RAR or 7z (D59)", () => {
+    expect(opensLikeFolder({ kind: "directory", name: "Season 1" })).toBe(true);
+    expect(opensLikeFolder({ kind: "archive", name: "Subs.ZIP" })).toBe(true);
+    expect(opensLikeFolder({ kind: "archive", name: "subs.rar" })).toBe(false);
+    expect(opensLikeFolder({ kind: "video", name: "film.zip.mkv" })).toBe(false);
+    expect(archiveHint({ kind: "archive", name: "subs.7z" })).toBe("RAR and 7z can't be opened yet");
+    expect(archiveHint({ kind: "archive", name: "subs.zip" })).toBeNull();
+    expect(archiveHint({ kind: "subtitle", name: "a.srt" })).toBeNull();
   });
 });

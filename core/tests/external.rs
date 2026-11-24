@@ -422,3 +422,35 @@ fn import_all_takes_each_file_once_counts_ids_on_and_names_failures() {
     assert!(again.added.is_empty());
     assert_eq!(again.known, vec![de, en]);
 }
+
+#[test]
+fn a_subtitle_inside_a_zip_is_added_without_unpacking_it() {
+    use std::io::Write;
+    let setup = setup("external-zip");
+    let media = setup.film.parent().unwrap().to_path_buf();
+    let zip_path = media.join("subs.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+    zip.start_file(
+        "German/Film (2020).de.srt",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(SRT_DE.as_bytes()).unwrap();
+    zip.finish().unwrap();
+
+    let original = zip_path.join("German").join("Film (2020).de.srt");
+    let imported = external::import_all(
+        &mkvmerge_path(),
+        setup.store.root(),
+        &setup.film,
+        std::slice::from_ref(&original),
+        &[],
+        1000,
+    );
+    assert!(imported.failed.is_empty(), "{:?}", imported.failed);
+    let added = &imported.added[0];
+    assert_eq!(added.original, original.to_string_lossy());
+    assert_eq!(added.track.language_ietf.as_deref(), Some("de"));
+    // Nothing was unpacked next to the archive.
+    assert!(!media.join("German").exists());
+}

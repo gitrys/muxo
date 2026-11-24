@@ -480,9 +480,11 @@ export type FavoriteListing_Deserialize = {
 	watching: boolean,
 	/**
 	 *  Entries here can go to the Recycle Bin (D58); false on a network drive, where deleting is
-	 *  final.
+	 *  final, and inside an archive.
 	 */
 	canTrash: boolean,
+	/**  A folder inside a ZIP archive (D59): read only, not watched, nothing marked new. */
+	inArchive: boolean,
 };
 
 /**  One folder of a favorite, as the window shows it. */
@@ -501,9 +503,11 @@ export type FavoriteListing_Serialize = {
 	watching: boolean,
 	/**
 	 *  Entries here can go to the Recycle Bin (D58); false on a network drive, where deleting is
-	 *  final.
+	 *  final, and inside an archive.
 	 */
 	canTrash: boolean,
+	/**  A folder inside a ZIP archive (D59): read only, not watched, nothing marked new. */
+	inArchive: boolean,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;

@@ -2,6 +2,7 @@
 //! how the sidebar looks. The window never names a folder by its full path, only by favorite and
 //! the path inside it, which is checked to stay inside.
 
+pub mod archive;
 pub mod favorites;
 pub mod listing;
 pub mod watch;
@@ -100,8 +101,10 @@ pub struct FavoriteListing {
     /// app layer, which watches the folder after listing it.
     pub watching: bool,
     /// Entries here can go to the Recycle Bin (D58); false on a network drive, where deleting is
-    /// final.
+    /// final, and inside an archive.
     pub can_trash: bool,
+    /// A folder inside a ZIP archive (D59): read only, not watched, nothing marked new.
+    pub in_archive: bool,
 }
 
 /// At most this many entries go to the Recycle Bin in one request, as in the old app.
@@ -179,6 +182,8 @@ pub fn trash_entries_with(
             fail("The favorite folder itself cannot be removed here".to_owned());
         } else if is_network(&path) {
             fail(NO_RECYCLE_BIN.to_owned());
+        } else if archive::locate(&path).is_some_and(|(_, inner)| !inner.is_empty()) {
+            fail("Entries inside archives cannot be removed".to_owned());
         } else if path.symlink_metadata().is_err() {
             fail("It is no longer there".to_owned());
         } else {
@@ -223,10 +228,27 @@ pub fn list_favorite(
         id,
         rel,
         listing::LIST_TIMEOUT,
-        listing::list,
+        read_folder,
     )?;
-    listed.can_trash = !platform::is_network_path(Path::new(&listed.path));
+    listed.can_trash = !listed.in_archive && !platform::is_network_path(Path::new(&listed.path));
     Ok(listed)
+}
+
+/// Reads `folder` of favorite `root`: a folder on disk, or one inside a ZIP archive (D59).
+pub fn read_folder(root: &Path, folder: &Path) -> Result<Listing, AppError> {
+    match archive::locate(folder) {
+        Some((zip, inner)) => archive::list(root, &zip, &inner),
+        None => listing::list(root, folder),
+    }
+}
+
+/// Where an entry is on disk for the file manager: the archive itself for an entry inside one
+/// (D59), else the entry. Reads the disk.
+pub fn on_disk(path: &Path) -> PathBuf {
+    match archive::locate(path) {
+        Some((zip, inner)) if !inner.is_empty() => zip,
+        _ => path.to_path_buf(),
+    }
 }
 
 /// [`list_favorite`] with another way to read the folder and another time limit, for the tests
@@ -264,8 +286,11 @@ pub fn list_favorite_with(
         }
     }
     let mut entries = listing.entries;
-    for entry in &mut entries {
-        entry.is_new = listing::is_new(entry, last_visit);
+    // Inside an archive nothing is new: its files keep the times they were packed with.
+    if !listing.in_archive {
+        for entry in &mut entries {
+            entry.is_new = listing::is_new(entry, last_visit);
+        }
     }
     Ok(FavoriteListing {
         favorite_id: id,
@@ -275,5 +300,6 @@ pub fn list_favorite_with(
         truncated: listing.truncated,
         watching: false,
         can_trash: false,
+        in_archive: listing.in_archive,
     })
 }

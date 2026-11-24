@@ -2,7 +2,7 @@ import { Check, CheckCheck, Folder, ListChecks } from "lucide-react";
 import type { EntryKind, FolderEntry } from "@/bindings";
 import { appDragSource } from "@/lib/app-drag-source";
 import type { DragItem } from "@/lib/app-drag";
-import { extensionLabel, formatSize, splitForMiddleTruncation } from "@/lib/folder-sidebar";
+import { archiveHint, extensionLabel, formatSize, opensLikeFolder, splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import type { EntryStatus } from "@/lib/sidebar-status";
 import type { Modifiers } from "@/lib/selection";
 import { subtitleChips } from "@/lib/sidebar-subtitles";
@@ -35,6 +35,8 @@ type FolderEntryRowProps = {
   fitsOpenFile?: boolean;
   /** In the list, done, or already added (D55); null without. */
   status?: EntryStatus | null;
+  /** The row lies inside a ZIP archive (D59): only subtitles can be dragged. */
+  inArchive?: boolean;
 };
 
 /** One mark per status, told apart by the symbol, not only the colour (D55). */
@@ -61,13 +63,16 @@ export function FolderEntryRow({
   getDragItems,
   fitsOpenFile = false,
   status = null,
+  inArchive = false,
 }: FolderEntryRowProps) {
   // In-app dragging, not the native drag and drop: a native drop got lost on a quick release (D43).
-  const dragSource = DRAGGABLE.has(entry.kind) ? appDragSource(getDragItems) : null;
+  const draggable = inArchive ? entry.kind === "subtitle" : DRAGGABLE.has(entry.kind);
+  const dragSource = draggable ? appDragSource(getDragItems) : null;
+  const opens = opensLikeFolder(entry);
   const { head, tail } = splitForMiddleTruncation(entry.name);
   const chips = subtitleChips(entry.subtitle);
-  // Archives open in a later part (D37); other files are only shown.
-  const dimmed = entry.kind === "archive" || entry.kind === "other";
+  // ZIP archives open like folders (D59); RAR, 7z and other files are only shown.
+  const dimmed = (entry.kind === "archive" && !opens) || entry.kind === "other";
   const notes = [entry.isNew && NEW_HINT, fitsOpenFile && "fits the open file", status?.text].filter(Boolean);
   const Mark = status === null ? null : STATUS_MARK[status.kind].icon;
   return (
@@ -76,19 +81,19 @@ export function FolderEntryRow({
       role="option"
       aria-selected={selected}
       aria-label={notes.length > 0 ? `${entry.name} (${notes.join("; ")})` : undefined}
-      title={[entry.name, ...chips.hidden, entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT]
+      title={[entry.name, ...chips.hidden, entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT, archiveHint(entry)]
         .filter(Boolean)
         .join("\n")}
       onPointerDown={dragSource?.onPointerDown}
       onClick={(e) => onSelect({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
       // Keeps Shift+click from selecting text.
       onMouseDown={(e) => e.shiftKey && e.preventDefault()}
-      onDoubleClick={() => (entry.kind === "directory" || entry.kind === "video") && onOpen()}
+      onDoubleClick={() => (opens || entry.kind === "video") && onOpen()}
       className={cn(
         "flex min-w-0 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-xs select-none",
         selected ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-accent",
         current && "border-primary/50",
-        entry.kind === "directory" ? "cursor-pointer" : dragSource ? "cursor-grab" : "cursor-default",
+        opens ? "cursor-pointer" : dragSource ? "cursor-grab" : "cursor-default",
         dimmed && "opacity-60",
       )}
     >

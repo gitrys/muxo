@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { FolderSidebarState } from "@/hooks/use-folder-sidebar";
 import { useSubtitleSuggestions } from "@/hooks/use-subtitle-suggestions";
-import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries } from "@/lib/folder-sidebar";
+import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries, opensLikeFolder } from "@/lib/folder-sidebar";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
 import { openFileProblem, orderedTargets, type SubtitleTarget } from "@/lib/sidebar-subtitles";
@@ -145,9 +145,11 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
     const paths = selection.ids.size > 1 && selection.ids.has(path) ? selection.ids : new Set([path]);
     return entries.filter((e) => paths.has(e.path));
   };
+  // Inside an archive only subtitles go anywhere: they are read out of it when added (D59).
+  const inArchive = listing?.inArchive === true;
   const dragItemsFor = (path: string): DragItem[] =>
     entriesFor(path)
-      .filter((e) => e.kind === "directory" || e.kind === "video" || e.kind === "subtitle")
+      .filter((e) => (inArchive ? e.kind === "subtitle" : e.kind === "directory" || e.kind === "video" || e.kind === "subtitle"))
       .map((e) => ({ path: e.path, name: e.name, kind: e.kind as DragKind }));
   const selectedCount = selection.ids.size > 0 ? selection.ids.size : cursor !== null ? 1 : 0;
 
@@ -169,8 +171,8 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
   };
   // Enter and double-click: a folder opens, a video goes into the list with the selected videos.
   const openOrAdd = (entry: FolderEntry) => {
-    if (entry.kind === "directory") state.openEntry(entry);
-    else if (entry.kind === "video") addToList(entriesFor(entry.path).filter((e) => e.kind === "video"));
+    if (opensLikeFolder(entry)) state.openEntry(entry);
+    else if (entry.kind === "video" && !inArchive) addToList(entriesFor(entry.path).filter((e) => e.kind === "video"));
   };
   const copyPaths = async (paths: string[]) => {
     try {
@@ -199,7 +201,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
   // A row that left the folder while the menu was open gets no actions.
   const menuEntries = menuPath !== null && existing.has(menuPath) ? entriesFor(menuPath) : [];
   const menuSubtitles = menuEntries.filter((e) => e.kind === "subtitle");
-  const menuForList = menuEntries.filter((e) => e.kind === "video" || e.kind === "directory");
+  const menuForList = inArchive ? [] : menuEntries.filter((e) => e.kind === "video" || e.kind === "directory");
   const openTarget = targets.files.find((f) => f.path === targets.openFile);
   const menuSuggested = menuSubtitles.length > 0 ? suggestions.get(menuSubtitles[0].path) : undefined;
 
@@ -334,6 +336,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                   onSelect={(mods) => choose(entry.path, mods)}
                   onOpen={() => openOrAdd(entry)}
                   getDragItems={() => dragItemsFor(entry.path)}
+                  inArchive={inArchive}
                   fitsOpenFile={targets.openFile !== null && suggestions.get(entry.path) === targets.openFile}
                   status={entryStatus(targets.status, entry)}
                 />
@@ -407,7 +410,13 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
           <ContextMenuSeparator />
           <ContextMenuItem
             disabled={menuEntries.length === 0 || !listing.canTrash}
-            title={listing.canTrash ? "Restore from the Recycle Bin if needed" : "Network folders have no Recycle Bin"}
+            title={
+              listing.canTrash
+                ? "Restore from the Recycle Bin if needed"
+                : listing.inArchive
+                  ? "Entries inside archives cannot be removed"
+                  : "Network folders have no Recycle Bin"
+            }
             className="text-destructive focus:text-destructive"
             onSelect={() => void state.trash(menuEntries)}
           >
@@ -602,9 +611,11 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
             title={
               listing === null
                 ? undefined
-                : listing.watching
-                  ? "Updates by itself when files change here"
-                  : "Changes here are not picked up automatically · use Refresh"
+                : listing.inArchive
+                  ? "A ZIP archive: browse it and add its subtitles to files; nothing in it can be changed"
+                  : listing.watching
+                    ? "Updates by itself when files change here"
+                    : "Changes here are not picked up automatically · use Refresh"
             }
           >
             {listing?.truncated
@@ -613,13 +624,13 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                 ? `${entries.length} ${entries.length === 1 ? "entry" : "entries"}${isFiltered || state.filter ? " · filtered" : ""}`
                 : ""}
             {selectedCount > 1 ? ` · ${selectedCount} selected` : ""}
-            {listing !== null && !listing.watching ? " · manual refresh" : ""}
+            {listing === null ? "" : listing.inArchive ? " · in archive, read only" : listing.watching ? "" : " · manual refresh"}
           </span>
           <Button
             variant="ghost"
             size="icon-sm"
             className="h-6 w-6"
-            disabled={listing === null}
+            disabled={listing === null || listing.inArchive}
             onClick={() => listing && targets.addToList([listing.path])}
             aria-label="Add this folder"
             title="Add this folder to the list, with its subfolders"

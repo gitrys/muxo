@@ -75,7 +75,7 @@ pub struct SubtitleTags {
 }
 
 impl SubtitleTags {
-    fn of(name: &str) -> Self {
+    pub(crate) fn of(name: &str) -> Self {
         let info = sidecar::read_name(name);
         Self {
             language: info.language,
@@ -95,6 +95,8 @@ pub struct Listing {
     pub entries: Vec<FolderEntry>,
     /// More than [`MAX_ENTRIES`] were there; only the first are listed.
     pub truncated: bool,
+    /// A folder inside a ZIP archive (D59): read only.
+    pub in_archive: bool,
 }
 
 /// The folder `rel` inside `root`, and `rel` written the same way every time. `rel` comes from the
@@ -183,6 +185,7 @@ pub fn list(root: &Path, folder: &Path) -> Result<Listing, AppError> {
         path: folder.to_string_lossy().into_owned(),
         entries,
         truncated,
+        in_archive: false,
     })
 }
 

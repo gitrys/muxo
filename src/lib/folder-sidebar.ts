@@ -206,3 +206,14 @@ export function trashMessage(result: TrashResult): { text: string; tone: "info" 
   }
   return { text: parts.join(" "), tone: result.failed.length > 0 ? "warning" : "info" };
 }
+
+/** Opens like a folder: a folder, or a ZIP archive (D59); RAR and 7z not yet. */
+export function opensLikeFolder(entry: Pick<FolderEntry, "kind" | "name">): boolean {
+  return entry.kind === "directory" || (entry.kind === "archive" && /\.zip$/i.test(entry.name));
+}
+
+/** Why an archive does not open, for its tooltip; null for one that does. */
+export function archiveHint(entry: Pick<FolderEntry, "kind" | "name">): string | null {
+  if (entry.kind !== "archive" || opensLikeFolder(entry)) return null;
+  return "RAR and 7z can't be opened yet";
+}
