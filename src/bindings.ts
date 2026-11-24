@@ -82,6 +82,18 @@ export const commands = {
 	 *  longer fits; the new proposals arrive with `LibraryChanged`.
 	 */
 	applyEdits: (source: string, targets: string[], options?: InvokeOptions) => typedError<EditsApplied, AppError>(__TAURI_INVOKE("apply_edits", { source, targets }, options)),
+	/**
+	 *  Drops the user's changes to each of `paths` as one step of the history (D63), e.g. from the
+	 *  file list's menu. Files in a remux are left out with the reason.
+	 */
+	revertAllEdits: (paths: string[], options?: InvokeOptions) => typedError<EditsApplied, AppError>(__TAURI_INVOKE("revert_all_edits", { paths }, options)),
+	/**
+	 *  Takes the user's last change back (D63), across all files; refused while one of its files is
+	 *  in a remux. The new proposals arrive with `LibraryChanged`.
+	 */
+	undoChange: (options?: InvokeOptions) => typedError<HistoryStepped, AppError>(__TAURI_INVOKE("undo_change", undefined, options)),
+	/**  Makes the change taken back last again (D63); refused while one of its files is in a remux. */
+	redoChange: (options?: InvokeOptions) => typedError<HistoryStepped, AppError>(__TAURI_INVOKE("redo_change", undefined, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -665,6 +677,31 @@ export type ForcedByCues = {
 	minReference: number,
 };
 
+/**  What the buttons say: the change an undo or a redo would take back or make again. */
+export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
+
+/**  What the buttons say: the change an undo or a redo would take back or make again. */
+export type HistoryState_Deserialize = {
+	undo?: string | null,
+	redo?: string | null,
+};
+
+/**  What the buttons say: the change an undo or a redo would take back or make again. */
+export type HistoryState_Serialize = {
+	undo: string | null,
+	redo: string | null,
+};
+
+/**  What an undo or a redo did. */
+export type HistoryStepped = {
+	/**  The change taken back or made again. */
+	label: string,
+	/**  The files it changed, in the order of the step. */
+	paths: string[],
+	/**  Files it left out, with the reason (no longer listed, other tracks now). */
+	skipped: SkippedPath[],
+};
+
 export type Job = Job_Serialize | Job_Deserialize;
 
 export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | 
@@ -899,6 +936,8 @@ export type LibrarySnapshot_Deserialize = {
 	rulesNotice?: string | null,
 	/**  Channel counts and subtitle codecs without a name, new since the last notice (D46). */
 	newUnnamed: SeenValue[],
+	/**  What undo and redo would change (D63). */
+	history: HistoryState_Deserialize,
 };
 
 export type LibrarySnapshot_Serialize = {
@@ -909,6 +948,8 @@ export type LibrarySnapshot_Serialize = {
 	rulesNotice: string | null,
 	/**  Channel counts and subtitle codecs without a name, new since the last notice (D46). */
 	newUnnamed: SeenValue[],
+	/**  What undo and redo would change (D63). */
+	history: HistoryState_Serialize,
 };
 
 /**  From which level on messages are written (D33). */

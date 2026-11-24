@@ -17,6 +17,21 @@ impl Library {
         paths: &[String],
         language: Option<LanguageTag>,
     ) -> usize {
+        let names: Vec<String> = self
+            .files
+            .iter()
+            .filter(|f| paths.contains(&f.path))
+            .map(|f| f.name.clone())
+            .collect();
+        let before = self.before_change(
+            format!(
+                "Original language {} · {}",
+                language_words(language.as_ref()),
+                history::files_words(&names)
+            ),
+            paths,
+            None,
+        );
         let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let mut changed = Vec::new();
         for file in self
@@ -43,6 +58,7 @@ impl Library {
                 Ok(())
             });
         }
+        self.record(before);
         changed.len()
     }
 
@@ -50,6 +66,36 @@ impl Library {
     /// It applies to every listed episode without its own setting, and to episodes added later.
     /// Returns how many listed files belong to the series.
     pub fn set_series_language(&mut self, key: &str, language: Option<LanguageTag>) -> usize {
+        let name = self
+            .files
+            .iter()
+            .find_map(|f| {
+                f.series
+                    .as_ref()
+                    .filter(|s| s.key == key)
+                    .map(|s| s.name.clone())
+            })
+            .unwrap_or_else(|| key.to_owned());
+        let before = self.before_change(
+            format!(
+                "Series language {} · {name}",
+                language_words(language.as_ref())
+            ),
+            &[],
+            Some(key),
+        );
+        let count = self.apply_series_language(key, language).len();
+        self.record(before);
+        count
+    }
+
+    /// Sets the series language without a step of the history (also for undo and redo, D63);
+    /// returns the listed episodes.
+    pub(super) fn apply_series_language(
+        &mut self,
+        key: &str,
+        language: Option<LanguageTag>,
+    ) -> Vec<String> {
         match &language {
             Some(language) => {
                 self.series_languages
@@ -87,6 +133,11 @@ impl Library {
             };
             Ok(())
         });
-        episodes.len()
+        episodes
     }
+}
+
+/// "EN", or "none" for a language cleared, in the name of a step (D63).
+fn language_words(language: Option<&LanguageTag>) -> String {
+    language.map_or_else(|| "none".to_owned(), |l| l.as_str().to_uppercase())
 }

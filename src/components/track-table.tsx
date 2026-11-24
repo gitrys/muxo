@@ -14,12 +14,15 @@ import {
   Info,
   Link2,
   Pencil,
+  Redo2,
   RotateCcw,
   Trash2,
   TriangleAlert,
+  Undo2,
 } from "lucide-react";
 import type {
   Decision_Serialize,
+  HistoryState_Serialize,
   ExternalSource_Serialize,
   FlagStyle,
   MoveDirection,
@@ -37,6 +40,7 @@ import { LINKED_FRAME, markLinked, revealedStart } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
+import type { HistoryAction } from "@/lib/history";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and channels or cues below, issue #1), language (with
@@ -108,6 +112,9 @@ type TrackTableProps = {
   onMove: (trackId: number, direction: MoveDirection) => void;
   /** Opens the dialog that applies the changes to files with the same tracks (D62). */
   onApplyToOthers?: () => void;
+  /** What undo and redo would change, across all files (D63); without it no buttons. */
+  history?: HistoryState_Serialize;
+  onHistory?: (action: HistoryAction) => void;
   /** While the file waits for or is in a remux (Inventar 3.10): shown, but not usable. */
   locked?: boolean;
   /** The removed tracks start collapsed (setting, D32); a click on their group toggles them. */
@@ -142,6 +149,8 @@ export function TrackTable({
   onRevert,
   onMove,
   onApplyToOthers,
+  history,
+  onHistory,
   locked = false,
   removedCollapsed = false,
   flagStyle = "letters",
@@ -230,7 +239,13 @@ export function TrackTable({
     // it says why (FileRemuxNotice).
     <FlagStyleContext.Provider value={flagStyle}>
     <div className={cn("flex min-w-fit flex-col", locked && "opacity-60")} inert={locked}>
-      <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} onApplyToOthers={onApplyToOthers} />
+      <ProposalSummary
+        proposal={proposal}
+        onRevertAll={() => onRevert(null)}
+        onApplyToOthers={onApplyToOthers}
+        history={history}
+        onHistory={onHistory}
+      />
       <div
         role="table"
         aria-label={`Tracks of ${fileName}`}
@@ -338,10 +353,14 @@ function ProposalSummary({
   proposal,
   onRevertAll,
   onApplyToOthers,
+  history,
+  onHistory,
 }: {
   proposal: Proposal_Serialize;
   onRevertAll: () => void;
   onApplyToOthers?: () => void;
+  history?: HistoryState_Serialize;
+  onHistory?: (action: HistoryAction) => void;
 }) {
   return (
     <div className="flex flex-col gap-1 border-b px-4 py-2 text-xs">
@@ -361,6 +380,34 @@ function ProposalSummary({
             ? "No changes by you"
             : `${proposal.editCount} ${proposal.editCount === 1 ? "change" : "changes"} by you`}
         </span>
+        {history && onHistory && (
+          <span className="flex items-center">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="h-7 w-7"
+              aria-label={history.undo === null ? "Undo" : `Undo: ${history.undo}`}
+              aria-keyshortcuts="Control+Z"
+              title={history.undo === null ? "Nothing to undo" : `Undo: ${history.undo} (Ctrl+Z)`}
+              disabled={history.undo === null}
+              onClick={() => onHistory("undo")}
+            >
+              <Undo2 aria-hidden />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="h-7 w-7"
+              aria-label={history.redo === null ? "Redo" : `Redo: ${history.redo}`}
+              aria-keyshortcuts="Control+Y Control+Shift+Z"
+              title={history.redo === null ? "Nothing to redo" : `Redo: ${history.redo} (Ctrl+Y)`}
+              disabled={history.redo === null}
+              onClick={() => onHistory("redo")}
+            >
+              <Redo2 aria-hidden />
+            </Button>
+          </span>
+        )}
         <Button
           size="sm"
           variant="outline"

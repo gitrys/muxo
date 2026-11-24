@@ -85,6 +85,21 @@ export const FILE_LIST_SHORTCUTS: readonly Shortcut<FileListAction>[] = [
   },
 ];
 
+/** Undo and redo of the user's changes in the Main tab (D63). */
+export type HistoryAction = "undo" | "redo";
+
+export const HISTORY_SHORTCUTS: readonly Shortcut<HistoryAction>[] = [
+  { action: "undo", keys: [{ key: "z", ctrl: true }], description: "Undo the last change to the tracks or a language" },
+  {
+    action: "redo",
+    keys: [
+      { key: "y", ctrl: true },
+      { key: "z", ctrl: true, shift: true },
+    ],
+    description: "Redo the change undone last",
+  },
+];
+
 /** One line of the overview: keys (or a click) and what they do. */
 export type OverviewLine = { keys: string[][]; description: string };
 
@@ -97,6 +112,11 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
   {
     area: "Tabs",
     lines: [{ keys: [["←"], ["→"]], description: "Switch between Main and Settings (when a tab has the focus)" }],
+  },
+  {
+    // Across all files, also when the list has no focus; not in text fields, dialogs or menus.
+    area: "Main tab",
+    lines: linesOf(HISTORY_SHORTCUTS),
   },
   {
     area: "File list",

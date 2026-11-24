@@ -12,10 +12,17 @@ import {
   type TrackChange_Deserialize,
 } from "@/bindings";
 import { mergeAdded } from "@/lib/season-subtitles";
+import { describeStepped, type HistoryAction } from "@/lib/history";
 import { describeApplied } from "@/lib/same-tracks";
 import { showToast } from "@/lib/toasts";
 
-const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null, newUnnamed: [] };
+const EMPTY: LibrarySnapshot_Serialize = {
+  files: [],
+  warning: null,
+  rulesNotice: null,
+  newUnnamed: [],
+  history: { undo: null, redo: null },
+};
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -267,6 +274,38 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Drops the user's changes to several files as one step of the history (D63). */
+  const revertAllEdits = useCallback(async (paths: string[]) => {
+    setError(null);
+    try {
+      const result = await commands.revertAllEdits(paths);
+      if (result.status === "error") setError(result.error.message);
+      else if (result.data.skipped.length > 0) showToast(describeLeftOut(result.data.skipped), "warning");
+    } catch (e: unknown) {
+      setError(`Reverting the changes failed: ${String(e)}`);
+    }
+  }, []);
+
+  /**
+   * Undoes or redoes the last change (D63), with a message; resolves to the files it changed, so
+   * the window can show the first one, or `null` when nothing happened.
+   */
+  const stepHistory = useCallback(async (action: HistoryAction): Promise<string[] | null> => {
+    setError(null);
+    try {
+      const result = await (action === "undo" ? commands.undoChange() : commands.redoChange());
+      if (result.status === "error") {
+        setError(result.error.message);
+        return null;
+      }
+      showToast(describeStepped(result.data, action), result.data.skipped.length > 0 ? "warning" : "info");
+      return result.data.paths;
+    } catch (e: unknown) {
+      setError(`${action === "undo" ? "Undo" : "Redo"} failed: ${String(e)}`);
+      return null;
+    }
+  }, []);
+
   /** Applies the changes to `source` (`changes` of them) to `targets` with the same tracks (D62). */
   const applyEdits = useCallback(async (source: string, targets: string[], changes: number) => {
     setError(null);
@@ -378,6 +417,7 @@ export function useLibrary() {
     warning: snapshot.warning,
     rulesNotice: snapshot.rulesNotice,
     newUnnamed: snapshot.newUnnamed,
+    history: snapshot.history,
     dismissNewUnnamed,
     error,
     addPaths,
@@ -392,6 +432,8 @@ export function useLibrary() {
     moveTrack,
     revertEdits,
     applyEdits,
+    revertAllEdits,
+    stepHistory,
     revealFile,
     addSubtitles,
     addSubtitleFiles,
@@ -399,4 +441,9 @@ export function useLibrary() {
     addSubtitlesToEpisodes,
     removeSubtitle,
   };
+}
+
+/** "Left out: b.mkv (Waits for or is in a remux)". */
+function describeLeftOut(skipped: { path: string; reason: string }[]): string {
+  return `Left out: ${skipped.map((s) => `${fileName(s.path)} (${s.reason})`).join("; ")}`;
 }

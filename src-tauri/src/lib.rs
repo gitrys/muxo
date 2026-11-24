@@ -17,7 +17,9 @@ use muxo_core::folders::{
 };
 use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
-use muxo_core::library::{self, EditsApplied, LayoutCheck, Library, LibrarySnapshot};
+use muxo_core::library::{
+    self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot,
+};
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::quick_edit::{self, QuickEditKind};
@@ -670,13 +672,45 @@ fn apply_edits(
     source: String,
     targets: Vec<String>,
 ) -> Result<EditsApplied, AppError> {
-    let mut locked = Vec::new();
+    let (free, locked) = split_locked(&jobs, targets);
+    let mut outcome = library::lock(&library).apply_edits(&source, &free)?;
+    outcome.skipped.extend(locked);
+    if outcome.applied > 0 {
+        send_library(&app);
+    }
+    Ok(outcome)
+}
+
+/// Drops the user's changes to each of `paths` as one step of the history (D63), e.g. from the
+/// file list's menu. Files in a remux are left out with the reason.
+#[tauri::command]
+#[specta::specta]
+fn revert_all_edits(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    paths: Vec<String>,
+) -> Result<EditsApplied, AppError> {
+    let (free, skipped) = split_locked(&jobs, paths);
+    let reverted = library::lock(&library).revert_all_edits(&free);
+    if reverted > 0 {
+        send_library(&app);
+    }
+    Ok(EditsApplied {
+        applied: u32::try_from(reverted).unwrap_or(u32::MAX),
+        skipped,
+    })
+}
+
+/// The paths not in a remux, and those that are, with the reason.
+fn split_locked(jobs: &Jobs, paths: Vec<String>) -> (Vec<String>, Vec<SkippedPath>) {
     let mut free = Vec::new();
-    for target in targets {
-        match jobs.ensure_not_remuxing(&target) {
-            Ok(()) => free.push(target),
+    let mut locked = Vec::new();
+    for path in paths {
+        match jobs.ensure_not_remuxing(&path) {
+            Ok(()) => free.push(path),
             Err(e) => locked.push(SkippedPath {
-                path: target,
+                path,
                 reason: match e {
                     AppError::InvalidState(_) => "Waits for or is in a remux".to_owned(),
                     other => other.to_string(),
@@ -684,12 +718,46 @@ fn apply_edits(
             }),
         }
     }
-    let mut outcome = library::lock(&library).apply_edits(&source, &free)?;
-    outcome.skipped.extend(locked);
-    if outcome.applied > 0 {
-        send_library(&app);
+    (free, locked)
+}
+
+/// Takes the user's last change back (D63), across all files; refused while one of its files is
+/// in a remux. The new proposals arrive with `LibraryChanged`.
+#[tauri::command]
+#[specta::specta]
+fn undo_change(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+) -> Result<HistoryStepped, AppError> {
+    step_history(&app, &library, &jobs, Direction::Undo)
+}
+
+/// Makes the change taken back last again (D63); refused while one of its files is in a remux.
+#[tauri::command]
+#[specta::specta]
+fn redo_change(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+) -> Result<HistoryStepped, AppError> {
+    step_history(&app, &library, &jobs, Direction::Redo)
+}
+
+fn step_history(
+    app: &AppHandle,
+    library: &SharedLibrary,
+    jobs: &Jobs,
+    direction: Direction,
+) -> Result<HistoryStepped, AppError> {
+    let mut guard = library::lock(library);
+    for path in guard.history_paths(direction) {
+        jobs.ensure_not_remuxing(&path)?;
     }
-    Ok(outcome)
+    let stepped = guard.step_history(direction)?;
+    drop(guard);
+    send_library(app);
+    Ok(stepped)
 }
 
 /// Shows a listed file in the system's file manager.
@@ -1818,6 +1886,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             revert_edits,
             same_tracks,
             apply_edits,
+            revert_all_edits,
+            undo_change,
+            redo_change,
             rules,
             set_rules,
             reset_rules,

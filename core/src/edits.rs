@@ -365,6 +365,14 @@ impl FileEdits {
         Ok(copy)
     }
 
+    /// Drops the changes to tracks `tracks` no longer has (an added subtitle removed since).
+    pub fn keep_known(&mut self, tracks: &[Track]) {
+        let known = |id: &u32| tracks.iter().any(|t| t.id == *id);
+        self.tracks.retain(|id, _| known(id));
+        self.order.retain(known);
+        self.forget_if_empty();
+    }
+
     /// Every value the user set, as (track ID, the change that sets it).
     pub fn changes(&self) -> Vec<(u32, TrackChange)> {
         self.tracks

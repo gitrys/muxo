@@ -30,7 +30,9 @@ use crate::tmdb::{Query, Target, TmdbFound};
 
 mod done;
 mod edits;
+mod history;
 pub use edits::{EditsApplied, LayoutCheck};
+pub use history::{Direction, HistoryState, HistoryStepped, MAX_STEPS};
 mod languages;
 mod load;
 mod subtitles;
@@ -346,6 +348,8 @@ pub struct LibrarySnapshot {
     pub rules_notice: Option<String>,
     /// Channel counts and subtitle codecs without a name, new since the last notice (D46).
     pub new_unnamed: Vec<SeenValue>,
+    /// What undo and redo would change (D63).
+    pub history: HistoryState,
 }
 
 /// Size and modification time of a file when it was analysed; a different value on start means
@@ -399,6 +403,8 @@ pub struct Library {
     /// Channel counts and subtitle codecs the rules have no name for, seen by an analysis for the
     /// first time (D46); told to the user until dismissed.
     new_unnamed: Vec<SeenValue>,
+    /// The user's changes to take back and make again (D63); in memory only.
+    history: history::History,
 }
 
 impl Library {
@@ -453,6 +459,7 @@ impl Library {
             warning: self.warning.clone(),
             rules_notice: self.rules_notice.clone(),
             new_unnamed: self.new_unnamed.clone(),
+            history: self.history.state(),
         }
     }
 

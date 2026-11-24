@@ -1351,3 +1351,223 @@ fn an_applied_change_the_rules_give_there_anyway_is_dropped() {
     assert!(kept_in_b(&library));
     assert_eq!(edit_count(&library, &b), 0, "no change of the user's in b");
 }
+
+// --- Undo and redo (D63) --------------------------------------------------------------------------
+
+use muxo_core::library::{Direction, MAX_STEPS};
+
+/// Two copies of the German film, analysed, in a library loaded from `dir`.
+fn two_films(dir: &Path) -> (Library, PathBuf, PathBuf) {
+    let media = dir.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let [a, b] = ["a.mkv", "b.mkv"].map(|name| media.join(name));
+    fs::copy(fixture("movies/test-de-movie.mkv"), &a).unwrap();
+    fs::copy(fixture("movies/test-de-movie.mkv"), &b).unwrap();
+    add_and_analyze(dir, &[a.clone(), b.clone()]);
+    let (library, _) = Library::load(open(dir)).unwrap();
+    (library, a, b)
+}
+
+#[test]
+fn track_changes_are_undone_and_redone_across_files() {
+    let dir = TempDir::new("history-tracks");
+    let (mut library, a, b) = two_films(&dir.0);
+    library
+        .edit_track(&key(&a), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&key(&b), 5, TrackChange::Default(Some(false)))
+        .unwrap();
+    assert_eq!(
+        library.history().undo.as_deref(),
+        Some("Change subtitle track 2 · b.mkv")
+    );
+
+    // One history across the files: the last change first, wherever it was.
+    let stepped = library.step_history(Direction::Undo).unwrap();
+    assert_eq!(stepped.paths, [key(&b)]);
+    assert_eq!(edit_count(&library, &b), 0);
+    assert_eq!(edit_count(&library, &a), 1);
+    library.step_history(Direction::Undo).unwrap();
+    assert_eq!(edit_count(&library, &a), 0);
+    assert_eq!(library.history().undo, None);
+    assert!(matches!(
+        library.step_history(Direction::Undo),
+        Err(AppError::InvalidState(_))
+    ));
+
+    library.step_history(Direction::Redo).unwrap();
+    assert_eq!(edit_count(&library, &a), 1);
+    assert_eq!(
+        library.history().redo.as_deref(),
+        Some("Change subtitle track 2 · b.mkv")
+    );
+    // A new change ends the steps forward.
+    library.move_track(&key(&a), 3, MoveDirection::Up).unwrap();
+    assert_eq!(library.history().redo, None);
+    assert_eq!(
+        library.history().undo.as_deref(),
+        Some("Move audio track 3 · a.mkv")
+    );
+    drop(library);
+
+    // Undone values are saved like changes by hand; the steps end with the app.
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(edit_count(&library, &a), 2);
+    assert_eq!(edit_count(&library, &b), 0);
+    assert_eq!(library.snapshot().history.undo, None);
+}
+
+#[test]
+fn a_change_that_changes_nothing_is_no_step() {
+    let dir = TempDir::new("history-nothing");
+    let (mut library, a, _) = two_films(&dir.0);
+    // The rules keep the German audio track already; the first kept audio track stays first.
+    library
+        .edit_track(&key(&a), 1, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library.move_track(&key(&a), 1, MoveDirection::Up).unwrap();
+    library.revert_edits(&key(&a), None).unwrap();
+    assert_eq!(library.history().undo, None);
+}
+
+#[test]
+fn applying_reverting_several_and_an_original_language_are_one_step_each() {
+    let dir = TempDir::new("history-groups");
+    let (mut library, a, b) = two_films(&dir.0);
+    library
+        .edit_track(&key(&a), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&key(&b), 5, TrackChange::Default(Some(false)))
+        .unwrap();
+    library.apply_edits(&key(&a), &[key(&b)]).unwrap();
+    assert_eq!(
+        library.history().undo.as_deref(),
+        Some("Apply 1 change to 1 file")
+    );
+    library.step_history(Direction::Undo).unwrap();
+    // b has its own change again.
+    let own = proposal_of(&library, &b);
+    assert!(
+        own.tracks
+            .iter()
+            .find(|t| t.id == 5)
+            .unwrap()
+            .default
+            .manual
+    );
+
+    library.revert_all_edits(&[key(&a), key(&b)]);
+    assert_eq!(
+        library.history().undo.as_deref(),
+        Some("Revert all changes · 2 files")
+    );
+    assert_eq!(edit_count(&library, &a) + edit_count(&library, &b), 0);
+    let stepped = library.step_history(Direction::Undo).unwrap();
+    assert_eq!(stepped.paths.len(), 2);
+    assert_eq!(edit_count(&library, &a), 1);
+    assert_eq!(edit_count(&library, &b), 1);
+
+    library.set_original_language(&[key(&a), key(&b)], Some(lang("en")));
+    assert_eq!(
+        library.history().undo.as_deref(),
+        Some("Original language EN · 2 files")
+    );
+    library.step_history(Direction::Undo).unwrap();
+    assert_eq!(file_of(&library, &a).original_language, None);
+    assert_eq!(file_of(&library, &b).original_language, None);
+}
+
+#[test]
+fn a_series_language_is_undone_without_touching_the_episodes_changes() {
+    let dir = TempDir::new("history-series");
+    let files = episodes(&dir.0);
+    add_and_analyze(&dir.0, &files);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let series = file_of(&library, &files[0]).series.unwrap().key;
+    library.set_series_language(&series, Some(lang("ja")));
+    assert!(
+        library
+            .history()
+            .undo
+            .is_some_and(|label| label.starts_with("Series language JA"))
+    );
+    library
+        .edit_track(
+            &key(&files[1]),
+            1,
+            TrackChange::Name(Some("Kept".to_owned())),
+        )
+        .unwrap();
+    // The name is not undone here: undoing the series language must not take it.
+    let name_step = library.step_history(Direction::Undo).unwrap();
+    assert_eq!(name_step.paths, [key(&files[1])]);
+    library.step_history(Direction::Redo).unwrap();
+    // Now the series language is the second step back: skip over the name by redoing it later.
+    library.step_history(Direction::Undo).unwrap();
+    library.step_history(Direction::Undo).unwrap();
+    assert_eq!(file_of(&library, &files[0]).series_language, None);
+    library.step_history(Direction::Redo).unwrap();
+    assert_eq!(
+        file_of(&library, &files[1]).series_language,
+        Some(lang("ja"))
+    );
+    library.step_history(Direction::Redo).unwrap();
+    assert_eq!(edit_count(&library, &files[1]), 1);
+    drop(library);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        file_of(&library, &files[0]).series_language,
+        Some(lang("ja"))
+    );
+    assert_eq!(edit_count(&library, &files[1]), 1);
+}
+
+#[test]
+fn an_undo_leaves_out_files_gone_or_with_other_tracks() {
+    let dir = TempDir::new("history-gone");
+    let (mut library, a, b) = two_films(&dir.0);
+    library
+        .edit_track(&key(&a), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library.remove(&[key(&a)]);
+    let stepped = library.step_history(Direction::Undo).unwrap();
+    assert!(stepped.paths.is_empty());
+    assert_eq!(stepped.skipped[0].reason, "No longer in the list");
+
+    // b changes twice, then becomes another film with other tracks.
+    library
+        .edit_track(&key(&b), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&key(&b), 5, TrackChange::Default(Some(false)))
+        .unwrap();
+    fs::copy(fixture("movies/test-fr-movie.mkv"), &b).unwrap();
+    let to_analyze = library.reanalyze(&[key(&b)]);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    let mut library = library.into_inner().unwrap();
+    let stepped = library.step_history(Direction::Undo).unwrap();
+    assert_eq!(stepped.skipped[0].reason, "Its tracks changed since");
+    assert_eq!(edit_count(&library, &b), 0);
+}
+
+#[test]
+fn the_history_keeps_the_last_steps_only() {
+    let dir = TempDir::new("history-limit");
+    let (mut library, a, _) = two_films(&dir.0);
+    for i in 0..=MAX_STEPS {
+        library
+            .edit_track(&key(&a), 1, TrackChange::Name(Some(format!("Name {i}"))))
+            .unwrap();
+    }
+    for _ in 0..MAX_STEPS {
+        library.step_history(Direction::Undo).unwrap();
+    }
+    assert_eq!(library.history().undo, None);
+    // The first change is beyond the limit: its name stays.
+    let proposal = proposal_of(&library, &a);
+    let name = &proposal.tracks.iter().find(|t| t.id == 1).unwrap().name;
+    assert_eq!(name.value.as_deref(), Some("Name 0"));
+}

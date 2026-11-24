@@ -222,6 +222,8 @@ impl Library {
                 rules: Arc::new(rules),
                 rules_notice,
                 new_unnamed: Vec::new(),
+                // The steps end with the app (D63).
+                history: history::History::default(),
             },
             to_analyze,
         ))

@@ -23,6 +23,7 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
+import { useHistoryKeys } from "@/hooks/use-history-keys";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -33,6 +34,7 @@ import { useAppearance } from "@/hooks/use-appearance";
 import { useServers } from "@/hooks/use-servers";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
+import type { HistoryAction } from "@/lib/history";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
@@ -184,6 +186,7 @@ export default function App() {
     moveTrack: (path, trackId, direction) => void library.moveTrack(path, trackId, direction),
     revertEdits: (path, trackId) => void library.revertEdits(path, trackId),
     applyEditsToOthers: setApplyFrom,
+    stepHistory: (action) => void stepHistory(action),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),
@@ -202,9 +205,8 @@ export default function App() {
     remux: (paths) => void remux.remux(paths),
     quickEdit: setQuickEditFor,
     reanalyze: (paths) => void library.reanalyzeFiles(paths),
-    revert: (paths) => {
-      for (const path of paths) void library.revertEdits(path, null);
-    },
+    // One step of the history for all of them (D63).
+    revert: (paths) => void library.revertAllEdits(paths),
     remove: (paths) => void library.removeFiles(paths),
     originalLanguage: setLanguageFor,
     reveal: fileActions.reveal,
@@ -218,6 +220,16 @@ export default function App() {
     setSelectedPath(path);
     setSelection(next);
   }
+
+  // Undo and redo across all files (D63): afterwards the (first) file it changed is shown, so the
+  // change is seen where it happened.
+  const { stepHistory: stepLibraryHistory } = library;
+  async function stepHistory(action: HistoryAction) {
+    const paths = await stepLibraryHistory(action);
+    const shown = paths?.find((path) => files.some((f) => f.path === path));
+    if (shown !== undefined) changeSelection(shown, { ids: new Set(), anchor: shown });
+  }
+  useHistoryKeys(tab === "main", (action) => void stepHistory(action));
 
   /** Back from the settings to the track a link came from, if its file is still listed. */
   function goBack() {
@@ -553,6 +565,7 @@ export default function App() {
               quickLanguages={quickLanguages}
               analysing={analysing}
               actions={fileActions}
+              history={library.history}
               reveal={reveal !== null && reveal.path === selected?.path ? reveal.trackId : null}
               onRevealed={clearReveal}
             />

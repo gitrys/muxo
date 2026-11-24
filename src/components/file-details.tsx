@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { CircleAlert, FileQuestion, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
-import type { FlagStyle, LibraryFile_Serialize, MoveDirection, ReasonSource, TrackChange_Deserialize } from "@/bindings";
+import type {
+  FlagStyle,
+  HistoryState_Serialize,
+  LibraryFile_Serialize,
+  MoveDirection,
+  ReasonSource,
+  TrackChange_Deserialize,
+} from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { FileStatusLine } from "@/components/file-list";
 import {
@@ -20,6 +27,7 @@ import { countsLabel, keptTracks } from "@/lib/file-heading";
 import { formatSize } from "@/lib/folder-sidebar";
 import { sourceTarget } from "@/lib/reason-source";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+import type { HistoryAction } from "@/lib/history";
 import type { ReturnPoint } from "@/lib/linked";
 import type { RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
@@ -101,6 +109,8 @@ export type FileActions = {
   revertEdits: (path: string, trackId: number | null) => void;
   /** Applies the file's changes to files with the same tracks, chosen in a dialog (D62). */
   applyEditsToOthers: (path: string) => void;
+  /** Undo or redo of the last change, across all files (D63). */
+  stepHistory: (action: HistoryAction) => void;
   reanalyze: (path: string) => void;
   reveal: (path: string) => void;
   remove: (path: string) => void;
@@ -123,6 +133,8 @@ type FileDetailsProps = {
   quickLanguages: string[];
   analysing: boolean;
   actions: FileActions;
+  /** What undo and redo would change (D63). */
+  history: HistoryState_Serialize;
   /** The track to show again after a link into the settings (D54 addendum). */
   reveal: number | null;
   onRevealed: () => void;
@@ -142,6 +154,7 @@ export function FileDetails({
   quickLanguages,
   analysing,
   actions,
+  history,
   reveal,
   onRevealed,
 }: FileDetailsProps) {
@@ -297,6 +310,8 @@ export function FileDetails({
         onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
         onRevert={(trackId) => actions.revertEdits(file.path, trackId)}
         onApplyToOthers={() => actions.applyEditsToOthers(file.path)}
+        history={history}
+        onHistory={actions.stepHistory}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
@@ -327,6 +342,8 @@ type FileContentProps = {
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
   onApplyToOthers: () => void;
+  history: HistoryState_Serialize;
+  onHistory: (action: HistoryAction) => void;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   reveal: number | null;
@@ -343,6 +360,8 @@ function FileContent({
   onRevert,
   onMove,
   onApplyToOthers,
+  history,
+  onHistory,
   onRemoveExternal,
   onOpenSource,
   reveal,
@@ -401,6 +420,8 @@ function FileContent({
           onRevert={onRevert}
           onMove={onMove}
           onApplyToOthers={onApplyToOthers}
+          history={history}
+          onHistory={onHistory}
           locked={locked}
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}

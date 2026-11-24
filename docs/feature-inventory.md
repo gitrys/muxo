@@ -51,7 +51,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | Behalten/Entfernen in 3c-2a (D23); Reihenfolge von Hand (Pfeile, Alt+↑/↓) in 3c-2b-2; Ziehen mit der Maus später |
 | 3.7 | „Why these values?“: Erklärung, welche Regel einen Wert gesetzt hat | `track-why.tsx` | MVP | Umgesetzt in 3a: Jede Entscheidung trägt ihre Begründung, „Why“ je Spurzeile (D22); je Wert neben der Änderung, mit Link zur verantwortlichen Einstellung (D53-Nachtrag, D54) |
 | 3.8 | Alle Änderungen einer Datei zurücksetzen (Revert) | `queue-row-menu.tsx`, `use-session-revert-handler.ts` | MVP | Revert je Datei und je Spur in 3c-2a (D23) |
-| 3.9 | Undo/Redo von Spuränderungen (Strg+Z, Strg+Y) | `undo-last-mutation`, `redo-last-mutation` | Später | Ohne Undo bleibt nur Revert der ganzen Datei |
+| 3.9 | Undo/Redo von Spuränderungen (Strg+Z, Strg+Y) | `undo-last-mutation`, `redo-last-mutation` | Später | Umgesetzt (D63): eine Historie über alle Dateien im Speicher, Knöpfe vor „Revert all changes“, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z; ohne hinzugefügte Untertitel |
 | 3.10 | Spuränderungen gesperrt, solange die Datei geremuxt wird | `video-inspector.tsx` | MVP | In 4a: Spuränderungen, Verschieben, Zurücksetzen und Re-analyse gesperrt, solange die Datei auf den Remux wartet oder geremuxt wird; Backend lehnt ab, Tabelle `inert` mit Hinweis (D27) |
 
 ## 4. TMDB und Originalsprache

@@ -15,6 +15,7 @@ impl Library {
             TrackChange::Name(Some(name)) => TrackChange::Name(Some(checked_name(&name)?)),
             other => other,
         };
+        let before = self.before_file_change(path, "Change", Some(id));
         let rules = Arc::clone(&self.rules);
         let file = self.listed_mut(path)?;
         let FileStatus::Ready { tracks, .. } = &file.status else {
@@ -48,6 +49,7 @@ impl Library {
             }
         }
         self.after_edit(path);
+        self.record(before);
         Ok(())
     }
 
@@ -60,6 +62,7 @@ impl Library {
         id: u32,
         direction: MoveDirection,
     ) -> Result<(), AppError> {
+        let before = self.before_file_change(path, "Move", Some(id));
         let file = self.listed_mut(path)?;
         let FileStatus::Ready { tracks, proposal } = &file.status else {
             return Err(AppError::InvalidState(format!(
@@ -90,18 +93,67 @@ impl Library {
         file.edits.set_order(tracks, kind, ids);
         // `after_edit` drops the order again if the rules give it anyway.
         self.after_edit(path);
+        self.record(before);
         Ok(())
     }
 
     /// Drops the user's changes to track `id` of `path`, or to the whole file (`None`).
     pub fn revert_edits(&mut self, path: &str, id: Option<u32>) -> Result<(), AppError> {
+        let before = match id {
+            Some(id) => self.before_file_change(path, "Revert", Some(id)),
+            None => self.before_file_change(path, "Revert all changes", None),
+        };
         let file = self.listed_mut(path)?;
         match id {
             Some(id) => file.edits.revert_track(id),
             None => file.edits = FileEdits::default(),
         }
         self.after_edit(path);
+        self.record(before);
         Ok(())
+    }
+
+    /// Drops the user's changes to each listed file among `paths`, as one step of the history
+    /// (D63); saved together. Returns how many files had changes.
+    pub fn revert_all_edits(&mut self, paths: &[String]) -> usize {
+        let rules = Arc::clone(&self.rules);
+        let names: Vec<String> = self
+            .files
+            .iter()
+            .filter(|f| paths.contains(&f.path) && !f.edits.is_empty())
+            .map(|f| f.name.clone())
+            .collect();
+        let before = self.before_change(
+            format!("Revert all changes · {}", history::files_words(&names)),
+            paths,
+            None,
+        );
+        let mut saved = Vec::new();
+        for file in self
+            .files
+            .iter_mut()
+            .filter(|f| paths.contains(&f.path) && !f.edits.is_empty())
+        {
+            file.edits = FileEdits::default();
+            file.notice = None;
+            file.remuxed = None;
+            file.tidy_order(&rules);
+            file.refresh_proposal(&rules);
+            saved.push(file.path.clone());
+        }
+        if !saved.is_empty() {
+            self.save(|t| {
+                for path in &saved {
+                    t.execute(
+                        "UPDATE library_files SET edits = NULL, remuxed = NULL WHERE path = ?1",
+                        [path],
+                    )?;
+                }
+                Ok(())
+            });
+        }
+        self.record(before);
+        saved.len()
     }
 
     /// After the changes of a listed file changed: new proposal, notice cleared, no longer
@@ -201,6 +253,12 @@ impl Library {
         targets: &[String],
     ) -> Result<EditsApplied, AppError> {
         let (tracks, edits) = self.edits_to_apply(source)?;
+        let others: Vec<String> = targets
+            .iter()
+            .filter(|t| t.as_str() != source)
+            .cloned()
+            .collect();
+        let before = self.before_change(String::new(), &others, None);
         let rules = Arc::clone(&self.rules);
         let mut saved: Vec<(String, Option<String>)> = Vec::new();
         let mut skipped: Vec<SkippedPath> = Vec::new();
@@ -241,6 +299,17 @@ impl Library {
                 Ok(())
             });
         }
+        let changes = edits.count();
+        let label = format!(
+            "Apply {changes} {} to {}",
+            if changes == 1 { "change" } else { "changes" },
+            if saved.len() == 1 {
+                "1 file".to_owned()
+            } else {
+                format!("{} files", saved.len())
+            },
+        );
+        self.record(before.with_label(label));
         Ok(EditsApplied {
             applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
             skipped,
