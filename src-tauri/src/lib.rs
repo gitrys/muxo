@@ -80,6 +80,9 @@ struct Subtitles(Option<Arc<SubtitleStore>>);
 /// Sends `LibraryChanged` (D36): at once for commands, at a bounded rate for background work.
 struct LibrarySender(Arc<Coalescer>);
 
+/// Saves the main window's place while it is moved or resized (D32), not only when it closes.
+struct WindowSaver(Coalescer);
+
 /// The favorite folders of the sidebar (D37), shared with the background reads.
 type SharedFavorites = Arc<Mutex<Favorites>>;
 
@@ -1359,16 +1362,24 @@ fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
     }
 }
 
-/// Saves where the window is, when it closes. A maximized window keeps the size and place it had
-/// before, to return to; a minimized one is not saved (its position is off screen then).
-fn save_window(window: &tauri::Window) {
-    let Some(settings) = window.try_state::<SharedSettings>() else {
+/// Saves where the main window is: when it closes, and shortly after it was moved or resized, so
+/// a hard end (crash, `tauri dev` rebuilding) keeps it too. A maximized window keeps the size and
+/// place it had before, to return to; a minimized one is not saved (its position is off screen
+/// then).
+fn save_window(app: &AppHandle) {
+    let (Some(window), Some(settings)) = (
+        app.get_webview_window(MAIN_WINDOW),
+        app.try_state::<SharedSettings>(),
+    ) else {
         return;
     };
+    // Asked before the lock of the settings is taken: these calls wait for the main thread, where
+    // synchronous commands may be waiting for that lock.
     if window.is_minimized().unwrap_or(false) {
         return;
     }
     let maximized = window.is_maximized().unwrap_or(false);
+    let current = window.outer_position().ok().zip(window.inner_size().ok());
     let mut settings = lock_settings(&settings);
     let state = match (maximized, settings.window()) {
         (true, Some(before)) => WindowState {
@@ -1376,7 +1387,7 @@ fn save_window(window: &tauri::Window) {
             ..before
         },
         _ => {
-            let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+            let Some((position, size)) = current else {
                 return;
             };
             WindowState {
@@ -1390,6 +1401,21 @@ fn save_window(window: &tauri::Window) {
     };
     if let Err(e) = settings.set_window(state) {
         log::warn!("The window position could not be saved: {e}");
+    }
+}
+
+/// While the window is dragged, its place is saved at most this often; the last place always.
+const WINDOW_SAVE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Starts the saver of the window's place. Without it the place is saved only on close.
+fn window_saver(app: &AppHandle) -> Option<WindowSaver> {
+    let app = app.clone();
+    match Coalescer::start("window", WINDOW_SAVE_INTERVAL, move || save_window(&app)) {
+        Ok(saver) => Some(WindowSaver(saver)),
+        Err(e) => {
+            log::warn!("The window position is saved only on close: {e}");
+            None
+        }
     }
 }
 
@@ -1759,10 +1785,20 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event
-                && window.label() == MAIN_WINDOW
-            {
-                save_window(window);
+            if window.label() != MAIN_WINDOW {
+                return;
+            }
+            match event {
+                // Saved by the saver's thread; `soon` does not block the main thread.
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    if let Some(saver) = window.try_state::<WindowSaver>() {
+                        saver.0.soon();
+                    }
+                }
+                // Saved here directly, not with `Coalescer::now`: that could wait for a save of
+                // the saver's thread, which itself waits for this (the main) thread.
+                tauri::WindowEvent::CloseRequested { .. } => save_window(window.app_handle()),
+                _ => {}
             }
         })
         .setup(move |app| {
@@ -1850,6 +1886,11 @@ pub fn run() {
             apply_theme(handle, settings.appearance().theme);
             restore_window(handle, settings.window());
             app.manage::<SharedSettings>(Mutex::new(settings));
+            // After the window was put back; move events of that, if they still arrive, only save
+            // the same place again.
+            if let Some(saver) = window_saver(handle) {
+                app.manage(saver);
+            }
             app.manage(Arc::clone(&secrets));
             app.manage(tmdb_client);
             app.manage(tools);

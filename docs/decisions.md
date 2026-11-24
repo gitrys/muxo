@@ -564,6 +564,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Pfeiltasten der Dateiliste wirken jetzt nur ohne Strg/Alt (vorher auch mit), wie in der Liste beschrieben.
   - Ob WebKitGTK unter Linux die Titelleiste mit `set_theme` umfärbt, zeigt der Fenstertest; die Seite selbst schaltet unabhängig davon.
   - Bei Bildschirmen mit verschiedener Skalierung kann ein wiederhergestelltes Fenster etwas anders groß sein; gespeichert wird in physischen Pixeln.
+- **Nachtrag 2026-11-24 (Speichern beim Verschieben):** Nur beim Schließen zu speichern reichte nicht: Wird der Prozess hart beendet (Absturz, Task-Manager, `tauri dev` beim Neubau), kommt kein `CloseRequested`, und das Fenster sprang beim nächsten Start an die Stelle des letzten regulären Schließens. Jetzt melden `Moved` und `Resized` des Hauptfensters die Änderung an einen `Coalescer` (D36, Intervall 500 ms). Er speichert bei der ersten Änderung sofort, während des Ziehens höchstens alle 500 ms und den letzten Stand immer. Beim Schließen wird weiter direkt gespeichert. `save_window` fragt das Fenster ab, bevor es das Lock der Einstellungen nimmt: Diese Abfragen warten auf den Hauptthread, und dort warten synchrone Commands auf dasselbe Lock. Aus dem Thread des Coalescers wäre das sonst eine gegenseitige Blockade. Aus demselben Grund nutzt das Schließen nicht `Coalescer::now`.
 
 ## D33 – Logdatei, Meldungen, Rückfragen (MVP 7d)
 
