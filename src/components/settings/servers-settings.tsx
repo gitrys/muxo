@@ -4,6 +4,7 @@ import type { Server, ServerInput, SuspendVia } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useServers } from "@/hooks/use-servers";
 import { dotClass, NEW_SERVER, STATE_LABEL } from "@/lib/servers";
+import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import { ServerGuide } from "./server-guide";
 import { ServerSsh } from "./server-ssh";
@@ -21,12 +22,16 @@ type Editing = null | "new" | number;
 
 /**
  * Settings › Servers (D50, D51): the servers to wake by Wake on LAN, to watch in the header and to
- * suspend by SSH, saved on each change; beside them (below on narrow windows) the setup guide for
- * suspend, for the chosen server (the first until another is clicked).
+ * suspend by SSH, saved on each change. A password entered in the form sets up suspend right after
+ * saving, in the same step. Below the list the setup guide for the chosen server (the first until
+ * another is clicked).
  */
 export function ServersSettings({ servers }: { servers: Servers }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [chosenId, setChosenId] = useState<number | null>(null);
+  // Setting up suspend after a save: running, or why it failed (the server is saved then).
+  const [settingUp, setSettingUp] = useState(false);
+  const [setUpError, setSetUpError] = useState<string | null>(null);
   const list = servers.servers;
 
   if (list === null) {
@@ -41,70 +46,84 @@ export function ServersSettings({ servers }: { servers: Servers }) {
   }
 
   const chosen = list.find((s) => s.id === chosenId) ?? list[0] ?? null;
-  const save = async (input: ServerInput) => {
-    const saved = editing === "new" ? await servers.add(input) : await servers.update(editing ?? 0, input);
-    if (saved) setEditing(null);
+  const edit = (next: Editing) => {
+    setSetUpError(null);
+    setEditing(next);
+  };
+  /** Saves the server, then sets up suspend with `password` when one was entered (D51). */
+  const save = async (input: ServerInput, password: string) => {
+    setSetUpError(null);
+    const id =
+      editing === "new"
+        ? await servers.add(input)
+        : editing !== null && (await servers.update(editing, input))
+          ? editing
+          : null;
+    if (id === null) return;
+    if (password !== "") {
+      // From now on the form edits the saved server, so a second try updates it.
+      setEditing(id);
+      setSettingUp(true);
+      const reply = await servers.setUp(id, password);
+      setSettingUp(false);
+      if (!reply.ok) {
+        setSetUpError(`Saved, but suspend is not set up: ${reply.text}`);
+        return;
+      }
+      showToast(`Suspend is set up for ${input.name.trim()}.`);
+    }
+    setEditing(null);
   };
 
+  const formProps = {
+    busy: servers.busy || settingUp,
+    settingUp,
+    error: setUpError ?? servers.error,
+    onSave: save,
+    onCancel: () => edit(null),
+  };
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_28rem]">
-      <div className="flex min-w-0 flex-col gap-6">
-        <SettingsSection
-          title="Servers"
-          actions={
-            <Button size="sm" variant="ghost" disabled={editing !== null} onClick={() => setEditing("new")}>
-              <Plus aria-hidden />
-              Add server
-            </Button>
-          }
-        >
-          {list.length === 0 && editing !== "new" && (
-            <p className="py-3 text-sm text-muted-foreground">
-              No servers yet. Add one to wake it by Wake on LAN and see in the header whether it is online.
-            </p>
-          )}
-          {list.map((server) =>
-            editing === server.id ? (
-              <ServerForm
-                key={server.id}
-                title={`Edit ${server.name}`}
-                initial={server}
-                busy={servers.busy}
-                error={servers.error}
-                onSave={save}
-                onCancel={() => setEditing(null)}
-              />
-            ) : (
-              <ServerRow
-                key={server.id}
-                server={server}
-                servers={servers}
-                locked={editing !== null}
-                chosen={list.length > 1 && server.id === chosen?.id}
-                onChoose={() => setChosenId(server.id)}
-                onEdit={() => setEditing(server.id)}
-              />
-            ),
-          )}
-          {editing === "new" && (
-            <ServerForm
-              title="New server"
-              initial={NEW_SERVER}
-              busy={servers.busy}
-              error={servers.error}
-              onSave={save}
-              onCancel={() => setEditing(null)}
+    <div className="flex min-w-0 flex-col gap-6">
+      <SettingsSection
+        title="Servers"
+        actions={
+          <Button size="sm" variant="ghost" disabled={editing !== null} onClick={() => edit("new")}>
+            <Plus aria-hidden />
+            Add server
+          </Button>
+        }
+      >
+        {list.length === 0 && editing !== "new" && (
+          <p className="py-3 text-sm text-muted-foreground">
+            No servers yet. Add one to wake it by Wake on LAN and see in the header whether it is online.
+          </p>
+        )}
+        {list.map((server) =>
+          editing === server.id ? (
+            <ServerForm key={server.id} title={`Edit ${server.name}`} initial={server} {...formProps} />
+          ) : (
+            <ServerRow
+              key={server.id}
+              server={server}
+              servers={servers}
+              locked={editing !== null}
+              chosen={list.length > 1 && server.id === chosen?.id}
+              onChoose={() => setChosenId(server.id)}
+              onEdit={() => edit(server.id)}
             />
-          )}
-        </SettingsSection>
-        {editing === null && servers.error && <ErrorLine message={servers.error} />}
-        {servers.statusError && <ErrorLine message={servers.statusError} />}
-        <p className="text-xs text-muted-foreground">
-          A server counts as online when it accepts a connection on its check port (22 is SSH; 445 is Windows file
-          sharing). Muxo checks every 15 seconds, and every few seconds after Wake on LAN.
-        </p>
-      </div>
-    <ServerGuide server={chosen} servers={servers} />
+          ),
+        )}
+        {editing === "new" && (
+          <ServerForm title="New server" initial={NEW_SERVER} {...formProps} />
+        )}
+      </SettingsSection>
+      {editing === null && servers.error && <ErrorLine message={servers.error} />}
+      {servers.statusError && <ErrorLine message={servers.statusError} />}
+      <p className="text-xs text-muted-foreground">
+        A server counts as online when it accepts a connection on its check port (22 is SSH; 445 is Windows file
+        sharing). Muxo checks every 15 seconds, and every few seconds after Wake on LAN.
+      </p>
+      <ServerGuide server={chosen} servers={servers} />
     </div>
   );
 }
@@ -121,7 +140,7 @@ function ServerRow({
   servers: Servers;
   /** Another row is being edited. */
   locked: boolean;
-  /** The guide beside the list is for this server (marked only with several servers). */
+  /** The guide below the list is for this server (marked only with several servers). */
   chosen: boolean;
   onChoose: () => void;
   onEdit: () => void;
@@ -194,16 +213,19 @@ function ServerForm({
   title,
   initial,
   busy,
+  settingUp,
   error,
   onSave,
   onCancel,
 }: {
   title: string;
-  initial: ServerInput;
+  initial: ServerInput | Server;
   busy: boolean;
-  /** What the backend refused, e.g. a MAC address it cannot read. */
+  /** Suspend is being set up after the save. */
+  settingUp: boolean;
+  /** What the backend refused, e.g. a MAC address it cannot read, or why the setup failed. */
   error: string | null;
-  onSave: (input: ServerInput) => Promise<void>;
+  onSave: (input: ServerInput, password: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<ServerInput>({
@@ -217,15 +239,25 @@ function ServerForm({
     sshPort: initial.sshPort,
     suspendVia: initial.suspendVia,
   });
-  // Ports beyond 65535 cannot be sent at all; everything else the backend checks and explains.
-  const [portError, setPortError] = useState<string | null>(null);
+  // Used once for the setup and dropped with the form; never kept anywhere (D51).
+  const [password, setPassword] = useState("");
+  // Ports beyond 65535 cannot be sent at all, and a password needs a user; everything else the
+  // backend checks and explains.
+  const [formError, setFormError] = useState<string | null>(null);
+  const ready = "sshReady" in initial && initial.sshReady;
   const set = (field: keyof ServerInput) => (value: string | number) => setDraft((d) => ({ ...d, [field]: value }));
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const badPort = [draft.wolPort, draft.checkPort, draft.sshPort].some((p) => p < 1 || p > PORT_MAX);
-    setPortError(badPort ? `Ports are numbers from 1 to ${PORT_MAX}.` : null);
-    if (!badPort) void onSave(draft);
+    const userMissing = password !== "" && draft.sshUser.trim() === "";
+    const problem = badPort
+      ? `Ports are numbers from 1 to ${PORT_MAX}.`
+      : userMissing
+        ? "Enter the SSH user the password belongs to."
+        : null;
+    setFormError(problem);
+    if (problem === null) void onSave(draft, password);
   };
   const escape = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
@@ -233,11 +265,10 @@ function ServerForm({
       onCancel();
     }
   };
-  const shown = portError ?? error;
+  const shown = formError ?? error;
   // Another host, user, port or way to suspend needs a new setup (D51): said before saving.
   const voidsSetUp =
-    "sshReady" in initial &&
-    initial.sshReady === true &&
+    ready &&
     (draft.address.trim() !== initial.address ||
       draft.sshUser.trim() !== initial.sshUser ||
       draft.sshPort !== initial.sshPort ||
@@ -325,6 +356,26 @@ function ServerForm({
             />
           )}
         </Field>
+        <Field
+          label="SSH password"
+          hint={
+            ready && !voidsSetUp
+              ? "Suspend is set up. Leave empty to keep it."
+              : "Only to set up suspend: used once, Muxo does not keep it."
+          }
+        >
+          {(id) => (
+            <input
+              id={id}
+              type="password"
+              className={FIELD}
+              value={password}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          )}
+        </Field>
         <Field label="SSH" hint="Port, and what gives the right to suspend (polkit is recommended)">
           {
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground">
@@ -343,13 +394,13 @@ function ServerForm({
       </div>
       {voidsSetUp && (
         <p className="text-xs text-warning">
-          Saving this changes where or how Muxo suspends the server: set up suspend again afterwards.
+          This changes where or how Muxo suspends the server: enter the SSH password to set it up again.
         </p>
       )}
       {shown && <ErrorLine message={shown} />}
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" disabled={busy}>
-          {busy ? "Saving…" : "Save"}
+          {settingUp ? "Setting up suspend…" : busy ? "Saving…" : "Save"}
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel

@@ -56,7 +56,19 @@ export function useServers() {
     busy: list.busy,
     /** "checking" until the backend has checked the server. */
     stateOf: (id: number): ServerState => states.get(id) ?? "checking",
-    add: (server: ServerInput) => list.save(() => commands.addServer(server)),
+    /** Adds a server; resolves to its id, or null when the backend refused it (see `error`). */
+    add: async (server: ServerInput): Promise<number | null> => {
+      const before = new Set((list.value ?? []).map((s) => s.id));
+      const added: { id: number | null } = { id: null };
+      const ok = await list.update(
+        () => commands.addServer(server),
+        (servers) => {
+          added.id = servers.find((s) => !before.has(s.id))?.id ?? null;
+          return servers;
+        },
+      );
+      return ok ? added.id : null;
+    },
     update: (id: number, server: ServerInput) => list.save(() => commands.updateServer(id, server)),
     remove: (id: number) => list.save(() => commands.removeServer(id)),
     /** Sets up suspend by SSH with the password, used once and never kept (D51). */

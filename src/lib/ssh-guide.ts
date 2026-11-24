@@ -58,8 +58,8 @@ export function guideSteps(server: GuideServer): GuideStep[] {
       command: sudo ? "sudo -n systemctl suspend" : "systemctl suspend",
     },
     {
-      title: "Set up in Muxo",
-      text: `Click "Set up…" and enter the password of ${user} once. Muxo adds its own key, which may only suspend, and does not keep the password.`,
+      title: "Enter the password in Muxo",
+      text: `Edit the server, enter the password of ${user} under "SSH password" once and click Save. Muxo adds its own key, which may only suspend, and does not keep the password.`,
     },
     {
       title: "Test",

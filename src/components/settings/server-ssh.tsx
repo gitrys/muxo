@@ -1,22 +1,22 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { CircleAlert, CircleCheck, KeyRound, LoaderCircle } from "lucide-react";
 import type { Server } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import type { SshReply, useServers } from "@/hooks/use-servers";
 import { cn } from "@/lib/utils";
-import { FIELD } from "./settings-form";
 
 type Servers = ReturnType<typeof useServers>;
 
 const VIA_LABEL = { polkit: "polkit", sudo: "sudo" } as const;
 
 /**
- * Suspend by SSH for one server in Settings › Servers (D51): whether it is set up, "Set up…" with
- * the password once, "Test" and "Reset". The guide stands beside the list (`server-guide.tsx`).
+ * Suspend by SSH for one server in Settings › Servers (D51): whether it is set up, "Test" and
+ * "Reset". The password for the setup goes into the server form (one place, with the SSH user);
+ * the guide stands below the list (`server-guide.tsx`).
  */
 export function ServerSsh({ server, servers, locked }: { server: Server; servers: Servers; locked: boolean }) {
-  const [asking, setAsking] = useState<null | "password" | "reset">(null);
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [reply, setReply] = useState<SshReply | null>(null);
 
@@ -51,7 +51,7 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
           · {server.sshUser}@{server.address}:{server.sshPort} · via {VIA_LABEL[server.suspendVia]}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {asking === "reset" ? (
+          {asking ? (
             <span role="group" aria-label={`Forget Muxo's key for ${server.name}?`} className="flex items-center gap-2">
               <span className="text-muted-foreground">Forget Muxo&apos;s key for {server.name}?</span>
               <Button
@@ -59,14 +59,14 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
                 variant="destructive"
                 autoFocus
                 onClick={() => {
-                  setAsking(null);
+                  setAsking(false);
                   setReply(null);
                   void servers.reset(server.id);
                 }}
               >
                 Reset
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>
+              <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
                 Cancel
               </Button>
             </span>
@@ -75,30 +75,15 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
               <Button size="sm" variant="ghost" disabled={off} onClick={() => void act("Testing…", () => servers.test(server.id))}>
                 Test
               </Button>
-              <Button size="sm" variant="ghost" disabled={off} onClick={() => setAsking("reset")}>
+              <Button size="sm" variant="ghost" disabled={off} onClick={() => setAsking(true)}>
                 Reset
               </Button>
             </>
           ) : (
-            <Button size="sm" variant="outline" disabled={off || asking === "password"} onClick={() => setAsking("password")}>
-              Set up…
-            </Button>
+            <span className="text-muted-foreground">Edit the server to enter the SSH password.</span>
           )}
         </span>
       </div>
-      {asking === "password" && (
-        <PasswordForm
-          server={server}
-          busy={busy !== null}
-          onCancel={() => setAsking(null)}
-          onSetUp={async (password) => {
-            const result = await act("Setting up… (logging in and adding Muxo's key)", () =>
-              servers.setUp(server.id, password),
-            );
-            if (result.ok) setAsking(null);
-          }}
-        />
-      )}
       {busy !== null && (
         <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -107,59 +92,6 @@ export function ServerSsh({ server, servers, locked }: { server: Server; servers
       )}
       {reply && <ReplyLine reply={reply} />}
     </div>
-  );
-}
-
-function PasswordForm({
-  server,
-  busy,
-  onSetUp,
-  onCancel,
-}: {
-  server: Server;
-  busy: boolean;
-  onSetUp: (password: string) => Promise<void>;
-  onCancel: () => void;
-}) {
-  const [password, setPassword] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (password !== "") void onSetUp(password);
-  };
-  const escape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      onCancel();
-    }
-  };
-  const id = `ssh-password-${server.id}`;
-  return (
-    <form onSubmit={submit} onKeyDown={escape} className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-xs font-medium">
-        Password of {server.sshUser} on {server.name}
-      </label>
-      <span className="flex flex-wrap items-center gap-2">
-        <input
-          id={id}
-          type="password"
-          autoComplete="off"
-          autoFocus
-          className={cn(FIELD, "w-56")}
-          value={password}
-          disabled={busy}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-        <Button type="submit" size="sm" disabled={busy || password === ""}>
-          Set up
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-      </span>
-      <span className="text-2xs text-muted-foreground">
-        Used once to add Muxo&apos;s key, which may only suspend. Muxo does not keep the password.
-      </span>
-    </form>
   );
 }
 
