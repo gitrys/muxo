@@ -1,4 +1,5 @@
-import { Check } from "lucide-react";
+import type { ReactNode } from "react";
+import { Check, SlidersHorizontal } from "lucide-react";
 import type { ColorScheme } from "@/bindings";
 import { cn } from "@/lib/utils";
 import { SCHEMES, schemeClassName } from "@/themes";
@@ -14,55 +15,65 @@ export function SchemeSwatch({ scheme, dark }: { scheme: ColorScheme; dark: bool
   );
 }
 
+export interface Tile<T extends string> {
+  value: T;
+  label: string;
+  /** Tooltip, e.g. the scheme's description. */
+  title?: string;
+  /** Decorative preview left of the label. */
+  preview: ReactNode;
+}
+
 /**
- * Choice of colour scheme (D70) as tiles with a preview, taken over from the old app. The tiles wrap, so the
- * picker fits at any width. A radio group like SegmentedControl: arrow keys move the choice, only the chosen
- * tile is a tab stop. The chosen tile also shows a check mark, not only a colour.
+ * Single choice as tiles with a preview (D70, D71), taken over from the old app. The tiles wrap, so the picker
+ * fits at any width. A radio group like SegmentedControl: arrow keys move the choice, only the chosen tile is a
+ * tab stop. The chosen tile also shows a check mark, not only a colour.
  */
-export function SchemePicker({
+export function TilePicker<T extends string>({
+  tiles,
   value,
-  dark,
+  label,
   disabled,
   onChange,
 }: {
-  value: ColorScheme;
-  /** Light or dark version of the previews: the one that shows now. */
-  dark: boolean;
+  tiles: readonly Tile<T>[];
+  value: T;
+  label: string;
   disabled?: boolean;
-  onChange: (scheme: ColorScheme) => void;
+  onChange: (value: T) => void;
 }) {
-  const choose = (next: ColorScheme, target: HTMLElement) => {
+  const choose = (next: T, target: HTMLElement) => {
     onChange(next);
-    const tiles = target.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]");
-    tiles?.[SCHEMES.findIndex((s) => s.id === next)]?.focus();
+    const buttons = target.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]");
+    buttons?.[tiles.findIndex((t) => t.value === next)]?.focus();
   };
   return (
     <div
       role="radiogroup"
-      aria-label="Color scheme"
+      aria-label={label}
       className="flex flex-wrap gap-2"
       onKeyDown={(event) => {
         const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
         const back = event.key === "ArrowLeft" || event.key === "ArrowUp";
         if ((!forward && !back) || disabled) return;
         event.preventDefault();
-        const index = SCHEMES.findIndex((s) => s.id === value);
-        const next = SCHEMES[(index + (forward ? 1 : -1) + SCHEMES.length) % SCHEMES.length].id;
+        const index = tiles.findIndex((t) => t.value === value);
+        const next = tiles[(index + (forward ? 1 : -1) + tiles.length) % tiles.length].value;
         choose(next, event.target as HTMLElement);
       }}
     >
-      {SCHEMES.map((scheme) => {
-        const chosen = scheme.id === value;
+      {tiles.map((tile) => {
+        const chosen = tile.value === value;
         return (
           <button
-            key={scheme.id}
+            key={tile.value}
             type="button"
             role="radio"
             aria-checked={chosen}
             tabIndex={chosen ? 0 : -1}
-            title={scheme.description}
+            title={tile.title}
             disabled={disabled}
-            onClick={() => onChange(scheme.id)}
+            onClick={() => onChange(tile.value)}
             className={cn(
               "inline-flex h-8 items-center gap-2 rounded-md border pr-2.5 pl-2 text-xs outline-hidden transition-colors",
               "focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
@@ -71,12 +82,58 @@ export function SchemePicker({
                 : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
-            <SchemeSwatch scheme={scheme.id} dark={dark} />
-            {scheme.label}
+            {tile.preview}
+            {tile.label}
             <Check aria-hidden className={cn("h-3.5 w-3.5 text-primary", !chosen && "invisible")} />
           </button>
         );
       })}
     </div>
   );
+}
+
+/** Value of the scheme picker's last tile, the Custom look (D71); not a scheme of its own. */
+export const CUSTOM_TILE = "custom";
+
+/**
+ * Choice of colour scheme (D70). With `customBase` it ends with a "Custom" tile (D71) that previews the colours
+ * of its base scheme.
+ */
+export function SchemePicker<T extends ColorScheme | typeof CUSTOM_TILE>({
+  value,
+  label,
+  dark,
+  customBase,
+  disabled,
+  onChange,
+}: {
+  value: T;
+  label: string;
+  /** Light or dark version of the previews: the one that shows now. */
+  dark: boolean;
+  /** Offer the Custom tile, showing this base scheme's colours. */
+  customBase?: ColorScheme;
+  disabled?: boolean;
+  onChange: (value: T) => void;
+}) {
+  const tiles: Tile<T>[] = SCHEMES.map((scheme) => ({
+    value: scheme.id as T,
+    label: scheme.label,
+    title: scheme.description,
+    preview: <SchemeSwatch scheme={scheme.id} dark={dark} />,
+  }));
+  if (customBase !== undefined) {
+    tiles.push({
+      value: CUSTOM_TILE as T,
+      label: "Custom",
+      title: "Colours of a scheme with your own font and corners",
+      preview: (
+        <span className="inline-flex items-center gap-1">
+          <SchemeSwatch scheme={customBase} dark={dark} />
+          <SlidersHorizontal aria-hidden className="h-3.5 w-3.5" />
+        </span>
+      ),
+    });
+  }
+  return <TilePicker tiles={tiles} value={value} label={label} disabled={disabled} onChange={onChange} />;
 }

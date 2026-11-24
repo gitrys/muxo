@@ -2,7 +2,8 @@ import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { FlagStyle, RemovedTracks, Theme } from "@/bindings";
 import type { useAppearance } from "@/hooks/use-appearance";
 import { DEFAULT_SCHEME, SCHEMES } from "@/themes";
-import { SchemePicker } from "./scheme-picker";
+import { CustomLookSettings } from "./custom-look-settings";
+import { CUSTOM_TILE, SchemePicker } from "./scheme-picker";
 import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
 const THEMES: { value: Theme; label: string }[] = [
@@ -22,8 +23,8 @@ const FLAG_STYLES: { value: FlagStyle; label: string }[] = [
 ];
 
 /**
- * Settings › Appearance (D32, D70): theme, colour scheme, how removed tracks and the flags show, saved on each
- * change.
+ * Settings › Appearance (D32, D70, D71): theme, colour scheme or Custom look, how removed tracks and the flags
+ * show, saved on each change.
  */
 export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
   const current = appearance.appearance;
@@ -66,22 +67,48 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
         </SettingRow>
         <SettingRow
           name="Color scheme"
-          hint={SCHEMES.find((s) => s.id === current.scheme)?.description}
+          hint={
+            current.custom.on
+              ? "Colours of a scheme with your own font and corners."
+              : SCHEMES.find((s) => s.id === current.scheme)?.description
+          }
           stacked
           disabled={busy}
           onReset={
-            current.scheme === DEFAULT_SCHEME
+            current.scheme === DEFAULT_SCHEME && !current.custom.on
               ? null
-              : () => void appearance.save({ ...current, scheme: DEFAULT_SCHEME })
+              : () =>
+                  void appearance.save({
+                    ...current,
+                    scheme: DEFAULT_SCHEME,
+                    custom: { ...current.custom, on: false },
+                  })
           }
         >
+          {/* Custom keeps its choices while another scheme is chosen (D71). */}
           <SchemePicker
-            value={current.scheme}
+            value={current.custom.on ? CUSTOM_TILE : current.scheme}
+            label="Color scheme"
             dark={appearance.dark}
+            customBase={current.custom.base}
             disabled={busy}
-            onChange={(scheme) => void appearance.save({ ...current, scheme })}
+            onChange={(choice) =>
+              void appearance.save(
+                choice === CUSTOM_TILE
+                  ? { ...current, custom: { ...current.custom, on: true } }
+                  : { ...current, scheme: choice, custom: { ...current.custom, on: false } },
+              )
+            }
           />
         </SettingRow>
+        {current.custom.on && (
+          <CustomLookSettings
+            appearance={current}
+            dark={appearance.dark}
+            busy={busy}
+            save={(next) => void appearance.save(next)}
+          />
+        )}
         <SettingRow
           name="Removed tracks"
           hint="How the track table shows the tracks a remux leaves out; a click on their group shows or hides them."

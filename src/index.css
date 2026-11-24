@@ -62,6 +62,9 @@
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
   --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  /* The system font; font-sans follows it, a font of the Custom look puts its name in front (D71). */
+  --font-sans-system: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
+    "Noto Color Emoji";
 }
 
 .dark {
@@ -154,9 +157,43 @@
 @theme {
   /* Smallest size of the type scale (style guide 4). Font size only; the line height is inherited. */
   --text-2xs: 11px;
-  --font-sans: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
-    "Noto Color Emoji";
+  /* Not inline: font-sans reads var(--font-sans) at run time, so the Custom rules below can change it. */
+  --font-sans: var(--font-sans-system);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+/*
+ * "Custom" look (D71, style guide 3.3): <html> carries the base scheme's class plus data-font / data-radius /
+ * data-pills; the ids are FONT_OPTIONS, RADIUS_OPTIONS and PILLS_OPTIONS in src/themes/index.ts, one rule each
+ * (src/themes/registry.test.ts). Outside any layer and with specificity (0,2,0), so they win over the scheme
+ * classes (0,1,0) on purpose; the attributes are only there while Custom is on.
+ */
+:root[data-font="segoe-variable"] { --font-sans: "Segoe UI Variable Text", "Segoe UI", var(--font-sans-system); }
+:root[data-font="arial"] { --font-sans: Arial, var(--font-sans-system); }
+:root[data-font="verdana"] { --font-sans: Verdana, var(--font-sans-system); }
+:root[data-font="tahoma"] { --font-sans: Tahoma, var(--font-sans-system); }
+:root[data-font="trebuchet"] { --font-sans: "Trebuchet MS", var(--font-sans-system); }
+:root[data-font="calibri"] { --font-sans: Calibri, var(--font-sans-system); }
+:root[data-font="bahnschrift"] { --font-sans: Bahnschrift, var(--font-sans-system); }
+/* Without Cascadia Mono (Windows 10 without Windows Terminal) Consolas keeps it monospace. */
+:root[data-font="cascadia-mono"] { --font-sans: "Cascadia Mono", Consolas, var(--font-sans-system); }
+:root[data-font="consolas"] { --font-sans: Consolas, var(--font-sans-system); }
+:root[data-radius="square"] { --radius: 0rem; }
+:root[data-radius="slight"] { --radius: 0.25rem; }
+:root[data-radius="normal"] { --radius: 0.5rem; }
+:root[data-radius="round"] { --radius: 0.75rem; }
+:root[data-pills="corners"] { --radius-pill: var(--radius); }
+
+/*
+ * Scheme previews (the tiles in Settings › Appearance) carry their own theme-<id> class and must show that
+ * scheme, not the Custom choices inherited from <html>. No specificity: a scheme that sets one of these tokens
+ * itself still wins. <html> is not inside body, so the app itself is not affected. Hence no other class with
+ * "theme-" in its name.
+ */
+:where(body [class*="theme-"]) {
+  --font-sans: var(--font-sans-system);
+  --radius: 0.5rem;
+  --radius-pill: 9999px;
 }
 
 /* Its own utility instead of a theme value: the token --radius-pill lives in the scheme block (see above). */

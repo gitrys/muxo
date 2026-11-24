@@ -135,6 +135,59 @@ pub enum ColorScheme {
     TokyoNight,
 }
 
+/// The font of the "Custom" look (D71); the page sets it as `data-font` on `<html>`. Fonts that
+/// come with Windows; where one is missing, the system font shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomFont {
+    #[default]
+    System,
+    SegoeVariable,
+    Arial,
+    Verdana,
+    Tahoma,
+    Trebuchet,
+    Calibri,
+    Bahnschrift,
+    CascadiaMono,
+    Consolas,
+}
+
+/// The corners of the "Custom" look (D71), `data-radius`; `Scheme` keeps those of its base.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomRadius {
+    #[default]
+    Scheme,
+    Square,
+    Slight,
+    Normal,
+    Round,
+}
+
+/// Chips, pills, progress bars and switches of the "Custom" look (D71), `data-pills`: fully
+/// round, or with the corners.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomPills {
+    #[default]
+    Round,
+    Corners,
+}
+
+/// The "Custom" look (D71): the colours of a scheme with an own font and corners. Its values
+/// stay while it is off, so switching back brings them again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomLook {
+    /// Shown instead of `Appearance::scheme`.
+    pub on: bool,
+    pub base: ColorScheme,
+    pub font: CustomFont,
+    pub radius: CustomRadius,
+    pub pills: CustomPills,
+}
+
 /// The look of the app (D32).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +196,9 @@ pub struct Appearance {
     /// Missing in looks saved before D70, which then show the default colours.
     #[serde(default)]
     pub scheme: ColorScheme,
+    /// Missing in looks saved before D71, which then have it off with default values.
+    #[serde(default)]
+    pub custom: CustomLook,
     pub removed_tracks: RemovedTracks,
     /// Missing in looks saved before D42, which then show letters.
     #[serde(default)]

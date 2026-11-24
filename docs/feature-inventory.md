@@ -138,7 +138,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 11.1 | Dark und Light | `theme`, `night_mode` | MVP | In 7c: System, Light oder Dark, Standard System; auch die Titelleiste (D32) |
-| 11.2 | Theme-Galerie und eigenes Farbschema | `theme-gallery.tsx`, `custom-theme-settings.tsx`, `scheme-picker.tsx` | Später | Vorgezogen, teils umgesetzt: die zehn Schemas mit Auswahl in Settings › Appearance (D70); „Custom“ und die Galerie „Preview“ fehlen noch |
+| 11.2 | Theme-Galerie und eigenes Farbschema | `theme-gallery.tsx`, `custom-theme-settings.tsx`, `scheme-picker.tsx` | Später | Vorgezogen, teils umgesetzt: die zehn Schemas mit Auswahl in Settings › Appearance (D70) und „Custom“ (D71); die Galerie „Preview“ fehlt noch |
 | 11.3 | UI-Zoom mit Strg+Mausrad und Zoom-Anzeige | `use-ctrl-wheel-zoom.ts`, `zoom-indicator.tsx` | Später | |
 | 11.4 | Fenstergröße und -position merken, Mindestgröße | `ui-window-card.tsx`, `window`-Config | MVP | Mindestgröße 800×600 seit dem Grundgerüst; in 7c Größe, Position und „maximiert“ beim Schließen gespeichert, wiederhergestellt nur auf einem vorhandenen Bildschirm (D32) |
 | 11.5 | Übersicht der Tastenkürzel in den Einstellungen | `keyboard-shortcuts-card.tsx` | MVP | Eine Liste für Anzeige und Verhalten, wie in der alten App; in 7c `src/lib/shortcuts.ts`, Seite Settings › Keyboard (D32) |

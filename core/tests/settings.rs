@@ -225,13 +225,26 @@ fn exclusions_start_with_the_defaults_and_survive_a_restart() {
 
 #[test]
 fn appearance_and_window_survive_a_restart() {
-    use muxo_core::settings::{Appearance, ColorScheme, FlagStyle, RemovedTracks, Theme};
+    use muxo_core::settings::{
+        Appearance, ColorScheme, CustomFont, CustomLook, CustomPills, CustomRadius, FlagStyle,
+        RemovedTracks, Theme,
+    };
     use muxo_core::window_state::WindowState;
     let dir = TempDir::new("settings-appearance");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
     assert_eq!(settings.appearance(), Appearance::default());
     assert_eq!(settings.appearance().theme, Theme::System);
     assert_eq!(settings.appearance().scheme, ColorScheme::Default);
+    assert_eq!(
+        settings.appearance().custom,
+        CustomLook {
+            on: false,
+            base: ColorScheme::Default,
+            font: CustomFont::System,
+            radius: CustomRadius::Scheme,
+            pills: CustomPills::Round,
+        }
+    );
     assert_eq!(
         settings.appearance().removed_tracks,
         RemovedTracks::Expanded
@@ -242,6 +255,13 @@ fn appearance_and_window_survive_a_restart() {
     let look = Appearance {
         theme: Theme::Dark,
         scheme: ColorScheme::TokyoNight,
+        custom: CustomLook {
+            on: true,
+            base: ColorScheme::Nord,
+            font: CustomFont::CascadiaMono,
+            radius: CustomRadius::Square,
+            pills: CustomPills::Corners,
+        },
         removed_tracks: RemovedTracks::Collapsed,
         flag_style: FlagStyle::Words,
     };
@@ -260,14 +280,18 @@ fn appearance_and_window_survive_a_restart() {
     assert_eq!(settings.appearance(), look);
     assert_eq!(settings.window(), Some(window));
 
-    // The id is the one the page uses as the class `theme-<id>`.
+    // The ids are the ones the page uses as the class `theme-<id>` and in `data-font` (D71).
     assert_eq!(
         serde_json::to_string(&ColorScheme::TokyoNight).unwrap(),
         r#""tokyo-night""#
     );
+    assert_eq!(
+        serde_json::to_string(&CustomFont::CascadiaMono).unwrap(),
+        r#""cascadia-mono""#
+    );
 
-    // A look saved before the flag style (D42) and the colour scheme (D70) keeps its values,
-    // shows letters and the default colours.
+    // A look saved before the flag style (D42), the colour scheme (D70) and the custom look
+    // (D71) keeps its values, shows letters and the default colours, custom off.
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -281,15 +305,18 @@ fn appearance_and_window_survive_a_restart() {
         Appearance {
             theme: Theme::Dark,
             scheme: ColorScheme::Default,
+            custom: CustomLook::default(),
             removed_tracks: RemovedTracks::Collapsed,
             flag_style: FlagStyle::Letters,
         }
     );
 
-    // A value from a newer or broken version counts as the default, a theme or a scheme (D70).
+    // A value from a newer or broken version counts as the default: a theme, a scheme (D70) or
+    // a value of the custom look (D71).
     for stored in [
         r#"{"theme":"sepia","removedTracks":"collapsed"}"#,
         r#"{"theme":"dark","scheme":"sepia","removedTracks":"collapsed"}"#,
+        r#"{"theme":"dark","custom":{"on":true,"base":"nord","font":"comic-sans","radius":"square","pills":"round"},"removedTracks":"collapsed"}"#,
     ] {
         open(&dir.0)
             .write(|t| {

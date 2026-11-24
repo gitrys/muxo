@@ -1,21 +1,22 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { commands, type Appearance } from "@/bindings";
 import {
-  applyScheme,
+  applyLook,
   applyTheme,
-  cacheScheme,
+  cacheLook,
   cacheTheme,
-  cachedScheme,
+  cachedLook,
   cachedTheme,
   isDark,
   subscribeSystemDark,
   systemDark,
 } from "@/lib/theme";
+import { resolveLook } from "@/themes";
 import { useBackendValue } from "./use-backend-value";
 
 /**
- * The look of the app (D32, D70): theme, colour scheme and how removed tracks show. Loaded from
- * and saved to the backend; the page follows theme and scheme at once.
+ * The look of the app (D32, D70, D71): theme, colour scheme or Custom look, and how removed
+ * tracks show. Loaded from and saved to the backend; the page follows theme and look at once.
  */
 export function useAppearance() {
   const appearance = useBackendValue(commands.appearance, "The appearance");
@@ -26,11 +27,13 @@ export function useAppearance() {
     cacheTheme(theme);
     return applyTheme(theme);
   }, [theme]);
-  const scheme = appearance.value?.scheme ?? cachedScheme();
+  // Field by field, so the effect runs when the look changes, not on every render.
+  const { scheme, font, radius, pills } = appearance.value ? resolveLook(appearance.value) : cachedLook();
   useEffect(() => {
-    cacheScheme(scheme);
-    applyScheme(scheme);
-  }, [scheme]);
+    const look = { scheme, font, radius, pills };
+    cacheLook(look);
+    applyLook(look);
+  }, [scheme, font, radius, pills]);
   // What shows now: for "system" it follows the system, also when it changes later.
   const dark = isDark(theme, useSyncExternalStore(subscribeSystemDark, systemDark));
 

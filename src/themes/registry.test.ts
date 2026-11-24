@@ -3,7 +3,7 @@
  * misses a variable would silently show the default colour there. Taken over from the old app.
  */
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SCHEME, SCHEMES, isScheme } from "./index";
+import { DEFAULT_SCHEME, FONT_OPTIONS, PILLS_OPTIONS, RADIUS_OPTIONS, SCHEMES, isScheme } from "./index";
 
 /** The files as text, read by Vite (no Node types in src/). */
 const SCHEME_FILES = import.meta.glob<string>("./*.css", { query: "?raw", import: "default", eager: true });
@@ -101,7 +101,46 @@ describe("colour scheme registry", () => {
    * the old app). The default may only target the root with zero specificity.
    */
   it("lets every scheme outrank the default whatever the load order (:root only inside :where())", () => {
-    const bare = [...indexCss.matchAll(/:root/g)].filter((m) => indexCss.slice(m.index - 7, m.index) !== ":where(");
+    // Exception: the Custom rules (D71) outrank the scheme on purpose, and only apply while Custom is on.
+    const custom = (index: number) => /^:root\[data-(font|radius|pills)="/.test(indexCss.slice(index, index + 20));
+    const bare = [...indexCss.matchAll(/:root/g)].filter(
+      (m) => indexCss.slice(m.index - 7, m.index) !== ":where(" && !custom(m.index),
+    );
     expect(bare.map((m) => indexCss.slice(m.index, m.index + 40).split("\n")[0])).toEqual([]);
+  });
+});
+
+describe("Custom look rules in src/index.css (D71)", () => {
+  const rules = [...indexCss.matchAll(/:root\[data-(font|radius|pills)="([\w-]+)"\]\s*\{([^}]*)\}/g)].map((m) => ({
+    key: m[1],
+    id: m[2],
+    body: m[3],
+  }));
+  const lists = { font: FONT_OPTIONS, radius: RADIUS_OPTIONS, pills: PILLS_OPTIONS };
+
+  it.each(Object.entries(lists))("has one rule for every %s option but the default, and no other", (key, options) => {
+    const ids = rules.filter((rule) => rule.key === key).map((rule) => rule.id);
+    expect(ids.sort()).toEqual(options.slice(1).map((option) => option.id).sort());
+  });
+
+  it("sets only the token of its kind", () => {
+    const token = { font: "--font-sans", radius: "--radius", pills: "--radius-pill" } as const;
+    for (const rule of rules) {
+      expect(rule.body.trim(), `${rule.key}=${rule.id}`).toMatch(new RegExp(`^${token[rule.key as keyof typeof token]}:`));
+    }
+  });
+
+  it("gives each font option its own font first, as its preview in Settings shows it", () => {
+    for (const option of FONT_OPTIONS.slice(1)) {
+      const rule = rules.find((r) => r.key === "font" && r.id === option.id);
+      expect(rule?.body, option.id).toContain(`--font-sans: ${/\s/.test(option.family ?? "") ? `"${option.family}"` : option.family}`);
+    }
+  });
+
+  it("gives each corner option the radius its preview shows", () => {
+    for (const option of RADIUS_OPTIONS.slice(1)) {
+      const rule = rules.find((r) => r.key === "radius" && r.id === option.id);
+      expect(rule?.body.trim(), option.id).toBe(`--radius: ${option.value};`);
+    }
   });
 });

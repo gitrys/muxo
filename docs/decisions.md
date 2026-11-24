@@ -1062,3 +1062,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Tests lesen das CSS über Vite (`import.meta.glob` mit `?raw`), weil `src/` keine Node-Typen hat. `[VERIFIED]` Vitest ersetzt CSS sonst auch mit `?raw` durch einen leeren String; `test.css.include` in `vite.config.ts` lässt die Schema-Dateien und `src/index.css` durch.
   - Style-Guide Abschnitt 3 beschreibt jetzt Muxo (Pfade, Backend-Variante, Tests).
   - Noch offen in #17: „Custom“ (Farbbasis, Schrift, Ecken, Pillen; Teil 2), Zoom (Teil 3) und die Galerie „Preview“ der alten App, die alle Bausteine in jedem Schema zeigt.
+
+## D71 – Schema „Custom“: Farbbasis, Schrift, Ecken, Pillen (Issue #17 Teil 2, Inventar 11.2)
+
+*2026-11-24*
+
+- **Entscheidung:**
+  - **Wie in der alten App:** die Farben eines der zehn Schemas (D70) mit eigener Schrift (System, Segoe UI Variable, Arial, Verdana, Tahoma, Trebuchet MS, Calibri, Bahnschrift, Cascadia Mono, Consolas), Ecken (As scheme, Square, Slight, Normal, Round) und Pillen (Round, Like corners). Letzte Kachel „Custom“ in „Color scheme“, mit den Streifen der Farbbasis; ist sie gewählt, folgen die Zeilen Base colours, Font (natives Auswahlfeld, jede Option in ihrer Schrift), Corners (Kacheln mit Eck-Vorschau) und Chips and pills, je mit Punkt und „Reset“.
+  - **Gespeichert** als Feld `custom: CustomLook { on, base, font, radius, pills }` der Darstellung, Enums mit kebab-case-IDs. `scheme` bleibt daneben die Wahl unter den zehn; mit `on` zeigt die App `custom.base`. Die Werte bleiben, wenn ein anderes Schema gewählt wird, wie in der alten App; zusätzlich bleibt auch das zuletzt gewählte Schema, wenn Custom an ist. Keine Variante „custom“ in `ColorScheme`, weil dessen IDs CSS-Klassen sind. Kein neuer Command. Ohne Feld (vor D71) ist Custom aus; ein unbekannter Wert macht die Darstellung zum Standard (wie D70).
+  - **IDs der Ecken** nach den Bezeichnungen (`scheme`, `square`, `slight`, `normal`, `round`) statt `none/small/medium/large` der alten App; eine Rust-Variante `None` läse sich wie `Option::None`. Muxo übernimmt keine Einstellungen der alten App.
+  - **Anwenden:** `resolveLook` macht aus der Darstellung Schema plus `data-font`/`data-radius`/`data-pills` (nur für Wahl, die etwas ändert), `applyLookTo` setzt Klasse und Attribute und entfernt übrige. Der Zwischenspeicher für den ersten Anstrich heißt jetzt `muxo-look` (JSON) statt `muxo-scheme` (D70 war noch nicht gemergt), `parseLook` prüft ihn Feld für Feld.
+  - **Schrift als Token:** `--font-sans` im `@theme`-Block ist jetzt `var(--font-sans-system)`, ein neues Token im Standard-Block. `[VERIFIED]` im gebauten CSS: `.font-sans{font-family:var(--font-sans)}` und `--default-font-family:var(--font-sans)`, Tailwinds Wert steht in `@layer theme`; die Custom-Regeln und die Abschirmung der Vorschauen stehen außerhalb jedes Layers (geprüft mit einem Skript über das gebaute CSS).
+  - **Schriften unter Linux:** dieselbe Liste; dort fehlen die Windows-Schriften meist, die App zeigt dann die Systemschrift (Hinweis an der Zeile). Die Option heißt „System“ statt „System (Segoe UI)“.
+- **Begründung:** Wunsch des Nutzers: dieselben Möglichkeiten wie in der alten App. `on` statt eines Schemas „custom“ hält `ColorScheme` frei von einem Wert, der keine Datei hat.
+- **Folgen:**
+  - Tests: `src/themes/look.test.ts` (Auflösung, Zwischenspeicher, Attribute setzen und entfernen, ohne DOM mit kleinem Ersatzobjekt), `registry.test.ts` (eine Regel je ID und keine sonst, gleiche Werte wie die Vorschau, `:root[data-…]` als einzige Ausnahme von `:where(:root)`), Rust: Speichern und Laden, alter Stand, unbekannte Schrift.
+  - `TilePicker` (Kacheln mit Vorschau) dient für Schemas und Ecken; `SchemePicker` baut darauf auf.
+  - Style-Guide 3.3 beschreibt jetzt Muxo.
+  - Noch offen in #17: Zoom (Teil 3) und die Galerie „Preview“.

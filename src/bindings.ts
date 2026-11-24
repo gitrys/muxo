@@ -429,6 +429,8 @@ export type Appearance_Deserialize = {
 	theme: Theme,
 	/**  Missing in looks saved before D70, which then show the default colours. */
 	scheme?: ColorScheme,
+	/**  Missing in looks saved before D71, which then have it off with default values. */
+	custom?: CustomLook,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle?: FlagStyle,
@@ -439,6 +441,8 @@ export type Appearance_Serialize = {
 	theme: Theme,
 	/**  Missing in looks saved before D70, which then show the default colours. */
 	scheme: ColorScheme,
+	/**  Missing in looks saved before D71, which then have it off with default values. */
+	custom: CustomLook,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle: FlagStyle,
@@ -455,6 +459,34 @@ export type AudioSlot = {
  *  because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
  */
 export type ColorScheme = "default" | "warm" | "nord" | "catppuccin" | "graphite" | "high-contrast" | "everforest" | "rose-pine" | "solarized" | "tokyo-night";
+
+/**
+ *  The font of the "Custom" look (D71); the page sets it as `data-font` on `<html>`. Fonts that
+ *  come with Windows; where one is missing, the system font shows.
+ */
+export type CustomFont = "system" | "segoe-variable" | "arial" | "verdana" | "tahoma" | "trebuchet" | "calibri" | "bahnschrift" | "cascadia-mono" | "consolas";
+
+/**
+ *  The "Custom" look (D71): the colours of a scheme with an own font and corners. Its values
+ *  stay while it is off, so switching back brings them again.
+ */
+export type CustomLook = {
+	/**  Shown instead of `Appearance::scheme`. */
+	on: boolean,
+	base: ColorScheme,
+	font: CustomFont,
+	radius: CustomRadius,
+	pills: CustomPills,
+};
+
+/**
+ *  Chips, pills, progress bars and switches of the "Custom" look (D71), `data-pills`: fully
+ *  round, or with the corners.
+ */
+export type CustomPills = "round" | "corners";
+
+/**  The corners of the "Custom" look (D71), `data-radius`; `Scheme` keeps those of its base. */
+export type CustomRadius = "scheme" | "square" | "slight" | "normal" | "round";
 
 /**
  *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
