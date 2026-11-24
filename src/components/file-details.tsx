@@ -111,6 +111,8 @@ export type FileActions = {
   applyEditsToOthers: (path: string) => void;
   /** Undo or redo of the last change, across all files (D63). */
   stepHistory: (action: HistoryAction) => void;
+  /** Plays the file with a subtitle track in mpv (D64). */
+  play: (path: string, trackId: number) => void;
   reanalyze: (path: string) => void;
   reveal: (path: string) => void;
   remove: (path: string) => void;
@@ -135,6 +137,8 @@ type FileDetailsProps = {
   actions: FileActions;
   /** What undo and redo would change (D63). */
   history: HistoryState_Serialize;
+  /** Why mpv cannot play now (not found), or `null` (D64). */
+  playBlocked: string | null;
   /** The track to show again after a link into the settings (D54 addendum). */
   reveal: number | null;
   onRevealed: () => void;
@@ -155,6 +159,7 @@ export function FileDetails({
   analysing,
   actions,
   history,
+  playBlocked,
   reveal,
   onRevealed,
 }: FileDetailsProps) {
@@ -312,6 +317,8 @@ export function FileDetails({
         onApplyToOthers={() => actions.applyEditsToOthers(file.path)}
         history={history}
         onHistory={actions.stepHistory}
+        onPlay={(trackId) => actions.play(file.path, trackId)}
+        playBlocked={playBlocked}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
@@ -344,6 +351,8 @@ type FileContentProps = {
   onApplyToOthers: () => void;
   history: HistoryState_Serialize;
   onHistory: (action: HistoryAction) => void;
+  onPlay: (trackId: number) => void;
+  playBlocked: string | null;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   reveal: number | null;
@@ -362,6 +371,8 @@ function FileContent({
   onApplyToOthers,
   history,
   onHistory,
+  onPlay,
+  playBlocked,
   onRemoveExternal,
   onOpenSource,
   reveal,
@@ -422,6 +433,8 @@ function FileContent({
           onApplyToOthers={onApplyToOthers}
           history={history}
           onHistory={onHistory}
+          onPlay={onPlay}
+          playBlocked={playBlocked}
           locked={locked}
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}

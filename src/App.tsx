@@ -187,6 +187,7 @@ export default function App() {
     revertEdits: (path, trackId) => void library.revertEdits(path, trackId),
     applyEditsToOthers: setApplyFrom,
     stepHistory: (action) => void stepHistory(action),
+    play: (path, trackId) => void library.playWithSubtitle(path, trackId),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),
@@ -566,6 +567,11 @@ export default function App() {
               analysing={analysing}
               actions={fileActions}
               history={library.history}
+              playBlocked={
+                tools.status === null || tools.status.mpv.state.kind === "found"
+                  ? null
+                  : "mpv was not found (Settings › Tools)"
+              }
               reveal={reveal !== null && reveal.path === selected?.path ? reveal.trackId : null}
               onRevealed={clearReveal}
             />

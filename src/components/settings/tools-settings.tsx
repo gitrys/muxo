@@ -1,9 +1,10 @@
 import { CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Search } from "lucide-react";
-import type { PackageStatus_Serialize } from "@/bindings";
+import type { OptionalToolStatus_Serialize, PackageStatus_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { OptionalToolCard, ProgramTable } from "@/components/tools-panel";
+import { PLAYBACK_SPEEDS, usePlaybackSpeed } from "@/hooks/use-playback-speed";
 import type { useTools } from "@/hooks/use-tools";
-import { SettingRow, SettingsSection } from "./settings-form";
+import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
 type Tools = ReturnType<typeof useTools>;
 
@@ -35,6 +36,7 @@ export function ToolsSettings({ tools }: { tools: Tools }) {
           <OptionalToolCard tool={tools.status.sevenZip} />
         </SettingRow>
       </SettingsSection>
+      <MpvSettings tool={tools.status.mpv} />
     </div>
   );
 }
@@ -90,6 +92,43 @@ function PackageSettings({ pkg, tools }: { pkg: PackageStatus_Serialize; tools: 
         )}
         <ProgramTable pkg={pkg} />
       </SettingRow>
+    </SettingsSection>
+  );
+}
+
+/** mpv (D64): whether it is there, and the speed "Play with this subtitle" starts it at. */
+function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
+  const playback = usePlaybackSpeed();
+  const current = playback.speed === null ? null : String(playback.speed);
+  return (
+    <SettingsSection title={`${tool.displayName} (optional)`}>
+      <SettingRow name="Status" stacked>
+        <OptionalToolCard tool={tool} />
+      </SettingRow>
+      <SettingRow
+        name="Playback speed"
+        hint="The speed mpv starts at when you play a file with a subtitle track."
+        disabled={playback.busy}
+        onReset={playback.speed !== null && playback.speed !== 1 ? () => void playback.set(1) : null}
+      >
+        {current === null ? (
+          <span className="text-xs text-muted-foreground">Reading…</span>
+        ) : (
+          <SegmentedControl
+            label="Playback speed"
+            value={PLAYBACK_SPEEDS.find((speed) => speed === current) ?? "1"}
+            options={PLAYBACK_SPEEDS.map((speed) => ({ value: speed, label: `${speed}×` }))}
+            disabled={playback.busy}
+            onChange={(speed) => void playback.set(Number(speed))}
+          />
+        )}
+      </SettingRow>
+      {playback.error && (
+        <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {playback.error}
+        </p>
+      )}
     </SettingsSection>
   );
 }

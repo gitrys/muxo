@@ -52,7 +52,16 @@ const SEVEN_ZIP_LINUX: Tool = Tool {
     env_var: "MUXO_7ZIP",
 };
 
-/// Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning.
+/// mpv, optional (D64): plays a film with a chosen subtitle track in its own window (D6). Not
+/// installed by Muxo (its Windows builds come as 7z only); Muxo looks for it.
+pub const MPV: Tool = Tool {
+    name: "mpv",
+    folder: "mpv",
+    env_var: "MUXO_MPV",
+};
+
+/// Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
+/// warning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionalToolStatus {
@@ -239,6 +248,8 @@ pub struct ToolsStatus {
     pub packages: Vec<PackageStatus>,
     /// 7-Zip for RAR and 7z (D61).
     pub seven_zip: OptionalToolStatus,
+    /// mpv for playing a film with a subtitle track (D64).
+    pub mpv: OptionalToolStatus,
 }
 
 /// The folder the user chose for each package (D30); `None` means the automatic search.
@@ -318,6 +329,11 @@ impl ToolLocator {
             .map(|path| (path, ToolSource::Installed))
     }
 
+    /// mpv (D64): `MUXO_MPV`, `tools/mpv/`, the `PATH`.
+    pub fn mpv(&self) -> Option<(PathBuf, ToolSource)> {
+        platform::locate_tool(&MPV, &self.roots).ok()
+    }
+
     /// Like [`ToolLocator::find`], and also tells where the tool was found. A chosen folder is the
     /// only place looked at: a program missing there is missing, so a wrong folder shows.
     pub fn locate(&self, tool: &Tool) -> Result<(PathBuf, ToolSource), AppError> {
@@ -373,29 +389,44 @@ pub fn check_tools(locator: &ToolLocator) -> ToolsStatus {
             .map(|info| check_package(info, locator, folders.get(info.package), route))
             .collect(),
         seven_zip: check_seven_zip(locator),
+        mpv: check_mpv(locator),
     }
 }
 
-/// Finds 7-Zip and reads its version from the banner it prints without arguments.
-fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
-    let state = match locator.seven_zip() {
+/// Runs an optional program found at `found` with `args` and reads its version from what it
+/// prints; a failing run makes it "broken" with the reason.
+fn check_optional(
+    display_name: &str,
+    found: Option<(PathBuf, ToolSource)>,
+    args: &[&str],
+    version: fn(&str) -> Option<String>,
+) -> ProgramState {
+    match found {
         None => ProgramState::Missing,
-        Some((path, source)) => match platform::run(&path, ["i"], VERSION_TIMEOUT) {
+        Some((path, source)) => match platform::run(&path, args, VERSION_TIMEOUT) {
             Ok(output) if output.exit_code == Some(0) => ProgramState::Found {
                 path: path.to_string_lossy().into_owned(),
                 source,
-                version: seven_zip_version(&String::from_utf8_lossy(&output.stdout)),
+                version: version(&String::from_utf8_lossy(&output.stdout)),
             },
             Ok(output) => ProgramState::Broken {
                 path: path.to_string_lossy().into_owned(),
-                error: format!("7-Zip ended with exit code {:?}.", output.exit_code),
+                error: format!(
+                    "{display_name} ended with exit code {:?}.",
+                    output.exit_code
+                ),
             },
             Err(e) => ProgramState::Broken {
                 path: path.to_string_lossy().into_owned(),
                 error: e.to_string(),
             },
         },
-    };
+    }
+}
+
+/// Finds 7-Zip and reads its version from the banner it prints for `i`.
+fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
+    let state = check_optional("7-Zip", locator.seven_zip(), &["i"], seven_zip_version);
     let hint = matches!(state, ProgramState::Missing).then(|| {
         if cfg!(windows) {
             "Install 7-Zip from 7-zip.org, or put 7z.exe and 7z.dll into tools/7zip/.".to_owned()
@@ -409,6 +440,40 @@ fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
         state,
         hint,
     }
+}
+
+/// Finds mpv and reads its version (D64).
+fn check_mpv(locator: &ToolLocator) -> OptionalToolStatus {
+    let state = check_optional("mpv", locator.mpv(), &["--version"], mpv_version);
+    let hint = matches!(state, ProgramState::Missing).then(|| {
+        if cfg!(windows) {
+            "Put mpv.exe into tools/mpv/ (the old app has one in its tools/mpv/), or get a build \
+             via mpv.io."
+                .to_owned()
+        } else {
+            "Install mpv (Debian/Ubuntu: the package mpv).".to_owned()
+        }
+    });
+    OptionalToolStatus {
+        display_name: "mpv".to_owned(),
+        purpose: "Plays a file with a chosen subtitle track".to_owned(),
+        state,
+        hint,
+    }
+}
+
+/// The version in mpv's first line: "mpv v0.42.0-38-gbcde6b93c Copyright …" gives "0.42.0",
+/// "mpv 0.40.0 Copyright …" gives "0.40.0".
+pub fn mpv_version(output: &str) -> Option<String> {
+    let line = output
+        .lines()
+        .find(|l| l.trim_start().starts_with("mpv "))?;
+    let word = line.split_whitespace().nth(1)?;
+    let version = word.strip_prefix('v').unwrap_or(word);
+    let version = version.split('-').next()?;
+    version
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then(|| version.to_owned())
 }
 
 /// The version in 7-Zip's banner ("7-Zip 24.08 (x64) : Copyright …", "7-Zip (z) 26.00 …").
@@ -592,6 +657,22 @@ fn install_hint(info: &PackageInfo, route: InstallRoute) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mpv_gives_its_version_in_the_first_line() {
+        assert_eq!(
+            mpv_version(
+                "mpv v0.42.0-38-gbcde6b93c Copyright © 2000-2026 mpv/MPlayer/mplayer2 projects\n built on …"
+            ),
+            Some("0.42.0".to_owned())
+        );
+        assert_eq!(
+            mpv_version("mpv 0.40.0 Copyright © 2000-2025 mpv/MPlayer/mplayer2 projects"),
+            Some("0.40.0".to_owned())
+        );
+        assert_eq!(mpv_version("mpv unknown"), None);
+        assert_eq!(mpv_version("something else"), None);
+    }
 
     #[test]
     fn the_7_zip_banner_gives_the_version() {

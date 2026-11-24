@@ -38,7 +38,7 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, crash_log, mkvmerge, platform, scan, sidecar};
+use muxo_core::{AppError, crash_log, mkvmerge, platform, preview, scan, sidecar};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -758,6 +758,53 @@ fn step_history(
     drop(guard);
     send_library(app);
     Ok(stepped)
+}
+
+/// mpv's playback speed (D64); 1 is normal speed.
+#[tauri::command]
+#[specta::specta]
+fn playback_speed(settings: State<'_, SharedSettings>) -> Result<f64, AppError> {
+    Ok(lock_settings(&settings).playback_speed())
+}
+
+/// Sets mpv's playback speed (0.25 to 4).
+#[tauri::command]
+#[specta::specta]
+fn set_playback_speed(settings: State<'_, SharedSettings>, speed: f64) -> Result<f64, AppError> {
+    lock_settings(&settings).set_playback_speed(speed)
+}
+
+/// Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
+/// window; Muxo does not wait for it.
+#[tauri::command]
+#[specta::specta]
+fn play_with_subtitle(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    path: String,
+    track_id: u32,
+) -> Result<(), AppError> {
+    let (mpv, _) = tools.mpv().ok_or_else(|| {
+        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
+    })?;
+    let tracks = {
+        let library = library::lock(&library);
+        let file = library
+            .file(&path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+        match &file.status {
+            library::FileStatus::Ready { tracks, .. } => tracks.clone(),
+            _ => {
+                return Err(AppError::InvalidState(format!(
+                    "{} is not analysed yet.",
+                    file.name
+                )));
+            }
+        }
+    };
+    let speed = lock_settings(&settings).playback_speed();
+    preview::play(&mpv, Path::new(&path), &tracks, track_id, speed)
 }
 
 /// Shows a listed file in the system's file manager.
@@ -1889,6 +1936,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             revert_all_edits,
             undo_change,
             redo_change,
+            playback_speed,
+            set_playback_speed,
+            play_with_subtitle,
             rules,
             set_rules,
             reset_rules,

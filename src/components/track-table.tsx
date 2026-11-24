@@ -14,6 +14,7 @@ import {
   Info,
   Link2,
   Pencil,
+  Play,
   Redo2,
   RotateCcw,
   Trash2,
@@ -112,6 +113,10 @@ type TrackTableProps = {
   onMove: (trackId: number, direction: MoveDirection) => void;
   /** Opens the dialog that applies the changes to files with the same tracks (D62). */
   onApplyToOthers?: () => void;
+  /** Plays the file with a subtitle track in mpv (D64); without it no play buttons. */
+  onPlay?: (trackId: number) => void;
+  /** Why playing is not possible now (mpv missing), or `null`. */
+  playBlocked?: string | null;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -149,6 +154,8 @@ export function TrackTable({
   onRevert,
   onMove,
   onApplyToOthers,
+  onPlay,
+  playBlocked = null,
   history,
   onHistory,
   locked = false,
@@ -226,6 +233,8 @@ export function TrackTable({
           }
         }}
         onMove={(direction) => onMove(p.id, direction)}
+        onPlay={onPlay && (() => onPlay(p.id))}
+        playBlocked={playBlocked}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -500,6 +509,36 @@ function TrackLegend() {
   );
 }
 
+/**
+ * Plays the file with this subtitle track in mpv, in mpv's own window (D64). Blocked with the
+ * reason in its tooltip while mpv is missing or the copy of an added subtitle is gone.
+ */
+function PlayButton({
+  track,
+  blocked,
+  onPlay,
+}: {
+  track: Track_Serialize;
+  blocked: string | null;
+  onPlay: () => void;
+}) {
+  const why = blocked ?? (track.external?.missing ? "Muxo's copy of this subtitle is missing" : null);
+  const label = `Play with subtitle track ${track.id} (mpv)`;
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      className="h-6 w-6 text-muted-foreground hover:text-foreground"
+      aria-label={why === null ? label : `${label}: ${why}`}
+      title={why ?? "Play the file with this subtitle in mpv"}
+      disabled={why !== null}
+      onClick={onPlay}
+    >
+      <Play className="size-3.5" aria-hidden />
+    </Button>
+  );
+}
+
 type TrackRowProps = {
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
@@ -520,6 +559,9 @@ type TrackRowProps = {
   onRevert: () => void;
   /** Takes an added subtitle file away (D34); only for such tracks. */
   onRemoveExternal?: () => void;
+  /** Plays the file with this subtitle track in mpv (D64). */
+  onPlay?: () => void;
+  playBlocked: string | null;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -540,6 +582,8 @@ function TrackRow({
   onChange,
   onRevert,
   onRemoveExternal,
+  onPlay,
+  playBlocked,
   profileName,
   onOpenSource,
 }: TrackRowProps) {
@@ -594,6 +638,9 @@ function TrackRow({
           <span className="flex items-center gap-1.5">
             <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
             {kind.label}
+            {track.kind === "subtitles" && onPlay && (
+              <PlayButton track={track} blocked={playBlocked} onPlay={onPlay} />
+            )}
           </span>
           {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of
               their own (issue #1). */}

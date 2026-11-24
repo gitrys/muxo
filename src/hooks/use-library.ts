@@ -274,6 +274,17 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Plays `path` with its subtitle track `trackId` in mpv (D64); a failure goes to the error line. */
+  const playWithSubtitle = useCallback(async (path: string, trackId: number) => {
+    setError(null);
+    try {
+      const result = await commands.playWithSubtitle(path, trackId);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`mpv could not be started: ${String(e)}`);
+    }
+  }, []);
+
   /** Drops the user's changes to several files as one step of the history (D63). */
   const revertAllEdits = useCallback(async (paths: string[]) => {
     setError(null);
@@ -433,6 +444,7 @@ export function useLibrary() {
     revertEdits,
     applyEdits,
     revertAllEdits,
+    playWithSubtitle,
     stepHistory,
     revealFile,
     addSubtitles,

@@ -101,12 +101,13 @@ export function ToolsPanel({ status, checking, error, onCheck, onOpenSettings, .
       {status?.packages.map((pkg) => (
         <PackageCard key={pkg.package} pkg={pkg} {...jobActions} />
       ))}
-      {status && (
-        <section aria-label={status.sevenZip.displayName} className="flex flex-col gap-2 rounded-lg border bg-card p-4">
-          <h3 className="text-sm font-semibold">{status.sevenZip.displayName}</h3>
-          <OptionalToolCard tool={status.sevenZip} />
-        </section>
-      )}
+      {status &&
+        [status.sevenZip, status.mpv].map((tool) => (
+          <section key={tool.displayName} aria-label={tool.displayName} className="flex flex-col gap-2 rounded-lg border bg-card p-4">
+            <h3 className="text-sm font-semibold">{tool.displayName}</h3>
+            <OptionalToolCard tool={tool} />
+          </section>
+        ))}
     </section>
   );
 }
@@ -265,8 +266,8 @@ function InstallArea({
 }
 
 /**
- * 7-Zip, optional (D61): opens RAR and 7z in the folder sidebar. Muxo does not install it; missing
- * it is no fault, so it says "Not installed" and where to get it, without a warning.
+ * An optional program, 7-Zip (D61) or mpv (D64): Muxo does not install it; missing it is no
+ * fault, so it says "Not installed" and where to get it, without a warning.
  */
 export function OptionalToolCard({ tool }: { tool: OptionalToolStatus_Serialize }) {
   return (

@@ -15,6 +15,7 @@ use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::folders::FolderSidebar;
 use crate::logging::LogLevel;
+use crate::preview;
 use crate::scan::Exclusions;
 use crate::tmdb::TmdbLimits;
 use crate::tools::{self, ToolFolders, ToolPackage};
@@ -37,6 +38,7 @@ const WINDOW: &str = "window";
 const LOG_LEVEL: &str = "log_level";
 const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
 const FOLDER_SIDEBAR: &str = "folder_sidebar";
+const PLAYBACK_SPEED: &str = "playback_speed";
 
 /// Light or dark (Inventar 11.1, D32); `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -91,6 +93,8 @@ pub struct Settings {
     /// Subtitle files next to a video come with it (D34); on unless switched off.
     sidecar_subtitles: bool,
     folder_sidebar: FolderSidebar,
+    /// mpv's speed for "Play with this subtitle" (D64); `None` is normal speed.
+    playback_speed: Option<f64>,
 }
 
 impl Settings {
@@ -121,6 +125,8 @@ impl Settings {
         let folder_sidebar = read::<FolderSidebar>(&db, FOLDER_SIDEBAR)?
             .unwrap_or_default()
             .checked();
+        let playback_speed = read::<f64>(&db, PLAYBACK_SPEED)?
+            .filter(|speed| preview::checked_speed(*speed).is_ok());
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -132,6 +138,7 @@ impl Settings {
             log_level,
             sidecar_subtitles,
             folder_sidebar,
+            playback_speed,
         })
     }
 
@@ -248,6 +255,19 @@ impl Settings {
         self.write(SIDECAR_SUBTITLES, &on)?;
         self.sidecar_subtitles = on;
         Ok(on)
+    }
+
+    /// mpv's playback speed (D64, inventory 8.3); 1 is normal speed.
+    pub fn playback_speed(&self) -> f64 {
+        self.playback_speed.unwrap_or(1.0)
+    }
+
+    /// Sets it, within `preview::MIN_SPEED` and `preview::MAX_SPEED`.
+    pub fn set_playback_speed(&mut self, speed: f64) -> Result<f64, AppError> {
+        let speed = preview::checked_speed(speed)?;
+        self.write(PLAYBACK_SPEED, &speed)?;
+        self.playback_speed = Some(speed);
+        Ok(speed)
     }
 
     /// How the folder sidebar looks (D37).

@@ -307,3 +307,20 @@ fn the_log_level_survives_a_restart() {
         LogLevel::Debug
     );
 }
+
+#[test]
+fn the_playback_speed_is_checked_and_survives_a_restart() {
+    let dir = TempDir::new("settings-speed");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.playback_speed(), 1.0, "normal speed until set");
+    assert_eq!(settings.set_playback_speed(1.5).unwrap(), 1.5);
+    assert!(message(settings.set_playback_speed(8.0)).contains("between"));
+    assert_eq!(
+        settings.playback_speed(),
+        1.5,
+        "a refused value changes nothing"
+    );
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.playback_speed(), 1.5);
+}

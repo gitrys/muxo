@@ -215,6 +215,33 @@ pub fn open_folder(folder: &Path) -> Result<(), AppError> {
     launch_file_manager(open_folder_command(folder))
 }
 
+/// Starts a program in its own window and leaves it running (mpv, D64): Muxo does not wait for
+/// it, only reaps it once it ends. Started in its own folder, where a portable build keeps its
+/// settings; on Windows without a console window.
+pub fn spawn_detached<I, S>(program: &Path, args: I) -> Result<(), AppError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(folder) = program.parent().filter(|f| f.is_dir()) {
+        command.current_dir(folder);
+    }
+    hide_console_window(&mut command);
+    let mut child = command.spawn().map_err(|e| {
+        AppError::ToolFailed(format!("{} could not be started: {e}.", program.display()))
+    })?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 fn launch_file_manager(mut command: Command) -> Result<(), AppError> {
     let mut child = command.spawn().map_err(|e| {
         AppError::ToolFailed(if e.kind() == std::io::ErrorKind::NotFound {

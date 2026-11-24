@@ -94,6 +94,15 @@ export const commands = {
 	undoChange: (options?: InvokeOptions) => typedError<HistoryStepped, AppError>(__TAURI_INVOKE("undo_change", undefined, options)),
 	/**  Makes the change taken back last again (D63); refused while one of its files is in a remux. */
 	redoChange: (options?: InvokeOptions) => typedError<HistoryStepped, AppError>(__TAURI_INVOKE("redo_change", undefined, options)),
+	/**  mpv's playback speed (D64); 1 is normal speed. */
+	playbackSpeed: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("playback_speed", undefined, options)),
+	/**  Sets mpv's playback speed (0.25 to 4). */
+	setPlaybackSpeed: (speed: number | null, options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("set_playback_speed", { speed }, options)),
+	/**
+	 *  Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
+	 *  window; Muxo does not wait for it.
+	 */
+	playWithSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_with_subtitle", { path, trackId }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -1008,10 +1017,16 @@ export type Naming = {
 	codecs: ([string, string])[],
 };
 
-/**  Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning. */
+/**
+ *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
+ *  warning.
+ */
 export type OptionalToolStatus = OptionalToolStatus_Serialize | OptionalToolStatus_Deserialize;
 
-/**  Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning. */
+/**
+ *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
+ *  warning.
+ */
 export type OptionalToolStatus_Deserialize = {
 	displayName: string,
 	/**  What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar". */
@@ -1021,7 +1036,10 @@ export type OptionalToolStatus_Deserialize = {
 	hint?: string | null,
 };
 
-/**  Whether 7-Zip is there and which (D61); it is optional, so missing it is no warning. */
+/**
+ *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
+ *  warning.
+ */
 export type OptionalToolStatus_Serialize = {
 	displayName: string,
 	/**  What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar". */
@@ -1735,12 +1753,16 @@ export type ToolsStatus_Deserialize = {
 	packages: PackageStatus_Deserialize[],
 	/**  7-Zip for RAR and 7z (D61). */
 	sevenZip: OptionalToolStatus_Deserialize,
+	/**  mpv for playing a film with a subtitle track (D64). */
+	mpv: OptionalToolStatus_Deserialize,
 };
 
 export type ToolsStatus_Serialize = {
 	packages: PackageStatus_Serialize[],
 	/**  7-Zip for RAR and 7z (D61). */
 	sevenZip: OptionalToolStatus_Serialize,
+	/**  mpv for playing a film with a subtitle track (D64). */
+	mpv: OptionalToolStatus_Serialize,
 };
 
 export type Track = Track_Serialize | Track_Deserialize;
