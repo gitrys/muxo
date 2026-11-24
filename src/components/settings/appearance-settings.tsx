@@ -1,6 +1,8 @@
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { FlagStyle, RemovedTracks, Theme } from "@/bindings";
 import type { useAppearance } from "@/hooks/use-appearance";
+import { DEFAULT_SCHEME, SCHEMES } from "@/themes";
+import { SchemePicker } from "./scheme-picker";
 import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
 const THEMES: { value: Theme; label: string }[] = [
@@ -19,7 +21,10 @@ const FLAG_STYLES: { value: FlagStyle; label: string }[] = [
   { value: "words", label: "Words" },
 ];
 
-/** Settings › Appearance (D32): theme, how removed tracks and the flags show, saved on each change. */
+/**
+ * Settings › Appearance (D32, D70): theme, colour scheme, how removed tracks and the flags show, saved on each
+ * change.
+ */
 export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
   const current = appearance.appearance;
   if (current === null) {
@@ -57,6 +62,24 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
             label="Theme"
             disabled={busy}
             onChange={(theme) => void appearance.save({ ...current, theme })}
+          />
+        </SettingRow>
+        <SettingRow
+          name="Color scheme"
+          hint={SCHEMES.find((s) => s.id === current.scheme)?.description}
+          stacked
+          disabled={busy}
+          onReset={
+            current.scheme === DEFAULT_SCHEME
+              ? null
+              : () => void appearance.save({ ...current, scheme: DEFAULT_SCHEME })
+          }
+        >
+          <SchemePicker
+            value={current.scheme}
+            dark={appearance.dark}
+            disabled={busy}
+            onChange={(scheme) => void appearance.save({ ...current, scheme })}
           />
         </SettingRow>
         <SettingRow

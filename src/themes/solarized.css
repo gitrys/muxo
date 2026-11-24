@@ -1,0 +1,63 @@
+/*
+ * "Solarized" colour scheme, after Solarized (ethanschoonover.com/solarized, MIT). The original contrast is too low
+ * for the rules in src/themes/contrast.test.ts: body text uses base02/base1 and accents are moved in lightness
+ * ("original → used"), so this is Solarized-like rather than the exact palette. Cards are own shades.
+ */
+.theme-solarized {
+  --background: 43.8 86.7% 94.1%; /* base3 */
+  --foreground: 192.2 80.8% 14.3%; /* base02 */
+  --card: 44 100% 97.1%; /* lighter than base3 */
+  --card-foreground: 192.2 80.8% 14.3%; /* #073642 */
+  --popover: 44 100% 97.1%; /* #fffbf0 */
+  --popover-foreground: 192.2 80.8% 14.3%; /* #073642 */
+  --primary: 204.8 69.4% 36.6%; /* blue, #268bd2 → #1d699e */
+  --primary-foreground: 44 100% 97.1%; /* #fffbf0 */
+  --secondary: 45.6 42.4% 88.4%; /* base2 */
+  --secondary-foreground: 192.2 80.8% 14.3%; /* #073642 */
+  --muted: 45.6 42.4% 88.4%; /* base2 */
+  --muted-foreground: 194.5 14.1% 40.2%; /* base01 */
+  --accent: 46 37.5% 84.3%; /* darker than base2 */
+  --accent-foreground: 192.2 80.8% 14.3%; /* #073642 */
+  --destructive: 1 71.2% 43.9%; /* red, #dc322f → #bf2320 */
+  --destructive-foreground: 44 100% 97.1%; /* #fffbf0 */
+  --success: 67.8 100% 21%; /* green, #859900 → #5d6b00 */
+  --success-foreground: 44 100% 97.1%; /* #fffbf0 */
+  --warning: 45.4 100% 25%; /* yellow, #b58900 → #7f6000 */
+  --warning-foreground: 44 100% 97.1%; /* #fffbf0 */
+  --border: 45 36.4% 82.7%; /* darker than base2 */
+  --input: 45.5 27.3% 76.3%; /* darker than base2 */
+  --ring: 204.8 69.4% 36.6%; /* #268bd2 */
+  --category-video: 236.6 42.7% 59.6%; /* violet */
+  --category-audio: 175.5 58.6% 36.3%; /* cyan, #2aa198 → #26938b */
+  --category-subtitle: 331 64.1% 52%; /* magenta */
+  --radius: 0.375rem;
+}
+
+.theme-solarized.dark {
+  --background: 192.2 100% 10.6%; /* base03 */
+  --foreground: 180 6.9% 64.4%; /* base1, #93a1a1 → #9eaaaa */
+  --card: 192.2 80.8% 14.3%; /* base02 */
+  --card-foreground: 180 6.9% 64.4%; /* #93a1a1 */
+  --popover: 192.4 74.1% 16.7%; /* lighter than base02 */
+  --popover-foreground: 180 6.9% 64.4%; /* #93a1a1 */
+  --primary: 204.8 69.4% 68.6%; /* blue, #268bd2 → #78b9e6 */
+  --primary-foreground: 192.2 100% 10.6%; /* #002b36 */
+  --secondary: 192.4 75.9% 16.3%; /* lighter than base02 */
+  --secondary-foreground: 180 6.9% 64.4%; /* #93a1a1 */
+  --muted: 192.4 75.9% 16.3%; /* lighter than base02 */
+  --muted-foreground: 186.3 8.3% 61.6%; /* base0, #839496 → #95a3a5 */
+  --accent: 191.8 70.2% 18.4%; /* lighter than base02 */
+  --accent-foreground: 180 6.9% 64.4%; /* #93a1a1 */
+  --destructive: 1 71.2% 75.4%; /* red, #dc322f → #ed9593 */
+  --destructive-foreground: 192.2 100% 10.6%; /* #002b36 */
+  --success: 67.8 100% 36.5%; /* green, #859900 → #a2ba00 */
+  --success-foreground: 192.2 100% 10.6%; /* #002b36 */
+  --warning: 45.4 100% 42.5%; /* yellow, #b58900 → #d9a400 */
+  --warning-foreground: 192.2 100% 10.6%; /* #002b36 */
+  --border: 193.2 70.8% 18.8%; /* lighter than base02 */
+  --input: 194 58.4% 24.5%; /* lighter than base02 */
+  --ring: 204.8 69.4% 68.6%; /* #268bd2 */
+  --category-video: 236.6 42.7% 64.6%; /* violet, #6c71c4 → #7e83cb */
+  --category-audio: 175.5 58.6% 39.8%; /* cyan */
+  --category-subtitle: 331 64.1% 58%; /* magenta, #d33682 → #d84f92 */
+}

@@ -427,6 +427,8 @@ export type Appearance = Appearance_Serialize | Appearance_Deserialize;
 /**  The look of the app (D32). */
 export type Appearance_Deserialize = {
 	theme: Theme,
+	/**  Missing in looks saved before D70, which then show the default colours. */
+	scheme?: ColorScheme,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle?: FlagStyle,
@@ -435,6 +437,8 @@ export type Appearance_Deserialize = {
 /**  The look of the app (D32). */
 export type Appearance_Serialize = {
 	theme: Theme,
+	/**  Missing in looks saved before D70, which then show the default colours. */
+	scheme: ColorScheme,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle: FlagStyle,
@@ -445,6 +449,12 @@ export type AudioSlot = {
 	/**  The first kept audio track on such a slot becomes the default track. */
 	default: boolean,
 };
+
+/**
+ *  The colours of the app (D70), each in a light and a dark version. The ids are kebab-case
+ *  because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
+ */
+export type ColorScheme = "default" | "warm" | "nord" | "catppuccin" | "graphite" | "high-contrast" | "everforest" | "rose-pine" | "solarized" | "tokyo-night";
 
 /**
  *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file

@@ -1,0 +1,62 @@
+/*
+ * "Warm" colour scheme: warm greys with a slight brown cast, muted teal (petrol) as accent.
+ * Values as HSL without hsl(), like src/index.css. Contrast: src/themes/contrast.test.ts;
+ * completeness: src/themes/registry.test.ts.
+ */
+.theme-warm {
+  --background: 36 33% 97%;
+  --foreground: 30 15% 12%;
+  --card: 36 40% 99%;
+  --card-foreground: 30 15% 12%;
+  --popover: 36 40% 99%;
+  --popover-foreground: 30 15% 12%;
+  --primary: 185 60% 28%;
+  --primary-foreground: 36 40% 99%;
+  --secondary: 35 22% 92%;
+  --secondary-foreground: 30 15% 12%;
+  --muted: 35 22% 92%;
+  --muted-foreground: 30 10% 38%;
+  --accent: 35 25% 90%;
+  --accent-foreground: 30 15% 12%;
+  --destructive: 5 70% 40%;
+  --destructive-foreground: 36 40% 99%;
+  --success: 140 45% 27%;
+  --success-foreground: 36 40% 99%;
+  --warning: 30 85% 30%;
+  --warning-foreground: 36 40% 99%;
+  --border: 35 18% 85%;
+  --input: 35 18% 82%;
+  --ring: 185 60% 28%;
+  --category-video: 270 45% 50%;
+  --category-audio: 175 55% 30%;
+  --category-subtitle: 25 80% 38%;
+}
+
+.theme-warm.dark {
+  --background: 30 8% 9%;
+  --foreground: 35 20% 92%;
+  --card: 30 8% 12%;
+  --card-foreground: 35 20% 92%;
+  --popover: 30 8% 12%;
+  --popover-foreground: 35 20% 92%;
+  --primary: 180 40% 58%;
+  --primary-foreground: 30 8% 9%;
+  --secondary: 30 7% 18%;
+  --secondary-foreground: 35 20% 92%;
+  --muted: 30 7% 18%;
+  --muted-foreground: 35 10% 66%;
+  --accent: 30 7% 21%;
+  --accent-foreground: 35 20% 92%;
+  --destructive: 5 65% 68%;
+  --destructive-foreground: 30 8% 9%;
+  --success: 140 40% 58%;
+  --success-foreground: 30 8% 9%;
+  --warning: 38 80% 60%;
+  --warning-foreground: 30 8% 9%;
+  --border: 30 7% 21%;
+  --input: 30 7% 24%;
+  --ring: 180 40% 58%;
+  --category-video: 270 60% 75%;
+  --category-audio: 175 50% 55%;
+  --category-subtitle: 25 85% 65%;
+}

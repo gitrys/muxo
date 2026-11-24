@@ -225,12 +225,13 @@ fn exclusions_start_with_the_defaults_and_survive_a_restart() {
 
 #[test]
 fn appearance_and_window_survive_a_restart() {
-    use muxo_core::settings::{Appearance, FlagStyle, RemovedTracks, Theme};
+    use muxo_core::settings::{Appearance, ColorScheme, FlagStyle, RemovedTracks, Theme};
     use muxo_core::window_state::WindowState;
     let dir = TempDir::new("settings-appearance");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
     assert_eq!(settings.appearance(), Appearance::default());
     assert_eq!(settings.appearance().theme, Theme::System);
+    assert_eq!(settings.appearance().scheme, ColorScheme::Default);
     assert_eq!(
         settings.appearance().removed_tracks,
         RemovedTracks::Expanded
@@ -240,6 +241,7 @@ fn appearance_and_window_survive_a_restart() {
 
     let look = Appearance {
         theme: Theme::Dark,
+        scheme: ColorScheme::TokyoNight,
         removed_tracks: RemovedTracks::Collapsed,
         flag_style: FlagStyle::Words,
     };
@@ -258,7 +260,14 @@ fn appearance_and_window_survive_a_restart() {
     assert_eq!(settings.appearance(), look);
     assert_eq!(settings.window(), Some(window));
 
-    // A look saved before the flag style (D42) keeps its values and shows letters.
+    // The id is the one the page uses as the class `theme-<id>`.
+    assert_eq!(
+        serde_json::to_string(&ColorScheme::TokyoNight).unwrap(),
+        r#""tokyo-night""#
+    );
+
+    // A look saved before the flag style (D42) and the colour scheme (D70) keeps its values,
+    // shows letters and the default colours.
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -271,24 +280,31 @@ fn appearance_and_window_survive_a_restart() {
         Settings::load(open(&dir.0)).unwrap().appearance(),
         Appearance {
             theme: Theme::Dark,
+            scheme: ColorScheme::Default,
             removed_tracks: RemovedTracks::Collapsed,
             flag_style: FlagStyle::Letters,
         }
     );
 
-    // A value from a newer or broken version counts as the default.
-    open(&dir.0)
-        .write(|t| {
-            t.execute(
-                "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
-                [r#"{"theme":"sepia","removedTracks":"collapsed"}"#],
-            )
-        })
-        .unwrap();
-    assert_eq!(
-        Settings::load(open(&dir.0)).unwrap().appearance(),
-        Appearance::default()
-    );
+    // A value from a newer or broken version counts as the default, a theme or a scheme (D70).
+    for stored in [
+        r#"{"theme":"sepia","removedTracks":"collapsed"}"#,
+        r#"{"theme":"dark","scheme":"sepia","removedTracks":"collapsed"}"#,
+    ] {
+        open(&dir.0)
+            .write(|t| {
+                t.execute(
+                    "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
+                    [stored],
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            Settings::load(open(&dir.0)).unwrap().appearance(),
+            Appearance::default(),
+            "{stored}"
+        );
+    }
 }
 
 #[test]

@@ -117,11 +117,32 @@ pub enum FlagStyle {
     Words,
 }
 
+/// The colours of the app (D70), each in a light and a dark version. The ids are kebab-case
+/// because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorScheme {
+    #[default]
+    Default,
+    Warm,
+    Nord,
+    Catppuccin,
+    Graphite,
+    HighContrast,
+    Everforest,
+    RosePine,
+    Solarized,
+    TokyoNight,
+}
+
 /// The look of the app (D32).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: Theme,
+    /// Missing in looks saved before D70, which then show the default colours.
+    #[serde(default)]
+    pub scheme: ColorScheme,
     pub removed_tracks: RemovedTracks,
     /// Missing in looks saved before D42, which then show letters.
     #[serde(default)]

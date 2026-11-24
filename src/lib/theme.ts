@@ -1,7 +1,33 @@
-import type { Theme } from "@/bindings";
+import type { ColorScheme, Theme } from "@/bindings";
+import { DEFAULT_SCHEME, applySchemeClass, isScheme } from "@/themes";
 
 /** Remembers the last theme in this browser profile, only to colour the first paint (D32). */
 const CACHE_KEY = "muxo-theme";
+/** The same for the colour scheme (D70). */
+const SCHEME_CACHE_KEY = "muxo-scheme";
+
+/** The colour scheme of the last start, or the default; the backend's setting replaces it once loaded. */
+export function cachedScheme(): ColorScheme {
+  try {
+    const value = window.localStorage.getItem(SCHEME_CACHE_KEY);
+    return isScheme(value) ? value : DEFAULT_SCHEME;
+  } catch {
+    return DEFAULT_SCHEME;
+  }
+}
+
+export function cacheScheme(scheme: ColorScheme): void {
+  try {
+    window.localStorage.setItem(SCHEME_CACHE_KEY, scheme);
+  } catch {
+    // Without storage the first paint shows the default colours; the setting applies right after.
+  }
+}
+
+/** Colours the page in `scheme` (D70); light or dark stays with applyTheme. */
+export function applyScheme(scheme: ColorScheme): void {
+  applySchemeClass(document.documentElement, scheme);
+}
 
 /** Dark for "dark", light for "light", the system's choice for "system". */
 export function isDark(theme: Theme, systemDark: boolean): boolean {

@@ -1,0 +1,68 @@
+/*
+ * "Catppuccin" colour scheme, after the Catppuccin palette (catppuccin.com, MIT): Latte (light) and Mocha (dark),
+ * mauve accent. Soft and round: larger radius, wide soft shadows. Latte accents are darkened where they must
+ * read as text (src/themes/contrast.test.ts); original hex values in the comments.
+ */
+.theme-catppuccin {
+  --background: 220 23.1% 94.9%; /* latte base */
+  --foreground: 233.8 16% 35.5%; /* latte text */
+  --card: 210 25% 98.4%; /* lighter than base */
+  --card-foreground: 233.8 16% 35.5%; /* #4c4f69 */
+  --popover: 210 25% 98.4%; /* #fafbfc */
+  --popover-foreground: 233.8 16% 35.5%; /* #4c4f69 */
+  --primary: 266.6 68.4% 51.6%; /* latte mauve #8839ef, darker */
+  --primary-foreground: 210 25% 98.4%; /* #fafbfc */
+  --secondary: 220 22% 92%; /* latte mantle */
+  --secondary-foreground: 233.8 16% 35.5%; /* #4c4f69 */
+  --muted: 220 22% 92%; /* latte mantle */
+  --muted-foreground: 233.3 12.8% 41.4%; /* latte subtext1 */
+  --accent: 220 20.7% 88.6%; /* latte crust */
+  --accent-foreground: 233.8 16% 35.5%; /* #4c4f69 */
+  --destructive: 347 86.8% 38.6%; /* latte red #d20f39, darker */
+  --destructive-foreground: 210 25% 98.4%; /* #fafbfc */
+  --success: 110 60% 27.5%; /* latte green #40a02b, darker */
+  --success-foreground: 210 25% 98.4%; /* #fafbfc */
+  --warning: 33.5 90.7% 29.4%; /* latte yellow #df8e1d, darker */
+  --warning-foreground: 210 25% 98.4%; /* #fafbfc */
+  --border: 222.9 15.9% 82.7%; /* latte surface0 */
+  --input: 225 13.6% 76.9%; /* latte surface1 */
+  --ring: 266.6 68.4% 51.6%; /* #7a2fd8 */
+  --radius: 0.75rem;
+  --category-video: 316.6 53.2% 49.4%; /* latte pink #ea76cb, darker */
+  --category-audio: 183.3 74.1% 28.8%; /* latte teal #179299, darker */
+  --category-subtitle: 20.9 94.2% 40.6%; /* latte peach #fe640b, darker */
+  --shadow-sm: 0 1px 3px 0 rgb(76 79 105 / 0.08);
+  --shadow: 0 2px 6px -1px rgb(76 79 105 / 0.1), 0 1px 3px -1px rgb(76 79 105 / 0.08);
+  --shadow-md: 0 6px 16px -4px rgb(76 79 105 / 0.14), 0 2px 6px -2px rgb(76 79 105 / 0.08);
+  --shadow-lg: 0 12px 28px -8px rgb(76 79 105 / 0.18), 0 4px 10px -4px rgb(76 79 105 / 0.08);
+  --shadow-xl: 0 20px 44px -12px rgb(76 79 105 / 0.24), 0 8px 16px -8px rgb(76 79 105 / 0.1);
+}
+
+.theme-catppuccin.dark {
+  --background: 240 21.3% 12%; /* mocha mantle */
+  --foreground: 226.2 63.9% 88%; /* mocha text */
+  --card: 240 21.1% 14.9%; /* mocha base */
+  --card-foreground: 226.2 63.9% 88%; /* #cdd6f4 */
+  --popover: 240 18.3% 18.2%; /* between base and surface0 */
+  --popover-foreground: 226.2 63.9% 88%; /* #cdd6f4 */
+  --primary: 267.4 83.5% 81%; /* mocha mauve */
+  --primary-foreground: 240 21.1% 14.9%; /* #1e1e2e */
+  --secondary: 236.8 16.2% 22.9%; /* mocha surface0 */
+  --secondary-foreground: 226.2 63.9% 88%; /* #cdd6f4 */
+  --muted: 236.8 16.2% 22.9%; /* mocha surface0 */
+  --muted-foreground: 227.6 23.6% 71.8%; /* mocha subtext0 */
+  --accent: 234.3 13.2% 31.2%; /* mocha surface1 */
+  --accent-foreground: 226.2 63.9% 88%; /* #cdd6f4 */
+  --destructive: 343.3 81.2% 74.9%; /* mocha red */
+  --destructive-foreground: 240 21.1% 14.9%; /* #1e1e2e */
+  --success: 115.5 54.1% 76.1%; /* mocha green */
+  --success-foreground: 240 21.1% 14.9%; /* #1e1e2e */
+  --warning: 41.4 86% 83.1%; /* mocha yellow */
+  --warning-foreground: 240 21.1% 14.9%; /* #1e1e2e */
+  --border: 236.8 16.2% 22.9%; /* mocha surface0 */
+  --input: 234.3 13.2% 31.2%; /* mocha surface1 */
+  --ring: 267.4 83.5% 81%; /* #cba6f7 */
+  --category-video: 316.5 71.8% 86.1%; /* mocha pink */
+  --category-audio: 170 57.4% 73.3%; /* mocha teal */
+  --category-subtitle: 23 92% 75.5%; /* mocha peach */
+}
