@@ -326,7 +326,7 @@ pub fn propose_with(
         info.rule_name = name_by_rules(info, &rules.naming, file_name);
     }
 
-    let keep = match profile {
+    let mut keep = match profile {
         Some(profile) => {
             for info in &mut infos {
                 info.slot = match info.track.kind {
@@ -349,6 +349,15 @@ pub fn propose_with(
             })
             .collect(),
     };
+
+    // A subtitle file the user added stays: adding it was the decision (as in the old app). The
+    // rules still give it language, kind, name and flags; only removing it takes it away (D34
+    // addendum). A "keep" set by hand before this rule no longer counts.
+    for (info, k) in infos.iter().zip(keep.iter_mut()) {
+        if !info.track.is_own() {
+            *k = Keep::rule(true, Why::fixed("Kept: a subtitle file you added"));
+        }
+    }
 
     let mut warnings = Vec::new();
     let mut audio = infos
@@ -2875,5 +2884,42 @@ mod tests {
         assert_eq!(t.hearing_impaired.source, None);
         assert_eq!(t.subtitle_kind_source, None);
         assert_eq!(t.default.source, None);
+    }
+
+    // --- Added subtitle files (D34 addendum) ----------------------------------------------------
+
+    fn added(id: u32, language: &str, name: &str) -> Track {
+        let mut t = sub(id, language, name);
+        t.external = Some(crate::mkvmerge::ExternalSource {
+            path: format!("copy-{id}.srt"),
+            file_name: format!("Film.{language}.srt"),
+            source_id: 0,
+            charset: None,
+            missing: false,
+        });
+        t
+    }
+
+    #[test]
+    fn an_added_subtitle_file_stays_whatever_the_rules_or_a_keep_by_hand_say() {
+        // English original: no slot takes French subtitles, so a track of the file goes.
+        let own = [video(), original_audio(1, "en"), sub(2, "fr", "Français")];
+        assert!(!get(&propose_default(&own), 2).keep);
+
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            added(1000, "fr", "Français"),
+        ];
+        let p = propose_default(&tracks);
+        let t = get(&p, 1000);
+        assert!(t.keep, "{}", t.keep_reason);
+        assert_eq!(t.keep_reason, "Kept: a subtitle file you added");
+        assert_eq!(t.keep_source, None);
+        // The rules still name it.
+        assert_eq!(t.name.value.as_deref(), Some("Full French"));
+
+        let p = propose_edited(&tracks, &[(1000, TrackChange::Keep(Some(false)))]);
+        assert!(get(&p, 1000).keep, "only removing the file takes it away");
     }
 }

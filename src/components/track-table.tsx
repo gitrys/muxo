@@ -14,8 +14,8 @@ import {
   Link2,
   Pencil,
   RotateCcw,
+  Trash2,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import type {
   Decision_Serialize,
@@ -38,20 +38,20 @@ import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import { cn } from "@/lib/utils";
 
-// position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
-// the flags (six letter columns, D39, or one column of words, D42; 1rem of room after them before
+// position, action, ID, type (with codec and channels or cues below, issue #1), language (with
+// "was …"), title, the flags (six letter columns, D39, or one column of words, D42; 1rem of room after them before
 // "Why"), why. What changes against the file is in the "Why" part of a row, so the table stays narrow.
-const COLUMNS_LETTERS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_9.5rem_4rem]";
-const COLUMNS_WORDS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_21rem_4rem]";
+const COLUMNS_LETTERS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_9.5rem_4rem]";
+const COLUMNS_WORDS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_21rem_4rem]";
 /** The gap between all columns of the head and the rows. */
 const COLUMN_GAP = "gap-x-2";
 /**
- * The table's least width: the columns, 8 gaps of 0.5rem and the 2rem padding. Fixed instead of
+ * The table's least width: the columns, 7 gaps of 0.5rem and the 2rem padding. Fixed instead of
  * `min-w-max`, so the title column takes what is left and not the width of the longest title:
  * every file shows its columns in the same places (D39).
  */
-const MIN_WIDTH_LETTERS = "min-w-[65.75rem]";
-const MIN_WIDTH_WORDS = "min-w-[77.25rem]";
+const MIN_WIDTH_LETTERS = "min-w-[62.25rem]";
+const MIN_WIDTH_WORDS = "min-w-[73.75rem]";
 
 /**
  * The six flag boxes in one column with their own grid (8.5rem), so they sit 24 px apart instead of
@@ -286,7 +286,7 @@ function TableHeader() {
       </span>
       <span
         role="columnheader"
-        title="Kind of track; below it the codec and, for subtitles, the number of entries (few entries usually mean forced subtitles)"
+        title="Kind of track; below it the codec and the channels, for subtitles the number of entries (few entries usually mean forced subtitles)"
       >
         Type
       </span>
@@ -297,7 +297,6 @@ function TableHeader() {
         Lang
       </span>
       <span role="columnheader">Title</span>
-      <span role="columnheader">Ch.</span>
       {words ? (
         <span role="columnheader" title="Click a flag to switch it; Default is one per kind (audio, subtitles)">
           Flags
@@ -486,7 +485,8 @@ function TrackRow({
         // Found again by a link back from the settings (D54 addendum).
         data-track-row={track.id}
         className={cn(
-          "group grid items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+          // One height for every row (issue #1): no cell takes more than two lines.
+          "group grid h-12 items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
           LINKED_FRAME,
           "data-[linked]:ring-inset",
           COLUMN_GAP,
@@ -505,11 +505,15 @@ function TrackRow({
           )}
         </span>
         <span role="cell">
-          <KeepSwitch
-            track={track}
-            proposal={proposal}
-            onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
-          />
+          {track.external ? (
+            <AddedMark source={track.external} onRemove={onRemoveExternal} />
+          ) : (
+            <KeepSwitch
+              track={track}
+              proposal={proposal}
+              onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
+            />
+          )}
         </span>
         <span role="cell" className="tabular-nums text-muted-foreground">
           {track.id}
@@ -519,12 +523,11 @@ function TrackRow({
             <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
             {kind.label}
           </span>
-          {/* Codec and, for subtitles, the cues under the kind instead of columns of their own. */}
-          <span
-            className="truncate text-2xs text-muted-foreground"
-            title={proposal.codec === track.codec ? track.codec : `${proposal.codec} (${track.codec} in the file)`}
-          >
+          {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of
+              their own (issue #1). */}
+          <span className="truncate text-2xs text-muted-foreground" title={typeDetail(track, proposal)}>
             {proposal.codec}
+            {proposal.channels !== null && ` · ${proposal.channels}`}
             {track.kind === "subtitles" && (
               <>
                 {" · "}
@@ -532,9 +535,6 @@ function TrackRow({
               </>
             )}
           </span>
-          {track.external && (
-            <ExternalMark source={track.external} onRemove={onRemoveExternal} />
-          )}
         </span>
         <span role="cell" className="min-w-0">
           <LanguageCell
@@ -553,13 +553,6 @@ function TrackRow({
             onEdit={(open, refocus) => onEdit(open ? "name" : null, refocus)}
             onChange={onChange}
           />
-        </span>
-        <span
-          role="cell"
-          className="truncate tabular-nums text-muted-foreground"
-          title={track.channels == null ? undefined : `${track.channels} channels`}
-        >
-          {proposal.channels ?? "–"}
         </span>
         {words ? (
           // One fixed place per flag, the same in every row, so a word always sits in the same place.
@@ -684,35 +677,46 @@ function SourceLink({
   );
 }
 
+/** The tooltip of the codec line: the codec (and mkvmerge's name if it differs) and the channels. */
+function typeDetail(track: Track_Serialize, proposal: TrackProposal_Serialize): string {
+  const codec = proposal.codec === track.codec ? track.codec : `${proposal.codec} (${track.codec} in the file)`;
+  return track.channels == null ? codec : `${codec}, ${track.channels} channels`;
+}
+
 /**
- * Marks a track from an added subtitle file (D34): its file name, "file not found" when Muxo's
- * copy is gone (the remux is refused then), and a button to take it away.
+ * An added subtitle file in the place of the keep switch (D34 addendum, as in the old app): it is
+ * kept until the bin takes it away. "Added" names it, with the file name in the tooltip; "Missing"
+ * when Muxo's copy is gone (the remux is refused then; the tooltip says so).
  */
-function ExternalMark({ source, onRemove }: { source: ExternalSource_Serialize; onRemove?: () => void }) {
+function AddedMark({ source, onRemove }: { source: ExternalSource_Serialize; onRemove?: () => void }) {
   return (
-    <span className="flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
-      {source.missing ? (
-        <span className="flex min-w-0 items-center gap-1 text-warning" title={source.fileName}>
-          <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden />
-          <span className="truncate">file not found</span>
-        </span>
-      ) : (
-        <span className="flex min-w-0 items-center gap-1" title={`Added from ${source.fileName}`}>
-          <FilePlus className="h-3 w-3 shrink-0" aria-hidden />
-          <span className="truncate">{source.fileName}</span>
-        </span>
-      )}
-      {onRemove && (
+    <span className="flex items-center gap-1">
+      {onRemove ? (
         <Button
-          size="icon"
+          size="sm"
           variant="ghost"
-          className="size-5 shrink-0"
+          className="h-6 w-8 shrink-0 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
           aria-label={`Remove the added subtitle ${source.fileName}`}
           title="Remove this added subtitle (the file on disk stays)"
           onClick={onRemove}
         >
-          <X className="size-3" aria-hidden />
+          <Trash2 className="size-3.5" aria-hidden />
         </Button>
+      ) : (
+        <FilePlus className="mx-2 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      )}
+      {source.missing ? (
+        <span
+          className="flex min-w-0 items-center gap-1 text-xs text-warning"
+          title={`${source.fileName}: Muxo's copy is gone. The remux is refused until it is back or removed.`}
+        >
+          <TriangleAlert className="size-3 shrink-0" aria-hidden />
+          <span className="truncate">Missing</span>
+        </span>
+      ) : (
+        <span className="truncate" title={`Added from ${source.fileName}`}>
+          Added
+        </span>
       )}
     </span>
   );
