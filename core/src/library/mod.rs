@@ -35,6 +35,7 @@ pub use edits::{EditsApplied, LayoutCheck};
 pub use history::{Direction, HistoryState, HistoryStepped, MAX_STEPS};
 mod languages;
 mod load;
+mod subdl;
 mod subtitles;
 mod tmdb;
 

@@ -1,0 +1,175 @@
+import type {
+  HintSource,
+  MissingLanguage,
+  SubdlFile_Serialize as SubdlFile,
+  SubdlLanguageGroup_Serialize as SubdlGroup,
+  SubdlQuery_Deserialize as SubdlQuery,
+  SubdlSubtitle_Serialize as SubdlSubtitle,
+  SubdlType,
+} from "@/bindings";
+
+/**
+ * The Online subtitles tab (D71) without React: the search form and what it sends, the result
+ * filter and the texts of the rows. The backend checks every query again.
+ */
+
+export interface SearchForm {
+  /** A title, `tmdb:ID` or an IMDb id (`tt…`). */
+  text: string;
+  type: SubdlType;
+  year: string;
+  season: string;
+  episode: string;
+}
+
+export const EMPTY_FORM: SearchForm = { text: "", type: "movie", year: "", season: "", episode: "" };
+
+const MAX_LANGUAGES = 10;
+
+/** The form for a listed file, from the search the backend proposes for it. */
+export function formOf(file: SubdlFile): SearchForm {
+  const query = file.query;
+  return {
+    text: file.searchText,
+    type: query.type ?? "movie",
+    year: query.year?.toString() ?? "",
+    season: query.season?.toString() ?? "",
+    episode: query.episode?.toString() ?? "",
+  };
+}
+
+export type SearchText = { tmdbId: number } | { imdbId: string } | { title: string };
+
+/** "tmdb:257211" searches by TMDB id, "tt2361509" by IMDb id, anything else by name. */
+export function parseSearchText(text: string): SearchText {
+  const value = text.trim();
+  const tmdb = /^tmdb:\s*(\d{1,10})$/i.exec(value);
+  if (tmdb) {
+    const id = Number(tmdb[1]);
+    if (id > 0) return { tmdbId: id };
+  }
+  const imdb = /^(tt\d{1,10})$/i.exec(value);
+  if (imdb) return { imdbId: imdb[1].toLowerCase() };
+  return { title: value };
+}
+
+function toNumber(text: string): number | null {
+  if (!/^\d+$/.test(text.trim())) return null;
+  const n = Number(text);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * The query the form stands for, or `null` while the field is empty. A search by id sends no
+ * year (the id is unambiguous); season and episode only go with "Series".
+ */
+export function queryOf(form: SearchForm, languages: readonly string[]): SubdlQuery | null {
+  const parsed = parseSearchText(form.text);
+  if ("title" in parsed && parsed.title === "") return null;
+  const series = form.type === "tv";
+  return {
+    title: "title" in parsed ? parsed.title : null,
+    tmdbId: "tmdbId" in parsed ? parsed.tmdbId : null,
+    imdbId: "imdbId" in parsed ? parsed.imdbId : null,
+    sdId: null,
+    type: form.type,
+    year: "title" in parsed ? toNumber(form.year) : null,
+    season: series ? toNumber(form.season) : null,
+    episode: series ? toNumber(form.episode) : null,
+    languages: languages.slice(0, MAX_LANGUAGES),
+  };
+}
+
+/** A language as SubDL takes it (two letters), upper case; `null` for anything else. */
+export function languageCode(text: string): string | null {
+  const code = text.trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : null;
+}
+
+export type ResultFilter = "all" | "fits" | "hi" | "nohi";
+
+/** SubDL's HI flag or a hint, unless a hint says it is without HI. */
+export function isHearingImpaired(subtitle: SubdlSubtitle): boolean {
+  if (subtitle.hints.noHi !== null) return false;
+  return subtitle.hearingImpaired || subtitle.hints.hearingImpaired !== null;
+}
+
+function matches(subtitle: SubdlSubtitle, filter: ResultFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "fits":
+      return subtitle.fits;
+    case "hi":
+      return isHearingImpaired(subtitle);
+    case "nohi":
+      return !isHearingImpaired(subtitle);
+  }
+}
+
+/** The groups with the subtitles that pass `filter`; groups left empty are dropped. */
+export function filterGroups(groups: readonly SubdlGroup[], filter: ResultFilter): SubdlGroup[] {
+  return groups
+    .map((group) => ({ ...group, subtitles: group.subtitles.filter((s) => matches(s, filter)) }))
+    .filter((group) => group.subtitles.length > 0);
+}
+
+export function filterCounts(groups: readonly SubdlGroup[]): Record<ResultFilter, number> {
+  const all = groups.flatMap((g) => g.subtitles);
+  return {
+    all: all.length,
+    fits: all.filter((s) => matches(s, "fits")).length,
+    hi: all.filter((s) => matches(s, "hi")).length,
+    nohi: all.filter((s) => matches(s, "nohi")).length,
+  };
+}
+
+function pad(n: number): string {
+  return n.toString().padStart(2, "0");
+}
+
+/** "S01E02", "S01 · E01–E10", "Season 1"; `null` for a film. */
+export function episodeLabel(subtitle: SubdlSubtitle): string | null {
+  const season = subtitle.season;
+  if (season === null || season === 0) {
+    return subtitle.fullSeason ? "Full season" : null;
+  }
+  if (subtitle.episodeFrom !== null && subtitle.episodeEnd !== null && subtitle.episodeFrom !== subtitle.episodeEnd) {
+    return `S${pad(season)} · E${pad(subtitle.episodeFrom)}–E${pad(subtitle.episodeEnd)}`;
+  }
+  const episode = subtitle.episode ?? subtitle.episodeFrom;
+  if (subtitle.fullSeason || episode === null || episode === 0) return `Season ${season}`;
+  return `S${pad(season)}E${pad(episode)}`;
+}
+
+/** "Missing: EN · DE only forced"; `null` when nothing is missing. */
+export function missingLabel(missing: readonly MissingLanguage[]): string | null {
+  if (missing.length === 0) return null;
+  return `Missing: ${missing.map((m) => (m.onlyForced ? `${m.code} only forced` : m.code)).join(" · ")}`;
+}
+
+/** The tooltip of the missing pill, with the languages' names. */
+export function missingTitle(missing: readonly MissingLanguage[]): string {
+  return missing
+    .map((m) => (m.onlyForced ? `${m.name}: only forced subtitles` : `${m.name}: no subtitle`))
+    .join(" · ");
+}
+
+export function hintSourceText(source: HintSource): string {
+  switch (source) {
+    case "note":
+      return "the uploader’s note";
+    case "release":
+      return "the release name";
+    case "file":
+      return "SubDL’s archive name";
+  }
+}
+
+/** "Fetched 14:02 · no request used" for a cached result. */
+export function cachedText(cachedAtMs: number, now: Date = new Date()): string {
+  const at = new Date(cachedAtMs);
+  const sameDay = at.toDateString() === now.toDateString();
+  const time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return `From the cache, fetched ${sameDay ? time : `${at.toLocaleDateString()} ${time}`}`;
+}

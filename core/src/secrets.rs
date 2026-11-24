@@ -1,7 +1,8 @@
-//! The TMDB API key (MVP 6, D29): kept only in the system keyring (Windows Credential Manager,
-//! Secret Service on Linux), never in SQLite, logs or the frontend (brief). Without a keyring
-//! (e.g. WSL without gnome-keyring) the key counts for this session only, as the user decided.
-//! The SSH keys of the servers (D51) are named entries in the same keyring ([`SecretVault`]).
+//! The API keys of TMDB (MVP 6, D29) and SubDL (D71): kept only in the system keyring (Windows
+//! Credential Manager, Secret Service on Linux), never in SQLite, logs or the frontend (brief).
+//! Without a keyring (e.g. WSL without gnome-keyring) a key counts for this session only, as the
+//! user decided. The SSH keys of the servers (D51) are named entries in the same keyring
+//! ([`SecretVault`]).
 
 use std::sync::Mutex;
 
@@ -13,6 +14,7 @@ use crate::tmdb::ApiKey;
 
 const SERVICE: &str = "muxo";
 const TMDB_USER: &str = "tmdb-api-key";
+const SUBDL_USER: &str = "subdl-api-key";
 
 /// Why the keyring could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +41,11 @@ impl KeyringStore {
     /// The entry of the TMDB key.
     pub fn tmdb() -> KeyringStore {
         KeyringStore::named(TMDB_USER)
+    }
+
+    /// The entry of the SubDL key (D71).
+    pub fn subdl() -> KeyringStore {
+        KeyringStore::named(SUBDL_USER)
     }
 
     pub fn named(name: &str) -> KeyringStore {
@@ -97,7 +104,7 @@ impl SecretStore for KeyringStore {
     }
 }
 
-/// Where the TMDB key is, for the settings page.
+/// Where an API key is, for the settings page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyState {
@@ -116,15 +123,23 @@ pub struct KeyStatus {
     pub note: Option<String>,
 }
 
-/// The TMDB key, from the keyring or for this session only.
+/// One API key (TMDB or SubDL), from the keyring or for this session only.
 pub struct Secrets {
     store: Box<dyn SecretStore>,
+    /// The service the key is for, in messages ("TMDB").
+    service: &'static str,
     state: Mutex<(Option<ApiKey>, KeyStatus)>,
 }
 
 impl Secrets {
-    /// Reads a saved key. A keyring that cannot be reached leaves no key, with a note.
+    /// Reads the saved TMDB key; see [`Secrets::load_for`].
     pub fn load(store: Box<dyn SecretStore>) -> Secrets {
+        Secrets::load_for("TMDB", store)
+    }
+
+    /// Reads the saved key of `service`. A keyring that cannot be reached leaves no key, with a
+    /// note.
+    pub fn load_for(service: &'static str, store: Box<dyn SecretStore>) -> Secrets {
         let (key, status) = match store.get() {
             Ok(Some(value)) => match ApiKey::new(&value) {
                 Ok(key) => (Some(key), status(KeyState::Saved, None)),
@@ -132,26 +147,30 @@ impl Secrets {
                     None,
                     status(
                         KeyState::None,
-                        Some("The saved TMDB key cannot be used; enter it again.".to_owned()),
+                        Some(format!(
+                            "The saved {service} key cannot be used; enter it again."
+                        )),
                     ),
                 ),
             },
             Ok(None) => (None, status(KeyState::None, None)),
-            Err(StoreError::Unavailable(reason)) => {
-                (None, status(KeyState::None, Some(no_keyring(&reason))))
-            }
+            Err(StoreError::Unavailable(reason)) => (
+                None,
+                status(KeyState::None, Some(no_keyring(service, &reason))),
+            ),
             Err(StoreError::Failed(reason)) => (
                 None,
                 status(
                     KeyState::None,
                     Some(format!(
-                        "The TMDB key could not be read from the keyring: {reason}."
+                        "The {service} key could not be read from the keyring: {reason}."
                     )),
                 ),
             ),
         };
         Secrets {
             store,
+            service,
             state: Mutex::new((key, status)),
         }
     }
@@ -162,7 +181,7 @@ impl Secrets {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn tmdb_key(&self) -> Option<ApiKey> {
+    pub fn key(&self) -> Option<ApiKey> {
         self.lock().0.clone()
     }
 
@@ -170,17 +189,18 @@ impl Secrets {
         self.lock().1.clone()
     }
 
-    /// Keeps `key` (checked by the caller with TMDB first): in the keyring, or for this session
-    /// when there is none. A keyring that refuses the key is an error, nothing is kept.
-    pub fn set_tmdb_key(&self, key: ApiKey) -> Result<KeyStatus, AppError> {
+    /// Keeps `key` (checked by the caller with the service first): in the keyring, or for this
+    /// session when there is none. A keyring that refuses the key is an error, nothing is kept.
+    pub fn set_key(&self, key: ApiKey) -> Result<KeyStatus, AppError> {
+        let service = self.service;
         let new_status = match self.store.set(key.as_str()) {
             Ok(()) => status(KeyState::Saved, None),
             Err(StoreError::Unavailable(reason)) => {
-                status(KeyState::Session, Some(no_keyring(&reason)))
+                status(KeyState::Session, Some(no_keyring(service, &reason)))
             }
             Err(StoreError::Failed(reason)) => {
                 return Err(AppError::Internal(format!(
-                    "The keyring did not take the TMDB key: {reason}."
+                    "The keyring did not take the {service} key: {reason}."
                 )));
             }
         };
@@ -189,12 +209,13 @@ impl Secrets {
     }
 
     /// Forgets the key, in the keyring and in this session.
-    pub fn remove_tmdb_key(&self) -> Result<KeyStatus, AppError> {
+    pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
         match self.store.delete() {
             Ok(()) | Err(StoreError::Unavailable(_)) => {}
             Err(StoreError::Failed(reason)) => {
                 return Err(AppError::Internal(format!(
-                    "The TMDB key could not be removed from the keyring: {reason}."
+                    "The {} key could not be removed from the keyring: {reason}.",
+                    self.service
                 )));
             }
         }
@@ -208,10 +229,10 @@ fn status(state: KeyState, note: Option<String>) -> KeyStatus {
     KeyStatus { state, note }
 }
 
-fn no_keyring(reason: &str) -> String {
+fn no_keyring(service: &str, reason: &str) -> String {
     format!(
-        "No system keyring was found ({reason}), so the TMDB key counts only until Muxo closes. On \
-         Linux, a Secret Service such as GNOME Keyring or KeePassXC keeps it."
+        "No system keyring was found ({reason}), so the {service} key counts only until Muxo \
+         closes. On Linux, a Secret Service such as GNOME Keyring or KeePassXC keeps it."
     )
 }
 
@@ -270,17 +291,14 @@ mod tests {
     fn a_saved_key_is_read_set_and_removed() {
         let secrets = Secrets::load(Fake::holding(Some("abc")));
         assert_eq!(secrets.status().state, KeyState::Saved);
-        assert_eq!(secrets.tmdb_key(), Some(key("abc")));
+        assert_eq!(secrets.key(), Some(key("abc")));
 
         let secrets = Secrets::load(Fake::holding(None));
         assert_eq!(secrets.status(), status(KeyState::None, None));
-        assert_eq!(
-            secrets.set_tmdb_key(key("new")).unwrap().state,
-            KeyState::Saved
-        );
-        assert_eq!(secrets.tmdb_key(), Some(key("new")));
-        assert_eq!(secrets.remove_tmdb_key().unwrap().state, KeyState::None);
-        assert_eq!(secrets.tmdb_key(), None);
+        assert_eq!(secrets.set_key(key("new")).unwrap().state, KeyState::Saved);
+        assert_eq!(secrets.key(), Some(key("new")));
+        assert_eq!(secrets.remove_key().unwrap().state, KeyState::None);
+        assert_eq!(secrets.key(), None);
     }
 
     #[test]
@@ -292,13 +310,13 @@ mod tests {
         assert_eq!(loaded.state, KeyState::None);
         assert!(loaded.note.unwrap().contains("no Secret Service"));
 
-        let set = secrets.set_tmdb_key(key("abc")).unwrap();
+        let set = secrets.set_key(key("abc")).unwrap();
         assert_eq!(set.state, KeyState::Session);
         assert!(set.note.unwrap().contains("only until Muxo closes"));
-        assert_eq!(secrets.tmdb_key(), Some(key("abc")));
+        assert_eq!(secrets.key(), Some(key("abc")));
         // Removing works without a keyring too.
-        assert_eq!(secrets.remove_tmdb_key().unwrap().state, KeyState::None);
-        assert_eq!(secrets.tmdb_key(), None);
+        assert_eq!(secrets.remove_key().unwrap().state, KeyState::None);
+        assert_eq!(secrets.key(), None);
     }
 
     #[test]
@@ -306,14 +324,14 @@ mod tests {
         let secrets = Secrets::load(Fake::failing(StoreError::Failed("denied".to_owned())));
         assert!(secrets.status().note.unwrap().contains("denied"));
         assert!(matches!(
-            secrets.set_tmdb_key(key("abc")),
+            secrets.set_key(key("abc")),
             Err(AppError::Internal(m)) if m.contains("denied")
         ));
-        assert_eq!(secrets.tmdb_key(), None);
+        assert_eq!(secrets.key(), None);
 
         // A saved value that is no key at all is not used.
         let secrets = Secrets::load(Fake::holding(Some("with space")));
-        assert_eq!(secrets.tmdb_key(), None);
+        assert_eq!(secrets.key(), None);
         assert!(secrets.status().note.is_some());
     }
 }

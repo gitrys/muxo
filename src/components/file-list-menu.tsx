@@ -1,4 +1,4 @@
-import { Captions, FilePen, FolderOpen, Globe, RefreshCw, RotateCcw, Shuffle, Trash2 } from "lucide-react";
+import { Captions, FilePen, FolderOpen, Globe, RefreshCw, RotateCcw, Search, Shuffle, Trash2 } from "lucide-react";
 import type { Job_Serialize, LibraryFile_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
@@ -21,6 +21,8 @@ export type FileMenuActions = {
   originalLanguage: (paths: string[]) => void;
   reveal: (path: string) => void;
   addSubtitle: (path: string) => void;
+  /** Opens the Online subtitles tab with this file (D71). */
+  searchOnline: (path: string) => void;
   /** Chooses subtitle files, then assigns them to the episodes of this season (D60). */
   addSubtitlesToSeason: (seasonId: string) => void;
 };
@@ -62,6 +64,10 @@ export function FileListMenu({
           <ContextMenuItem disabled={!menu.addSubtitle} onSelect={() => actions.addSubtitle(single.path)}>
             <Captions aria-hidden />
             Add subtitle…
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.searchOnline(single.path)}>
+            <Search aria-hidden />
+            Search subtitles online
           </ContextMenuItem>
           <ContextMenuItem disabled={!menu.reveal} onSelect={() => actions.reveal(single.path)}>
             <FolderOpen aria-hidden />

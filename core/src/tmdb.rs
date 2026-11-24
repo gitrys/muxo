@@ -790,7 +790,7 @@ impl JobKind for TmdbLookupKind {
     }
 
     fn run(&self, _params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
-        let key = self.secrets.tmdb_key().ok_or_else(|| {
+        let key = self.secrets.key().ok_or_else(|| {
             AppError::InvalidState(
                 "No TMDB key: add it under Settings › TMDB, then try again.".to_owned(),
             )
@@ -832,7 +832,7 @@ pub fn enqueue_lookup(
     library: &Library,
     secrets: &Secrets,
 ) -> Result<Option<u32>, AppError> {
-    if secrets.tmdb_key().is_none() {
+    if secrets.key().is_none() {
         return Ok(None);
     }
     let count = library.tmdb_targets().len();

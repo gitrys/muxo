@@ -213,6 +213,26 @@ export const commands = {
 	 *  by the user, and looks it up again (6b), asking TMDB itself rather than the cache.
 	 */
 	retryTmdbLookup: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_tmdb_lookup", { path }, options)),
+	/**  Where the SubDL key is: in the keyring, for this session only, or nowhere (D71). */
+	subdlStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("subdl_status", undefined, options)),
+	/**
+	 *  Checks the SubDL key with SubDL and keeps it (keyring, else this session); empties the cache
+	 *  of searches. The key never goes back to the frontend.
+	 */
+	setSubdlKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_subdl_key", { key }, options)),
+	/**  Forgets the SubDL key (keyring and session) and the cached searches. */
+	removeSubdlKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_subdl_key", undefined, options)),
+	/**
+	 *  Every listed file as the SubDL tab shows it: the search to start with, its subtitle
+	 *  languages and the wanted ones it lacks (D71).
+	 */
+	subdlFiles: (options?: InvokeOptions) => typedError<SubdlFile_Serialize[], AppError>(__TAURI_INVOKE("subdl_files", undefined, options)),
+	/**
+	 *  Searches SubDL (D71), from the cache unless `refresh`. With `path` (a listed file): "fits"
+	 *  against its name, and when its TMDB id finds nothing, its name once. Its path and name never
+	 *  go to SubDL.
+	 */
+	subdlSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subdl_search", { query, path, refresh }, options)),
 	/**
 	 *  Shows the remuxed file of the listed file `path` in the file manager. The output path comes
 	 *  from the backend's record, not from the frontend.
@@ -696,6 +716,40 @@ proposal: Proposal_Serialize } | { status: "failed"; error: AppError } |
 { status: "missing" };
 
 /**
+ *  Forced / HI guessed from a result: only a suggestion, the user decides (Part 2 checks the file
+ *  name inside the archive again).
+ */
+export type FlagHints = FlagHints_Serialize | FlagHints_Deserialize;
+
+/**
+ *  Forced / HI guessed from a result: only a suggestion, the user decides (Part 2 checks the file
+ *  name inside the archive again).
+ */
+export type FlagHints_Deserialize = {
+	forced?: HintSource | null,
+	hearingImpaired?: HintSource | null,
+	/**
+	 *  "HI removed", "non-HI", "ohne HI" …: a hint that the subtitle is NOT for the hearing
+	 *  impaired. Wins over HI hints.
+	 */
+	noHi?: HintSource | null,
+};
+
+/**
+ *  Forced / HI guessed from a result: only a suggestion, the user decides (Part 2 checks the file
+ *  name inside the archive again).
+ */
+export type FlagHints_Serialize = {
+	forced: HintSource | null,
+	hearingImpaired: HintSource | null,
+	/**
+	 *  "HI removed", "non-HI", "ohne HI" …: a hint that the subtitle is NOT for the hearing
+	 *  impaired. Wins over HI hints.
+	 */
+	noHi: HintSource | null,
+};
+
+/**
  *  How the track table shows the flags (D42): one letter per column (D39) or a word per flag in
  *  one column, as in the old app.
  */
@@ -867,6 +921,15 @@ export type HiRules_Serialize = {
 	dropMusicOnlyCues: boolean,
 };
 
+/**  Where a hint came from. */
+export type HintSource = 
+/**  The uploader's note. */
+"note" | 
+/**  The release name. */
+"release" | 
+/**  SubDL's archive name, e.g. `…[YTS.MX].en[cc].zip`. */
+"file";
+
 /**  What the buttons say: the change an undo or a redo would take back or make again. */
 export type HistoryState = HistoryState_Serialize | HistoryState_Deserialize;
 
@@ -963,7 +1026,7 @@ export type JobsSnapshot_Serialize = {
 	jobs: Job_Serialize[],
 };
 
-/**  Where the TMDB key is, for the settings page. */
+/**  Where an API key is, for the settings page. */
 export type KeyState = "none" | 
 /**  In the system keyring: it stays across starts. */
 "saved" | 
@@ -1160,6 +1223,14 @@ export type LogSettings_Serialize = {
 	level: LogLevel,
 	/**  Where the log files are; `None` when there is no data folder. */
 	folder: string | null,
+};
+
+/**  A language the rules want a full subtitle in, which the file lacks. */
+export type MissingLanguage = {
+	code: string,
+	name: string,
+	/**  The file has this language only as forced subtitles, which are no full subtitle. */
+	onlyForced: boolean,
 };
 
 /**  Which way a track moves among the kept tracks of its kind. */
@@ -1721,6 +1792,225 @@ export type SshSetUp = {
 	fingerprint: string,
 };
 
+/**  A listed file as the SubDL tab shows it (D71). */
+export type SubdlFile = SubdlFile_Serialize | SubdlFile_Deserialize;
+
+/**  A listed file as the SubDL tab shows it (D71). */
+export type SubdlFile_Deserialize = {
+	path: string,
+	name: string,
+	/**  "Movie", or the show with season and episode ("Show · S01E02"). */
+	label: string,
+	/**
+	 *  The search to start with: by TMDB id when the file has a TMDB match, else by name; the
+	 *  languages are those the rules want subtitles in.
+	 */
+	query: SubdlQuery_Deserialize,
+	/**  What the search field shows for it: `tmdb:27205` or the title. */
+	searchText: string,
+	/**  The TMDB match the id stands for, "Inception (2010)". */
+	tmdbLabel?: string | null,
+	/**  Kept subtitle tracks by language, in track order; empty before the analysis. */
+	subtitleLanguages: SubtitleLanguage[],
+	missing: MissingLanguage[],
+};
+
+/**  A listed file as the SubDL tab shows it (D71). */
+export type SubdlFile_Serialize = {
+	path: string,
+	name: string,
+	/**  "Movie", or the show with season and episode ("Show · S01E02"). */
+	label: string,
+	/**
+	 *  The search to start with: by TMDB id when the file has a TMDB match, else by name; the
+	 *  languages are those the rules want subtitles in.
+	 */
+	query: SubdlQuery_Serialize,
+	/**  What the search field shows for it: `tmdb:27205` or the title. */
+	searchText: string,
+	/**  The TMDB match the id stands for, "Inception (2010)". */
+	tmdbLabel: string | null,
+	/**  Kept subtitle tracks by language, in track order; empty before the analysis. */
+	subtitleLanguages: SubtitleLanguage[],
+	missing: MissingLanguage[],
+};
+
+/**  The results of one language. */
+export type SubdlLanguageGroup = SubdlLanguageGroup_Serialize | SubdlLanguageGroup_Deserialize;
+
+/**  The results of one language. */
+export type SubdlLanguageGroup_Deserialize = {
+	/**  SubDL code (`EN`), or "" for results without one. */
+	code: string,
+	name: string,
+	subtitles: SubdlSubtitle_Deserialize[],
+};
+
+/**  The results of one language. */
+export type SubdlLanguageGroup_Serialize = {
+	/**  SubDL code (`EN`), or "" for results without one. */
+	code: string,
+	name: string,
+	subtitles: SubdlSubtitle_Serialize[],
+};
+
+/**  One search, as the window sends it; [`SubdlQuery::checked`] before any request. */
+export type SubdlQuery = SubdlQuery_Serialize | SubdlQuery_Deserialize;
+
+/**  One search, as the window sends it; [`SubdlQuery::checked`] before any request. */
+export type SubdlQuery_Deserialize = {
+	/**  Film or show name. */
+	title?: string | null,
+	/**  SubDL's own id of a title it matched (to open one of several matches). */
+	sdId?: number | null,
+	tmdbId?: number | null,
+	/**  `tt` and digits. */
+	imdbId?: string | null,
+	type?: SubdlType | null,
+	year?: number | null,
+	season?: number | null,
+	episode?: number | null,
+	/**  SubDL language codes, two upper-case letters (`EN`, `DE`), in the order chosen. */
+	languages: string[],
+};
+
+/**  One search, as the window sends it; [`SubdlQuery::checked`] before any request. */
+export type SubdlQuery_Serialize = {
+	/**  Film or show name. */
+	title: string | null,
+	/**  SubDL's own id of a title it matched (to open one of several matches). */
+	sdId: number | null,
+	tmdbId: number | null,
+	/**  `tt` and digits. */
+	imdbId: string | null,
+	type: SubdlType | null,
+	year: number | null,
+	season: number | null,
+	episode: number | null,
+	/**  SubDL language codes, two upper-case letters (`EN`, `DE`), in the order chosen. */
+	languages: string[],
+};
+
+/**  A search for the window. */
+export type SubdlResult = SubdlResult_Serialize | SubdlResult_Deserialize;
+
+/**  A search for the window. */
+export type SubdlResult_Deserialize = {
+	titles: SubdlTitle_Deserialize[],
+	/**  The chosen languages first in their order, others after in SubDL's order. */
+	groups: SubdlLanguageGroup_Deserialize[],
+	count: number,
+	totalPages: number,
+	pagesLoaded: number,
+	partial?: string | null,
+	/**  Milliseconds since 1970 when the result came from the cache. */
+	cachedAtMs?: number | null,
+	/**  How the search went, e.g. that the id found nothing and the name was searched. */
+	note?: string | null,
+};
+
+/**  A search for the window. */
+export type SubdlResult_Serialize = {
+	titles: SubdlTitle_Serialize[],
+	/**  The chosen languages first in their order, others after in SubDL's order. */
+	groups: SubdlLanguageGroup_Serialize[],
+	count: number,
+	totalPages: number,
+	pagesLoaded: number,
+	partial: string | null,
+	/**  Milliseconds since 1970 when the result came from the cache. */
+	cachedAtMs: number | null,
+	/**  How the search went, e.g. that the id found nothing and the name was searched. */
+	note: string | null,
+};
+
+/**  One subtitle of a search. */
+export type SubdlSubtitle = SubdlSubtitle_Serialize | SubdlSubtitle_Deserialize;
+
+/**  One subtitle of a search. */
+export type SubdlSubtitle_Deserialize = {
+	releaseName: string,
+	/**  SubDL's archive name, e.g. `SUBDL::inception.zip`. */
+	archiveName: string,
+	/**  Path below `https://dl.subdl.com`, without the key; unique per subtitle. */
+	url: string,
+	/**  SubDL language code in upper case (`EN`), `None` when SubDL sends none. */
+	language?: string | null,
+	/**  The language as SubDL names it ("english"), `None` when missing. */
+	languageName?: string | null,
+	/**  SubDL's own HI flag. */
+	hearingImpaired: boolean,
+	fullSeason: boolean,
+	season?: number | null,
+	episode?: number | null,
+	episodeFrom?: number | null,
+	episodeEnd?: number | null,
+	fps?: string | null,
+	author?: string | null,
+	/**  Releases the uploader says it fits. */
+	releases: string[],
+	comment?: string | null,
+	/**  Forced / HI guessed from note, release and archive name; set by [`present`]. */
+	hints?: FlagHints_Deserialize,
+	/**  The release name or a listed release is the video's file name; set by [`present`]. */
+	fits?: boolean,
+};
+
+/**  One subtitle of a search. */
+export type SubdlSubtitle_Serialize = {
+	releaseName: string,
+	/**  SubDL's archive name, e.g. `SUBDL::inception.zip`. */
+	archiveName: string,
+	/**  Path below `https://dl.subdl.com`, without the key; unique per subtitle. */
+	url: string,
+	/**  SubDL language code in upper case (`EN`), `None` when SubDL sends none. */
+	language: string | null,
+	/**  The language as SubDL names it ("english"), `None` when missing. */
+	languageName: string | null,
+	/**  SubDL's own HI flag. */
+	hearingImpaired: boolean,
+	fullSeason: boolean,
+	season: number | null,
+	episode: number | null,
+	episodeFrom: number | null,
+	episodeEnd: number | null,
+	fps: string | null,
+	author: string | null,
+	/**  Releases the uploader says it fits. */
+	releases: string[],
+	comment: string | null,
+	/**  Forced / HI guessed from note, release and archive name; set by [`present`]. */
+	hints: FlagHints_Serialize,
+	/**  The release name or a listed release is the video's file name; set by [`present`]. */
+	fits: boolean,
+};
+
+/**  A film or show SubDL matched; the subtitles of a search belong to the first one. */
+export type SubdlTitle = SubdlTitle_Serialize | SubdlTitle_Deserialize;
+
+/**  A film or show SubDL matched; the subtitles of a search belong to the first one. */
+export type SubdlTitle_Deserialize = {
+	sdId: number,
+	name: string,
+	year?: number | null,
+	type?: SubdlType | null,
+	imdbId?: string | null,
+	tmdbId?: number | null,
+};
+
+/**  A film or show SubDL matched; the subtitles of a search belong to the first one. */
+export type SubdlTitle_Serialize = {
+	sdId: number,
+	name: string,
+	year: number | null,
+	type: SubdlType | null,
+	imdbId: string | null,
+	tmdbId: number | null,
+};
+
+/**  Film or series, as SubDL's `type`. */
+export type SubdlType = "movie" | "tv";
+
 /**  Subtitles the rules remove besides those no slot takes (D25). */
 export type SubtitleDuplicates = {
 	/**  Words in a title that mark subtitles made for a dub. */
@@ -1742,6 +2032,14 @@ export type SubtitleDuplicates = {
 export type SubtitleFolder = "nextToVideo" | "subfolder";
 
 export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
+
+/**  A subtitle language a listed file has. */
+export type SubtitleLanguage = {
+	/**  Upper case (`DE`, `PT-BR`). */
+	code: string,
+	name: string,
+	forced: boolean,
+};
 
 export type SubtitleSlot = {
 	language: LanguageRef,

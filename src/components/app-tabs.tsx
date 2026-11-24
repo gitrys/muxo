@@ -1,10 +1,11 @@
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
-export type AppTab = "main" | "settings";
+export type AppTab = "main" | "online" | "settings";
 
 const TABS: { id: AppTab; label: string }[] = [
   { id: "main", label: "Main" },
+  { id: "online", label: "Online subtitles" },
   { id: "settings", label: "Settings" },
 ];
 

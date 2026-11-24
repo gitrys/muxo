@@ -76,5 +76,8 @@
     - [x] ZIP öffnen und Untertitel daraus verwenden (D59)
     - [x] RAR und 7z mit externem 7-Zip (D61)
 - [x] Untertitel auf eine Staffel ziehen und den Folgen zuordnen (Inventar 7.2, D60)
+- [ ] Online-Untertitel über SubDL (Issue #12, Inventar 7.9)
+  - [x] Teil 1: Key, Suche, Cache, Tab „Online subtitles“ mit Treffern und Details (D71)
+  - [ ] Teil 2: Download als Job, „Add to file“ / „Save only“, Auswahl im Archiv, Kontingent
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - [ ] Changelog ab dem ersten nutzbaren Build: aus den Commit-Nachrichten erzeugen (z. B. `git-cliff`), nicht von Hand pflegen

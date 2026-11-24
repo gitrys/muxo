@@ -31,6 +31,7 @@ pub mod series;
 pub mod servers;
 pub mod settings;
 pub mod sidecar;
+pub mod subdl;
 pub mod subtitles;
 pub mod sync;
 pub mod title;

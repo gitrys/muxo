@@ -1,0 +1,561 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Check, CircleAlert, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import {
+  commands,
+  type LibraryFile_Serialize,
+  type SubdlFile_Serialize as SubdlFile,
+  type SubdlQuery_Deserialize as SubdlQuery,
+  type SubdlResult_Serialize as SubdlResult,
+  type SubdlTitle_Serialize as SubdlTitle,
+  type SubdlType,
+} from "@/bindings";
+import { CHIP, CHIP_OFF, CHIP_ON, CodeBadge } from "@/components/original-language-picker";
+import { Button } from "@/components/ui/button";
+import { useSubdlKey } from "@/hooks/use-subdl-key";
+import { messageOf, unwrap } from "@/lib/backend";
+import {
+  EMPTY_FORM,
+  cachedText,
+  filterCounts,
+  filterGroups,
+  formOf,
+  languageCode,
+  missingLabel,
+  missingTitle,
+  queryOf,
+  type ResultFilter,
+  type SearchForm,
+} from "@/lib/subdl";
+import { cn } from "@/lib/utils";
+import { SubtitleDetails } from "./subtitle-details";
+import { SubtitleResults } from "./subtitle-results";
+
+type SearchState =
+  | { phase: "idle" }
+  | { phase: "loading" }
+  | { phase: "done"; result: SubdlResult }
+  | { phase: "error"; message: string };
+
+interface Language {
+  code: string;
+  on: boolean;
+}
+
+const FOCUS = "outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
+const NUMBER_FIELD = `h-8 rounded-md border bg-card px-2.5 text-sm tabular-nums placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS}`;
+
+/** Digits-only field without the browser's spin buttons (style guide, "Zahlenfeld"). */
+function NumberField(props: {
+  label: string;
+  value: string;
+  maxLength: number;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  title?: string;
+}) {
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label={props.label}
+      placeholder={props.label}
+      maxLength={props.maxLength}
+      disabled={props.disabled}
+      title={props.title}
+      value={props.value}
+      onChange={(e) => props.onChange(e.target.value.replace(/\D/g, "").slice(0, props.maxLength))}
+      className={cn(NUMBER_FIELD, "w-20")}
+    />
+  );
+}
+
+/** The languages of the rules for all listed files, for a search without a file. */
+function languagesOfAll(files: readonly SubdlFile[]): Language[] {
+  const codes: string[] = [];
+  for (const file of files) for (const code of file.query.languages) if (!codes.includes(code)) codes.push(code);
+  return codes.map((code) => ({ code, on: true }));
+}
+
+const FILTERS: { id: ResultFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "fits", label: "Fits your file" },
+  { id: "hi", label: "HI" },
+  { id: "nohi", label: "Without HI" },
+];
+
+/**
+ * The "Online subtitles" tab (D71, Issue #12): search SubDL for a listed file or by title and
+ * compare the results. Left the listed files with the subtitle languages they have and the ones
+ * the rules want but they lack; in the middle the search and the results by language; right the
+ * chosen result. Downloading follows in part 2.
+ *
+ * `files` only tells when the list changed; what the tab shows of a file comes from the backend.
+ * `request`: "Search subtitles online" from the file list, for that file.
+ */
+export function OnlineSubtitlesTab({
+  active,
+  files,
+  request,
+  onOpenSettings,
+}: {
+  active: boolean;
+  files: readonly LibraryFile_Serialize[];
+  request: { path: string; seq: number } | null;
+  onOpenSettings: () => void;
+}) {
+  const key = useSubdlKey(active);
+  const hasKey = key.status !== null && key.status.state !== "none";
+  const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [form, setForm] = useState<SearchForm>(EMPTY_FORM);
+  const [languages, setLanguages] = useState<Language[] | null>(null);
+  const [newLanguage, setNewLanguage] = useState("");
+  const [search, setSearch] = useState<SearchState>({ phase: "idle" });
+  /** The last search sent, for Refresh and Retry. */
+  const [last, setLast] = useState<{ query: SubdlQuery; path: string | null } | null>(null);
+  const [filter, setFilter] = useState<ResultFilter>("all");
+  const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
+  /** Only the newest search may show its answer. */
+  const counter = useRef(0);
+  /** The last "Search subtitles online" taken. */
+  const handled = useRef<number | null>(null);
+  // While the status is read, a search is tried: without a key the backend says so.
+  const canSearch = key.status?.state !== "none";
+
+  const run = useCallback(async (query: SubdlQuery, path: string | null, refresh: boolean) => {
+    const n = ++counter.current;
+    setSearch({ phase: "loading" });
+    setSelectedUrl(null);
+    setLast({ query, path });
+    try {
+      const result = await unwrap(() => commands.subdlSearch(query, path, refresh), "The SubDL search failed");
+      if (n === counter.current) setSearch({ phase: "done", result });
+    } catch (e: unknown) {
+      if (n === counter.current) setSearch({ phase: "error", message: messageOf(e) });
+    }
+  }, []);
+
+  const pickFile = useCallback(
+    (file: SubdlFile) => {
+      setSelectedPath(file.path);
+      setForm(formOf(file));
+      setLanguages(file.query.languages.map((code) => ({ code, on: true })));
+      setFilter("all");
+      if (canSearch) void run(file.query, file.path, false);
+      else {
+        counter.current++;
+        setSearch({ phase: "idle" });
+      }
+    },
+    [canSearch, run],
+  );
+
+  // The listed files as the backend sees them, again whenever the list changes while shown;
+  // then the file of a "Search subtitles online" from the file list, once.
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    unwrap(() => commands.subdlFiles(), "The files could not be read")
+      .then((list) => {
+        if (!current) return;
+        setSubdlFiles(list);
+        setFilesError(null);
+        if (request !== null && handled.current !== request.seq) {
+          handled.current = request.seq;
+          const file = list.find((f) => f.path === request.path);
+          if (file) pickFile(file);
+        }
+      })
+      .catch((e: unknown) => current && setFilesError(messageOf(e)));
+    return () => {
+      current = false;
+    };
+  }, [active, files, request, pickFile]);
+
+  const selectedFile = subdlFiles.find((f) => f.path === selectedPath) ?? null;
+  const shownLanguages = languages ?? languagesOfAll(subdlFiles);
+  const chosen = shownLanguages.filter((l) => l.on).map((l) => l.code);
+
+  const query = queryOf(form, chosen);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (query !== null && hasKey) void run(query, selectedPath, false);
+  };
+
+  const openTitle = (title: SubdlTitle) => {
+    const series = (title.type ?? form.type) === "tv";
+    const season = series ? Number(form.season) || null : null;
+    const episode = series ? Number(form.episode) || null : null;
+    void run(
+      {
+        title: null,
+        tmdbId: null,
+        imdbId: null,
+        sdId: title.sdId,
+        type: title.type ?? form.type,
+        year: null,
+        season,
+        episode,
+        languages: chosen,
+      },
+      selectedPath,
+      false,
+    );
+  };
+
+  const toggleLanguage = (code: string) =>
+    setLanguages(shownLanguages.map((l) => (l.code === code ? { ...l, on: !l.on } : l)));
+
+  const addLanguage = () => {
+    const code = languageCode(newLanguage);
+    if (code === null) return;
+    setLanguages(
+      shownLanguages.some((l) => l.code === code)
+        ? shownLanguages.map((l) => (l.code === code ? { ...l, on: true } : l))
+        : [...shownLanguages, { code, on: true }],
+    );
+    setNewLanguage("");
+  };
+
+  const result = search.phase === "done" ? search.result : null;
+  const shownGroups = useMemo(() => (result ? filterGroups(result.groups, filter) : []), [result, filter]);
+  const counts = useMemo(() => (result ? filterCounts(result.groups) : null), [result]);
+  const selectedSubtitle =
+    result?.groups.flatMap((g) => g.subtitles).find((s) => s.url === selectedUrl) ?? null;
+  // The file the shown search was for: "fits" refers to it.
+  const searchedFile = last?.path ? (subdlFiles.find((f) => f.path === last.path) ?? null) : null;
+  const tmdbLabel = selectedFile && form.text === selectedFile.searchText ? selectedFile.tmdbLabel : null;
+  const blocked = !hasKey ? "Add your SubDL API key in Settings first" : query === null ? "Enter a title to search for" : undefined;
+
+  return (
+    <div className={cn("flex min-h-0 min-w-0 flex-1", !active && "hidden")}>
+      <aside className="flex w-72 shrink-0 flex-col border-r" aria-label="Files to search for">
+        <div className="flex flex-col gap-1 border-b px-3 pt-3 pb-2.5">
+          <h2 className="text-base leading-tight font-bold">Files</h2>
+          <p className="text-xs text-muted-foreground">
+            {subdlFiles.length === 0
+              ? "No files in the list"
+              : `${subdlFiles.length} file${subdlFiles.length === 1 ? "" : "s"} · choose one to search`}
+          </p>
+        </div>
+        {filesError && (
+          <p role="alert" className="flex items-center gap-1.5 px-3 py-2 text-xs text-destructive">
+            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {filesError}
+          </p>
+        )}
+        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5">
+          {subdlFiles.length === 0 && (
+            <li className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+              Add files in Main, or search by title.
+            </li>
+          )}
+          {subdlFiles.map((file) => {
+            const selected = file.path === selectedPath;
+            const missing = missingLabel(file.missing);
+            return (
+              <li key={file.path}>
+                <button
+                  type="button"
+                  onClick={() => pickFile(file)}
+                  aria-current={selected ? "true" : undefined}
+                  title={file.path}
+                  className={cn(
+                    "flex w-full flex-col gap-0.5 rounded-md border border-transparent px-2.5 py-1.5 text-left transition-colors",
+                    "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                    selected && "border-primary/50 bg-primary/10 hover:bg-primary/15",
+                  )}
+                >
+                  <span className="truncate text-sm font-semibold">{file.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{file.label}</span>
+                  {(file.subtitleLanguages.length > 0 || missing) && (
+                    <span className="mt-1 flex flex-wrap items-center gap-1">
+                      {file.subtitleLanguages.map((l) => (
+                        <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
+                          <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
+                        </span>
+                      ))}
+                      {missing && (
+                        <span
+                          className="rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
+                          title={missingTitle(file.missing)}
+                        >
+                          {missing}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </aside>
+
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="SubDL search">
+        <form onSubmit={submit} className="flex flex-col gap-2.5 border-b px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              className={cn(
+                "flex h-8 min-w-48 flex-1 items-center gap-2 rounded-md border bg-card px-2.5 text-muted-foreground",
+                "focus-within:ring-2 focus-within:ring-ring",
+              )}
+            >
+              <Search className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="sr-only">Title</span>
+              <input
+                value={form.text}
+                onChange={(e) => setForm({ ...form, text: e.target.value })}
+                placeholder="Title, tmdb:ID or IMDb tt…"
+                aria-describedby={tmdbLabel ? "subdl-tmdb-label" : undefined}
+                className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground"
+              />
+              {tmdbLabel && (
+                <span id="subdl-tmdb-label" className="max-w-56 truncate text-xs" title={tmdbLabel}>
+                  {tmdbLabel}
+                </span>
+              )}
+            </label>
+            <div role="group" aria-label="Type" className="inline-flex rounded-lg bg-muted p-0.5">
+              {(["movie", "tv"] as SubdlType[]).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={form.type === type}
+                  onClick={() => setForm({ ...form, type })}
+                  className={cn(
+                    "h-7 rounded-md px-3 text-xs",
+                    FOCUS,
+                    form.type === type
+                      ? "bg-card font-semibold text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {type === "movie" ? "Movie" : "Series"}
+                </button>
+              ))}
+            </div>
+            <NumberField label="Year" maxLength={4} value={form.year} onChange={(year) => setForm({ ...form, year })} />
+            <NumberField
+              label="Season"
+              maxLength={3}
+              value={form.season}
+              disabled={form.type !== "tv"}
+              title={form.type !== "tv" ? "Only for series" : undefined}
+              onChange={(season) => setForm({ ...form, season })}
+            />
+            <NumberField
+              label="Episode"
+              maxLength={4}
+              value={form.episode}
+              disabled={form.type !== "tv"}
+              title={form.type !== "tv" ? "Only for series" : undefined}
+              onChange={(episode) => setForm({ ...form, episode })}
+            />
+            <Button type="submit" size="sm" disabled={blocked !== undefined || search.phase === "loading"} title={blocked}>
+              {search.phase === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Search aria-hidden />}
+              Search
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Languages">
+            <span className="mr-1 text-xs text-muted-foreground">Languages</span>
+            {shownLanguages.length === 0 && <span className="text-xs text-muted-foreground">All</span>}
+            {shownLanguages.map((language) => (
+              <button
+                key={language.code}
+                type="button"
+                aria-pressed={language.on}
+                onClick={() => toggleLanguage(language.code)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-pill border pr-2.5 pl-2 text-xs",
+                  FOCUS,
+                  language.on
+                    ? "border-primary bg-primary/10 font-semibold text-foreground"
+                    : "border-border bg-card text-muted-foreground hover:bg-accent",
+                )}
+              >
+                <Check className={cn("h-3.5 w-3.5", !language.on && "opacity-0")} aria-hidden />
+                {language.code}
+              </button>
+            ))}
+            <input
+              value={newLanguage}
+              onChange={(e) => setNewLanguage(e.target.value.replace(/[^a-z]/gi, "").slice(0, 2))}
+              onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+                if (e.key !== "Enter") return;
+                // Enter adds the language here; it does not search.
+                e.preventDefault();
+                addLanguage();
+              }}
+              aria-label="Add a language (two letters, Enter)"
+              title="Add a language: two letters such as FR, then Enter"
+              placeholder="+ code"
+              className={cn(
+                "h-7 w-16 rounded-pill border bg-card px-2.5 font-mono text-xs uppercase placeholder:font-sans placeholder:normal-case placeholder:text-muted-foreground",
+                FOCUS,
+              )}
+            />
+            {selectedFile && (
+              <span className="text-xs text-muted-foreground">From the rules for this file</span>
+            )}
+          </div>
+        </form>
+
+        {key.status !== null && !hasKey && (
+          <div role="status" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+            <KeyRound className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+            <span className="flex flex-col">
+              <span className="font-semibold">SubDL needs an API key</span>
+              <span className="text-muted-foreground">Add your free key from subdl.com to search for subtitles.</span>
+            </span>
+            <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={onOpenSettings}>
+              Open Settings › SubDL
+            </Button>
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-1">
+          <div className="min-w-0 flex-1 overflow-auto px-3 py-3" aria-live="polite">
+            {search.phase === "idle" && hasKey && (
+              <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+                Choose a file on the left, or type a title and press Search.
+              </p>
+            )}
+            {search.phase === "loading" && (
+              <p className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
+                Searching SubDL…
+              </p>
+            )}
+            {search.phase === "error" && (
+              <div role="alert" className="flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">
+                <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+                <span className="min-w-0 flex-1 select-text">{search.message}</span>
+                {last && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => void run(last.query, last.path, false)}
+                  >
+                    Try again
+                  </Button>
+                )}
+              </div>
+            )}
+            {result && counts && last && (
+              <ResultsHeader
+                result={result}
+                counts={counts}
+                filter={filter}
+                withFile={searchedFile !== null}
+                onFilter={setFilter}
+                onRefresh={() => void run(last.query, last.path, true)}
+                onOpenTitle={openTitle}
+              />
+            )}
+            {result && result.count === 0 && (
+              <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+                SubDL has no subtitles for this search. Try other languages, or the title without year.
+              </p>
+            )}
+            {result && result.count > 0 && shownGroups.length === 0 && (
+              <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+                No result matches this filter.
+                <Button size="sm" variant="outline" onClick={() => setFilter("all")}>
+                  Show all
+                </Button>
+              </p>
+            )}
+            {result && <SubtitleResults groups={shownGroups} selectedUrl={selectedUrl} onSelect={setSelectedUrl} />}
+          </div>
+          <aside className="w-80 shrink-0 overflow-auto border-l" aria-label="Selected subtitle">
+            <SubtitleDetails subtitle={selectedSubtitle} fileName={searchedFile?.name ?? null} />
+          </aside>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** Count, pages, cache, notes, the filter and the other titles SubDL matched. */
+function ResultsHeader({
+  result,
+  counts,
+  filter,
+  withFile,
+  onFilter,
+  onRefresh,
+  onOpenTitle,
+}: {
+  result: SubdlResult;
+  counts: Record<ResultFilter, number>;
+  filter: ResultFilter;
+  withFile: boolean;
+  onFilter: (filter: ResultFilter) => void;
+  onRefresh: () => void;
+  onOpenTitle: (title: SubdlTitle) => void;
+}) {
+  const more = result.totalPages > result.pagesLoaded;
+  return (
+    <div className="mb-3 flex flex-col gap-2.5 px-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span className="tabular-nums">
+          {result.count} subtitle{result.count === 1 ? "" : "s"}
+          {more && ` · ${result.pagesLoaded} of ${result.totalPages} pages loaded`}
+        </span>
+        {result.cachedAtMs !== null && <span>{cachedText(result.cachedAtMs)} · no request used</span>}
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onRefresh} title="Ask SubDL again">
+          <RefreshCw aria-hidden />
+          Refresh
+        </Button>
+      </div>
+      {result.note && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Info className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+          {result.note}
+        </p>
+      )}
+      {result.partial && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-warning">
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {result.partial}
+        </p>
+      )}
+      {result.titles.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">SubDL found {result.titles.length} titles; the results are for the first.</span>
+          {result.titles.slice(1, 8).map((title) => (
+            <button
+              key={title.sdId}
+              type="button"
+              onClick={() => onOpenTitle(title)}
+              className={cn(CHIP, CHIP_OFF)}
+              title="Search the subtitles of this title"
+            >
+              {title.name}
+              {title.year !== null && <span className="tabular-nums opacity-70">{title.year}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {result.count > 0 && (
+        <div role="group" aria-label="Show" className="flex flex-wrap items-center gap-1.5">
+          {FILTERS.filter((f) => f.id !== "fits" || withFile).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={filter === f.id}
+              onClick={() => onFilter(f.id)}
+              className={cn(CHIP, filter === f.id ? CHIP_ON : CHIP_OFF)}
+            >
+              {f.label}
+              <span className="tabular-nums opacity-70">{counts[f.id]}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -11,6 +11,7 @@ import { ApplyEditsDialog } from "@/components/apply-edits-dialog";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { SyncDialog } from "@/components/sync-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
+import { OnlineSubtitlesTab } from "@/components/online-subtitles/online-subtitles-tab";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { RemuxBar } from "@/components/remux-status";
@@ -61,6 +62,8 @@ export default function App() {
   useNoPageSelectAll();
   const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
+  /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
+  const [onlineRequest, setOnlineRequest] = useState<{ path: string; seq: number } | null>(null);
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
@@ -226,6 +229,10 @@ export default function App() {
     originalLanguage: setLanguageFor,
     reveal: fileActions.reveal,
     addSubtitle: fileActions.addSubtitles,
+    searchOnline: (path) => {
+      setOnlineRequest((before) => ({ path, seq: (before?.seq ?? 0) + 1 }));
+      showTab("online");
+    },
     addSubtitlesToSeason: (seasonId) =>
       void library.pickSubtitleFiles().then((picked) => picked !== null && openSeasonAdd(seasonId, picked)),
   };
@@ -539,10 +546,20 @@ export default function App() {
             />
           )}
         </aside>
+        {/* Hidden, not unmounted, outside its tab: the search and its results stay (D71). */}
+        <OnlineSubtitlesTab
+          active={tab === "online"}
+          files={files}
+          request={onlineRequest}
+          onOpenSettings={() => {
+            setSettingsPage("subdl");
+            setTab("settings");
+          }}
+        />
         <main
           // `relative`: absolutely placed content (the `sr-only` texts of the track table) is placed
           // and clipped in here; else it took the page as its box and made the whole window scroll.
-          className="relative min-w-0 flex-1 overflow-auto"
+          className={cn("relative min-w-0 flex-1 overflow-auto", tab === "online" && "hidden")}
           aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
         >
           {tab === "settings" ? (

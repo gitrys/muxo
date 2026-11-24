@@ -33,6 +33,7 @@ use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{self, Appearance, Settings, SubtitleFolder, Theme};
+use muxo_core::subdl::{Subdl, SubdlFile, SubdlQuery, SubdlResult};
 use muxo_core::subtitles::hi::{self, HiRules};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
@@ -75,6 +76,9 @@ type SharedSecrets = Arc<Secrets>;
 
 /// The TMDB client with its cache, shared with the lookup job.
 type SharedTmdb = Arc<Tmdb>;
+
+/// The SubDL client with its cache and key (D71).
+type SharedSubdl = Arc<Subdl>;
 
 /// Where the programs are (D30), shared with the jobs that run them.
 type SharedTools = Arc<ToolLocator>;
@@ -1606,7 +1610,7 @@ async fn set_tmdb_key(
     let (secrets_for_check, client) = (Arc::clone(&secrets), Arc::clone(&tmdb_client));
     let status = tauri::async_runtime::spawn_blocking(move || {
         client.check_key(&key)?;
-        secrets_for_check.set_tmdb_key(key)
+        secrets_for_check.set_key(key)
     })
     .await
     .map_err(|e| AppError::Internal(format!("Checking the TMDB key failed: {e}.")))??;
@@ -1725,7 +1729,7 @@ fn retry_tmdb_lookup(
 
 /// The TMDB key, or why there is none.
 fn tmdb_key(secrets: &Secrets) -> Result<ApiKey, AppError> {
-    secrets.tmdb_key().ok_or_else(|| {
+    secrets.key().ok_or_else(|| {
         AppError::InvalidState("No TMDB key: add it under Settings › TMDB.".to_owned())
     })
 }
@@ -1734,7 +1738,64 @@ fn tmdb_key(secrets: &Secrets) -> Result<ApiKey, AppError> {
 #[tauri::command]
 #[specta::specta]
 fn remove_tmdb_key(secrets: State<'_, SharedSecrets>) -> Result<KeyStatus, AppError> {
-    secrets.remove_tmdb_key()
+    secrets.remove_key()
+}
+
+/// Where the SubDL key is: in the keyring, for this session only, or nowhere (D71).
+#[tauri::command]
+#[specta::specta]
+fn subdl_status(subdl: State<'_, SharedSubdl>) -> Result<KeyStatus, AppError> {
+    Ok(subdl.status())
+}
+
+/// Checks the SubDL key with SubDL and keeps it (keyring, else this session); empties the cache
+/// of searches. The key never goes back to the frontend.
+#[tauri::command]
+#[specta::specta]
+async fn set_subdl_key(subdl: State<'_, SharedSubdl>, key: String) -> Result<KeyStatus, AppError> {
+    let client = Arc::clone(&subdl);
+    tauri::async_runtime::spawn_blocking(move || client.set_key(&key))
+        .await
+        .map_err(|e| AppError::Internal(format!("Checking the SubDL key failed: {e}.")))?
+}
+
+/// Forgets the SubDL key (keyring and session) and the cached searches.
+#[tauri::command]
+#[specta::specta]
+fn remove_subdl_key(subdl: State<'_, SharedSubdl>) -> Result<KeyStatus, AppError> {
+    subdl.remove_key()
+}
+
+/// Every listed file as the SubDL tab shows it: the search to start with, its subtitle
+/// languages and the wanted ones it lacks (D71).
+#[tauri::command]
+#[specta::specta]
+fn subdl_files(library: State<'_, SharedLibrary>) -> Result<Vec<SubdlFile>, AppError> {
+    Ok(library::lock(&library).subdl_files())
+}
+
+/// Searches SubDL (D71), from the cache unless `refresh`. With `path` (a listed file): "fits"
+/// against its name, and when its TMDB id finds nothing, its name once. Its path and name never
+/// go to SubDL.
+#[tauri::command]
+#[specta::specta]
+async fn subdl_search(
+    library: State<'_, SharedLibrary>,
+    subdl: State<'_, SharedSubdl>,
+    query: SubdlQuery,
+    path: Option<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let reference = match &path {
+        Some(path) => Some(library::lock(&library).subdl_reference(path)?),
+        None => None,
+    };
+    let client = Arc::clone(&subdl);
+    tauri::async_runtime::spawn_blocking(move || {
+        client.search_for(&query, reference.as_ref(), refresh, tmdb::now_ms())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("The SubDL search failed: {e}.")))?
 }
 
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
@@ -2279,6 +2340,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_tmdb_match,
             set_tmdb_not_found,
             retry_tmdb_lookup,
+            subdl_status,
+            set_subdl_key,
+            remove_subdl_key,
+            subdl_files,
+            subdl_search,
             reveal_remuxed,
             open_output_dir,
             favorite_folders,
@@ -2410,8 +2476,17 @@ pub fn run() {
             // The servers (D50); in memory only without a database.
             let mut server_list = Servers::in_memory();
             // The list first: the analysis job kind works on it.
+            // The SubDL key from the keyring and the cache of searches (D71); no cache without
+            // a database.
+            let subdl_secrets = || Secrets::load_for("SubDL", Box::new(KeyringStore::subdl()));
+            let mut subdl_client: Option<SharedSubdl> = None;
             let (jobs, library, sender, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
+                    subdl_client = Some(Arc::new(Subdl::new(
+                        Arc::new(muxo_core::subdl::HttpTransport::default()),
+                        Some(Arc::clone(&db)),
+                        subdl_secrets(),
+                    )));
                     let (library, to_analyze) = Library::load(Arc::clone(&db))
                         .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
                     let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {
@@ -2499,6 +2574,13 @@ pub fn run() {
             }
             app.manage(Arc::clone(&secrets));
             app.manage(tmdb_client);
+            app.manage::<SharedSubdl>(subdl_client.unwrap_or_else(|| {
+                Arc::new(Subdl::new(
+                    Arc::new(muxo_core::subdl::HttpTransport::default()),
+                    None,
+                    subdl_secrets(),
+                ))
+            }));
             app.manage(tools);
             if let Err(e) = &jobs {
                 // Also shown in the window (jobs_snapshot returns it); stderr helps in development.

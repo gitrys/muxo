@@ -18,6 +18,7 @@ import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { LoggingSettings } from "./logging-settings";
 import { ProfilesEditor } from "./profiles-editor";
+import { SubdlSettings } from "./subdl-settings";
 import { SubtitleFilesSettings } from "./subtitle-files-settings";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
 import { TmdbSettings } from "./tmdb-settings";
@@ -33,6 +34,7 @@ type OtherPage =
   | "exclusions"
   | "subtitle-files"
   | "tmdb"
+  | "subdl"
   | "tools"
   | "servers"
   | "appearance"
@@ -60,6 +62,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "TMDB",
     description:
       "The Movie Database gives the original language of films and series, for the proposals. It needs your own free API key.",
+  },
+  {
+    id: "subdl",
+    group: "Services",
+    title: "SubDL",
+    description: "SubDL finds subtitles online, in the Online subtitles tab. It needs your own free API key.",
   },
   {
     id: "tools",
@@ -320,6 +328,8 @@ function OtherPageContent({
       return <SubtitleFilesSettings />;
     case "tmdb":
       return <TmdbSettings tmdb={tmdb} />;
+    case "subdl":
+      return <SubdlSettings />;
     case "tools":
       return <ToolsSettings tools={tools} />;
     case "servers":

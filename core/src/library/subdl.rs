@@ -1,0 +1,281 @@
+//! What the SubDL tab needs of the listed files (D71): the search to start with, the subtitle
+//! languages a file keeps and the ones the rules want but it lacks.
+
+use super::*;
+use crate::proposal::Proposal;
+use crate::rules::{LanguageRef, SubtitleKind};
+use crate::subdl::{
+    MissingLanguage, Reference, SubdlFile, SubdlQuery, SubdlType, SubtitleLanguage, subdl_code,
+};
+use crate::tmdb::{TmdbMatch, TmdbType};
+
+impl Library {
+    /// Every listed file as the SubDL tab shows it.
+    pub fn subdl_files(&self) -> Vec<SubdlFile> {
+        self.files
+            .iter()
+            .map(|file| self.subdl_file(file))
+            .collect()
+    }
+
+    /// The listed file `path` as reference of a search (D71).
+    pub fn subdl_reference(&self, path: &str) -> Result<Reference, AppError> {
+        let file =
+            self.files.iter().find(|f| f.path == path).ok_or_else(|| {
+                AppError::InvalidState(format!("{path} is not in the file list."))
+            })?;
+        Ok(Reference {
+            file_name: file.name.clone(),
+            name_query: name_query(file, Vec::new()),
+            tmdb_id: tmdb_match(file).map(|m| m.id),
+        })
+    }
+
+    fn subdl_file(&self, file: &LibraryFile) -> SubdlFile {
+        let proposal = match &file.status {
+            FileStatus::Ready { proposal, .. } => Some(proposal),
+            _ => None,
+        };
+        let wanted = proposal
+            .map(|p| wanted_languages(&self.rules, p))
+            .unwrap_or_default();
+        let mut languages: Vec<String> = Vec::new();
+        for (language, _) in &wanted {
+            if let Some(code) = subdl_code(language)
+                && !languages.contains(&code)
+            {
+                languages.push(code);
+            }
+        }
+        languages.truncate(crate::subdl::MAX_LANGUAGES);
+        let kept = proposal.map(kept_subtitles).unwrap_or_default();
+
+        let (query, search_text, tmdb_label) = match tmdb_match(file) {
+            Some(found) => {
+                let kind = match found.kind {
+                    TmdbType::Movie => SubdlType::Movie,
+                    TmdbType::Tv => SubdlType::Tv,
+                };
+                let episode = file.series.as_ref().filter(|_| kind == SubdlType::Tv);
+                let query = SubdlQuery {
+                    tmdb_id: Some(found.id),
+                    kind: Some(kind),
+                    season: episode.map(|s| s.season),
+                    episode: episode.and_then(|s| s.episode),
+                    languages,
+                    ..SubdlQuery::default()
+                };
+                let year = found.year.map(|y| format!(" ({y})")).unwrap_or_default();
+                (
+                    query,
+                    format!("tmdb:{}", found.id),
+                    Some(format!("{}{year}", found.title)),
+                )
+            }
+            None => {
+                let query = name_query(file, languages);
+                let text = query.title.clone().unwrap_or_default();
+                (query, text, None)
+            }
+        };
+
+        SubdlFile {
+            path: file.path.clone(),
+            name: file.name.clone(),
+            label: label_of(file),
+            query,
+            search_text,
+            tmdb_label,
+            subtitle_languages: present_languages(&kept),
+            missing: missing_languages(&wanted, &kept),
+        }
+    }
+}
+
+/// The TMDB match of a film, or of the series of an episode.
+fn tmdb_match(file: &LibraryFile) -> Option<&TmdbMatch> {
+    let found = if file.series.is_some() {
+        file.series_tmdb.as_ref()
+    } else {
+        file.tmdb.as_ref()
+    };
+    found.and_then(|f| f.found.as_ref())
+}
+
+/// The search by name: the show with season and episode, or the film's title and year from the
+/// file name (as the TMDB lookup reads them, D29).
+fn name_query(file: &LibraryFile, languages: Vec<String>) -> SubdlQuery {
+    match &file.series {
+        Some(series) => {
+            let name = title::title_and_year(&series.name);
+            SubdlQuery {
+                title: Some(name.title),
+                year: name.year,
+                kind: Some(SubdlType::Tv),
+                season: Some(series.season),
+                episode: series.episode,
+                languages,
+                ..SubdlQuery::default()
+            }
+        }
+        None => {
+            let name = title::title_and_year(&file.title_stem());
+            SubdlQuery {
+                title: Some(name.title),
+                year: name.year,
+                kind: Some(SubdlType::Movie),
+                languages,
+                ..SubdlQuery::default()
+            }
+        }
+    }
+}
+
+fn label_of(file: &LibraryFile) -> String {
+    match &file.series {
+        Some(series) => match series.episode {
+            Some(episode) => format!("{} · S{:02}E{episode:02}", series.name, series.season),
+            None => format!("{} · S{:02}", series.name, series.season),
+        },
+        None => "Movie".to_owned(),
+    }
+}
+
+/// The subtitle languages of the profile that applies, with the kind each slot wants; the
+/// original language resolved, commentary left out.
+fn wanted_languages(rules: &RuleSet, proposal: &Proposal) -> Vec<(LanguageTag, SubtitleKind)> {
+    let Some(profile) = proposal
+        .profile_index
+        .and_then(|i| rules.profiles.get(usize::try_from(i).ok()?))
+    else {
+        return Vec::new();
+    };
+    profile
+        .subtitles
+        .iter()
+        .filter(|slot| slot.kind != SubtitleKind::Commentary)
+        .filter_map(|slot| {
+            let language = match &slot.language {
+                LanguageRef::Code(tag) => Some(tag.clone()),
+                LanguageRef::Original => proposal.original_language.clone(),
+            }?;
+            Some((language, slot.kind))
+        })
+        .collect()
+}
+
+/// Kept subtitle tracks with a language and the kind Muxo takes them for.
+fn kept_subtitles(proposal: &Proposal) -> Vec<(LanguageTag, SubtitleKind)> {
+    proposal
+        .tracks
+        .iter()
+        .filter(|t| t.keep)
+        .filter_map(|t| {
+            let kind = t.subtitle_kind?;
+            let language = LanguageTag::parse(t.language.value.as_deref()?)?;
+            Some((language, kind))
+        })
+        .collect()
+}
+
+fn present_languages(kept: &[(LanguageTag, SubtitleKind)]) -> Vec<SubtitleLanguage> {
+    let mut out: Vec<SubtitleLanguage> = Vec::new();
+    for (language, kind) in kept {
+        let code = language.as_str().to_ascii_uppercase();
+        let forced = *kind == SubtitleKind::Forced;
+        if !out.iter().any(|l| l.code == code && l.forced == forced) {
+            out.push(SubtitleLanguage {
+                code,
+                name: language.display_name(),
+                forced,
+            });
+        }
+    }
+    out
+}
+
+/// Every language a Full or SDH slot wants without such a kept track (a forced one is no full
+/// subtitle; `de` is met by `de-CH`).
+fn missing_languages(
+    wanted: &[(LanguageTag, SubtitleKind)],
+    kept: &[(LanguageTag, SubtitleKind)],
+) -> Vec<MissingLanguage> {
+    let full = |kind: SubtitleKind| matches!(kind, SubtitleKind::Full | SubtitleKind::Sdh);
+    let mut out: Vec<MissingLanguage> = Vec::new();
+    for (language, kind) in wanted {
+        let code = language.as_str().to_ascii_uppercase();
+        if !full(*kind) || out.iter().any(|m| m.code == code) {
+            continue;
+        }
+        let of_language: Vec<SubtitleKind> = kept
+            .iter()
+            .filter(|(track, _)| language.covers(track))
+            .map(|(_, kind)| *kind)
+            .collect();
+        if of_language.iter().any(|k| full(*k)) {
+            continue;
+        }
+        out.push(MissingLanguage {
+            code,
+            name: language.display_name(),
+            only_forced: of_language.contains(&SubtitleKind::Forced),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tag(code: &str) -> LanguageTag {
+        LanguageTag::parse(code).unwrap()
+    }
+
+    #[test]
+    fn missing_means_no_full_subtitle_of_a_wanted_language() {
+        let wanted = vec![
+            (tag("de"), SubtitleKind::Forced),
+            (tag("de"), SubtitleKind::Full),
+            (tag("en"), SubtitleKind::Full),
+            (tag("en"), SubtitleKind::Sdh),
+            (tag("fr"), SubtitleKind::Sdh),
+            (tag("es"), SubtitleKind::Forced),
+        ];
+        let kept = vec![
+            (tag("de"), SubtitleKind::Forced),
+            (tag("fr-CA"), SubtitleKind::Full),
+        ];
+        let missing = missing_languages(&wanted, &kept);
+        let codes: Vec<(&str, bool)> = missing
+            .iter()
+            .map(|m| (m.code.as_str(), m.only_forced))
+            .collect();
+        // German only forced, English not at all; French is met by fr-CA; a forced-only slot
+        // (Spanish) is never missing.
+        assert_eq!(codes, [("DE", true), ("EN", false)]);
+        assert_eq!(missing[0].name, "German");
+    }
+
+    #[test]
+    fn present_languages_once_per_language_and_forced() {
+        let kept = vec![
+            (tag("de"), SubtitleKind::Full),
+            (tag("de"), SubtitleKind::Forced),
+            (tag("de"), SubtitleKind::Sdh),
+            (tag("en"), SubtitleKind::Full),
+        ];
+        let present: Vec<(String, bool)> = present_languages(&kept)
+            .into_iter()
+            .map(|l| (l.code, l.forced))
+            .collect();
+        assert_eq!(
+            present,
+            [
+                ("DE".to_owned(), false),
+                ("DE".to_owned(), true),
+                ("EN".to_owned(), false)
+            ]
+        );
+    }
+}
