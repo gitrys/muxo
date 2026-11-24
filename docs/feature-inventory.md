@@ -82,7 +82,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 6.1 | Remux aller bereiten Dateien oder der Auswahl (Strg+Enter, Kontextmenü) | `bottom-control-bar.tsx`, `use-remux-queue.tsx` | MVP | In 4a als Backend-Job je Datei: Knopf unten (Auswahl oder alle bereiten) und „Remux“ je Datei; Strg+Enter und Kontextmenü noch offen (D27) |
+| 6.1 | Remux aller bereiten Dateien oder der Auswahl (Strg+Enter, Kontextmenü) | `bottom-control-bar.tsx`, `use-remux-queue.tsx` | MVP | In 4a als Backend-Job je Datei: Knopf unten (Auswahl oder alle bereiten) und „Remux“ je Datei; Kontextmenü umgesetzt in D52 (Zeile, Auswahl, Serie/Staffel); Strg+Enter noch offen, nur nach Rückfrage (AGENTS.md §11) |
 | 6.2 | Ausgabeordner wählen, auf den Quellordner zurücksetzen, Hinweis bei Abweichung von den Einstellungen | `bottom-control-bar.tsx`, `use-output-path.ts` | MVP | In 4a ein fester Ausgabeordner (Entscheidung des Nutzers), Wahl über „Change…“, gespeichert in `settings`; kein Zurücksetzen auf den Quellordner; „Open“ öffnet ihn seit 4b (D27) |
 | 6.3 | Fortschritt gesamt und je Datei | `bottom-control-bar.tsx`, `use-remux-progress.ts` | MVP | In 4a: Banner „Remuxing 2 of 5 files“ mit Gesamtfortschritt, Prozent je Datei in Liste und Details (D27) |
 | 6.4 | Remux abbrechen | `cancel-remux` | MVP | In 4a je Datei und „Cancel all“; die Zwischendatei wird gelöscht (D27) |

@@ -6,6 +6,8 @@ import { CopyButton } from "@/components/copy-button";
 import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
+import { QuickEditDialog, type FileMenuActions } from "@/components/file-list-menu";
+import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { RemuxBar } from "@/components/remux-status";
@@ -151,6 +153,26 @@ export default function App() {
     remove: (path) => void library.removeFiles([path]),
     addSubtitles: (path) => void library.addSubtitles(path),
     removeSubtitle: (path, trackId) => void library.removeSubtitle(path, trackId),
+  };
+
+  // The files the context menu's "Original language…" is for (D52); null while its dialog is closed.
+  const [languageFor, setLanguageFor] = useState<string[] | null>(null);
+  const languageFiles = languageFor === null ? [] : files.filter((f) => languageFor.includes(f.path));
+  // The files "Edit in place" from the menu waits to be confirmed for (D28, D52).
+  const [quickEditFor, setQuickEditFor] = useState<string[] | null>(null);
+  const quickEditFiles = quickEditFor === null ? [] : files.filter((f) => quickEditFor.includes(f.path));
+  // The right-click menu of the file list (D52): the same commands as the buttons in the details.
+  const fileMenuActions: FileMenuActions = {
+    remux: (paths) => void remux.remux(paths),
+    quickEdit: setQuickEditFor,
+    reanalyze: (paths) => void library.reanalyzeFiles(paths),
+    revert: (paths) => {
+      for (const path of paths) void library.revertEdits(path, null);
+    },
+    remove: (paths) => void library.removeFiles(paths),
+    originalLanguage: setLanguageFor,
+    reveal: fileActions.reveal,
+    addSubtitle: fileActions.addSubtitles,
   };
 
   function changeSelection(path: string | null, next: MultiSelection) {
@@ -362,7 +384,42 @@ export default function App() {
             onAddFiles={() => void library.addFiles().then(showAdded)}
             onAddFolder={() => void library.addFolder().then(showAdded)}
             onDrop={applyDrop}
+            menu={fileMenuActions}
           />
+          {quickEditFiles.length > 0 && (
+            <QuickEditDialog
+              files={quickEditFiles}
+              onCancel={() => setQuickEditFor(null)}
+              onConfirm={() => {
+                void remux.quickEdit(quickEditFiles.map((f) => f.path));
+                setQuickEditFor(null);
+              }}
+            />
+          )}
+          {languageFiles.length > 0 && (
+            <OriginalLanguageDialog
+              open
+              onOpenChange={(open) => !open && setLanguageFor(null)}
+              target={
+                languageFiles.length === 1 && languageFiles[0]
+                  ? {
+                      kind: "file",
+                      file: languageFiles[0],
+                      tmdb,
+                      quickLanguages,
+                      onSetFile: fileActions.setOriginal,
+                      onSetSeries: fileActions.setSeriesOriginal,
+                      onOpenTmdbSettings: fileActions.openTmdbSettings,
+                    }
+                  : {
+                      kind: "files",
+                      files: languageFiles,
+                      quickLanguages,
+                      onSet: (language) => library.setOriginalLanguage(languageFor ?? [], language),
+                    }
+              }
+            />
+          )}
         </aside>
         <main
           // `relative`: absolutely placed content (the `sr-only` texts of the track table) is placed
