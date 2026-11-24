@@ -95,6 +95,13 @@ pub struct FavoriteListing {
     pub truncated: bool,
 }
 
+/// Milliseconds since 1970-01-01 UTC, the unit of the file times.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 pub fn lock(favorites: &Mutex<Favorites>) -> MutexGuard<'_, Favorites> {
     // A panic while the lock was held leaves plain data behind, so the lock is reused.
     favorites.lock().unwrap_or_else(PoisonError::into_inner)
@@ -140,20 +147,33 @@ pub fn list_favorite_with(
         let (root, target) = (root.clone(), folder.clone());
         lister.run(&folder, timeout, move || read(&root, &target))?
     };
+    let mut last_visit = None;
     {
         let mut favorites = lock(favorites);
         // Removed or moved to another folder meanwhile: nothing to remember.
-        if favorites.get(id).is_ok_and(|f| Path::new(&f.path) == root)
-            && let Err(e) = favorites.set_last_rel_path(id, &rel_path)
-        {
-            log::warn!("Remembering the open folder of favorite {id} failed: {e}");
+        if favorites.get(id).is_ok_and(|f| Path::new(&f.path) == root) {
+            if let Err(e) = favorites.set_last_rel_path(id, &rel_path) {
+                log::warn!("Remembering the open folder of favorite {id} failed: {e}");
+            }
+            // The marks still show; only the next visit may miss what this one saw.
+            match favorites.visit(id, &rel_path, now_ms()) {
+                Ok(seen) => last_visit = seen,
+                Err(e) => {
+                    log::warn!("Remembering the visit of a folder of favorite {id} failed: {e}");
+                    last_visit = favorites.last_visit(id, &rel_path);
+                }
+            }
         }
+    }
+    let mut entries = listing.entries;
+    for entry in &mut entries {
+        entry.is_new = listing::is_new(entry, last_visit);
     }
     Ok(FavoriteListing {
         favorite_id: id,
         rel_path,
         path: listing.path,
-        entries: listing.entries,
+        entries,
         truncated: listing.truncated,
     })
 }

@@ -25,6 +25,8 @@ const entry = (name: string, kind: EntryKind, modifiedMs = 0): FolderEntry => ({
   kind,
   size: 1,
   modifiedMs,
+  createdMs: 0,
+  isNew: false,
 });
 
 describe("visibleEntries", () => {

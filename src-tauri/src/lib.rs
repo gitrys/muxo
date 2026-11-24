@@ -1797,7 +1797,15 @@ pub fn run() {
                 }
                 // Saved here directly, not with `Coalescer::now`: that could wait for a save of
                 // the saver's thread, which itself waits for this (the main) thread.
-                tauri::WindowEvent::CloseRequested { .. } => save_window(window.app_handle()),
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    save_window(window.app_handle());
+                    // The folder open in the sidebar counts as visited (D56).
+                    if let Some(favorites) = window.try_state::<SharedFavorites>()
+                        && let Err(e) = folders::lock(&favorites).leave(folders::now_ms())
+                    {
+                        log::warn!("Remembering the visit of the open folder failed: {e}");
+                    }
+                }
                 _ => {}
             }
         })

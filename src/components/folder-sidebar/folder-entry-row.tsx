@@ -48,6 +48,9 @@ const DRAGGABLE: ReadonlySet<EntryKind> = new Set(["directory", "video", "subtit
 
 const FITS_HINT = "Fits the file open on the right · Alt+Enter adds it there";
 
+/** Created or changed since the folder was last left (D56). */
+const NEW_HINT = "New since your last visit";
+
 export function FolderEntryRow({
   entry,
   optionId,
@@ -65,7 +68,7 @@ export function FolderEntryRow({
   const chips = subtitleChips(entry.subtitle);
   // Archives open in a later part (D37); other files are only shown.
   const dimmed = entry.kind === "archive" || entry.kind === "other";
-  const notes = [fitsOpenFile && "fits the open file", status?.text].filter(Boolean);
+  const notes = [entry.isNew && NEW_HINT, fitsOpenFile && "fits the open file", status?.text].filter(Boolean);
   const Mark = status === null ? null : STATUS_MARK[status.kind].icon;
   return (
     <div
@@ -73,7 +76,9 @@ export function FolderEntryRow({
       role="option"
       aria-selected={selected}
       aria-label={notes.length > 0 ? `${entry.name} (${notes.join("; ")})` : undefined}
-      title={[entry.name, ...chips.hidden, status?.text, fitsOpenFile && FITS_HINT].filter(Boolean).join("\n")}
+      title={[entry.name, ...chips.hidden, entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT]
+        .filter(Boolean)
+        .join("\n")}
       onPointerDown={dragSource?.onPointerDown}
       onClick={(e) => onSelect({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
       // Keeps Shift+click from selecting text.
@@ -87,6 +92,12 @@ export function FolderEntryRow({
         dimmed && "opacity-60",
       )}
     >
+      {/* "New since your last visit" (D56), as in the old app; its place stays empty otherwise,
+          so the names stay in line. */}
+      <span
+        aria-hidden
+        className={cn("h-1.5 w-1.5 shrink-0 rounded-full", entry.isNew ? "bg-primary" : "bg-transparent")}
+      />
       {entry.kind === "directory" ? (
         <span className="flex w-8 shrink-0 justify-center" aria-hidden>
           <Folder className="h-3.5 w-3.5 text-muted-foreground" />

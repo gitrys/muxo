@@ -334,3 +334,115 @@ fn the_sidebar_settings_stay_within_bounds_and_are_kept() {
     let settings = Settings::load(db).unwrap();
     assert_eq!(*settings.folder_sidebar(), kept);
 }
+
+// --- New since the last visit (D56) ---------------------------------------------------------------
+
+/// Sets a file's change time `offset` from now (a copy keeps an old one on Windows).
+fn set_modified(path: &Path, offset: Duration, later: bool) {
+    let now = std::time::SystemTime::now();
+    let time = if later { now + offset } else { now - offset };
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+fn new_names(favorites: &Mutex<Favorites>, id: u32, rel: &str) -> Vec<String> {
+    folders::list_favorite(favorites, &Lister::default(), id, rel)
+        .unwrap()
+        .entries
+        .into_iter()
+        .filter(|e| e.is_new)
+        .map(|e| e.name)
+        .collect()
+}
+
+#[test]
+fn files_are_new_since_the_folder_was_last_left() {
+    let tmp = TempDir::new("visits");
+    tmp.file("A/old.mkv", 1);
+    tmp.dir("A/Season 1");
+    tmp.dir("B");
+    let db = Arc::new(Db::open_in(&tmp.0.join("db")).unwrap());
+    let favorites = Mutex::new(Favorites::load(Arc::clone(&db)).unwrap());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.to_string_lossy())
+        .unwrap()
+        .id;
+
+    // First visit: nothing is new.
+    assert!(new_names(&favorites, id, "A").is_empty());
+    // Leaving A for B makes A visited; a file arriving after that is new there, a folder never.
+    assert!(new_names(&favorites, id, "B").is_empty());
+    tmp.file("A/arrived.mkv", 1);
+    set_modified(
+        &tmp.0.join("A/arrived.mkv"),
+        Duration::from_secs(3600),
+        true,
+    );
+    tmp.dir("A/Season 2");
+    assert_eq!(new_names(&favorites, id, "A"), ["arrived.mkv"]);
+    // Refreshing the same folder keeps the mark until the user leaves.
+    assert_eq!(new_names(&favorites, id, "A"), ["arrived.mkv"]);
+
+    // The visit survives a restart; the window closing counts as leaving.
+    favorites.lock().unwrap().leave(folders::now_ms()).unwrap();
+    drop(favorites);
+    let reloaded = Favorites::load(Arc::clone(&db)).unwrap();
+    assert!(reloaded.last_visit(id, "A").is_some());
+    assert!(reloaded.last_visit(id, "B").is_some());
+
+    // Removing the favorite drops its visits.
+    let mut reloaded = reloaded;
+    reloaded.remove(id).unwrap();
+    let reloaded = Favorites::load(db).unwrap();
+    assert_eq!(reloaded.last_visit(id, "A"), None);
+}
+
+#[test]
+fn a_copied_file_is_new_by_its_creation_time() {
+    let tmp = TempDir::new("visits-copy");
+    tmp.dir("A");
+    tmp.dir("B");
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.to_string_lossy())
+        .unwrap()
+        .id;
+    new_names(&favorites, id, "A");
+    new_names(&favorites, id, "B");
+    std::thread::sleep(Duration::from_millis(20));
+    // Copied in now, with the change time of a file from last year.
+    tmp.file("A/copied.srt", 1);
+    let copied = tmp.0.join("A/copied.srt");
+    set_modified(&copied, Duration::from_secs(365 * 24 * 3600), false);
+    let new = new_names(&favorites, id, "A");
+    if std::fs::metadata(&copied).unwrap().created().is_ok() {
+        assert_eq!(new, ["copied.srt"]);
+    } else {
+        // A file system without creation times knows only the old change time.
+        assert!(new.is_empty());
+    }
+}
+
+#[test]
+fn only_the_newest_visits_are_kept() {
+    let tmp = TempDir::new("visits-max");
+    let mut favorites = Favorites::in_memory();
+    let id = favorites.add(&tmp.0.to_string_lossy()).unwrap().id;
+    let max = i64::try_from(muxo_core::folders::favorites::MAX_VISITS).unwrap();
+    for i in 0..=max {
+        favorites.visit(id, &format!("f{i}"), i).unwrap();
+    }
+    favorites.leave(max + 1).unwrap();
+    // f0 was left first (at 1) and dropped; the rest stay.
+    assert_eq!(favorites.last_visit(id, "f0"), None);
+    assert_eq!(favorites.last_visit(id, "f1"), Some(2));
+    assert_eq!(favorites.last_visit(id, &format!("f{max}")), Some(max + 1));
+}

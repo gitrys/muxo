@@ -47,8 +47,20 @@ pub struct FolderEntry {
     pub size: f64,
     /// Milliseconds since 1970-01-01 UTC; 0 when unknown.
     pub modified_ms: f64,
+    /// When the file came into this folder, as `modified_ms`; 0 when the file system does not
+    /// tell (D56). Copying keeps the old `modified_ms` on Windows, but not this.
+    pub created_ms: f64,
+    /// Created or changed since the folder was last left (D56); never a folder, never on the
+    /// first visit.
+    pub is_new: bool,
     /// What the name of a subtitle says (D44); `None` for other kinds.
     pub subtitle: Option<SubtitleTags>,
+}
+
+/// Whether `entry` is new since `last_visit` (D56): a file created or changed after it.
+pub fn is_new(entry: &FolderEntry, last_visit: Option<i64>) -> bool {
+    entry.kind != EntryKind::Directory
+        && last_visit.is_some_and(|seen| entry.created_ms.max(entry.modified_ms) > seen as f64)
 }
 
 /// The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt".
@@ -142,9 +154,13 @@ pub fn list(root: &Path, folder: &Path) -> Result<Listing, AppError> {
         .into_iter()
         .map(|(name, path, kind)| {
             // A file that vanished since keeps unknown size and time.
-            let (size, modified_ms) = match (kind, fs::metadata(&path)) {
-                (EntryKind::Directory, _) | (_, Err(_)) => (0.0, 0.0),
-                (_, Ok(meta)) => (meta.len() as f64, modified_ms(&meta)),
+            let (size, modified_ms, created_ms) = match (kind, fs::metadata(&path)) {
+                (EntryKind::Directory, _) | (_, Err(_)) => (0.0, 0.0, 0.0),
+                (_, Ok(meta)) => (
+                    meta.len() as f64,
+                    millis(meta.modified()),
+                    millis(meta.created()),
+                ),
             };
             let rel_path = path
                 .strip_prefix(root)
@@ -158,6 +174,8 @@ pub fn list(root: &Path, folder: &Path) -> Result<Listing, AppError> {
                 kind,
                 size,
                 modified_ms,
+                created_ms,
+                is_new: false,
             }
         })
         .collect();
@@ -206,9 +224,9 @@ pub fn kind_of_file(path: &Path) -> EntryKind {
     }
 }
 
-fn modified_ms(meta: &fs::Metadata) -> f64 {
-    meta.modified()
-        .ok()
+/// A file time in milliseconds since 1970; 0 when the file system does not tell.
+fn millis(time: std::io::Result<std::time::SystemTime>) -> f64 {
+    time.ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0.0, |d| d.as_millis() as f64)
 }

@@ -533,6 +533,16 @@ export type FolderEntry_Deserialize = {
 	size: number | null,
 	/**  Milliseconds since 1970-01-01 UTC; 0 when unknown. */
 	modifiedMs: number | null,
+	/**
+	 *  When the file came into this folder, as `modified_ms`; 0 when the file system does not
+	 *  tell (D56). Copying keeps the old `modified_ms` on Windows, but not this.
+	 */
+	createdMs: number | null,
+	/**
+	 *  Created or changed since the folder was last left (D56); never a folder, never on the
+	 *  first visit.
+	 */
+	isNew: boolean,
 	/**  What the name of a subtitle says (D44); `None` for other kinds. */
 	subtitle?: SubtitleTags | null,
 };
@@ -548,6 +558,16 @@ export type FolderEntry_Serialize = {
 	size: number | null,
 	/**  Milliseconds since 1970-01-01 UTC; 0 when unknown. */
 	modifiedMs: number | null,
+	/**
+	 *  When the file came into this folder, as `modified_ms`; 0 when the file system does not
+	 *  tell (D56). Copying keeps the old `modified_ms` on Windows, but not this.
+	 */
+	createdMs: number | null,
+	/**
+	 *  Created or changed since the folder was last left (D56); never a folder, never on the
+	 *  first visit.
+	 */
+	isNew: boolean,
 	/**  What the name of a subtitle says (D44); `None` for other kinds. */
 	subtitle: SubtitleTags | null,
 };

@@ -30,6 +30,7 @@ const TABLES: &[&TableMigrations] = &[
     &settings::MIGRATIONS,
     &tmdb::CACHE_MIGRATIONS,
     &folders::favorites::MIGRATIONS,
+    &folders::favorites::VISITS_MIGRATIONS,
     &seen::MIGRATIONS,
     &servers::MIGRATIONS,
 ];
