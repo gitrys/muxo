@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands, type RemuxStarted } from "@/bindings";
-import { describeQuickEditStarted, describeRemuxStarted } from "@/lib/remux-jobs";
+import { describeQuickEditStarted, describeRemuxStarted, outputDirDialogStart } from "@/lib/remux-jobs";
 import { showToast, type ToastTone } from "@/lib/toasts";
 
 /** A warning when a file was skipped or none started: it stays until closed (D33). */
@@ -35,12 +35,20 @@ export function useRemux() {
     };
   }, []);
 
-  /** Asks for the output folder and saves it. Resolves to the folder, or `null` if none was chosen. */
-  const chooseOutputDir = useCallback(async (): Promise<string | null> => {
+  /**
+   * Asks for the output folder and saves it. Resolves to the folder, or `null` if none was chosen.
+   * The dialog starts in the folder chosen so far, else next to `nearFile` (#8).
+   */
+  const chooseOutputDir = useCallback(async (nearFile: string | null = null): Promise<string | null> => {
     setError(null);
     let picked: string | string[] | null;
     try {
-      picked = await open({ directory: true, multiple: false, title: "Output folder for remuxed files" });
+      picked = await open({
+        directory: true,
+        multiple: false,
+        title: "Output folder for remuxed files",
+        defaultPath: outputDirDialogStart(outputDir, nearFile),
+      });
     } catch (e: unknown) {
       setError(`The dialog could not be opened: ${String(e)}`);
       return null;
@@ -58,13 +66,13 @@ export function useRemux() {
       setError(`The output folder could not be saved: ${String(e)}`);
       return null;
     }
-  }, []);
+  }, [outputDir]);
 
   /** Remuxes the given files, or all ready ones (`null`). Without an output folder, asks first. */
   const remux = useCallback(
     async (paths: string[] | null) => {
       setError(null);
-      if (outputDir === null && (await chooseOutputDir()) === null) return;
+      if (outputDir === null && (await chooseOutputDir(paths?.[0] ?? null)) === null) return;
       try {
         const result = await commands.remuxFiles(paths);
         if (result.status === "ok") showToast(describeRemuxStarted(result.data), startedTone(result.data));

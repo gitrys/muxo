@@ -310,6 +310,22 @@ export function FileRemuxNotice({
  * "Edit in place" (Quick-Edit, D28): asks first in the same row, since it writes into the
  * original file. When the proposal cannot be written in place, the button is off and says why.
  */
+/**
+ * Why "Edit in place" is not possible, shown small under the buttons of the details (ta_01 point 6,
+ * #8), so it is seen without hovering; nothing when it is possible. The buttons do not move (D38).
+ */
+export function QuickEditHint({ quickEdit, className }: { quickEdit: QuickEdit_Serialize; className?: string }) {
+  if (quickEdit.blocker === null) return null;
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground", className)}>
+      <PencilLine className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="truncate" title={QUICK_EDIT_BLOCKER_TEXT[quickEdit.blocker]}>
+        Edit in place: {QUICK_EDIT_BLOCKER_TEXT[quickEdit.blocker]}
+      </span>
+    </span>
+  );
+}
+
 export function QuickEditButton({
   quickEdit,
   count = 1,

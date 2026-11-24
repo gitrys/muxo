@@ -455,6 +455,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Erledigte Dateien sind in der Dateiliste standardmäßig ausgeblendet, wie in der alten App; eine Leiste unter der Liste zeigt „N done · hidden“ mit „Show done“/„Hide done“ und „Clear done“. Die Einstellung lebt nur im Fenster (nach einem Start wieder ausgeblendet). Eine Datei, die gerade erneut geremuxt wird, gilt nicht als erledigt. „Clear done“ nimmt die Dateien ohne Rückfrage aus der Liste, nicht von der Festplatte.
   - Spuren ohne Sprache (Inventar 6.6): Der Vorschlag nennt in `unknown_languages` die behaltenen Audio- und Untertitelspuren ohne eigene Sprache (von Hand, aus der Datei oder korrigiert) und warnt über der Spurtabelle. Video zählt nicht. Die Regeln nehmen eine solche Audiospur als Originalsprache, der Remux schreibt sie aber als „undetermined“; der Hinweis bittet, die Sprache zu setzen. Dateiliste („language unknown“) und Leiste („N need review“) zeigen ihn, blockieren aber nichts.
   - „Open“ öffnet den Ausgabeordner selbst (`platform::open_folder`: Explorer bzw. `xdg-open`); der Pfad kommt aus den gespeicherten Einstellungen.
+- **Nachtrag 2026-11-24 (#8, ta_01 Punkt 7):** Der Dialog für den Ausgabeordner startet im bisher gewählten Ausgabeordner, ohne einen solchen im Ordner der offenen Datei bzw. beim ersten Remux im Ordner der ersten Datei (`outputDirDialogStart`, `defaultPath` des Dialogs). Ein fester Startordner wäre auf jedem Rechner anders falsch.
 
 ## D28 – Quick-Edit mit mkvpropedit (MVP 5)
 
@@ -476,6 +477,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Eine Änderung der Datei in den Sekunden zwischen Neueinlesen und Schreiben fängt der Abgleich nicht ab.
   - Die gespeicherten Änderungen des Nutzers bleiben nach dem Schreiben stehen; die Datei hat dann dieselben Werte, Quick-Edit meldet „nothing to change“.
   - Getestet an Fixture-Kopien: geschriebene Werte mit `mkvmerge -J` zurückgelesen, abweichende und blockierte Dateien bleiben Byte für Byte gleich, eine schreibgeschützte Datei meldet den Fehler von mkvpropedit, Job mit Neuanalyse und Markierung, gegenseitiger Ausschluss mit dem Remux.
+- **Nachtrag 2026-11-24 (#8, ta_01 Punkt 6):** Ist Quick-Edit gesperrt, steht der Grund nicht nur im `title` des Knopfs, sondern sichtbar in der Chip-Zeile der Details rechts unter den Knöpfen („Edit in place: Tracks are removed, which needs a remux.“, `QuickEditHint`). Die Knopfzeile bleibt, wie sie ist (D38); im Remux entfällt der Hinweis, dort sagt der Remux-Hinweis, warum alles gesperrt ist. Die alte App blendete den Knopf aus, ohne Grund.
 
 ## D29 – Originalsprache von TMDB (MVP 6a)
 

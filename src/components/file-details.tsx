@@ -10,7 +10,7 @@ import {
   OriginalLanguageSource,
   SelectionLanguageChip,
 } from "@/components/original-language-dialog";
-import { FileRemuxNotice, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
+import { FileRemuxNotice, QuickEditButton, QuickEditHint, RemuxStateLine } from "@/components/remux-status";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
@@ -249,6 +249,9 @@ export function FileDetails({
           {kept && <span className={INFO_CHIP}>{countsLabel(kept)}</span>}
           {size !== "" && <span className={INFO_CHIP}>{size}</span>}
           <OriginalLanguageSource file={file} />
+          {file.status.status === "ready" && !locked && (
+            <QuickEditHint quickEdit={file.status.proposal.quickEdit} className="ml-auto" />
+          )}
         </div>
         <p className="truncate font-mono text-2xs text-muted-foreground select-text" title={file.path}>
           {file.path}

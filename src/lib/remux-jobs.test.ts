@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type JobState, type LibraryFile_Serialize } from "@/bindings";
 import {
+  outputDirDialogStart,
   describeQuickEditStarted,
   describeRemuxFinished,
   describeRemuxStarted,
@@ -230,5 +231,16 @@ describe("writing jobs", () => {
     ];
     expect(writingJobs(jobs)).toBe(2);
     expect(writingJobs([])).toBe(0);
+  });
+});
+
+describe("output folder dialog", () => {
+  it("starts in the output folder, else next to the file", () => {
+    expect(outputDirDialogStart("E:\\out", "D:\\films\\a.mkv")).toBe("E:\\out");
+    expect(outputDirDialogStart(null, "D:\\films\\a.mkv")).toBe("D:\\films");
+    expect(outputDirDialogStart(null, "D:\\a.mkv")).toBe("D:\\");
+    expect(outputDirDialogStart(null, "/home/me/films/a.mkv")).toBe("/home/me/films");
+    expect(outputDirDialogStart(null, "a.mkv")).toBeUndefined();
+    expect(outputDirDialogStart(null, null)).toBeUndefined();
   });
 });

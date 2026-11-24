@@ -210,3 +210,16 @@ export function writingJobs(jobs: Job_Serialize[]): number {
       (job.state === "queued" || job.state === "running"),
   ).length;
 }
+
+/**
+ * Where the dialog for the output folder starts (ta_01 point 7, #8): in the output folder chosen
+ * so far, else in the folder of the file at hand; `undefined` leaves it to the system.
+ */
+export function outputDirDialogStart(outputDir: string | null, nearFile: string | null): string | undefined {
+  if (outputDir !== null && outputDir !== "") return outputDir;
+  if (nearFile === null) return undefined;
+  const cut = Math.max(nearFile.lastIndexOf("/"), nearFile.lastIndexOf("\\"));
+  if (cut <= 0) return undefined;
+  // "C:\film.mkv" lies in "C:\", not in "C:".
+  return nearFile.slice(0, cut).endsWith(":") ? nearFile.slice(0, cut + 1) : nearFile.slice(0, cut);
+}

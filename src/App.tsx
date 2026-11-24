@@ -566,7 +566,7 @@ export default function App() {
           count={remuxCount}
           selected={remuxSelected}
           oneOpen={!remuxSelected && selected !== null && view === "files"}
-          onChooseOutputDir={() => void remux.chooseOutputDir()}
+          onChooseOutputDir={() => void remux.chooseOutputDir(selected?.path ?? null)}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
           activities={activities(jobs.jobs)}
