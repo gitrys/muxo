@@ -152,13 +152,15 @@ fn the_magic_packet_reaches_its_port() {
         .add(&ServerInput {
             broadcast: "127.0.0.1".to_owned(),
             wol_port: port,
-            ..input("NAS", "nas", 22)
+            ..input("NAS", "127.0.0.1", 22)
         })
         .unwrap();
     wol::wake(&server).unwrap();
     let mut buffer = [0u8; 200];
-    let (len, _) = receiver.recv_from(&mut buffer).unwrap();
+    let (len, from) = receiver.recv_from(&mut buffer).unwrap();
     assert_eq!(len, 102);
+    // Sent from this computer's address toward the server (D50 addendum).
+    assert_eq!(from.ip(), Ipv4Addr::LOCALHOST);
     assert_eq!(buffer[..6], [0xFF; 6]);
     for copy in 0..16 {
         let start = 6 + copy * 6;
@@ -340,4 +342,16 @@ fn changing_where_ssh_goes_voids_the_setup_and_other_fields_keep_it() {
         servers.add(&ssh("root;reboot", 22, SuspendVia::Polkit)),
         Err(AppError::InvalidInput(_))
     ));
+}
+
+#[test]
+fn the_adapter_toward_the_server_is_found_by_its_route() {
+    assert_eq!(
+        wol::local_address_toward("127.0.0.1"),
+        Some(Ipv4Addr::LOCALHOST)
+    );
+    assert_eq!(
+        wol::local_address_toward("name.that.does.not.exist.invalid"),
+        None
+    );
 }

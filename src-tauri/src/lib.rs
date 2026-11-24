@@ -901,16 +901,17 @@ fn server_statuses(monitor: State<'_, Monitor>) -> Result<Vec<ServerStatus>, App
         })
 }
 
-/// Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon.
+/// Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon. In the
+/// background: finding the adapter toward the server resolves its name (D50 addendum).
 #[tauri::command]
 #[specta::specta]
-fn wake_server(
+async fn wake_server(
     servers: State<'_, SharedServers>,
     monitor: State<'_, Monitor>,
     id: u32,
 ) -> Result<(), AppError> {
     let server = servers::lock(&servers).get(id)?.clone();
-    wol::wake(&server)?;
+    run_blocking("Wake on LAN", move || wol::wake(&server)).await?;
     if let Some(monitor) = &monitor.0 {
         monitor.check_often();
     }

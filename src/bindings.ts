@@ -225,7 +225,10 @@ export const commands = {
 	removeServer: (id: number, options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("remove_server", { id }, options)),
 	/**  Whether each server is online now; later changes come as `ServerStatusChanged`. */
 	serverStatuses: (options?: InvokeOptions) => typedError<ServerStatus[], AppError>(__TAURI_INVOKE("server_statuses", undefined, options)),
-	/**  Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon. */
+	/**
+	 *  Sends Wake on LAN to server `id` and then checks it often, so "online" shows soon. In the
+	 *  background: finding the adapter toward the server resolves its name (D50 addendum).
+	 */
 	wakeServer: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("wake_server", { id }, options)),
 	/**  Sets up suspend by SSH with the user's password, used once and never kept (D51). */
 	setUpServerSsh: (id: number, password: string, options?: InvokeOptions) => typedError<SshSetUp, AppError>(__TAURI_INVOKE("set_up_server_ssh", { id, password }, options)),

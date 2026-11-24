@@ -312,7 +312,10 @@ function ServerForm({
             />
           )}
         </Field>
-        <Field label="Broadcast address" hint="Usually 255.255.255.255">
+        <Field
+          label="Broadcast address"
+          hint="Usually 255.255.255.255. With several network adapters (VPN, WSL), the broadcast of your network, e.g. 192.168.178.255, is the safer choice."
+        >
           {(id) => (
             <input
               id={id}
