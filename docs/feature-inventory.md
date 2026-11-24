@@ -45,7 +45,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 |---|---|---|---|---|
 | 3.1 | Analyse je Datei | `analyze-file` | MVP | `mkvmerge -J` + `ffprobe` statt MediaInfo (D4); als paralleler Job mit Untertitel-Anzahl seit MVP 2 (D19) |
 | 3.2 | Spurtabelle mit Typ, Sprache, Titel, Codec und Flags | `track-table/` | MVP | |
-| 3.3 | Vergleich mit der Datei: was sich ändert, die ursprünglichen Werte | `original-track-list.tsx`, `track-original-diff.ts`, `track-changes.ts` | MVP | In 3c-2b-1 (D23, Nachtrag): Spalte „Changes“ je Spur und „was …“ bei Sprache und Name, alles in einer Tabelle |
+| 3.3 | Vergleich mit der Datei: was sich ändert, die ursprünglichen Werte | `original-track-list.tsx`, `track-original-diff.ts`, `track-changes.ts` | MVP | In 3c-2b-1 (D23, Nachtrag): „Changes“ je Spur (seit D53-Nachtrag im Why-Bereich und im Tooltip des Why-Knopfs) und „was …“ bei Sprache und Name, alles in einer Tabelle |
 | 3.4 | Entfernte Spuren eingeklappt oder ausgeklappt anzeigen (Einstellung) | `track-list-card.tsx`, `removed_tracks` | MVP | In 7c: Settings › Appearance „Expanded“ (Standard) oder „Collapsed“; die Gruppe „Removed N“ klappt per Klick auf und zu (D32) |
 | 3.5 | Titel umbenennen (F2), Sprache ändern, Flags umschalten, Spur aktivieren/deaktivieren | `track-row.tsx`, `use-track-table-edit.ts` | MVP | Flags und aktivieren/deaktivieren in 3c-2a (D23); Titel und Sprache in 3c-2b-1; F2 (Name) und Strg+L (Sprache) in 3c-2b-2 |
 | 3.6 | Spuren behalten/entfernen und Reihenfolge ändern | `track-table.tsx` | MVP | Behalten/Entfernen in 3c-2a (D23); Reihenfolge von Hand (Pfeile, Alt+↑/↓) in 3c-2b-2; Ziehen mit der Maus später |

@@ -39,8 +39,8 @@ function diffOf(track: Track_Serialize, proposal: TrackProposal_Serialize, posit
 }
 
 /**
- * What the remux writes differently from the file for one track, in short, for the "Changes"
- * column: "Removed", or e.g. "Moved 2 → 1", "Lang EN → DE", "Name “a” → “b”", "Default on".
+ * What the remux writes differently from the file for one track, in short, for the part
+ * "Changes" of an open row and the tooltip of its "Why": "Removed", or e.g. "Moved 2 → 1", "Lang EN → DE", "Name “a” → “b”", "Default on".
  * Empty when the track stays as it is.
  */
 export function changesOf(track: Track_Serialize, proposal: TrackProposal_Serialize, position: Position): string[] {

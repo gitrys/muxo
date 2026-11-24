@@ -37,20 +37,18 @@ import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and cues below), language (with "was …"), title, channels,
 // the flags (six letter columns, D39, or one column of words, D42; 1rem of room after them before
-// the changes), changes against the file, why
-const COLUMNS_LETTERS =
-  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_9.5rem_16rem_4rem]";
-const COLUMNS_WORDS =
-  "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_21rem_16rem_4rem]";
+// "Why"), why. What changes against the file is in the "Why" part of a row, so the table stays narrow.
+const COLUMNS_LETTERS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_9.5rem_4rem]";
+const COLUMNS_WORDS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_3rem_21rem_4rem]";
 /** The gap between all columns of the head and the rows. */
 const COLUMN_GAP = "gap-x-2";
 /**
- * The table's least width: the columns, 9 gaps of 0.5rem and the 2rem padding. Fixed instead of
+ * The table's least width: the columns, 8 gaps of 0.5rem and the 2rem padding. Fixed instead of
  * `min-w-max`, so the title column takes what is left and not the width of the longest title:
  * every file shows its columns in the same places (D39).
  */
-const MIN_WIDTH_LETTERS = "min-w-[82.25rem]";
-const MIN_WIDTH_WORDS = "min-w-[93.75rem]";
+const MIN_WIDTH_LETTERS = "min-w-[65.75rem]";
+const MIN_WIDTH_WORDS = "min-w-[77.25rem]";
 
 /**
  * The six flag boxes in one column with their own grid (8.5rem), so they sit 24 px apart instead of
@@ -69,6 +67,9 @@ function useColumns(): string {
 }
 
 const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+/** Heading of a part of an open row ("Why", "Changes"), as the section heads of the legend. */
+const PART_HEADING = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 
 const KIND: Record<TrackKind, { label: string; icon: typeof Film; className: string }> = {
   video: { label: "Video", icon: Film, className: "text-category-video" },
@@ -137,8 +138,8 @@ type Field = "name" | "language";
 
 /**
  * Tracks of one file as the remux writes them (D22, D23), all at a glance: kept tracks first in
- * the proposed order, then the removed ones; each row with its values, what changes against the
- * file ("Changes", "was …") and, on request, why. Rows as a grid with table roles (style guide 6).
+ * the proposed order, then the removed ones; each row with its values and "was …", and on request
+ * why and what changes against the file ("Why"). Rows as a grid with table roles (style guide 6).
  * No keys of its own (D47): Tab reaches every control in order, as anywhere else.
  */
 export function TrackTable({
@@ -314,11 +315,8 @@ function TableHeader() {
           ))}
         </span>
       )}
-      <span role="columnheader" title="What the remux writes differently from the file now">
-        Changes
-      </span>
       <span role="columnheader">
-        <span className="sr-only">Reasons</span>
+        <span className="sr-only">Reasons and changes</span>
       </span>
     </div>
   );
@@ -583,13 +581,6 @@ function TrackRow({
             ))}
           </span>
         )}
-        <span
-          role="cell"
-          className="truncate text-xs text-muted-foreground"
-          title={changes.length > 0 ? changes.join("\n") : undefined}
-        >
-          {changes.join(" · ")}
-        </span>
         <span role="cell">
           <Button
             size="sm"
@@ -597,7 +588,9 @@ function TrackRow({
             className="h-6 px-2 text-xs"
             aria-expanded={expanded}
             aria-controls={reasonsId}
-            aria-label={`Why: reasons for track ${track.id}`}
+            aria-label={`Why: reasons and changes for track ${track.id}`}
+            // The changes without opening the row; the open row lists them beside the reasons.
+            title={changes.length > 0 ? changes.join("\n") : "No changes"}
             onClick={onToggle}
           >
             Why
@@ -606,11 +599,28 @@ function TrackRow({
       </div>
       {expanded && (
         <div role="row" id={reasonsId} className="flex items-start gap-6 border-b bg-muted/40 px-4 py-2 text-xs">
-          <ul role="cell" className="flex flex-1 list-disc flex-col gap-0.5 pl-5 select-text">
-            {reasons(proposal).map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
+          <section role="cell" aria-label="Why" className="flex min-w-0 flex-1 flex-col gap-1">
+            <h4 className={PART_HEADING}>Why</h4>
+            <ul className="flex list-disc flex-col gap-0.5 pl-5 select-text">
+              {reasons(proposal).map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </section>
+          <section role="cell" aria-label="Changes" className="flex min-w-0 flex-1 flex-col gap-1">
+            <h4 className={PART_HEADING} title="What the remux writes differently from the file now">
+              Changes
+            </h4>
+            {changes.length > 0 ? (
+              <ul className="flex list-disc flex-col gap-0.5 pl-5 select-text">
+                {changes.map((change) => (
+                  <li key={change}>{change}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">No changes</p>
+            )}
+          </section>
           {hasManual(proposal) && (
             <span role="cell">
               <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onRevert}>
