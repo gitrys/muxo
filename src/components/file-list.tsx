@@ -32,7 +32,9 @@ import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan, type DropTarget } fro
 import { isDone, isRemuxing, remuxOf } from "@/lib/remux-jobs";
 import { rowMenuTargets } from "@/lib/file-menu";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
+import { formatSize } from "@/lib/folder-sidebar";
 import { tmdbUncertain } from "@/lib/tmdb-match";
+import { changeSummary, summaryParts } from "@/lib/track-changes";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -373,7 +375,11 @@ export function FileList({
         >
           <span className="flex items-baseline gap-2">
             {code && <span className="shrink-0 text-xs font-semibold text-primary tabular-nums">{code}</span>}
-            <span className="truncate text-sm font-semibold">{file.name}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{file.name}</span>
+            {/* Its place is kept before the analysis too, so the name does not move when it comes (D38). */}
+            <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+              {formatSize(file.size)}
+            </span>
           </span>
           {armed?.path === file.path ? (
             <span className="text-xs font-medium text-destructive" aria-live="assertive">
@@ -535,6 +541,21 @@ function SectionHeader({
   );
 }
 
+/**
+ * "7 tracks", and in the list what the remux changes: "7 tracks · −2 tracks · 3 renamed", or
+ * "· no changes". Cut short when the row is narrow; the whole text is in the tooltip.
+ */
+function ReadyText({ count, changes }: { count: number; changes: string[] | undefined }) {
+  const tracks = `${count} ${count === 1 ? "track" : "tracks"}`;
+  const text =
+    changes === undefined ? tracks : [tracks, ...(changes.length > 0 ? changes : ["no changes"])].join(" · ");
+  return (
+    <span className="min-w-0 truncate" title={changes === undefined ? undefined : text}>
+      {text}
+    </span>
+  );
+}
+
 /** The second line of a row: the remux state of an analysed file if it has one, else its status. */
 function FileLine({
   file,
@@ -546,8 +567,14 @@ function FileLine({
   analysing: boolean;
 }) {
   const remux = file.status.status === "ready" ? remuxOf(file, job) : null;
+  const summary = changeSummary(file);
   return remux === null ? (
-    <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={tmdbUncertain(file)} />
+    <FileStatusLine
+      status={file.status}
+      analysing={analysing}
+      uncertainMatch={tmdbUncertain(file)}
+      changes={summary === null ? undefined : summaryParts(summary)}
+    />
   ) : (
     <RemuxStateLine remux={remux} />
   );
@@ -558,11 +585,17 @@ export function FileStatusLine({
   status,
   analysing,
   uncertainMatch,
+  changes,
 }: {
   status: FileStatus_Serialize;
   analysing: boolean;
   /** TMDB's match is uncertain (ta_01): shown so it can be checked without opening the file. */
   uncertainMatch: boolean;
+  /**
+   * The list's summary of the changes ("−2 tracks", "3 renamed", …, D53); left out in the details,
+   * whose table shows them track by track.
+   */
+  changes?: string[];
 }) {
   switch (status.status) {
     case "pending":
@@ -579,13 +612,13 @@ export function FileStatusLine({
       );
     case "ready":
       return (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-          {status.tracks.length} {status.tracks.length === 1 ? "track" : "tracks"}
+          <ReadyText count={status.tracks.length} changes={changes} />
           {status.proposal.unknownLanguages.length > 0 && (
             // Inventar 6.6: a kept track without a language; the warning above the tracks says which.
             <span
-              className="flex items-center gap-1 text-warning"
+              className="flex shrink-0 items-center gap-1 text-warning"
               title="A kept track has no language; it is remuxed as undetermined. Set the language if you know it."
             >
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -594,7 +627,7 @@ export function FileStatusLine({
           )}
           {uncertainMatch && (
             <span
-              className="flex items-center gap-1 text-warning"
+              className="flex shrink-0 items-center gap-1 text-warning"
               title="TMDB's match is uncertain; its original language decides the proposal. Check it under TMDB in the details."
             >
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />

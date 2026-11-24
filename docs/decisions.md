@@ -867,3 +867,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Keine neuen Abhängigkeiten, keine Backend-Änderung; Strg+Enter für Remux nicht ohne Rückfrage (AGENTS.md §11).
 - **Begründung:** Dieselben Befehle wie die Knöpfe der Details und der Mehrfachauswahl, nur schneller erreichbar; eine reine Funktion entscheidet, was aktiv ist, damit Menü und Tests übereinstimmen.
 - **Folgen:** Geprüft mit Tests (`file-menu.test.ts`: Ziele, aktive Einträge, gesperrte Datei, Grund für Quick-Edit) und im Browser mit nachgebildetem Backend: Zeile außerhalb der Auswahl, Auswahl von zwei Dateien („(2)“), Staffel mit drei Folgen, Sprachdialog öffnen und schließen ohne zurückbleibende Sperre, Rückfrage vor Edit in place. Shift+F10 ließ sich im Browser-Test nur als `contextmenu`-Ereignis auf der Zeile mit Fokus prüfen; eine echte Taste prüft der manuelle Test.
+
+## D53 – Größe und Änderungsübersicht in der Dateiliste
+
+*2026-11-24*
+
+- **Anlass:** gitrys/muxo#9: Die alte App zeigte je Datei die Größe und eine Übersicht der Änderungen („Ready · −6 tracks · 3 renamed“), damit man nicht jede Datei öffnen muss; Muxo zeigte nur „N tracks“.
+- **Entscheidung:**
+  - **Eine Quelle für die Regeln:** Der Vergleich je Spur (verschoben, Sprache, Name, Flags) steht in `diffOf` (`src/lib/track-changes.ts`); die Spalte „Changes“ (`changesOf`) und die Übersicht (`changeSummary`) nutzen ihn beide, Liste und Tabelle zählen also gleich. Die Spalte zeigt unverändert dasselbe (die vorhandenen Tests laufen unverändert).
+  - **Zählung wie in der alten App** (`shared/track-change-summary.ts`): entfernte Spuren der Datei, behaltene hinzugefügte Untertitel („added“, ohne weiteren Vergleich), umbenannte, verschobene (nur unter den behaltenen, `keptPositions`), Spuren mit mindestens einem geänderten Flag, geänderte Sprache. Text: „−2 tracks · +1 added · 3 renamed · 1 moved · 2 flags · 1 language“, ohne Änderungen „no changes“.
+  - **Zeile:** „✓ 7 tracks · …“ in der zweiten Zeile, gekürzt mit ganzem Text im Tooltip; „language unknown“ und „TMDB uncertain“ dahinter, nie gekürzt. Remux-Zustände wie bisher. Die Größe rechts in der ersten Zeile, Platz immer reserviert (D38). In den Details-Kopf kommt die Übersicht nicht, dort zeigt die Tabelle die Änderungen je Spur.
+  - **Kein „…“-Menü im Listenkopf** (im Issue vorgeschlagen): Anzahl, Gesamtgröße, „Show done“ und „Clear done“ stehen schon in der Fußzeile (D38); auf Wunsch des Nutzers weggelassen.
+- **Begründung:** Was eine Datei braucht, sieht man in der Liste; dieselbe Funktion für Liste und Tabelle verhindert widersprüchliche Zahlen.
+- **Folgen:** In der 20rem breiten Liste wird die Übersicht bei vielen Änderungen gekürzt (im Browser-Test 9 von 21 Testdateien); der Tooltip zeigt den ganzen Text. Tests: Zählung je Art mit hinzugefügtem Untertitel, keine Übersicht vor der Analyse, „no changes“. Geprüft im Browser mit nachgebildetem Backend (21 Testdateien, Filme und Folgen).

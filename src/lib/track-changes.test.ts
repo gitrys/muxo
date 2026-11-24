@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Proposal_Serialize, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
-import { changesOf, keptPositions } from "./track-changes";
+import type { LibraryFile_Serialize, Proposal_Serialize, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
+import { changeSummary, changesOf, keptPositions, summaryParts } from "./track-changes";
 
 const flags = {
   default: false,
@@ -105,5 +105,55 @@ describe("changesOf", () => {
       "Default on",
       "Enabled off",
     ]);
+  });
+});
+
+function listed(tracks: Track_Serialize[], proposals: TrackProposal_Serialize[]): LibraryFile_Serialize {
+  return {
+    path: "/a.mkv",
+    name: "a.mkv",
+    status: { status: "ready", tracks, proposal: file(proposals) },
+    series: null,
+    originalLanguage: null,
+    seriesLanguage: null,
+    notice: null,
+    remuxed: null,
+    tmdb: null,
+    seriesTmdb: null,
+    title: { title: "a", year: null },
+    size: null,
+  };
+}
+
+describe("changeSummary", () => {
+  it("counts each kind of change per track, as the Changes column sees it", () => {
+    const added = track(9, { external: { path: "/copy.srt", fileName: "a.en.srt", sourceId: 0, charset: null, missing: false } });
+    const summary = changeSummary(
+      listed(
+        [track(1), track(2), track(3), track(4), added],
+        [
+          proposal(2, { name: { value: "German", inFile: "Deutsch", reason: null, manual: false } }),
+          proposal(1, { forced: same(true), language: { value: "en", inFile: "de", reason: null, manual: false } }),
+          proposal(3, { keep: false }),
+          proposal(4, { keep: false }),
+          proposal(9),
+        ],
+      ),
+    );
+    expect(summary).toEqual({ removed: 2, added: 1, renamed: 1, moved: 2, flags: 1, language: 1 });
+    expect(summaryParts(summary ?? { removed: 0, added: 0, renamed: 0, moved: 0, flags: 0, language: 0 })).toEqual([
+      "−2 tracks",
+      "+1 added",
+      "1 renamed",
+      "2 moved",
+      "1 flag",
+      "1 language",
+    ]);
+  });
+
+  it("has nothing before the analysis and no parts without changes", () => {
+    expect(changeSummary({ ...listed([], []), status: { status: "pending" } })).toBeNull();
+    const unchanged = changeSummary(listed([track(1)], [proposal(1)]));
+    expect(unchanged && summaryParts(unchanged)).toEqual([]);
   });
 });
