@@ -34,6 +34,7 @@ import { useTools } from "@/hooks/use-tools";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
+import { returnPath, type ReturnPoint } from "@/lib/linked";
 import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf, writingJobs } from "@/lib/remux-jobs";
@@ -54,6 +55,16 @@ export default function App() {
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
+  // After a link from a track's reason into the settings: the way back, and the track to show
+  // again once back (D54 addendum).
+  const [returnTo, setReturnTo] = useState<ReturnPoint | null>(null);
+  const [reveal, setReveal] = useState<{ path: string; trackId: number } | null>(null);
+  const clearReveal = useCallback(() => setReveal(null), []);
+  /** A tab chosen by the user (or a drop): the way back of a link no longer applies. */
+  const showTab = useCallback((next: AppTab) => {
+    setReturnTo(null);
+    setTab(next);
+  }, []);
   // Files that left the list leave the current file and the selection, in the state itself, not
   // only when shown: else they came back selected when added again, and an add did not show the
   // first new file because something still counted as selected (ta_01, D35).
@@ -79,10 +90,10 @@ export default function App() {
   // Dropped files are shown where they land: in the file list of Main.
   const addDropped = useCallback(
     (paths: string[]) => {
-      setTab("main");
+      showTab("main");
       void addPaths(paths).then(showAdded);
     },
-    [addPaths, showAdded],
+    [addPaths, showAdded, showTab],
   );
   const drop = useFileDrop(addDropped);
   const tools = useTools();
@@ -143,9 +154,10 @@ export default function App() {
       setSettingsPage("tmdb");
       setTab("settings");
     },
-    openSetting: (page, anchor) => {
+    openSetting: (page, anchor, from) => {
       setSettingsPage(page);
       setSettingsAnchor(anchor);
+      setReturnTo(from);
       setTab("settings");
     },
     setOriginal: library.setOriginalLanguage,
@@ -184,6 +196,20 @@ export default function App() {
     setView("files");
     setSelectedPath(path);
     setSelection(next);
+  }
+
+  /** Back from the settings to the track a link came from, if its file is still listed. */
+  function goBack() {
+    const path = returnPath(
+      returnTo,
+      files.map((file) => file.path),
+    );
+    if (path !== null && returnTo !== null) {
+      changeSelection(path, { ids: new Set(), anchor: path });
+      setReveal({ path, trackId: returnTo.trackId });
+    }
+    setReturnTo(null);
+    setTab("main");
   }
 
   // Notices instead of banners, so nothing above the list moves (D38). Each goes by itself once
@@ -253,7 +279,7 @@ export default function App() {
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
         {/* From the bindings, so it is there at the first paint and nothing shifts. */}
         <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>
-        <AppTabs current={tab} settingsChanged={rules.changed} onChange={setTab} />
+        <AppTabs current={tab} settingsChanged={rules.changed} onChange={showTab} />
         <div className="ml-auto flex items-center gap-2 py-2">
           {tab === "main" && (
             <Button
@@ -443,6 +469,7 @@ export default function App() {
               onPage={setSettingsPage}
               anchor={settingsAnchor}
               onAnchorShown={() => setSettingsAnchor(null)}
+              back={returnTo === null ? null : { name: returnTo.name, onBack: goBack }}
             />
           ) : view === "tools" ? (
             <ToolsPanel
@@ -481,6 +508,8 @@ export default function App() {
               quickLanguages={quickLanguages}
               analysing={analysing}
               actions={fileActions}
+              reveal={reveal !== null && reveal.path === selected?.path ? reveal.trackId : null}
+              onRevealed={clearReveal}
             />
           )}
         </main>

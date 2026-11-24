@@ -20,6 +20,7 @@ import { countsLabel, keptTracks } from "@/lib/file-heading";
 import { formatSize } from "@/lib/folder-sidebar";
 import { sourceTarget } from "@/lib/reason-source";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+import type { ReturnPoint } from "@/lib/linked";
 import type { RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 
@@ -91,8 +92,8 @@ export type FileActions = {
   retryJob: (id: number) => void;
   revealRemuxed: (path: string) => void;
   openTmdbSettings: () => void;
-  /** Opens a settings page at a section, from the link behind a reason (D54). */
-  openSetting: (page: RulePage, anchor: string) => void;
+  /** Opens a settings page at a section, from the link behind a reason (D54); `from` is the way back. */
+  openSetting: (page: RulePage, anchor: string, from: ReturnPoint) => void;
   setOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   setSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
   editTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
@@ -120,6 +121,9 @@ type FileDetailsProps = {
   quickLanguages: string[];
   analysing: boolean;
   actions: FileActions;
+  /** The track to show again after a link into the settings (D54 addendum). */
+  reveal: number | null;
+  onRevealed: () => void;
 };
 
 /**
@@ -136,6 +140,8 @@ export function FileDetails({
   quickLanguages,
   analysing,
   actions,
+  reveal,
+  onRevealed,
 }: FileDetailsProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
   // Framed while subtitles dragged from the sidebar would go to this file (D43).
@@ -286,11 +292,18 @@ export function FileDetails({
         onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
         onRevert={(trackId) => actions.revertEdits(file.path, trackId)}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
-        onOpenSource={(source) => {
+        onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
           if (target.kind === "originalLanguage") setLanguageOpen(true);
-          else actions.openSetting(target.page, target.anchor);
+          else
+            actions.openSetting(target.page, target.anchor, {
+              path: file.path,
+              name: file.title.title || file.name,
+              trackId,
+            });
         }}
+        reveal={reveal}
+        onRevealed={onRevealed}
       />
     </div>
   );
@@ -308,7 +321,9 @@ type FileContentProps = {
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
   onRemoveExternal: (trackId: number) => void;
-  onOpenSource: (source: ReasonSource) => void;
+  onOpenSource: (source: ReasonSource, trackId: number) => void;
+  reveal: number | null;
+  onRevealed: () => void;
 };
 
 function FileContent({
@@ -322,6 +337,8 @@ function FileContent({
   onMove,
   onRemoveExternal,
   onOpenSource,
+  reveal,
+  onRevealed,
 }: FileContentProps) {
   switch (file.status.status) {
     case "missing":
@@ -380,6 +397,8 @@ function FileContent({
           flagStyle={flagStyle}
           onRemoveExternal={onRemoveExternal}
           onOpenSource={onOpenSource}
+          reveal={reveal}
+          onRevealed={onRevealed}
         />
       );
   }

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { LINKED_FRAME } from "@/lib/linked";
 import { digitsOf } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +33,15 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="flex scroll-mt-4 flex-col gap-1.5">
+    // Framed for a moment when a link opened it (D54 addendum); the offset keeps the frame off
+    // the title and the card.
+    <section
+      id={id}
+      className={cn(
+        "flex scroll-mt-4 flex-col gap-1.5 rounded-lg ring-offset-4 ring-offset-background",
+        LINKED_FRAME,
+      )}
+    >
       <div className="flex min-h-7 items-center gap-2">
         <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {title}

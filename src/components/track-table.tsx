@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useId, useState, type KeyboardEvent } from "react";
 import {
   AudioLines,
   Captions,
@@ -32,6 +32,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
+import { LINKED_FRAME, markLinked, revealedStart } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
@@ -113,7 +114,13 @@ type TrackTableProps = {
   /** Takes an added subtitle file away (D34). */
   onRemoveExternal?: (trackId: number) => void;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
-  onOpenSource?: (source: ReasonSource) => void;
+  onOpenSource?: (source: ReasonSource, trackId: number) => void;
+  /**
+   * The track the user comes back to from a link (D54 addendum): its row starts open, is scrolled
+   * into view and framed for a moment; `onRevealed` says it was shown.
+   */
+  reveal?: number | null;
+  onRevealed?: () => void;
 };
 
 type Field = "name" | "language";
@@ -136,17 +143,30 @@ export function TrackTable({
   flagStyle = "letters",
   onRemoveExternal,
   onOpenSource,
+  reveal = null,
+  onRevealed,
 }: TrackTableProps) {
-  const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
+  const [start] = useState(() => revealedStart(reveal, proposal.tracks));
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set(start.open));
   const [editing, setEditing] = useState<{ id: number; field: Field } | null>(null);
   // `null` follows the setting until the user toggles the group of this file.
-  const [removedHidden, setRemovedHidden] = useState<boolean | null>(null);
+  const [removedHidden, setRemovedHidden] = useState<boolean | null>(start.removedHidden);
   const hideRemoved = removedHidden ?? removedCollapsed;
   const removedGroupId = useId();
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const positions = keptPositions(proposal);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
+
+  useEffect(() => {
+    if (reveal === null) return;
+    const row = document.querySelector<HTMLElement>(`[data-track-row="${reveal}"]`);
+    if (row) {
+      row.scrollIntoView({ block: "center" });
+      markLinked(row);
+    }
+    onRevealed?.();
+  }, [reveal, onRevealed]);
 
   function toggle(id: number) {
     setOpen((current) => {
@@ -177,7 +197,7 @@ export function TrackTable({
         position={position?.proposed ?? null}
         rows={changeRows(track, p, position, proposal.profileIndex)}
         profileName={proposal.profile}
-        onOpenSource={onOpenSource}
+        onOpenSource={onOpenSource && ((source) => onOpenSource(source, p.id))}
         expanded={open.has(p.id)}
         editing={editing?.id === p.id ? editing.field : null}
         canMoveUp={canMove.up}
@@ -463,8 +483,12 @@ function TrackRow({
     <>
       <div
         role="row"
+        // Found again by a link back from the settings (D54 addendum).
+        data-track-row={track.id}
         className={cn(
           "group grid items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+          LINKED_FRAME,
+          "data-[linked]:ring-inset",
           COLUMN_GAP,
           !proposal.keep && "opacity-70",
           columns,

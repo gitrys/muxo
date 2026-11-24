@@ -51,6 +51,7 @@ import {
 import type { FolderSidebarState } from "@/hooks/use-folder-sidebar";
 import { useSubtitleSuggestions } from "@/hooks/use-subtitle-suggestions";
 import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries } from "@/lib/folder-sidebar";
+import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
 import { openFileProblem, orderedTargets, type SubtitleTarget } from "@/lib/sidebar-subtitles";
 import { showToast } from "@/lib/toasts";
@@ -62,10 +63,6 @@ import { ResizeHandle } from "./resize-handle";
 // Taken over from MKV Track Worker (folder-sidebar/folder-sidebar.tsx): favorites, browsing,
 // filter and order (D37), dragging into the app (D43), the context menu and adding without
 // dragging (D44). The Recycle Bin follows in part 3.
-
-/** Side buttons of the mouse (MouseEvent.button): back and forward through the visited folders. */
-const MOUSE_BACK = 3;
-const MOUSE_FORWARD = 4;
 
 const KIND_OPTIONS: Array<{ kind: EntryKind; label: string }> = [
   { kind: "video", label: "Videos" },

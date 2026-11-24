@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import { ArrowLeft, CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
 import type { useServers } from "@/hooks/use-servers";
 import type { useRules } from "@/hooks/use-rules";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import type { useTools } from "@/hooks/use-tools";
+import { markLinked } from "@/lib/linked";
+import { MOUSE_BACK } from "@/lib/mouse";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 import { AppearanceSettings } from "./appearance-settings";
@@ -126,6 +128,7 @@ const USER_INPUT = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 function keepAtTop(section: HTMLElement) {
   const scroll = () => section.scrollIntoView({ block: "start" });
   scroll();
+  markLinked(section);
   const page = section.parentElement;
   if (!page || typeof ResizeObserver === "undefined") return;
   const observer = new ResizeObserver(scroll);
@@ -155,6 +158,7 @@ export function SettingsView({
   onPage,
   anchor = null,
   onAnchorShown,
+  back = null,
 }: {
   rules: Rules;
   tmdb: ReturnType<typeof useTmdb>;
@@ -166,6 +170,11 @@ export function SettingsView({
   /** A section to scroll to once it is shown (`SettingsSection` `id`), e.g. from a notice (D46). */
   anchor?: string | null;
   onAnchorShown?: () => void;
+  /**
+   * After a link from a track's reason (D54 addendum): the file to go back to, by the button above
+   * the page or the mouse's back button.
+   */
+  back?: { name: string; onBack: () => void } | null;
 }) {
   // The section may come a render later (the rules load first); tried until it is there.
   useEffect(() => {
@@ -179,7 +188,17 @@ export function SettingsView({
   const rulePage = otherPage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
   const heading = rulePage ?? otherPage ?? OTHER_PAGES[0];
   return (
-    <div className="flex min-h-full">
+    <div
+      className="flex min-h-full"
+      // The mouse's back button goes back to the track, as it goes back through folders in the
+      // sidebar (D37); without a link followed it does nothing here.
+      onMouseDown={(e) => {
+        if (back !== null && e.button === MOUSE_BACK) e.preventDefault();
+      }}
+      onMouseUp={(e) => {
+        if (back !== null && e.button === MOUSE_BACK) back.onBack();
+      }}
+    >
       <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 border-r px-3 py-4">
         <h2 className="text-base font-bold">Settings</h2>
         <p className="text-xs text-muted-foreground">Saved rules apply to every file in the list.</p>
@@ -216,6 +235,18 @@ export function SettingsView({
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex-1 px-6 py-4">
           <div className="flex max-w-[52rem] flex-col gap-5">
+            {back !== null && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-mb-3 -ml-2 self-start"
+                title="Back to the track this link came from (also the mouse's back button)"
+                onClick={back.onBack}
+              >
+                <ArrowLeft aria-hidden />
+                Back to {back.name}
+              </Button>
+            )}
             <header className="flex items-start gap-3">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="text-xs text-muted-foreground">
