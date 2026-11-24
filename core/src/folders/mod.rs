@@ -17,6 +17,7 @@ pub use listing::{EntryKind, FolderEntry, Lister, Listing};
 pub use watch::FolderWatcher;
 
 use crate::AppError;
+use crate::platform;
 
 pub const DEFAULT_WIDTH: u32 = 280;
 pub const MIN_WIDTH: u32 = 220;
@@ -98,6 +99,96 @@ pub struct FavoriteListing {
     /// Changes come by themselves (D57); false: the sidebar says "manual refresh". Set by the
     /// app layer, which watches the folder after listing it.
     pub watching: bool,
+    /// Entries here can go to the Recycle Bin (D58); false on a network drive, where deleting is
+    /// final.
+    pub can_trash: bool,
+}
+
+/// At most this many entries go to the Recycle Bin in one request, as in the old app.
+pub const MAX_TRASH_ENTRIES: usize = 1000;
+
+/// What moving entries to the Recycle Bin did (D58): the entries moved, and the others with why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashResult {
+    pub trashed: Vec<String>,
+    pub failed: Vec<TrashFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashFailure {
+    pub rel_path: String,
+    pub reason: String,
+}
+
+/// The reason a network drive gives for no Recycle Bin.
+pub const NO_RECYCLE_BIN: &str = "Network folders have no Recycle Bin";
+
+/// Moves entries `rel_paths` of favorite `id` to the system's Recycle Bin (D58). Each one must
+/// lie inside the favorite, must not be the favorite itself and not on a network drive, where
+/// deleting would be final. The paths come from the window and are not trusted.
+pub fn trash_entries(
+    favorites: &Mutex<Favorites>,
+    id: u32,
+    rel_paths: &[String],
+) -> Result<TrashResult, AppError> {
+    trash_entries_with(
+        favorites,
+        id,
+        rel_paths,
+        platform::is_network_path,
+        |path| trash::delete(path).map_err(|e| e.to_string()),
+    )
+}
+
+/// [`trash_entries`] with another network check and another way to remove, for the tests (so a
+/// test run never fills the user's Recycle Bin).
+pub fn trash_entries_with(
+    favorites: &Mutex<Favorites>,
+    id: u32,
+    rel_paths: &[String],
+    is_network: impl Fn(&Path) -> bool,
+    remove: impl Fn(&Path) -> Result<(), String>,
+) -> Result<TrashResult, AppError> {
+    if rel_paths.is_empty() || rel_paths.len() > MAX_TRASH_ENTRIES {
+        return Err(AppError::InvalidInput(format!(
+            "Between 1 and {MAX_TRASH_ENTRIES} entries can go to the Recycle Bin at once."
+        )));
+    }
+    let root = PathBuf::from(&lock(favorites).get(id)?.path);
+    let mut result = TrashResult {
+        trashed: Vec::new(),
+        failed: Vec::new(),
+    };
+    for rel in rel_paths {
+        let mut fail = |reason: String| {
+            result.failed.push(TrashFailure {
+                rel_path: rel.clone(),
+                reason,
+            });
+        };
+        let (path, rel_path) = match listing::resolve(&root, rel) {
+            Ok(resolved) => resolved,
+            Err(e) => {
+                fail(e.to_string());
+                continue;
+            }
+        };
+        if rel_path.is_empty() {
+            fail("The favorite folder itself cannot be removed here".to_owned());
+        } else if is_network(&path) {
+            fail(NO_RECYCLE_BIN.to_owned());
+        } else if path.symlink_metadata().is_err() {
+            fail("It is no longer there".to_owned());
+        } else {
+            match remove(&path) {
+                Ok(()) => result.trashed.push(rel_path),
+                Err(reason) => fail(reason),
+            }
+        }
+    }
+    Ok(result)
 }
 
 /// Milliseconds since 1970-01-01 UTC, the unit of the file times.
@@ -126,14 +217,16 @@ pub fn list_favorite(
     id: u32,
     rel: &str,
 ) -> Result<FavoriteListing, AppError> {
-    list_favorite_with(
+    let mut listed = list_favorite_with(
         favorites,
         lister,
         id,
         rel,
         listing::LIST_TIMEOUT,
         listing::list,
-    )
+    )?;
+    listed.can_trash = !platform::is_network_path(Path::new(&listed.path));
+    Ok(listed)
 }
 
 /// [`list_favorite`] with another way to read the folder and another time limit, for the tests
@@ -181,5 +274,6 @@ pub fn list_favorite_with(
         entries,
         truncated: listing.truncated,
         watching: false,
+        can_trash: false,
     })
 }

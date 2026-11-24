@@ -499,3 +499,115 @@ fn only_the_open_folder_reports_changes() {
     assert!(!watcher.watch(1, "gone", &tmp.0.join("gone")));
     assert_eq!(watcher.watched(), None);
 }
+
+// --- Recycle Bin (D58) ------------------------------------------------------------------------
+
+/// Moves to a "bin" folder of the test instead of the user's Recycle Bin, and records the paths.
+fn fake_bin(bin: &Path, moved: &Mutex<Vec<PathBuf>>) -> impl Fn(&Path) -> Result<(), String> {
+    move |path: &Path| {
+        let target = bin.join(path.file_name().unwrap());
+        std::fs::rename(path, &target).map_err(|e| e.to_string())?;
+        moved.lock().unwrap().push(path.to_path_buf());
+        Ok(())
+    }
+}
+
+fn rel_paths(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|p| (*p).to_owned()).collect()
+}
+
+#[test]
+fn entries_go_to_the_recycle_bin_and_the_rest_says_why() {
+    let tmp = TempDir::new("trash");
+    tmp.file("Films/a.mkv", 1);
+    tmp.file("Films/Season 1/b.srt", 1);
+    tmp.dir("bin");
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.join("Films").to_string_lossy())
+        .unwrap()
+        .id;
+    let moved = Mutex::new(Vec::new());
+    let result = folders::trash_entries_with(
+        &favorites,
+        id,
+        &rel_paths(&["a.mkv", "Season 1", "", "../bin", "gone.mkv"]),
+        |_| false,
+        fake_bin(&tmp.0.join("bin"), &moved),
+    )
+    .unwrap();
+
+    // A file and a folder moved; the favorite itself, a path outside and a missing one did not.
+    assert_eq!(result.trashed, ["a.mkv", "Season 1"]);
+    assert!(!tmp.0.join("Films/a.mkv").exists());
+    assert!(tmp.0.join("bin/Season 1/b.srt").exists());
+    let failed: Vec<(&str, &str)> = result
+        .failed
+        .iter()
+        .map(|f| (f.rel_path.as_str(), f.reason.as_str()))
+        .collect();
+    assert_eq!(
+        failed[0],
+        ("", "The favorite folder itself cannot be removed here")
+    );
+    assert_eq!(failed[1].0, "../bin");
+    assert!(
+        failed[1].1.contains("not a folder inside the favorite"),
+        "{}",
+        failed[1].1
+    );
+    assert_eq!(failed[2], ("gone.mkv", "It is no longer there"));
+    assert_eq!(moved.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_network_drive_keeps_its_files() {
+    let tmp = TempDir::new("trash-network");
+    tmp.file("a.mkv", 1);
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.to_string_lossy())
+        .unwrap()
+        .id;
+    let result = folders::trash_entries_with(
+        &favorites,
+        id,
+        &rel_paths(&["a.mkv"]),
+        |_| true,
+        |_| Err("must not be called".to_owned()),
+    )
+    .unwrap();
+    assert!(result.trashed.is_empty());
+    assert_eq!(result.failed[0].reason, folders::NO_RECYCLE_BIN);
+    assert!(tmp.0.join("a.mkv").exists());
+}
+
+#[test]
+fn the_recycle_bin_takes_between_one_and_the_most_entries() {
+    let tmp = TempDir::new("trash-limits");
+    let favorites = Mutex::new(Favorites::in_memory());
+    let id = favorites
+        .lock()
+        .unwrap()
+        .add(&tmp.0.to_string_lossy())
+        .unwrap()
+        .id;
+    let too_many = vec!["a".to_owned(); folders::MAX_TRASH_ENTRIES + 1];
+    for paths in [Vec::new(), too_many] {
+        let result = folders::trash_entries_with(&favorites, id, &paths, |_| false, |_| Ok(()));
+        assert!(matches!(result, Err(AppError::InvalidInput(_))));
+    }
+    // A removed favorite is refused as a whole.
+    let result = folders::trash_entries_with(
+        &favorites,
+        id + 1,
+        &rel_paths(&["a"]),
+        |_| false,
+        |_| Ok(()),
+    );
+    assert!(matches!(result, Err(AppError::InvalidState(_))));
+}

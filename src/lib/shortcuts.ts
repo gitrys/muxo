@@ -116,6 +116,7 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
       { keys: [["Enter"], ["Double-click"]], description: "Open a folder, or add the selected videos to the list" },
       { keys: [["Alt", "Enter"]], description: "Add the selected subtitles to the file open on the right" },
       { keys: [["Backspace"]], description: "Up one folder" },
+      { keys: [["Delete"]], description: "Move the selected entries to the Recycle Bin" },
       { keys: [["Shift", "F10"], ["Menu"]], description: "Open the menu of the entry (or right-click)" },
       { keys: [["A–Z"]], description: "Jump to the name that starts with the letters typed" },
     ],

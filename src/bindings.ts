@@ -162,6 +162,11 @@ export const commands = {
 	 *  thread with a time limit, so a sleeping drive never stops the window (D37).
 	 */
 	listFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<FavoriteListing_Serialize, AppError>(__TAURI_INVOKE("list_favorite_folder", { id, relPath }, options)),
+	/**
+	 *  Moves entries of a favorite to the Recycle Bin (D58); says which moved and why the others
+	 *  did not.
+	 */
+	trashFavoriteEntries: (id: number, relPaths: string[], options?: InvokeOptions) => typedError<TrashResult, AppError>(__TAURI_INVOKE("trash_favorite_entries", { id, relPaths }, options)),
 	/**  Shows an entry of a favorite in the file manager. */
 	revealFavoriteEntry: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_favorite_entry", { id, relPath }, options)),
 	/**
@@ -473,6 +478,11 @@ export type FavoriteListing_Deserialize = {
 	 *  app layer, which watches the folder after listing it.
 	 */
 	watching: boolean,
+	/**
+	 *  Entries here can go to the Recycle Bin (D58); false on a network drive, where deleting is
+	 *  final.
+	 */
+	canTrash: boolean,
 };
 
 /**  One folder of a favorite, as the window shows it. */
@@ -489,6 +499,11 @@ export type FavoriteListing_Serialize = {
 	 *  app layer, which watches the folder after listing it.
 	 */
 	watching: boolean,
+	/**
+	 *  Entries here can go to the Recycle Bin (D58); false on a network drive, where deleting is
+	 *  final.
+	 */
+	canTrash: boolean,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -1771,6 +1786,17 @@ export type Track_Serialize = {
 	 *  file itself.
 	 */
 	external: ExternalSource_Serialize | null,
+};
+
+export type TrashFailure = {
+	relPath: string,
+	reason: string,
+};
+
+/**  What moving entries to the Recycle Bin did (D58): the entries moved, and the others with why. */
+export type TrashResult = {
+	trashed: string[],
+	failed: TrashFailure[],
 };
 
 /**  How a video track is named (D24). */

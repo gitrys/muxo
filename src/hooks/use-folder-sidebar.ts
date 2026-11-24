@@ -20,7 +20,9 @@ import {
   initialSidebar,
   parentPath,
   pathParts,
+  trashMessage,
 } from "@/lib/folder-sidebar";
+import { showToast } from "@/lib/toasts";
 
 /** A folder of a favorite; `relPath` "" is the favorite itself. */
 export type Place = { favoriteId: number; relPath: string };
@@ -323,6 +325,30 @@ export function useFolderSidebar() {
     unwrap(action, failed).catch((e: unknown) => setError(messageOf(e)));
   };
 
+  /**
+   * Moves entries of the shown folder to the Recycle Bin (D58), without asking, as in the old app;
+   * the toast says what moved and what not, then the folder shows its new state.
+   */
+  const trash = async (items: FolderEntry[]) => {
+    if (!place || items.length === 0) return;
+    if (listing !== null && !listing.canTrash) {
+      showToast("Network folders have no Recycle Bin: delete in the file manager instead.", "warning");
+      return;
+    }
+    const shownPlace = place;
+    try {
+      const result = await unwrap(
+        () => commands.trashFavoriteEntries(shownPlace.favoriteId, items.map((e) => e.relPath)),
+        "Moving to the Recycle Bin failed",
+      );
+      const message = trashMessage(result);
+      showToast(message.text, message.tone);
+    } catch (e: unknown) {
+      showToast(messageOf(e), "warning");
+    }
+    void load(shownPlace, { record: false, quiet: true });
+  };
+
   const revealEntry = (entry: FolderEntry) => {
     if (place) act(() => commands.revealFavoriteEntry(place.favoriteId, entry.relPath), "Showing the file failed");
   };
@@ -369,6 +395,7 @@ export function useFolderSidebar() {
     toggleSort: () => saveSidebar({ sort: sidebar.sort === "name" ? "newest" : "name" }),
     commitWidth: (width: number) => saveSidebar({ width: clampWidth(width) }),
     revealEntry,
+    trash,
     openInFileManager,
   };
 }

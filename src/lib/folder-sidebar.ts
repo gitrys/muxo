@@ -2,7 +2,7 @@
  * What the folder sidebar shows (D37), without the window: filtering and sorting the entries,
  * names and labels, the path above, typing to jump. The backend lists and checks the folders.
  */
-import type { EntryKind, FolderEntry, FolderSidebar_Serialize, SortMode } from "@/bindings";
+import type { EntryKind, FolderEntry, FolderSidebar_Serialize, SortMode, TrashResult } from "@/bindings";
 
 /** The kinds the filter can hide; folders always show, to move around (as in the backend). */
 export const FILTERABLE_KINDS: EntryKind[] = ["video", "subtitle", "archive", "other"];
@@ -187,4 +187,22 @@ export function createRequestGate() {
     },
     isCurrent: (request: number) => request === latest,
   };
+}
+
+/** The sidebar's answer to moving entries to the Recycle Bin (D58), as the old app said it. */
+export function trashMessage(result: TrashResult): { text: string; tone: "info" | "warning" } {
+  const moved = result.trashed.length;
+  const parts: string[] = [];
+  if (moved > 0) {
+    parts.push(
+      `${moved === 1 ? "Moved to the Recycle Bin" : `${moved} items moved to the Recycle Bin`}. Restore from there if needed.`,
+    );
+  }
+  if (result.failed.length > 0) {
+    const reasons = result.failed.map((f) => `${f.relPath || "the favorite folder"} (${f.reason})`).join("; ");
+    parts.push(
+      `${result.failed.length === 1 ? "Not moved" : `${result.failed.length} items not moved`}: ${reasons}.`,
+    );
+  }
+  return { text: parts.join(" "), tone: result.failed.length > 0 ? "warning" : "info" };
 }

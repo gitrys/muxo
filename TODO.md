@@ -63,14 +63,15 @@
 - [x] ta_06 Code-Architektur-Audit (Ergebnis: `audit/2026-11-22_ta06_code-architektur.md`; keine P0/P1, alle Punkte B1–B9 umgesetzt)
   - [x] B1, B2, B4, B9; B3; B5, B7, B8; B6
 - [x] ta_07 Performance-Check (Ergebnis: `audit/2026-11-22_ta07_performance.md`; P1-a und P2-a umgesetzt, D36; Messung danach: dieselben 420 Dateien in 6,9 s statt 16,3 s)
-- [ ] Ordner-Seitenleiste (Inventar 2, auf Wunsch vorgezogen, D37; Teile 1 und 2 fertig)
+- [ ] Ordner-Seitenleiste (Inventar 2, auf Wunsch vorgezogen, D37; Teile 1 bis 3 fertig)
   - [x] Teil 1: Favoriten, Navigation, Filter, Sortierung, Breite, Einklappen; kein Einfrieren bei schlafenden Laufwerken; Unterordner je Favorit merken; Tippen springt zum Namen
   - [x] Teil 2a: Ziehen auf Dateiliste, Datei und Spurtabelle (D43)
   - [x] Teil 2b: Kontextmenü; Hinzufügen per Doppelklick/Enter und „Add this folder“; Alt+Enter; Kennzeichen an Untertiteln; passende Untertitel zur offenen Datei hervorheben (D44)
-  - [ ] Teil 3: Ordner beobachten, „neu seit dem letzten Besuch“, Papierkorb
+  - [x] Teil 3: Ordner beobachten, „neu seit dem letzten Besuch“, Papierkorb
     - [x] Status der Videos („in der Liste“, „geremuxt“) und „schon hinzugefügt“ bei Untertiteln (D55)
     - [x] „Neu seit dem letzten Besuch“ (D56)
     - [x] Ordner beobachten (D57)
+    - [x] Papierkorb, Kontextmenü und Entf (D58)
   - [ ] Teil 4: Archive (ZIP; RAR und 7z nach Klärung der Lizenz)
 - [ ] Untertitel auf eine Staffel ziehen und den Folgen zuordnen (Inventar 7.2)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)

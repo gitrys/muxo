@@ -226,6 +226,8 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
       giveToOpenFile(entriesFor(entry.path).filter((item) => item.kind === "subtitle"));
     else if (e.key === "Enter" && entry) openOrAdd(entry);
     else if (e.key === "Backspace") state.goUp();
+    // As in the old app (D58): the selection, or the keyboard row, to the Recycle Bin.
+    else if (e.key === "Delete" && entry) void state.trash(entriesFor(entry.path));
     else if (e.key === "Escape") setSelection(EMPTY_SELECTION);
     else if (e.key.length === 1 && e.key !== " " && !mods.ctrl && !e.altKey) {
       // Typing jumps to the name (idea 5 of D37); letters within a second add up. The time is the
@@ -401,6 +403,16 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
             onSelect={() => void copyPaths(menuEntries.map((e) => e.path))}
           >
             {menuEntries.length > 1 ? "Copy paths" : "Copy path"}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            disabled={menuEntries.length === 0 || !listing.canTrash}
+            title={listing.canTrash ? "Restore from the Recycle Bin if needed" : "Network folders have no Recycle Bin"}
+            className="text-destructive focus:text-destructive"
+            onSelect={() => void state.trash(menuEntries)}
+          >
+            {menuEntries.length > 1 ? `Move ${menuEntries.length} to Recycle Bin` : "Move to Recycle Bin"}
+            <ContextMenuShortcut>Del</ContextMenuShortcut>
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>

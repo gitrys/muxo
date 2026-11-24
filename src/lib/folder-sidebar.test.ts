@@ -14,6 +14,7 @@ import {
   initialSidebar,
   parentPath,
   splitForMiddleTruncation,
+  trashMessage,
   typeAheadIndex,
   visibleEntries,
 } from "./folder-sidebar";
@@ -199,5 +200,29 @@ describe("first paint of the sidebar", () => {
   it("keeps a remembered width within bounds", () => {
     useStorage({ "muxo-folder-sidebar": JSON.stringify({ open: true, width: 5000 }) });
     expect(cachedLook()).toEqual({ open: true, width: 560 });
+  });
+});
+
+describe("trashMessage", () => {
+  it("says how many moved and where to get them back", () => {
+    expect(trashMessage({ trashed: ["a.mkv"], failed: [] })).toEqual({
+      text: "Moved to the Recycle Bin. Restore from there if needed.",
+      tone: "info",
+    });
+    expect(trashMessage({ trashed: ["a.mkv", "b.srt"], failed: [] }).text).toMatch(/^2 items moved/);
+  });
+
+  it("names each entry that did not move, with its reason, as a warning", () => {
+    const message = trashMessage({
+      trashed: ["a.mkv"],
+      failed: [
+        { relPath: "", reason: "The favorite folder itself cannot be removed here" },
+        { relPath: "b.srt", reason: "It is no longer there" },
+      ],
+    });
+    expect(message.tone).toBe("warning");
+    expect(message.text).toBe(
+      "Moved to the Recycle Bin. Restore from there if needed. 2 items not moved: the favorite folder (The favorite folder itself cannot be removed here); b.srt (It is no longer there).",
+    );
   });
 });

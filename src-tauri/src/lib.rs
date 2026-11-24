@@ -13,7 +13,7 @@ use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::external::{self, SubtitleStore};
 use muxo_core::folders::favorites::CheckedFolder;
 use muxo_core::folders::{
-    self, Favorite, FavoriteListing, Favorites, FolderSidebar, FolderWatcher, Lister,
+    self, Favorite, FavoriteListing, Favorites, FolderSidebar, FolderWatcher, Lister, TrashResult,
 };
 use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
@@ -965,6 +965,22 @@ async fn list_favorite_folder(
     .await
 }
 
+/// Moves entries of a favorite to the Recycle Bin (D58); says which moved and why the others
+/// did not.
+#[tauri::command]
+#[specta::specta]
+async fn trash_favorite_entries(
+    favorites: State<'_, SharedFavorites>,
+    id: u32,
+    rel_paths: Vec<String>,
+) -> Result<TrashResult, AppError> {
+    let favorites = Arc::clone(&favorites);
+    run_blocking("Moving to the Recycle Bin", move || {
+        folders::trash_entries(&favorites, id, &rel_paths)
+    })
+    .await
+}
+
 /// Shows an entry of a favorite in the file manager.
 #[tauri::command]
 #[specta::specta]
@@ -1732,6 +1748,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             move_favorite_folder,
             remove_favorite_folder,
             list_favorite_folder,
+            trash_favorite_entries,
             reveal_favorite_entry,
             suggest_videos,
             open_favorite_folder,
