@@ -98,7 +98,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 7.1 | Externe Untertitel zu einer Datei hinzufügen, mit Sprache und Flags je Datei | `add-subtitle-modal.tsx`, `add-sidecar-subtitles` | MVP | In 8: „Add subtitle…“ in den Details; Kopie im Datenordner, Spur im Vorschlag wie die eigenen (Regeln, Änderungen je Spur), Remux mit Zeichensatz; Sprache und Flags aus dem Dateinamen (D34) |
-| 7.2 | Untertitel den Folgen einer Staffel zuordnen | `allocate-subtitles-modal.tsx` | Später | Baut auf 7.1 auf |
+| 7.2 | Untertitel den Folgen einer Staffel zuordnen | `allocate-subtitles-modal.tsx` | Später | Umgesetzt (D60): Ziehen auf den Staffelkopf oder Kontextmenü, Dialog mit Vorbelegung nach Staffel/Folge; Sprache und Flags danach in der Spurtabelle |
 | 7.3 | Hinzugefügten Untertitel wieder entfernen, Ordner für hinzugefügte Untertitel | `delete-subtitle-file`, `added_subtitles_directory` | MVP | In 8: „Remove“ an der Spur löscht Muxos Kopie, nie das Original; der Ordner ist fest `subtitles/<Video>_<Hash>/` im Datenordner, nicht einstellbar (D34) |
 | 7.4 | Untertitelspur als SRT extrahieren, auch mit HI-Entfernung | `track-row.tsx`, `use-subtitle-extract-actions.ts` | Später | Brief: Später |
 | 7.5 | Untertitel-Tab: Stapelverarbeitung von SRT-Dateien (Video zuordnen, HI entfernen, synchronisieren, Status, Stopp) | `subtitles-batch/`, `subtitles-tab.tsx` | Später | |

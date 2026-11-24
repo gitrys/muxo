@@ -11,7 +11,12 @@ const file = { kind: "file" as const, path: "/media/Open.mkv", locked: false };
 describe("dropPlan", () => {
   it("adds videos and folders dropped on the list", () => {
     const plan = dropPlan([video, folder], { kind: "list" });
-    expect(plan).toEqual({ addPaths: ["/media/Film.mkv", "/media/Season 1"], subtitlesTo: null, subtitles: [] });
+    expect(plan).toEqual({
+      addPaths: ["/media/Film.mkv", "/media/Season 1"],
+      subtitlesTo: null,
+      subtitles: [],
+      toSeason: null,
+    });
     expect(acceptsDrop(plan)).toBe(true);
   });
 
@@ -26,6 +31,7 @@ describe("dropPlan", () => {
       addPaths: [],
       subtitlesTo: "/media/Open.mkv",
       subtitles: ["/media/Film.de.srt"],
+      toSeason: null,
     });
   });
 
@@ -53,5 +59,21 @@ describe("describeDrag", () => {
     expect(describeDrag([video, video, video])).toBe("3 videos");
     expect(describeDrag([folder, folder])).toBe("2 folders");
     expect(describeDrag([video, subtitle])).toBe("2 items");
+  });
+});
+
+describe("dropPlan on a season heading (D60)", () => {
+  it("sends subtitles to the season's dialog and the rest to the list", () => {
+    const plan = dropPlan(
+      [
+        { path: "D:/subs/Show.S02E01.srt", name: "Show.S02E01.srt", kind: "subtitle" },
+        { path: "D:/films/Film.mkv", name: "Film.mkv", kind: "video" },
+      ],
+      { kind: "season", id: "season:show:2" },
+    );
+    expect(plan.toSeason).toEqual({ id: "season:show:2", subtitles: ["D:/subs/Show.S02E01.srt"] });
+    expect(plan.subtitlesTo).toBeNull();
+    expect(plan.addPaths).toEqual(["D:/films/Film.mkv"]);
+    expect(acceptsDrop(plan)).toBe(true);
   });
 });

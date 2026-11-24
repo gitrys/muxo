@@ -11,6 +11,7 @@ import {
   type MoveDirection,
   type TrackChange_Deserialize,
 } from "@/bindings";
+import { mergeAdded } from "@/lib/season-subtitles";
 import { showToast } from "@/lib/toasts";
 
 const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null, newUnnamed: [] };
@@ -282,23 +283,48 @@ export function useLibrary() {
     }
   }, []);
 
-  const addSubtitles = useCallback(async (path: string) => {
+  /** Subtitle files chosen in the system dialog; null when cancelled or it failed. */
+  const pickSubtitleFiles = useCallback(async (): Promise<string[] | null> => {
     setError(null);
-    let picked: string | string[] | null;
     try {
-      picked = await open({
+      const picked = await open({
         multiple: true,
         directory: false,
         title: "Add subtitles",
         filters: [{ name: "Subtitles", extensions: [...SUBTITLE_EXTENSIONS] }],
       });
+      if (picked === null) return null;
+      return Array.isArray(picked) ? picked : [picked];
     } catch (e: unknown) {
       setError(`The dialog could not be opened: ${String(e)}`);
-      return;
+      return null;
     }
-    if (picked === null) return;
-    await addSubtitleFiles(path, Array.isArray(picked) ? picked : [picked]);
-  }, [addSubtitleFiles]);
+  }, []);
+
+  const addSubtitles = useCallback(async (path: string) => {
+    const picked = await pickSubtitleFiles();
+    if (picked !== null) await addSubtitleFiles(path, picked);
+  }, [addSubtitleFiles, pickSubtitleFiles]);
+
+  /** Subtitles for several episodes of a season (D60): each episode the usual way, one message. */
+  const addSubtitlesToEpisodes = useCallback(async (groups: { path: string; files: string[] }[]) => {
+    setError(null);
+    const results: AddSubtitlesResult[] = [];
+    for (const group of groups) {
+      try {
+        const result = await commands.addSubtitles(group.path, group.files);
+        results.push(
+          result.status === "ok"
+            ? result.data
+            : { added: 0, failed: group.files.map((path) => ({ path, reason: result.error.message })) },
+        );
+      } catch (e: unknown) {
+        results.push({ added: 0, failed: group.files.map((path) => ({ path, reason: String(e) })) });
+      }
+    }
+    const merged = mergeAdded(results);
+    showToast(describeSubtitlesAdded(merged), merged.failed.length > 0 ? "warning" : "info");
+  }, []);
 
   /** Takes an added subtitle away; Muxo's copy goes, the file on disk stays. */
   const removeSubtitle = useCallback(async (path: string, trackId: number) => {
@@ -352,6 +378,8 @@ export function useLibrary() {
     revealFile,
     addSubtitles,
     addSubtitleFiles,
+    pickSubtitleFiles,
+    addSubtitlesToEpisodes,
     removeSubtitle,
   };
 }

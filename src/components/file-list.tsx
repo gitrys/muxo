@@ -29,6 +29,7 @@ import { FILE_FILTERS, filterCounts, matchesFilter, type FileFilter } from "@/li
 import { listStatus, totalBytes } from "@/lib/list-status";
 import { appDropZoneRef } from "@/lib/app-drag";
 import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan, type DropTarget } from "@/lib/drop-plan";
+import { isSeasonId } from "@/lib/season-subtitles";
 import { isDone, isRemuxing, remuxOf } from "@/lib/remux-jobs";
 import { rowMenuTargets } from "@/lib/file-menu";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
@@ -106,6 +107,8 @@ export function FileList({
   const [dropOn, setDropOn] = useState<string | null>(null);
   // The files the open context menu acts on (D52); null while it is closed.
   const [menuPaths, setMenuPaths] = useState<string[] | null>(null);
+  // The season heading the menu was opened on (D60): it offers adding subtitles to its episodes.
+  const [menuSeason, setMenuSeason] = useState<string | null>(null);
 
   // A drop zone for the list or one file. The frame goes where something lands: on a file only
   // when subtitles go to it; videos and folders dropped on a file go into the list, so the list
@@ -115,7 +118,7 @@ export function FileList({
       accepts: (items) => acceptsDrop(dropPlan(items, target)),
       onOver: (items, isTarget) => {
         const plan = dropPlan(items, target);
-        const frame = !isTarget || !acceptsDrop(plan) ? null : plan.subtitlesTo ?? LIST_DROP;
+        const frame = !isTarget || !acceptsDrop(plan) ? null : (plan.toSeason?.id ?? plan.subtitlesTo ?? LIST_DROP);
         if (frame !== null) setDropOn(frame);
         else if (isTarget) setDropOn(null);
       },
@@ -237,12 +240,14 @@ export function FileList({
       const { paths, select } = rowMenuTargets(selection, path);
       if (select) choose(path, { ctrl: false, shift: false });
       setMenuPaths(paths);
+      setMenuSeason(null);
       return;
     }
     const group = target.closest<HTMLElement>("[data-group]")?.dataset.group;
     const paths = group === undefined ? undefined : groupPaths.get(group);
     if (paths !== undefined && paths.length > 0) {
       setMenuPaths(paths);
+      setMenuSeason(group !== undefined && isSeasonId(group) ? group : null);
       return;
     }
     // No menu without files; preventDefault also keeps Radix from opening it.
@@ -459,6 +464,9 @@ export function FileList({
                         expanded={!collapsed.has(season.id)}
                         onToggle={() => toggle(season.id)}
                         level={2}
+                        // Subtitles dropped here go to its episodes, through a dialog (D60).
+                        dropRef={dropZone({ kind: "season", id: season.id })}
+                        framed={dropOn === season.id}
                       />
                       {!collapsed.has(season.id) && (
                         <ul className="flex flex-col gap-0.5">{season.files.map((f) => renderRow(f, true))}</ul>
@@ -470,7 +478,7 @@ export function FileList({
           </div>
         </ContextMenuTrigger>
         {/* A file that left the list while the menu was open gets no actions. */}
-        {menuFiles.length > 0 && <FileListMenu files={menuFiles} jobs={remuxJobs} actions={menu} />}
+        {menuFiles.length > 0 && <FileListMenu files={menuFiles} jobs={remuxJobs} actions={menu} season={menuSeason} />}
       </ContextMenu>
 
       {/* Always there with the same height, so nothing in the list moves when it changes (D38). */}
@@ -512,6 +520,8 @@ function SectionHeader({
   expanded,
   onToggle,
   level = 1,
+  dropRef,
+  framed = false,
 }: {
   /** Which files a right-click on it acts on (D52). */
   group: string;
@@ -520,15 +530,21 @@ function SectionHeader({
   expanded: boolean;
   onToggle: () => void;
   level?: 1 | 2;
+  /** A drop zone for subtitles from the sidebar (a season, D60). */
+  dropRef?: (el: Element | null) => void;
+  /** A drop would land here. */
+  framed?: boolean;
 }) {
   const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
     <button
       type="button"
+      ref={dropRef}
       data-group={group}
       onClick={onToggle}
       aria-expanded={expanded}
       className={cn(
+        framed && DROP_FRAME,
         "flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         level === 1 ? "pl-1 text-xs font-bold tracking-wide text-foreground uppercase" : "pl-4 text-xs font-semibold text-muted-foreground",
       )}

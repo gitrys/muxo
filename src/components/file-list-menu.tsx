@@ -21,6 +21,8 @@ export type FileMenuActions = {
   originalLanguage: (paths: string[]) => void;
   reveal: (path: string) => void;
   addSubtitle: (path: string) => void;
+  /** Chooses subtitle files, then assigns them to the episodes of this season (D60). */
+  addSubtitlesToSeason: (seasonId: string) => void;
 };
 
 /**
@@ -33,16 +35,28 @@ export function FileListMenu({
   files,
   jobs,
   actions,
+  season = null,
 }: {
   files: LibraryFile_Serialize[];
   jobs: Map<string, Job_Serialize>;
   actions: FileMenuActions;
+  /** Opened on a season heading (D60). */
+  season?: string | null;
 }) {
   const menu = fileMenu(files, jobs);
   const paths = files.map((f) => f.path);
   const single = menu.single;
   return (
     <ContextMenuContent className="min-w-60">
+      {season !== null && (
+        <>
+          <ContextMenuItem onSelect={() => void afterMenuCloses().then(() => actions.addSubtitlesToSeason(season))}>
+            <Captions aria-hidden />
+            Add subtitles to episodes…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      )}
       {single && (
         <>
           <ContextMenuItem disabled={!menu.addSubtitle} onSelect={() => actions.addSubtitle(single.path)}>

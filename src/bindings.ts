@@ -174,6 +174,12 @@ export const commands = {
 	 *  belongs to, else null (D44). Names only; the disk is not touched.
 	 */
 	suggestVideos: (subtitles: string[], videos: string[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("suggest_videos", { subtitles, videos }, options)),
+	/**
+	 *  For each subtitle, the index in `episodes` (paths of the episode files of a season) of the
+	 *  episode its name names by season and episode, else null (D60). Names only; the disk is not
+	 *  touched.
+	 */
+	matchEpisodes: (subtitles: string[], episodes: string[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("match_episodes", { subtitles, episodes }, options)),
 	/**  Opens a folder of a favorite in the file manager. */
 	openFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_favorite_folder", { id, relPath }, options)),
 	/**  How the folder sidebar looks (D37). */

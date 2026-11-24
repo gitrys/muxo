@@ -207,6 +207,39 @@ pub fn sure_videos(
         .collect()
 }
 
+/// For each subtitle, the index in `episodes` (paths of episode files) of the episode its name
+/// names by season and episode (D60): "Show.S02E03.de.srt" goes to the file of season 2, episode
+/// 3, or to a double episode that covers it ("S02E02-E03"). `None` without a number in the name or
+/// without exactly one such episode; the user then picks one.
+pub fn episode_matches(
+    subtitles: &[impl AsRef<str>],
+    episodes: &[impl AsRef<str>],
+) -> Vec<Option<usize>> {
+    let infos: Vec<Option<series::SeriesInfo>> = episodes
+        .iter()
+        .map(|episode| series::detect(Path::new(episode.as_ref())))
+        .collect();
+    subtitles
+        .iter()
+        .map(|subtitle| {
+            let info = series::detect(Path::new(subtitle.as_ref()))?;
+            let wanted = info.episode?;
+            let mut hits = infos.iter().enumerate().filter(|(_, episode)| {
+                episode.as_ref().is_some_and(|e| {
+                    e.season == info.season
+                        && e.episode.is_some_and(|first| {
+                            first <= wanted && wanted <= e.last_episode.unwrap_or(first)
+                        })
+                })
+            });
+            match (hits.next(), hits.next()) {
+                (Some((index, _)), None) => Some(index),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn sure_video(subtitle: &str, videos: &[MatchKey]) -> Option<usize> {
     if let Some(episode) = episode_of(subtitle) {
         return single(videos, |key| key.episode == Some(episode));
@@ -270,6 +303,29 @@ pub fn count_cues(content: &[u8], extension: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitles_go_to_the_episode_their_name_names() {
+        let episodes = [
+            "D:/Show/Season 02/Show.S02E01.1080p.mkv",
+            "D:/Show/Season 02/Show.S02E02-E03.1080p.mkv",
+            "D:/Show/Season 02/Show.S02E04.1080p.mkv",
+        ];
+        let subtitles = [
+            "Show.S02E01.WEB.de.srt",
+            "show.s02e03.en.sdh.srt",
+            "Show.2x04.srt",
+            "Show.S01E01.de.srt",
+            "Show - German.srt",
+        ];
+        assert_eq!(
+            episode_matches(&subtitles, &episodes),
+            [Some(0), Some(1), Some(2), None, None]
+        );
+        // Two files of the same episode: no guess.
+        let twice = ["D:/a/Show.S01E01.mkv", "D:/b/Show.S01E01.mkv"];
+        assert_eq!(episode_matches(&["Show.S01E01.srt"], &twice), [None]);
+    }
 
     /// The old app's cases (`tests/subtitle-filename.test.ts`): name, language, forced, HI, base.
     const CASES: &[(&str, &str, bool, bool, &str)] = &[

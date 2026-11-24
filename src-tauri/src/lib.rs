@@ -1020,6 +1020,24 @@ async fn suggest_videos(
     .await
 }
 
+/// For each subtitle, the index in `episodes` (paths of the episode files of a season) of the
+/// episode its name names by season and episode, else null (D60). Names only; the disk is not
+/// touched.
+#[tauri::command]
+#[specta::specta]
+async fn match_episodes(
+    subtitles: Vec<String>,
+    episodes: Vec<String>,
+) -> Result<Vec<Option<u32>>, AppError> {
+    run_blocking("Matching subtitles to episodes", move || {
+        Ok(muxo_core::sidecar::episode_matches(&subtitles, &episodes)
+            .into_iter()
+            .map(|index| index.and_then(|i| u32::try_from(i).ok()))
+            .collect())
+    })
+    .await
+}
+
 /// Opens a folder of a favorite in the file manager.
 #[tauri::command]
 #[specta::specta]
@@ -1767,6 +1785,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             trash_favorite_entries,
             reveal_favorite_entry,
             suggest_videos,
+            match_episodes,
             open_favorite_folder,
             folder_sidebar,
             set_folder_sidebar,

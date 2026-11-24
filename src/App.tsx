@@ -7,6 +7,7 @@ import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
 import { QuickEditDialog, type FileMenuActions } from "@/components/file-list-menu";
+import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
@@ -39,6 +40,7 @@ import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf, writingJobs } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
+import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
 import { cn } from "@/lib/utils";
 
@@ -138,7 +140,14 @@ export default function App() {
   const applyDrop = (plan: DropPlan) => {
     if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
     if (plan.subtitlesTo !== null) void library.addSubtitleFiles(plan.subtitlesTo, plan.subtitles);
+    if (plan.toSeason !== null) openSeasonAdd(plan.toSeason.id, plan.toSeason.subtitles);
   };
+  // Subtitles for the episodes of a season, assigned in a dialog (D60).
+  const [seasonAdd, setSeasonAdd] = useState<{ season: Season; subtitles: string[] } | null>(null);
+  function openSeasonAdd(seasonId: string, subtitles: string[]) {
+    const season = findSeason(files, seasonId, (f) => isRemuxing(remuxOfFile(f)));
+    if (season !== null && subtitles.length > 0) setSeasonAdd({ season, subtitles });
+  }
   // The folder sidebar adds without dragging (D44): menu, Enter, Alt+Enter, "Add this folder".
   const sidebarTargets: SidebarTargets = {
     files: files.map((f) => ({ path: f.path, name: f.name, locked: isRemuxing(remuxOfFile(f)) })),
@@ -194,6 +203,8 @@ export default function App() {
     originalLanguage: setLanguageFor,
     reveal: fileActions.reveal,
     addSubtitle: fileActions.addSubtitles,
+    addSubtitlesToSeason: (seasonId) =>
+      void library.pickSubtitleFiles().then((picked) => picked !== null && openSeasonAdd(seasonId, picked)),
   };
 
   function changeSelection(path: string | null, next: MultiSelection) {
@@ -421,6 +432,17 @@ export default function App() {
             onDrop={applyDrop}
             menu={fileMenuActions}
           />
+          {seasonAdd !== null && (
+            <SeasonSubtitlesDialog
+              season={seasonAdd.season}
+              subtitles={seasonAdd.subtitles}
+              onCancel={() => setSeasonAdd(null)}
+              onAdd={(groups) => {
+                setSeasonAdd(null);
+                void library.addSubtitlesToEpisodes(groups);
+              }}
+            />
+          )}
           {quickEditFiles.length > 0 && (
             <QuickEditDialog
               files={quickEditFiles}
