@@ -34,7 +34,6 @@ import { rowMenuTargets } from "@/lib/file-menu";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { formatSize } from "@/lib/folder-sidebar";
 import { tmdbUncertain } from "@/lib/tmdb-match";
-import { changeSummary, summaryParts } from "@/lib/track-changes";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -541,21 +540,6 @@ function SectionHeader({
   );
 }
 
-/**
- * "7 tracks", and in the list what the remux changes: "7 tracks · −2 tracks · 3 renamed", or
- * "· no changes". Cut short when the row is narrow; the whole text is in the tooltip.
- */
-function ReadyText({ count, changes }: { count: number; changes: string[] | undefined }) {
-  const tracks = `${count} ${count === 1 ? "track" : "tracks"}`;
-  const text =
-    changes === undefined ? tracks : [tracks, ...(changes.length > 0 ? changes : ["no changes"])].join(" · ");
-  return (
-    <span className="min-w-0 truncate" title={changes === undefined ? undefined : text}>
-      {text}
-    </span>
-  );
-}
-
 /** The second line of a row: the remux state of an analysed file if it has one, else its status. */
 function FileLine({
   file,
@@ -567,14 +551,8 @@ function FileLine({
   analysing: boolean;
 }) {
   const remux = file.status.status === "ready" ? remuxOf(file, job) : null;
-  const summary = changeSummary(file);
   return remux === null ? (
-    <FileStatusLine
-      status={file.status}
-      analysing={analysing}
-      uncertainMatch={tmdbUncertain(file)}
-      changes={summary === null ? undefined : summaryParts(summary)}
-    />
+    <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={tmdbUncertain(file)} />
   ) : (
     <RemuxStateLine remux={remux} />
   );
@@ -585,17 +563,11 @@ export function FileStatusLine({
   status,
   analysing,
   uncertainMatch,
-  changes,
 }: {
   status: FileStatus_Serialize;
   analysing: boolean;
   /** TMDB's match is uncertain (ta_01): shown so it can be checked without opening the file. */
   uncertainMatch: boolean;
-  /**
-   * The list's summary of the changes ("−2 tracks", "3 renamed", …, D53); left out in the details,
-   * whose table shows them track by track.
-   */
-  changes?: string[];
 }) {
   switch (status.status) {
     case "pending":
@@ -614,7 +586,7 @@ export function FileStatusLine({
       return (
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-          <ReadyText count={status.tracks.length} changes={changes} />
+          {status.tracks.length} {status.tracks.length === 1 ? "track" : "tracks"}
           {status.proposal.unknownLanguages.length > 0 && (
             // Inventar 6.6: a kept track without a language; the warning above the tracks says which.
             <span

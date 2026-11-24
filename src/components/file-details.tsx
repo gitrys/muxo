@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Captions, CircleAlert, FileQuestion, FolderOpen, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, FileQuestion, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
 import type { FlagStyle, LibraryFile_Serialize, MoveDirection, TrackChange_Deserialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { FileStatusLine } from "@/components/file-list";
@@ -214,42 +214,30 @@ export function FileDetails({
               onConfirm={() => actions.quickEdit(file.path)}
             />
           )}
+          {/* Symbols only (D49 addendum); "Add subtitle…" and "Show in folder" are in the list's
+              context menu (D52), adding subtitles also by dragging from the sidebar (D43). */}
           <Button
-            size="sm"
+            size="icon-sm"
             variant="outline"
             className="shrink-0"
+            aria-label="Re-analyse"
+            title="Re-analyse"
             onClick={() => actions.reanalyze(file.path)}
             // A pending file waits for its analysis already (a stopped one is retried in the job);
             // one in a remux is locked until the remux ends.
             disabled={file.status.status === "pending" || locked}
           >
             <RefreshCw aria-hidden />
-            Re-analyse
           </Button>
           <Button
-            size="sm"
+            size="icon-sm"
             variant="outline"
             className="shrink-0"
-            onClick={() => actions.addSubtitles(file.path)}
-            // The file is changed by adding: not while it waits for or is in a remux.
-            disabled={file.status.status === "missing" || locked}
+            aria-label="Remove from list"
+            title="Remove from list"
+            onClick={() => actions.remove(file.path)}
           >
-            <Captions aria-hidden />
-            Add subtitle…
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            onClick={() => actions.reveal(file.path)}
-            disabled={file.status.status === "missing"}
-          >
-            <FolderOpen aria-hidden />
-            Show in folder
-          </Button>
-          <Button size="sm" variant="outline" className="shrink-0" onClick={() => actions.remove(file.path)}>
             <X aria-hidden />
-            Remove from list
           </Button>
         </div>
       </div>
