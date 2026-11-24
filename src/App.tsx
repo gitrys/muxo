@@ -24,6 +24,7 @@ import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
+import { useSubtitleSaved } from "@/hooks/use-subtitle-saved";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -125,6 +126,7 @@ export default function App() {
   const { openOutputDir } = remux;
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
   useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
+  useSubtitleSaved(jobs.jobs);
   // Done files are hidden by default, as in the old app (Inventar 1.4); not kept across starts.
   const [showDone, setShowDone] = useState(false);
   // The quick filter of the file list (D41).
@@ -188,6 +190,7 @@ export default function App() {
     applyEditsToOthers: setApplyFrom,
     stepHistory: (action) => void stepHistory(action),
     play: (path, trackId) => void library.playWithSubtitle(path, trackId),
+    extract: (path, trackId) => void library.extractSubtitle(path, trackId),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),

@@ -103,6 +103,16 @@ export const commands = {
 	 *  window; Muxo does not wait for it.
 	 */
 	playWithSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_with_subtitle", { path, trackId }, options)),
+	/**
+	 *  Saves the subtitle track `trackId` of the listed file `path` as SRT next to it (D65), as a
+	 *  job; returns its id. Refused at once for a track that cannot become SRT.
+	 */
+	extractSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("extract_subtitle", { path, trackId }, options)),
+	/**
+	 *  Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
+	 *  such a job wrote are shown, never one the window names.
+	 */
+	revealSavedSubtitle: (jobId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_saved_subtitle", { jobId }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -301,9 +311,11 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.1.0" as const;
 
-export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","subtitleExtract":"subtitle-extract","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
+
+export const TEXT_SUBTITLE_CODECS = ["SubRip/SRT","SubStationAlpha","WebVTT","Timed Text"] as const;
 
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
 

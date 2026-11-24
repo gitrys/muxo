@@ -8,6 +8,8 @@ import {
   ChevronUp,
   CircleAlert,
   CopyPlus,
+  Ellipsis,
+  FileDown,
   FilePlus,
   FileQuestion,
   Film,
@@ -35,6 +37,12 @@ import type {
   Track_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import { LINKED_FRAME, markLinked, revealedStart } from "@/lib/linked";
@@ -42,6 +50,7 @@ import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import type { HistoryAction } from "@/lib/history";
+import { saveBlocked } from "@/lib/subtitle-extract";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and channels or cues below, issue #1), language (with
@@ -117,6 +126,8 @@ type TrackTableProps = {
   onPlay?: (trackId: number) => void;
   /** Why playing is not possible now (mpv missing), or `null`. */
   playBlocked?: string | null;
+  /** Saves a subtitle track as SRT next to the video (D65); without it no menu. */
+  onExtract?: (trackId: number) => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -156,6 +167,7 @@ export function TrackTable({
   onApplyToOthers,
   onPlay,
   playBlocked = null,
+  onExtract,
   history,
   onHistory,
   locked = false,
@@ -235,6 +247,7 @@ export function TrackTable({
         onMove={(direction) => onMove(p.id, direction)}
         onPlay={onPlay && (() => onPlay(p.id))}
         playBlocked={playBlocked}
+        onExtract={onExtract && (() => onExtract(p.id))}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -539,6 +552,39 @@ function PlayButton({
   );
 }
 
+/**
+ * What else can be done with a subtitle track of the file (D65): save it as SRT next to the video;
+ * blocked with the reason for an image subtitle. Later the HI tools join it (issue #11).
+ */
+function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract: () => void }) {
+  const blocked = saveBlocked(track);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="h-6 w-6 text-muted-foreground hover:text-foreground"
+          aria-label={`More for subtitle track ${track.id}`}
+          title="More for this subtitle"
+        >
+          <Ellipsis className="size-3.5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem disabled={blocked !== null} onSelect={onExtract} title={blocked ?? undefined}>
+          <FileDown aria-hidden />
+          Save as SRT
+          {blocked !== null && <span className="sr-only">: {blocked}</span>}
+        </DropdownMenuItem>
+        {blocked !== null && (
+          <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">{blocked}.</p>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 type TrackRowProps = {
   track: Track_Serialize;
   proposal: TrackProposal_Serialize;
@@ -562,6 +608,8 @@ type TrackRowProps = {
   /** Plays the file with this subtitle track in mpv (D64). */
   onPlay?: () => void;
   playBlocked: string | null;
+  /** Saves this subtitle track as SRT (D65); only for the file's own subtitle tracks. */
+  onExtract?: () => void;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -584,6 +632,7 @@ function TrackRow({
   onRemoveExternal,
   onPlay,
   playBlocked,
+  onExtract,
   profileName,
   onOpenSource,
 }: TrackRowProps) {
@@ -640,6 +689,9 @@ function TrackRow({
             {kind.label}
             {track.kind === "subtitles" && onPlay && (
               <PlayButton track={track} blocked={playBlocked} onPlay={onPlay} />
+            )}
+            {track.kind === "subtitles" && !track.external && onExtract && (
+              <SubtitleMenu track={track} onExtract={onExtract} />
             )}
           </span>
           {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of

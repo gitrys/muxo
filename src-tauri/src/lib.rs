@@ -38,7 +38,7 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, crash_log, mkvmerge, platform, preview, scan, sidecar};
+use muxo_core::{AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -805,6 +805,61 @@ fn play_with_subtitle(
     };
     let speed = lock_settings(&settings).playback_speed();
     preview::play(&mpv, Path::new(&path), &tracks, track_id, speed)
+}
+
+/// Saves the subtitle track `trackId` of the listed file `path` as SRT next to it (D65), as a
+/// job; returns its id. Refused at once for a track that cannot become SRT.
+#[tauri::command]
+#[specta::specta]
+fn extract_subtitle(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    path: String,
+    track_id: u32,
+) -> Result<u32, AppError> {
+    let jobs = jobs.manager()?;
+    let title = {
+        let library = library::lock(&library);
+        let file = library
+            .file(&path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+        let library::FileStatus::Ready { tracks, .. } = &file.status else {
+            return Err(AppError::InvalidState(format!(
+                "{} is not analysed yet.",
+                file.name
+            )));
+        };
+        extract::extractable(tracks, track_id)?;
+        format!("Save subtitle track {track_id} of {}", file.name)
+    };
+    jobs.enqueue(
+        extract::JOB_KIND,
+        &title,
+        Some(&path),
+        &extract::ExtractParams {
+            path: path.clone(),
+            track_id,
+        },
+    )
+}
+
+/// Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
+/// such a job wrote are shown, never one the window names.
+#[tauri::command]
+#[specta::specta]
+fn reveal_saved_subtitle(jobs: State<'_, Jobs>, job_id: u32) -> Result<(), AppError> {
+    let snapshot = jobs.manager()?.snapshot()?;
+    let saved = snapshot
+        .jobs
+        .iter()
+        .find(|job| {
+            job.id == job_id
+                && job.kind == extract::JOB_KIND
+                && job.state == jobs::JobState::Succeeded
+        })
+        .and_then(|job| job.message.clone())
+        .ok_or_else(|| AppError::InvalidState("This subtitle was not saved.".to_owned()))?;
+    platform::reveal_in_file_manager(Path::new(&saved))
 }
 
 /// Shows a listed file in the system's file manager.
@@ -1756,9 +1811,10 @@ fn start_jobs(
         )),
         Arc::new(QuickEditKind::new(
             Arc::clone(&library),
-            tools,
+            Arc::clone(&tools),
             library_notifier(&library_sender),
         )),
+        Arc::new(extract::ExtractKind::new(Arc::clone(&library), tools)),
         Arc::new(TmdbLookupKind::new(
             library,
             tmdb_client,
@@ -1939,6 +1995,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             playback_speed,
             set_playback_speed,
             play_with_subtitle,
+            extract_subtitle,
+            reveal_saved_subtitle,
             rules,
             set_rules,
             reset_rules,
@@ -2013,6 +2071,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
         // The window finds its jobs by these names (ta_06 B2).
         .constant("JOB_KINDS", jobs::JOB_KINDS)
+        .constant("TEXT_SUBTITLE_CODECS", extract::TEXT_SUBTITLE_CODECS)
         // Known at the first paint, so the header does not shift when it arrives.
         .constant("APP_VERSION", muxo_core::app_info().version)
 }

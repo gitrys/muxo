@@ -9,6 +9,7 @@ pub mod db;
 pub mod edits;
 mod error;
 pub mod external;
+pub mod extract;
 pub mod ffprobe;
 pub mod folders;
 pub mod jobs;

@@ -285,6 +285,17 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Saves a subtitle track as SRT next to the video (D65); the job reports when it is done. */
+  const extractSubtitle = useCallback(async (path: string, trackId: number) => {
+    setError(null);
+    try {
+      const result = await commands.extractSubtitle(path, trackId);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Saving the subtitle failed: ${String(e)}`);
+    }
+  }, []);
+
   /** Drops the user's changes to several files as one step of the history (D63). */
   const revertAllEdits = useCallback(async (paths: string[]) => {
     setError(null);
@@ -445,6 +456,7 @@ export function useLibrary() {
     applyEdits,
     revertAllEdits,
     playWithSubtitle,
+    extractSubtitle,
     stepHistory,
     revealFile,
     addSubtitles,

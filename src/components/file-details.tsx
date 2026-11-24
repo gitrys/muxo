@@ -113,6 +113,8 @@ export type FileActions = {
   stepHistory: (action: HistoryAction) => void;
   /** Plays the file with a subtitle track in mpv (D64). */
   play: (path: string, trackId: number) => void;
+  /** Saves a subtitle track as SRT next to the video (D65). */
+  extract: (path: string, trackId: number) => void;
   reanalyze: (path: string) => void;
   reveal: (path: string) => void;
   remove: (path: string) => void;
@@ -318,6 +320,7 @@ export function FileDetails({
         history={history}
         onHistory={actions.stepHistory}
         onPlay={(trackId) => actions.play(file.path, trackId)}
+        onExtract={(trackId) => actions.extract(file.path, trackId)}
         playBlocked={playBlocked}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
@@ -353,6 +356,7 @@ type FileContentProps = {
   onHistory: (action: HistoryAction) => void;
   onPlay: (trackId: number) => void;
   playBlocked: string | null;
+  onExtract: (trackId: number) => void;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   reveal: number | null;
@@ -373,6 +377,7 @@ function FileContent({
   onHistory,
   onPlay,
   playBlocked,
+  onExtract,
   onRemoveExternal,
   onOpenSource,
   reveal,
@@ -435,6 +440,7 @@ function FileContent({
           onHistory={onHistory}
           onPlay={onPlay}
           playBlocked={playBlocked}
+          onExtract={onExtract}
           locked={locked}
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}

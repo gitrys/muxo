@@ -1,3 +1,4 @@
+import { isActiveExtract } from "@/lib/subtitle-extract";
 /**
  * What runs in the background and what stopped (D38): the bar at the bottom of Main shows what
  * runs, a toast tells what stopped. Derived from the jobs the backend sends, nothing kept here.
@@ -26,7 +27,7 @@ function isStopped(job: Job_Serialize): boolean {
 
 /** One running piece of work, as the bottom bar shows it. */
 export type Activity = {
-  key: "remux" | "analysis" | "tmdb";
+  key: "remux" | "analysis" | "tmdb" | "subtitles";
   /** "Remuxing 2 of 5 files", "Analysis", "TMDB lookup". */
   label: string;
   /** What it does now, e.g. "Analysed 120 of 451 files"; null when nothing more is known. */
@@ -41,7 +42,7 @@ function waitingOr(job: Job_Serialize, fallback: string): string {
   return job.state === "queued" ? "Waiting…" : (job.message ?? fallback);
 }
 
-/** What runs now, in this order: remux, analysis, TMDB lookup. */
+/** What runs now, in this order: remux, analysis, TMDB lookup, saving subtitles. */
 export function activities(jobs: Job_Serialize[]): Activity[] {
   const running: Activity[] = [];
   const batch = remuxBatch(jobs);
@@ -73,6 +74,18 @@ export function activities(jobs: Job_Serialize[]): Activity[] {
       detail: waitingOr(tmdb, "Starting…"),
       progress: tmdb.progress,
       cancel: [tmdb.id],
+    });
+  }
+  // Subtitles saved as SRT (D65): one part for all of them.
+  const extracts = jobs.filter(isActiveExtract);
+  if (extracts.length > 0) {
+    const current = extracts.find((job) => job.state === "running") ?? extracts[0];
+    running.push({
+      key: "subtitles",
+      label: extracts.length === 1 ? "Saving a subtitle" : `Saving ${extracts.length} subtitles`,
+      detail: current === undefined ? null : current.state === "queued" ? "Waiting…" : current.title,
+      progress: null,
+      cancel: extracts.map((job) => job.id),
     });
   }
   return running;

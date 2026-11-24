@@ -30,6 +30,7 @@ pub struct JobKinds {
     pub quick_edit: &'static str,
     pub tmdb_lookup: &'static str,
     pub tool_install: &'static str,
+    pub subtitle_extract: &'static str,
 }
 
 pub const JOB_KINDS: JobKinds = JobKinds {
@@ -38,6 +39,7 @@ pub const JOB_KINDS: JobKinds = JobKinds {
     quick_edit: crate::quick_edit::JOB_KIND,
     tmdb_lookup: crate::tmdb::JOB_KIND,
     tool_install: crate::tool_install::JOB_KIND,
+    subtitle_extract: crate::extract::JOB_KIND,
 };
 
 // A panicking job must fail on its own instead of ending the app, which needs unwinding:

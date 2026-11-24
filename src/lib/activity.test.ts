@@ -40,6 +40,24 @@ describe("activities", () => {
     expect(shown[2]).toMatchObject({ detail: "Waiting…", progress: null, cancel: [9] });
   });
 
+  it("shows the subtitles being saved as one part, after the others, with Cancel for all (D65)", () => {
+    const jobs = [
+      job(5, JOB_KINDS.subtitleExtract, "queued", { title: "Save subtitle track 4 of b.mkv" }),
+      job(4, JOB_KINDS.subtitleExtract, "running", { title: "Save subtitle track 3 of a.mkv" }),
+      job(3, JOB_KINDS.subtitleExtract, "succeeded"),
+      job(2, JOB_KINDS.analysis, "running"),
+    ];
+    const parts = activities(jobs);
+    expect(parts.map((part) => part.key)).toEqual(["analysis", "subtitles"]);
+    expect(parts[1]).toEqual({
+      key: "subtitles",
+      label: "Saving 2 subtitles",
+      detail: "Save subtitle track 3 of a.mkv",
+      progress: null,
+      cancel: [5, 4],
+    });
+  });
+
   it("looks only at the newest analysis", () => {
     const jobs = [job(5, JOB_KINDS.analysis, "succeeded"), job(4, JOB_KINDS.analysis, "running")];
     expect(activities(jobs)).toEqual([]);
