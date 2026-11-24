@@ -47,6 +47,18 @@ impl JobKind for Succeed {
     }
 }
 
+/// Reports its result like the subtitle jobs do (the saved file, the sync's shift).
+struct Finish;
+impl JobKind for Finish {
+    fn kind(&self) -> &'static str {
+        "finish"
+    }
+    fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        context.progress(Some(0.5), "Saving…")?;
+        context.finish("Saved a.srt")
+    }
+}
+
 struct Fail;
 impl JobKind for Fail {
     fn kind(&self) -> &'static str {
@@ -108,6 +120,7 @@ fn start(db: Arc<Db>) -> Started {
     let recovered = Arc::new(Mutex::new(Vec::new()));
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(Succeed),
+        Arc::new(Finish),
         Arc::new(Fail),
         Arc::new(WaitForCancel),
         Arc::new(Panics),
@@ -277,6 +290,48 @@ fn job_runs_to_success_and_reports_progress() {
         && j.state == JobState::Running
         && j.progress == Some(0.5)
         && j.message.as_deref() == Some("Half"))));
+    jobs.manager.shutdown();
+}
+
+/// Regression: the worker replaced every success message with "Done.", so "Save as SRT" lost the
+/// saved path ("Show in folder") and a refused sync was announced as synced.
+#[test]
+fn a_finished_job_keeps_its_result_message() {
+    let dir = TempDir::new("job-finish");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let finish = jobs
+        .manager
+        .enqueue("finish", "Finish", None, &json!({}))
+        .unwrap();
+    let plain = jobs
+        .manager
+        .enqueue("succeed", "Plain", None, &json!({}))
+        .unwrap();
+
+    let (done, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, finish) == Some(JobState::Succeeded)
+            && state_of(s, plain) == Some(JobState::Succeeded)
+    });
+    let message = |id: u32| {
+        done.jobs
+            .iter()
+            .find(|j| j.id == id)
+            .and_then(|j| j.message.clone())
+    };
+    assert_eq!(message(finish).as_deref(), Some("Saved a.srt"));
+    assert_eq!(message(plain).as_deref(), Some("Done."));
+    // Stored, not only sent: a restart reads the same.
+    assert_eq!(
+        jobs.manager
+            .snapshot()
+            .unwrap()
+            .jobs
+            .iter()
+            .find(|j| j.id == finish)
+            .and_then(|j| j.message.clone())
+            .as_deref(),
+        Some("Saved a.srt")
+    );
     jobs.manager.shutdown();
 }
 

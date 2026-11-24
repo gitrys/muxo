@@ -342,7 +342,7 @@ impl JobKind for ExtractKind {
         if params.mode == ExtractMode::AddNoHi {
             self.add(&params.path, &saved)?;
         }
-        context.progress(Some(1.0), &saved.to_string_lossy())
+        context.finish(&saved.to_string_lossy())
     }
 
     /// A temporary file left by a crash goes; the next run starts afresh.

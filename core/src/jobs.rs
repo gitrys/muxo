@@ -167,6 +167,8 @@ pub struct JobContext<'a> {
     id: u32,
     cancel: &'a AtomicBool,
     inner: &'a Inner,
+    /// Set by [`JobContext::finish`]: the message the job keeps when it succeeds.
+    result: Mutex<Option<String>>,
 }
 
 impl JobContext<'_> {
@@ -204,6 +206,14 @@ impl JobContext<'_> {
         })?;
         self.inner.publish();
         Ok(())
+    }
+
+    /// Reports the job's result: shown now at full progress and kept as its message when it
+    /// succeeds (e.g. the saved file, how far a sync moved the cues). Without it a successful job
+    /// says "Done.".
+    pub fn finish(&self, message: &str) -> Result<(), AppError> {
+        *self.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
+        self.progress(Some(1.0), message)
     }
 }
 
@@ -603,6 +613,7 @@ impl Inner {
             id: job.id,
             cancel: &job.cancel,
             inner: self,
+            result: Mutex::new(None),
         };
         let result = match (self.kinds.get(job.kind.as_str()), parse_params(&job.params)) {
             (None, _) => Err(AppError::Internal(format!(
@@ -622,11 +633,15 @@ impl Inner {
         };
 
         let cancelled = job.cancel.load(Ordering::Relaxed);
+        let finished = context
+            .result
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         let (state, progress, message, error) = match result {
             Ok(()) => (
                 JobState::Succeeded,
                 Some(1.0),
-                Some("Done.".to_owned()),
+                Some(finished.unwrap_or_else(|| "Done.".to_owned())),
                 None,
             ),
             Err(_) if cancelled => (

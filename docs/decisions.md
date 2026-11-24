@@ -204,6 +204,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Jobs laufen vorerst nur nacheinander; parallele Jobs kommen, wenn sie gebraucht werden.
   - Ein Job bricht an den Stellen ab, an denen er die Markierung prüft; externe Programme werden über `platform::run_cancellable` sofort beendet.
   - Das Linux-Paketformat ist noch offen (`PROJECT_BRIEF.md`); der Datenordner hängt nicht davon ab.
+- **Nachtrag 2026-11-24 (Fehler behoben):** Der Worker ersetzte die Meldung jedes erfolgreichen Jobs durch „Done.“ `[VERIFIED]` in der Entwicklungsdatenbank: alle erfolgreichen Jobs hatten „Done.“. Damit gingen die Ergebnisse von „Save as SRT“ (Pfad für „Show in folder“, D65) und Sync (Verschiebung, „Not applied …“, D68) verloren; ein abgelehnter Sync wurde als Erfolg mit „Play“ gemeldet. Jetzt meldet ein Job sein Ergebnis mit `JobContext::finish(meldung)`; diese Meldung bleibt beim Erfolg stehen, ohne `finish` weiter „Done.“. Regressionstest `a_finished_job_keeps_its_result_message`.
 
 ## D17 – Einlesen: alle Videoformate, Liste in SQLite
 

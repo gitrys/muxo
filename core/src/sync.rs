@@ -995,7 +995,7 @@ impl JobKind for SyncKind {
                     .unwrap_or_default()
             )
         };
-        context.progress(Some(1.0), &message)
+        context.finish(&message)
     }
 
     /// A work folder left by a crash goes; the copy is replaced in one step, so it is whole.
