@@ -68,6 +68,10 @@ export function useJobs() {
     (pkg: ToolPackage) => send(() => commands.installTool(pkg)),
     [send],
   );
+  const updateTool = useCallback(
+    (pkg: ToolPackage) => send(() => commands.updateTool(pkg)),
+    [send],
+  );
   const cancelJob = useCallback((id: number) => send(() => commands.cancelJob(id)), [send]);
   const retryJob = useCallback((id: number) => send(() => commands.retryJob(id)), [send]);
 
@@ -76,6 +80,7 @@ export function useJobs() {
     error,
     actionError,
     installTool,
+    updateTool,
     cancelJob,
     retryJob,
   };

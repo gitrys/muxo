@@ -389,6 +389,7 @@ fn a_chosen_folder_is_the_only_place_muxo_looks() {
     locator.set_folders(ToolFolders {
         mkvtoolnix: Some(folder.clone()),
         ffmpeg: None,
+        alass: None,
     });
     let (found, source) = locator.locate(&mkvmerge::TOOL).unwrap();
     assert_eq!(found, mkvmerge_path);
@@ -404,6 +405,7 @@ fn a_chosen_folder_is_the_only_place_muxo_looks() {
     locator.set_folders(ToolFolders {
         mkvtoolnix: Some(empty.to_string_lossy().into_owned()),
         ffmpeg: None,
+        alass: None,
     });
     match locator.find(&mkvmerge::TOOL) {
         Err(AppError::ToolNotFound(message)) => {

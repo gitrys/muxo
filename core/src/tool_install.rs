@@ -1,4 +1,6 @@
-//! Downloads and installs MKVToolNix and ffmpeg into `tools/` (Windows, D15 stage 2b), as a job.
+//! Downloads, installs and updates MKVToolNix and ffmpeg (Windows, D15 stage 2b) and alass
+//! (Windows and Linux, D67) into `tools/`, as a job. An update is the same job: it replaces the
+//! programs with the newest release and keeps the old ones until the new ones answered.
 //!
 //! Order, modelled on the old app (`electron/tool-updates/`): look up the latest version and its
 //! published SHA-256 → download → verify → unpack only the needed programs → back up the files that
@@ -25,7 +27,15 @@ use crate::platform;
 use crate::tools::{self, InstallSpec, ToolPackage};
 
 /// The only hosts Muxo contacts for tools.
-pub const ALLOWED_HOSTS: &[&str] = &["mkvtoolnix.download", "www.gyan.dev"];
+pub const ALLOWED_HOSTS: &[&str] = &[
+    "mkvtoolnix.download",
+    "www.gyan.dev",
+    // alass (D67): the release list, the download, and where GitHub redirects it.
+    "api.github.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+];
 
 pub const JOB_KIND: &str = "tool-install";
 
@@ -42,6 +52,31 @@ const MKVTOOLNIX_LATEST_URL: &str = "https://mkvtoolnix.download/latest-release.
 const MKVTOOLNIX_RELEASES_URL: &str = "https://mkvtoolnix.download/windows/releases";
 const FFMPEG_VERSION_URL: &str = "https://www.gyan.dev/ffmpeg/builds/release-version";
 const FFMPEG_ARCHIVE_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+const ALASS_LATEST_URL: &str = "https://api.github.com/repos/kaegi/alass/releases/latest";
+
+/// SHA-256 of alass releases GitHub publishes none for (assets uploaded before it computed them),
+/// taken from the downloads on 2026-11-24: (version, asset, hash).
+const ALASS_KNOWN_SHA256: &[(&str, &str, &str)] = &[
+    (
+        "2.0.0",
+        "alass-windows64.zip",
+        "e81a72f97f592910e909a2352d6b8c0de0801c51ac1383bad4ebf3f2ecdd2fd8",
+    ),
+    (
+        "2.0.0",
+        "alass-linux64",
+        "7bd0b9ae7e035d3ba940eacffb21243614df36231d47f21f0b4ce42001ab7fcd",
+    ),
+];
+
+/// The alass release file for this system: a zip on Windows, the program itself on Linux.
+fn alass_asset() -> &'static str {
+    if cfg!(windows) {
+        "alass-windows64.zip"
+    } else {
+        "alass-linux64"
+    }
+}
 
 // --- Network -------------------------------------------------------------------------------------
 
@@ -235,6 +270,8 @@ pub struct Release {
     pub archive_name: String,
     /// Lower-case hex SHA-256 as published by the source.
     pub sha256: String,
+    /// The download is the program itself, not an archive (alass on Linux).
+    pub binary: bool,
 }
 
 /// Looks up the newest release of `package` and its published checksum.
@@ -263,6 +300,7 @@ pub fn latest_release(
                 archive_name,
                 version,
                 sha256,
+                binary: false,
             })
         }
         ToolPackage::Ffmpeg => {
@@ -276,9 +314,58 @@ pub fn latest_release(
                 archive_url: FFMPEG_ARCHIVE_URL.to_owned(),
                 archive_name: "ffmpeg-release-essentials.zip".to_owned(),
                 sha256,
+                binary: false,
             })
         }
+        ToolPackage::Alass => {
+            let json = transport.text(ALASS_LATEST_URL)?;
+            parse_alass_latest(&json, alass_asset())
+                .ok_or_else(|| unreadable("release list", ALASS_LATEST_URL))?
+        }
     }
+}
+
+/// The release of `asset` in GitHub's answer for alass' latest release, with its checksum: the
+/// known one, else the one GitHub publishes (`"digest": "sha256:…"`); without one, an error.
+pub fn parse_alass_latest(json: &str, asset: &str) -> Option<Result<Release, AppError>> {
+    #[derive(Deserialize)]
+    struct Latest {
+        tag_name: String,
+        assets: Vec<Asset>,
+    }
+    #[derive(Deserialize)]
+    struct Asset {
+        name: String,
+        browser_download_url: String,
+        digest: Option<String>,
+    }
+    let latest: Latest = serde_json::from_str(json).ok()?;
+    let version = latest.tag_name.trim_start_matches('v').to_owned();
+    if !is_version(&version) {
+        return None;
+    }
+    let file = latest.assets.into_iter().find(|a| a.name == asset)?;
+    let known = ALASS_KNOWN_SHA256
+        .iter()
+        .find(|(v, name, _)| *v == version && *name == asset)
+        .map(|(_, _, hash)| (*hash).to_owned());
+    let published = file
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .and_then(parse_bare_sha256);
+    let Some(sha256) = known.or(published) else {
+        return Some(Err(AppError::ToolFailed(format!(
+            "alass {version} has no checksum to verify the download with, so Muxo does not install it."
+        ))));
+    };
+    Some(Ok(Release {
+        version,
+        archive_url: file.browser_download_url,
+        archive_name: asset.to_owned(),
+        sha256,
+        binary: !asset.ends_with(".zip"),
+    }))
 }
 
 /// `103.0`, `9.1`: digits separated by single dots. Guards the version before it goes into a URL.
@@ -458,7 +545,22 @@ fn install_in(spec: &InstallSpec, release: &Release, env: &InstallEnv<'_>) -> Re
     (env.progress)(Some(0.86), "Unpacking…");
     let files = planned_files(spec);
     let unpacked = env.work_dir.join("unpacked");
-    extract(&archive, &files, &unpacked, env.cancel)?;
+    if release.binary {
+        // The download is the program (one per package, e.g. alass-linux64 → alass/alass-cli).
+        let [file] = files.as_slice() else {
+            return Err(AppError::Internal(format!(
+                "{name} comes as one program file but has {} programs.",
+                files.len()
+            )));
+        };
+        let target = safe_join(&unpacked, &file.target)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
+        }
+        fs::copy(&archive, &target).map_err(|e| io_error(&target, e))?;
+    } else {
+        extract(&archive, &files, &unpacked, env.cancel)?;
+    }
 
     (env.progress)(Some(0.9), "Saving the current files…");
     let backup = backup_dir(env.tools_root, spec.package);
@@ -762,26 +864,87 @@ impl JobKind for ToolInstallKind {
     }
 }
 
-/// Queues the installation of `package`. Refused where Muxo does not install tools itself (Linux)
-/// and while an installation of the same package is queued or running.
+/// Queues the installation of `package`. Refused where Muxo does not install it itself (Linux,
+/// except for packages it installs everywhere) and while one of the same package is queued or
+/// running.
 pub fn enqueue_install(jobs: &JobManager, package: ToolPackage) -> Result<u32, AppError> {
+    enqueue(jobs, package, "Install")
+}
+
+/// Queues an update of `package` to its newest release (D67): the same job as an installation,
+/// which keeps the current programs until the new ones answered.
+pub fn enqueue_update(jobs: &JobManager, package: ToolPackage) -> Result<u32, AppError> {
+    enqueue(jobs, package, "Update")
+}
+
+fn enqueue(jobs: &JobManager, package: ToolPackage, verb: &str) -> Result<u32, AppError> {
     let name = package.display_name();
-    if platform::install_route() != platform::InstallRoute::ToolsFolder {
+    if platform::install_route() != platform::InstallRoute::ToolsFolder
+        && !tools::installs_everywhere(package)
+    {
         return Err(AppError::InvalidState(format!(
             "Muxo installs {name} itself only on Windows. Use the install command shown in the Tools view."
         )));
     }
     if let Some(id) = jobs.find_active(JOB_KIND, package.key())? {
         return Err(AppError::InvalidState(format!(
-            "{name} is already being installed (job {id})."
+            "{name} is already being installed or updated (job {id})."
         )));
     }
     jobs.enqueue(
         JOB_KIND,
-        &format!("Install {name}"),
+        &format!("{verb} {name}"),
         Some(package.key()),
         &InstallParams { package },
     )
+}
+
+/// The newest release of a package Muxo can install, against the one that is there (D67).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolUpdate {
+    pub package: ToolPackage,
+    /// The newest version; `None` when it could not be looked up (`error` says why).
+    pub latest: Option<String>,
+    /// The version found, if any.
+    pub installed: Option<String>,
+    /// A newer version than the one found is out.
+    pub newer: bool,
+    pub error: Option<String>,
+}
+
+/// Looks up the newest release of every package in `status` Muxo can install (on demand only: it
+/// goes to the internet). A package that fails to answer does not stop the others.
+pub fn check_updates(transport: &dyn Transport, status: &tools::ToolsStatus) -> Vec<ToolUpdate> {
+    status
+        .packages
+        .iter()
+        .filter(|package| package.installable)
+        .map(|package| {
+            let installed = package.programs.first().and_then(|p| match &p.state {
+                tools::ProgramState::Found { version, .. } => version.clone(),
+                _ => None,
+            });
+            match latest_release(package.package, transport) {
+                Ok(release) => ToolUpdate {
+                    package: package.package,
+                    newer: installed
+                        .as_deref()
+                        .is_some_and(|installed| tools::is_newer(&release.version, installed)),
+                    latest: Some(release.version),
+                    installed,
+                    error: None,
+                },
+                Err(e) => ToolUpdate {
+                    package: package.package,
+                    latest: None,
+                    installed,
+                    newer: false,
+                    error: Some(e.to_string()),
+                },
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -796,6 +959,62 @@ mod tests {
 1c3dd85e7e2e4412eb2f85d3c10731b4574de10bb7bc51e020ae90ab4b86dc88  mkvtoolnix-32-bit-103.0.zip
 c860a10c707cb1ee587d1464f6171842f2ada3bb6f031dfff55fec75542f0417  mkvtoolnix-64-bit-103.0.zip
 ";
+
+    /// GitHub's answer for alass' latest release, shortened to what Muxo reads (2026-11-24).
+    fn alass_latest(tag: &str, digest: Option<&str>) -> String {
+        let digest = digest.map_or("null".to_owned(), |d| format!("\"{d}\""));
+        format!(
+            r#"{{"tag_name":"{tag}","assets":[
+              {{"name":"alass-linux64","browser_download_url":"https://github.com/kaegi/alass/releases/download/{tag}/alass-linux64","digest":{digest}}},
+              {{"name":"alass-windows64.zip","browser_download_url":"https://github.com/kaegi/alass/releases/download/{tag}/alass-windows64.zip","digest":{digest}}}]}}"#
+        )
+    }
+
+    #[test]
+    fn alass_releases_need_a_checksum() {
+        // 2.0.0 has none at GitHub: the one Muxo knows is used.
+        let release = parse_alass_latest(&alass_latest("v2.0.0", None), "alass-linux64")
+            .unwrap()
+            .unwrap();
+        assert_eq!(release.version, "2.0.0");
+        assert!(release.binary);
+        assert!(release.sha256.starts_with("7bd0b9ae"));
+        let zip = parse_alass_latest(&alass_latest("v2.0.0", None), "alass-windows64.zip")
+            .unwrap()
+            .unwrap();
+        assert!(!zip.binary && zip.sha256.starts_with("e81a72f9"));
+        // A newer release: GitHub's own checksum, or none at all.
+        let hash = "a".repeat(64);
+        let newer = parse_alass_latest(
+            &alass_latest("v2.1.0", Some(&format!("sha256:{hash}"))),
+            "alass-linux64",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (newer.version.as_str(), newer.sha256.as_str()),
+            ("2.1.0", hash.as_str())
+        );
+        assert!(matches!(
+            parse_alass_latest(&alass_latest("v2.1.0", None), "alass-linux64"),
+            Some(Err(AppError::ToolFailed(_)))
+        ));
+        // A tag that could change the URL, or no file for this system.
+        assert!(parse_alass_latest(&alass_latest("v../x", None), "alass-linux64").is_none());
+        assert!(parse_alass_latest(&alass_latest("v2.0.0", None), "alass-mac").is_none());
+    }
+
+    #[test]
+    fn github_hosts_are_allowed_for_alass() {
+        for url in [
+            "https://api.github.com/repos/kaegi/alass/releases/latest",
+            "https://github.com/kaegi/alass/releases/download/v2.0.0/alass-linux64",
+            "https://release-assets.githubusercontent.com/x",
+        ] {
+            assert!(check_url(url).is_ok(), "{url}");
+        }
+        assert!(check_url("https://gist.github.com/x").is_err());
+    }
 
     #[test]
     fn parses_the_mkvtoolnix_sources() {

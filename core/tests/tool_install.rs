@@ -173,6 +173,7 @@ impl Setup {
                 archive_url: ARCHIVE_URL.to_owned(),
                 archive_name: "mkvtoolnix-test.zip".to_owned(),
                 sha256,
+                binary: false,
             },
             dir,
             transport,
@@ -553,4 +554,126 @@ fn the_job_reports_a_successful_installation_and_only_that() {
     assert_eq!(state(ok), JobState::Succeeded, "{finished:?}");
     assert_eq!(state(failing), JobState::Failed, "{finished:?}");
     assert_eq!(*installed.lock().unwrap(), vec![ToolPackage::MkvToolNix]);
+}
+
+// --- One program file, updates (D67) ----------------------------------------------------------------
+
+#[test]
+fn a_release_that_is_the_program_itself_installs_as_it() {
+    // alass comes for Linux as the program, not in an archive.
+    let setup = Setup::new("install-binary");
+    let url = "https://github.com/kaegi/alass/releases/download/v1/program";
+    let mut transport = FakeTransport::default();
+    transport
+        .files
+        .insert(url.to_owned(), setup.program.clone());
+    let release = Release {
+        archive_url: url.to_owned(),
+        archive_name: "program".to_owned(),
+        sha256: sha256_hex(&setup.program),
+        binary: true,
+        ..setup.release.clone()
+    };
+    let cancel = AtomicBool::new(false);
+    tool_install::install(
+        &spec(),
+        &release,
+        &InstallEnv {
+            transport: &transport,
+            tools_root: &setup.tools_root(),
+            work_dir: &setup.work_dir(),
+            cancel: &cancel,
+            progress: &|_, _| {},
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(setup.target()).unwrap(),
+        fs::read(&setup.program).unwrap()
+    );
+    assert!(!setup.work_dir().exists());
+}
+
+fn found(version: &str) -> tools::ProgramStatus {
+    tools::ProgramStatus {
+        name: "program".to_owned(),
+        state: tools::ProgramState::Found {
+            path: "x".to_owned(),
+            source: platform::ToolSource::ToolsFolder,
+            version: Some(version.to_owned()),
+        },
+    }
+}
+
+fn package(
+    package: ToolPackage,
+    installable: bool,
+    programs: Vec<tools::ProgramStatus>,
+) -> tools::PackageStatus {
+    tools::PackageStatus {
+        package,
+        display_name: package.key().to_owned(),
+        ready: true,
+        programs,
+        hint: None,
+        warning: None,
+        installable,
+        optional: false,
+        folder: None,
+    }
+}
+
+fn optional_missing() -> tools::OptionalToolStatus {
+    tools::OptionalToolStatus {
+        display_name: "x".to_owned(),
+        purpose: "x".to_owned(),
+        state: tools::ProgramState::Missing,
+        hint: None,
+    }
+}
+
+#[test]
+fn updates_are_offered_for_newer_releases_of_installable_packages() {
+    let mut transport = FakeTransport::default();
+    transport.texts.insert(
+        "https://api.github.com/repos/kaegi/alass/releases/latest".to_owned(),
+        r#"{"tag_name":"v2.0.0","assets":[
+            {"name":"alass-linux64","browser_download_url":"https://github.com/kaegi/alass/releases/download/v2.0.0/alass-linux64","digest":null},
+            {"name":"alass-windows64.zip","browser_download_url":"https://github.com/kaegi/alass/releases/download/v2.0.0/alass-windows64.zip","digest":null}]}"#
+            .to_owned(),
+    );
+    let status = tools::ToolsStatus {
+        packages: vec![
+            // alass 1.0.2 found: 2.0.0 is newer.
+            package(ToolPackage::Alass, true, vec![found("1.0.2")]),
+            // MKVToolNix: its source does not answer here; the others go on.
+            package(ToolPackage::MkvToolNix, true, vec![found("103.0")]),
+            // ffmpeg in a folder the user chose: not Muxo's to update, not even looked up.
+            package(ToolPackage::Ffmpeg, false, vec![found("9.0")]),
+        ],
+        seven_zip: optional_missing(),
+        mpv: optional_missing(),
+    };
+    let updates = tool_install::check_updates(&transport, &status);
+    assert_eq!(updates.len(), 2);
+    let alass = &updates[0];
+    assert_eq!(alass.package, ToolPackage::Alass);
+    assert_eq!(alass.latest.as_deref(), Some("2.0.0"));
+    assert_eq!(alass.installed.as_deref(), Some("1.0.2"));
+    assert!(alass.newer);
+    let mkvtoolnix = &updates[1];
+    assert!(mkvtoolnix.latest.is_none() && !mkvtoolnix.newer);
+    assert!(
+        mkvtoolnix
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("404"))
+    );
+
+    // The same version: nothing to do.
+    let current = tools::ToolsStatus {
+        packages: vec![package(ToolPackage::Alass, true, vec![found("2.0.0")])],
+        ..status
+    };
+    assert!(!tool_install::check_updates(&transport, &current)[0].newer);
 }

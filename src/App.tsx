@@ -545,6 +545,11 @@ export default function App() {
               jobs={jobs.jobs}
               actionError={jobs.actionError}
               onInstall={(pkg) => void jobs.installTool(pkg)}
+              onUpdate={(pkg) => void jobs.updateTool(pkg)}
+              updates={tools.updates}
+              checkingUpdates={tools.checkingUpdates}
+              updateError={tools.updateError}
+              onCheckUpdates={() => void tools.checkUpdates()}
               onCancel={(id) => void jobs.cancelJob(id)}
               onRetry={(id) => void jobs.retryJob(id)}
             />

@@ -60,6 +60,14 @@ pub const MPV: Tool = Tool {
     env_var: "MUXO_MPV",
 };
 
+/// alass, optional (D67): syncs subtitles to the audio. Muxo installs and updates it itself, on
+/// Windows and Linux, from its GitHub releases (3a-0).
+pub const ALASS: Tool = Tool {
+    name: "alass-cli",
+    folder: "alass",
+    env_var: "MUXO_ALASS",
+};
+
 /// Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
 /// warning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -80,6 +88,8 @@ pub enum ToolPackage {
     MkvToolNix,
     #[serde(rename = "ffmpeg")]
     Ffmpeg,
+    #[serde(rename = "alass")]
+    Alass,
 }
 
 impl ToolPackage {
@@ -88,6 +98,7 @@ impl ToolPackage {
         match self {
             ToolPackage::MkvToolNix => "mkvtoolnix",
             ToolPackage::Ffmpeg => "ffmpeg",
+            ToolPackage::Alass => "alass",
         }
     }
 
@@ -103,12 +114,14 @@ pub enum VersionStyle {
     MkvToolNix,
     /// `ffprobe -version` prints `ffprobe version 9.0.2-essentials_build-www.gyan.dev …`.
     Ffmpeg,
+    /// `alass-cli --version` prints `alass-cli 2.0.0`.
+    Alass,
 }
 
 impl VersionStyle {
     fn argument(self) -> &'static str {
         match self {
-            VersionStyle::MkvToolNix => "--version",
+            VersionStyle::MkvToolNix | VersionStyle::Alass => "--version",
             VersionStyle::Ffmpeg => "-version",
         }
     }
@@ -129,9 +142,13 @@ struct PackageInfo {
     apt_package: &'static str,
     /// Folder of the programs inside the Windows archive, below its top folder ("" or "bin").
     archive_dir: &'static str,
+    /// Muxo works without it (a feature needs it); missing it is no warning.
+    optional: bool,
+    /// Muxo installs it on Linux too (no distribution has it), not only on Windows.
+    everywhere: bool,
 }
 
-const PACKAGES: [PackageInfo; 2] = [
+const PACKAGES: [PackageInfo; 3] = [
     PackageInfo {
         package: ToolPackage::MkvToolNix,
         display_name: "MKVToolNix",
@@ -147,6 +164,8 @@ const PACKAGES: [PackageInfo; 2] = [
         ],
         apt_package: "mkvtoolnix",
         archive_dir: "",
+        optional: false,
+        everywhere: false,
     },
     PackageInfo {
         package: ToolPackage::Ffmpeg,
@@ -163,6 +182,20 @@ const PACKAGES: [PackageInfo; 2] = [
         ],
         apt_package: "ffmpeg",
         archive_dir: "bin",
+        optional: false,
+        everywhere: false,
+    },
+    PackageInfo {
+        package: ToolPackage::Alass,
+        display_name: "alass",
+        programs: &[Program {
+            tool: ALASS,
+            style: VersionStyle::Alass,
+        }],
+        apt_package: "",
+        archive_dir: "bin",
+        optional: true,
+        everywhere: true,
     },
 ];
 
@@ -176,6 +209,11 @@ fn package_info(package: ToolPackage) -> &'static PackageInfo {
         .iter()
         .find(|info| info.package == package)
         .expect("every ToolPackage has an entry in PACKAGES")
+}
+
+/// True if Muxo installs `package` on Linux too (D67), not only on Windows.
+pub fn installs_everywhere(package: ToolPackage) -> bool {
+    package_info(package).everywhere
 }
 
 /// What installing a package means: which programs, where they sit in the archive.
@@ -235,8 +273,11 @@ pub struct PackageStatus {
     pub hint: Option<String>,
     /// Set when the package works but should be updated.
     pub warning: Option<String>,
-    /// Muxo can download and install it itself (Windows, D15); not while a folder is chosen.
+    /// Muxo can download and install it itself (Windows, D15; alass also on Linux, D67); not while
+    /// a folder is chosen.
     pub installable: bool,
+    /// Muxo works without it; missing it is no warning ("Not installed").
+    pub optional: bool,
     /// The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
     /// search.
     pub folder: Option<String>,
@@ -258,6 +299,9 @@ pub struct ToolsStatus {
 pub struct ToolFolders {
     pub mkvtoolnix: Option<String>,
     pub ffmpeg: Option<String>,
+    /// Missing in settings saved before D67.
+    #[serde(default)]
+    pub alass: Option<String>,
 }
 
 impl ToolFolders {
@@ -265,6 +309,7 @@ impl ToolFolders {
         match package {
             ToolPackage::MkvToolNix => self.mkvtoolnix.as_deref(),
             ToolPackage::Ffmpeg => self.ffmpeg.as_deref(),
+            ToolPackage::Alass => self.alass.as_deref(),
         }
     }
 
@@ -272,6 +317,7 @@ impl ToolFolders {
         match package {
             ToolPackage::MkvToolNix => self.mkvtoolnix = folder,
             ToolPackage::Ffmpeg => self.ffmpeg = folder,
+            ToolPackage::Alass => self.alass = folder,
         }
     }
 }
@@ -502,7 +548,7 @@ fn check_package(
         .all(|p| matches!(p.state, ProgramState::Found { .. }));
     let warning = match info.package {
         ToolPackage::MkvToolNix => mkvtoolnix_warning(&programs),
-        ToolPackage::Ffmpeg => None,
+        ToolPackage::Ffmpeg | ToolPackage::Alass => None,
     };
     let hint = (!ready).then(|| match chosen {
         // Installing does not help while a folder is chosen: Muxo looks only there.
@@ -519,7 +565,8 @@ fn check_package(
         ready,
         hint,
         warning,
-        installable: route == InstallRoute::ToolsFolder && chosen.is_none(),
+        installable: (route == InstallRoute::ToolsFolder || info.everywhere) && chosen.is_none(),
+        optional: info.optional,
         programs,
         folder: chosen.map(str::to_owned),
     }
@@ -578,6 +625,7 @@ pub fn parse_version(style: VersionStyle, name: &str, output: &str) -> Option<St
     let marker = match style {
         VersionStyle::MkvToolNix => format!("{name} v"),
         VersionStyle::Ffmpeg => format!("{name} version "),
+        VersionStyle::Alass => format!("{name} "),
     };
     let start = output.find(&marker)? + marker.len();
     let version: String = output[start..]
@@ -623,7 +671,30 @@ fn mkvtoolnix_warning(programs: &[ProgramStatus]) -> Option<String> {
     })
 }
 
+/// True if `latest` is a higher version than `installed` (`9.1` < `9.10`); false when either
+/// has parts that are not numbers, so no update is offered on a guess.
+pub fn is_newer(latest: &str, installed: &str) -> bool {
+    let parts = |v: &str| -> Option<Vec<u32>> { v.split('.').map(|p| p.parse().ok()).collect() };
+    let (Some(latest), Some(installed)) = (parts(latest), parts(installed)) else {
+        return false;
+    };
+    let length = latest.len().max(installed.len());
+    let padded = |list: &[u32]| {
+        (0..length)
+            .map(|i| list.get(i).copied().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    padded(&latest) > padded(&installed)
+}
+
 fn install_hint(info: &PackageInfo, route: InstallRoute) -> String {
+    if info.everywhere {
+        return format!(
+            "Optional. Install it with the button, or put {} into tools/{}/ next to Muxo.",
+            platform::executable_name(info.programs[0].tool.name),
+            info.programs[0].tool.folder
+        );
+    }
     let env_vars = info
         .programs
         .iter()
@@ -659,6 +730,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn alass_gives_its_version_and_updates_compare_by_number() {
+        assert_eq!(
+            parse_version(VersionStyle::Alass, "alass-cli", "alass-cli 2.0.0\n"),
+            Some("2.0.0".to_owned())
+        );
+        assert!(is_newer("2.0.1", "2.0.0"));
+        assert!(is_newer("9.10", "9.9"));
+        assert!(is_newer("104.0", "103"));
+        assert!(!is_newer("103.0", "103"));
+        assert!(!is_newer("2.0.0", "2.0.0"));
+        assert!(!is_newer("1.9", "2.0"));
+        assert!(!is_newer("2.0-beta", "1.0"));
+        let alass = package_info(ToolPackage::Alass);
+        assert!(alass.optional && alass.everywhere);
+        assert!(install_hint(alass, InstallRoute::Apt).contains("tools/alass/"));
+    }
+
+    #[test]
     fn mpv_gives_its_version_in_the_first_line() {
         assert_eq!(
             mpv_version(
@@ -691,10 +780,14 @@ mod tests {
 
     #[test]
     fn every_tool_package_has_its_entry() {
-        for package in [ToolPackage::MkvToolNix, ToolPackage::Ffmpeg] {
+        for package in [
+            ToolPackage::MkvToolNix,
+            ToolPackage::Ffmpeg,
+            ToolPackage::Alass,
+        ] {
             // Exhaustive on purpose: a new ToolPackage does not compile until it is listed above.
             match package {
-                ToolPackage::MkvToolNix | ToolPackage::Ffmpeg => {}
+                ToolPackage::MkvToolNix | ToolPackage::Ffmpeg | ToolPackage::Alass => {}
             }
             assert_eq!(package_info(package).package, package);
         }

@@ -2,6 +2,7 @@ import {
   CircleAlert,
   CircleCheck,
   CircleX,
+  CloudDownload,
   Download,
   FolderCog,
   LoaderCircle,
@@ -19,9 +20,11 @@ import {
   type ToolPackage,
   type ToolSource,
   type ToolsStatus_Serialize,
+  type ToolUpdate_Serialize,
 } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
+import { describeUpdateCheck, pendingUpdate } from "@/lib/tool-updates";
 import { cn } from "@/lib/utils";
 
 type JobActions = {
@@ -29,6 +32,10 @@ type JobActions = {
   jobs: Job_Serialize[];
   actionError: string | null;
   onInstall: (pkg: ToolPackage) => void;
+  /** Updates a package to its newest release (D67). */
+  onUpdate: (pkg: ToolPackage) => void;
+  /** What the last update check found; null before one. */
+  updates: ToolUpdate_Serialize[] | null;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
 };
@@ -40,6 +47,9 @@ type ToolsPanelProps = JobActions & {
   onCheck: () => void;
   /** Opens Settings › Tools, where the folders are chosen (D30). */
   onOpenSettings: () => void;
+  checkingUpdates: boolean;
+  updateError: string | null;
+  onCheckUpdates: () => void;
 };
 
 const SOURCE_LABELS: Record<ToolSource, string> = {
@@ -51,7 +61,17 @@ const SOURCE_LABELS: Record<ToolSource, string> = {
 };
 
 /** The external tools Muxo needs: per package each program with state, version and location. */
-export function ToolsPanel({ status, checking, error, onCheck, onOpenSettings, ...jobActions }: ToolsPanelProps) {
+export function ToolsPanel({
+  status,
+  checking,
+  error,
+  onCheck,
+  onOpenSettings,
+  checkingUpdates,
+  updateError,
+  onCheckUpdates,
+  ...jobActions
+}: ToolsPanelProps) {
   return (
     <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
       <div className="flex items-center gap-3">
@@ -62,7 +82,22 @@ export function ToolsPanel({ status, checking, error, onCheck, onOpenSettings, .
           <RefreshCw className={cn(checking && "animate-spin")} aria-hidden />
           {checking ? "Checking…" : "Check again"}
         </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={onCheckUpdates}
+          disabled={checkingUpdates || status === null}
+          title="Looks up the newest releases on the internet"
+        >
+          <CloudDownload className={cn(checkingUpdates && "animate-pulse")} aria-hidden />
+          {checkingUpdates ? "Looking for updates…" : "Check for updates"}
+        </Button>
       </div>
+      {(updateError || (jobActions.updates && status)) && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {updateError ?? (jobActions.updates && status ? describeUpdateCheck(jobActions.updates, status.packages) : null)}
+        </p>
+      )}
       <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
         Muxo looks for the tools by itself. To use them from a folder of your own, choose it in the settings.
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onOpenSettings}>
@@ -120,17 +155,7 @@ function PackageCard({ pkg, ...jobActions }: { pkg: PackageStatus_Serialize } & 
         <h3 id={headingId} className="text-sm font-semibold">
           {pkg.displayName}
         </h3>
-        {pkg.ready ? (
-          <span className="flex items-center gap-1.5 text-xs text-success">
-            <CircleCheck className="h-3.5 w-3.5" aria-hidden />
-            Ready
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5" aria-hidden />
-            Not complete
-          </span>
-        )}
+        <PackageState pkg={pkg} />
       </div>
 
       {pkg.warning && (
@@ -154,6 +179,32 @@ function PackageCard({ pkg, ...jobActions }: { pkg: PackageStatus_Serialize } & 
 
       <ProgramTable pkg={pkg} />
     </section>
+  );
+}
+
+/** Ready, not complete, or for an optional package (D67) "Not installed" without alarm. */
+export function PackageState({ pkg }: { pkg: PackageStatus_Serialize }) {
+  if (pkg.ready) {
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-success">
+        <CircleCheck className="h-3.5 w-3.5" aria-hidden />
+        Ready
+      </span>
+    );
+  }
+  if (pkg.optional && pkg.programs.every((p) => p.state.kind === "missing")) {
+    return (
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <CircleX className="h-3.5 w-3.5" aria-hidden />
+        Not installed · optional
+      </span>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-destructive">
+      <CircleAlert className="h-3.5 w-3.5" aria-hidden />
+      Not complete
+    </span>
   );
 }
 
@@ -182,6 +233,8 @@ function InstallArea({
   pkg,
   jobs,
   onInstall,
+  onUpdate,
+  updates,
   onCancel,
   onRetry,
 }: { pkg: PackageStatus_Serialize } & JobActions) {
@@ -220,17 +273,18 @@ function InstallArea({
     );
   }
 
-  if (pkg.ready) return null;
-
+  const update = pendingUpdate(pkg, updates);
   const failed =
     job && (job.state === "failed" || job.state === "cancelled" || job.state === "interrupted");
+  if (pkg.ready && update === null) return null;
   if (job && failed) {
+    const what = job.title.startsWith("Update") ? "Update" : "Installation";
     const outcome =
       job.state === "failed"
-        ? "Installation failed"
+        ? `${what} failed`
         : job.state === "cancelled"
-          ? "Installation cancelled"
-          : "Installation interrupted";
+          ? `${what} cancelled`
+          : `${what} interrupted`;
     return (
       <div
         role="alert"
@@ -255,6 +309,19 @@ function InstallArea({
   }
 
   if (!pkg.installable) return null;
+  if (pkg.ready && update !== null) {
+    return (
+      <div className="flex items-center gap-2 text-sm">
+        <Button size="sm" onClick={() => onUpdate(pkg.package)}>
+          <CloudDownload aria-hidden />
+          Update to {update}
+        </Button>
+        <span className="text-muted-foreground">
+          The current version stays until the new one works.
+        </span>
+      </div>
+    );
+  }
   return (
     <div>
       <Button size="sm" onClick={() => onInstall(pkg.package)}>

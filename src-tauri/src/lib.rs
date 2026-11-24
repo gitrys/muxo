@@ -1825,6 +1825,29 @@ fn install_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppErro
     tool_install::enqueue_install(jobs.manager()?, tool)
 }
 
+/// Queues an update of a package to its newest release (D67); the same job as an installation.
+#[tauri::command]
+#[specta::specta]
+fn update_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppError> {
+    tool_install::enqueue_update(jobs.manager()?, tool)
+}
+
+/// Looks up the newest release of every package Muxo can install, against the one found (D67).
+/// Goes to the internet, so only when the user asks for it.
+#[tauri::command]
+#[specta::specta]
+async fn check_tool_updates(
+    tools: State<'_, SharedTools>,
+) -> Result<Vec<tool_install::ToolUpdate>, AppError> {
+    let locator = Arc::clone(&tools);
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = muxo_core::tools::check_tools(&locator);
+        tool_install::check_updates(&tool_install::HttpTransport::default(), &status)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Looking for updates failed: {e}.")))
+}
+
 /// Opens the database in the data folder; jobs and the file list share it.
 fn open_db() -> Result<(Arc<Db>, PathBuf), AppError> {
     let data_dir = platform::data_dir()?;
@@ -2130,6 +2153,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             cancel_job,
             retry_job,
             install_tool,
+            update_tool,
+            check_tool_updates,
             servers,
             add_server,
             update_server,

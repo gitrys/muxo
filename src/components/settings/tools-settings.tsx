@@ -1,7 +1,7 @@
-import { CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Search } from "lucide-react";
+import { CircleAlert, FolderOpen, LoaderCircle, Search } from "lucide-react";
 import type { OptionalToolStatus_Serialize, PackageStatus_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { OptionalToolCard, ProgramTable } from "@/components/tools-panel";
+import { OptionalToolCard, PackageState, ProgramTable } from "@/components/tools-panel";
 import { PLAYBACK_SPEEDS, usePlaybackSpeed } from "@/hooks/use-playback-speed";
 import type { useTools } from "@/hooks/use-tools";
 import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
@@ -79,17 +79,7 @@ function PackageSettings({ pkg, tools }: { pkg: PackageStatus_Serialize; tools: 
         )}
       </SettingRow>
       <SettingRow name="Status" hint={pkg.hint ?? undefined} stacked>
-        {pkg.ready ? (
-          <span className="flex items-center gap-1.5 text-xs text-success">
-            <CircleCheck className="h-3.5 w-3.5" aria-hidden />
-            Ready
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5" aria-hidden />
-            Not complete
-          </span>
-        )}
+        <PackageState pkg={pkg} />
         <ProgramTable pkg={pkg} />
       </SettingRow>
     </SettingsSection>

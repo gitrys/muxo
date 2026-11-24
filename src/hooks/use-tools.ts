@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { commands, type ToolPackage, type ToolsStatus_Serialize } from "@/bindings";
+import { commands, type ToolPackage, type ToolsStatus_Serialize, type ToolUpdate_Serialize } from "@/bindings";
 
 /**
  * Status of the external tools (MKVToolNix, ffmpeg) as the backend reports it. Checked once on
@@ -51,7 +51,8 @@ export function useTools() {
 
   const missing =
     status?.packages
-      .filter((pkg) => !pkg.ready)
+      // Optional packages (alass, D67) are no missing tools.
+      .filter((pkg) => !pkg.ready && !pkg.optional)
       .map((pkg) => ({
         name: pkg.displayName,
         programs: pkg.programs.filter((p) => p.state.kind !== "found").map((p) => p.name),
@@ -95,6 +96,24 @@ export function useTools() {
 
   const searchAutomatically = useCallback((pkg: ToolPackage) => setFolder(pkg, null), [setFolder]);
 
+  // Updates (D67): looked up only on request, since it goes to the internet.
+  const [updates, setUpdates] = useState<ToolUpdate_Serialize[] | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const checkUpdates = useCallback(async () => {
+    setUpdateError(null);
+    setCheckingUpdates(true);
+    try {
+      const result = await commands.checkToolUpdates();
+      if (result.status === "ok") setUpdates(result.data);
+      else setUpdateError(result.error.message);
+    } catch (e: unknown) {
+      setUpdateError(`Looking for updates failed: ${String(e)}`);
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
   return {
     status,
     checking,
@@ -106,5 +125,9 @@ export function useTools() {
     savingFolder,
     chooseFolder,
     searchAutomatically,
+    updates,
+    checkingUpdates,
+    updateError,
+    checkUpdates,
   };
 }

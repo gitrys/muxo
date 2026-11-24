@@ -282,6 +282,13 @@ export const commands = {
 	 *  progress arrives with `JobsChanged`.
 	 */
 	installTool: (tool: ToolPackage, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("install_tool", { tool }, options)),
+	/**  Queues an update of a package to its newest release (D67); the same job as an installation. */
+	updateTool: (tool: ToolPackage, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("update_tool", { tool }, options)),
+	/**
+	 *  Looks up the newest release of every package Muxo can install, against the one found (D67).
+	 *  Goes to the internet, so only when the user asks for it.
+	 */
+	checkToolUpdates: (options?: InvokeOptions) => typedError<ToolUpdate_Serialize[], AppError>(__TAURI_INVOKE("check_tool_updates", undefined, options)),
 	/**  The servers in the order they were added (D50). */
 	servers: (options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("servers", undefined, options)),
 	/**  Adds a server from the settings; returns all servers. It is checked at once. */
@@ -1170,8 +1177,13 @@ export type PackageStatus_Deserialize = {
 	hint?: string | null,
 	/**  Set when the package works but should be updated. */
 	warning?: string | null,
-	/**  Muxo can download and install it itself (Windows, D15); not while a folder is chosen. */
+	/**
+	 *  Muxo can download and install it itself (Windows, D15; alass also on Linux, D67); not while
+	 *  a folder is chosen.
+	 */
 	installable: boolean,
+	/**  Muxo works without it; missing it is no warning ("Not installed"). */
+	optional: boolean,
 	/**
 	 *  The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
 	 *  search.
@@ -1189,8 +1201,13 @@ export type PackageStatus_Serialize = {
 	hint: string | null,
 	/**  Set when the package works but should be updated. */
 	warning: string | null,
-	/**  Muxo can download and install it itself (Windows, D15); not while a folder is chosen. */
+	/**
+	 *  Muxo can download and install it itself (Windows, D15; alass also on Linux, D67); not while
+	 *  a folder is chosen.
+	 */
 	installable: boolean,
+	/**  Muxo works without it; missing it is no warning ("Not installed"). */
+	optional: boolean,
 	/**
 	 *  The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
 	 *  search.
@@ -1847,7 +1864,7 @@ export type TmdbOption_Serialize = {
 export type TmdbType = "movie" | "tv";
 
 /**  A package of programs that is installed as a whole. */
-export type ToolPackage = "mkvtoolnix" | "ffmpeg";
+export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass";
 
 /**  Where a tool was found. */
 export type ToolSource = 
@@ -1861,6 +1878,33 @@ export type ToolSource =
 "path" | 
 /**  Where the program's own installer puts it, e.g. `C:\Program Files\7-Zip` (D61). */
 "installed";
+
+/**  The newest release of a package Muxo can install, against the one that is there (D67). */
+export type ToolUpdate = ToolUpdate_Serialize | ToolUpdate_Deserialize;
+
+/**  The newest release of a package Muxo can install, against the one that is there (D67). */
+export type ToolUpdate_Deserialize = {
+	package: ToolPackage,
+	/**  The newest version; `None` when it could not be looked up (`error` says why). */
+	latest?: string | null,
+	/**  The version found, if any. */
+	installed?: string | null,
+	/**  A newer version than the one found is out. */
+	newer: boolean,
+	error?: string | null,
+};
+
+/**  The newest release of a package Muxo can install, against the one that is there (D67). */
+export type ToolUpdate_Serialize = {
+	package: ToolPackage,
+	/**  The newest version; `None` when it could not be looked up (`error` says why). */
+	latest: string | null,
+	/**  The version found, if any. */
+	installed: string | null,
+	/**  A newer version than the one found is out. */
+	newer: boolean,
+	error: string | null,
+};
 
 export type ToolsStatus = ToolsStatus_Serialize | ToolsStatus_Deserialize;
 
