@@ -11,6 +11,7 @@ function job(id: number, subject: string, state: JobState, kind: string = JOB_KI
     kind,
     title: subject,
     subject,
+    track: null,
     state,
     progress: null,
     message: null,

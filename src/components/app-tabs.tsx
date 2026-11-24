@@ -1,10 +1,12 @@
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
-export type AppTab = "main" | "settings";
+export type AppTab = "main" | "subtitles" | "settings";
 
 const TABS: { id: AppTab; label: string }[] = [
   { id: "main", label: "Main" },
+  // Processing added subtitles in a batch (D70), as the old app's Subtitles tab.
+  { id: "subtitles", label: "Subtitles" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -17,7 +19,8 @@ export function tabId(tab: AppTab): string {
 
 /**
  * The app's main tabs (style guide "Haupt-Tabs", as in the old app): Main with the file list and
- * the track table, Settings full width. ← / → move between tabs, the active one is the only tab
+ * the track table, Subtitles with the added subtitles (D70), Settings full width. ← / → move
+ * between tabs, the active one is the only tab
  * stop. `settingsChanged` marks unsaved rules on the Settings tab.
  */
 export function AppTabs({

@@ -39,7 +39,10 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, sync};
+use muxo_core::{
+    AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, subtitle_process,
+    sync,
+};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
@@ -983,10 +986,11 @@ fn sync_subtitle(
         )
     };
     let settings = lock_settings(&settings).sync();
-    jobs.enqueue(
+    jobs.enqueue_for_track(
         sync::JOB_KIND,
         &title,
         Some(&path),
+        Some(track_id),
         &sync::SyncParams {
             path: path.clone(),
             track_id,
@@ -996,6 +1000,175 @@ fn sync_subtitle(
             reject_implausible: settings.reject_implausible,
         },
     )
+}
+
+/// Queues the rows of the Subtitles tab (D70): per added subtitle one job that removes HI and/or
+/// syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
+/// queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
+/// comes back with the reason; the others are queued anyway.
+#[tauri::command]
+#[specta::specta]
+fn process_subtitles(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    requests: Vec<subtitle_process::ProcessRequest>,
+) -> Result<Vec<subtitle_process::ProcessQueued>, AppError> {
+    let manager = jobs.manager()?;
+    let (rules, sync_settings) = {
+        let settings = lock_settings(&settings);
+        (settings.hi_rules().clone(), settings.sync())
+    };
+    let queue = |request: &subtitle_process::ProcessRequest| -> Result<u32, AppError> {
+        jobs.ensure_not_remuxing(&request.path)?;
+        let busy = manager.find_active_on_track(
+            &[subtitle_process::JOB_KIND, sync::JOB_KIND],
+            &request.path,
+            request.track_id,
+        )?;
+        if busy.is_some() {
+            return Err(AppError::InvalidState(
+                "It is already waiting or being processed.".to_owned(),
+            ));
+        }
+        let sync = match &request.sync {
+            Some(step) => {
+                let engine = sync::engine(&step.engine)?;
+                tools.find(&engine.program).map_err(|_| {
+                    AppError::ToolNotFound(format!(
+                        "{} is not installed; install it in the Tools view.",
+                        engine.name
+                    ))
+                })?;
+                Some(subtitle_process::ProcessSync {
+                    audio_track_id: step.audio_track_id,
+                    engine: engine.id.to_owned(),
+                    values: sync_settings.values(engine),
+                    reject_implausible: sync_settings.reject_implausible,
+                })
+            }
+            None => None,
+        };
+        let title = {
+            let library = library::lock(&library);
+            let file = library.file(&request.path).ok_or_else(|| {
+                AppError::InvalidState(format!("{} is not in the file list.", request.path))
+            })?;
+            let library::FileStatus::Ready { tracks, .. } = &file.status else {
+                return Err(AppError::InvalidState(format!(
+                    "{} is not analysed yet.",
+                    file.name
+                )));
+            };
+            let subtitle = subtitle_process::check(
+                tracks,
+                request.track_id,
+                request.remove_hi,
+                sync.as_ref().map(|s| s.audio_track_id),
+            )?;
+            let name = subtitle.external.as_ref().map_or_else(
+                || format!("track {}", request.track_id),
+                |e| e.file_name.clone(),
+            );
+            format!("Process {name} of {}", file.name)
+        };
+        manager.enqueue_for_track(
+            subtitle_process::JOB_KIND,
+            &title,
+            Some(&request.path),
+            Some(request.track_id),
+            &subtitle_process::ProcessParams {
+                path: request.path.clone(),
+                track_id: request.track_id,
+                remove_hi: request.remove_hi.then(|| rules.clone()),
+                sync,
+            },
+        )
+    };
+    Ok(requests
+        .iter()
+        .map(|request| {
+            let queued = queue(request);
+            subtitle_process::ProcessQueued {
+                path: request.path.clone(),
+                track_id: request.track_id,
+                job: queued.as_ref().ok().copied(),
+                error: queued.err().map(|e| e.to_string()),
+            }
+        })
+        .collect())
+}
+
+/// "Stop" of the Subtitles tab (D70): cancels the waiting processing jobs and the running one;
+/// returns how many. A step that already replaced the copy stays done.
+#[tauri::command]
+#[specta::specta]
+fn stop_subtitle_processing(jobs: State<'_, Jobs>) -> Result<u32, AppError> {
+    let stopped = jobs.manager()?.cancel_kind(subtitle_process::JOB_KIND)?;
+    Ok(u32::try_from(stopped).unwrap_or(u32::MAX))
+}
+
+/// For each subtitle file, the listed video it surely belongs to (D70, by `sidecar::sure_videos`:
+/// season and episode, else the name), else null. Names only; the disk is not touched.
+#[tauri::command]
+#[specta::specta]
+fn match_subtitles(
+    library: State<'_, SharedLibrary>,
+    subtitles: Vec<String>,
+) -> Result<Vec<Option<String>>, AppError> {
+    let videos: Vec<(String, String)> = library::lock(&library)
+        .snapshot()
+        .files
+        .into_iter()
+        .map(|f| (f.path, f.name))
+        .collect();
+    let names: Vec<String> = subtitles
+        .iter()
+        .map(|s| {
+            Path::new(s)
+                .file_name()
+                .map_or_else(|| s.clone(), |n| n.to_string_lossy().into_owned())
+        })
+        .collect();
+    let video_names: Vec<&str> = videos.iter().map(|(_, name)| name.as_str()).collect();
+    Ok(sidecar::sure_videos(&names, &video_names)
+        .into_iter()
+        .map(|index| {
+            index
+                .and_then(|i| videos.get(i))
+                .map(|(path, _)| path.clone())
+        })
+        .collect())
+}
+
+/// The subtitle files among dropped or chosen paths (D70).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleFiles {
+    pub files: Vec<String>,
+    /// Given files that are no subtitles.
+    pub skipped: u32,
+}
+
+/// The subtitle files among `paths`: subtitles as they are, folders searched with their
+/// subfolders (D70).
+#[tauri::command]
+#[specta::specta]
+async fn subtitle_files(paths: Vec<String>) -> Result<SubtitleFiles, AppError> {
+    run_blocking("Looking for subtitle files", move || {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        let found = sidecar::subtitle_files(&paths);
+        Ok(SubtitleFiles {
+            files: found
+                .files
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+            skipped: u32::try_from(found.skipped).unwrap_or(u32::MAX),
+        })
+    })
+    .await
 }
 
 /// Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
@@ -1999,6 +2172,12 @@ fn start_jobs(
             data_dir.join("temp"),
             library_notifier(&library_sender),
         )),
+        Arc::new(subtitle_process::ProcessKind::new(
+            Arc::clone(&library),
+            Arc::clone(&tools),
+            data_dir.join("temp"),
+            library_notifier(&library_sender),
+        )),
         Arc::new(extract::ExtractKind::new(
             Arc::clone(&library),
             tools,
@@ -2197,6 +2376,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sync_settings,
             set_sync_settings,
             sync_subtitle,
+            process_subtitles,
+            stop_subtitle_processing,
+            match_subtitles,
+            subtitle_files,
             rules,
             set_rules,
             reset_rules,

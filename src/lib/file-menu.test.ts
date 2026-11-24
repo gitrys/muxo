@@ -47,6 +47,7 @@ function running(path: string): Job_Serialize {
     kind: "remux-file",
     title: `Remux ${path}`,
     subject: path,
+    track: null,
     state: "running",
     progress: 0.5,
     message: null,

@@ -137,6 +137,28 @@ export const commands = {
 	 *  remux; the engine's options and the check are taken from the settings now.
 	 */
 	syncSubtitle: (request: SyncRequest, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("sync_subtitle", { request }, options)),
+	/**
+	 *  Queues the rows of the Subtitles tab (D70): per added subtitle one job that removes HI and/or
+	 *  syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
+	 *  queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
+	 *  comes back with the reason; the others are queued anyway.
+	 */
+	processSubtitles: (requests: ProcessRequest_Deserialize[], options?: InvokeOptions) => typedError<ProcessQueued_Serialize[], AppError>(__TAURI_INVOKE("process_subtitles", { requests }, options)),
+	/**
+	 *  "Stop" of the Subtitles tab (D70): cancels the waiting processing jobs and the running one;
+	 *  returns how many. A step that already replaced the copy stays done.
+	 */
+	stopSubtitleProcessing: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("stop_subtitle_processing", undefined, options)),
+	/**
+	 *  For each subtitle file, the listed video it surely belongs to (D70, by `sidecar::sure_videos`:
+	 *  season and episode, else the name), else null. Names only; the disk is not touched.
+	 */
+	matchSubtitles: (subtitles: string[], options?: InvokeOptions) => typedError<(string | null)[], AppError>(__TAURI_INVOKE("match_subtitles", { subtitles }, options)),
+	/**
+	 *  The subtitle files among `paths`: subtitles as they are, folders searched with their
+	 *  subfolders (D70).
+	 */
+	subtitleFiles: (paths: string[], options?: InvokeOptions) => typedError<SubtitleFiles, AppError>(__TAURI_INVOKE("subtitle_files", { paths }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -342,7 +364,7 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.1.0" as const;
 
-export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","subtitleExtract":"subtitle-extract","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
@@ -898,6 +920,8 @@ export type Job_Deserialize = {
 	title: string,
 	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
 	subject?: string | null,
+	/**  The track of the subject, for jobs on one track (a subtitle's processing, D70). */
+	track?: number | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
 	progress?: number | null,
@@ -920,6 +944,8 @@ export type Job_Serialize = {
 	title: string,
 	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
 	subject: string | null,
+	/**  The track of the subject, for jobs on one track (a subtitle's processing, D70). */
+	track: number | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
 	progress: number | null,
@@ -1281,6 +1307,55 @@ export type PackageStatus_Serialize = {
 	 *  search.
 	 */
 	folder: string | null,
+};
+
+/**  What became of one request: its job, or why it was not queued. */
+export type ProcessQueued = ProcessQueued_Serialize | ProcessQueued_Deserialize;
+
+/**  What became of one request: its job, or why it was not queued. */
+export type ProcessQueued_Deserialize = {
+	path: string,
+	trackId: number,
+	job?: number | null,
+	error?: string | null,
+};
+
+/**  What became of one request: its job, or why it was not queued. */
+export type ProcessQueued_Serialize = {
+	path: string,
+	trackId: number,
+	job: number | null,
+	error: string | null,
+};
+
+/**  What the window asks for one row of the Subtitles tab. */
+export type ProcessRequest = ProcessRequest_Serialize | ProcessRequest_Deserialize;
+
+/**  What the window asks for one row of the Subtitles tab. */
+export type ProcessRequest_Deserialize = {
+	/**  The listed video. */
+	path: string,
+	/**  Its added subtitle. */
+	trackId: number,
+	removeHi: boolean,
+	/**  Sync to this audio track with this engine; none: no sync. */
+	sync?: ProcessSyncRequest | null,
+};
+
+/**  What the window asks for one row of the Subtitles tab. */
+export type ProcessRequest_Serialize = {
+	/**  The listed video. */
+	path: string,
+	/**  Its added subtitle. */
+	trackId: number,
+	removeHi: boolean,
+	/**  Sync to this audio track with this engine; none: no sync. */
+	sync: ProcessSyncRequest | null,
+};
+
+export type ProcessSyncRequest = {
+	audioTrackId: number,
+	engine: string,
 };
 
 /**  Which tracks to keep, in which order, for files of certain original languages. */
@@ -1702,6 +1777,13 @@ export type SubtitleDuplicates = {
 	 *  wins among them).
 	 */
 	formats: ([string, string])[],
+};
+
+/**  The subtitle files among dropped or chosen paths (D70). */
+export type SubtitleFiles = {
+	files: string[],
+	/**  Given files that are no subtitles. */
+	skipped: number,
 };
 
 /**

@@ -27,6 +27,9 @@ import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
 import { useSubtitleSaved } from "@/hooks/use-subtitle-saved";
 import { useSubtitleSynced } from "@/hooks/use-subtitle-synced";
+import { useSubtitleBatch, useSubtitlesProcessed } from "@/hooks/use-subtitle-batch";
+import { SubtitlesView } from "@/components/subtitles/subtitles-view";
+import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-dialog";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -96,13 +99,26 @@ export default function App() {
     setSelectedPath(first);
     setSelection({ ids: new Set(), anchor: first });
   }, []);
-  // Dropped files are shown where they land: in the file list of Main.
+  // The Subtitles tab (D70): what is ticked there, and the subtitle files waiting to be assigned.
+  const subtitleBatch = useSubtitleBatch();
+  const [assigning, setAssigning] = useState<string[] | null>(null);
+  const { subtitleFilesIn } = subtitleBatch;
+  const tabRef = useRef(tab);
+  useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+  // Dropped files are shown where they land: in the file list of Main; on the Subtitles tab
+  // subtitle files and folders of them go to the dialog that assigns them to videos.
   const addDropped = useCallback(
     (paths: string[]) => {
+      if (tabRef.current === "subtitles") {
+        void subtitleFilesIn(paths).then((found) => found !== null && found.length > 0 && setAssigning(found));
+        return;
+      }
       showTab("main");
       void addPaths(paths).then(showAdded);
     },
-    [addPaths, showAdded, showTab],
+    [addPaths, showAdded, showTab, subtitleFilesIn],
   );
   const drop = useFileDrop(addDropped);
   const tools = useTools();
@@ -129,6 +145,7 @@ export default function App() {
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
   useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
   useSubtitleSaved(jobs.jobs);
+  useSubtitlesProcessed(jobs.jobs);
   // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
   const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
   const rememberSync = useSubtitleSynced(jobs.jobs, (path, trackId) => void library.playWithSubtitle(path, trackId));
@@ -318,7 +335,7 @@ export default function App() {
         >
           <span className="flex items-center gap-2 text-base font-semibold text-primary">
             <FolderPlus className="h-5 w-5" />
-            Drop files or folders to add them
+            {tab === "subtitles" ? "Drop subtitle files or folders to add them to videos" : "Drop files or folders to add them"}
           </span>
         </div>
       )}
@@ -437,11 +454,12 @@ export default function App() {
       )}
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
-        {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in Settings. */}
+        {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in
+            Settings. On the Subtitles tab its subtitles and folders are dragged into the tab (D70). */}
         {folders.sidebar.open ? (
-          <FolderSidebar state={folders} targets={sidebarTargets} hidden={tab !== "main"} />
+          <FolderSidebar state={folders} targets={sidebarTargets} hidden={tab === "settings"} />
         ) : (
-          tab === "main" && (
+          tab !== "settings" && (
             <FolderRail favorites={folders.favorites} onExpand={() => folders.setOpen(true)} onOpenFavorite={folders.openOn} />
           )
         )}
@@ -542,10 +560,41 @@ export default function App() {
         <main
           // `relative`: absolutely placed content (the `sr-only` texts of the track table) is placed
           // and clipped in here; else it took the page as its box and made the whole window scroll.
-          className="relative min-w-0 flex-1 overflow-auto"
-          aria-label={tab === "settings" ? "Settings" : view === "tools" ? "Tools" : "File details"}
+          className={cn("relative min-w-0 flex-1", tab === "subtitles" ? "flex flex-col overflow-hidden" : "overflow-auto")}
+          aria-label={
+            tab === "settings" ? "Settings" : tab === "subtitles" ? "Subtitles" : view === "tools" ? "Tools" : "File details"
+          }
         >
-          {tab === "settings" ? (
+          {tab === "subtitles" ? (
+            <SubtitlesView
+              files={files}
+              jobs={jobs.jobs}
+              batch={subtitleBatch}
+              isLocked={(path) => {
+                const file = files.find((f) => f.path === path);
+                return file !== undefined && isRemuxing(remuxOfFile(file));
+              }}
+              playBlocked={
+                tools.status === null || tools.status.mpv.state.kind === "found" ? null : "mpv was not found (Settings › Tools)"
+              }
+              error={library.error ?? jobs.actionError}
+              actions={{
+                assign: setAssigning,
+                play: (path, trackId) => void library.playWithSubtitle(path, trackId),
+                showInMain: (path, trackId) => {
+                  changeSelection(path, { ids: new Set(), anchor: path });
+                  setReveal({ path, trackId });
+                  showTab("main");
+                },
+                remove: (path, trackId) => void library.removeSubtitle(path, trackId),
+                retry: (id) => void jobs.retryJob(id),
+                openSettings: () => {
+                  setSettingsPage("subtitle-files");
+                  setTab("settings");
+                },
+              }}
+            />
+          ) : tab === "settings" ? (
             <SettingsView
               rules={rules}
               tmdb={tmdb}
@@ -624,6 +673,19 @@ export default function App() {
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
           activities={activities(jobs.jobs)}
           onCancel={(id) => void jobs.cancelJob(id)}
+        />
+      )}
+      {assigning !== null && (
+        <AssignSubtitlesDialog
+          subtitles={assigning}
+          videos={files
+            .filter((f) => f.status.status === "ready")
+            .map((f) => ({ path: f.path, name: f.name, locked: isRemuxing(remuxOfFile(f)) }))}
+          onCancel={() => setAssigning(null)}
+          onAdd={(groups) => {
+            setAssigning(null);
+            void library.addSubtitlesToEpisodes(groups);
+          }}
         />
       )}
       <Toaster />

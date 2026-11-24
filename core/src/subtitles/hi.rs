@@ -94,16 +94,43 @@ impl HiRules {
 /// An SRT without the text for the hearing impaired: each cue's text by [`remove_from_text`],
 /// then cues left empty or with music symbols only dropped as the rules say.
 pub fn remove_from_srt(content: &str, rules: &HiRules) -> String {
-    let cues: Vec<srt::Cue> = srt::parse(content)
+    remove_counted(content, rules).srt
+}
+
+/// What [`remove_counted`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiRemoved {
+    pub srt: String,
+    /// Cues before and after.
+    pub cues_before: usize,
+    pub cues_after: usize,
+    /// Cues whose text changed or that were dropped.
+    pub changed: usize,
+}
+
+/// [`remove_from_srt`], also telling how many cues it changed (the Subtitles tab, D70).
+pub fn remove_counted(content: &str, rules: &HiRules) -> HiRemoved {
+    let before = srt::parse(content);
+    let cues_before = before.len();
+    let mut changed = 0;
+    let cues: Vec<srt::Cue> = before
         .into_iter()
-        .map(|cue| srt::Cue {
-            text: remove_from_text(&cue.text, rules),
-            ..cue
+        .filter_map(|cue| {
+            let text = remove_from_text(&cue.text, rules);
+            let dropped = (rules.drop_empty_cues && srt::is_empty_text(&text))
+                || (rules.drop_music_only_cues && srt::is_music_only_text(&text));
+            if dropped || text != cue.text {
+                changed += 1;
+            }
+            (!dropped).then_some(srt::Cue { text, ..cue })
         })
-        .filter(|cue| !(rules.drop_empty_cues && srt::is_empty_text(&cue.text)))
-        .filter(|cue| !(rules.drop_music_only_cues && srt::is_music_only_text(&cue.text)))
         .collect();
-    srt::serialize(&cues)
+    HiRemoved {
+        srt: srt::serialize(&cues),
+        cues_before,
+        cues_after: cues.len(),
+        changed,
+    }
 }
 
 /// The text of one cue without the text for the hearing impaired; empty if nothing is left.
