@@ -375,7 +375,8 @@ function ProposalSummary({
         </p>
       ))}
       <p className="flex items-center gap-2">
-        <span className="tabular-nums text-muted-foreground">
+        {/* A fixed width, so the buttons after it do not move with the text (D38). */}
+        <span className="w-28 shrink-0 tabular-nums text-muted-foreground">
           {proposal.editCount === 0
             ? "No changes by you"
             : `${proposal.editCount} ${proposal.editCount === 1 ? "change" : "changes"} by you`}
