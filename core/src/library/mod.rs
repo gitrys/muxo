@@ -30,6 +30,7 @@ use crate::tmdb::{Query, Target, TmdbFound};
 
 mod done;
 mod edits;
+pub use edits::{EditsApplied, LayoutCheck};
 mod languages;
 mod load;
 mod subtitles;

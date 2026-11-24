@@ -71,6 +71,17 @@ export const commands = {
 	moveTrack: (path: string, trackId: number, direction: MoveDirection, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("move_track", { path, trackId, direction }, options)),
 	/**  Drops the user's changes to one track (`trackId`) or to the whole file (`null`). */
 	revertEdits: (path: string, trackId: number | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("revert_edits", { path, trackId }, options)),
+	/**
+	 *  Every other listed file and whether it has the same tracks as `path`, so the user's changes
+	 *  to `path` can be applied there (D62).
+	 */
+	sameTracks: (path: string, options?: InvokeOptions) => typedError<LayoutCheck_Serialize[], AppError>(__TAURI_INVOKE("same_tracks", { path }, options)),
+	/**
+	 *  Applies the user's changes to `source` to the `targets` with the same tracks (D62); they
+	 *  replace the changes made there. A target in a remux is left out, like every other that no
+	 *  longer fits; the new proposals arrive with `LibraryChanged`.
+	 */
+	applyEdits: (source: string, targets: string[], options?: InvokeOptions) => typedError<EditsApplied, AppError>(__TAURI_INVOKE("apply_edits", { source, targets }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -401,6 +412,13 @@ export type Decision_Serialize = {
 	source: ReasonSource | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
+};
+
+/**  What applying changes to other files did (D62). */
+export type EditsApplied = {
+	applied: number,
+	/**  Files left out, with the reason. */
+	skipped: SkippedPath[],
 };
 
 export type EntryKind = "directory" | "video" | "subtitle" | "archive" | "other";
@@ -768,6 +786,23 @@ export type LanguageRef = { code: LanguageTag } |
  *  upper case (`BR`, `419`); other subtags in lower case.
  */
 export type LanguageTag = string;
+
+/**  Whether another listed file has the same tracks as the one whose changes are applied (D62). */
+export type LayoutCheck = LayoutCheck_Serialize | LayoutCheck_Deserialize;
+
+/**  Whether another listed file has the same tracks as the one whose changes are applied (D62). */
+export type LayoutCheck_Deserialize = {
+	path: string,
+	/**  Why the changes cannot be applied there; `None` when the tracks are the same. */
+	difference?: string | null,
+};
+
+/**  Whether another listed file has the same tracks as the one whose changes are applied (D62). */
+export type LayoutCheck_Serialize = {
+	path: string,
+	/**  Why the changes cannot be applied there; `None` when the tracks are the same. */
+	difference: string | null,
+};
 
 /**  Sent after every change of the file list, with the complete list. */
 export type LibraryChanged = LibraryChanged_Serialize | LibraryChanged_Deserialize;

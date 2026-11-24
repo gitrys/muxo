@@ -59,7 +59,7 @@
 ## Nach dem MVP
 
 - [x] ta_01 UX-Flows prüfen (Ergebnis: `audit/2026-11-22_ta01_ux-flows.md`)
-  - [x] Punkte 1, 2, 3, 5 umgesetzt (D35); offen: 4 (Spuränderungen übertragen), 6, 7
+  - [x] Punkte 1, 2, 3, 5 umgesetzt (D35), 4 (Spuränderungen übertragen, D62); offen: 6, 7
 - [x] ta_06 Code-Architektur-Audit (Ergebnis: `audit/2026-11-22_ta06_code-architektur.md`; keine P0/P1, alle Punkte B1–B9 umgesetzt)
   - [x] B1, B2, B4, B9; B3; B5, B7, B8; B6
 - [x] ta_07 Performance-Check (Ergebnis: `audit/2026-11-22_ta07_performance.md`; P1-a und P2-a umgesetzt, D36; Messung danach: dieselben 420 Dateien in 6,9 s statt 16,3 s)

@@ -7,6 +7,7 @@ import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
 import { QuickEditDialog, type FileMenuActions } from "@/components/file-list-menu";
+import { ApplyEditsDialog } from "@/components/apply-edits-dialog";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
@@ -148,6 +149,9 @@ export default function App() {
     const season = findSeason(files, seasonId, (f) => isRemuxing(remuxOfFile(f)));
     if (season !== null && subtitles.length > 0) setSeasonAdd({ season, subtitles });
   }
+  // The file whose changes go to files with the same tracks (D62); null while its dialog is closed.
+  const [applyFrom, setApplyFrom] = useState<string | null>(null);
+  const applySource = applyFrom === null ? null : (files.find((f) => f.path === applyFrom) ?? null);
   // The folder sidebar adds without dragging (D44): menu, Enter, Alt+Enter, "Add this folder".
   const sidebarTargets: SidebarTargets = {
     files: files.map((f) => ({ path: f.path, name: f.name, locked: isRemuxing(remuxOfFile(f)) })),
@@ -179,6 +183,7 @@ export default function App() {
     editTrack: library.editTrack,
     moveTrack: (path, trackId, direction) => void library.moveTrack(path, trackId, direction),
     revertEdits: (path, trackId) => void library.revertEdits(path, trackId),
+    applyEditsToOthers: setApplyFrom,
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),
@@ -433,6 +438,19 @@ export default function App() {
             onDrop={applyDrop}
             menu={fileMenuActions}
           />
+          {applySource !== null && (
+            <ApplyEditsDialog
+              source={applySource}
+              files={files}
+              isLocked={(f) => isRemuxing(remuxOfFile(f))}
+              onCancel={() => setApplyFrom(null)}
+              onApply={(targets) => {
+                setApplyFrom(null);
+                const changes = applySource.status.status === "ready" ? applySource.status.proposal.editCount : 0;
+                void library.applyEdits(applySource.path, targets, changes);
+              }}
+            />
+          )}
           {seasonAdd !== null && (
             <SeasonSubtitlesDialog
               season={seasonAdd.season}

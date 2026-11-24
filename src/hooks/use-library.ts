@@ -12,6 +12,7 @@ import {
   type TrackChange_Deserialize,
 } from "@/bindings";
 import { mergeAdded } from "@/lib/season-subtitles";
+import { describeApplied } from "@/lib/same-tracks";
 import { showToast } from "@/lib/toasts";
 
 const EMPTY: LibrarySnapshot_Serialize = { files: [], warning: null, rulesNotice: null, newUnnamed: [] };
@@ -266,6 +267,21 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Applies the changes to `source` (`changes` of them) to `targets` with the same tracks (D62). */
+  const applyEdits = useCallback(async (source: string, targets: string[], changes: number) => {
+    setError(null);
+    try {
+      const result = await commands.applyEdits(source, targets);
+      if (result.status === "ok") {
+        showToast(describeApplied(result.data, changes), result.data.skipped.length > 0 ? "warning" : "info");
+      } else {
+        setError(result.error.message);
+      }
+    } catch (e: unknown) {
+      setError(`Applying the changes failed: ${String(e)}`);
+    }
+  }, []);
+
   /** Adds subtitle files to the file `path` (D34): chosen in the dialog, copied and read by the backend. */
   /** Adds subtitle files to the listed file `path` (D34): from the dialog or dragged from the sidebar (D43). */
   const addSubtitleFiles = useCallback(async (path: string, files: string[]) => {
@@ -375,6 +391,7 @@ export function useLibrary() {
     editTrack,
     moveTrack,
     revertEdits,
+    applyEdits,
     revealFile,
     addSubtitles,
     addSubtitleFiles,

@@ -17,7 +17,7 @@ use muxo_core::folders::{
 };
 use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
-use muxo_core::library::{self, Library, LibrarySnapshot};
+use muxo_core::library::{self, EditsApplied, LayoutCheck, Library, LibrarySnapshot};
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::quick_edit::{self, QuickEditKind};
@@ -645,6 +645,51 @@ fn revert_edits(
     library::lock(&library).revert_edits(&path, track_id)?;
     send_library(&app);
     Ok(())
+}
+
+/// Every other listed file and whether it has the same tracks as `path`, so the user's changes
+/// to `path` can be applied there (D62).
+#[tauri::command]
+#[specta::specta]
+fn same_tracks(
+    library: State<'_, SharedLibrary>,
+    path: String,
+) -> Result<Vec<LayoutCheck>, AppError> {
+    library::lock(&library).same_tracks(&path)
+}
+
+/// Applies the user's changes to `source` to the `targets` with the same tracks (D62); they
+/// replace the changes made there. A target in a remux is left out, like every other that no
+/// longer fits; the new proposals arrive with `LibraryChanged`.
+#[tauri::command]
+#[specta::specta]
+fn apply_edits(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    source: String,
+    targets: Vec<String>,
+) -> Result<EditsApplied, AppError> {
+    let mut locked = Vec::new();
+    let mut free = Vec::new();
+    for target in targets {
+        match jobs.ensure_not_remuxing(&target) {
+            Ok(()) => free.push(target),
+            Err(e) => locked.push(SkippedPath {
+                path: target,
+                reason: match e {
+                    AppError::InvalidState(_) => "Waits for or is in a remux".to_owned(),
+                    other => other.to_string(),
+                },
+            }),
+        }
+    }
+    let mut outcome = library::lock(&library).apply_edits(&source, &free)?;
+    outcome.skipped.extend(locked);
+    if outcome.applied > 0 {
+        send_library(&app);
+    }
+    Ok(outcome)
 }
 
 /// Shows a listed file in the system's file manager.
@@ -1771,6 +1816,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             edit_track,
             move_track,
             revert_edits,
+            same_tracks,
+            apply_edits,
             rules,
             set_rules,
             reset_rules,

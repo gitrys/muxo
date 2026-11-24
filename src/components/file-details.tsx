@@ -99,6 +99,8 @@ export type FileActions = {
   editTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   moveTrack: (path: string, trackId: number, direction: MoveDirection) => void;
   revertEdits: (path: string, trackId: number | null) => void;
+  /** Applies the file's changes to files with the same tracks, chosen in a dialog (D62). */
+  applyEditsToOthers: (path: string) => void;
   reanalyze: (path: string) => void;
   reveal: (path: string) => void;
   remove: (path: string) => void;
@@ -291,6 +293,7 @@ export function FileDetails({
         onEdit={(trackId, change) => actions.editTrack(file.path, trackId, change)}
         onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
         onRevert={(trackId) => actions.revertEdits(file.path, trackId)}
+        onApplyToOthers={() => actions.applyEditsToOthers(file.path)}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
@@ -320,6 +323,7 @@ type FileContentProps = {
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onMove: (trackId: number, direction: MoveDirection) => void;
   onRevert: (trackId: number | null) => void;
+  onApplyToOthers: () => void;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   reveal: number | null;
@@ -335,6 +339,7 @@ function FileContent({
   onEdit,
   onRevert,
   onMove,
+  onApplyToOthers,
   onRemoveExternal,
   onOpenSource,
   reveal,
@@ -392,6 +397,7 @@ function FileContent({
           onChange={onEdit}
           onRevert={onRevert}
           onMove={onMove}
+          onApplyToOthers={onApplyToOthers}
           locked={locked}
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}

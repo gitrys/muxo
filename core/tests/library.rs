@@ -1244,3 +1244,110 @@ fn a_listed_file_is_found_without_copying_the_list() {
     assert!(library.file("not listed.mkv").is_none());
     assert_eq!(library.files().len(), files.len());
 }
+
+#[test]
+fn changes_apply_to_files_with_the_same_tracks_only() {
+    // a.mkv and b.mkv: the same film twice; fr.mkv: other languages; late.mkv: not analysed.
+    let dir = TempDir::new("library-apply-edits");
+    let media = dir.0.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let [a, b, fr, late] = ["a.mkv", "b.mkv", "fr.mkv", "late.mkv"].map(|name| media.join(name));
+    fs::copy(fixture("movies/test-de-movie.mkv"), &a).unwrap();
+    fs::copy(fixture("movies/test-de-movie.mkv"), &b).unwrap();
+    fs::copy(fixture("movies/test-fr-movie.mkv"), &fr).unwrap();
+    fs::copy(fixture("movies/test-de-movie.mkv"), &late).unwrap();
+    add_and_analyze(&dir.0, &[a.clone(), b.clone(), fr.clone()]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    library.add_pending(vec![late.clone()]);
+
+    // Without changes there is nothing to apply.
+    assert!(matches!(
+        library.same_tracks(&key(&a)),
+        Err(AppError::InvalidState(_))
+    ));
+    library
+        .edit_track(&key(&a), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&key(&a), 0, TrackChange::Name(Some("Film A".to_owned())))
+        .unwrap();
+    library
+        .edit_track(&key(&a), 1, TrackChange::Name(Some("Deutsch".to_owned())))
+        .unwrap();
+    assert_eq!(edit_count(&library, &a), 3);
+    // b has a change of its own, which the applied ones replace.
+    library
+        .edit_track(&key(&b), 5, TrackChange::Default(Some(false)))
+        .unwrap();
+
+    let checks = library.same_tracks(&key(&a)).unwrap();
+    let difference = |path: &Path| {
+        checks
+            .iter()
+            .find(|c| c.path == key(path))
+            .unwrap()
+            .difference
+            .clone()
+    };
+    assert_eq!(checks.len(), 3, "every other file, not a itself");
+    assert_eq!(difference(&b), None);
+    assert!(difference(&fr).is_some_and(|d| d.contains("instead of")));
+    assert_eq!(difference(&late).as_deref(), Some("Not analysed yet"));
+
+    let outcome = library
+        .apply_edits(&key(&a), &[key(&a), key(&b), key(&fr), key(&late)])
+        .unwrap();
+    assert_eq!(outcome.applied, 1);
+    let skipped: Vec<&str> = outcome.skipped.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(skipped, [key(&fr), key(&late)]);
+    assert_eq!(edit_count(&library, &fr), 0);
+
+    // The video track's name stays the file's own; keep and the audio name came over.
+    let proposal = proposal_of(&library, &b);
+    assert_eq!(proposal.edit_count, 2);
+    let track = |id: u32| proposal.tracks.iter().find(|t| t.id == id).unwrap().clone();
+    assert!(track(2).keep && track(2).keep_manual);
+    assert!(!track(5).default.manual, "b's own change was replaced");
+    assert_ne!(track(0).name.value.as_deref(), Some("Film A"));
+    assert_eq!(track(1).name.value.as_deref(), Some("Deutsch"));
+    drop(library);
+
+    // Saved, and each file is reverted by itself.
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(edit_count(&library, &b), 2);
+    library.revert_edits(&key(&b), None).unwrap();
+    assert_eq!(edit_count(&library, &b), 0);
+    assert_eq!(edit_count(&library, &a), 3);
+}
+
+#[test]
+fn an_applied_change_the_rules_give_there_anyway_is_dropped() {
+    let dir = TempDir::new("library-apply-given");
+    let media = dir.0.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let [a, b] = ["a.mkv", "b.mkv"].map(|name| media.join(name));
+    fs::copy(fixture("movies/test-de-movie.mkv"), &a).unwrap();
+    fs::copy(fixture("movies/test-de-movie.mkv"), &b).unwrap();
+    add_and_analyze(&dir.0, &[a.clone(), b.clone()]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    // In b English is the original, so the rules keep its English audio track (2) by themselves.
+    library.set_original_language(&[key(&b)], Some(lang("en")));
+    let kept_in_b = |library: &Library| {
+        proposal_of(library, &b)
+            .tracks
+            .iter()
+            .find(|t| t.id == 2)
+            .unwrap()
+            .keep
+    };
+    assert!(kept_in_b(&library));
+    library
+        .edit_track(&key(&a), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    assert_eq!(edit_count(&library, &a), 1);
+
+    let outcome = library.apply_edits(&key(&a), &[key(&b)]).unwrap();
+    assert_eq!(outcome.applied, 1);
+    assert!(kept_in_b(&library));
+    assert_eq!(edit_count(&library, &b), 0, "no change of the user's in b");
+}

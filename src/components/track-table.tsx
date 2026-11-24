@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   CircleAlert,
+  CopyPlus,
   FilePlus,
   FileQuestion,
   Film,
@@ -105,6 +106,8 @@ type TrackTableProps = {
   onRevert: (trackId: number | null) => void;
   /** Moves a kept track one place within its kind. */
   onMove: (trackId: number, direction: MoveDirection) => void;
+  /** Opens the dialog that applies the changes to files with the same tracks (D62). */
+  onApplyToOthers?: () => void;
   /** While the file waits for or is in a remux (Inventar 3.10): shown, but not usable. */
   locked?: boolean;
   /** The removed tracks start collapsed (setting, D32); a click on their group toggles them. */
@@ -138,6 +141,7 @@ export function TrackTable({
   onChange,
   onRevert,
   onMove,
+  onApplyToOthers,
   locked = false,
   removedCollapsed = false,
   flagStyle = "letters",
@@ -226,7 +230,7 @@ export function TrackTable({
     // it says why (FileRemuxNotice).
     <FlagStyleContext.Provider value={flagStyle}>
     <div className={cn("flex min-w-fit flex-col", locked && "opacity-60")} inert={locked}>
-      <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} />
+      <ProposalSummary proposal={proposal} onRevertAll={() => onRevert(null)} onApplyToOthers={onApplyToOthers} />
       <div
         role="table"
         aria-label={`Tracks of ${fileName}`}
@@ -330,7 +334,15 @@ function TableHeader() {
  * Which profile applies, warnings and the user's changes. The original language and where it
  * comes from stand in the row above (D40).
  */
-function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Serialize; onRevertAll: () => void }) {
+function ProposalSummary({
+  proposal,
+  onRevertAll,
+  onApplyToOthers,
+}: {
+  proposal: Proposal_Serialize;
+  onRevertAll: () => void;
+  onApplyToOthers?: () => void;
+}) {
   return (
     <div className="flex flex-col gap-1 border-b px-4 py-2 text-xs">
       <p>
@@ -359,6 +371,18 @@ function ProposalSummary({ proposal, onRevertAll }: { proposal: Proposal_Seriali
           <RotateCcw aria-hidden />
           Revert all changes
         </Button>
+        {onApplyToOthers && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-xs"
+            disabled={proposal.editCount === 0}
+            onClick={onApplyToOthers}
+          >
+            <CopyPlus aria-hidden />
+            Apply to other files…
+          </Button>
+        )}
         <TrackLegend />
       </p>
     </div>

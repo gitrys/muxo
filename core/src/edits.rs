@@ -68,6 +68,9 @@ pub enum MoveDirection {
     Down,
 }
 
+/// Makes the change of one flag from its value.
+type SetFlag = fn(Option<bool>) -> TrackChange;
+
 /// What the user set for one track; `None` follows the proposal.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -121,6 +124,31 @@ impl TrackEdits {
             + usize::from(self.name.is_some());
         set as u32
     }
+
+    /// The values the user set, each as the change that sets it.
+    fn changes(&self) -> Vec<TrackChange> {
+        let flags: [(Option<bool>, SetFlag); 7] = [
+            (self.keep, TrackChange::Keep),
+            (self.default, TrackChange::Default),
+            (self.forced, TrackChange::Forced),
+            (self.hearing_impaired, TrackChange::HearingImpaired),
+            (self.commentary, TrackChange::Commentary),
+            (self.original, TrackChange::Original),
+            (self.enabled, TrackChange::Enabled),
+        ];
+        let mut changes: Vec<TrackChange> = flags
+            .into_iter()
+            .filter(|(value, _)| value.is_some())
+            .map(|(value, make)| make(value))
+            .collect();
+        if let Some(language) = &self.language {
+            changes.push(TrackChange::Language(Some(language.clone())));
+        }
+        if let Some(name) = &self.name {
+            changes.push(TrackChange::Name(Some(name.clone())));
+        }
+        changes
+    }
 }
 
 /// What identifies a track across analyses: if any of it differs, edits no longer fit.
@@ -146,6 +174,69 @@ fn fingerprint(tracks: &[Track]) -> Vec<TrackPrint> {
             language_ietf: t.language_ietf.clone(),
         })
         .collect()
+}
+
+/// "audio tracks", "1 video track": the kind in words for a count.
+fn kind_words(kind: TrackKind, count: usize) -> String {
+    let word = match kind {
+        TrackKind::Video => "video track",
+        TrackKind::Audio => "audio track",
+        TrackKind::Subtitles => "subtitle track",
+        TrackKind::Other => "other track",
+    };
+    if count == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{count} {word}s")
+    }
+}
+
+/// Why `other` does not have the same tracks as `tracks`, in the sense of [`FileEdits::fits`]
+/// (D62): the first difference, said of `other`; `None` for the same tracks. Only the files' own
+/// tracks count, as for the fingerprint.
+pub fn layout_difference(tracks: &[Track], other: &[Track]) -> Option<String> {
+    let (mine, theirs) = (fingerprint(tracks), fingerprint(other));
+    if mine == theirs {
+        return None;
+    }
+    for kind in [
+        TrackKind::Video,
+        TrackKind::Audio,
+        TrackKind::Subtitles,
+        TrackKind::Other,
+    ] {
+        let count = |prints: &[TrackPrint]| prints.iter().filter(|t| t.kind == kind).count();
+        let (expected, found) = (count(&mine), count(&theirs));
+        if expected != found {
+            return Some(format!("{} instead of {expected}", kind_words(kind, found)));
+        }
+    }
+    for (i, (a, b)) in mine.iter().zip(&theirs).enumerate() {
+        if a.id != b.id || a.kind != b.kind {
+            return Some("The tracks are in another order".to_owned());
+        }
+        // "Audio track 2": counted within its kind, as the table shows them.
+        let n = mine[..=i].iter().filter(|t| t.kind == a.kind).count();
+        let which = match a.kind {
+            TrackKind::Video => format!("Video track {n}"),
+            TrackKind::Audio => format!("Audio track {n}"),
+            TrackKind::Subtitles => format!("Subtitle track {n}"),
+            TrackKind::Other => format!("Other track {n}"),
+        };
+        if a.codec != b.codec {
+            return Some(format!("{which}: {} instead of {}", b.codec, a.codec));
+        }
+        let shown = |p: &TrackPrint| {
+            p.language_ietf
+                .clone()
+                .or_else(|| p.language.clone())
+                .unwrap_or_else(|| "no language".to_owned())
+        };
+        if a.language != b.language || a.language_ietf != b.language_ietf {
+            return Some(format!("{which}: {} instead of {}", shown(b), shown(a)));
+        }
+    }
+    Some("Other tracks".to_owned())
 }
 
 /// All changes to one file.
@@ -242,6 +333,44 @@ impl FileEdits {
     /// True if the changes were made on tracks like `tracks` (or there are none).
     pub fn fits(&self, tracks: &[Track]) -> bool {
         self.is_empty() || self.fingerprint == fingerprint(tracks)
+    }
+
+    /// The changes for another file with the same tracks (D62), or why its tracks differ
+    /// ([`layout_difference`]). Left out: changes to added subtitle files (D34), which belong to
+    /// this file only, and names of video tracks, which name this one film or episode.
+    pub fn copy_to(&self, tracks: &[Track], other: &[Track]) -> Result<FileEdits, String> {
+        if let Some(difference) = layout_difference(tracks, other) {
+            return Err(difference);
+        }
+        let own = |id: &u32| tracks.iter().any(|t| t.id == *id && t.is_own());
+        let video = |id: &u32| {
+            tracks
+                .iter()
+                .any(|t| t.id == *id && t.kind == TrackKind::Video)
+        };
+        let mut copy = FileEdits::default();
+        for (id, edits) in self.tracks.iter().filter(|(id, _)| own(id)) {
+            let mut edits = edits.clone();
+            if video(id) {
+                edits.name = None;
+            }
+            if edits.count() > 0 {
+                copy.tracks.insert(*id, edits);
+            }
+        }
+        copy.order = self.order.iter().copied().filter(|id| own(id)).collect();
+        if !copy.is_empty() {
+            copy.fingerprint = fingerprint(other);
+        }
+        Ok(copy)
+    }
+
+    /// Every value the user set, as (track ID, the change that sets it).
+    pub fn changes(&self) -> Vec<(u32, TrackChange)> {
+        self.tracks
+            .iter()
+            .flat_map(|(id, edits)| edits.changes().into_iter().map(move |c| (*id, c)))
+            .collect()
     }
 
     /// The form stored in the database; `None` when there are no changes.
@@ -354,6 +483,77 @@ mod tests {
         renamed[1].name = Some("English".to_owned());
         renamed[1].flags.default = true;
         assert!(edits.fits(&renamed));
+    }
+
+    #[test]
+    fn a_layout_difference_is_named() {
+        assert_eq!(layout_difference(&tracks(), &tracks()), None);
+        let mut renamed = tracks();
+        renamed[1].name = Some("English".to_owned());
+        assert_eq!(layout_difference(&tracks(), &renamed), None);
+
+        let mut one_more = tracks();
+        one_more.push(track(2, TrackKind::Audio, "ger"));
+        assert_eq!(
+            layout_difference(&tracks(), &one_more).as_deref(),
+            Some("2 audio tracks instead of 1")
+        );
+        let mut german = tracks();
+        german[1].language = Some("ger".to_owned());
+        assert_eq!(
+            layout_difference(&tracks(), &german).as_deref(),
+            Some("Audio track 1: ger instead of eng")
+        );
+        let mut aac = tracks();
+        aac[1].codec = "AAC".to_owned();
+        assert_eq!(
+            layout_difference(&tracks(), &aac).as_deref(),
+            Some("Audio track 1: AAC instead of AC-3")
+        );
+        let swapped = vec![
+            track(0, TrackKind::Audio, "eng"),
+            track(1, TrackKind::Video, "und"),
+        ];
+        assert_eq!(
+            layout_difference(&tracks(), &swapped).as_deref(),
+            Some("The tracks are in another order")
+        );
+    }
+
+    #[test]
+    fn a_copy_leaves_out_video_names_and_added_subtitles() {
+        let mut source = tracks();
+        let mut added = track(2, TrackKind::Subtitles, "ger");
+        added.external = Some(crate::mkvmerge::ExternalSource {
+            path: "copy.srt".to_owned(),
+            file_name: "Film.de.srt".to_owned(),
+            source_id: 0,
+            charset: None,
+            missing: false,
+        });
+        source.push(added);
+        let mut edits = FileEdits::default();
+        edits.change(&source, 0, TrackChange::Name(Some("Film".to_owned())));
+        edits.change(&source, 0, TrackChange::Default(Some(true)));
+        edits.change(&source, 1, TrackChange::Name(Some("English".to_owned())));
+        edits.change(&source, 2, TrackChange::Forced(Some(true)));
+
+        let copy = edits.copy_to(&source, &tracks()).unwrap();
+        assert_eq!(
+            copy.track(0).map(|t| (t.name.clone(), t.default)),
+            Some((None, Some(true)))
+        );
+        assert_eq!(
+            copy.track(1).and_then(|t| t.name.clone()).as_deref(),
+            Some("English")
+        );
+        assert_eq!(copy.track(2), None);
+        assert_eq!(copy.count(), 2);
+        assert!(copy.fits(&tracks()));
+
+        let mut german = tracks();
+        german[1].language = Some("ger".to_owned());
+        assert!(edits.copy_to(&source, &german).is_err());
     }
 
     #[test]
