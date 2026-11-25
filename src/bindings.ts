@@ -446,6 +446,11 @@ export type Appearance_Deserialize = {
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle?: FlagStyle,
+	/**
+	 *  What a link opens is framed for a moment (D74). Missing in looks saved before, which then
+	 *  have it on.
+	 */
+	highlightLinks?: boolean,
 };
 
 /**  The look of the app (D32). */
@@ -463,6 +468,11 @@ export type Appearance_Serialize = {
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle: FlagStyle,
+	/**
+	 *  What a link opens is framed for a moment (D74). Missing in looks saved before, which then
+	 *  have it on.
+	 */
+	highlightLinks: boolean,
 };
 
 export type AudioSlot = {

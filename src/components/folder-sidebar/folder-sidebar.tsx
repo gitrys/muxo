@@ -52,6 +52,7 @@ import type { FolderSidebarState } from "@/hooks/use-folder-sidebar";
 import { useSubtitleSuggestions } from "@/hooks/use-subtitle-suggestions";
 import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries, opensLikeFolder } from "@/lib/folder-sidebar";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
+import { OWN_MOUSE_HISTORY } from "@/hooks/use-mouse-history";
 import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
 import { openFileProblem, orderedTargets, type SubtitleTarget } from "@/lib/sidebar-subtitles";
 import { entryStatus, type SidebarStatus } from "@/lib/sidebar-status";
@@ -436,6 +437,8 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
       aria-label="Folders"
       style={{ width }}
       className={cn("relative flex min-h-0 shrink-0 flex-col border-r bg-card", hidden && "hidden")}
+      // The side buttons go through its folders here, not through the app's links (D74).
+      {...{ [OWN_MOUSE_HISTORY]: "" }}
       onMouseDown={(e) => {
         if (e.button === MOUSE_BACK || e.button === MOUSE_FORWARD) e.preventDefault();
       }}

@@ -1,19 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackProposal_Serialize } from "@/bindings";
-import { returnPath, revealedStart } from "./linked";
-
-const point = { path: "/films/a.mkv", name: "a.mkv", trackId: 3 };
-
-describe("returnPath", () => {
-  it("goes back to the file while it is listed", () => {
-    expect(returnPath(point, ["/films/b.mkv", "/films/a.mkv"])).toBe("/films/a.mkv");
-  });
-
-  it("goes back to nothing when the file left the list or no link was followed", () => {
-    expect(returnPath(point, ["/films/b.mkv"])).toBeNull();
-    expect(returnPath(null, ["/films/a.mkv"])).toBeNull();
-  });
-});
+import { revealedStart } from "./linked";
 
 describe("revealedStart", () => {
   const tracks = [

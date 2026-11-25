@@ -11,6 +11,7 @@ import {
   subscribeSystemDark,
   systemDark,
 } from "@/lib/theme";
+import { setLinkFrames } from "@/lib/linked";
 import { ZOOM, nextZoom, type ZoomDirection } from "@/lib/zoom";
 import { resolveLook } from "@/themes";
 import { useBackendValue } from "./use-backend-value";
@@ -36,6 +37,9 @@ export function useAppearance() {
     cacheLook(look);
     applyLook(look);
   }, [scheme, font, radius, pills]);
+  // Whether link targets are framed (D74); on until the setting is read.
+  const highlightLinks = appearance.value?.highlightLinks ?? true;
+  useEffect(() => setLinkFrames(highlightLinks), [highlightLinks]);
   // What shows now: for "system" it follows the system, also when it changes later.
   const dark = isDark(theme, useSyncExternalStore(subscribeSystemDark, systemDark));
 

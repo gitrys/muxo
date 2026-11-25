@@ -251,6 +251,10 @@ fn appearance_and_window_survive_a_restart() {
     );
     assert_eq!(settings.appearance().flag_style, FlagStyle::Letters);
     assert_eq!(settings.appearance().zoom, 100);
+    assert!(
+        settings.appearance().highlight_links,
+        "link targets framed by default (D74)"
+    );
     assert_eq!(settings.window(), None);
 
     let look = Appearance {
@@ -266,6 +270,7 @@ fn appearance_and_window_survive_a_restart() {
         zoom: 115,
         removed_tracks: RemovedTracks::Collapsed,
         flag_style: FlagStyle::Words,
+        highlight_links: false,
     };
     settings.set_appearance(look).unwrap();
 
@@ -311,8 +316,9 @@ fn appearance_and_window_survive_a_restart() {
         r#""cascadia-mono""#
     );
 
-    // A look saved before the flag style (D42), the colour scheme (D70), the custom look (D71) and
-    // the zoom (D72) keeps its values, shows letters and the default colours, custom off, 100 %.
+    // A look saved before the flag style (D42), the colour scheme (D70), the custom look (D71),
+    // the zoom (D72) and the link frames (D74) keeps its values, shows letters and the default
+    // colours, custom off, 100 %, link targets framed.
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -330,6 +336,7 @@ fn appearance_and_window_survive_a_restart() {
             zoom: 100,
             removed_tracks: RemovedTracks::Collapsed,
             flag_style: FlagStyle::Letters,
+            highlight_links: true,
         }
     );
 

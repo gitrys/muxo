@@ -10,19 +10,54 @@ export const LINKED_MS = 2000;
 export const LINKED_FRAME =
   "motion-safe:transition-shadow motion-safe:duration-700 data-[linked]:ring-2 data-[linked]:ring-primary";
 
-/** Frames `element` for `LINKED_MS`, so the eye finds what a link opened. */
+/** Whether link targets are framed (setting "Highlight link targets", D74); on until read. */
+let framesOn = true;
+
+/** Switches the frame of link targets on or off, as the appearance setting says. */
+export function setLinkFrames(on: boolean) {
+  framesOn = on;
+}
+
+/** Frames `element` for `LINKED_MS`, so the eye finds what a link opened; not if switched off. */
 export function markLinked(element: HTMLElement) {
+  if (!framesOn) return;
   element.setAttribute("data-linked", "");
   window.setTimeout(() => element.removeAttribute("data-linked"), LINKED_MS);
 }
 
-/** Where a link into the settings came from: the track of a file, to go back to (D54 addendum). */
-export type ReturnPoint = { path: string; name: string; trackId: number };
+/** How long a section opened by a link stays at the top while its page still builds (D54). */
+const SETTLE_MS = 1000;
 
-/** The file to go back to, if it is still in the list; else going back only shows Main. */
-export function returnPath(point: ReturnPoint | null, paths: readonly string[]): string | null {
-  return point !== null && paths.includes(point.path) ? point.path : null;
+/** What the user does to take over the scrolling; any of them ends `keepAtTop`. */
+const USER_INPUT = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+
+/**
+ * Scrolls `section` to the top, frames it, and keeps it there for a moment: a part of the page
+ * above it that loads later (e.g. a preview) would push it down otherwise. Ends after `SETTLE_MS`
+ * or as soon as the user scrolls, types or clicks.
+ */
+export function keepAtTop(section: HTMLElement) {
+  const scroll = () => section.scrollIntoView({ block: "start" });
+  scroll();
+  markLinked(section);
+  const page = section.parentElement;
+  if (!page || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(scroll);
+  observer.observe(page);
+  const stop = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const type of USER_INPUT) window.removeEventListener(type, stop, true);
+  };
+  const timer = setTimeout(stop, SETTLE_MS);
+  for (const type of USER_INPUT) window.addEventListener(type, stop, { capture: true, passive: true });
 }
+
+/**
+ * Where a link at a track came from: the track of a file, to go back to (D54 addendum). Going back
+ * shows it only while the file is still listed (`goTo` in App.tsx, D74).
+ */
+export type ReturnPoint = { path: string; name: string; trackId: number };
 
 /**
  * How the track table starts when the user comes back to `trackId`: that row open, and the group

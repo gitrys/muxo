@@ -218,6 +218,14 @@ pub struct Appearance {
     /// Missing in looks saved before D42, which then show letters.
     #[serde(default)]
     pub flag_style: FlagStyle,
+    /// What a link opens is framed for a moment (D74). Missing in looks saved before, which then
+    /// have it on.
+    #[serde(default = "default_highlight_links")]
+    pub highlight_links: bool,
+}
+
+fn default_highlight_links() -> bool {
+    true
 }
 
 impl Default for Appearance {
@@ -229,6 +237,7 @@ impl Default for Appearance {
             zoom: ZOOM_DEFAULT,
             removed_tracks: RemovedTracks::default(),
             flag_style: FlagStyle::default(),
+            highlight_links: default_highlight_links(),
         }
     }
 }

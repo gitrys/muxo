@@ -22,6 +22,7 @@ import {
   Play,
   Redo2,
   RotateCcw,
+  Settings2,
   Trash2,
   TriangleAlert,
   Undo2,
@@ -45,6 +46,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -147,6 +149,8 @@ type TrackTableProps = {
   onRemoveExternal?: (trackId: number) => void;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
   onOpenSource?: (source: ReasonSource, trackId: number) => void;
+  /** Follows a link at a track to another part of the app (D74); without it no such links. */
+  onLink?: (link: TrackLink, trackId: number) => void;
   /**
    * The track the user comes back to from a link (D54 addendum): its row starts open, is scrolled
    * into view and framed for a moment; `onRevealed` says it was shown.
@@ -154,6 +158,12 @@ type TrackTableProps = {
   reveal?: number | null;
   onRevealed?: () => void;
 };
+
+/**
+ * Links at a track to another part of the app (D74): mpv in the Tools view (from the play button
+ * while mpv is missing), and the rules of "without HI" (from the subtitle menu).
+ */
+export type TrackLink = "mpv" | "hiRules";
 
 type Field = "name" | "language";
 
@@ -182,6 +192,7 @@ export function TrackTable({
   flagStyle = "letters",
   onRemoveExternal,
   onOpenSource,
+  onLink,
   reveal = null,
   onRevealed,
 }: TrackTableProps) {
@@ -237,6 +248,7 @@ export function TrackTable({
         rows={changeRows(track, p, position, proposal.profileIndex)}
         profileName={proposal.profile}
         onOpenSource={onOpenSource && ((source) => onOpenSource(source, p.id))}
+        onLink={onLink && ((link) => onLink(link, p.id))}
         expanded={open.has(p.id)}
         editing={editing?.id === p.id ? editing.field : null}
         canMoveUp={canMove.up}
@@ -532,19 +544,36 @@ function TrackLegend() {
 
 /**
  * Plays the file with this subtitle track in mpv, in mpv's own window (D64). Blocked with the
- * reason in its tooltip while mpv is missing or the copy of an added subtitle is gone.
+ * reason in its tooltip while mpv is missing or the copy of an added subtitle is gone. While mpv
+ * is missing it leads to mpv in the Tools view instead, if `onShowMpv` is given (D74).
  */
 function PlayButton({
   track,
   blocked,
   onPlay,
+  onShowMpv,
 }: {
   track: Track_Serialize;
   blocked: string | null;
   onPlay: () => void;
+  onShowMpv?: () => void;
 }) {
   const why = blocked ?? (track.external?.missing ? "Muxo's copy of this subtitle is missing" : null);
   const label = `Play with subtitle track ${track.id} (mpv)`;
+  if (blocked !== null && onShowMpv) {
+    return (
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="h-6 w-6 text-muted-foreground opacity-50 hover:text-foreground hover:opacity-100"
+        aria-label={`${label}: ${blocked}. Show mpv in Tools`}
+        title={`${blocked}: click to show it in Tools`}
+        onClick={onShowMpv}
+      >
+        <Play className="size-3.5" aria-hidden />
+      </Button>
+    );
+  }
   return (
     <Button
       size="icon-sm"
@@ -565,7 +594,16 @@ function PlayButton({
  * text for the hearing impaired, or add that as a track (D66); blocked with the reason for an image
  * subtitle.
  */
-function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract: (mode: ExtractMode) => void }) {
+function SubtitleMenu({
+  track,
+  onExtract,
+  onHiRules,
+}: {
+  track: Track_Serialize;
+  onExtract: (mode: ExtractMode) => void;
+  /** Opens the rules of "without HI" in the settings (D74). */
+  onHiRules?: () => void;
+}) {
   const blocked = saveBlocked(track);
   return (
     <DropdownMenu>
@@ -590,6 +628,15 @@ function SubtitleMenu({ track, onExtract }: { track: Track_Serialize; onExtract:
         ))}
         {blocked !== null && (
           <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">{blocked}.</p>
+        )}
+        {onHiRules && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onHiRules}>
+              <Settings2 aria-hidden />
+              Rules for “without HI”…
+            </DropdownMenuItem>
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -668,6 +715,7 @@ type TrackRowProps = {
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
+  onLink?: (link: TrackLink) => void;
 };
 
 function TrackRow({
@@ -691,6 +739,7 @@ function TrackRow({
   onSync,
   profileName,
   onOpenSource,
+  onLink,
 }: TrackRowProps) {
   const columns = useColumns();
   const words = useContext(FlagStyleContext) === "words";
@@ -744,10 +793,15 @@ function TrackRow({
             <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
             {kind.label}
             {track.kind === "subtitles" && onPlay && (
-              <PlayButton track={track} blocked={playBlocked} onPlay={onPlay} />
+              <PlayButton
+                track={track}
+                blocked={playBlocked}
+                onPlay={onPlay}
+                onShowMpv={onLink && (() => onLink("mpv"))}
+              />
             )}
             {track.kind === "subtitles" && !track.external && onExtract && (
-              <SubtitleMenu track={track} onExtract={onExtract} />
+              <SubtitleMenu track={track} onExtract={onExtract} onHiRules={onLink && (() => onLink("hiRules"))} />
             )}
             {track.kind === "subtitles" && track.external && onSync && (
               <AddedSubtitleMenu track={track} onSync={onSync} />

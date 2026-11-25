@@ -6,7 +6,7 @@ import { ZOOM, zoomLimit, type ZoomDirection } from "@/lib/zoom";
 import { DEFAULT_SCHEME, SCHEMES } from "@/themes";
 import { CustomLookSettings } from "./custom-look-settings";
 import { CUSTOM_TILE, SchemePicker } from "./scheme-picker";
-import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+import { SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
@@ -188,6 +188,21 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
             label="Flags"
             disabled={busy}
             onChange={(flagStyle) => void appearance.save({ ...current, flagStyle })}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection title="Links">
+        <SettingRow
+          name="Highlight link targets"
+          hint="A link that opens another part of Muxo, such as the “Why” of a track or “Add a key”, frames what it opened for a moment, and the track again on the way back."
+          disabled={busy}
+          onReset={current.highlightLinks ? null : () => void appearance.save({ ...current, highlightLinks: true })}
+        >
+          <Switch
+            checked={current.highlightLinks}
+            label="Highlight link targets"
+            disabled={busy}
+            onChange={(highlightLinks) => void appearance.save({ ...current, highlightLinks })}
           />
         </SettingRow>
       </SettingsSection>

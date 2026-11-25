@@ -116,6 +116,11 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
       { keys: [["Ctrl", "Mouse wheel"]], description: "Zoom the interface in or out" },
       { keys: [["Ctrl", "+"], ["Ctrl", "−"]], description: "Zoom the interface in or out" },
       { keys: [["Ctrl", "0"]], description: "Zoom back to 100 %" },
+      // The links followed (D74), handled in use-mouse-history.ts; the folder sidebar has its own.
+      {
+        keys: [["Mouse back"], ["Mouse forward"]],
+        description: "Back to where a link was followed, and forward again (in the folder sidebar: its folders)",
+      },
     ],
   },
   {

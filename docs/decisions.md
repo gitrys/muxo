@@ -1113,3 +1113,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Gespeicherte Regeln mit mehreren Default-Slots einer Art behalten nur den ersten. Fand dieser Slot keinen Track, wurde bisher ein Track des nächsten Default-Slots Default, jetzt keiner. Die Standardregeln haben je Art genau einen Default-Slot und ändern sich nicht.
   - Tests: Rust (`the_check_keeps_one_default_slot_per_kind`, auch über gespeichertes JSON; `folded_profiles_are_tidied_and_survive_a_restart`), `rule-draft.test.ts` (Default exklusiv, Klappen, Umbenennen, Zusammenfassung).
   - Style-Guide: „Klappkarte“ neu.
+
+## D74 – Sprünge mit Rückweg, Maus Zurück/Vor, Rahmen für jedes Ziel, neue Links
+
+*2026-11-25*
+
+- **Entscheidung:**
+  - **Ein Weg für alle Sprünge:** Jeder Link in einen anderen Teil der App geht über `jump` in `App.tsx` (vorher setzten neun Stellen Seite und Tab je für sich). Ein Ort (`Place`, `src/lib/navigation.ts`) ist eine Settings-Seite mit Abschnitt, die Tools-Ansicht mit Karte, oder die Datei in Main mit Spur und offenem Dialog. Der Verlauf hat Zurück und Vor wie ein Browser (ein neuer Sprung nimmt das Vor), höchstens 20 Orte.
+  - **Zurück:** „Back to …“ über der Settings-Seite und der Tools-Ansicht und die Maustaste Zurück überall im Fenster; Vor mit der Maustaste Vor. Ausgenommen: die Ordnerleiste (ihr eigener Ordnerverlauf, D37) und solange ein Dialog oder Menü offen ist. Zurück zeigt die Datei wieder (falls noch in der Liste), rahmt die Spur, an der der Link stand, und öffnet den Dialog wieder, aus dem er kam („Original language“ → TMDB-Key, Sync-Dialog → Tools oder Optionen). Ein Tab von Hand gewählt beginnt neu, wie bisher. Die Settings-Ansicht hat keine eigene Behandlung der Maustaste mehr.
+  - **Jedes Ziel wird gerahmt:** neue Anker für TMDB › API key, Servers, Subtitle files › Remove text between und › Sync, die Karten der Tools-Ansicht (je Paket, mpv, 7-Zip); ohne passenden Abschnitt der Seitenkopf. „Show tools“ öffnet bei der ersten fehlenden Komponente, „Show rules“ bei der Regelseite.
+  - **Einstellung „Highlight link targets“** unter Appearance › Links, Standard an; ohne Feld (vor D74) an. Aus: kein Rahmen, Scrollen und Rückweg bleiben.
+  - **Neue Links:** Play-Knopf bei fehlendem mpv → mpv in Tools (der Knopf bleibt bedienbar, halb durchsichtig); Spurmenü „Rules for “without HI”…“ → Subtitle files › Remove text between; Sync-Dialog „Engine options…“ → Subtitle files › Sync und, bei fehlender Engine, „Show in Tools“ → ihr Paket. Bewusst nicht verlinkt: Zoom-Anzeige, Theme-Knopf, Erfolgsmeldungen. „Show log“ an Fehlermeldungen folgt mit dem Live-Log.
+- **Begründung:** Wunsch des Nutzers: aus einem Dialog zu einer Einstellung geleitet, führte kein Weg zurück, und nur der Link aus dem „Why“ rahmte sein Ziel.
+- **Folgen:**
+  - `keepAtTop` liegt jetzt in `linked.ts` (Settings und Tools-Ansicht); `returnPath` entfällt, `goTo` prüft die Liste selbst.
+  - Settings › Keyboard nennt Maus Zurück/Vor unter „Whole app“.
+  - Tests: `navigation.test.ts` (Zurück, Vor, mehrere Schritte, neuer Sprung nimmt Vor, Grenze, Namen); Rust (Standard an, alter Stand an, gespeichert aus). Maustasten, Dialoge und Rahmen sind nicht automatisch geprüft (kein DOM in den Tests).
+  - Style-Guide: „Sprungziel und Rückweg“ neu.
