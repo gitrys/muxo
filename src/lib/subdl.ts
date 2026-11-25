@@ -233,3 +233,38 @@ export function withRequests(account: SubdlAccount, requests: number): SubdlAcco
     requests: { ...account.requests, today, remaining: Math.max(0, account.requests.remaining - requests) },
   };
 }
+
+// --- Results table (D73) ------------------------------------------------------------------
+
+export interface ResultColumns {
+  /** "Same release": only when the search was for a listed file. */
+  fit: boolean;
+  episode: boolean;
+  fps: boolean;
+  /** The uploader's note. */
+  note: boolean;
+  /** Row download buttons: only when the search was for a listed file. */
+  actions: boolean;
+}
+
+/**
+ * The optional columns from *all* results of a search, so a filter never moves a column:
+ * Episode, FPS and Note only when a result has a value, Fit and the buttons only with a file.
+ */
+export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean): ResultColumns {
+  const all = groups.flatMap((g) => g.subtitles);
+  return {
+    fit: withFile,
+    episode: all.some((s) => episodeLabel(s) !== null),
+    fps: all.some((s) => Boolean(s.fps)),
+    note: all.some((s) => Boolean(s.comment?.trim())),
+    actions: withFile,
+  };
+}
+
+/** "Movie · 41 subtitles" next to the title; SubDL's type when it gives one. */
+export function titleLine(type: SubdlType | null, count: number): string {
+  const kind = type === "tv" ? "Series" : type === "movie" ? "Movie" : null;
+  const subtitles = `${count} subtitle${count === 1 ? "" : "s"}`;
+  return kind ? `${kind} · ${subtitles}` : subtitles;
+}

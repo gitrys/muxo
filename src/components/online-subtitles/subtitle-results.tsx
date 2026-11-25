@@ -1,101 +1,299 @@
-import type { SubdlLanguageGroup_Serialize as SubdlGroup, SubdlSubtitle_Serialize as SubdlSubtitle } from "@/bindings";
+import type { MouseEvent } from "react";
+import { Download, Loader2, Plus } from "lucide-react";
+import type { SubdlLanguageGroup_Serialize as SubdlGroup, SubdlSubtitle_Serialize as SubdlSubtitle, TakeMode } from "@/bindings";
 import { CodeBadge } from "@/components/original-language-picker";
-import { episodeLabel, hintSourceText } from "@/lib/subdl";
+import { Button } from "@/components/ui/button";
+import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
+import { episodeLabel, hintSourceText, type ResultColumns } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
-/** A flag the provider set ("HI"): filled. */
-export const SET_FLAG_PILL = "inline-flex items-center rounded-pill bg-muted px-1.5 text-2xs font-medium text-foreground/80";
+/**
+ * The results of the "Online subtitles" tab as a table (D73), built like the old app's and the
+ * track table: grid rows, a sticky head, a row per language group, the language as code badge.
+ */
+
+/** A flag SubDL itself set ("HI"): filled. */
+export const SET_FLAG_PILL = "inline-flex items-center rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning";
 /** A flag Muxo only guesses ("Forced?"): outlined, with a question mark (style guide, "Vorschlags-Pill"). */
 export const GUESSED_FLAG_PILL =
   "inline-flex items-center rounded-pill border border-warning/50 px-1.5 text-2xs font-medium text-warning";
 /** "Same release" (style guide, "Fit-Pill"): outlined, so it does not read as a warning. */
 export const FIT_PILL =
   "inline-flex items-center rounded-pill border border-success/50 px-1.5 text-2xs font-medium text-success";
+/** The row the details show: Muxo's selected row plus a slim blue bar on the left (row is `relative`). */
+const ROW_SHOWN_IN_DETAILS =
+  "bg-primary/10 hover:bg-primary/15 before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-primary before:content-['']";
 
-/** The pills of a result: same release, SubDL's HI, the guessed flags. */
-export function SubtitlePills({ subtitle }: { subtitle: SubdlSubtitle }) {
+const HEAD =
+  "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4 text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
+
+/** Column tracks: [Fit] | Lang | Release | Flags | [Episode] | [FPS] | [Note] | Author | [Actions]. */
+function gridTemplate(columns: ResultColumns): string {
+  return [
+    columns.fit ? "6.5rem" : null,
+    "3.5rem",
+    "minmax(0,1fr)",
+    "5.5rem",
+    columns.episode ? "8rem" : null,
+    columns.fps ? "4rem" : null,
+    columns.note ? "minmax(0,0.6fr)" : null,
+    "8rem",
+    columns.actions ? "8.5rem" : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** HI from SubDL (filled), Forced / HI guessed (outlined), "No HI" when a hint says so, else "—". */
+export function SubtitleFlags({ subtitle }: { subtitle: SubdlSubtitle }) {
   const { hints } = subtitle;
-  const episode = episodeLabel(subtitle);
+  const pills: { label: string; className: string; title: string }[] = [];
+  if (hints.noHi === null) {
+    if (subtitle.hearingImpaired) {
+      pills.push({ label: "HI", className: SET_FLAG_PILL, title: "SubDL marks it for the hearing impaired" });
+    } else if (hints.hearingImpaired !== null) {
+      pills.push({ label: "HI?", className: GUESSED_FLAG_PILL, title: `Guessed from ${hintSourceText(hints.hearingImpaired)}` });
+    }
+  }
+  if (hints.forced !== null) {
+    pills.push({ label: "Forced?", className: GUESSED_FLAG_PILL, title: `Guessed from ${hintSourceText(hints.forced)}` });
+  }
+  if (hints.noHi !== null) {
+    pills.push({
+      label: "No HI",
+      className: "text-2xs text-muted-foreground",
+      title: `Without HI, says ${hintSourceText(hints.noHi)}`,
+    });
+  }
+  if (pills.length === 0) {
+    return (
+      <span className="text-muted-foreground" aria-label="No flags">
+        —
+      </span>
+    );
+  }
   return (
-    <>
-      {subtitle.fits && (
-        <span className={FIT_PILL} title="The release name is the name of your file">
-          Same release
+    <span className="flex flex-wrap items-center gap-1">
+      {pills.map((p) => (
+        <span key={p.label} className={p.className} title={p.title}>
+          {p.label}
         </span>
-      )}
-      {episode && <span className="text-xs tabular-nums text-muted-foreground">{episode}</span>}
-      {subtitle.hearingImpaired && hints.noHi === null && (
-        <span className={SET_FLAG_PILL} title="SubDL marks it for the hearing impaired">
-          HI
-        </span>
-      )}
-      {!subtitle.hearingImpaired && hints.hearingImpaired !== null && (
-        <span className={GUESSED_FLAG_PILL} title={`Guessed from ${hintSourceText(hints.hearingImpaired)}`}>
-          HI?
-        </span>
-      )}
-      {hints.noHi !== null && (
-        <span className={GUESSED_FLAG_PILL} title={`Without HI, guessed from ${hintSourceText(hints.noHi)}`}>
-          No HI?
-        </span>
-      )}
-      {hints.forced !== null && (
-        <span className={GUESSED_FLAG_PILL} title={`Guessed from ${hintSourceText(hints.forced)}`}>
-          Forced?
-        </span>
-      )}
-    </>
+      ))}
+    </span>
   );
 }
 
-/** The results, grouped by language; a row shows its details on the right. */
+/** Downloading / Added / Saved / Pick file / Failed in the row. */
+function RowDownloadState({ phase }: { phase: DownloadPhase }) {
+  switch (phase.kind) {
+    case "idle":
+      return null;
+    case "working":
+      return <Loader2 className="mr-1 h-4 w-4 animate-spin text-primary" aria-label="Downloading" />;
+    case "done":
+      return (
+        <span className="mr-1 rounded-pill bg-success/15 px-1.5 text-2xs font-medium text-success" title={phase.saved.path}>
+          {phase.mode === "addToFile" ? "Added" : "Saved"}
+        </span>
+      );
+    case "choose":
+      return (
+        <span
+          className="mr-1 rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
+          title="The archive holds several subtitles: choose one in the details"
+        >
+          Pick file
+        </span>
+      );
+    case "error":
+      return (
+        <span className="mr-1 rounded-pill bg-destructive/10 px-1.5 text-2xs font-medium text-destructive" title={phase.message}>
+          Failed
+        </span>
+      );
+  }
+}
+
+function SubtitleRow({
+  subtitle,
+  columns,
+  selected,
+  onSelect,
+  phase,
+  blocked,
+  onDownload,
+}: {
+  subtitle: SubdlSubtitle;
+  columns: ResultColumns;
+  selected: boolean;
+  onSelect: (url: string) => void;
+  phase: DownloadPhase;
+  /** Why the row buttons are off, or `null`. */
+  blocked: string | null;
+  onDownload: (subtitle: SubdlSubtitle, mode: TakeMode) => void;
+}) {
+  const working = phase.kind === "working";
+  const download = (mode: TakeMode) => (event: MouseEvent) => {
+    // The buttons do their own thing; the row's click only selects.
+    event.stopPropagation();
+    onDownload(subtitle, mode);
+  };
+  return (
+    <div
+      role="row"
+      aria-selected={selected}
+      onClick={() => onSelect(subtitle.url)}
+      className={cn(
+        "relative grid h-12 cursor-default items-center gap-x-3 border-b px-4 text-sm",
+        selected ? ROW_SHOWN_IN_DETAILS : "hover:bg-accent/50",
+      )}
+      style={{ gridTemplateColumns: gridTemplate(columns) }}
+    >
+      {columns.fit && (
+        <span role="cell">
+          {subtitle.fits && (
+            <span className={FIT_PILL} title="The release name is the name of your file">
+              Same release
+            </span>
+          )}
+        </span>
+      )}
+      <span role="cell" title={subtitle.languageName ?? undefined}>
+        <CodeBadge code={subtitle.language ?? "–"} />
+      </span>
+      <span role="cell" className="min-w-0">
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect(subtitle.url);
+          }}
+          aria-pressed={selected}
+          title={subtitle.releaseName || subtitle.archiveName}
+          className="block w-full truncate rounded-sm text-left font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {subtitle.releaseName || subtitle.archiveName || "—"}
+        </button>
+      </span>
+      <span role="cell">
+        <SubtitleFlags subtitle={subtitle} />
+      </span>
+      {columns.episode && (
+        <span role="cell" className="truncate text-xs tabular-nums text-muted-foreground">
+          {episodeLabel(subtitle) ?? "—"}
+        </span>
+      )}
+      {columns.fps && (
+        <span role="cell" className="text-xs tabular-nums text-muted-foreground">
+          {subtitle.fps ?? "—"}
+        </span>
+      )}
+      {columns.note && (
+        <span role="cell" className="truncate text-xs text-muted-foreground" title={subtitle.comment ?? undefined}>
+          {subtitle.comment ?? ""}
+        </span>
+      )}
+      <span role="cell" className="truncate text-xs text-muted-foreground" title={subtitle.author ?? undefined}>
+        {subtitle.author ?? "—"}
+      </span>
+      {columns.actions && (
+        <span role="cell" className="flex items-center justify-end gap-0.5">
+          <RowDownloadState phase={phase} />
+          {!working && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Save only"
+                title={blocked ?? "Download and only save the subtitle file"}
+                disabled={blocked !== null}
+                onClick={download("saveOnly")}
+                className="text-muted-foreground"
+              >
+                <Download className="h-4 w-4" aria-hidden />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                aria-label="Add to file"
+                title={blocked ?? "Download, save and add it as a subtitle track"}
+                disabled={blocked !== null}
+                onClick={download("addToFile")}
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+              </Button>
+            </>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The results grouped by language. `columns` come from all results, so a filter moves no column;
+ * `groups` are the ones the filter keeps.
+ */
 export function SubtitleResults({
   groups,
+  columns,
   selectedUrl,
   onSelect,
+  phaseOf,
+  blocked,
+  onDownload,
 }: {
   groups: readonly SubdlGroup[];
+  columns: ResultColumns;
   selectedUrl: string | null;
   onSelect: (url: string) => void;
+  phaseOf: (url: string) => DownloadPhase;
+  blocked: string | null;
+  onDownload: (subtitle: SubdlSubtitle, mode: TakeMode) => void;
 }) {
+  const template = gridTemplate(columns);
   return (
-    <div className="flex flex-col gap-4">
+    <div role="table" aria-label="SubDL results">
+      <div role="row" className={HEAD} style={{ gridTemplateColumns: template }}>
+        {columns.fit && (
+          <span role="columnheader" title="Whether the subtitle was made for your file's release">
+            Fit
+          </span>
+        )}
+        <span role="columnheader">Lang</span>
+        <span role="columnheader">Release</span>
+        <span role="columnheader">Flags</span>
+        {columns.episode && <span role="columnheader">Episode</span>}
+        {columns.fps && <span role="columnheader">FPS</span>}
+        {columns.note && <span role="columnheader">Note</span>}
+        <span role="columnheader">Author</span>
+        {columns.actions && (
+          <span role="columnheader" className="sr-only">
+            Actions
+          </span>
+        )}
+      </div>
       {groups.map((group) => (
-        <section key={group.code} aria-label={group.name} className="flex flex-col gap-1">
-          <h3 className="flex items-center gap-2 px-1.5 pb-1">
-            {group.code && <CodeBadge code={group.code} />}
+        <div key={group.code || "none"} role="rowgroup" aria-label={group.name}>
+          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5">
             <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{group.name}</span>
             <span className="text-2xs tabular-nums text-muted-foreground">{group.subtitles.length}</span>
-          </h3>
-          <ul className="flex flex-col gap-0.5">
-            {group.subtitles.map((subtitle) => {
-              const selected = subtitle.url === selectedUrl;
-              return (
-                <li key={subtitle.url}>
-                  <button
-                    type="button"
-                    onClick={() => onSelect(subtitle.url)}
-                    aria-current={selected ? "true" : undefined}
-                    title={subtitle.releaseName}
-                    className={cn(
-                      "flex w-full flex-col gap-1 rounded-md border border-transparent px-2.5 py-1.5 text-left transition-colors",
-                      "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-                      selected && "border-primary/50 bg-primary/10 hover:bg-primary/15",
-                    )}
-                  >
-                    <span className="truncate text-sm">{subtitle.releaseName || subtitle.archiveName || "Unnamed"}</span>
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <SubtitlePills subtitle={subtitle} />
-                      {subtitle.author && (
-                        <span className="truncate text-xs text-muted-foreground">by {subtitle.author}</span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+          </div>
+          {group.subtitles.map((subtitle) => (
+            <SubtitleRow
+              key={subtitle.url}
+              subtitle={subtitle}
+              columns={columns}
+              selected={subtitle.url === selectedUrl}
+              onSelect={onSelect}
+              phase={phaseOf(subtitle.url)}
+              blocked={blocked}
+              onDownload={onDownload}
+            />
+          ))}
+        </div>
       ))}
     </div>
   );

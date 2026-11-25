@@ -7,16 +7,20 @@ import {
   type SubdlFile_Serialize as SubdlFile,
   type SubdlQuery_Deserialize as SubdlQuery,
   type SubdlResult_Serialize as SubdlResult,
+  type SubdlSubtitle_Serialize as SubdlSubtitle,
   type SubdlTitle_Serialize as SubdlTitle,
   type SubdlType,
+  type TakeMode,
 } from "@/bindings";
-import { CHIP, CHIP_OFF, CHIP_ON, CodeBadge } from "@/components/original-language-picker";
+import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
+import { useSubdlDownloads } from "@/hooks/use-subdl-downloads";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
   EMPTY_FORM,
   cachedText,
+  downloadBlocked,
   filterCounts,
   filterGroups,
   formOf,
@@ -25,6 +29,8 @@ import {
   missingTitle,
   queryOf,
   quotaText,
+  resultColumns,
+  titleLine,
   withRequests,
   type ResultFilter,
   type SearchForm,
@@ -90,8 +96,8 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
 /**
  * The "Online subtitles" tab (D71, Issue #12): search SubDL for a listed file or by title and
  * compare the results. Left the listed files with the subtitle languages they have and the ones
- * the rules want but they lack; in the middle the search and the results by language; right the
- * chosen result. Downloading follows in part 2.
+ * the rules want but they lack; in the middle the search and the results as a table by language
+ * (D73); right (below on narrow windows) the chosen result and its download (D72).
  *
  * `files` only tells when the list changed; what the tab shows of a file comes from the backend.
  * `request`: "Search subtitles online" from the file list, for that file.
@@ -122,6 +128,8 @@ export function OnlineSubtitlesTab({
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   /** Only the newest search may show its answer. */
   const counter = useRef(0);
+  /** The search shown: downloads and their switches belong to it (D73). */
+  const [searchId, setSearchId] = useState(0);
   /** The last "Search subtitles online" taken. */
   const handled = useRef<number | null>(null);
   // While the status is read, a search is tried: without a key the backend says so.
@@ -142,6 +150,7 @@ export function OnlineSubtitlesTab({
 
   const run = useCallback(async (query: SubdlQuery, path: string | null, refresh: boolean) => {
     const n = ++counter.current;
+    setSearchId(n);
     setSearch({ phase: "loading" });
     setSelectedUrl(null);
     setLast({ query, path });
@@ -241,8 +250,16 @@ export function OnlineSubtitlesTab({
   const counts = useMemo(() => (result ? filterCounts(result.groups) : null), [result]);
   const selectedSubtitle =
     result?.groups.flatMap((g) => g.subtitles).find((s) => s.url === selectedUrl) ?? null;
-  // The file the shown search was for: "fits" refers to it.
+  // The file the shown search was for: "fits" and the downloads refer to it.
   const searchedFile = last?.path ? (subdlFiles.find((f) => f.path === last.path) ?? null) : null;
+  const columns = useMemo(() => resultColumns(result?.groups ?? [], searchedFile !== null), [result, searchedFile]);
+  const downloads = useSubdlDownloads(String(searchId), searchedFile, refreshAccount);
+  const rowBlocked = downloadBlocked(searchedFile, hasKey);
+  // A row button whose archive needs a choice or that failed shows that in the details.
+  const downloadFromRow = async (subtitle: SubdlSubtitle, mode: TakeMode) => {
+    const outcome = await downloads.run(subtitle, mode);
+    if (outcome === "choose" || outcome === "error") setSelectedUrl(subtitle.url);
+  };
   const tmdbLabel = selectedFile && form.text === selectedFile.searchText ? selectedFile.tmdbLabel : null;
   const blocked = !hasKey ? "Add your SubDL API key in Settings first" : query === null ? "Enter a title to search for" : undefined;
 
@@ -263,7 +280,7 @@ export function OnlineSubtitlesTab({
             {filesError}
           </p>
         )}
-        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5">
+        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5 scrollbar-gutter-stable">
           {subdlFiles.length === 0 && (
             <li className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
               Add files in Main, or search by title.
@@ -434,8 +451,10 @@ export function OnlineSubtitlesTab({
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1 overflow-auto px-3 py-3" aria-live="polite">
+        {/* Results and details side by side; below 2xl (narrow window, high zoom) the details go
+            below, so the table keeps room for its columns. Both reserve the scrollbar's room. */}
+        <div className="flex min-h-0 flex-1 flex-col 2xl:flex-row">
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto scrollbar-gutter-stable" aria-live="polite">
             {search.phase === "idle" && hasKey && (
               <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
                 Choose a file on the left, or type a title and press Search.
@@ -448,7 +467,7 @@ export function OnlineSubtitlesTab({
               </p>
             )}
             {search.phase === "error" && (
-              <div role="alert" className="flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">
+              <div role="alert" className="mx-5 my-4 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">
                 <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
                 <span className="min-w-0 flex-1 select-text">{search.message}</span>
                 {last && (
@@ -487,20 +506,29 @@ export function OnlineSubtitlesTab({
                 </Button>
               </p>
             )}
-            {result && <SubtitleResults groups={shownGroups} selectedUrl={selectedUrl} onSelect={setSelectedUrl} />}
-          </div>
-          <aside className="w-80 shrink-0 overflow-auto border-l" aria-label="Selected subtitle">
-            <SubtitleDetails subtitle={selectedSubtitle} fileName={searchedFile?.name ?? null} />
-            {selectedSubtitle && (
-              <SubtitleDownload
-                key={selectedSubtitle.url}
-                subtitle={selectedSubtitle}
-                file={searchedFile}
-                hasKey={hasKey}
-                onDownloaded={refreshAccount}
+            {result && shownGroups.length > 0 && (
+              <SubtitleResults
+                groups={shownGroups}
+                columns={columns}
+                selectedUrl={selectedUrl}
+                onSelect={setSelectedUrl}
+                phaseOf={downloads.phaseOf}
+                blocked={rowBlocked}
+                onDownload={(subtitle, mode) => void downloadFromRow(subtitle, mode)}
               />
             )}
-          </aside>
+          </div>
+          {result && result.count > 0 && (
+            <aside
+              aria-label="Selected subtitle"
+              className="max-h-[45%] shrink-0 overflow-y-auto border-t scrollbar-gutter-stable 2xl:max-h-none 2xl:w-[22.5rem] 2xl:border-t-0 2xl:border-l"
+            >
+              <SubtitleDetails subtitle={selectedSubtitle} fileName={searchedFile?.name ?? null} />
+              {selectedSubtitle && (
+                <SubtitleDownload subtitle={selectedSubtitle} file={searchedFile} hasKey={hasKey} downloads={downloads} />
+              )}
+            </aside>
+          )}
         </div>
       </section>
     </div>
@@ -540,18 +568,24 @@ function ResultsHeader({
   onOpenTitle: (title: SubdlTitle) => void;
 }) {
   const more = result.totalPages > result.pagesLoaded;
+  const shown = result.titles[0];
   return (
-    <div className="mb-3 flex flex-col gap-2.5 px-1.5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span className="tabular-nums">
-          {result.count} subtitle{result.count === 1 ? "" : "s"}
+    <div className="flex flex-col gap-2.5 px-5 pt-3 pb-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        {shown && <span className="truncate text-base font-bold">{shown.name}</span>}
+        {shown?.year != null && <span className="text-sm tabular-nums text-muted-foreground">{shown.year}</span>}
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {titleLine(shown?.type ?? null, result.count)}
           {more && ` · ${result.pagesLoaded} of ${result.totalPages} pages loaded`}
         </span>
-        {result.cachedAtMs !== null && <span>{cachedText(result.cachedAtMs)} · no request used</span>}
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onRefresh} title="Ask SubDL again">
-          <RefreshCw aria-hidden />
-          Refresh
-        </Button>
+        {shown?.imdbId && <span className="font-mono text-2xs text-muted-foreground select-text">{shown.imdbId}</span>}
+        <span className="ml-auto flex items-center gap-2 self-center text-xs text-muted-foreground">
+          {result.cachedAtMs !== null && <span>{cachedText(result.cachedAtMs)} · no request used</span>}
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onRefresh} title="Ask SubDL again">
+            <RefreshCw aria-hidden />
+            Refresh
+          </Button>
+        </span>
       </div>
       {result.note && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -583,14 +617,21 @@ function ResultsHeader({
         </div>
       )}
       {result.count > 0 && (
-        <div role="group" aria-label="Show" className="flex flex-wrap items-center gap-1.5">
+        // Exactly one is active: a segmented control (style guide, "Segment-Umschalter"), like Movie | Series.
+        <div role="group" aria-label="Show" className="inline-flex flex-wrap self-start rounded-lg bg-muted p-0.5">
           {FILTERS.filter((f) => f.id !== "fits" || withFile).map((f) => (
             <button
               key={f.id}
               type="button"
               aria-pressed={filter === f.id}
               onClick={() => onFilter(f.id)}
-              className={cn(CHIP, filter === f.id ? CHIP_ON : CHIP_OFF)}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs",
+                FOCUS,
+                filter === f.id
+                  ? "bg-card font-semibold text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
             >
               {f.label}
               <span className="tabular-nums opacity-70">{counts[f.id]}</span>

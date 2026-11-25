@@ -16,9 +16,51 @@ import {
   initialFlags,
   quotaLevel,
   quotaText,
+  resultColumns,
   savedText,
+  titleLine,
   withRequests,
 } from "./subdl";
+
+describe("results table (D73)", () => {
+  const group = (subtitles: SubdlSubtitle_Serialize[]): SubdlLanguageGroup_Serialize => ({
+    code: "EN",
+    name: "English",
+    subtitles,
+  });
+
+  it("shows Episode, FPS and Note only when a result has a value", () => {
+    expect(resultColumns([group([subtitle()])], false)).toEqual({
+      fit: false,
+      episode: false,
+      fps: false,
+      note: false,
+      actions: false,
+    });
+    const columns = resultColumns(
+      [group([subtitle({ season: 1, episode: 2 })]), group([subtitle({ fps: "23.976", comment: "Synced" })])],
+      true,
+    );
+    expect(columns).toEqual({ fit: true, episode: true, fps: true, note: true, actions: true });
+  });
+
+  it("takes a blank note for no note", () => {
+    expect(resultColumns([group([subtitle({ comment: "  " })])], true).note).toBe(false);
+  });
+
+  it("keeps the columns of all results when a filter hides the rows that have the values", () => {
+    const groups = [group([subtitle({ comment: "HI", hearingImpaired: true }), subtitle({ url: "/subtitle/2.zip" })])];
+    const shown = filterGroups(groups, "nohi");
+    expect(resultColumns(shown, false).note).toBe(false);
+    expect(resultColumns(groups, false).note).toBe(true);
+  });
+
+  it("names the type and the count next to the title", () => {
+    expect(titleLine("movie", 41)).toBe("Movie · 41 subtitles");
+    expect(titleLine("tv", 1)).toBe("Series · 1 subtitle");
+    expect(titleLine(null, 0)).toBe("0 subtitles");
+  });
+});
 
 function subtitle(over: Partial<SubdlSubtitle_Serialize> = {}): SubdlSubtitle_Serialize {
   return {

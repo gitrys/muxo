@@ -1,27 +1,14 @@
-import type { ReactNode } from "react";
 import { Check } from "lucide-react";
-import type { HintSource, SubdlSubtitle_Serialize as SubdlSubtitle } from "@/bindings";
-import { CodeBadge } from "@/components/original-language-picker";
-import { episodeLabel, hintSourceText } from "@/lib/subdl";
-import { SubtitlePills } from "./subtitle-results";
+import type { SubdlSubtitle_Serialize as SubdlSubtitle } from "@/bindings";
+import { episodeLabel } from "@/lib/subdl";
 
-function Field({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{name}</dt>
-      <dd className="min-w-0 select-text break-words">{children}</dd>
-    </>
-  );
-}
-
-function hintText(source: HintSource | null): string {
-  return source === null ? "No hint" : `Guessed from ${hintSourceText(source)}`;
-}
+const SECTION_LABEL = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
+const INFO_CHIP = "inline-flex h-6 items-center rounded-pill bg-muted px-2.5 text-2xs font-medium text-foreground/80";
 
 /**
- * The chosen result in full (D71): release names, note, author and what Muxo guesses about
- * forced and HI, with where the guess comes from. `fileName`: the listed file the search is for,
- * to mark the release that is its name.
+ * The chosen result (D71, laid out like the old app, D73): what it is, whether it was made for
+ * the file, the releases it fits and the uploader's note. The download follows below it.
+ * `fileName`: the listed file the search was for.
  */
 export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitle | null; fileName: string | null }) {
   if (subtitle === null) {
@@ -31,76 +18,73 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
       </p>
     );
   }
-  const { hints } = subtitle;
   const episode = episodeLabel(subtitle);
+  const language = subtitle.languageName
+    ? subtitle.languageName.charAt(0).toUpperCase() + subtitle.languageName.slice(1)
+    : subtitle.language;
+  const chips = [
+    language,
+    "SubDL",
+    episode,
+    subtitle.fps ? `${subtitle.fps} fps` : null,
+    subtitle.hearingImpaired ? "Hearing impaired" : null,
+  ].filter((chip): chip is string => Boolean(chip));
+  const releases = subtitle.releases.length > 0 ? subtitle.releases : [subtitle.releaseName].filter(Boolean);
+
   return (
-    <div className="flex flex-col gap-4 px-4 py-3">
-      <div className="flex flex-col gap-1.5">
-        <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Release</h3>
-        <p className="select-text font-mono text-xs break-all">{subtitle.releaseName || "Unnamed"}</p>
-        <span className="flex flex-wrap items-center gap-1.5">
-          <SubtitlePills subtitle={subtitle} />
-        </span>
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-2.5 border-b px-5 pt-4 pb-3.5">
+        <span className={SECTION_LABEL}>Selected subtitle</span>
+        <h3 className="text-base leading-snug font-bold break-all select-text">
+          {subtitle.releaseName || subtitle.archiveName || "—"}
+        </h3>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {chips.map((chip) => (
+            <span key={chip} className={INFO_CHIP}>
+              {chip}
+            </span>
+          ))}
+        </div>
+        {subtitle.author && <span className="text-xs text-muted-foreground">by {subtitle.author}</span>}
+        {subtitle.archiveName && (
+          <span className="text-xs text-muted-foreground">
+            Archive on SubDL: <span className="font-mono text-2xs break-all select-text">{subtitle.archiveName}</span>
+          </span>
+        )}
       </div>
 
-      <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-xs">
-        <Field name="Language">
-          <span className="flex items-center gap-1.5">
-            {subtitle.language && <CodeBadge code={subtitle.language} />}
-            {subtitle.languageName ?? "Not given"}
-          </span>
-        </Field>
-        {episode && <Field name="Episode">{episode}</Field>}
-        {subtitle.fps && <Field name="Frame rate">{subtitle.fps} fps</Field>}
-        {subtitle.author && <Field name="Uploaded by">{subtitle.author}</Field>}
-        {subtitle.archiveName && (
-          <Field name="Archive">
-            <span className="font-mono text-2xs break-all">{subtitle.archiveName}</span>
-          </Field>
+      <div className="flex flex-col gap-4 px-5 py-3.5">
+        {fileName !== null && subtitle.fits && (
+          <div role="status" className="flex items-start gap-2.5 rounded-lg border border-success bg-success/10 px-3 py-2 text-sm">
+            <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+            <span>
+              <span className="font-semibold">Same release.</span>{" "}
+              <span className="text-muted-foreground">Made for your file, so it most likely needs no sync.</span>
+            </span>
+          </div>
         )}
-        <Field name="HI">
-          {subtitle.hearingImpaired ? "Marked by SubDL" : "Not marked by SubDL"}
-          {hints.noHi !== null
-            ? `; without HI: ${hintText(hints.noHi).toLowerCase()}`
-            : hints.hearingImpaired !== null
-              ? `; ${hintText(hints.hearingImpaired).toLowerCase()}`
-              : ""}
-        </Field>
-        <Field name="Forced">{hintText(hints.forced)}</Field>
-      </dl>
 
-      {subtitle.comment && (
         <div className="flex flex-col gap-1.5">
-          <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Uploader’s note</h3>
-          <p className="rounded-md bg-muted/40 px-2.5 py-2 text-xs whitespace-pre-wrap select-text">{subtitle.comment}</p>
-        </div>
-      )}
-
-      {subtitle.releases.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <h3 className="flex items-center gap-2 text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
-            Fits these releases
-            <span className="font-normal tabular-nums normal-case">{subtitle.releases.length}</span>
-          </h3>
-          <ul className="flex flex-col gap-1">
-            {subtitle.releases.map((release) => (
-              <li key={release} className="select-text font-mono text-2xs break-all">
+          <span className={SECTION_LABEL}>Fits these releases</span>
+          <ul className="flex flex-col gap-1 font-mono text-2xs">
+            {releases.map((release) => (
+              <li key={release} className="break-all text-muted-foreground select-text">
                 {release}
               </li>
             ))}
           </ul>
+          {subtitle.releases.length === 0 && (
+            <span className="text-xs text-muted-foreground">SubDL lists no other releases for this subtitle.</span>
+          )}
         </div>
-      )}
 
-      {fileName !== null && (
-        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-          {subtitle.fits && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden />}
-          <span>
-            {subtitle.fits ? "Same release as " : "No listed release is "}
-            <span className="select-text font-mono text-2xs break-all">{fileName}</span>
-          </span>
-        </p>
-      )}
+        {subtitle.comment?.trim() && (
+          <div className="flex flex-col gap-1.5">
+            <span className={SECTION_LABEL}>Uploader’s note</span>
+            <p className="text-xs whitespace-pre-line text-muted-foreground select-text">{subtitle.comment}</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

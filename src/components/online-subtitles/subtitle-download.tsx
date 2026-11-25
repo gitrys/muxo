@@ -1,29 +1,22 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Download, FilePlus2, Loader2 } from "lucide-react";
+import { Check, CircleAlert, Download, Loader2, Plus } from "lucide-react";
 import {
   commands,
-  type ArchiveEntry,
   type SubdlFile_Serialize as SubdlFile,
   type SubdlSubtitle_Serialize as SubdlSubtitle,
   type SubtitleFolder,
-  type TakeMode,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { messageOf, unwrap } from "@/lib/backend";
-import { downloadBlocked, hintSourceText, initialFlags, savedText } from "@/lib/subdl";
-import { showToast } from "@/lib/toasts";
+import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
+import { downloadBlocked, hintSourceText, savedText } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
-
-type Phase =
-  | { kind: "idle" }
-  | { kind: "working"; mode: TakeMode }
-  | { kind: "choose"; mode: TakeMode; entries: ArchiveEntry[] }
-  | { kind: "error"; mode: TakeMode; message: string };
 
 const FOLDER_TEXT: Record<SubtitleFolder, string> = {
   nextToVideo: "Saved next to the video, as set under Settings › Subtitle files.",
   subfolder: "Saved in “_subtitles” beside the video, as set under Settings › Subtitle files.",
 };
+
+const SECTION_LABEL = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 
 function sizeText(bytes: number | null): string {
   if (bytes === null) return "";
@@ -44,17 +37,17 @@ function Flag({
   onChange: (on: boolean) => void;
 }) {
   return (
-    <label className={cn("flex items-start gap-2 text-xs", disabled && "opacity-60")}>
+    <label className={cn("flex items-start gap-2 text-sm", disabled && "opacity-60")}>
       <input
         type="checkbox"
-        className="mt-0.5 h-3.5 w-3.5 accent-primary"
+        className="mt-1 h-3.5 w-3.5 accent-primary"
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span className="flex flex-col">
-        <span className="font-medium">{label}</span>
-        {hint && <span className="text-muted-foreground">{hint}</span>}
+        <span>{label}</span>
+        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
       </span>
     </label>
   );
@@ -62,25 +55,21 @@ function Flag({
 
 /**
  * Downloading the chosen result (D72): forced and HI (suggested by the hints), "Add to file" or
- * "Save only". The archive is fetched first; with several subtitles in it and none fitting the
- * file's episode the user picks one. `file`: the listed file the search was for.
+ * "Save only". The state lives in the tab (D73), so the row buttons share it. With several
+ * subtitles in the archive and none fitting the file's episode the user picks one here.
+ * `file`: the listed file the search was for.
  */
 export function SubtitleDownload({
   subtitle,
   file,
   hasKey,
-  onDownloaded,
+  downloads,
 }: {
   subtitle: SubdlSubtitle;
   file: SubdlFile | null;
   hasKey: boolean;
-  /** An archive came from SubDL (one of the daily downloads). */
-  onDownloaded: () => void;
+  downloads: SubdlDownloads;
 }) {
-  const start = initialFlags(subtitle);
-  const [forced, setForced] = useState(start.forced);
-  const [hearingImpaired, setHearingImpaired] = useState(start.hearingImpaired);
-  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [folder, setFolder] = useState<SubtitleFolder | null>(null);
 
   useEffect(() => {
@@ -94,71 +83,26 @@ export function SubtitleDownload({
     };
   }, []);
 
+  const phase = downloads.phaseOf(subtitle.url);
+  const flags = downloads.flagsOf(subtitle);
   const blocked = downloadBlocked(file, hasKey);
   const working = phase.kind === "working";
-
-  const take = async (target: SubdlFile, mode: TakeMode, entry: string) => {
-    setPhase({ kind: "working", mode });
-    try {
-      const saved = await unwrap(
-        () =>
-          commands.subdlTake({
-            path: target.path,
-            url: subtitle.url,
-            entry,
-            language: subtitle.language,
-            forced,
-            hearingImpaired,
-            mode,
-          }),
-        "The subtitle could not be taken",
-      );
-      setPhase({ kind: "idle" });
-      showToast(savedText(saved, mode === "addToFile", target.name), "info", {
-        label: "Show in folder",
-        run: () => {
-          void commands.revealDownloadedSubtitle(saved.path).then((result) => {
-            if (result.status === "error") showToast(result.error.message, "warning");
-          });
-        },
-      });
-    } catch (e: unknown) {
-      setPhase({ kind: "error", mode, message: messageOf(e) });
-    }
-  };
-
-  const run = async (mode: TakeMode) => {
-    if (file === null) return;
-    const target = file;
-    setPhase({ kind: "working", mode });
-    try {
-      const downloaded = await unwrap(
-        () => commands.subdlDownload(subtitle.url, target.path),
-        "The subtitle could not be downloaded",
-      );
-      if (downloaded.downloaded) onDownloaded();
-      if (downloaded.suggested !== null) await take(target, mode, downloaded.suggested);
-      else setPhase({ kind: "choose", mode, entries: downloaded.entries });
-    } catch (e: unknown) {
-      setPhase({ kind: "error", mode, message: messageOf(e) });
-    }
-  };
-
   const hints = subtitle.hints;
+
   return (
-    <section aria-label="Download" className="flex flex-col gap-2.5 border-t px-4 py-3">
-      <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Download</h3>
+    <section aria-label="Download" className="flex flex-col gap-3 border-t px-5 py-3.5">
+      <h3 className={SECTION_LABEL}>Download</h3>
       <div className="flex flex-col gap-2">
         <Flag
           label="Forced"
-          checked={forced}
+          checked={flags.forced}
           disabled={working}
           hint={hints.forced !== null ? `Suggested by ${hintSourceText(hints.forced)}` : null}
-          onChange={setForced}
+          onChange={(forced) => downloads.setFlags(subtitle, { ...flags, forced })}
         />
         <Flag
-          label="For the hearing impaired (HI)"
-          checked={hearingImpaired}
+          label="Hearing impaired (HI)"
+          checked={flags.hearingImpaired}
           disabled={working}
           hint={
             hints.noHi !== null
@@ -169,7 +113,7 @@ export function SubtitleDownload({
                   ? `Suggested by ${hintSourceText(hints.hearingImpaired)}`
                   : null
           }
-          onChange={setHearingImpaired}
+          onChange={(hearingImpaired) => downloads.setFlags(subtitle, { ...flags, hearingImpaired })}
         />
         <p className="text-xs text-muted-foreground">
           The name of the file in the archive wins where it says forced or HI.
@@ -182,9 +126,9 @@ export function SubtitleDownload({
           size="sm"
           disabled={blocked !== null || working}
           title={blocked ?? (file ? `Save it and add it as a subtitle track of ${file.name}` : undefined)}
-          onClick={() => void run("addToFile")}
+          onClick={() => void downloads.run(subtitle, "addToFile")}
         >
-          {working && phase.mode === "addToFile" ? <Loader2 className="animate-spin" aria-hidden /> : <FilePlus2 aria-hidden />}
+          {working && phase.mode === "addToFile" ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
           Add to file
         </Button>
         <Button
@@ -192,7 +136,7 @@ export function SubtitleDownload({
           variant="outline"
           disabled={blocked !== null || working}
           title={blocked ?? "Only save the subtitle file"}
-          onClick={() => void run("saveOnly")}
+          onClick={() => void downloads.run(subtitle, "saveOnly")}
         >
           {working && phase.mode === "saveOnly" ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
           Save only
@@ -208,7 +152,7 @@ export function SubtitleDownload({
               <li key={entry.name}>
                 <button
                   type="button"
-                  onClick={() => void take(file, phase.mode, entry.name)}
+                  onClick={() => void downloads.take(subtitle, phase.mode, entry.name)}
                   title={entry.name}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -218,10 +162,19 @@ export function SubtitleDownload({
               </li>
             ))}
           </ul>
-          <Button size="sm" variant="ghost" className="h-7 self-start px-2 text-xs" onClick={() => setPhase({ kind: "idle" })}>
+          <Button size="sm" variant="ghost" className="h-7 self-start px-2 text-xs" onClick={() => downloads.cancel(subtitle)}>
             Cancel
           </Button>
         </div>
+      )}
+
+      {phase.kind === "done" && file && (
+        <p role="status" className="flex items-start gap-2 text-xs text-success">
+          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 select-text break-words">
+            {savedText(phase.saved, phase.mode === "addToFile", file.name)}
+          </span>
+        </p>
       )}
 
       {phase.kind === "error" && (
@@ -233,7 +186,7 @@ export function SubtitleDownload({
             variant="outline"
             className="h-7 shrink-0 px-2 text-xs"
             disabled={blocked !== null}
-            onClick={() => void run(phase.mode)}
+            onClick={() => void downloads.run(subtitle, phase.mode)}
           >
             Try again
           </Button>
