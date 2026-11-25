@@ -212,25 +212,29 @@ export function SettingsView({
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="flex max-w-[52rem] flex-col gap-5">
-            {back !== null && <BackButton back={back} className="-mb-3 -ml-2 self-start" />}
-            {/* Framed when a link opens the page as a whole (D74). */}
+            {/* Framed when a link opens the page as a whole (D74). "Back to …" sits right of the
+                title, lower than group and title together, so nothing moves when it comes; the
+                description has its own row, so it does not wrap anew beside the buttons. */}
             <header
               id={PAGE_HEAD}
               className={cn(
-                "flex scroll-mt-4 items-start gap-3 rounded-lg ring-offset-4 ring-offset-background",
+                "flex scroll-mt-4 flex-col gap-1 rounded-lg ring-offset-4 ring-offset-background",
                 LINKED_FRAME,
               )}
             >
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-xs text-muted-foreground">
-                  {rulePage === null ? (otherPage ?? OTHER_PAGES[0]).group : "Rules"}
-                </span>
-                <h2 className="text-xl font-bold">{heading.title}</h2>
-                <p className="text-sm text-muted-foreground">{heading.description}</p>
+              <div className="flex items-start gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="text-xs text-muted-foreground">
+                    {rulePage === null ? (otherPage ?? OTHER_PAGES[0]).group : "Rules"}
+                  </span>
+                  <h2 className="truncate text-xl font-bold">{heading.title}</h2>
+                </div>
+                {back !== null && <BackButton back={back} />}
+                {rulePage !== null && (
+                  <ResetAllButton disabled={rules.busy || rules.draft === null} onReset={() => void rules.reset()} />
+                )}
               </div>
-              {rulePage !== null && (
-                <ResetAllButton disabled={rules.busy || rules.draft === null} onReset={() => void rules.reset()} />
-              )}
+              <p className="text-sm text-muted-foreground">{heading.description}</p>
             </header>
             {rulePage === null ? (
               <OtherPageContent

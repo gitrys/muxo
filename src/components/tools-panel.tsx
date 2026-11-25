@@ -97,12 +97,13 @@ export function ToolsPanel({
   });
   return (
     <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
-      {back !== null && <BackButton back={back} className="-mb-2 -ml-2 self-start" />}
+      {/* "Back to …" in the row of the buttons, as high as they are, so nothing moves (D74). */}
       <div className="flex items-center gap-3">
-        <h2 id="tools-heading" className="text-base font-bold">
+        <h2 id="tools-heading" className="mr-auto text-base font-bold">
           Tools
         </h2>
-        <Button size="sm" variant="outline" className="ml-auto" onClick={onCheck} disabled={checking}>
+        {back !== null && <BackButton back={back} />}
+        <Button size="sm" variant="outline" onClick={onCheck} disabled={checking}>
           <RefreshCw className={cn(checking && "animate-spin")} aria-hidden />
           {checking ? "Checking…" : "Check again"}
         </Button>

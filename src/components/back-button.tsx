@@ -1,24 +1,26 @@
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /** Where "Back to …" leads after a link was followed (D74): its name and the way there. */
 export type BackTarget = { name: string; onBack: () => void };
 
 /**
- * "Back to …" above a part of the app a link opened (D54 addendum, D74), the same as the mouse's
- * back button; shown only while there is somewhere to go back to.
+ * "Back to …" in the head row of a part of the app a link opened (D54 addendum, D74), the same as
+ * the mouse's back button; shown only while there is somewhere to go back to. A long name is cut
+ * short, the tooltip has it whole, so the button never pushes the row wider.
  */
 export function BackButton({ back, className }: { back: BackTarget; className?: string }) {
   return (
     <Button
       size="sm"
       variant="ghost"
-      className={className}
-      title="Back to where this link came from (also the mouse's back button)"
+      className={cn("max-w-56 shrink-0", className)}
+      title={`Back to ${back.name} (also the mouse's back button)`}
       onClick={back.onBack}
     >
       <ArrowLeft aria-hidden />
-      Back to {back.name}
+      <span className="truncate">Back to {back.name}</span>
     </Button>
   );
 }
