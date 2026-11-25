@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { CircleAlert, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
-import type { Server, ServerInput, SuspendVia } from "@/bindings";
+import { commands, type Server, type ServerInput, type SuspendVia } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { useBackendValue } from "@/hooks/use-backend-value";
 import type { useServers } from "@/hooks/use-servers";
 import { SERVER_LIST } from "@/lib/navigation";
 import { dotClass, NEW_SERVER, STATE_LABEL } from "@/lib/servers";
@@ -33,6 +34,10 @@ export function ServersSettings({ servers }: { servers: Servers }) {
   // Setting up suspend after a save: running, or why it failed (the server is saved then).
   const [settingUp, setSettingUp] = useState(false);
   const [setUpError, setSetUpError] = useState<string | null>(null);
+  // Whether the guide is open; the backend keeps it for the next start (open until folded in).
+  const guide = useBackendValue(commands.serverGuideOpen, "The guide's state");
+  const guideOpen = guide.value ?? true;
+  const setGuideOpen = (open: boolean) => void guide.save(() => commands.setServerGuideOpen(open));
   const list = servers.servers;
 
   if (list === null) {
@@ -110,7 +115,11 @@ export function ServersSettings({ servers }: { servers: Servers }) {
               servers={servers}
               locked={editing !== null}
               chosen={list.length > 1 && server.id === chosen?.id}
-              onChoose={() => setChosenId(server.id)}
+              // Choosing a server is asking for its guide: a folded guide opens.
+              onChoose={() => {
+                setChosenId(server.id);
+                if (!guideOpen) setGuideOpen(true);
+              }}
               onEdit={() => edit(server.id)}
             />
           ),
@@ -125,7 +134,7 @@ export function ServersSettings({ servers }: { servers: Servers }) {
         A server counts as online when it accepts a connection on its check port (22 is SSH; 445 is Windows file
         sharing). Muxo checks every 15 seconds, and every few seconds after Wake on LAN.
       </p>
-      <ServerGuide server={chosen} servers={servers} />
+      <ServerGuide server={chosen} servers={servers} open={guideOpen} onOpenChange={setGuideOpen} error={guide.error} />
     </div>
   );
 }

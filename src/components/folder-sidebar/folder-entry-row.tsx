@@ -48,6 +48,13 @@ const STATUS_MARK: Record<EntryStatus["kind"], { icon: typeof Check; className: 
 
 const DRAGGABLE: ReadonlySet<EntryKind> = new Set(["directory", "video", "subtitle"]);
 
+/**
+ * Chips ("fits", language, forced, HI) only while the list is wide enough; in a narrow sidebar the
+ * name needs the room, and the chips stay in the tooltip. Width of the list (`@container`), not of
+ * the window.
+ */
+const CHIPS_FIT = "@max-[260px]:hidden";
+
 const FITS_HINT = "Fits the file open on the right · Alt+Enter adds it there";
 
 /** Created or changed since the folder was last left (D56). */
@@ -72,6 +79,7 @@ export function FolderEntryRow({
   const opens = entry.opens;
   const { head, tail } = splitForMiddleTruncation(entry.name);
   const chips = subtitleChips(entry.subtitle);
+  const allChips = [...chips.shown, ...chips.hidden];
   // ZIP archives open like folders (D59); RAR, 7z and other files are only shown.
   const dimmed = (entry.kind === "archive" && !opens) || entry.kind === "other";
   const notes = [entry.isNew && NEW_HINT, fitsOpenFile && "fits the open file", status?.text].filter(Boolean);
@@ -82,7 +90,7 @@ export function FolderEntryRow({
       role="option"
       aria-selected={selected}
       aria-label={notes.length > 0 ? `${entry.name} (${notes.join("; ")})` : undefined}
-      title={[entry.name, ...chips.hidden, entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT, entry.closedReason]
+      title={[entry.name, allChips.join(" · "), entry.isNew && NEW_HINT, status?.text, fitsOpenFile && FITS_HINT, entry.closedReason]
         .filter(Boolean)
         .join("\n")}
       onPointerDown={dragSource?.onPointerDown}
@@ -119,17 +127,26 @@ export function FolderEntryRow({
           {extensionLabel(entry.name)}
         </span>
       )}
-      <span className="flex min-w-0 flex-1">
+      {/* The head shrinks first; the tail (the extension) only once the head is gone, then it is
+          cut too, so the name never runs over what follows. */}
+      <span className="flex min-w-0 flex-1 overflow-hidden">
         {head && <span className="min-w-0 truncate">{head}</span>}
-        <span className="shrink-0 whitespace-pre">{tail}</span>
+        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">{tail}</span>
       </span>
       {fitsOpenFile && (
-        <span aria-hidden className="shrink-0 rounded-sm border border-primary/50 px-1 text-2xs leading-4 text-primary">
+        <span
+          aria-hidden
+          className={cn("shrink-0 rounded-sm border border-primary/50 px-1 text-2xs leading-4 text-primary", CHIPS_FIT)}
+        >
           fits
         </span>
       )}
       {chips.shown.map((chip) => (
-        <span key={chip} aria-hidden className="shrink-0 rounded-sm border px-1 text-2xs leading-4 text-muted-foreground">
+        <span
+          key={chip}
+          aria-hidden
+          className={cn("shrink-0 rounded-sm border px-1 text-2xs leading-4 text-muted-foreground", CHIPS_FIT)}
+        >
           {chip}
         </span>
       ))}

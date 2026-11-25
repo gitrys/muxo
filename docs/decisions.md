@@ -1373,3 +1373,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Tests: Quoting beider Regeln und `command_line` (`platform.rs`); Taskleiste nur für Remux-Läufe, 0 % beim Warten, aus ohne Lauf (`work.rs`); Befehl gleich `arguments` mit „Film (2).mkv“ als Ziel, nichts geschrieben, dieselben Ablehnungen wie der Job (`core/tests/remux_job.rs`).
   - Nicht automatisch testbar: der Taskleisten-Knopf selbst und der Dialog (laufende App, kein Renderer für Komponenten); Prüfschritte in `docs/e2e-pending.md`.
   - Linux: Der Fortschritt erscheint nur mit libunity (z. B. GNOME mit Dock); unter WSLg vermutlich nicht, das ist kein Fehler.
+
+## D91 – Seitenleiste ohne Überlappen, klappbare SSH-Anleitung, Schalter in der Akzentfarbe (Beobachtungen 6, 10, 11)
+
+*2026-11-25*
+
+- **Anlass:** Beobachtungen beim Benutzen (`docs/beobachtungen.md`, Punkte 6, 10, 11).
+- **Entscheidung:**
+  - **Name in der schmalen Ordner-Seitenleiste:** Der Behälter des Namens schneidet ab. Der Anfang schrumpft zuerst (D37); ist er weg, wird auch das Ende (die Endung) mit „…“ gekürzt, statt über Pillen, Status-Symbol und Größe zu laufen. Unter 260 px Breite der Liste fallen die Pillen („fits“, Sprache, forced, HI) weg; gemessen wird die Liste (Container-Query `@container`), nicht das Fenster. Alle Pillen stehen dafür als eine Zeile im Tooltip (vorher nur die über drei hinaus). Status-Symbol und Größe bleiben immer. Die kleinste Breite bleibt 220 px.
+  - **SSH-Anleitung (D51) klappbar:** Die Überschrift ist ein Knopf mit Pfeil und `aria-expanded`. Offen oder zu hält das Backend als Einstellung `server_guide_open` (wie `cue_panel_open`, D75), damit es einen Neustart übersteht; Standard offen. Ein Klick auf eine Serverzeile („Show the setup guide for …“) klappt eine zugeklappte Anleitung auf, weil die Zeile sonst nichts Sichtbares bewirkte. Nicht gewählt: „offen, solange kein Server eingerichtet ist“; mehr Logik für wenig Nutzen.
+  - **Schalter der Einstellungen in der Akzentfarbe:** „An“ ist `bg-primary` statt `bg-success`, wie in der alten App; in Graphite also orange. Grün bleibt beim Keep-Schalter der Spurtabelle, weil er „behalten“ meint, nicht „eingeschaltet“. Nicht gewählt: alle Schalter in der Akzentfarbe (Keep verlöre seine Bedeutung) oder `--success` je Farbschema (der Eindruck „falsche Farbe“ bliebe). Style-Guide ergänzt.
+- **Folgen:**
+  - Test: `server_guide_open` (Standard, Speichern, nach Neustart, ohne Datenbank) in `core/tests/settings.rs`.
+  - Nicht automatisch testbar (Layout und Farben in der laufenden App, kein Renderer für Komponenten): Prüfschritte in `docs/e2e-pending.md`.

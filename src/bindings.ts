@@ -102,6 +102,10 @@ export const commands = {
 	cuePanelOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("cue_panel_open", undefined, options)),
 	/**  Opens or folds in the cue list; kept for the next start. */
 	setCuePanelOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_cue_panel_open", { open }, options)),
+	/**  Whether the SSH setup guide in Settings › Servers is open. */
+	serverGuideOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("server_guide_open", undefined, options)),
+	/**  Opens or folds in the SSH setup guide; kept for the next start. */
+	setServerGuideOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_server_guide_open", { open }, options)),
 	/**
 	 *  Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
 	 *  window; Muxo does not wait for it.

@@ -153,7 +153,10 @@ export function SettingRow({
   );
 }
 
-/** An on/off setting, drawn like the keep switch of the track table. */
+/**
+ * An on/off setting, shaped like the keep switch of the track table but in the scheme's accent
+ * (D91): "on" here is not "good" or "keep", which is what green says there.
+ */
 export function Switch({
   checked,
   label,
@@ -179,7 +182,7 @@ export function Switch({
         aria-hidden
         className={cn(
           "relative h-4 w-7 shrink-0 rounded-pill transition-colors",
-          checked ? "bg-success" : "bg-muted-foreground/40",
+          checked ? "bg-primary" : "bg-muted-foreground/40",
         )}
       >
         <span

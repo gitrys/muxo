@@ -45,6 +45,7 @@ const SUBTITLE_FOLDER: &str = "subtitle_folder";
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
 const CUE_PANEL_OPEN: &str = "cue_panel_open";
+const SERVER_GUIDE_OPEN: &str = "server_guide_open";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 
 /// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
@@ -320,6 +321,8 @@ pub struct Settings {
     sync: SyncSettings,
     /// The cue list at the right of the Subtitles tab is open (D75); open unless folded in.
     cue_panel_open: bool,
+    /// The SSH setup guide in Settings › Servers is open (D51); open unless folded in.
+    server_guide_open: bool,
     /// The profiles folded in Settings › Profiles, by name (profile names are unique).
     collapsed_profiles: Vec<String>,
 }
@@ -330,6 +333,7 @@ impl Settings {
         Settings {
             sidecar_subtitles: true,
             cue_panel_open: true,
+            server_guide_open: true,
             ..Settings::default()
         }
     }
@@ -365,6 +369,7 @@ impl Settings {
             .unwrap_or_default()
             .checked();
         let cue_panel_open = read::<bool>(&db, CUE_PANEL_OPEN)?.unwrap_or(true);
+        let server_guide_open = read::<bool>(&db, SERVER_GUIDE_OPEN)?.unwrap_or(true);
         let collapsed_profiles = checked_profile_names(
             read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
         );
@@ -384,6 +389,7 @@ impl Settings {
             hi_rules,
             sync,
             cue_panel_open,
+            server_guide_open,
             collapsed_profiles,
         })
     }
@@ -525,6 +531,17 @@ impl Settings {
     pub fn set_cue_panel_open(&mut self, open: bool) -> Result<bool, AppError> {
         self.write(CUE_PANEL_OPEN, &open)?;
         self.cue_panel_open = open;
+        Ok(open)
+    }
+
+    /// Whether the SSH setup guide in Settings › Servers is open.
+    pub fn server_guide_open(&self) -> bool {
+        self.server_guide_open
+    }
+
+    pub fn set_server_guide_open(&mut self, open: bool) -> Result<bool, AppError> {
+        self.write(SERVER_GUIDE_OPEN, &open)?;
+        self.server_guide_open = open;
         Ok(open)
     }
 

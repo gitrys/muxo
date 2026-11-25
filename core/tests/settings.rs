@@ -452,6 +452,21 @@ fn the_cue_panel_is_open_until_folded_in_and_stays_so_after_a_restart() {
 }
 
 #[test]
+fn the_server_guide_is_open_until_folded_in_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-server-guide");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.server_guide_open(), "open until folded in");
+    assert!(!settings.set_server_guide_open(false).unwrap());
+    drop(settings);
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(!settings.server_guide_open(), "folded in after a restart");
+    assert!(settings.set_server_guide_open(true).unwrap());
+    drop(settings);
+    assert!(Settings::load(open(&dir.0)).unwrap().server_guide_open());
+    assert!(Settings::in_memory().server_guide_open());
+}
+
+#[test]
 fn the_subtitle_folder_and_the_hi_rules_survive_a_restart() {
     use muxo_core::settings::SubtitleFolder;
     use muxo_core::subtitles::hi::HiRules;

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Info } from "lucide-react";
 import type { Server } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -10,80 +10,118 @@ import { Command, ReplyLine } from "./server-ssh";
 type Servers = ReturnType<typeof useServers>;
 
 /**
- * Settings › Servers, below the list (D51): the setup guide for suspend by SSH, always shown, for
- * the chosen server. Three parts: in Muxo (user and password, done once the login works), on the
+ * Settings › Servers, below the list (D51): the setup guide for suspend by SSH, for the chosen
+ * server. Its heading folds it in and out; the backend keeps that for the next start (open until
+ * folded in). Three parts: in Muxo (user and password, done once the login works), on the
  * server once (the rule and a suspend by hand), then one suspend from Muxo (done once the
  * permission is checked). Without an SSH user the commands show `<user>`; they follow the
  * server's choice of polkit or sudo. The ways without a password login and back stay folded below.
  */
-export function ServerGuide({ server, servers }: { server: Server | null; servers: Servers }) {
+export function ServerGuide({
+  server,
+  servers,
+  open,
+  onOpenChange,
+  error,
+}: {
+  server: Server | null;
+  servers: Servers;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Why the open or folded state could not be read or kept, else null. */
+  error: string | null;
+}) {
   const via = server?.suspendVia ?? "polkit";
   const user = guideUser(server?.sshUser ?? "");
   const hasUser = server !== null && server.sshUser !== "";
+  const bodyId = useId();
   return (
     <section aria-labelledby="ssh-guide-title" className="flex flex-col gap-3 rounded-lg border bg-card px-4 py-4">
       <div className="flex flex-col gap-0.5">
-        <h3 id="ssh-guide-title" className="text-sm font-semibold">
-          Suspend by SSH – setup guide
+        <h3 className="text-sm font-semibold">
+          <button
+            type="button"
+            id="ssh-guide-title"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            title={open ? "Collapse" : "Expand"}
+            onClick={() => onOpenChange(!open)}
+            className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-left hover:text-foreground/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronRight
+              className={cn("h-4 w-4 shrink-0 motion-safe:transition-transform", open && "rotate-90")}
+              aria-hidden
+            />
+            Suspend by SSH – setup guide
+          </button>
         </h3>
-        {server && <span className="text-xs text-muted-foreground">For {server.name}</span>}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Muxo needs the right to run <code className="font-mono">systemctl suspend</code> on the server without a
-        password. <span className="font-medium text-foreground">polkit</span> (recommended) allows only suspend, only
-        for this user, without sudo. <span className="font-medium text-foreground">sudo</span> allows only this one
-        command without a password, for servers without polkit rules.{" "}
-        {server ? (
-          <>
-            This server uses <span className="font-medium text-foreground">{via}</span>; change it with Edit.
-          </>
-        ) : (
-          "The steps below are for polkit."
+        {server && <span className="pl-5.5 text-xs text-muted-foreground">For {server.name}</span>}
+        {error && (
+          <p role="alert" className="pl-5.5 text-xs text-destructive select-text">
+            {error}
+          </p>
         )}
-      </p>
-      {!hasUser && (
-        <p className="flex items-start gap-1.5 rounded-md bg-muted px-2.5 py-2 text-xs">
-          <Info className="mt-px h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-          {server
-            ? "Enter the SSH user of this server (Edit) to fill in the commands."
-            : "Add a server first; the commands then use its SSH user."}
-        </p>
-      )}
-      <Part n={1} title="In Muxo" done={server?.sshReady === true}>
-        <span className="text-xs text-muted-foreground">
-          Edit the server, enter the SSH user and the password of {user}, then Save. Muxo adds its own key, which may
-          only suspend, and does not keep the password.
-        </span>
-      </Part>
-      <Part n={2} title="On the server, once">
-        <ol className="flex flex-col gap-2.5">
-          {serverSteps({ sshUser: server?.sshUser ?? "", suspendVia: via }).map((step) => (
-            <li key={step.title} className="flex flex-col gap-1">
-              <span className="text-xs font-medium">{step.title}</span>
-              <span className="text-xs text-muted-foreground">{step.text}</span>
-              {step.command && <Command text={step.command} />}
-            </li>
-          ))}
-        </ol>
-      </Part>
-      <Part n={3} title="Then" done={server?.suspendPermission === "ok"}>
-        <span className="text-xs text-muted-foreground">
-          Click Suspend in the header once – Muxo marks the permission as checked.
-        </span>
-      </Part>
-      {server && (
-        <div className="flex flex-col gap-1 border-t pt-2">
-          {hasUser && (
-            <Fold title="Server without password login">
-              <WithoutPassword key={server.id} server={server} servers={servers} />
-            </Fold>
+      </div>
+      {open && (
+        <div id={bodyId} className="flex flex-col gap-3">
+          <p className="text-xs text-muted-foreground">
+            Muxo needs the right to run <code className="font-mono">systemctl suspend</code> on the server without a
+            password. <span className="font-medium text-foreground">polkit</span> (recommended) allows only suspend, only
+            for this user, without sudo. <span className="font-medium text-foreground">sudo</span> allows only this one
+            command without a password, for servers without polkit rules.{" "}
+            {server ? (
+              <>
+                This server uses <span className="font-medium text-foreground">{via}</span>; change it with Edit.
+              </>
+            ) : (
+              "The steps below are for polkit."
+            )}
+          </p>
+          {!hasUser && (
+            <p className="flex items-start gap-1.5 rounded-md bg-muted px-2.5 py-2 text-xs">
+              <Info className="mt-px h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+              {server
+                ? "Enter the SSH user of this server (Edit) to fill in the commands."
+                : "Add a server first; the commands then use its SSH user."}
+            </p>
           )}
-          <Fold title="Remove Muxo's key from the server">
+          <Part n={1} title="In Muxo" done={server?.sshReady === true}>
             <span className="text-xs text-muted-foreground">
-              &quot;Reset&quot; only forgets the key in Muxo. On the server, this removes its line:
+              Edit the server, enter the SSH user and the password of {user}, then Save. Muxo adds its own key, which may
+              only suspend, and does not keep the password.
             </span>
-            <Command text={removeKeyCommand(server.id)} />
-          </Fold>
+          </Part>
+          <Part n={2} title="On the server, once">
+            <ol className="flex flex-col gap-2.5">
+              {serverSteps({ sshUser: server?.sshUser ?? "", suspendVia: via }).map((step) => (
+                <li key={step.title} className="flex flex-col gap-1">
+                  <span className="text-xs font-medium">{step.title}</span>
+                  <span className="text-xs text-muted-foreground">{step.text}</span>
+                  {step.command && <Command text={step.command} />}
+                </li>
+              ))}
+            </ol>
+          </Part>
+          <Part n={3} title="Then" done={server?.suspendPermission === "ok"}>
+            <span className="text-xs text-muted-foreground">
+              Click Suspend in the header once – Muxo marks the permission as checked.
+            </span>
+          </Part>
+          {server && (
+            <div className="flex flex-col gap-1 border-t pt-2">
+              {hasUser && (
+                <Fold title="Server without password login">
+                  <WithoutPassword key={server.id} server={server} servers={servers} />
+                </Fold>
+              )}
+              <Fold title="Remove Muxo's key from the server">
+                <span className="text-xs text-muted-foreground">
+                  &quot;Reset&quot; only forgets the key in Muxo. On the server, this removes its line:
+                </span>
+                <Command text={removeKeyCommand(server.id)} />
+              </Fold>
+            </div>
+          )}
         </div>
       )}
     </section>

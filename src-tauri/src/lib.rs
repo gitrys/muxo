@@ -855,6 +855,23 @@ fn set_cue_panel_open(settings: State<'_, SharedSettings>, open: bool) -> Result
     lock_settings(&settings).set_cue_panel_open(open)
 }
 
+/// Whether the SSH setup guide in Settings › Servers is open.
+#[tauri::command]
+#[specta::specta]
+fn server_guide_open(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).server_guide_open())
+}
+
+/// Opens or folds in the SSH setup guide; kept for the next start.
+#[tauri::command]
+#[specta::specta]
+fn set_server_guide_open(
+    settings: State<'_, SharedSettings>,
+    open: bool,
+) -> Result<bool, AppError> {
+    lock_settings(&settings).set_server_guide_open(open)
+}
+
 /// mpv's playback speed (D64); 1 is normal speed.
 #[tauri::command]
 #[specta::specta]
@@ -3037,6 +3054,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_playback_speed,
             cue_panel_open,
             set_cue_panel_open,
+            server_guide_open,
+            set_server_guide_open,
             play_with_subtitle,
             extract_subtitle,
             reveal_saved_subtitle,

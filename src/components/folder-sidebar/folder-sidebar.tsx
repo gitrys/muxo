@@ -318,7 +318,8 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
             aria-activedescendant={cursor !== null ? `folder-entry-${order.indexOf(cursor)}` : undefined}
             onKeyDown={onListKeyDown}
             onContextMenu={onContextMenu}
-            className="flex flex-col gap-px p-1 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            // A size container: the rows leave out their chips when the list is narrow (`CHIPS_FIT`).
+            className="@container flex flex-col gap-px p-1 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           >
             {entries.map((entry, index) => (
               <div
