@@ -37,6 +37,7 @@ import type {
   Proposal_Serialize,
   ReasonSource,
   TrackChange_Deserialize,
+  TrackFlag,
   TrackKind,
   TrackProposal_Serialize,
   SubtitleCheck_Serialize,
@@ -54,8 +55,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import { LINKED_FRAME, markLinked, revealedStart } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
-import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
-import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
+import { changeRows, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
+import { carries, FLAG_KEYS, FLAGS } from "@/lib/track-flags";
 import type { HistoryAction } from "@/lib/history";
 import { cn } from "@/lib/utils";
 
@@ -207,7 +208,6 @@ export function TrackTable({
   const hideRemoved = removedHidden ?? removedCollapsed;
   const removedGroupId = useId();
   const byId = new Map(tracks.map((track) => [track.id, track]));
-  const positions = keptPositions(proposal);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
 
@@ -229,19 +229,11 @@ export function TrackTable({
     });
   }
 
-  /** Where a kept track stands among the kept tracks of its kind, for the move buttons. */
-  function movable(p: TrackProposal_Serialize): { up: boolean; down: boolean } {
-    const kind = byId.get(p.id)?.kind;
-    const ofKind = kept.filter((k) => byId.get(k.id)?.kind === kind).map((k) => k.id);
-    const index = ofKind.indexOf(p.id);
-    return { up: p.keep && index > 0, down: p.keep && index >= 0 && index < ofKind.length - 1 };
-  }
-
   const row = (p: TrackProposal_Serialize) => {
     const track = byId.get(p.id);
     if (!track) return null;
-    const position = positions.get(p.id);
-    const canMove = movable(p);
+    // Where it stands and where it can move come from the backend (D89).
+    const position = p.changes.position;
     return (
       <TrackRow
         key={p.id}
@@ -249,14 +241,14 @@ export function TrackTable({
         check={subtitleChecks.find((c) => c.track === track.id)}
         proposal={p}
         position={position?.proposed ?? null}
-        rows={changeRows(track, p, position, proposal.profileIndex)}
+        rows={changeRows(p, proposal.profileIndex)}
         profileName={proposal.profile}
         onOpenSource={onOpenSource && ((source) => onOpenSource(source, p.id))}
         onLink={onLink && ((link) => onLink(link, p.id))}
         expanded={open.has(p.id)}
         editing={editing?.id === p.id ? editing.field : null}
-        canMoveUp={canMove.up}
-        canMoveDown={canMove.down}
+        canMoveUp={p.movable.up}
+        canMoveDown={p.movable.down}
         onEdit={(field, refocus) => {
           const closed = editing?.id === p.id ? editing.field : null;
           setEditing(field === null ? null : { id: p.id, field });
@@ -859,7 +851,7 @@ function TrackRow({
           // One fixed place per flag, the same in every row, so a word always sits in the same place.
           <span role="cell" className={cn("grid", FLAG_WORD_COLUMNS)}>
             {FLAG_KEYS.map((key) =>
-              flagsFor(track.kind).includes(key) ? (
+              carries(track.kind, key) ? (
                 <FlagWord
                   key={key}
                   flag={key}
@@ -881,7 +873,7 @@ function TrackRow({
                 key={key}
                 flag={key}
                 trackId={track.id}
-                applicable={flagsFor(track.kind).includes(key)}
+                applicable={carries(track.kind, key)}
                 kept={proposal.keep}
                 inFile={track.flags[key]}
                 decision={proposal[key]}
@@ -1295,7 +1287,7 @@ function KeepSwitch({
 }
 
 type FlagCellProps = {
-  flag: FlagKey;
+  flag: TrackFlag;
   trackId: number;
   /** False for flags the kind of track cannot carry (e.g. Forced on audio). */
   applicable: boolean;

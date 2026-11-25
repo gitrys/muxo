@@ -142,6 +142,10 @@ pub struct TrackProposal {
     pub codec: String,
     /// The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels.
     pub channels: Option<String>,
+    /// What the remux writes differently from the file (D89).
+    pub changes: TrackChanges,
+    /// Where it can move among the kept tracks of its kind (D89).
+    pub movable: Movable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -203,20 +207,217 @@ pub struct QuickEdit {
     pub blocker: Option<QuickEditBlocker>,
 }
 
+/// A flag of a track (D39, D89): the one list of which flags a track carries, for the window,
+/// the remux and Quick-Edit alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackFlag {
+    Default,
+    Forced,
+    HearingImpaired,
+    Commentary,
+    Original,
+    Enabled,
+}
+
+impl TrackFlag {
+    /// Every flag, in the order the track table shows them.
+    pub const ALL: [TrackFlag; 6] = [
+        TrackFlag::Default,
+        TrackFlag::Forced,
+        TrackFlag::HearingImpaired,
+        TrackFlag::Commentary,
+        TrackFlag::Original,
+        TrackFlag::Enabled,
+    ];
+
+    /// Whether a track of `kind` carries the flag, as the remux and Quick-Edit write it: forced
+    /// only subtitles, hearing impaired and commentary audio and subtitles, the others every
+    /// track.
+    pub fn applies(self, kind: TrackKind) -> bool {
+        match self {
+            TrackFlag::Forced => kind == TrackKind::Subtitles,
+            TrackFlag::HearingImpaired | TrackFlag::Commentary => {
+                matches!(kind, TrackKind::Audio | TrackKind::Subtitles)
+            }
+            TrackFlag::Default | TrackFlag::Original | TrackFlag::Enabled => true,
+        }
+    }
+
+    /// The flags of a track of `kind`, in table order.
+    pub fn of_kind(kind: TrackKind) -> Vec<TrackFlag> {
+        TrackFlag::ALL
+            .into_iter()
+            .filter(|flag| flag.applies(kind))
+            .collect()
+    }
+
+    /// The proposed value.
+    pub fn proposed(self, proposal: &TrackProposal) -> &Decision {
+        match self {
+            TrackFlag::Default => &proposal.default,
+            TrackFlag::Forced => &proposal.forced,
+            TrackFlag::HearingImpaired => &proposal.hearing_impaired,
+            TrackFlag::Commentary => &proposal.commentary,
+            TrackFlag::Original => &proposal.original,
+            TrackFlag::Enabled => &proposal.enabled,
+        }
+    }
+
+    /// The value in the file.
+    pub fn in_file(self, track: &Track) -> bool {
+        let flags = track.flags;
+        match self {
+            TrackFlag::Default => flags.default,
+            TrackFlag::Forced => flags.forced,
+            TrackFlag::HearingImpaired => flags.hearing_impaired,
+            TrackFlag::Commentary => flags.commentary,
+            TrackFlag::Original => flags.original,
+            TrackFlag::Enabled => flags.enabled,
+        }
+    }
+}
+
+/// The flags each kind of track carries, as a constant of the bindings (D89): it depends only on
+/// the kind, so it does not come with every track of every file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TrackFlagsByKind {
+    pub video: Vec<TrackFlag>,
+    pub audio: Vec<TrackFlag>,
+    pub subtitles: Vec<TrackFlag>,
+    pub other: Vec<TrackFlag>,
+}
+
+/// [`TrackFlag::of_kind`] for every kind; the field names are those of `TrackKind`.
+pub fn track_flags_by_kind() -> TrackFlagsByKind {
+    TrackFlagsByKind {
+        video: TrackFlag::of_kind(TrackKind::Video),
+        audio: TrackFlag::of_kind(TrackKind::Audio),
+        subtitles: TrackFlag::of_kind(TrackKind::Subtitles),
+        other: TrackFlag::of_kind(TrackKind::Other),
+    }
+}
+
 /// True if the proposal gives `track` another name, language or flag than the file has, among
-/// the values a remux or Quick-Edit writes for its kind (forced for subtitles, hearing impaired
-/// and commentary for audio and subtitles).
+/// the flags its kind carries ([`TrackFlag::applies`]). Leaves out keep and position.
 pub fn writes_change(proposed: &TrackProposal, track: &Track) -> bool {
-    let flags = track.flags;
-    let media = matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles);
-    proposed.language.value != proposed.language.in_file
-        || proposed.name.value != proposed.name.in_file
-        || proposed.default.value != flags.default
-        || proposed.enabled.value != flags.enabled
-        || proposed.original.value != flags.original
-        || (track.kind == TrackKind::Subtitles && proposed.forced.value != flags.forced)
-        || (media && proposed.hearing_impaired.value != flags.hearing_impaired)
-        || (media && proposed.commentary.value != flags.commentary)
+    let changes = values_changed(proposed, track);
+    changes.language || changes.name || !changes.flags.is_empty()
+}
+
+/// Where a kept track stands among the kept tracks: in the file's order and in the proposed one
+/// (both from 1). Removed tracks do not count, so removing a track alone moves nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptPosition {
+    pub in_file: u32,
+    pub proposed: u32,
+}
+
+/// What the remux writes for a track differently from the file (D89). A removed track changes
+/// nothing but being removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackChanges {
+    pub removed: bool,
+    /// `None` for a removed track.
+    pub position: Option<KeptPosition>,
+    pub moved: bool,
+    pub language: bool,
+    pub name: bool,
+    /// The flags of its kind whose value differs, in table order.
+    pub flags: Vec<TrackFlag>,
+}
+
+/// Whether the kept track can move one place up or down among the kept tracks of its kind, as
+/// `Library::move_track` does it (D23).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Movable {
+    pub up: bool,
+    pub down: bool,
+}
+
+/// The kept tracks of `kind`, in the proposed order: what a move takes place among.
+pub fn kept_of_kind(proposal: &[TrackProposal], tracks: &[Track], kind: TrackKind) -> Vec<u32> {
+    kept_ids_of_kind(proposal, kind, |id| {
+        tracks.iter().find(|t| t.id == id).map(|t| t.kind)
+    })
+}
+
+fn kept_ids_of_kind(
+    proposal: &[TrackProposal],
+    kind: TrackKind,
+    kind_of: impl Fn(u32) -> Option<TrackKind>,
+) -> Vec<u32> {
+    proposal
+        .iter()
+        .filter(|t| t.keep && kind_of(t.id) == Some(kind))
+        .map(|t| t.id)
+        .collect()
+}
+
+/// Fills in what the window shows of each track beyond its decisions (D89): what the remux
+/// changes and where it can move. Which flags it carries depends only on its kind
+/// ([`TrackFlagsByKind`]), so it is not sent with every track.
+fn annotate(proposal: &mut [TrackProposal], tracks: &[&Track]) {
+    let kind_of = |id: u32| tracks.iter().find(|t| t.id == id).map(|t| t.kind);
+    let kept: Vec<u32> = proposal.iter().filter(|t| t.keep).map(|t| t.id).collect();
+    let mut in_file_order = kept.clone();
+    in_file_order.sort_unstable();
+    let place = |list: &[u32], id: u32| {
+        list.iter()
+            .position(|other| *other == id)
+            .and_then(|i| u32::try_from(i + 1).ok())
+    };
+    let filled: Vec<Option<(TrackChanges, Movable)>> = proposal
+        .iter()
+        .map(|p| {
+            let track = tracks.iter().find(|t| t.id == p.id)?;
+            if !p.keep {
+                let changes = TrackChanges {
+                    removed: true,
+                    ..TrackChanges::default()
+                };
+                return Some((changes, Movable::default()));
+            }
+            let mut changes = values_changed(p, track);
+            if let (Some(in_file), Some(proposed)) =
+                (place(&in_file_order, p.id), place(&kept, p.id))
+            {
+                changes.position = Some(KeptPosition { in_file, proposed });
+                changes.moved = in_file != proposed;
+            }
+            let of_kind = kept_ids_of_kind(proposal, track.kind, kind_of);
+            let index = of_kind.iter().position(|id| *id == p.id).unwrap_or(0);
+            let movable = Movable {
+                up: index > 0,
+                down: index + 1 < of_kind.len(),
+            };
+            Some((changes, movable))
+        })
+        .collect();
+    for (p, filled) in proposal.iter_mut().zip(filled) {
+        if let Some((changes, movable)) = filled {
+            p.changes = changes;
+            p.movable = movable;
+        }
+    }
+}
+
+/// Language, name and flags that differ from the file, whether kept or not.
+fn values_changed(proposed: &TrackProposal, track: &Track) -> TrackChanges {
+    TrackChanges {
+        removed: false,
+        position: None,
+        moved: false,
+        language: proposed.language.value != proposed.language.in_file,
+        name: proposed.name.value != proposed.name.in_file,
+        flags: TrackFlag::of_kind(track.kind)
+            .into_iter()
+            .filter(|flag| flag.proposed(proposed).value != flag.in_file(track))
+            .collect(),
+    }
 }
 
 /// Whether Quick-Edit can write `proposed` (in the proposed order) into a file with `tracks`.
@@ -445,6 +646,8 @@ pub fn propose_with(
         })
         .collect::<Vec<_>>();
     let file_tracks: Vec<&Track> = infos.iter().map(|info| info.track).collect();
+    let mut tracks = tracks;
+    annotate(&mut tracks, &file_tracks);
     let quick_edit = quick_edit_of(&tracks, &file_tracks);
 
     Proposal {
@@ -630,6 +833,8 @@ impl<'a> Info<'a> {
             // Set with the rules by `propose_with`.
             codec: self.track.codec.clone(),
             channels: None,
+            changes: TrackChanges::default(),
+            movable: Movable::default(),
         }
     }
 
@@ -786,6 +991,8 @@ impl<'a> Info<'a> {
             // Set with the rules by `propose_with`.
             codec: self.track.codec.clone(),
             channels: None,
+            changes: TrackChanges::default(),
+            movable: Movable::default(),
         }
     }
 }
@@ -2445,6 +2652,118 @@ mod tests {
         // The rules name it from the template (D24).
         assert!(t.shows(&TrackChange::Name(Some("Full English".to_owned()))));
         assert!(!t.shows(&TrackChange::Name(Some(String::new()))));
+    }
+
+    /// D89: the one list of flags per kind, for the window and the writers alike. Other tracks
+    /// carry the flags every track has, as the remux and Quick-Edit always wrote them.
+    #[test]
+    fn each_kind_carries_its_flags() {
+        use TrackFlag::*;
+        assert_eq!(
+            TrackFlag::of_kind(TrackKind::Video),
+            [Default, Original, Enabled]
+        );
+        assert_eq!(
+            TrackFlag::of_kind(TrackKind::Audio),
+            [Default, HearingImpaired, Commentary, Original, Enabled]
+        );
+        assert_eq!(TrackFlag::of_kind(TrackKind::Subtitles), TrackFlag::ALL);
+        assert_eq!(
+            TrackFlag::of_kind(TrackKind::Other),
+            [Default, Original, Enabled]
+        );
+        // The window gets the same lists by kind; serde names them as `TrackKind` does.
+        let by_kind = serde_json::to_value(track_flags_by_kind()).unwrap();
+        for kind in [
+            TrackKind::Video,
+            TrackKind::Audio,
+            TrackKind::Subtitles,
+            TrackKind::Other,
+        ] {
+            let name = serde_json::to_value(kind).unwrap();
+            let list = &by_kind[name.as_str().unwrap()];
+            assert_eq!(
+                *list,
+                serde_json::to_value(TrackFlag::of_kind(kind)).unwrap()
+            );
+        }
+    }
+
+    /// D89: where each track stands, what the remux changes and where it can move, as the window
+    /// shows it (the cases of the former `keptPositions`, `diffOf` and `movable` of the window).
+    #[test]
+    fn the_proposal_says_what_changes_and_where_tracks_can_move() {
+        let mut surround = audio(2, "en");
+        surround.channels = Some(6);
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            surround,
+            sub(3, "en", "English"),
+            sub(4, "de", "Deutsch"),
+            audio(5, "fr"),
+        ];
+        let p = propose_default(&tracks);
+        assert_eq!(kept_ids(&p), [0, 2, 1, 4, 3]);
+        let position = |id| {
+            get(&p, id)
+                .changes
+                .position
+                .map(|k| (k.in_file, k.proposed))
+        };
+        // Among the kept tracks only: the removed French audio does not count.
+        assert_eq!(position(0), Some((1, 1)));
+        assert_eq!(position(2), Some((3, 2)));
+        assert_eq!(position(1), Some((2, 3)));
+        assert!(!get(&p, 0).changes.moved);
+        assert!(get(&p, 2).changes.moved && get(&p, 1).changes.moved);
+        // A removed track changes nothing but being removed, and does not move.
+        let removed = get(&p, 5);
+        assert!(removed.changes.removed);
+        assert_eq!(removed.changes.position, None);
+        assert!(!removed.changes.language && !removed.changes.name);
+        assert!(removed.changes.flags.is_empty());
+        assert_eq!(removed.movable, Movable::default());
+        // Moves stay within the kept tracks of a kind, as `move_track` does it.
+        let movable = |id| {
+            let m = get(&p, id).movable;
+            (m.up, m.down)
+        };
+        assert_eq!(movable(0), (false, false));
+        assert_eq!(movable(2), (false, true));
+        assert_eq!(movable(1), (true, false));
+        assert_eq!(movable(4), (false, true));
+        assert_eq!(movable(3), (true, false));
+        // `writes_change` and `changes` are one rule.
+        for proposed in p.tracks.iter().filter(|t| t.keep) {
+            let track = tracks.iter().find(|t| t.id == proposed.id).unwrap();
+            let c = &proposed.changes;
+            assert_eq!(
+                writes_change(proposed, track),
+                c.language || c.name || !c.flags.is_empty(),
+                "track {}",
+                proposed.id
+            );
+        }
+    }
+
+    #[test]
+    fn changes_name_the_language_name_and_flags_that_differ() {
+        let tracks = [video(), original_audio(1, "en"), sub(2, "en", "English")];
+        let p = propose_edited(
+            &tracks,
+            &[
+                (2, TrackChange::Language(Some(lang("de")))),
+                (2, TrackChange::Forced(Some(true))),
+            ],
+        );
+        let changes = &get(&p, 2).changes;
+        assert!(changes.language);
+        assert!(changes.flags.contains(&TrackFlag::Forced));
+        // An empty name by hand is no title (D23): against a file with a title it is a change.
+        let p = propose_edited(&tracks, &[(2, TrackChange::Name(Some(String::new())))]);
+        assert!(get(&p, 2).changes.name);
+        assert_eq!(get(&p, 2).name.value, None);
     }
 
     #[test]

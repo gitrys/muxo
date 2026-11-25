@@ -17,7 +17,7 @@ use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::platform;
-use crate::proposal::{Proposal, TrackProposal};
+use crate::proposal::{Proposal, TrackFlag, TrackProposal};
 use crate::tools::ToolLocator;
 
 pub const JOB_KIND: &str = "remux-file";
@@ -116,19 +116,23 @@ fn track_options(args: &mut Vec<OsString>, proposed: &TrackProposal, track: &Tra
         "--track-name",
         proposed.name.value.clone().unwrap_or_default(),
     );
-    let flag = |value: bool| if value { "1" } else { "0" }.to_owned();
-    option("--default-track-flag", flag(proposed.default.value));
-    option("--track-enabled-flag", flag(proposed.enabled.value));
-    option("--original-flag", flag(proposed.original.value));
-    if track.kind == TrackKind::Subtitles {
-        option("--forced-display-flag", flag(proposed.forced.value));
-    }
-    if matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
-        option(
-            "--hearing-impaired-flag",
-            flag(proposed.hearing_impaired.value),
-        );
-        option("--commentary-flag", flag(proposed.commentary.value));
+    // The flags its kind carries (D89), in the order mkvmerge has always been given them.
+    for (flag, name) in [
+        (TrackFlag::Default, "--default-track-flag"),
+        (TrackFlag::Enabled, "--track-enabled-flag"),
+        (TrackFlag::Original, "--original-flag"),
+        (TrackFlag::Forced, "--forced-display-flag"),
+        (TrackFlag::HearingImpaired, "--hearing-impaired-flag"),
+        (TrackFlag::Commentary, "--commentary-flag"),
+    ] {
+        if flag.applies(track.kind) {
+            let value = if flag.proposed(proposed).value {
+                "1"
+            } else {
+                "0"
+            };
+            option(name, value.to_owned());
+        }
     }
 }
 

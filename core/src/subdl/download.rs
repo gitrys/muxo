@@ -180,13 +180,8 @@ pub fn file_name_for(
 pub fn flags_for(entry: &str, forced: bool, hearing_impaired: bool) -> (bool, bool, bool) {
     let name = base_name(entry);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let hints = flag_hints(stem, None, "");
-    let taken_forced = forced || hints.forced.is_some();
-    let taken_hi = if hints.no_hi.is_some() {
-        false
-    } else {
-        hearing_impaired || hints.hearing_impaired.is_some()
-    };
+    let taken = flag_hints(stem, None, "").take(forced, hearing_impaired);
+    let (taken_forced, taken_hi) = (taken.forced, taken.hearing_impaired);
     (
         taken_forced,
         taken_hi,

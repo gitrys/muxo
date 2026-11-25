@@ -6,7 +6,6 @@ import {
   filterCounts,
   filterGroups,
   formOf,
-  isHearingImpaired,
   languageCode,
   missingLabel,
   missingTitle,
@@ -48,7 +47,7 @@ describe("results table (D73)", () => {
   });
 
   it("keeps the columns of all results when a filter hides the rows that have the values", () => {
-    const groups = [group([subtitle({ comment: "HI", hearingImpaired: true }), subtitle({ url: "/subtitle/2.zip" })])];
+    const groups = [group([subtitle({ comment: "HI", hearingImpaired: true, suggested: HI }), subtitle({ url: "/subtitle/2.zip" })])];
     const shown = filterGroups(groups, "nohi");
     expect(resultColumns(shown, false).note).toBe(false);
     expect(resultColumns(groups, false).note).toBe(true);
@@ -60,6 +59,8 @@ describe("results table (D73)", () => {
     expect(titleLine(null, 0)).toBe("0 subtitles");
   });
 });
+
+const HI = { forced: false, hearingImpaired: true } as const;
 
 function subtitle(over: Partial<SubdlSubtitle_Serialize> = {}): SubdlSubtitle_Serialize {
   return {
@@ -79,6 +80,7 @@ function subtitle(over: Partial<SubdlSubtitle_Serialize> = {}): SubdlSubtitle_Se
     releases: [],
     comment: null,
     hints: { forced: null, hearingImpaired: null, noHi: null },
+    suggested: { forced: false, hearingImpaired: false },
     fits: false,
     ...over,
   };
@@ -151,8 +153,8 @@ describe("results", () => {
       name: "German",
       subtitles: [
         subtitle({ url: "a", fits: true }),
-        subtitle({ url: "b", hearingImpaired: true }),
-        subtitle({ url: "c", hints: { forced: null, hearingImpaired: "release", noHi: null } }),
+        subtitle({ url: "b", hearingImpaired: true, suggested: HI }),
+        subtitle({ url: "c", hints: { forced: null, hearingImpaired: "release", noHi: null }, suggested: HI }),
       ],
     },
     {
@@ -169,13 +171,6 @@ describe("results", () => {
     expect(filterGroups(groups, "hi").map((g) => g.code)).toEqual(["DE"]);
     expect(filterGroups(groups, "nohi").map((g) => g.subtitles.map((s) => s.url))).toEqual([["a"], ["d"]]);
     expect(filterGroups(groups, "all")).toEqual(groups);
-  });
-
-  it("a hint that HI was removed wins over SubDL's HI flag", () => {
-    expect(isHearingImpaired(subtitle({ hearingImpaired: true }))).toBe(true);
-    expect(
-      isHearingImpaired(subtitle({ hearingImpaired: true, hints: { forced: null, hearingImpaired: null, noHi: "release" } })),
-    ).toBe(false);
   });
 
   it("labels episodes, packs and seasons", () => {
@@ -207,15 +202,13 @@ describe("download (D72)", () => {
     byFileName: false,
   };
 
-  it("starts forced and HI from the hints", () => {
+  // How flags and hints combine is the backend's rule (D89, tested in subdl/hints.rs).
+  it("starts forced and HI as the backend suggests", () => {
     expect(initialFlags(subtitle())).toEqual({ forced: false, hearingImpaired: false });
-    expect(
-      initialFlags(subtitle({ hearingImpaired: true, hints: { forced: "release", hearingImpaired: null, noHi: null } })),
-    ).toEqual({ forced: true, hearingImpaired: true });
-    // "HI removed" in the note wins over SubDL's flag.
-    expect(
-      initialFlags(subtitle({ hearingImpaired: true, hints: { forced: null, hearingImpaired: null, noHi: "note" } })),
-    ).toEqual({ forced: false, hearingImpaired: false });
+    expect(initialFlags(subtitle({ suggested: { forced: true, hearingImpaired: true } }))).toEqual({
+      forced: true,
+      hearingImpaired: true,
+    });
   });
 
   it("says why it cannot start", () => {

@@ -797,14 +797,9 @@ impl Library {
     }
 }
 
-/// The kept tracks of `kind` in the proposed order.
+/// The kept tracks of `kind` in the proposed order; the same rule as `TrackProposal.movable`.
 fn kept_of_kind(proposal: &Proposal, tracks: &[Track], kind: TrackKind) -> Vec<u32> {
-    proposal
-        .tracks
-        .iter()
-        .filter(|t| t.keep && tracks.iter().any(|s| s.id == t.id && s.kind == kind))
-        .map(|t| t.id)
-        .collect()
+    crate::proposal::kept_of_kind(&proposal.tracks, tracks, kind)
 }
 
 /// Matroska takes long names, but a track name is one line; more than this is a typing slip.

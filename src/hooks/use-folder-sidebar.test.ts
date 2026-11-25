@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 // The hook module imports the Tauri bindings and the dialog; samePlace needs none of them.
-vi.mock("@/bindings", () => ({ commands: {}, events: {} }));
+// The constants stay real (the sidebar's widths and kinds come from them, D87); no commands run.
+vi.mock("@/bindings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/bindings")>()),
+  commands: {},
+  events: {},
+}));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 const { samePlace } = await import("./use-folder-sidebar");

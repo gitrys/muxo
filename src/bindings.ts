@@ -459,6 +459,8 @@ export const SSH_KEY_COMMENT_PREFIX = "muxo-server-" as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
+export const TRACK_FLAGS = {"audio":["default","hearingImpaired","commentary","original","enabled"],"other":["default","original","enabled"],"subtitles":["default","forced","hearingImpaired","commentary","original","enabled"],"video":["default","original","enabled"]} as const;
+
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
 
 export const ZOOM_LIMITS = {"default":100,"max":130,"min":70} as const;
@@ -1512,6 +1514,15 @@ export type JobsSnapshot_Serialize = {
 	jobs: Job_Serialize[],
 };
 
+/**
+ *  Where a kept track stands among the kept tracks: in the file's order and in the proposed one
+ *  (both from 1). Removed tracks do not count, so removing a track alone moves nothing.
+ */
+export type KeptPosition = {
+	inFile: number,
+	proposed: number,
+};
+
 /**  Where an API key is, for the settings page. */
 export type KeyState = "none" | 
 /**  In the system keyring: it stays across starts. */
@@ -1725,6 +1736,15 @@ export type MissingLanguage = {
 	name: string,
 	/**  The file has this language only as forced subtitles, which are no full subtitle. */
 	onlyForced: boolean,
+};
+
+/**
+ *  Whether the kept track can move one place up or down among the kept tracks of its kind, as
+ *  `Library::move_track` does it (D23).
+ */
+export type Movable = {
+	up: boolean,
+	down: boolean,
 };
 
 /**  Which way a track moves among the kept tracks of its kind. */
@@ -2674,6 +2694,11 @@ export type SubdlSubtitle_Deserialize = {
 	hints?: FlagHints_Deserialize,
 	/**  The release name or a listed release is the video's file name; set by [`present`]. */
 	fits?: boolean,
+	/**
+	 *  Forced and HI from SubDL's flag and the hints (D89): what the filter counts and what a
+	 *  download starts with; set by [`present`].
+	 */
+	suggested?: SuggestedFlags,
 };
 
 /**  One subtitle of a search. */
@@ -2703,6 +2728,11 @@ export type SubdlSubtitle_Serialize = {
 	hints: FlagHints_Serialize,
 	/**  The release name or a listed release is the video's file name; set by [`present`]. */
 	fits: boolean,
+	/**
+	 *  Forced and HI from SubDL's flag and the hints (D89): what the filter counts and what a
+	 *  download starts with; set by [`present`].
+	 */
+	suggested: SuggestedFlags,
 };
 
 /**  A film or show SubDL matched; the subtitles of a search belong to the first one. */
@@ -2817,6 +2847,15 @@ export type SubtitleTemplates = {
 	full: string,
 	sdh: string,
 	commentary: string,
+};
+
+/**
+ *  Forced and HI as Muxo takes them (D89): the one rule for the results' filter, the switches a
+ *  download starts with and the name of the file in the archive.
+ */
+export type SuggestedFlags = {
+	forced: boolean,
+	hearingImpaired: boolean,
 };
 
 /**  What a suspend ended with. */
@@ -3220,6 +3259,48 @@ export type TrackChange_Serialize = { flag: "keep"; value: boolean | null } | { 
 /**  An empty name means "no title". */
 { flag: "name"; value: string | null };
 
+/**
+ *  What the remux writes for a track differently from the file (D89). A removed track changes
+ *  nothing but being removed.
+ */
+export type TrackChanges = TrackChanges_Serialize | TrackChanges_Deserialize;
+
+/**
+ *  What the remux writes for a track differently from the file (D89). A removed track changes
+ *  nothing but being removed.
+ */
+export type TrackChanges_Deserialize = {
+	removed: boolean,
+	/**  `None` for a removed track. */
+	position?: KeptPosition | null,
+	moved: boolean,
+	language: boolean,
+	name: boolean,
+	/**  The flags of its kind whose value differs, in table order. */
+	flags: TrackFlag[],
+};
+
+/**
+ *  What the remux writes for a track differently from the file (D89). A removed track changes
+ *  nothing but being removed.
+ */
+export type TrackChanges_Serialize = {
+	removed: boolean,
+	/**  `None` for a removed track. */
+	position: KeptPosition | null,
+	moved: boolean,
+	language: boolean,
+	name: boolean,
+	/**  The flags of its kind whose value differs, in table order. */
+	flags: TrackFlag[],
+};
+
+/**
+ *  A flag of a track (D39, D89): the one list of which flags a track carries, for the window,
+ *  the remux and Quick-Edit alike.
+ */
+export type TrackFlag = "default" | "forced" | "hearingImpaired" | "commentary" | "original" | "enabled";
+
 /**  Matroska track flags. Absent flags take the Matroska defaults (default and enabled: yes). */
 export type TrackFlags = {
 	default: boolean,
@@ -3266,6 +3347,10 @@ export type TrackProposal_Deserialize = {
 	codec: string,
 	/**  The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels. */
 	channels?: string | null,
+	/**  What the remux writes differently from the file (D89). */
+	changes: TrackChanges_Deserialize,
+	/**  Where it can move among the kept tracks of its kind (D89). */
+	movable: Movable,
 };
 
 export type TrackProposal_Serialize = {
@@ -3297,6 +3382,10 @@ export type TrackProposal_Serialize = {
 	codec: string,
 	/**  The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels. */
 	channels: string | null,
+	/**  What the remux writes differently from the file (D89). */
+	changes: TrackChanges_Serialize,
+	/**  Where it can move among the kept tracks of its kind (D89). */
+	movable: Movable,
 };
 
 /**  An added subtitle: the listed file and the track. */

@@ -1342,3 +1342,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Tests: `platform.rs` (Pfadvergleich je System, Gerät und Links); die vorhandenen Tests für Favoriten und Python-Archive laufen unverändert.
   - Der Unix-Zweig von `make_symlink` wird unter Windows nicht kompiliert (kein Linux-Ziel installiert); er ist derselbe Aufruf wie vorher und wird beim nächsten Linux-Test unter WSL gebaut.
+
+## D89 – Spuränderungen, Flags, Verschieben und SubDL-Vorschläge aus dem Backend (Audit Frontend-Logik, A1)
+
+*2026-11-25*
+
+- **Anlass:** `audit/2026-11-25_frontend-logik.md`, Punkt A1. Welche Flags eine Spurart hat, stand viermal (Fenster `flagsFor`, `writes_change`, `remux::track_options`, `quick_edit.rs`); was sich an einer Spur ändert (`diffOf`, `keptPositions`), wohin sie sich verschieben lässt (`movable`) und Forced/HI eines SubDL-Treffers (`isHearingImpaired`) rechnete das Fenster selbst. Der im Audit vermutete Fehlerfall (leerer Name gegen keinen Namen) tritt nicht auf: Datei, Hand-Änderung und Vorlage liefern nie einen leeren Namen.
+- **Entscheidung:**
+  - `TrackFlag` mit `applies(kind)` ist die eine Liste; Remux und Quick-Edit schreiben danach (in unveränderter Reihenfolge der Argumente), `writes_change` liest sie. Für das Fenster als Konstante `TRACK_FLAGS` (Liste je Art), nicht je Spur.
+  - Jede Spur im Vorschlag hat `changes` (entfernt, Position in der Datei / vorgeschlagen, verschoben, Sprache, Name, geänderte Flags) und `movable` (hoch/runter nach `kept_of_kind`, derselben Regel wie `move_track`). `writes_change` ist dieselbe Rechnung.
+  - SubDL: `FlagHints::take` ist die Regel für Forced/HI (ein Hinweis setzt, „no HI“ gewinnt); `download::flags_for` und `present` nutzen sie, jeder Treffer hat `suggested`.
+  - Das Fenster formuliert nur noch (`changeRows`, `changesOf`) und schlägt nach (`carries`).
+- **Abweichung, die jetzt sichtbar wird:** Für Spuren der Art „other“ schrieben Remux und Quick-Edit schon immer Default, Original und Enabled; die Tabelle zeigte dafür keine Flags. Jetzt zeigt sie sie.
+- **Größe:** Gemessen über 27 Fixtures mit 419 Spuren (`serde_json`, Standardregeln): Mit Flags je Spur wären die Vorschläge um 21,6 % gewachsen (217 B je Spur). Mit den Flags als Konstante je Art sind es **+14,0 %** (139 B je Spur, `changes` und `movable`). Hochgerechnet auf 450 Dateien mit durchschnittlich 15,5 Spuren rund 1 MB mehr je `LibraryChanged` (Schätzung, nicht in der App gemessen). Noch kleiner ginge es durch Weglassen leerer Werte; das lohnt erst, wenn große Listen spürbar langsam werden.
+- **Folgen:**
+  - Tests: Flags je Art und dieselben Listen in der Konstante, Positionen, verschoben/entfernt, Ränder beim Verschieben, `writes_change` gleich `changes` (`proposal.rs`); Forced/HI mit Hinweisen und „no HI“ (`subdl/hints.rs`), `suggested` im Suchergebnis (`core/tests/subdl.rs`); im Fenster nur noch die Texte und das Nachschlagen.
+  - Behoben nebenbei: `use-folder-sidebar.test.ts` ließ sich seit D87 nicht laden (die Attrappe der Bindings kannte die neuen Konstanten nicht); sie nimmt jetzt die echten Konstanten.

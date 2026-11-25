@@ -15,9 +15,9 @@ use crate::AppError;
 use crate::analysis::{self, AnalysisTools};
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::library::{self, FileStamp, FileStatus, Library, LibrarySnapshot};
-use crate::mkvmerge::{self, Track, TrackKind};
+use crate::mkvmerge::{self, Track};
 use crate::platform;
-use crate::proposal::{self, Proposal};
+use crate::proposal::{self, Proposal, TrackFlag};
 use crate::remux::{self, RemuxStarted, SkippedRemux};
 use crate::tools::{self, ToolLocator};
 
@@ -95,19 +95,23 @@ pub fn arguments(
             (None, Some(_)) => set("language", "und".to_owned()),
             (None, None) => {}
         }
-        let flag = |value: bool| if value { "1" } else { "0" }.to_owned();
-        set("flag-default", flag(proposed.default.value));
-        set("flag-enabled", flag(proposed.enabled.value));
-        set("flag-original", flag(proposed.original.value));
-        if track.kind == TrackKind::Subtitles {
-            set("flag-forced", flag(proposed.forced.value));
-        }
-        if matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
-            set(
-                "flag-hearing-impaired",
-                flag(proposed.hearing_impaired.value),
-            );
-            set("flag-commentary", flag(proposed.commentary.value));
+        // The flags its kind carries (D89), in the order mkvpropedit has always been given them.
+        for (flag, property) in [
+            (TrackFlag::Default, "flag-default"),
+            (TrackFlag::Enabled, "flag-enabled"),
+            (TrackFlag::Original, "flag-original"),
+            (TrackFlag::Forced, "flag-forced"),
+            (TrackFlag::HearingImpaired, "flag-hearing-impaired"),
+            (TrackFlag::Commentary, "flag-commentary"),
+        ] {
+            if flag.applies(track.kind) {
+                let value = if flag.proposed(proposed).value {
+                    "1"
+                } else {
+                    "0"
+                };
+                set(property, value.to_owned());
+            }
         }
     }
     args

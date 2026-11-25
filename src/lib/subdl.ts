@@ -91,12 +91,7 @@ export function languageCode(text: string): string | null {
 
 export type ResultFilter = "all" | "fits" | "hi" | "nohi";
 
-/** SubDL's HI flag or a hint, unless a hint says it is without HI. */
-export function isHearingImpaired(subtitle: SubdlSubtitle): boolean {
-  if (subtitle.hints.noHi !== null) return false;
-  return subtitle.hearingImpaired || subtitle.hints.hearingImpaired !== null;
-}
-
+/** HI as the backend takes it from SubDL's flag and the hints (`suggested`, D89). */
 function matches(subtitle: SubdlSubtitle, filter: ResultFilter): boolean {
   switch (filter) {
     case "all":
@@ -104,9 +99,9 @@ function matches(subtitle: SubdlSubtitle, filter: ResultFilter): boolean {
     case "fits":
       return subtitle.fits;
     case "hi":
-      return isHearingImpaired(subtitle);
+      return subtitle.suggested.hearingImpaired;
     case "nohi":
-      return !isHearingImpaired(subtitle);
+      return !subtitle.suggested.hearingImpaired;
   }
 }
 
@@ -179,9 +174,9 @@ export function cachedText(cachedAtMs: number, now: Date = new Date()): string {
 
 // --- Download (D72) -----------------------------------------------------------------------
 
-/** Forced and HI to start the download with: what the hints suggest. */
+/** Forced and HI to start the download with: what the backend suggests (D89). */
 export function initialFlags(subtitle: SubdlSubtitle): { forced: boolean; hearingImpaired: boolean } {
-  return { forced: subtitle.hints.forced !== null, hearingImpaired: isHearingImpaired(subtitle) };
+  return { ...subtitle.suggested };
 }
 
 /** Why a download cannot start, or `null`. */

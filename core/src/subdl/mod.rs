@@ -25,7 +25,8 @@ use crate::secrets::{KeyStatus, Secrets};
 use crate::tmdb::ApiKey;
 
 pub use hints::{
-    FlagHints, HintSource, fits_file, flag_hints, normalize_release, strip_key_from_link,
+    FlagHints, HintSource, SuggestedFlags, fits_file, flag_hints, normalize_release,
+    strip_key_from_link,
 };
 
 const BASE_URL: &str = "https://api.subdl.com/api/v1";
@@ -252,6 +253,10 @@ pub struct SubdlSubtitle {
     /// The release name or a listed release is the video's file name; set by [`present`].
     #[serde(default)]
     pub fits: bool,
+    /// Forced and HI from SubDL's flag and the hints (D89): what the filter counts and what a
+    /// download starts with; set by [`present`].
+    #[serde(default)]
+    pub suggested: SuggestedFlags,
 }
 
 /// What a search found, as it is cached.
@@ -402,6 +407,8 @@ pub fn present(
         );
         subtitle.fits = file_name
             .is_some_and(|name| fits_file(&subtitle.release_name, &subtitle.releases, name));
+        // SubDL marks no forced subtitles; only the hints can.
+        subtitle.suggested = subtitle.hints.take(false, subtitle.hearing_impaired);
         let code = subtitle
             .language
             .as_deref()
@@ -687,6 +694,7 @@ fn parse_subtitle(value: &Value) -> Option<SubdlSubtitle> {
         comment: text(value.get("comment")),
         hints: FlagHints::default(),
         fits: false,
+        suggested: SuggestedFlags::default(),
     })
 }
 

@@ -120,3 +120,12 @@ Diese Funktionen bestimmen, wo eine Datei steht. Mehrere davon gibt es im Backen
 5. **A4 und A5.**
 
 Jeder Schritt ändert Bindings und Snapshot. Die bisherigen Frontend-Tests der verschobenen Funktionen werden zu Rust-Tests mit denselben Fällen. Danach werden die Frontend-Funktionen gelöscht, nicht doppelt gepflegt.
+
+---
+
+## A1 umgesetzt (D89, 2026-11-25) – Audit abgeschlossen
+
+- Flags je Art (`TrackFlag`, Konstante `TRACK_FLAGS`), `changes` und `movable` je Spur, `suggested` je SubDL-Treffer kommen aus dem Backend; `diffOf`, `keptPositions`, `flagsFor`, `movable`, `isHearingImpaired` sind aus dem Fenster entfernt.
+- Korrektur zum Befund: Der beschriebene Fehlerfall (leerer Name) tritt nicht auf; A1 war eine doppelte Regel ohne aktuelle Abweichung. Eine andere Abweichung kam heraus: Flags für Spuren der Art „other“ (siehe D89).
+- Grenzfall „Verschieben“ (Abschnitt C) mit erledigt; „Serienname in der Gruppierung“ bleibt bewusst im Fenster.
+- Damit sind A1–A5 erledigt.

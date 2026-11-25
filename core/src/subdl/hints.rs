@@ -30,6 +30,27 @@ pub struct FlagHints {
     pub no_hi: Option<HintSource>,
 }
 
+/// Forced and HI as Muxo takes them (D89): the one rule for the results' filter, the switches a
+/// download starts with and the name of the file in the archive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedFlags {
+    pub forced: bool,
+    pub hearing_impaired: bool,
+}
+
+impl FlagHints {
+    /// `forced` and `hearing_impaired` as given (SubDL's flag, the user's switch), with the hints
+    /// added: a forced or HI hint sets the flag, a "no HI" hint clears HI and wins.
+    pub fn take(&self, forced: bool, hearing_impaired: bool) -> SuggestedFlags {
+        SuggestedFlags {
+            forced: forced || self.forced.is_some(),
+            hearing_impaired: self.no_hi.is_none()
+                && (hearing_impaired || self.hearing_impaired.is_some()),
+        }
+    }
+}
+
 /// The words of `text` (letters and digits), each with whether the gap before it held only
 /// spaces, `.`, `_` or `-` (the separators the old app's patterns allow between two words).
 fn words(text: &str) -> Vec<(String, bool)> {
@@ -254,6 +275,34 @@ mod tests {
 
     fn hints(release: &str, note: Option<&str>) -> FlagHints {
         flag_hints(release, note, "")
+    }
+
+    /// D89: one rule for the results' filter, a download's switches and the archive's file name
+    /// (the cases of the former `isHearingImpaired` of the window).
+    #[test]
+    fn flags_are_taken_with_the_hints_and_no_hi_wins() {
+        let none = FlagHints::default();
+        assert_eq!(none.take(false, false), SuggestedFlags::default());
+        // SubDL's flag or the user's switch counts by itself.
+        assert!(none.take(false, true).hearing_impaired);
+        assert!(none.take(true, false).forced);
+        let hi = FlagHints {
+            hearing_impaired: Some(HintSource::Release),
+            ..FlagHints::default()
+        };
+        assert!(hi.take(false, false).hearing_impaired);
+        let forced = FlagHints {
+            forced: Some(HintSource::Note),
+            ..FlagHints::default()
+        };
+        assert!(forced.take(false, false).forced);
+        // "HI removed" wins over SubDL's flag and an HI hint.
+        let no_hi = FlagHints {
+            hearing_impaired: Some(HintSource::Release),
+            no_hi: Some(HintSource::Note),
+            ..FlagHints::default()
+        };
+        assert!(!no_hi.take(false, true).hearing_impaired);
     }
 
     fn hint(

@@ -242,6 +242,8 @@ fn a_search_reads_subdl_and_never_shows_the_key() {
         ["Inception.2010.720p.BluRay", "Inception.2010.WEB"]
     );
     assert!(english.hints.hearing_impaired.is_some());
+    // What the filter counts and a download starts with comes with the result (D89).
+    assert!(english.suggested.hearing_impaired && !english.suggested.forced);
     let pack = &result.groups[0].subtitles[0];
     assert_eq!(pack.release_name, "pack.zip");
     assert!(pack.full_season);

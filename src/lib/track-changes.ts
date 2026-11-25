@@ -1,17 +1,11 @@
-import type { Proposal_Serialize, ReasonSource, SubtitleKind, TrackProposal_Serialize, Track_Serialize } from "@/bindings";
-import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
+import type { ReasonSource, SubtitleKind, TrackProposal_Serialize } from "@/bindings";
+import { FLAG_KEYS, FLAGS } from "@/lib/track-flags";
 
 /**
- * Where each kept track stands among the kept tracks: in the file's order and in the proposed
- * order (both 1-based). Removed tracks do not count, so removing a track alone moves nothing.
+ * The lines of an open row of the track table, as text. What the remux changes, where a track
+ * stands and which flags it carries the backend says (`TrackProposal.changes`, `.flags`, D89);
+ * these only word it.
  */
-export function keptPositions(proposal: Proposal_Serialize): Map<number, { inFile: number; proposed: number }> {
-  const kept = proposal.tracks.filter((t) => t.keep).map((t) => t.id);
-  const inFileOrder = [...kept].sort((a, b) => a - b);
-  return new Map(
-    kept.map((id, index) => [id, { inFile: inFileOrder.indexOf(id) + 1, proposed: index + 1 }]),
-  );
-}
 
 /** A language as the table shows it: upper case, "UND" for none. */
 function languageText(value: string | null): string {
@@ -20,22 +14,6 @@ function languageText(value: string | null): string {
 
 function nameText(value: string | null): string {
   return value ? `“${value}”` : "no title";
-}
-
-type Position = { inFile: number; proposed: number } | undefined;
-
-/**
- * How one kept track differs from the file: the one place these rules live (D53).
- */
-type TrackDiff = { moved: boolean; language: boolean; name: boolean; flags: FlagKey[] };
-
-function diffOf(track: Track_Serialize, proposal: TrackProposal_Serialize, position: Position): TrackDiff {
-  return {
-    moved: position !== undefined && position.inFile !== position.proposed,
-    language: proposal.language.value !== proposal.language.inFile,
-    name: (proposal.name.value ?? "") !== (proposal.name.inFile ?? ""),
-    flags: flagsFor(track.kind).filter((key) => track.flags[key] !== proposal[key].value),
-  };
 }
 
 /** The kinds of subtitles as the table names them. */
@@ -69,25 +47,19 @@ function keepReasonText(reason: string): string {
  * being removed; its other lines say what the rules would write. `profileIndex` is the profile
  * that applies (`Proposal.profileIndex`): the order of the rules comes from it.
  */
-export function changeRows(
-  track: Track_Serialize,
-  proposal: TrackProposal_Serialize,
-  position: Position,
-  profileIndex: number | null = null,
-): ChangeRow[] {
-  const diff = diffOf(track, proposal, position);
-  const kept = proposal.keep;
+export function changeRows(proposal: TrackProposal_Serialize, profileIndex: number | null = null): ChangeRow[] {
+  const { changes } = proposal;
   const rows: ChangeRow[] = [
     {
-      label: kept ? "Kept" : "Removed",
-      changed: !kept,
+      label: changes.removed ? "Removed" : "Kept",
+      changed: changes.removed,
       reason: keepReasonText(proposal.keepReason),
       source: proposal.keepSource,
     },
   ];
-  if (kept && diff.moved && position) {
+  if (changes.moved && changes.position) {
     rows.push({
-      label: `Moved ${position.inFile} → ${position.proposed}`,
+      label: `Moved ${changes.position.inFile} → ${changes.position.proposed}`,
       changed: true,
       reason: proposal.positionManual ? "Set by you" : ORDER_REASON,
       source: proposal.positionManual || profileIndex === null ? null : { kind: "profile", index: profileIndex },
@@ -102,29 +74,27 @@ export function changeRows(
     });
   }
   const { language, name } = proposal;
-  const languageChanged = kept && diff.language;
-  if (languageChanged || language.reason) {
+  if (changes.language || language.reason) {
     rows.push({
-      label: languageChanged
+      label: changes.language
         ? `Lang ${languageText(language.inFile)} → ${languageText(language.value)}`
         : `Lang ${languageText(language.value)}`,
-      changed: languageChanged,
+      changed: changes.language,
       reason: language.reason,
       source: language.source,
     });
   }
-  const nameChanged = kept && diff.name;
-  if (nameChanged || name.reason) {
+  if (changes.name || name.reason) {
     rows.push({
-      label: nameChanged ? `Name ${nameText(name.inFile)} → ${nameText(name.value)}` : `Name ${nameText(name.value)}`,
-      changed: nameChanged,
+      label: changes.name ? `Name ${nameText(name.inFile)} → ${nameText(name.value)}` : `Name ${nameText(name.value)}`,
+      changed: changes.name,
       reason: name.reason,
       source: name.source,
     });
   }
   for (const key of FLAG_KEYS) {
     const decision = proposal[key];
-    const flagChanged = kept && diff.flags.includes(key);
+    const flagChanged = changes.flags.includes(key);
     if (flagChanged || decision.reason) {
       rows.push({
         label: `${FLAGS[key].label} ${decision.value ? "on" : "off"}`,
@@ -142,8 +112,8 @@ export function changeRows(
  * "Why": "Removed", or e.g. "Moved 2 → 1", "Lang EN → DE", "Name “a” → “b”", "Default on".
  * Empty when the track stays as it is. The changed lines of `changeRows`, so both say the same.
  */
-export function changesOf(track: Track_Serialize, proposal: TrackProposal_Serialize, position: Position): string[] {
-  return changeRows(track, proposal, position)
+export function changesOf(proposal: TrackProposal_Serialize): string[] {
+  return changeRows(proposal)
     .filter((row) => row.changed)
     .map((row) => row.label);
 }

@@ -3101,6 +3101,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SIDEBAR_WIDTHS", folders::SIDEBAR_WIDTHS)
         .constant("FILTERABLE_KINDS", folders::FILTERABLE_KINDS)
         .constant("NEW_SERVER", servers::ServerInput::new_server())
+        // Which flags each kind of track carries, the same list the remux writes (D89).
+        .constant("TRACK_FLAGS", proposal::track_flags_by_kind())
         // Known at the first paint, so the header does not shift when it arrives.
         .constant("APP_VERSION", muxo_core::app_info().version)
 }
