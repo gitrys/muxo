@@ -53,14 +53,16 @@ describe("assigning subtitles", () => {
     ]);
   });
 
-  it("marks the episode code in a name", () => {
-    expect(episodeCodeParts("Show.S02E03.de.srt")).toEqual([
+  it("marks the episode code where the backend found it (D86)", () => {
+    expect(episodeCodeParts("Show.S02E03.de.srt", { start: 5, end: 11 })).toEqual([
       { text: "Show.", code: false },
       { text: "S02E03", code: true },
       { text: ".de.srt", code: false },
     ]);
-    expect(episodeCodeParts("Show 2x03.srt").filter((p) => p.code).map((p) => p.text)).toEqual(["2x03"]);
-    expect(episodeCodeParts("German.srt")).toEqual([{ text: "German.srt", code: false }]);
+    expect(episodeCodeParts("Show 2x03.srt", { start: 5, end: 9 }).filter((p) => p.code).map((p) => p.text)).toEqual(["2x03"]);
+    expect(episodeCodeParts("German.srt", null)).toEqual([{ text: "German.srt", code: false }]);
+    // A span that does not fit the name is not used.
+    expect(episodeCodeParts("a.srt", { start: 2, end: 40 })).toEqual([{ text: "a.srt", code: false }]);
   });
 
   it("adds up the results of all episodes", () => {

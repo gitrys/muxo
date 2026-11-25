@@ -1,4 +1,4 @@
-import type { SuspendVia } from "@/bindings";
+import { SSH_KEY_COMMENT_PREFIX, type SuspendVia } from "@/bindings";
 
 /** One step of the setup guide in Settings › Servers (D51); `command` is shown with "Copy". */
 export type GuideStep = { title: string; text: string; command?: string };
@@ -65,5 +65,6 @@ export function serverSteps(server: GuideServer): GuideStep[] {
 
 /** Removes Muxo's key for this server from authorized_keys again (run on the server). */
 export function removeKeyCommand(id: number): string {
-  return `sed -i '/ muxo-server-${id}$/d' ~/.ssh/authorized_keys`;
+  // The key's name comes from the backend (`ssh::key_comment`, D86).
+  return `sed -i '/ ${SSH_KEY_COMMENT_PREFIX}${id}$/d' ~/.ssh/authorized_keys`;
 }

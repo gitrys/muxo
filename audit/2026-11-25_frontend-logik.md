@@ -76,7 +76,9 @@ Diese Funktionen bestimmen, wo eine Datei steht. Mehrere davon gibt es im Backen
 | `lib/subtitle-extract.ts` `saveBlocked` | ob eine Spur als SRT gespeichert werden kann | Nutzt schon `TEXT_SUBTITLE_CODECS` aus den Bindings. Die Regel steht nur im Frontend, die Liste kommt aus dem Backend. **Grenzfall**, gering. |
 | `lib/subdl.ts` `withRequests` | Kontingent nach einer Suche fortschreiben | Das Backend zählt die Anfragen ohnehin (`subdl/mod.rs:925`) und sollte das neue Kontingent selbst zurückgeben. |
 
-### A5 – Kleine Doppelungen von Konstanten · P3
+### A5 – Kleine Doppelungen von Konstanten · P3 · **erledigt (D86)**
+
+> Umgesetzt am 2026-11-25: `ZOOM_LIMITS` und `SSH_KEY_COMMENT_PREFIX` als Konstanten der Bindings, Stelle der Folgen-Kennung aus `series::episode_code_span` (`match_episodes`, `episode_codes`).
 
 | Fundstelle | Backend | Anmerkung |
 |---|---|---|

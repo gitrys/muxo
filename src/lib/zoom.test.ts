@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ZOOM, createWheelStepper, nextZoom, zoomKeyOf, zoomLimit } from "./zoom";
-
-/** The backend's limits, read from its source: the frontend must not offer what it refuses. */
-const SETTINGS_RS = import.meta.glob<string>("../../core/src/settings.rs", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-})["../../core/src/settings.rs"];
+import { createWheelStepper, nextZoom, zoomKeyOf, zoomLimit } from "./zoom";
 
 const key = (k: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean } = { ctrl: true }) => ({
   key: k,
@@ -14,17 +7,6 @@ const key = (k: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; 
   altKey: mods.alt ?? false,
   shiftKey: mods.shift ?? false,
   metaKey: mods.meta ?? false,
-});
-
-describe("zoom limits", () => {
-  it("match ZOOM_MIN, ZOOM_MAX and ZOOM_DEFAULT of the backend", () => {
-    const constant = (name: string) => Number(new RegExp(`pub const ${name}: u16 = (\\d+);`).exec(SETTINGS_RS ?? "")?.[1]);
-    expect([constant("ZOOM_MIN"), constant("ZOOM_MAX"), constant("ZOOM_DEFAULT")]).toEqual([
-      ZOOM.min,
-      ZOOM.max,
-      ZOOM.default,
-    ]);
-  });
 });
 
 describe("nextZoom", () => {

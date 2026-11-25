@@ -59,10 +59,39 @@ fn from_file_name(stem: &str) -> Option<SeriesInfo> {
         })
 }
 
+/// Where the episode code is in a file name, in UTF-16 code units as the window's strings count
+/// them (D86): "Show.S02E03.de.srt" → 5..11.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct CodeSpan {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The episode code of the file name `name` (the last part of a path), found as [`detect`] finds
+/// it in the name; `None` without one.
+pub fn episode_code_span(name: &str) -> Option<CodeSpan> {
+    let file_name = Path::new(name).file_name()?.to_str()?;
+    let stem = Path::new(file_name).file_stem()?.to_str()?;
+    let (start, code) = [find_season_episode, find_cross]
+        .into_iter()
+        .find_map(|find| {
+            let (start, code) = find(stem)?;
+            clean_show_name(&stem[..start])?;
+            Some((start, code))
+        })?;
+    let units = |bytes: usize| u32::try_from(stem[..bytes].encode_utf16().count()).ok();
+    Some(CodeSpan {
+        start: units(start)?,
+        end: units(code.end)?,
+    })
+}
+
 struct Code {
     season: u32,
     episode: u32,
     last_episode: Option<u32>,
+    /// Byte offset after the code, for marking it (D86).
+    end: usize,
 }
 
 /// `S01E02`, `S01 E02`, `S01_E02`, `S01-E02` (and `S01E02-E03`, `S01E02E03`): byte offset of the
@@ -89,6 +118,7 @@ fn find_season_episode(stem: &str) -> Option<(usize, Code)> {
                 season,
                 episode,
                 last_episode,
+                end,
             },
         ))
     })
@@ -112,6 +142,7 @@ fn find_cross(stem: &str) -> Option<(usize, Code)> {
                 season,
                 episode,
                 last_episode: None,
+                end,
             },
         ))
     })
@@ -215,6 +246,18 @@ fn season_number(folder: &str) -> Option<u32> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// The cases of the window's `season-subtitles.test.ts` (episodeCodeParts) before D86.
+    #[test]
+    fn the_episode_code_is_found_where_detect_finds_it() {
+        let span = |name: &str| episode_code_span(name).map(|s| (s.start, s.end));
+        assert_eq!(span("Show.S02E03.de.srt"), Some((5, 11)));
+        assert_eq!(span("/subs/Show.S02E03-E04.de.srt"), Some((5, 15)));
+        assert_eq!(span("Show 2x03.srt"), Some((5, 9)));
+        assert_eq!(span("German.srt"), None);
+        // Counted in UTF-16 units: "Ü" is one, though two bytes in UTF-8.
+        assert_eq!(span("Über.S01E02.srt"), Some((5, 11)));
+    }
 
     fn info(name: &str, season: u32, episode: Option<u32>, last: Option<u32>) -> SeriesInfo {
         SeriesInfo {

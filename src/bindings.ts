@@ -330,12 +330,14 @@ export const commands = {
 	 *  belongs to, else null (D44). Names only; the disk is not touched.
 	 */
 	suggestVideos: (subtitles: string[], videos: string[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("suggest_videos", { subtitles, videos }, options)),
+	/**  Where the episode code is in each name, for marking it in the dialogs (D86). Names only. */
+	episodeCodes: (names: string[], options?: InvokeOptions) => typedError<(CodeSpan | null)[], AppError>(__TAURI_INVOKE("episode_codes", { names }, options)),
 	/**
 	 *  For each subtitle, the index in `episodes` (paths of the episode files of a season) of the
-	 *  episode its name names by season and episode, else null (D60). Names only; the disk is not
-	 *  touched.
+	 *  episode its name names by season and episode, else null (D60), and where that code is in its
+	 *  name (D86). Names only; the disk is not touched.
 	 */
-	matchEpisodes: (subtitles: string[], episodes: string[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("match_episodes", { subtitles, episodes }, options)),
+	matchEpisodes: (subtitles: string[], episodes: string[], options?: InvokeOptions) => typedError<EpisodeMatch_Serialize[], AppError>(__TAURI_INVOKE("match_episodes", { subtitles, episodes }, options)),
 	/**  Opens a folder of a favorite in the file manager. */
 	openFavoriteFolder: (id: number, relPath: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_favorite_folder", { id, relPath }, options)),
 	/**  How the folder sidebar looks (D37). */
@@ -447,9 +449,13 @@ export const APP_VERSION = "0.1.0" as const;
 
 export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
+export const SSH_KEY_COMMENT_PREFIX = "muxo-server-" as const;
+
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
+
+export const ZOOM_LIMITS = {"default":100,"max":130,"min":70} as const;
 
 /* Types */
 /**  One kind of work running now. */
@@ -639,6 +645,15 @@ export type AudioSlot = {
 };
 
 /**
+ *  Where the episode code is in a file name, in UTF-16 code units as the window's strings count
+ *  them (D86): "Show.S02E03.de.srt" → 5..11.
+ */
+export type CodeSpan = {
+	start: number,
+	end: number,
+};
+
+/**
  *  The colours of the app (D76), each in a light and a dark version. The ids are kebab-case
  *  because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
  */
@@ -796,6 +811,30 @@ export type EngineOption_Serialize = {
 } & OptionKind;
 
 export type EntryKind = "directory" | "video" | "subtitle" | "archive" | "other";
+
+/**
+ *  One subtitle of the season dialog (D60, D86): the episode its name names (index into the
+ *  episodes), and where that code is in its name, for marking it.
+ */
+export type EpisodeMatch = EpisodeMatch_Serialize | EpisodeMatch_Deserialize;
+
+/**
+ *  One subtitle of the season dialog (D60, D86): the episode its name names (index into the
+ *  episodes), and where that code is in its name, for marking it.
+ */
+export type EpisodeMatch_Deserialize = {
+	episode?: number | null,
+	code?: CodeSpan | null,
+};
+
+/**
+ *  One subtitle of the season dialog (D60, D86): the episode its name names (index into the
+ *  episodes), and where that code is in its name, for marking it.
+ */
+export type EpisodeMatch_Serialize = {
+	episode: number | null,
+	code: CodeSpan | null,
+};
 
 /**
  *  What the folder search leaves out (Inventar 1.2, D31): subfolders and files whose name matches

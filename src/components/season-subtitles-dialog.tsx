@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { commands } from "@/bindings";
+import { commands, type CodeSpan } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { byEpisode, episodeCodeParts, initialAssignment, type Season } from "@/lib/season-subtitles";
@@ -12,10 +12,10 @@ export function fileName(path: string): string {
 }
 
 /** A name with its episode code marked, so subtitle and episode are easy to match (old app). */
-export function MarkedName({ name }: { name: string }) {
+export function MarkedName({ name, code }: { name: string; code: CodeSpan | null }) {
   return (
     <span className="min-w-0 truncate" title={name}>
-      {episodeCodeParts(name).map((part, i) =>
+      {episodeCodeParts(name, code).map((part, i) =>
         part.code ? (
           <span key={i} className="mx-px rounded-sm bg-primary/15 px-1 font-mono font-semibold text-primary">
             {part.text}
@@ -48,6 +48,8 @@ export function SeasonSubtitlesDialog({
 }) {
   // Null while the backend matches; then the episode index of each subtitle, null: not added.
   const [assignment, setAssignment] = useState<(number | null)[] | null>(null);
+  // Where the backend found the episode code in each name (D86), for marking it.
+  const [codes, setCodes] = useState<(CodeSpan | null)[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +60,15 @@ export function SeasonSubtitlesDialog({
         season.episodes.map((e) => e.path),
       )
       .then((result) => {
-        if (active) setAssignment(initialAssignment(result.status === "ok" ? result.data : none, season.episodes));
+        if (!active) return;
+        const matches = result.status === "ok" ? result.data : [];
+        setCodes(matches.map((m) => m.code));
+        setAssignment(
+          initialAssignment(
+            result.status === "ok" ? matches.map((m) => m.episode) : none,
+            season.episodes,
+          ),
+        );
       })
       .catch(() => {
         if (active) setAssignment(none);
@@ -96,7 +106,7 @@ export function SeasonSubtitlesDialog({
               const name = fileName(subtitle);
               return (
                 <li key={subtitle} className="flex items-center gap-3 px-3 py-1.5 text-xs">
-                  <MarkedName name={name} />
+                  <MarkedName name={name} code={codes[row] ?? null} />
                   <select
                     aria-label={`Episode for ${name}`}
                     value={index === null ? "" : String(index)}

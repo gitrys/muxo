@@ -210,6 +210,21 @@ pub const ZOOM_MIN: u16 = 70;
 pub const ZOOM_MAX: u16 = 130;
 pub const ZOOM_DEFAULT: u16 = 100;
 
+/// The zoom limits for the window, as a constant of the bindings (D86), so it never offers what
+/// the backend refuses.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ZoomLimits {
+    pub min: u16,
+    pub max: u16,
+    pub default: u16,
+}
+
+pub const ZOOM_LIMITS: ZoomLimits = ZoomLimits {
+    min: ZOOM_MIN,
+    max: ZOOM_MAX,
+    default: ZOOM_DEFAULT,
+};
+
 fn default_zoom() -> u16 {
     ZOOM_DEFAULT
 }

@@ -1,12 +1,13 @@
 /**
- * Interface zoom (D78): limits, steps and what Ctrl + mouse wheel and Ctrl + plus / minus / 0 mean. The backend
- * keeps and applies the value (`zoom` of the appearance); the limits are ZOOM_MIN / ZOOM_MAX in
- * core/src/settings.rs (zoom.test.ts checks they match).
+ * Interface zoom (D78): steps and what Ctrl + mouse wheel and Ctrl + plus / minus / 0 mean. The backend
+ * keeps and applies the value (`zoom` of the appearance) and gives its limits (`ZOOM_LIMITS`, D86); the
+ * step of the keys and the wheel is the window's own.
  */
 
+import { ZOOM_LIMITS } from "@/bindings";
 import type { KeyLike } from "./shortcuts";
 
-export const ZOOM = { min: 70, max: 130, default: 100, step: 5 } as const;
+export const ZOOM = { ...ZOOM_LIMITS, step: 5 } as const;
 
 export type ZoomDirection = "in" | "out";
 

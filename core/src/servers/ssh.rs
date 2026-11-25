@@ -35,9 +35,13 @@ fn entry_name(id: u32) -> String {
     format!("ssh-key-server-{id}")
 }
 
+/// The start of the comment of Muxo's key on the server; the server's id follows. Also given to
+/// the window (D86), whose setup guide removes the key by it.
+pub const KEY_COMMENT_PREFIX: &str = "muxo-server-";
+
 /// The comment of Muxo's key on the server, to find its line in authorized_keys.
 pub fn key_comment(id: u32) -> String {
-    format!("muxo-server-{id}")
+    format!("{KEY_COMMENT_PREFIX}{id}")
 }
 
 /// The line for `~/.ssh/authorized_keys`: the key may only run the suspend command, with no

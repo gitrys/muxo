@@ -1865,6 +1865,16 @@ async fn reveal_favorite_entry(
     .await
 }
 
+/// Where the episode code is in each name, for marking it in the dialogs (D86). Names only.
+#[tauri::command]
+#[specta::specta]
+fn episode_codes(names: Vec<String>) -> Result<Vec<Option<muxo_core::series::CodeSpan>>, AppError> {
+    Ok(names
+        .iter()
+        .map(|name| muxo_core::series::episode_code_span(name))
+        .collect())
+}
+
 /// For each subtitle file name, the index in `videos` (file names) of the one video it surely
 /// belongs to, else null (D44). Names only; the disk is not touched.
 #[tauri::command]
@@ -1883,19 +1893,18 @@ async fn suggest_videos(
 }
 
 /// For each subtitle, the index in `episodes` (paths of the episode files of a season) of the
-/// episode its name names by season and episode, else null (D60). Names only; the disk is not
-/// touched.
+/// episode its name names by season and episode, else null (D60), and where that code is in its
+/// name (D86). Names only; the disk is not touched.
 #[tauri::command]
 #[specta::specta]
 async fn match_episodes(
     subtitles: Vec<String>,
     episodes: Vec<String>,
-) -> Result<Vec<Option<u32>>, AppError> {
+) -> Result<Vec<muxo_core::sidecar::EpisodeMatch>, AppError> {
     run_blocking("Matching subtitles to episodes", move || {
-        Ok(muxo_core::sidecar::episode_matches(&subtitles, &episodes)
-            .into_iter()
-            .map(|index| index.and_then(|i| u32::try_from(i).ok()))
-            .collect())
+        Ok(muxo_core::sidecar::episode_matches_with_codes(
+            &subtitles, &episodes,
+        ))
     })
     .await
 }
@@ -3034,6 +3043,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             trash_favorite_entries,
             reveal_favorite_entry,
             suggest_videos,
+            episode_codes,
             match_episodes,
             open_favorite_folder,
             folder_sidebar,
@@ -3084,6 +3094,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
         // The window finds its jobs by these names (ta_06 B2).
         .constant("JOB_KINDS", jobs::JOB_KINDS)
+        // The zoom the backend accepts and the name of Muxo's key on a server (D86).
+        .constant("ZOOM_LIMITS", settings::ZOOM_LIMITS)
+        .constant("SSH_KEY_COMMENT_PREFIX", ssh::KEY_COMMENT_PREFIX)
         // Known at the first paint, so the header does not shift when it arrives.
         .constant("APP_VERSION", muxo_core::app_info().version)
 }

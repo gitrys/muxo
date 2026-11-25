@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { commands } from "@/bindings";
+import { commands, type CodeSpan } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { fileName, MarkedName } from "@/components/season-subtitles-dialog";
@@ -31,6 +31,22 @@ export function AssignSubtitlesDialog({
   const [videos] = useState(offered);
   // Null while the backend matches; then the video of each subtitle, null: not added.
   const [assignment, setAssignment] = useState<(string | null)[] | null>(null);
+  // Where the backend finds the episode code in each name (D86), for marking it.
+  const [codes, setCodes] = useState<(CodeSpan | null)[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    commands
+      .episodeCodes(subtitles)
+      .then((result) => {
+        if (active && result.status === "ok") setCodes(result.data);
+      })
+      // Without the marks the names are shown plain.
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [subtitles]);
 
   useEffect(() => {
     let active = true;
@@ -79,7 +95,7 @@ export function AssignSubtitlesDialog({
               const name = fileName(subtitle);
               return (
                 <li key={subtitle} className="flex items-center gap-3 px-3 py-1.5 text-xs">
-                  <MarkedName name={name} />
+                  <MarkedName name={name} code={codes[row] ?? null} />
                   <select
                     aria-label={`Video for ${name}`}
                     value={video ?? ""}

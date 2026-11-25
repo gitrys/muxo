@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use specta::Type;
+
 use crate::series;
 
 /// Subtitle formats Muxo adds: text subtitles mkvmerge reads. VobSub (`.sub`) is left out: it
@@ -294,6 +297,29 @@ pub fn episode_matches(
         .collect()
 }
 
+/// One subtitle of the season dialog (D60, D86): the episode its name names (index into the
+/// episodes), and where that code is in its name, for marking it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EpisodeMatch {
+    pub episode: Option<u32>,
+    pub code: Option<series::CodeSpan>,
+}
+
+/// [`episode_matches`] with the code of each subtitle's name.
+pub fn episode_matches_with_codes(
+    subtitles: &[impl AsRef<str>],
+    episodes: &[impl AsRef<str>],
+) -> Vec<EpisodeMatch> {
+    episode_matches(subtitles, episodes)
+        .into_iter()
+        .zip(subtitles)
+        .map(|(index, subtitle)| EpisodeMatch {
+            episode: index.and_then(|i| u32::try_from(i).ok()),
+            code: series::episode_code_span(subtitle.as_ref()),
+        })
+        .collect()
+}
+
 fn sure_video(subtitle: &str, videos: &[MatchKey]) -> Option<usize> {
     if let Some(episode) = episode_of(subtitle) {
         return single(videos, |key| key.episode == Some(episode));
@@ -379,6 +405,15 @@ mod tests {
         // Two files of the same episode: no guess.
         let twice = ["D:/a/Show.S01E01.mkv", "D:/b/Show.S01E01.mkv"];
         assert_eq!(episode_matches(&["Show.S01E01.srt"], &twice), [None]);
+
+        // With the code of each name for the dialog to mark (D86).
+        let with_codes = episode_matches_with_codes(&subtitles, &episodes);
+        assert_eq!(with_codes[0].episode, Some(0));
+        assert_eq!(
+            with_codes[0].code,
+            Some(series::CodeSpan { start: 5, end: 11 })
+        );
+        assert_eq!(with_codes[4].code, None);
     }
 
     /// The old app's cases (`tests/subtitle-filename.test.ts`): name, language, forced, HI, base.

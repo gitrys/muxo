@@ -4,7 +4,7 @@
  * (the backend matches season and episode), the user can change that, then each episode takes its
  * subtitles the usual way (D34).
  */
-import type { AddSubtitlesResult, LibraryFile_Serialize } from "@/bindings";
+import type { AddSubtitlesResult, CodeSpan, LibraryFile_Serialize } from "@/bindings";
 import { episodeCode, groupFiles, seasonLabel } from "./file-groups";
 
 /** An episode as the dialog offers it; a locked one (waits for or is in a remux) takes none. */
@@ -57,19 +57,17 @@ export function byEpisode(
     .filter((group) => group.files.length > 0);
 }
 
-/** A file name split so the episode code ("S02E03", "2x03") can be marked, as in the old app. */
-export function episodeCodeParts(name: string): { text: string; code: boolean }[] {
-  const parts: { text: string; code: boolean }[] = [];
-  const pattern = /s\d{1,2}e\d{1,3}(?:-?e\d{1,3})*|\b\d{1,2}x\d{2,3}\b/gi;
-  let last = 0;
-  for (const match of name.matchAll(pattern)) {
-    const at = match.index;
-    if (at > last) parts.push({ text: name.slice(last, at), code: false });
-    parts.push({ text: match[0], code: true });
-    last = at + match[0].length;
-  }
-  if (last < name.length) parts.push({ text: name.slice(last), code: false });
-  return parts;
+/**
+ * A file name split at its episode code, as the backend found it (D86), so the code can be marked
+ * as in the old app. Without a code the name is one plain part.
+ */
+export function episodeCodeParts(name: string, code: CodeSpan | null): { text: string; code: boolean }[] {
+  if (code === null || code.end > name.length || code.start >= code.end) return [{ text: name, code: false }];
+  return [
+    { text: name.slice(0, code.start), code: false },
+    { text: name.slice(code.start, code.end), code: true },
+    { text: name.slice(code.end), code: false },
+  ].filter((part) => part.text !== "");
 }
 
 /** The results of all episodes as one, for one message. */

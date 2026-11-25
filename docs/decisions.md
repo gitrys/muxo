@@ -1300,3 +1300,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Sichtbar: Die Gründe übernehmen die Texte des Backends (z. B. „Muxo's copy of a.srt is missing; add the subtitle again.“, „HDMV PGS is an image subtitle; it cannot become text.“).
   - Wird 7-Zip installiert, öffnen sich RAR und 7z erst nach dem nächsten Lesen des Ordners (vorher: sofort mit dem Tools-Status).
   - Tests: die früheren Frontend-Fälle als Rust-Tests (`facts.rs`, `core/tests/folders.rs`, `core/tests/subdl.rs`); die Frontend-Tests prüfen nur noch die Anzeige.
+
+## D86 – Zoom-Grenzen, SSH-Schlüsselname und Folgen-Kennung aus dem Backend (Audit Frontend-Logik, A5)
+
+*2026-11-25*
+
+- **Anlass:** Audit `audit/2026-11-25_frontend-logik.md`, Punkt A5: kleine Doppelungen. Die Zoom-Grenzen standen in `zoom.ts` und `settings.rs` (ein Test las die Rust-Quelle als Text), der Name von Muxos Schlüssel auf dem Server (`muxo-server-<id>`) im Leitfaden, und die Folgen-Kennung im Namen (S02E03, 2x03) wurde mit einem eigenen Regex markiert.
+- **Entscheidung:**
+  - `settings::ZOOM_LIMITS` und `ssh::KEY_COMMENT_PREFIX` gehen als Konstanten `ZOOM_LIMITS` und `SSH_KEY_COMMENT_PREFIX` über die Bindings an das Fenster; `key_comment` nutzt den Präfix. Die Schrittweite (5) bleibt im Fenster, sie betrifft nur die Bedienung.
+  - `series::episode_code_span(name)` findet die Kennung wie `series::detect` und gibt ihre Stelle in UTF-16-Einheiten zurück (wie JavaScript-Strings zählen). `match_episodes` liefert je Untertitel `EpisodeMatch { episode, code }`; der Zuordnen-Dialog des Untertitel-Tabs fragt die Stellen über das neue Command `episode_codes` ab. `episodeCodeParts` zerschneidet nur noch an dieser Stelle.
+- **Begründung:** D7; eine Quelle für Grenzen, Namen und die Erkennung der Folge.
+- **Folgen:**
+  - Markiert wird nur noch die Kennung, die auch die Zuordnung benutzt (vorher markierte der Regex auch weitere Treffer im Namen).
+  - Der Test, der `settings.rs` als Text las, entfällt; die Konstanten kommen aus dem Backend.
+  - Tests: `series.rs` (Stellen, auch mit Umlaut), `sidecar.rs` (`episode_matches_with_codes`); im Fenster nur noch das Zerschneiden.
