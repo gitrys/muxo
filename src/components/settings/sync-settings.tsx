@@ -80,7 +80,8 @@ export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: strin
           hint={
             <>
               The one “Sync to audio…” starts with; each sync can take another.
-              {chosen && <span className="mt-1 block text-foreground">{chosen.summary}</span>}
+              {/* Room for two lines, so the row keeps its height whichever engine is chosen. */}
+              {chosen && <span className="mt-1 block min-h-8 text-foreground">{chosen.summary}</span>}
               {chosen?.missing && (
                 <span className="mt-1 flex items-center gap-1.5 text-warning">
                   <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />

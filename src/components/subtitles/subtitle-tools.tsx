@@ -119,8 +119,8 @@ export function SubtitleToolsChips({
 
 /**
  * The panel below the toolbar (D93): the HI rules or the sync settings, the same building blocks
- * and values as Settings › Subtitle files, saved on each change. At most 45 % of the window high,
- * so the table stays in sight; it scrolls itself. Nothing while closed. No head of its own: the
+ * and values as Settings › Subtitle files, saved on each change. Always 45 % of the window high,
+ * so the table stays in sight and in place; it scrolls itself. Nothing while closed. No head of its own: the
  * chips open, switch and close it (D93 addendum).
  */
 export function SubtitleToolsPanel({
@@ -138,7 +138,9 @@ export function SubtitleToolsPanel({
     <section id={PANEL_ID} aria-label={`${label} settings`} className="flex shrink-0 flex-col border-b bg-background">
       {/* `relative`: the `sr-only` text of a changed-value dot is clipped in here, not by the tab
           around it (observation after D68/D69 addenda). */}
-      <div className="relative max-h-[45vh] min-w-0 overflow-y-auto p-4">
+      {/* Always 45 % of the window high, with the scrollbar's room kept: switching tool or engine
+          neither moves the table below nor narrows the columns (D93 addendum). */}
+      <div className="relative h-[45vh] min-w-0 overflow-y-auto p-4 [scrollbar-gutter:stable]">
         {tools.tab === "hi" ? (
           files.rules === null ? (
             <p
