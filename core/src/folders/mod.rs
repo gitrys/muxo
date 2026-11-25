@@ -24,6 +24,21 @@ pub const DEFAULT_WIDTH: u32 = 280;
 pub const MIN_WIDTH: u32 = 220;
 pub const MAX_WIDTH: u32 = 560;
 
+/// The widths of the sidebar, as a constant of the bindings (D87), so the resize handle never
+/// offers what the backend clamps away.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct SidebarWidths {
+    pub min: u32,
+    pub max: u32,
+    pub default: u32,
+}
+
+pub const SIDEBAR_WIDTHS: SidebarWidths = SidebarWidths {
+    min: MIN_WIDTH,
+    max: MAX_WIDTH,
+    default: DEFAULT_WIDTH,
+};
+
 /// The kinds the sidebar filter can hide; folders always show, to move around.
 pub const FILTERABLE_KINDS: [EntryKind; 4] = [
     EntryKind::Video,
@@ -319,4 +334,17 @@ pub fn list_favorite_with(
         can_trash: false,
         in_archive: listing.in_archive,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window starts with the default and clamps to min and max (D87): the default must lie
+    /// between them, or a fresh sidebar would jump on its first save.
+    #[test]
+    fn the_default_width_lies_within_the_limits() {
+        let SidebarWidths { min, max, default } = SIDEBAR_WIDTHS;
+        assert!(min <= default && default <= max, "{min} {default} {max}");
+    }
 }

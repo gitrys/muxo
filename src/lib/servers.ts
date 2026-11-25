@@ -1,17 +1,7 @@
-import type { ServerInput, ServerState, ServerStatus } from "@/bindings";
+import { NEW_SERVER as BACKEND_NEW_SERVER, type ServerInput, type ServerState, type ServerStatus } from "@/bindings";
 
-/** A new server in the settings starts with the usual broadcast and ports (D50). */
-export const NEW_SERVER: ServerInput = {
-  name: "",
-  address: "",
-  mac: "",
-  broadcast: "255.255.255.255",
-  wolPort: 9,
-  checkPort: 22,
-  sshUser: "",
-  sshPort: 22,
-  suspendVia: "polkit",
-};
+/** A new server in the settings starts with the usual broadcast and ports (D50), as the backend says (D87). */
+export const NEW_SERVER: ServerInput = { ...BACKEND_NEW_SERVER };
 
 /** What the header button's dot says about all servers together. */
 export type OverallState = "none" | "checking" | "online" | "offline" | "mixed";

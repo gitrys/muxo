@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import {
   commands,
-  type EngineInfo_Serialize,
   type EngineOption_Serialize,
   type OptionValue,
   type SyncSettings_Serialize,
@@ -26,30 +25,22 @@ function defaultOf(option: EngineOption_Serialize): OptionValue {
  */
 export function SyncSettings() {
   const settings = useBackendValue(commands.syncSettings, "The sync settings");
-  const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
+  const engineList = useBackendValue(commands.syncEngines, "The sync engines");
   // Read the engines again after silero changed (its choice comes or goes, D70).
-  const [enginesRead, setEnginesRead] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void commands
-      .syncEngines()
-      .then((result) => {
-        if (active && result.status === "ok") setEngines(result.data);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [enginesRead]);
   const sileroChanged = () => {
-    setEnginesRead((n) => n + 1);
+    void engineList.update(() => commands.syncEngines(), (data) => data, "The sync engines could not be read");
     void settings.save(() => commands.syncSettings());
   };
+  const engines = engineList.value;
+  // A failed read is said, not left as "Reading…" (audit rules 2–15, point 5).
+  const error = settings.error ?? engineList.error;
 
   if (settings.value === null || engines === null) {
     return (
       <SettingsSection title="Sync">
-        <p className="py-3 text-xs text-muted-foreground">{settings.error ?? "Reading…"}</p>
+        <p role={error ? "alert" : undefined} className={cn("py-3 text-xs", error ? "text-destructive" : "text-muted-foreground")}>
+          {error ?? "Reading…"}
+        </p>
       </SettingsSection>
     );
   }
@@ -112,10 +103,10 @@ export function SyncSettings() {
           );
         }),
       )}
-      {settings.error && (
+      {error && (
         <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {settings.error}
+          {error}
         </p>
       )}
     </SettingsSection>

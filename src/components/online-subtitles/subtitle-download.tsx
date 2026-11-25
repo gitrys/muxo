@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Check, CircleAlert, Download, Loader2, Plus } from "lucide-react";
 import {
   commands,
@@ -7,6 +6,7 @@ import {
   type SubtitleFolder,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { useBackendValue } from "@/hooks/use-backend-value";
 import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
 import { downloadBlocked, hintSourceText, savedText } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
@@ -70,18 +70,8 @@ export function SubtitleDownload({
   hasKey: boolean;
   downloads: SubdlDownloads;
 }) {
-  const [folder, setFolder] = useState<SubtitleFolder | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    commands
-      .subtitleFolder()
-      .then((result) => current && result.status === "ok" && setFolder(result.data))
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, []);
+  // Where "Save only" writes; a failed read is said (audit rules 2–15, point 5).
+  const folder = useBackendValue(commands.subtitleFolder, "Where subtitles are saved");
 
   const phase = downloads.phaseOf(subtitle.url);
   const flags = downloads.flagsOf(subtitle);
@@ -117,8 +107,14 @@ export function SubtitleDownload({
         />
         <p className="text-xs text-muted-foreground">
           The name of the file in the archive wins where it says forced or HI.
-          {folder && ` ${FOLDER_TEXT[folder]}`}
+          {folder.value !== null && ` ${FOLDER_TEXT[folder.value]}`}
         </p>
+        {folder.error && (
+          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {folder.error}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

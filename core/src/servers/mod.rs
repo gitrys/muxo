@@ -159,7 +159,7 @@ impl Server {
 }
 
 /// A server as the settings send it; not trusted until [`ServerInput::check`].
-#[derive(Debug, Clone, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInput {
     pub name: String,
@@ -174,6 +174,23 @@ pub struct ServerInput {
 }
 
 impl ServerInput {
+    /// What the form "New server" starts with (D50, D87): the whole local network for the magic
+    /// packet, its usual port 9, SSH on 22 (also the port whose answer counts as online), polkit.
+    /// Name, address and MAC are the user's.
+    pub fn new_server() -> ServerInput {
+        ServerInput {
+            name: String::new(),
+            address: String::new(),
+            mac: String::new(),
+            broadcast: DEFAULT_BROADCAST.to_owned(),
+            wol_port: 9,
+            check_port: 22,
+            ssh_user: String::new(),
+            ssh_port: 22,
+            suspend_via: SuspendVia::default(),
+        }
+    }
+
     /// Trims, checks and normalises every field; the message names what is wrong. The same
     /// rules apply when the table is read (a hand-edited row does not reach the window).
     pub fn check(&self, id: u32) -> Result<Server, AppError> {
@@ -563,5 +580,26 @@ mod tests {
         assert!(!valid_user("a b"));
         assert!(!valid_user("root;reboot"));
         assert!(!valid_user(&"a".repeat(33)));
+    }
+
+    /// The form "New server" starts with values the check takes (D87): only name, address and
+    /// MAC are left to the user.
+    #[test]
+    fn a_new_server_needs_only_name_address_and_mac() {
+        let start = ServerInput::new_server();
+        assert!(start.check(1).is_err(), "no name yet");
+        let filled = ServerInput {
+            name: "NAS".to_owned(),
+            address: "nas.local".to_owned(),
+            mac: "aa:bb:cc:01:02:03".to_owned(),
+            ..start
+        };
+        let server = filled.check(1).unwrap();
+        assert_eq!(server.broadcast, DEFAULT_BROADCAST);
+        assert_eq!(
+            (server.wol_port, server.check_port, server.ssh_port),
+            (9, 22, 22)
+        );
+        assert_eq!(server.suspend_via, SuspendVia::Polkit);
     }
 }

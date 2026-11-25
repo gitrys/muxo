@@ -1114,8 +1114,8 @@ fn hi_rules(settings: State<'_, SharedSettings>) -> Result<HiRules, AppError> {
 /// The default HI rules, for "Reset".
 #[tauri::command]
 #[specta::specta]
-fn default_hi_rules() -> HiRules {
-    HiRules::default()
+fn default_hi_rules() -> Result<HiRules, AppError> {
+    Ok(HiRules::default())
 }
 
 #[tauri::command]
@@ -3097,6 +3097,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
         // The zoom the backend accepts and the name of Muxo's key on a server (D86).
         .constant("ZOOM_LIMITS", settings::ZOOM_LIMITS)
         .constant("SSH_KEY_COMMENT_PREFIX", ssh::KEY_COMMENT_PREFIX)
+        // The sidebar's widths and filterable kinds, and the start of a new server (D87).
+        .constant("SIDEBAR_WIDTHS", folders::SIDEBAR_WIDTHS)
+        .constant("FILTERABLE_KINDS", folders::FILTERABLE_KINDS)
+        .constant("NEW_SERVER", servers::ServerInput::new_server())
         // Known at the first paint, so the header does not shift when it arrives.
         .constant("APP_VERSION", muxo_core::app_info().version)
 }

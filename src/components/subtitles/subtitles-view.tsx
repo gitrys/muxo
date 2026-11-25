@@ -41,6 +41,7 @@ import { CuePanel, CueRail } from "@/components/subtitles/cue-panel";
 import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
 import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
+import { messageOf, unwrap } from "@/lib/backend";
 import { DROP_FRAME } from "@/lib/drop-plan";
 import {
   batchCounts,
@@ -136,10 +137,23 @@ function StatusCell({ status }: { status: RowStatus }) {
  * Opens the HI preview of a row (D75); a dot in the warning colour when the current rules would
  * change cues there, with the number in the label (not by colour alone).
  */
-function HiPreviewButton({ count, name, onOpen }: { count: number | null | undefined; name: string; onOpen: () => void }) {
+function HiPreviewButton({
+  count,
+  countError,
+  name,
+  onOpen,
+}: {
+  count: number | null | undefined;
+  /** Why the changes could not be counted; then the missing dot means nothing. */
+  countError: string | null;
+  name: string;
+  onOpen: () => void;
+}) {
   const changes = count ?? 0;
   const label =
-    count === undefined || count === null
+    countError !== null
+      ? `Preview the HI removal of ${name} (the changes could not be counted: ${countError})`
+      : count === undefined || count === null
       ? `Preview the HI removal of ${name}`
       : changes === 0
         ? `Preview the HI removal of ${name}: the rules change nothing`
@@ -301,6 +315,7 @@ export function SubtitlesView({
   // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [hiCounts, setHiCounts] = useState<ReadonlyMap<string, number | null>>(new Map());
+  const [hiCountError, setHiCountError] = useState<string | null>(null);
   const versionOf = (row: BatchRow) => {
     const job = latest.get(row.key);
     return `${row.cues ?? "?"}:${job?.id ?? 0}:${job?.state ?? ""}`;
@@ -316,13 +331,20 @@ export function SubtitlesView({
     let active = true;
     const targets = rowsNow.current.filter((r) => r.srt && !r.missing);
     if (countsSignature === "" || targets.length === 0) return;
-    void commands
-      .hiChangeCounts(targets.map((row) => ({ path: row.path, trackId: row.trackId })))
-      .then((result) => {
-        if (!active || result.status === "error") return;
-        setHiCounts(new Map(targets.map((row, i) => [row.key, result.data[i] ?? null])));
+    // A failed count is kept and named at the buttons (audit rules 2–15, point 5): without it the
+    // missing dots would say the rules change nothing.
+    void unwrap(
+      () => commands.hiChangeCounts(targets.map((row) => ({ path: row.path, trackId: row.trackId }))),
+      "Counting failed",
+    )
+      .then((counts) => {
+        if (!active) return;
+        setHiCountError(null);
+        setHiCounts(new Map(targets.map((row, i) => [row.key, counts[i] ?? null])));
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (active) setHiCountError(messageOf(e));
+      });
     return () => {
       active = false;
     };
@@ -572,7 +594,12 @@ export function SubtitlesView({
                             onChange={() => {}}
                           />
                           {row.srt && !row.missing && (
-                            <HiPreviewButton count={hiCounts.get(row.key)} name={row.fileName} onOpen={() => setPreviewKey(row.key)} />
+                            <HiPreviewButton
+                              count={hiCounts.get(row.key)}
+                              countError={hiCountError}
+                              name={row.fileName}
+                              onOpen={() => setPreviewKey(row.key)}
+                            />
                           )}
                         </span>
                       </td>

@@ -2,14 +2,23 @@
  * What the folder sidebar shows (D37), without the window: filtering and sorting the entries,
  * names and labels, the path above, typing to jump. The backend lists and checks the folders.
  */
-import type { EntryKind, FolderEntry, FolderSidebar_Serialize, SortMode, TrashResult } from "@/bindings";
+import {
+  FILTERABLE_KINDS as BACKEND_FILTERABLE_KINDS,
+  SIDEBAR_WIDTHS,
+  type EntryKind,
+  type FolderEntry,
+  type FolderSidebar_Serialize,
+  type SortMode,
+  type TrashResult,
+} from "@/bindings";
 
-/** The kinds the filter can hide; folders always show, to move around (as in the backend). */
-export const FILTERABLE_KINDS: EntryKind[] = ["video", "subtitle", "archive", "other"];
+/** The kinds the filter can hide; folders always show, to move around. From the backend (D87). */
+export const FILTERABLE_KINDS: EntryKind[] = [...BACKEND_FILTERABLE_KINDS];
 
-export const DEFAULT_WIDTH = 280;
-export const MIN_WIDTH = 220;
-export const MAX_WIDTH = 560;
+/** The widths the backend keeps the sidebar within (D87). */
+export const DEFAULT_WIDTH = SIDEBAR_WIDTHS.default;
+export const MIN_WIDTH = SIDEBAR_WIDTHS.min;
+export const MAX_WIDTH = SIDEBAR_WIDTHS.max;
 
 export function clampWidth(width: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)));

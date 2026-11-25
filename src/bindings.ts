@@ -123,7 +123,7 @@ export const commands = {
 	/**  What the HI removal removes (D66). */
 	hiRules: (options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("hi_rules", undefined, options)),
 	/**  The default HI rules, for "Reset". */
-	defaultHiRules: (options?: InvokeOptions) => __TAURI_INVOKE<HiRules_Serialize>("default_hi_rules", undefined, options),
+	defaultHiRules: (options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("default_hi_rules", undefined, options)),
 	setHiRules: (rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("set_hi_rules", { rules }, options)),
 	/**
 	 *  The cue texts `texts` without HI by `rules` (not yet saved), for the preview in the settings;
@@ -447,7 +447,13 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.1.0" as const;
 
+export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
+
 export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+
+export const NEW_SERVER = {"address":"","broadcast":"255.255.255.255","checkPort":22,"mac":"","name":"","sshPort":22,"sshUser":"","suspendVia":"polkit","wolPort":9} as const;
+
+export const SIDEBAR_WIDTHS = {"default":280,"max":560,"min":220} as const;
 
 export const SSH_KEY_COMMENT_PREFIX = "muxo-server-" as const;
 

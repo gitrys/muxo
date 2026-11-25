@@ -291,7 +291,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Das Repo soll öffentlich auf GitHub erscheinen. Wer Muxo verändert weitergibt, auch gegen Geld, muss den Quellcode unter derselben Lizenz offenlegen; ein geschlossenes Produkt auf Basis von Muxo ist nicht möglich. Vergleichbare Tools halten es genauso (MKVToolNix, HandBrake, mpv), und Muxo arbeitet mit GPL-Tools. „or-later“ erlaubt künftige GPL-Versionen, wie bei den meisten GPL-Projekten.
   - Zuerst war MIT OR Apache-2.0 gewählt (Commit `d68ddff`, am selben Tag ersetzt, solange das Repo privat war). Dieser Stand bleibt in der Git-Historie; wird das Repo mit ihr öffentlich, steht dieser eine Stand mit MIT-Dateien darin. Ob die Historie vorher umgeschrieben wird, entscheidet der Nutzer.
   - Bestandsaufnahme am 2026-11-22 (`cargo metadata --format-version 1 --offline`): 482 Pakete, alle von crates.io, alle permissiv und mit GPL-3 kompatibel. Die Erlaubnisliste in `deny.toml` enthält genau die gefundenen Lizenzen. MPL-2.0 (7 Pakete über Tauri, z. B. `cssparser`) ist Copyleft nur auf Dateiebene und nach ihrem Abschnitt 3.3 mit der GPL kombinierbar; Muxo nutzt sie unverändert. GPL-2.0-only wäre nicht kompatibel und steht deshalb nicht in der Liste.
-  - npm (`package-lock.json`, Pakete ohne `dev`): 11 Laufzeitpakete, alle MIT, Apache-2.0 oder ISC. Ohne CI wird das von Hand geprüft: `node -e "const l=require('./package-lock.json');for(const [k,p] of Object.entries(l.packages))if(k&&!p.dev)console.log(p.license,k)"`.
+  - npm (`package-lock.json`, Pakete ohne `dev`): 12 Laufzeitpakete (Stand 2026-11-25; zuvor 11), alle MIT, Apache-2.0 oder ISC. Ohne CI wird das von Hand geprüft: `node -e "const l=require('./package-lock.json');for(const [k,p] of Object.entries(l.packages))if(k&&!p.dev)console.log(p.license,k)"`.
   - Mit `"all"` statt `"workspace"` meldet cargo-deny drei Einträge, alle indirekt und keine Sicherheitslücke: `paste` (nicht gepflegt, über `specta`/`tauri-specta`), `proc-macro-error` (nicht gepflegt, über `glib-macros`/`gtk3-macros`, nur Linux) und RUSTSEC-2024-0429 (`glib` 0.18, unsound in `VariantStrIter`, über GTK/WebKitGTK von Tauri, nur Linux; Muxo nutzt das nicht). Beheben können das nur Tauri und specta.
 - **Folgen:**
   - Eine Dependency mit neuer Lizenz lässt `cargo deny check` scheitern, bis die Lizenz bewusst ergänzt und hier begründet ist.
@@ -1314,3 +1314,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Markiert wird nur noch die Kennung, die auch die Zuordnung benutzt (vorher markierte der Regex auch weitere Treffer im Namen).
   - Der Test, der `settings.rs` als Text las, entfällt; die Konstanten kommen aus dem Backend.
   - Tests: `series.rs` (Stellen, auch mit Umlaut), `sidecar.rs` (`episode_matches_with_codes`); im Fenster nur noch das Zerschneiden.
+
+## D87 – Kleine Korrekturen aus dem Regel-Audit (Punkte 2, 4, 5, 14)
+
+*2026-11-25*
+
+- **Anlass:** `audit/2026-11-25_regeln-2-15.md`.
+- **Entscheidung:**
+  - **Keine stillen Fehler mehr** (Punkt 5): Die Engines der Sync-Einstellungen, der Speicherort im Download-Abschnitt der Online-Untertitel und die Standard-HI-Regeln für „Reset“ werden über `useBackendValue` gelesen; ein Fehler steht mit Grund da (die Sync-Seite zeigte vorher dauerhaft „Reading…“). Schlägt die Zählung „würde ändern“ im Untertitel-Tab fehl, nennt der Tooltip des Vorschau-Knopfs den Grund, statt dass der fehlende Punkt „ändert nichts“ sagt.
+  - **`default_hi_rules`** liefert `Result<HiRules, AppError>` wie jeder Command (Punkt 4).
+  - **Startwerte aus dem Backend** (Punkt 2), als Konstanten der Bindings wie `ZOOM_LIMITS` (D86): `SIDEBAR_WIDTHS` und `FILTERABLE_KINDS` (`core/src/folders/mod.rs`), `NEW_SERVER` (`ServerInput::new_server`, dafür `Serialize`). `src/lib/folder-sidebar.ts` und `src/lib/servers.ts` behalten ihre Namen, holen die Werte aber aus den Bindings.
+  - **Doku** (Punkt 14, Nebenbefund): Prüfschritte für entfernte Tasten der Spurtabelle aus `docs/e2e-pending.md` gestrichen; D21 nennt 12 npm-Laufzeitpakete.
+- **Nicht entschieden:** Punkt 7 (Plattform-Weichen außerhalb von `platform.rs`) und Punkt 11 (Tests bei Layout-Fixes) betreffen die Regeln selbst; offen beim Nutzer.
+- **Folgen:**
+  - Tests: Standardbreite zwischen den Grenzen (`folders`), „New server“ braucht nur Name, Adresse und MAC (`servers`). Die Fehleranzeigen in Komponenten haben keinen automatischen Test (kein Renderer, wie `e769646`); sie stehen in `docs/e2e-pending.md`.
