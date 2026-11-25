@@ -3,6 +3,7 @@ import { CircleAlert, Eraser, LoaderCircle, Settings } from "lucide-react";
 import { commands, type HiPreview_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useDelayed } from "@/hooks/use-delayed";
 import { removedSegments } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
 
@@ -45,6 +46,7 @@ export function HiPreviewDialog({
     };
   }, [row.path, row.trackId]);
 
+  const slow = useDelayed(preview === null && error === null);
   const changes = preview?.changes ?? [];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -65,10 +67,15 @@ export function HiPreviewDialog({
             <span className="select-text">{error}</span>
           </p>
         ) : preview === null ? (
-          <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-            <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
-            Reading the cues…
-          </p>
+          // Fills the space the table will take, so the buttons stay at the bottom while loading.
+          <div className="flex-1">
+            {slow && (
+              <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
+                Reading the cues…
+              </p>
+            )}
+          </div>
         ) : changes.length === 0 ? (
           <p className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
             Nothing to remove with the current rules.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleAlert, LoaderCircle, Play, X } from "lucide-react";
 import { commands, type CueRow } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
 import { cn } from "@/lib/utils";
@@ -52,6 +53,7 @@ export function CuePanel({
     };
   }, [row.path, row.trackId, version]);
 
+  const slow = useDelayed(cues === null && error === null);
   const shown = useMemo(() => filterCues(cues ?? [], filter), [cues, filter]);
 
   function play(cue: CueRow) {
@@ -88,7 +90,8 @@ export function CuePanel({
           {row.videoName}
         </p>
         <p className="text-xs text-muted-foreground tabular-nums">
-          {cues === null ? "Reading…" : `${cues.length} cues · double-click to play from a cue`}
+          {/* A no-break space keeps the line's height while loading, so the filter does not move. */}
+          {cues !== null ? `${cues.length} cues · double-click to play from a cue` : slow ? "Reading…" : " "}
         </p>
         <input
           type="search"
@@ -107,10 +110,12 @@ export function CuePanel({
         )}
       </div>
       {cues === null && error === null ? (
-        <p role="status" className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
-          <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
-          Reading the cues…
-        </p>
+        slow && (
+          <p role="status" className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
+            <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
+            Reading the cues…
+          </p>
+        )
       ) : (
         <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label="Cues">
           {shown.map((cue) => (
