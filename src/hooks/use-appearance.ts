@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { commands, type Appearance } from "@/bindings";
 import {
   applyLook,
@@ -11,12 +11,14 @@ import {
   subscribeSystemDark,
   systemDark,
 } from "@/lib/theme";
+import { ZOOM, nextZoom, type ZoomDirection } from "@/lib/zoom";
 import { resolveLook } from "@/themes";
 import { useBackendValue } from "./use-backend-value";
 
 /**
- * The look of the app (D32, D70, D71): theme, colour scheme or Custom look, and how removed
- * tracks show. Loaded from and saved to the backend; the page follows theme and look at once.
+ * The look of the app (D32, D70, D71, D72): theme, colour scheme or Custom look, interface zoom
+ * and how removed tracks show. Loaded from and saved to the backend; the page follows theme and
+ * look at once, the backend applies the zoom.
  */
 export function useAppearance() {
   const appearance = useBackendValue(commands.appearance, "The appearance");
@@ -38,12 +40,37 @@ export function useAppearance() {
   const dark = isDark(theme, useSyncExternalStore(subscribeSystemDark, systemDark));
 
   const save = (next: Appearance) => appearance.save(() => commands.setAppearance(next));
+
+  // The zoom last asked for until the backend's answer shows it, so quick steps (wheel notches,
+  // held keys) each go one further instead of repeating the step of the value shown (D72).
+  const pendingZoom = useRef<number | null>(null);
+  const shownZoom = appearance.value?.zoom;
+  useEffect(() => {
+    if (pendingZoom.current === shownZoom) pendingZoom.current = null;
+  }, [shownZoom]);
+  /** One zoom step, or back to 100 %; returns the zoom asked for, or null before the setting is read. */
+  const changeZoom = (change: ZoomDirection | "reset"): number | null => {
+    const current = appearance.value;
+    if (!current) return null;
+    const from = pendingZoom.current ?? current.zoom;
+    const next = change === "reset" ? ZOOM.default : nextZoom(from, change);
+    if (next !== from) {
+      pendingZoom.current = next;
+      void save({ ...current, zoom: next }).then((saved) => {
+        // Refused: the value shown is what counts again.
+        if (!saved && pendingZoom.current === next) pendingZoom.current = null;
+      });
+    }
+    return next;
+  };
+
   return {
     appearance: appearance.value,
     error: appearance.error,
     busy: appearance.busy,
     dark,
     save,
+    changeZoom,
     /** The header's switch (D49): the opposite of what shows now; "System" stays in the settings. */
     toggleDark: () => {
       if (appearance.value) void save({ ...appearance.value, theme: dark ? "light" : "dark" });

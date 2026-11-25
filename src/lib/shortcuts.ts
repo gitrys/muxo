@@ -110,6 +110,15 @@ function linesOf(shortcuts: readonly Shortcut<string>[]): OverviewLine[] {
 /** Everything the overview shows, by area. */
 export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
   {
+    // Interface zoom (D72), handled in use-zoom-input.ts; also in text fields.
+    area: "Whole app",
+    lines: [
+      { keys: [["Ctrl", "Mouse wheel"]], description: "Zoom the interface in or out" },
+      { keys: [["Ctrl", "+"], ["Ctrl", "−"]], description: "Zoom the interface in or out" },
+      { keys: [["Ctrl", "0"]], description: "Zoom back to 100 %" },
+    ],
+  },
+  {
     area: "Tabs",
     lines: [{ keys: [["←"], ["→"]], description: "Switch between Main and Settings (when a tab has the focus)" }],
   },

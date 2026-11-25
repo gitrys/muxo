@@ -35,6 +35,8 @@ import { useRemuxFinished } from "@/hooks/use-remux-finished";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useServers } from "@/hooks/use-servers";
+import { useZoomInput } from "@/hooks/use-zoom-input";
+import { ZoomIndicator } from "@/components/zoom-indicator";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import type { HistoryAction } from "@/lib/history";
@@ -113,6 +115,7 @@ export default function App() {
   // The quick choices of the original-language dialog: the saved profiles' languages (D48).
   const quickLanguages = useMemo(() => profileLanguages(rules.saved), [rules.saved]);
   const appearance = useAppearance();
+  const zoomIndicator = useZoomInput(appearance.changeZoom);
   const servers = useServers();
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
@@ -323,7 +326,9 @@ export default function App() {
         </div>
       )}
 
-      <header className="flex min-h-12 items-center gap-3 border-b bg-card px-4">
+      {/* relative: the zoom indicator floats centred over the header (D72). */}
+      <header className="relative flex min-h-12 items-center gap-3 border-b bg-card px-4">
+        <ZoomIndicator {...zoomIndicator} />
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
         {/* From the bindings, so it is there at the first paint and nothing shifts. */}
         <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>

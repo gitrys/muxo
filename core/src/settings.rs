@@ -188,8 +188,18 @@ pub struct CustomLook {
     pub pills: CustomPills,
 }
 
+/// Interface zoom in percent (D72): the smallest and largest value and the default. Settings,
+/// Ctrl + mouse wheel and Ctrl + plus / minus step by 5 inside these limits (`src/lib/zoom.ts`).
+pub const ZOOM_MIN: u16 = 70;
+pub const ZOOM_MAX: u16 = 130;
+pub const ZOOM_DEFAULT: u16 = 100;
+
+fn default_zoom() -> u16 {
+    ZOOM_DEFAULT
+}
+
 /// The look of the app (D32).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: Theme,
@@ -199,10 +209,54 @@ pub struct Appearance {
     /// Missing in looks saved before D71, which then have it off with default values.
     #[serde(default)]
     pub custom: CustomLook,
+    /// Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D72). Missing in looks saved
+    /// before, which then show 100 %.
+    #[serde(default = "default_zoom")]
+    pub zoom: u16,
     pub removed_tracks: RemovedTracks,
     /// Missing in looks saved before D42, which then show letters.
     #[serde(default)]
     pub flag_style: FlagStyle,
+}
+
+impl Default for Appearance {
+    fn default() -> Appearance {
+        Appearance {
+            theme: Theme::default(),
+            scheme: ColorScheme::default(),
+            custom: CustomLook::default(),
+            zoom: ZOOM_DEFAULT,
+            removed_tracks: RemovedTracks::default(),
+            flag_style: FlagStyle::default(),
+        }
+    }
+}
+
+impl Appearance {
+    /// The look as saved, or an error for a zoom outside the limits (D72).
+    fn check(self) -> Result<Appearance, AppError> {
+        if (ZOOM_MIN..=ZOOM_MAX).contains(&self.zoom) {
+            Ok(self)
+        } else {
+            Err(AppError::InvalidInput(format!(
+                "The interface zoom is {ZOOM_MIN} to {ZOOM_MAX} %, not {} %.",
+                self.zoom
+            )))
+        }
+    }
+
+    /// A look read back from the database: a zoom outside the limits shows 100 %, the rest
+    /// stays (like TMDB limits out of range, only this value).
+    fn checked_on_load(self) -> Appearance {
+        if self.check().is_ok() {
+            self
+        } else {
+            Appearance {
+                zoom: ZOOM_DEFAULT,
+                ..self
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -247,7 +301,9 @@ impl Settings {
         let exclusions = read::<Exclusions>(&db, EXCLUSIONS)?
             .and_then(|lists| lists.checked().ok())
             .unwrap_or_default();
-        let appearance = read::<Appearance>(&db, APPEARANCE)?.unwrap_or_default();
+        let appearance = read::<Appearance>(&db, APPEARANCE)?
+            .map(Appearance::checked_on_load)
+            .unwrap_or_default();
         let window = read::<WindowState>(&db, WINDOW)?;
         let log_level = read::<LogLevel>(&db, LOG_LEVEL)?.unwrap_or_default();
         let sidecar_subtitles = read::<bool>(&db, SIDECAR_SUBTITLES)?.unwrap_or(true);
@@ -358,6 +414,7 @@ impl Settings {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance) -> Result<Appearance, AppError> {
+        let appearance = appearance.check()?;
         self.write(APPEARANCE, &appearance)?;
         self.appearance = appearance;
         Ok(appearance)

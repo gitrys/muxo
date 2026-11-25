@@ -272,7 +272,10 @@ export const commands = {
 	setTmdbLimits: (limits: TmdbLimits, options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("set_tmdb_limits", { limits }, options)),
 	/**  The look of the app: theme and how removed tracks show (D32). */
 	appearance: (options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("appearance", undefined, options)),
-	/**  Saves the look; the theme also goes to the window frame. The page itself switches its colours. */
+	/**
+	 *  Saves the look; the theme also goes to the window frame, the zoom to the webview (D72). The
+	 *  page itself switches its colours.
+	 */
 	setAppearance: (appearance: Appearance_Deserialize, options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
 	logSettings: (options?: InvokeOptions) => typedError<LogSettings_Serialize, AppError>(__TAURI_INVOKE("log_settings", undefined, options)),
 	/**  Saves the level; it applies from the next message on. */
@@ -431,6 +434,11 @@ export type Appearance_Deserialize = {
 	scheme?: ColorScheme,
 	/**  Missing in looks saved before D71, which then have it off with default values. */
 	custom?: CustomLook,
+	/**
+	 *  Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D72). Missing in looks saved
+	 *  before, which then show 100 %.
+	 */
+	zoom?: number,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle?: FlagStyle,
@@ -443,6 +451,11 @@ export type Appearance_Serialize = {
 	scheme: ColorScheme,
 	/**  Missing in looks saved before D71, which then have it off with default values. */
 	custom: CustomLook,
+	/**
+	 *  Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D72). Missing in looks saved
+	 *  before, which then show 100 %.
+	 */
+	zoom: number,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle: FlagStyle,

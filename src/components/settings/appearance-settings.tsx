@@ -1,6 +1,8 @@
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert, LoaderCircle, Minus, Plus } from "lucide-react";
 import type { FlagStyle, RemovedTracks, Theme } from "@/bindings";
+import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
+import { ZOOM, zoomLimit, type ZoomDirection } from "@/lib/zoom";
 import { DEFAULT_SCHEME, SCHEMES } from "@/themes";
 import { CustomLookSettings } from "./custom-look-settings";
 import { CUSTOM_TILE, SchemePicker } from "./scheme-picker";
@@ -23,8 +25,44 @@ const FLAG_STYLES: { value: FlagStyle; label: string }[] = [
 ];
 
 /**
- * Settings › Appearance (D32, D70, D71): theme, colour scheme or Custom look, how removed tracks and the flags
- * show, saved on each change.
+ * "− 110 % +" (D72, style guide "Stufenschalter"): one step per click, like a wheel notch. At a limit the button
+ * stays focusable (aria-disabled), so the keyboard focus does not drop out when the limit is reached. Clicks while
+ * a step is being saved count on from it (useAppearance.changeZoom).
+ */
+function ZoomStepper({ zoom, onStep }: { zoom: number; onStep: (direction: ZoomDirection) => void }) {
+  const limit = zoomLimit(zoom);
+  const button = (direction: ZoomDirection) => {
+    const blocked = limit === (direction === "in" ? "max" : "min");
+    return (
+      <Button
+        size="icon"
+        variant="ghost"
+        className="size-7 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+        aria-label={direction === "in" ? "Zoom in" : "Zoom out"}
+        title={direction === "in" ? "Zoom in" : "Zoom out"}
+        aria-disabled={blocked}
+        onClick={() => {
+          if (!blocked) onStep(direction);
+        }}
+      >
+        {direction === "in" ? <Plus aria-hidden /> : <Minus aria-hidden />}
+      </Button>
+    );
+  };
+  return (
+    <span role="group" aria-label="Interface zoom" className="inline-flex items-center rounded-lg bg-muted p-0.5">
+      {button("out")}
+      <output aria-live="polite" className="w-14 text-center text-xs font-semibold tabular-nums">
+        {zoom} %
+      </output>
+      {button("in")}
+    </span>
+  );
+}
+
+/**
+ * Settings › Appearance (D32, D70, D71, D72): theme, colour scheme or Custom look, interface zoom, how removed
+ * tracks and the flags show, saved on each change.
  */
 export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
   const current = appearance.appearance;
@@ -109,6 +147,13 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
             save={(next) => void appearance.save(next)}
           />
         )}
+        <SettingRow
+          name="Interface zoom"
+          hint={`${ZOOM.min}–${ZOOM.max} %; also Ctrl + mouse wheel, Ctrl + plus / minus, Ctrl + 0 for ${ZOOM.default} %.`}
+          onReset={current.zoom === ZOOM.default ? null : () => void appearance.changeZoom("reset")}
+        >
+          <ZoomStepper zoom={current.zoom} onStep={(direction) => void appearance.changeZoom(direction)} />
+        </SettingRow>
         <SettingRow
           name="Removed tracks"
           hint="How the track table shows the tracks a remux leaves out; a click on their group shows or hides them."

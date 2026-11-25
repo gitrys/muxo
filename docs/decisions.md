@@ -1080,3 +1080,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - `TilePicker` (Kacheln mit Vorschau) dient für Schemas und Ecken; `SchemePicker` baut darauf auf.
   - Style-Guide 3.3 beschreibt jetzt Muxo.
   - Noch offen in #17: Zoom (Teil 3) und die Galerie „Preview“.
+
+## D72 – Zoom der Oberfläche (Issue #17 Teil 3, Inventar 11.3)
+
+*2026-11-25*
+
+- **Entscheidung:**
+  - **70 bis 130 %** in Schritten von 5, Standard 100 (die alte App: 70–150; auf Wunsch des Nutzers bis 130, darüber wurde es zu groß). Gespeichert als `zoom` der Darstellung; ohne Feld (vor D72) 100. `set_appearance` lehnt Werte außerhalb mit Meldung ab und speichert nichts; ein Wert außerhalb in der Datenbank (von Hand, oder Grenzen später enger) zeigt beim Laden 100, der Rest der Darstellung bleibt (wie bei den TMDB-Grenzen, nur dieser Wert).
+  - **Das Backend wendet ihn an:** `WebviewWindow::set_zoom` beim Speichern und beim Start, bevor das Fenster sichtbar wird (es startet unsichtbar, D32), so öffnet es ohne Sprung im gespeicherten Zoom. Scheitert `set_zoom`, bleibt die Einstellung gespeichert, die Warnung steht im Log (wie beim Theme der Titelleiste).
+  - **Bedienung:** Strg + Mausrad (ein Rastschritt eine Stufe, kleine Touchpad-Bewegungen summiert, Logik der alten App), **Strg + Plus / Minus / 0** (0 = 100 %; neue Tastenkürzel mit Zustimmung des Nutzers: in Desktop-Apps üblich, ohne Maus sonst nur über die Settings erreichbar) und in Settings › Appearance „− 110 % +“ mit „Reset“ (**Stufenschalter** statt des Reglers der alten App, auf Wunsch des Nutzers: 13 Stufen auf einem schmalen Regler sind fummelig, ein Klick ist eine Stufe wie am Mausrad). Die Tasten wirken überall, auch in Textfeldern (dort ohne andere Bedeutung), nach `event.key`, also Hauptfeld und Ziffernblock, `=` auch (Plus ohne Umschalt auf US-Tastatur), mit Alt nie (AltGr). Settings › Keyboard zeigt sie unter „Whole app“.
+  - **Anzeige** bei Mausrad und Tasten: „Zoom 110 %“ mittig über dem Kopf der App, an der Grenze mit „(max)“/„(min)“, nach 1,5 s ausgeblendet, `role="status"` (Style-Guide „Kurzanzeige“).
+  - **Schnelle Schritte:** `changeZoom` in `use-appearance.ts` merkt sich den zuletzt angeforderten Wert, bis die Antwort des Backends ihn zeigt; so gehen zwei schnelle Rastschritte zwei Stufen weiter statt zweimal dieselbe. Lehnt das Backend ab, gilt wieder der gezeigte Wert.
+  - `[VERIFIED]` In wry 0.57.3 ist `zoom_hotkeys_enabled` standardmäßig aus, WebView2 zoomt also nicht selbst (`SetIsZoomControlEnabled(false)`); Muxo behandelt Rad und Tasten allein.
+- **Begründung:** Inventar 11.3 und Wunsch des Nutzers.
+- **Folgen:**
+  - Die Grenzen stehen in Rust (`ZOOM_MIN`/`ZOOM_MAX`/`ZOOM_DEFAULT`) und in `src/lib/zoom.ts`; `zoom.test.ts` liest `core/src/settings.rs` und vergleicht, `tauri-specta` exportiert keine Konstanten.
+  - Tests: Rust (speichern und laden, Grenzen beim Speichern, Wert außerhalb beim Laden, alter Stand), `zoom.test.ts` (Stufen und Raster, Grenzen, Tasten, Mausrad mit Pause und Richtungswechsel). Ob `set_zoom` unter WSLg wirkt, ist noch nicht geprüft.
+  - Style-Guide: „Stufenschalter“ neu, „Kurzanzeige“ mit Muxo-Pfaden, Segment-Umschalter nennt 130 % als größten Zoom.
+  - Damit ist #17 bis auf die Galerie „Preview“ der alten App umgesetzt.

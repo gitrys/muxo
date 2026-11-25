@@ -250,6 +250,7 @@ fn appearance_and_window_survive_a_restart() {
         RemovedTracks::Expanded
     );
     assert_eq!(settings.appearance().flag_style, FlagStyle::Letters);
+    assert_eq!(settings.appearance().zoom, 100);
     assert_eq!(settings.window(), None);
 
     let look = Appearance {
@@ -262,9 +263,29 @@ fn appearance_and_window_survive_a_restart() {
             radius: CustomRadius::Square,
             pills: CustomPills::Corners,
         },
+        zoom: 115,
         removed_tracks: RemovedTracks::Collapsed,
         flag_style: FlagStyle::Words,
     };
+    settings.set_appearance(look).unwrap();
+
+    // A zoom outside 70 to 130 % is refused and nothing is saved (D72); the limits themselves go.
+    for zoom in [69, 131, 0] {
+        assert!(matches!(
+            settings.set_appearance(Appearance { zoom, ..look }),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert_eq!(settings.appearance(), look);
+    }
+    for zoom in [70, 130] {
+        assert_eq!(
+            settings
+                .set_appearance(Appearance { zoom, ..look })
+                .unwrap()
+                .zoom,
+            zoom
+        );
+    }
     settings.set_appearance(look).unwrap();
     let window = WindowState {
         x: -1200,
@@ -290,8 +311,8 @@ fn appearance_and_window_survive_a_restart() {
         r#""cascadia-mono""#
     );
 
-    // A look saved before the flag style (D42), the colour scheme (D70) and the custom look
-    // (D71) keeps its values, shows letters and the default colours, custom off.
+    // A look saved before the flag style (D42), the colour scheme (D70), the custom look (D71) and
+    // the zoom (D72) keeps its values, shows letters and the default colours, custom off, 100 %.
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -306,10 +327,24 @@ fn appearance_and_window_survive_a_restart() {
             theme: Theme::Dark,
             scheme: ColorScheme::Default,
             custom: CustomLook::default(),
+            zoom: 100,
             removed_tracks: RemovedTracks::Collapsed,
             flag_style: FlagStyle::Letters,
         }
     );
+
+    // A zoom out of range in the database (edited, or limits narrowed later) shows 100 %, the
+    // rest of the look stays (D72).
+    open(&dir.0)
+        .write(|t| {
+            t.execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
+                [r#"{"theme":"dark","zoom":150,"removedTracks":"collapsed"}"#],
+            )
+        })
+        .unwrap();
+    let loaded = Settings::load(open(&dir.0)).unwrap().appearance();
+    assert_eq!((loaded.theme, loaded.zoom), (Theme::Dark, 100));
 
     // A value from a newer or broken version counts as the default: a theme, a scheme (D70) or
     // a value of the custom look (D71).
