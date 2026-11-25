@@ -611,7 +611,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
       </div>
 
       {activeFavorite && place && !editing && (
-        <div className="flex items-center gap-1 border-t px-3 py-1.5">
+        <div className="flex h-11 shrink-0 items-center gap-1 border-t px-3">
           <span
             className="flex-1 truncate text-2xs text-muted-foreground tabular-nums"
             title={
