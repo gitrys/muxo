@@ -47,6 +47,18 @@ impl JobKind for Succeed {
     }
 }
 
+/// Reports its result like the subtitle jobs do (the saved file, the sync's shift).
+struct Finish;
+impl JobKind for Finish {
+    fn kind(&self) -> &'static str {
+        "finish"
+    }
+    fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        context.progress(Some(0.5), "Saving…")?;
+        context.finish("Saved a.srt")
+    }
+}
+
 struct Fail;
 impl JobKind for Fail {
     fn kind(&self) -> &'static str {
@@ -108,6 +120,7 @@ fn start(db: Arc<Db>) -> Started {
     let recovered = Arc::new(Mutex::new(Vec::new()));
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(Succeed),
+        Arc::new(Finish),
         Arc::new(Fail),
         Arc::new(WaitForCancel),
         Arc::new(Panics),
@@ -153,11 +166,11 @@ fn database_is_created_migrated_and_reopened() {
     let dir = TempDir::new("db-open");
     let db = Db::open_in(&dir.0).unwrap();
     assert!(dir.0.join(db::FILE_NAME).is_file());
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 2);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 3);
     drop(db);
 
     let db = Db::open_in(&dir.0).unwrap();
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 2);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 3);
 }
 
 #[test]
@@ -182,12 +195,13 @@ fn database_from_stage_2a_is_migrated_and_keeps_its_jobs() {
     }
 
     let db = Arc::new(Db::open_in(&dir.0).unwrap());
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 2);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 3);
     let jobs = start(Arc::clone(&db));
     let snapshot = jobs.manager.snapshot().unwrap();
     assert_eq!(snapshot.jobs.len(), 1);
     assert_eq!(snapshot.jobs[0].title, "Old job");
     assert_eq!(snapshot.jobs[0].subject, None);
+    assert_eq!(snapshot.jobs[0].track, None);
     jobs.manager.shutdown();
 }
 
@@ -222,6 +236,65 @@ fn find_active_finds_queued_and_running_jobs_by_subject() {
         state_of(s, running) == Some(JobState::Cancelled)
     });
     assert_eq!(jobs.manager.find_active("wait", "a").unwrap(), None);
+    jobs.manager.shutdown();
+}
+
+#[test]
+fn a_job_on_a_track_keeps_its_track() {
+    let dir = TempDir::new("job-track");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let on_track = jobs
+        .manager
+        .enqueue_for_track(
+            "succeed",
+            "Track job",
+            Some("a.mkv"),
+            Some(1001),
+            &json!({}),
+        )
+        .unwrap();
+    let plain = jobs
+        .manager
+        .enqueue("succeed", "File job", Some("a.mkv"), &json!({}))
+        .unwrap();
+    let (done, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, plain) == Some(JobState::Succeeded)
+    });
+    let track_of = |id: u32| done.jobs.iter().find(|j| j.id == id).unwrap().track;
+    assert_eq!(track_of(on_track), Some(1001));
+    assert_eq!(track_of(plain), None);
+    jobs.manager.shutdown();
+}
+
+/// "Stop" of the Subtitles tab (D74): the running job of the kind and all its waiting ones end;
+/// a waiting job of another kind still runs.
+#[test]
+fn cancel_kind_stops_only_jobs_of_that_kind() {
+    let dir = TempDir::new("job-cancel-kind");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let running = jobs
+        .manager
+        .enqueue("wait", "Long job", None, &json!({}))
+        .unwrap();
+    let waiting = jobs
+        .manager
+        .enqueue("wait", "Next long job", None, &json!({}))
+        .unwrap();
+    let other = jobs
+        .manager
+        .enqueue("succeed", "Other kind", None, &json!({}))
+        .unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Running)
+    });
+
+    assert_eq!(jobs.manager.cancel_kind("wait").unwrap(), 2);
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, running) == Some(JobState::Cancelled)
+            && state_of(s, waiting) == Some(JobState::Cancelled)
+            && state_of(s, other) == Some(JobState::Succeeded)
+    });
+    assert_eq!(jobs.manager.cancel_kind("wait").unwrap(), 0);
     jobs.manager.shutdown();
 }
 
@@ -277,6 +350,48 @@ fn job_runs_to_success_and_reports_progress() {
         && j.state == JobState::Running
         && j.progress == Some(0.5)
         && j.message.as_deref() == Some("Half"))));
+    jobs.manager.shutdown();
+}
+
+/// Regression: the worker replaced every success message with "Done.", so "Save as SRT" lost the
+/// saved path ("Show in folder") and a refused sync was announced as synced.
+#[test]
+fn a_finished_job_keeps_its_result_message() {
+    let dir = TempDir::new("job-finish");
+    let jobs = start(Arc::new(Db::open_in(&dir.0).unwrap()));
+    let finish = jobs
+        .manager
+        .enqueue("finish", "Finish", None, &json!({}))
+        .unwrap();
+    let plain = jobs
+        .manager
+        .enqueue("succeed", "Plain", None, &json!({}))
+        .unwrap();
+
+    let (done, _) = wait_for(&jobs.snapshots, |s| {
+        state_of(s, finish) == Some(JobState::Succeeded)
+            && state_of(s, plain) == Some(JobState::Succeeded)
+    });
+    let message = |id: u32| {
+        done.jobs
+            .iter()
+            .find(|j| j.id == id)
+            .and_then(|j| j.message.clone())
+    };
+    assert_eq!(message(finish).as_deref(), Some("Saved a.srt"));
+    assert_eq!(message(plain).as_deref(), Some("Done."));
+    // Stored, not only sent: a restart reads the same.
+    assert_eq!(
+        jobs.manager
+            .snapshot()
+            .unwrap()
+            .jobs
+            .iter()
+            .find(|j| j.id == finish)
+            .and_then(|j| j.message.clone())
+            .as_deref(),
+        Some("Saved a.srt")
+    );
     jobs.manager.shutdown();
 }
 

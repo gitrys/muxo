@@ -37,6 +37,7 @@ use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
 };
 use muxo_core::subdl::{Subdl, SubdlAccount, SubdlFile, SubdlQuery, SubdlResult};
+use muxo_core::subtitles::cues;
 use muxo_core::subtitles::hi::{self, HiRules};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
@@ -44,8 +45,11 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
-use muxo_core::{AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, sync};
-use serde::Serialize;
+use muxo_core::{
+    AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, subtitle_process,
+    sync,
+};
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::{Builder, ErrorHandlingMode, Event, collect_commands, collect_events};
@@ -769,6 +773,20 @@ fn step_history(
     Ok(stepped)
 }
 
+/// Whether the cue list of the Subtitles tab is open (D75).
+#[tauri::command]
+#[specta::specta]
+fn cue_panel_open(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).cue_panel_open())
+}
+
+/// Opens or folds in the cue list; kept for the next start.
+#[tauri::command]
+#[specta::specta]
+fn set_cue_panel_open(settings: State<'_, SharedSettings>, open: bool) -> Result<bool, AppError> {
+    lock_settings(&settings).set_cue_panel_open(open)
+}
+
 /// mpv's playback speed (D64); 1 is normal speed.
 #[tauri::command]
 #[specta::specta]
@@ -814,6 +832,158 @@ fn play_with_subtitle(
     };
     let speed = lock_settings(&settings).playback_speed();
     preview::play(&mpv, Path::new(&path), &tracks, track_id, speed)
+}
+
+/// The mpv the cue list controls (D75): its channel and what it was started with.
+struct CueMpv {
+    ipc: PathBuf,
+    shown: Mutex<Option<preview::Shown>>,
+}
+
+/// Muxo's copy of the added subtitle `track_id` of the listed file `path` and its character set.
+fn added_copy(
+    library: &SharedLibrary,
+    path: &str,
+    track_id: u32,
+) -> Result<(PathBuf, Option<String>), AppError> {
+    let library = library::lock(library);
+    let file = library
+        .file(path)
+        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+    let library::FileStatus::Ready { tracks, .. } = &file.status else {
+        return Err(AppError::InvalidState(format!(
+            "{} is not analysed yet.",
+            file.name
+        )));
+    };
+    let external = sync::check_added(tracks, track_id)?
+        .external
+        .as_ref()
+        .ok_or_else(|| AppError::Internal("The added subtitle has no copy.".to_owned()))?;
+    Ok((PathBuf::from(&external.path), external.charset.clone()))
+}
+
+/// The cues of the added subtitle `trackId` of `path`, for the cue list (D75).
+#[tauri::command]
+#[specta::specta]
+async fn subtitle_cues(
+    library: State<'_, SharedLibrary>,
+    path: String,
+    track_id: u32,
+) -> Result<Vec<cues::CueRow>, AppError> {
+    let (copy, charset) = added_copy(&library, &path, track_id)?;
+    run_blocking("Reading the cues", move || {
+        Ok(cues::cue_rows(&cues::read_copy(&copy, charset.as_deref())?))
+    })
+    .await
+}
+
+/// What the HI removal with the current rules would change in the added subtitle `trackId` of
+/// `path` (D75).
+#[tauri::command]
+#[specta::specta]
+async fn hi_preview_of(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    path: String,
+    track_id: u32,
+) -> Result<cues::HiPreview, AppError> {
+    let (copy, charset) = added_copy(&library, &path, track_id)?;
+    let rules = lock_settings(&settings).hi_rules().clone();
+    run_blocking("Previewing the HI removal", move || {
+        Ok(cues::hi_preview(
+            &cues::read_copy(&copy, charset.as_deref())?,
+            &rules,
+        ))
+    })
+    .await
+}
+
+/// An added subtitle: the listed file and the track.
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+struct TrackRef {
+    path: String,
+    track_id: u32,
+}
+
+/// For each added subtitle, how many cues the HI removal with the current rules would change;
+/// null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D75).
+#[tauri::command]
+#[specta::specta]
+async fn hi_change_counts(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    items: Vec<TrackRef>,
+) -> Result<Vec<Option<u32>>, AppError> {
+    let copies: Vec<Option<(PathBuf, Option<String>)>> = items
+        .iter()
+        .map(|item| added_copy(&library, &item.path, item.track_id).ok())
+        .collect();
+    let rules = lock_settings(&settings).hi_rules().clone();
+    run_blocking("Counting HI changes", move || {
+        Ok(copies
+            .iter()
+            .map(|copy| {
+                let (copy, charset) = copy.as_ref()?;
+                let text = cues::read_copy(copy, charset.as_deref()).ok()?;
+                u32::try_from(cues::hi_preview(&text, &rules).changes.len()).ok()
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Plays `path` with its subtitle track `trackId` from `startMs` on (D75, the cue list): in the
+/// mpv Muxo started for it if that still shows it, else in a new one.
+#[tauri::command]
+#[specta::specta]
+fn play_subtitle_at(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    cue_mpv: State<'_, CueMpv>,
+    path: String,
+    track_id: u32,
+    start_ms: u32,
+) -> Result<(), AppError> {
+    let (mpv, _) = tools.mpv().ok_or_else(|| {
+        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
+    })?;
+    let tracks = {
+        let library = library::lock(&library);
+        let file = library
+            .file(&path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+        match &file.status {
+            library::FileStatus::Ready { tracks, .. } => tracks.clone(),
+            _ => {
+                return Err(AppError::InvalidState(format!(
+                    "{} is not analysed yet.",
+                    file.name
+                )));
+            }
+        }
+    };
+    let speed = lock_settings(&settings).playback_speed();
+    let mut shown = cue_mpv
+        .shown
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = preview::play_at(
+        &mpv,
+        &preview::PlayAt {
+            video: Path::new(&path),
+            tracks: &tracks,
+            track_id,
+            speed,
+            start_ms: u64::from(start_ms),
+        },
+        &cue_mpv.ipc,
+        shown.as_ref(),
+    )?;
+    *shown = Some(now);
+    Ok(())
 }
 
 /// Saves the subtitle track `trackId` of the listed file `path` as SRT next to it (D65), as a
@@ -1050,10 +1220,11 @@ fn sync_subtitle(
     };
     let settings = lock_settings(&settings).sync();
     let silero = sync::silero_status(&tools, settings.silero).usable();
-    jobs.enqueue(
+    jobs.enqueue_for_track(
         sync::JOB_KIND,
         &title,
         Some(&path),
+        Some(track_id),
         &sync::SyncParams {
             path: path.clone(),
             track_id,
@@ -1063,6 +1234,177 @@ fn sync_subtitle(
             reject_implausible: settings.reject_implausible,
         },
     )
+}
+
+/// Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
+/// syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
+/// queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
+/// comes back with the reason; the others are queued anyway.
+#[tauri::command]
+#[specta::specta]
+fn process_subtitles(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    requests: Vec<subtitle_process::ProcessRequest>,
+) -> Result<Vec<subtitle_process::ProcessQueued>, AppError> {
+    let manager = jobs.manager()?;
+    let (rules, sync_settings) = {
+        let settings = lock_settings(&settings);
+        (settings.hi_rules().clone(), settings.sync())
+    };
+    // As for a single sync: silero only while it is usable, else the option's default (D70).
+    let silero = sync::silero_status(&tools, sync_settings.silero).usable();
+    let queue = |request: &subtitle_process::ProcessRequest| -> Result<u32, AppError> {
+        jobs.ensure_not_remuxing(&request.path)?;
+        let busy = manager.find_active_on_track(
+            &[subtitle_process::JOB_KIND, sync::JOB_KIND],
+            &request.path,
+            request.track_id,
+        )?;
+        if busy.is_some() {
+            return Err(AppError::InvalidState(
+                "It is already waiting or being processed.".to_owned(),
+            ));
+        }
+        let sync = match &request.sync {
+            Some(step) => {
+                let engine = sync::engine(&step.engine)?;
+                tools.find(&engine.program).map_err(|_| {
+                    AppError::ToolNotFound(format!(
+                        "{} is not installed; install it in the Tools view.",
+                        engine.name
+                    ))
+                })?;
+                Some(subtitle_process::ProcessSync {
+                    audio_track_id: step.audio_track_id,
+                    engine: engine.id.to_owned(),
+                    values: sync::usable_values(engine, sync_settings.values(engine), silero),
+                    reject_implausible: sync_settings.reject_implausible,
+                })
+            }
+            None => None,
+        };
+        let title = {
+            let library = library::lock(&library);
+            let file = library.file(&request.path).ok_or_else(|| {
+                AppError::InvalidState(format!("{} is not in the file list.", request.path))
+            })?;
+            let library::FileStatus::Ready { tracks, .. } = &file.status else {
+                return Err(AppError::InvalidState(format!(
+                    "{} is not analysed yet.",
+                    file.name
+                )));
+            };
+            let subtitle = subtitle_process::check(
+                tracks,
+                request.track_id,
+                request.remove_hi,
+                sync.as_ref().map(|s| s.audio_track_id),
+            )?;
+            let name = subtitle.external.as_ref().map_or_else(
+                || format!("track {}", request.track_id),
+                |e| e.file_name.clone(),
+            );
+            format!("Process {name} of {}", file.name)
+        };
+        manager.enqueue_for_track(
+            subtitle_process::JOB_KIND,
+            &title,
+            Some(&request.path),
+            Some(request.track_id),
+            &subtitle_process::ProcessParams {
+                path: request.path.clone(),
+                track_id: request.track_id,
+                remove_hi: request.remove_hi.then(|| rules.clone()),
+                sync,
+            },
+        )
+    };
+    Ok(requests
+        .iter()
+        .map(|request| {
+            let queued = queue(request);
+            subtitle_process::ProcessQueued {
+                path: request.path.clone(),
+                track_id: request.track_id,
+                job: queued.as_ref().ok().copied(),
+                error: queued.err().map(|e| e.to_string()),
+            }
+        })
+        .collect())
+}
+
+/// "Stop" of the Subtitles tab (D74): cancels the waiting processing jobs and the running one;
+/// returns how many. A step that already replaced the copy stays done.
+#[tauri::command]
+#[specta::specta]
+fn stop_subtitle_processing(jobs: State<'_, Jobs>) -> Result<u32, AppError> {
+    let stopped = jobs.manager()?.cancel_kind(subtitle_process::JOB_KIND)?;
+    Ok(u32::try_from(stopped).unwrap_or(u32::MAX))
+}
+
+/// For each subtitle file, the listed video it surely belongs to (D74, by `sidecar::sure_videos`:
+/// season and episode, else the name), else null. Names only; the disk is not touched.
+#[tauri::command]
+#[specta::specta]
+fn match_subtitles(
+    library: State<'_, SharedLibrary>,
+    subtitles: Vec<String>,
+) -> Result<Vec<Option<String>>, AppError> {
+    let videos: Vec<(String, String)> = library::lock(&library)
+        .snapshot()
+        .files
+        .into_iter()
+        .map(|f| (f.path, f.name))
+        .collect();
+    let names: Vec<String> = subtitles
+        .iter()
+        .map(|s| {
+            Path::new(s)
+                .file_name()
+                .map_or_else(|| s.clone(), |n| n.to_string_lossy().into_owned())
+        })
+        .collect();
+    let video_names: Vec<&str> = videos.iter().map(|(_, name)| name.as_str()).collect();
+    Ok(sidecar::sure_videos(&names, &video_names)
+        .into_iter()
+        .map(|index| {
+            index
+                .and_then(|i| videos.get(i))
+                .map(|(path, _)| path.clone())
+        })
+        .collect())
+}
+
+/// The subtitle files among dropped or chosen paths (D74).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleFiles {
+    pub files: Vec<String>,
+    /// Given files that are no subtitles.
+    pub skipped: u32,
+}
+
+/// The subtitle files among `paths`: subtitles as they are, folders searched with their
+/// subfolders (D74).
+#[tauri::command]
+#[specta::specta]
+async fn subtitle_files(paths: Vec<String>) -> Result<SubtitleFiles, AppError> {
+    run_blocking("Looking for subtitle files", move || {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        let found = sidecar::subtitle_files(&paths);
+        Ok(SubtitleFiles {
+            files: found
+                .files
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+            skipped: u32::try_from(found.skipped).unwrap_or(u32::MAX),
+        })
+    })
+    .await
 }
 
 /// Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
@@ -2237,6 +2579,12 @@ fn start_jobs(
             library_notifier(&library_sender),
         )),
         Arc::new(python_env::SileroInstallKind::new(Arc::clone(&tools))),
+        Arc::new(subtitle_process::ProcessKind::new(
+            Arc::clone(&library),
+            Arc::clone(&tools),
+            data_dir.join("temp"),
+            library_notifier(&library_sender),
+        )),
         Arc::new(extract::ExtractKind::new(
             Arc::clone(&library),
             tools,
@@ -2422,6 +2770,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             redo_change,
             playback_speed,
             set_playback_speed,
+            cue_panel_open,
+            set_cue_panel_open,
             play_with_subtitle,
             extract_subtitle,
             reveal_saved_subtitle,
@@ -2437,6 +2787,14 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sync_settings,
             set_sync_settings,
             sync_subtitle,
+            process_subtitles,
+            stop_subtitle_processing,
+            match_subtitles,
+            subtitle_files,
+            subtitle_cues,
+            hi_preview_of,
+            hi_change_counts,
+            play_subtitle_at,
             rules,
             set_rules,
             reset_rules,
@@ -2668,6 +3026,12 @@ pub fn run() {
             };
             app.manage(LibrarySender(sender));
             app.manage(Subtitles(subtitle_store));
+            // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
+            // temp folder, whose short path keeps within the socket path limit.
+            app.manage(CueMpv {
+                ipc: preview::ipc_path(&std::env::temp_dir()),
+                shown: Mutex::new(None),
+            });
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));
             // Changes in the folder open in the sidebar (D57).

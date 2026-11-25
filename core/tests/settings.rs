@@ -326,6 +326,21 @@ fn the_playback_speed_is_checked_and_survives_a_restart() {
 }
 
 #[test]
+fn the_cue_panel_is_open_until_folded_in_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-cue-panel");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.cue_panel_open(), "open until folded in");
+    assert!(!settings.set_cue_panel_open(false).unwrap());
+    drop(settings);
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(!settings.cue_panel_open(), "folded in after a restart");
+    assert!(settings.set_cue_panel_open(true).unwrap());
+    drop(settings);
+    assert!(Settings::load(open(&dir.0)).unwrap().cue_panel_open());
+    assert!(Settings::in_memory().cue_panel_open());
+}
+
+#[test]
 fn the_subtitle_folder_and_the_hi_rules_survive_a_restart() {
     use muxo_core::settings::SubtitleFolder;
     use muxo_core::subtitles::hi::HiRules;

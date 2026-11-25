@@ -78,6 +78,7 @@ describe("silero (D70)", () => {
     kind: JOB_KINDS.sileroInstall,
     title: "Install silero for ffsubsync",
     subject: "silero",
+    track: null,
     state,
     progress: null,
     message: null,

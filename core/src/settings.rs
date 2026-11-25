@@ -44,6 +44,7 @@ const PLAYBACK_SPEED: &str = "playback_speed";
 const SUBTITLE_FOLDER: &str = "subtitle_folder";
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
+const CUE_PANEL_OPEN: &str = "cue_panel_open";
 
 /// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
 /// or a subfolder `_subtitles` next to it.
@@ -147,6 +148,8 @@ pub struct Settings {
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
+    /// The cue list at the right of the Subtitles tab is open (D75); open unless folded in.
+    cue_panel_open: bool,
 }
 
 impl Settings {
@@ -154,6 +157,7 @@ impl Settings {
     pub fn in_memory() -> Settings {
         Settings {
             sidecar_subtitles: true,
+            cue_panel_open: true,
             ..Settings::default()
         }
     }
@@ -186,6 +190,7 @@ impl Settings {
         let sync = read::<SyncSettings>(&db, SYNC)?
             .unwrap_or_default()
             .checked();
+        let cue_panel_open = read::<bool>(&db, CUE_PANEL_OPEN)?.unwrap_or(true);
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -201,6 +206,7 @@ impl Settings {
             subtitle_folder,
             hi_rules,
             sync,
+            cue_panel_open,
         })
     }
 
@@ -330,6 +336,17 @@ impl Settings {
         self.write(PLAYBACK_SPEED, &speed)?;
         self.playback_speed = Some(speed);
         Ok(speed)
+    }
+
+    /// Whether the cue list of the Subtitles tab is open (D75).
+    pub fn cue_panel_open(&self) -> bool {
+        self.cue_panel_open
+    }
+
+    pub fn set_cue_panel_open(&mut self, open: bool) -> Result<bool, AppError> {
+        self.write(CUE_PANEL_OPEN, &open)?;
+        self.cue_panel_open = open;
+        Ok(open)
     }
 
     /// Where subtitles saved from a track go (D66).

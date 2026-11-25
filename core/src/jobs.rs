@@ -33,6 +33,7 @@ pub struct JobKinds {
     pub subtitle_extract: &'static str,
     pub subtitle_sync: &'static str,
     pub silero_install: &'static str,
+    pub subtitle_process: &'static str,
 }
 
 pub const JOB_KINDS: JobKinds = JobKinds {
@@ -44,6 +45,7 @@ pub const JOB_KINDS: JobKinds = JobKinds {
     subtitle_extract: crate::extract::JOB_KIND,
     subtitle_sync: crate::sync::JOB_KIND,
     silero_install: crate::python_env::SILERO_JOB_KIND,
+    subtitle_process: crate::subtitle_process::JOB_KIND,
 };
 
 // A panicking job must fail on its own instead of ending the app, which needs unwinding:
@@ -76,6 +78,8 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
     );",
         // What the job works on, e.g. the tool package; lets the UI and duplicate checks find it.
         "ALTER TABLE jobs ADD COLUMN subject TEXT;",
+        // The track of the subject a job works on, e.g. an added subtitle (D74).
+        "ALTER TABLE jobs ADD COLUMN track INTEGER;",
     ],
 };
 
@@ -127,6 +131,8 @@ pub struct Job {
     pub title: String,
     /// What the job works on, e.g. `mkvtoolnix` for a tool installation.
     pub subject: Option<String>,
+    /// The track of the subject, for jobs on one track (a subtitle's processing, D74).
+    pub track: Option<u32>,
     pub state: JobState,
     /// 0.0 to 1.0 while running, when the kind knows it.
     pub progress: Option<f64>,
@@ -169,6 +175,8 @@ pub struct JobContext<'a> {
     id: u32,
     cancel: &'a AtomicBool,
     inner: &'a Inner,
+    /// Set by [`JobContext::finish`]: the message the job keeps when it succeeds.
+    result: Mutex<Option<String>>,
 }
 
 impl JobContext<'_> {
@@ -206,6 +214,14 @@ impl JobContext<'_> {
         })?;
         self.inner.publish();
         Ok(())
+    }
+
+    /// Reports the job's result: shown now at full progress and kept as its message when it
+    /// succeeds (e.g. the saved file, how far a sync moved the cues). Without it a successful job
+    /// says "Done.".
+    pub fn finish(&self, message: &str) -> Result<(), AppError> {
+        *self.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
+        self.progress(Some(1.0), message)
     }
 }
 
@@ -288,6 +304,18 @@ impl JobManager {
         subject: Option<&str>,
         params: &impl Serialize,
     ) -> Result<u32, AppError> {
+        self.enqueue_for_track(kind, title, subject, None, params)
+    }
+
+    /// As [`JobManager::enqueue`], for a job on one track of `subject` (D74).
+    pub fn enqueue_for_track(
+        &self,
+        kind: &str,
+        title: &str,
+        subject: Option<&str>,
+        track: Option<u32>,
+        params: &impl Serialize,
+    ) -> Result<u32, AppError> {
         if !self.inner.kinds.contains_key(kind) {
             return Err(AppError::Internal(format!("Unknown job kind {kind}.")));
         }
@@ -296,9 +324,18 @@ impl JobManager {
         let now = now_ms();
         let id = self.inner.db.write(|t| {
             t.execute(
-                "INSERT INTO jobs (kind, title, subject, params, state, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-                params![kind, title, subject, params, JobState::Queued.as_str(), now],
+                "INSERT INTO jobs (kind, title, subject, track, params, state, created_at,
+                                   updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                params![
+                    kind,
+                    title,
+                    subject,
+                    track,
+                    params,
+                    JobState::Queued.as_str(),
+                    now
+                ],
             )?;
             Ok(t.last_insert_rowid())
         })?;
@@ -343,6 +380,43 @@ impl JobManager {
         drop(worker);
         self.inner.publish();
         Ok(())
+    }
+
+    /// Cancels every queued job of `kind` and asks the running one of it to stop ("Stop" of the
+    /// Subtitles tab, D74); returns how many. Jobs of other kinds go on.
+    pub fn cancel_kind(&self, kind: &str) -> Result<usize, AppError> {
+        // Same lock order as `cancel`.
+        let worker = self.inner.lock_worker();
+        let now = now_ms();
+        let queued = self.inner.db.write(|t| {
+            t.execute(
+                "UPDATE jobs SET state = ?2, message = ?3, updated_at = ?4
+                 WHERE kind = ?1 AND state = ?5",
+                params![
+                    kind,
+                    JobState::Cancelled.as_str(),
+                    "Cancelled before it started.",
+                    now,
+                    JobState::Queued.as_str()
+                ],
+            )
+        })?;
+        let mut running = 0;
+        if let Some((id, flag)) = &worker.running {
+            let of_kind = self.inner.db.write(|t| {
+                t.execute(
+                    "UPDATE jobs SET message = ?3, updated_at = ?4 WHERE id = ?1 AND kind = ?2",
+                    params![id, kind, "Cancelling…", now],
+                )
+            })?;
+            if of_kind > 0 {
+                flag.store(true, Ordering::Relaxed);
+                running = 1;
+            }
+        }
+        drop(worker);
+        self.inner.publish();
+        Ok(queued + running)
     }
 
     /// Queues a failed, cancelled or interrupted job again.
@@ -391,6 +465,27 @@ impl JobManager {
         })
     }
 
+    /// The id of a queued or running job of one of `kinds` on `track` of `subject`, if there is
+    /// one (D74: a subtitle is not processed twice at the same time).
+    pub fn find_active_on_track(
+        &self,
+        kinds: &[&str],
+        subject: &str,
+        track: u32,
+    ) -> Result<Option<u32>, AppError> {
+        let snapshot = self.inner.snapshot()?;
+        Ok(snapshot
+            .jobs
+            .iter()
+            .find(|job| {
+                kinds.contains(&job.kind.as_str())
+                    && job.subject.as_deref() == Some(subject)
+                    && job.track == Some(track)
+                    && matches!(job.state, JobState::Queued | JobState::Running)
+            })
+            .map(|job| job.id))
+    }
+
     /// Stops the worker after the running job (if any) has ended, and waits for it.
     pub fn shutdown(&self) {
         {
@@ -424,7 +519,7 @@ impl Inner {
         let jobs = self.db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT id, kind, title, state, progress, message, error, attempts, created_at,
-                        updated_at, subject
+                        updated_at, subject, track
                  FROM jobs ORDER BY id DESC",
             )?;
             statement
@@ -519,7 +614,8 @@ impl Inner {
                        AND subject IS NOT NULL
                        AND NOT EXISTS (
                            SELECT 1 FROM jobs AS newer
-                           WHERE newer.subject = jobs.subject AND newer.id > jobs.id
+                           WHERE newer.subject = jobs.subject AND newer.track IS jobs.track
+                             AND newer.id > jobs.id
                        )
                    )",
                 params![
@@ -605,6 +701,7 @@ impl Inner {
             id: job.id,
             cancel: &job.cancel,
             inner: self,
+            result: Mutex::new(None),
         };
         let result = match (self.kinds.get(job.kind.as_str()), parse_params(&job.params)) {
             (None, _) => Err(AppError::Internal(format!(
@@ -624,11 +721,15 @@ impl Inner {
         };
 
         let cancelled = job.cancel.load(Ordering::Relaxed);
+        let finished = context
+            .result
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         let (state, progress, message, error) = match result {
             Ok(()) => (
                 JobState::Succeeded,
                 Some(1.0),
-                Some("Done.".to_owned()),
+                Some(finished.unwrap_or_else(|| "Done.".to_owned())),
                 None,
             ),
             Err(_) if cancelled => (
@@ -690,6 +791,7 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         kind: row.get(1)?,
         title: row.get(2)?,
         subject: row.get(10)?,
+        track: row.get(11)?,
         state,
         progress: row.get(4)?,
         message: row.get(5)?,

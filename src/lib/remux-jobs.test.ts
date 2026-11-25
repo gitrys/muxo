@@ -21,6 +21,7 @@ function job(id: number, subject: string, state: JobState, extra: Partial<Job_Se
     kind: "remux-file",
     title: `Remux ${subject}`,
     subject,
+    track: null,
     state,
     progress: null,
     message: null,

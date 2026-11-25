@@ -1,0 +1,209 @@
+import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { audioChoices, defaultAudio } from "@/lib/subtitle-sync";
+
+/**
+ * The Subtitles tab (D74, issue #11 part 4a): one row per added subtitle of the file list (D34),
+ * so the row is the track itself and nothing has to be kept in step with Main. What the user
+ * ticks (remove HI, sync, the audio track, the selection) lives in the window; the subtitles and
+ * what happened to them live in the backend (the file list and the jobs).
+ */
+
+export type BatchRow = {
+  /** Stable across renders: the video and the track. */
+  key: string;
+  /** The video the subtitle is added to. */
+  path: string;
+  videoName: string;
+  trackId: number;
+  /** The name of the user's subtitle file. */
+  fileName: string;
+  language: string | null;
+  cues: number | null;
+  /** HI removal and sync work on SRT only (D66, D68). */
+  srt: boolean;
+  /** Muxo's copy is gone. */
+  missing: boolean;
+};
+
+export function rowKey(path: string, trackId: number): string {
+  return `${trackId}:${path}`;
+}
+
+/** Every added subtitle of the analysed files, in the order of the file list. */
+export function batchRows(files: LibraryFile_Serialize[]): BatchRow[] {
+  const rows: BatchRow[] = [];
+  for (const file of files) {
+    if (file.status.status !== "ready") continue;
+    for (const track of file.status.tracks) {
+      const external = track.external;
+      if (external === null || track.kind !== "subtitles") continue;
+      rows.push({
+        key: rowKey(file.path, track.id),
+        path: file.path,
+        videoName: file.name,
+        trackId: track.id,
+        fileName: external.fileName,
+        language: track.language,
+        cues: track.cues,
+        srt: /\.srt$/i.test(external.path),
+        missing: external.missing,
+      });
+    }
+  }
+  return rows;
+}
+
+/** What the user ticked for a row; `audio` null: the default audio track of the video. */
+export type RowIntent = { hi: boolean; sync: boolean; audio: number | null };
+
+export const NO_INTENT: RowIntent = { hi: false, sync: false, audio: null };
+
+/** The audio track a sync of the row uses: the chosen one, else the first kept one (as in D68). */
+export function rowAudio(file: LibraryFile_Serialize | undefined, intent: RowIntent): number | null {
+  if (intent.audio !== null) return intent.audio;
+  return file === undefined ? null : defaultAudio(audioChoices(file));
+}
+
+/** Why the row cannot do what is ticked; null when it can. */
+export function blockedReason(row: BatchRow, intent: RowIntent, audio: number | null): string | null {
+  if (!row.srt) return "Remove HI and sync work on SRT subtitles only.";
+  if (row.missing) return "Muxo's copy is missing; add the subtitle again.";
+  if (intent.sync && audio === null) return "The video has no audio track to sync to.";
+  return null;
+}
+
+export type StatusTone = "muted" | "running" | "ok" | "warn" | "error";
+
+export type RowStatus = {
+  tone: StatusTone;
+  text: string;
+  /** 0 to 1 while running, when known. */
+  progress: number | null;
+  /** The job the status comes from; null when the row has none. */
+  job: Job_Serialize | null;
+};
+
+const NO_STATUS: RowStatus = { tone: "muted", text: "—", progress: null, job: null };
+
+function isSubtitleWork(job: Job_Serialize): boolean {
+  return job.kind === JOB_KINDS.subtitleProcess || job.kind === JOB_KINDS.subtitleSync;
+}
+
+export function isActiveJob(job: Job_Serialize): boolean {
+  return job.state === "queued" || job.state === "running";
+}
+
+/** The newest processing or sync job of each row (the jobs come newest first). */
+export function latestJobs(jobs: Job_Serialize[]): Map<string, Job_Serialize> {
+  const latest = new Map<string, Job_Serialize>();
+  for (const job of jobs) {
+    if (!isSubtitleWork(job) || job.subject === null || job.track === null) continue;
+    const key = rowKey(job.subject, job.track);
+    if (!latest.has(key)) latest.set(key, job);
+  }
+  return latest;
+}
+
+/** What the row's status column says, from its newest job. */
+export function rowStatus(job: Job_Serialize | undefined): RowStatus {
+  if (job === undefined) return NO_STATUS;
+  switch (job.state) {
+    case "queued":
+      return { tone: "running", text: "Waiting…", progress: null, job };
+    case "running":
+      return { tone: "running", text: job.message ?? "Running…", progress: job.progress, job };
+    case "succeeded": {
+      const text = job.message ?? "Done.";
+      return { tone: /not applied/i.test(text) ? "warn" : "ok", text, progress: null, job };
+    }
+    case "failed":
+      return { tone: "error", text: job.error ?? job.message ?? "Failed.", progress: null, job };
+    case "cancelled":
+      return { tone: "muted", text: job.message ?? "Cancelled.", progress: null, job };
+    case "interrupted":
+      return { tone: "warn", text: "Interrupted when Muxo closed.", progress: null, job };
+  }
+}
+
+/** The rows "Process" works on: the selected ones, else all; only those with something ticked. */
+export function processTargets(
+  rows: BatchRow[],
+  selected: ReadonlySet<string>,
+  intentOf: (key: string) => RowIntent,
+): BatchRow[] {
+  const pool = selected.size > 0 ? rows.filter((row) => selected.has(row.key)) : rows;
+  return pool.filter((row) => {
+    const intent = intentOf(row.key);
+    return intent.hi || intent.sync;
+  });
+}
+
+/** The keys from `from` to `to` in row order (Shift+click on a checkbox column, as in the old app). */
+export function keysBetween(rows: BatchRow[], from: string, to: string): string[] {
+  const a = rows.findIndex((row) => row.key === from);
+  const b = rows.findIndex((row) => row.key === to);
+  if (a < 0 || b < 0) return [to];
+  return rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((row) => row.key);
+}
+
+/** A column header's box: all, none or some of the rows ticked. */
+export function columnState(rows: BatchRow[], ticked: (key: string) => boolean): boolean | "indeterminate" {
+  if (rows.length === 0) return false;
+  const count = rows.filter((row) => ticked(row.key)).length;
+  return count === 0 ? false : count === rows.length ? true : "indeterminate";
+}
+
+/** The subtitles per video for adding (D34), from the dialog's choice per subtitle (null: not added). */
+export function groupByVideo(subtitles: string[], videos: (string | null)[]): { path: string; files: string[] }[] {
+  const groups = new Map<string, string[]>();
+  subtitles.forEach((subtitle, i) => {
+    const video = videos[i] ?? null;
+    if (video === null) return;
+    groups.set(video, [...(groups.get(video) ?? []), subtitle]);
+  });
+  return [...groups].map(([path, files]) => ({ path, files }));
+}
+
+/**
+ * The message once a run of the tab has ended (all its jobs): how many were done, not applied
+ * (a refused sync), failed or stopped; a warning when not all went through.
+ */
+export function processSummary(ended: Job_Serialize[]): { text: string; warning: boolean } {
+  let done = 0;
+  let notApplied = 0;
+  let failed = 0;
+  let stopped = 0;
+  for (const job of ended) {
+    if (job.state === "succeeded") {
+      if (/not applied/i.test(job.message ?? "")) notApplied++;
+      else done++;
+    } else if (job.state === "failed") failed++;
+    else stopped++;
+  }
+  const parts = [
+    done > 0 ? `${done} done` : null,
+    notApplied > 0 ? `${notApplied} sync not applied` : null,
+    failed > 0 ? `${failed} failed` : null,
+    stopped > 0 ? `${stopped} stopped` : null,
+  ].filter((part) => part !== null);
+  const total = ended.length;
+  return {
+    text: `Subtitles processed (${total === 1 ? "1 subtitle" : `${total} subtitles`}): ${parts.join(" · ")}. Details in the Subtitles tab.`,
+    warning: done < total,
+  };
+}
+
+/** The counts in the footer. */
+export function batchCounts(rows: BatchRow[], statusOf: (key: string) => RowStatus) {
+  let processed = 0;
+  let errors = 0;
+  let active = 0;
+  for (const row of rows) {
+    const status = statusOf(row.key);
+    if (status.job === null) continue;
+    if (isActiveJob(status.job)) active++;
+    else if (status.job.state === "succeeded") processed++;
+    else if (status.job.state === "failed") errors++;
+  }
+  return { subtitles: rows.length, processed, errors, active };
+}

@@ -1,8 +1,12 @@
 //! Plays a file with a chosen subtitle track in mpv (D64, inventory 8.1 and 8.3), in mpv's own
-//! window (D6), as the old app did. Muxo starts mpv and leaves it; it does not control it.
+//! window (D6), as the old app did. The track table's "Play" starts mpv and leaves it; the cue
+//! list of the Subtitles tab (D75) keeps one mpv it controls over mpv's IPC channel.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
 
 use crate::AppError;
 use crate::mkvmerge::{Track, TrackKind};
@@ -103,6 +107,12 @@ pub fn play(
     id: u32,
     speed: f64,
 ) -> Result<(), AppError> {
+    let subtitle = checked_choice(video, tracks, id)?;
+    platform::spawn_detached(mpv, mpv_args(video, &subtitle, checked_speed(speed)?))
+}
+
+/// The subtitle for mpv, once the video and the copy of an added subtitle are there.
+fn checked_choice(video: &Path, tracks: &[Track], id: u32) -> Result<SubtitleChoice, AppError> {
     if !video.is_file() {
         return Err(AppError::Io(format!("{} does not exist.", video.display())));
     }
@@ -115,5 +125,118 @@ pub fn play(
             path.display()
         )));
     }
-    platform::spawn_detached(mpv, mpv_args(video, &subtitle, checked_speed(speed)?))
+    Ok(subtitle)
+}
+
+// --- The controlled mpv of the cue list (D75) ---------------------------------------------------
+
+/// What Muxo's controlled mpv was started with: the file and its subtitle track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub video: PathBuf,
+    pub track_id: u32,
+}
+
+/// The channel of Muxo's controlled mpv: one per running Muxo.
+pub fn ipc_path(temp_dir: &Path) -> PathBuf {
+    platform::mpv_ipc_path(&format!("muxo-mpv-{}", std::process::id()), temp_dir)
+}
+
+/// mpv's arguments for playing from `start_ms` on and listening at `ipc`: those of [`mpv_args`],
+/// with `--start` and `--input-ipc-server` before the file.
+pub fn mpv_args_at(
+    video: &Path,
+    subtitle: &SubtitleChoice,
+    speed: f64,
+    start_ms: u64,
+    ipc: &Path,
+) -> Vec<OsString> {
+    let mut args = mpv_args(video, subtitle, speed);
+    // The last two are "--" and the file.
+    let at = args.len().saturating_sub(2);
+    let mut server = OsString::from("--input-ipc-server=");
+    server.push(ipc.as_os_str());
+    args.splice(
+        at..at,
+        [format!("--start={}", seconds(start_ms)).into(), server],
+    );
+    args
+}
+
+fn seconds(ms: u64) -> f64 {
+    ms as f64 / 1000.0
+}
+
+/// What [`play_at`] plays: the file with its tracks, the subtitle track, the speed and where.
+#[derive(Debug, Clone, Copy)]
+pub struct PlayAt<'a> {
+    pub video: &'a Path,
+    pub tracks: &'a [Track],
+    pub track_id: u32,
+    pub speed: f64,
+    pub start_ms: u64,
+}
+
+/// Plays `video` with its subtitle track `id` from `start_ms` on (D75, the cue list): if the mpv
+/// Muxo started (`shown`, listening at `ipc`) still shows this file and track, it jumps there and
+/// plays; else that mpv is closed, so one window stays, and a new one starts at the cue. Returns
+/// what mpv shows now.
+pub fn play_at(
+    mpv: &Path,
+    request: &PlayAt<'_>,
+    ipc: &Path,
+    shown: Option<&Shown>,
+) -> Result<Shown, AppError> {
+    let PlayAt {
+        video,
+        tracks,
+        track_id: id,
+        speed,
+        start_ms,
+    } = *request;
+    let subtitle = checked_choice(video, tracks, id)?;
+    let speed = checked_speed(speed)?;
+    let now = Shown {
+        video: video.to_path_buf(),
+        track_id: id,
+    };
+    let listening = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]);
+    let same_file =
+        matches!(&listening, Ok(Some(Value::String(path))) if same_path(Path::new(path), video));
+    if same_file && shown == Some(&now) {
+        platform::mpv_command(
+            ipc,
+            &[json!("seek"), json!(seconds(start_ms)), json!("absolute")],
+        )?;
+        platform::mpv_command(ipc, &[json!("set_property"), json!("pause"), json!(false)])?;
+        return Ok(now);
+    }
+    if matches!(listening, Ok(Some(_)) | Err(_)) {
+        close(ipc);
+    }
+    platform::spawn_detached(mpv, mpv_args_at(video, &subtitle, speed, start_ms, ipc))?;
+    Ok(now)
+}
+
+/// Whether two paths name the same file: mpv reports its file normalized (`..` resolved, `\` on
+/// Windows), so both are resolved first.
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Asks the mpv at `ipc` to quit and waits briefly until its channel is gone, so the new one can
+/// take it. An mpv that does not go keeps its window; the new one still starts.
+fn close(ipc: &Path) {
+    let _ = platform::mpv_command(ipc, &[json!("quit")]);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if let Ok(None) = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    log::warn!("The previous mpv did not close; a second one starts.");
 }

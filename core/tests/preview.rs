@@ -142,6 +142,28 @@ fn mpv_gets_its_window_the_subtitle_the_speed_and_the_file_last() {
     assert_eq!(args.last(), Some(&video.into_os_string()));
 }
 
+/// The cue list's mpv (D75): it starts at the cue and listens on Muxo's channel; the file stays last.
+#[test]
+fn the_controlled_mpv_starts_at_the_cue_and_listens() {
+    let video = fixture("movies/test-subtitle-types.mkv");
+    let ipc = PathBuf::from("muxo-mpv-test");
+    let args = preview::mpv_args_at(
+        &video,
+        &SubtitleChoice::Embedded { sid: 2 },
+        1.0,
+        83_250,
+        &ipc,
+    );
+    let mut server = OsString::from("--input-ipc-server=");
+    server.push(ipc.as_os_str());
+    assert!(args.contains(&OsString::from("--sid=2")));
+    let n = args.len();
+    assert_eq!(args[n - 4], OsString::from("--start=83.25"));
+    assert_eq!(args[n - 3], server);
+    assert_eq!(args[n - 2], OsString::from("--"));
+    assert_eq!(args[n - 1], video.into_os_string());
+}
+
 #[test]
 fn the_speed_stays_within_its_bounds() {
     assert_eq!(preview::checked_speed(0.25).unwrap(), 0.25);

@@ -7,12 +7,12 @@ import { byEpisode, episodeCodeParts, initialAssignment, type Season } from "@/l
 import { cn } from "@/lib/utils";
 
 /** The last part of a path, also of one inside an archive (D59). */
-function fileName(path: string): string {
+export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
 /** A name with its episode code marked, so subtitle and episode are easy to match (old app). */
-function MarkedName({ name }: { name: string }) {
+export function MarkedName({ name }: { name: string }) {
   return (
     <span className="min-w-0 truncate" title={name}>
       {episodeCodeParts(name).map((part, i) =>

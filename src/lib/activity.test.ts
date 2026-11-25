@@ -8,6 +8,7 @@ function job(id: number, kind: string, state: JobState, extra: Partial<Job_Seria
     kind,
     title: kind,
     subject: null,
+    track: null,
     state,
     progress: null,
     message: null,

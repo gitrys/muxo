@@ -888,6 +888,45 @@ fn sync_in(
     })
 }
 
+/// What the window says after a sync: the shift, or why the result was not taken ("Not applied:
+/// …", which the window shows as a warning).
+pub fn outcome_message(
+    engine: &Engine,
+    outcome: &SyncOutcome,
+    subtitle_name: &str,
+    file_name: &str,
+) -> String {
+    if outcome.applied {
+        match outcome.offset_ms {
+            Some(ms) => format!(
+                "Synced {subtitle_name} of {file_name} with {}: shifted by {}.",
+                engine.name,
+                shift_words(ms)
+            ),
+            None => format!(
+                "Synced {subtitle_name} of {file_name} with {}.",
+                engine.name
+            ),
+        }
+    } else if outcome.engine_doubted {
+        format!(
+            "Not applied: {} found no good fit for {subtitle_name}, so the subtitle stays as it \
+             was. Turn off \"Reject implausible sync\" to take its result anyway.",
+            engine.name
+        )
+    } else {
+        format!(
+            "Not applied: {} moved the cues of {subtitle_name} unevenly{}, so the subtitle stays \
+             as it was. Turn off \"Reject implausible sync\" to take such a result.",
+            engine.name,
+            outcome
+                .spread_ms
+                .map(|s| format!(" (by up to {:.1} s apart)", s as f64 / 1000.0))
+                .unwrap_or_default()
+        )
+    }
+}
+
 /// "+1.2 s", "−0.5 s".
 pub fn shift_words(ms: i64) -> String {
     let sign = if ms < 0 { "−" } else { "+" };
@@ -921,9 +960,8 @@ pub struct SyncParams {
     pub reject_implausible: bool,
 }
 
-/// The added subtitle `track_id` of `tracks` and its copy, and that `audio_id` is an audio track
-/// of the file itself; else why not.
-pub fn check_tracks(tracks: &[Track], track_id: u32, audio_id: u32) -> Result<&Track, AppError> {
+/// The added subtitle `track_id` of `tracks` whose copy is there; else why not.
+pub fn check_added(tracks: &[Track], track_id: u32) -> Result<&Track, AppError> {
     let subtitle = tracks
         .iter()
         .find(|t| t.id == track_id)
@@ -939,6 +977,13 @@ pub fn check_tracks(tracks: &[Track], track_id: u32, audio_id: u32) -> Result<&T
             external.file_name
         )));
     }
+    Ok(subtitle)
+}
+
+/// The added subtitle `track_id` of `tracks` and its copy, and that `audio_id` is an audio track
+/// of the file itself; else why not.
+pub fn check_tracks(tracks: &[Track], track_id: u32, audio_id: u32) -> Result<&Track, AppError> {
+    let subtitle = check_added(tracks, track_id)?;
     if !tracks
         .iter()
         .any(|t| t.id == audio_id && t.kind == TrackKind::Audio && t.is_own())
@@ -1040,36 +1085,12 @@ impl JobKind for SyncKind {
             };
             (self.notify)(snapshot);
         }
-        let message = if outcome.applied {
-            match outcome.offset_ms {
-                Some(ms) => format!(
-                    "Synced {subtitle_name} of {file_name} with {}: shifted by {}.",
-                    engine.name,
-                    shift_words(ms)
-                ),
-                None => format!(
-                    "Synced {subtitle_name} of {file_name} with {}.",
-                    engine.name
-                ),
-            }
-        } else if outcome.engine_doubted {
-            format!(
-                "Not applied: {} found no good fit for {subtitle_name}, so the subtitle stays as \
-                 it was. Turn off \"Reject implausible sync\" to take its result anyway.",
-                engine.name
-            )
-        } else {
-            format!(
-                "Not applied: {} moved the cues of {subtitle_name} unevenly{}, so the subtitle \
-                 stays as it was. Turn off \"Reject implausible sync\" to take such a result.",
-                engine.name,
-                outcome
-                    .spread_ms
-                    .map(|s| format!(" (by up to {:.1} s apart)", s as f64 / 1000.0))
-                    .unwrap_or_default()
-            )
-        };
-        context.progress(Some(1.0), &message)
+        context.finish(&outcome_message(
+            engine,
+            &outcome,
+            &subtitle_name,
+            &file_name,
+        ))
     }
 
     /// A work folder left by a crash goes; the copy is replaced in one step, so it is whole.

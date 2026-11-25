@@ -32,6 +32,7 @@ pub mod servers;
 pub mod settings;
 pub mod sidecar;
 pub mod subdl;
+pub mod subtitle_process;
 pub mod subtitles;
 pub mod sync;
 pub mod title;

@@ -2,7 +2,7 @@
 //! forced, hearing impaired, commentary), which video they belong to, and how many cues they have.
 //! The name rules are the old app's (`shared/subtitle-filename.ts`), with its test cases.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::series;
 
@@ -131,6 +131,60 @@ pub fn is_subtitle(path: &Path) -> bool {
             .iter()
             .any(|k| e.eq_ignore_ascii_case(k))
     })
+}
+
+/// How deep [`subtitle_files`] looks below a folder.
+const MAX_DEPTH: usize = 8;
+
+/// The subtitle files among some paths: what [`subtitle_files`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundSubtitles {
+    pub files: Vec<PathBuf>,
+    /// Given files that are no subtitles.
+    pub skipped: usize,
+}
+
+/// The subtitle files among `paths` for the Subtitles tab (D74): a subtitle as it is (also one
+/// inside an archive, D59), the subtitles of a folder and its subfolders (links not followed, at
+/// most [`MAX_DEPTH`] deep), each folder sorted by name. Folders that cannot be read are left
+/// out with a log line.
+pub fn subtitle_files(paths: &[PathBuf]) -> FoundSubtitles {
+    let mut found = FoundSubtitles::default();
+    for path in paths {
+        if path.is_dir() {
+            collect_subtitles(path, 0, &mut found.files);
+        } else if is_subtitle(path) {
+            found.files.push(path.clone());
+        } else {
+            found.skipped += 1;
+        }
+    }
+    found
+}
+
+fn collect_subtitles(folder: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) => {
+            log::warn!("Reading {} for subtitles failed: {e}", folder.display());
+            return;
+        }
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name().to_ascii_lowercase());
+    for entry in entries {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            if depth < MAX_DEPTH {
+                collect_subtitles(&path, depth + 1, files);
+            }
+        } else if kind.is_file() && is_subtitle(&path) {
+            files.push(path);
+        }
+    }
 }
 
 /// True when a subtitle file belongs to a video in the same folder: its name without the tags

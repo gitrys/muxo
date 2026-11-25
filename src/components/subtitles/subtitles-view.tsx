@@ -1,0 +1,758 @@
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  Captions,
+  Check,
+  CircleAlert,
+  Ellipsis,
+  Eye,
+  FilePlus,
+  FolderOpen,
+  Info,
+  ListOrdered,
+  ListVideo,
+  LoaderCircle,
+  Play,
+  RotateCcw,
+  Settings,
+  Square,
+  Trash2,
+  TriangleAlert,
+  Tv,
+} from "lucide-react";
+import {
+  commands,
+  JOB_KINDS,
+  type EngineInfo_Serialize,
+  type Job_Serialize,
+  type LibraryFile_Serialize,
+} from "@/bindings";
+import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { CuePanel, CueRail } from "@/components/subtitles/cue-panel";
+import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
+import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
+import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
+import { DROP_FRAME } from "@/lib/drop-plan";
+import {
+  batchCounts,
+  batchRows,
+  blockedReason,
+  columnState,
+  isActiveJob,
+  keysBetween,
+  latestJobs,
+  processTargets,
+  rowAudio,
+  rowStatus,
+  type BatchRow,
+  type RowIntent,
+  type RowStatus,
+} from "@/lib/subtitle-batch";
+import { audioChoices } from "@/lib/subtitle-sync";
+import { cn } from "@/lib/utils";
+
+const CHECKBOX = "size-4 accent-primary disabled:cursor-not-allowed disabled:opacity-60";
+const HEAD = "px-2 py-2 text-left text-2xs font-semibold uppercase tracking-wider text-muted-foreground";
+
+type Column = "selected" | "hi" | "sync";
+
+/** A native checkbox that can show "some" (the column headers). */
+function TriBox({
+  state,
+  label,
+  disabled,
+  onChange,
+}: {
+  state: boolean | "indeterminate";
+  label: string;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === "indeterminate";
+  }, [state]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      className={CHECKBOX}
+      aria-label={label}
+      title={label}
+      checked={state === true}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+  );
+}
+
+function StatusCell({ status }: { status: RowStatus }) {
+  const icon =
+    status.tone === "running" ? (
+      <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+    ) : status.tone === "ok" ? (
+      <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
+    ) : status.tone === "warn" ? (
+      <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+    ) : status.tone === "error" ? (
+      <CircleAlert className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />
+    ) : null;
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      {icon}
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate select-text",
+          status.tone === "error" && "text-destructive",
+          status.tone === "warn" && "text-warning",
+          status.tone === "muted" && "text-muted-foreground",
+        )}
+        title={status.text}
+      >
+        {status.text}
+      </span>
+      {status.progress !== null && (
+        <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted-foreground">
+          <span className="h-1.5 w-12 overflow-hidden rounded-pill bg-muted" aria-hidden>
+            <span className="block h-full bg-primary" style={{ width: `${Math.round(status.progress * 100)}%` }} />
+          </span>
+          {Math.round(status.progress * 100)} %
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Opens the HI preview of a row (D75); a dot in the warning colour when the current rules would
+ * change cues there, with the number in the label (not by colour alone).
+ */
+function HiPreviewButton({ count, name, onOpen }: { count: number | null | undefined; name: string; onOpen: () => void }) {
+  const changes = count ?? 0;
+  const label =
+    count === undefined || count === null
+      ? `Preview the HI removal of ${name}`
+      : changes === 0
+        ? `Preview the HI removal of ${name}: the rules change nothing`
+        : `Preview the HI removal of ${name}: the rules change ${changes} ${changes === 1 ? "cue" : "cues"}`;
+  return (
+    <Button size="sm" variant="ghost" className="relative h-6 w-6 p-0" aria-label={label} title={label} onClick={onOpen}>
+      <Eye className="size-3.5" aria-hidden />
+      {changes > 0 && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-warning" aria-hidden />}
+    </Button>
+  );
+}
+
+export type SubtitlesViewActions = {
+  /** Opens the dialog that assigns subtitle files to videos. */
+  assign: (subtitles: string[]) => void;
+  play: (path: string, trackId: number) => void;
+  /** Main tab, the file, the track. */
+  showInMain: (path: string, trackId: number) => void;
+  remove: (path: string, trackId: number) => void;
+  retry: (jobId: number) => void;
+  openSettings: () => void;
+};
+
+/**
+ * The Subtitles tab (D74, issue #11 part 4a, inventory 7.5): every added subtitle of the file list
+ * as a row; tick "Remove HI" and/or "Sync", choose the audio track, then "Process". Each row runs
+ * as one job (HI first, then the sync); its status comes from that job. Subtitle files dropped
+ * here or added with the buttons are assigned to videos in a dialog first.
+ */
+export function SubtitlesView({
+  files,
+  jobs,
+  batch,
+  isLocked,
+  playBlocked,
+  error,
+  actions,
+}: {
+  files: LibraryFile_Serialize[];
+  jobs: Job_Serialize[];
+  batch: SubtitleBatch;
+  /** The file waits for or is in a remux (D27): its subtitles are not processed then. */
+  isLocked: (path: string) => boolean;
+  /** Why "Play" does not work (mpv missing), else null. */
+  playBlocked: string | null;
+  /** A refused intent of the file list (e.g. removing), shown here too. */
+  error: string | null;
+  actions: SubtitlesViewActions;
+}) {
+  const rows = useMemo(() => batchRows(files), [files]);
+  const fileOf = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
+  const latest = useMemo(() => latestJobs(jobs), [jobs]);
+  const statusOf = (key: string) => rowStatus(latest.get(key));
+  const { intentOf, setIntent, selected, setSelectedKeys, current, setCurrent } = batch;
+  /** Makes the row current and opens the cue list on it (row menu, double-click on the name). */
+  const showCues = (row: BatchRow) => {
+    setCurrent(row.key);
+    if (!batch.cuesOpen) batch.setCuesOpen(true);
+  };
+
+  // The engine for this tab's syncs: the one from the settings to start with (D68).
+  const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
+  const [engine, setEngine] = useState<string | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([commands.syncEngines(), commands.syncSettings()])
+      .then(([list, settings]) => {
+        if (!active) return;
+        if (list.status === "error") return setEngineError(list.error.message);
+        setEngines(list.data);
+        const preferred = settings.status === "ok" ? settings.data.engine : null;
+        const ready = list.data.filter((e) => e.missing === null);
+        setEngine((ready.find((e) => e.id === preferred) ?? ready[0] ?? list.data[0])?.id ?? null);
+      })
+      .catch((e: unknown) => {
+        if (active) setEngineError(`The sync engines could not be read: ${String(e)}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const chosenEngine = engines?.find((e) => e.id === engine) ?? null;
+
+  // Shift+click ranges per column (as in the old app): the last row clicked without Shift.
+  const anchors = useRef<Record<Column, string | null>>({ selected: null, hi: null, sync: null });
+  function tick(column: Column, row: BatchRow, on: boolean, event: MouseEvent<HTMLInputElement>) {
+    const anchor = anchors.current[column];
+    const keys = event.shiftKey && anchor !== null ? keysBetween(rows, anchor, row.key) : [row.key];
+    if (!event.shiftKey) anchors.current[column] = row.key;
+    if (column === "selected") return setSelectedKeys(keys, on);
+    // Rows that cannot do it or are busy keep their ticks.
+    const free = keys.filter((key) => {
+      const r = rows.find((x) => x.key === key);
+      const job = latest.get(key);
+      return r !== undefined && r.srt && !r.missing && !(job && isActiveJob(job));
+    });
+    setIntent(free, column === "hi" ? { hi: on } : { sync: on });
+  }
+
+  const ticked = (column: Column) => (key: string) =>
+    column === "selected" ? selected.has(key) : intentOf(key)[column];
+  const workable = rows.filter((r) => r.srt && !r.missing);
+
+  const targets = processTargets(rows, selected, intentOf);
+  const syncNeeded = targets.some((r) => intentOf(r.key).sync);
+  const processBlocked =
+    targets.length === 0
+      ? "Tick Remove HI or Sync for at least one row."
+      : syncNeeded && chosenEngine?.missing
+        ? chosenEngine.missing
+        : syncNeeded && chosenEngine === null
+          ? "No sync engine is available."
+          : null;
+  const busy = jobs.some((j) => j.kind === JOB_KINDS.subtitleProcess && isActiveJob(j));
+  const counts = batchCounts(rows, statusOf);
+
+  function request(row: BatchRow, intent: RowIntent) {
+    const audio = rowAudio(fileOf.get(row.path), intent);
+    return {
+      path: row.path,
+      trackId: row.trackId,
+      removeHi: intent.hi,
+      sync: intent.sync && audio !== null && engine !== null ? { audioTrackId: audio, engine } : null,
+    };
+  }
+  function processRows(list: BatchRow[]) {
+    void batch.process(list.map((row) => request(row, intentOf(row.key))));
+  }
+
+  // Subtitle files or folders from the folder sidebar (D43): assigned to videos in the dialog.
+  const [dropOver, setDropOver] = useState(false);
+  const takes = (items: DragItem[]) => items.some((i) => i.kind === "subtitle" || i.kind === "directory");
+  const dropZone = appDropZoneRef({
+    accepts: takes,
+    onOver: (items, isTarget) => setDropOver(isTarget && takes(items)),
+    onLeave: () => setDropOver(false),
+    onDrop: (items) => {
+      setDropOver(false);
+      const paths = items.filter((i) => i.kind !== "video").map((i) => i.path);
+      void batch.subtitleFilesIn(paths).then((found) => found !== null && found.length > 0 && actions.assign(found));
+    },
+  });
+  const add = (folder: boolean) =>
+    void batch.pick(folder).then((found) => found !== null && found.length > 0 && actions.assign(found));
+
+  const [removing, setRemoving] = useState<BatchRow | null>(null);
+  const shownError = batch.error ?? error ?? engineError ?? batch.cuesError;
+
+  // The HI preview (D75): its dialog, and per row how many cues the current rules would change,
+  // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [hiCounts, setHiCounts] = useState<ReadonlyMap<string, number | null>>(new Map());
+  const versionOf = (row: BatchRow) => {
+    const job = latest.get(row.key);
+    return `${row.cues ?? "?"}:${job?.id ?? 0}:${job?.state ?? ""}`;
+  };
+  const previewable = rows.filter((r) => r.srt && !r.missing);
+  const countsSignature = previewable.map((r) => `${r.key}|${versionOf(r)}`).join("\n");
+  // The rows as they are now, for the counts below; the signature says when to count again.
+  const rowsNow = useRef(rows);
+  useEffect(() => {
+    rowsNow.current = rows;
+  }, [rows]);
+  useEffect(() => {
+    let active = true;
+    const targets = rowsNow.current.filter((r) => r.srt && !r.missing);
+    if (countsSignature === "" || targets.length === 0) return;
+    void commands
+      .hiChangeCounts(targets.map((row) => ({ path: row.path, trackId: row.trackId })))
+      .then((result) => {
+        if (!active || result.status === "error") return;
+        setHiCounts(new Map(targets.map((row, i) => [row.key, result.data[i] ?? null])));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [countsSignature]);
+  const previewRow = rows.find((r) => r.key === previewKey) ?? null;
+  const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
+  const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
+  const cuesRow = rows.find((r) => r.key === current) ?? null;
+
+  const addButtons = (
+    <>
+      <Button size="sm" variant="outline" onClick={() => add(false)}>
+        <FilePlus aria-hidden />
+        Add files…
+      </Button>
+      <Button size="sm" variant="outline" onClick={() => add(true)}>
+        <FolderOpen aria-hidden />
+        Add folder…
+      </Button>
+    </>
+  );
+
+  return (
+    <section ref={dropZone} aria-label="Subtitles" className={cn("flex min-h-0 min-w-0 flex-1 flex-col", dropOver && DROP_FRAME)}>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
+        {addButtons}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            Sync with
+            <select
+              className="h-8 rounded-md border bg-background px-2 text-sm text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              value={engine ?? ""}
+              disabled={engines === null}
+              onChange={(e) => setEngine(e.target.value)}
+            >
+              {engines?.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                  {e.missing === null ? "" : " (not installed)"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button size="sm" variant="ghost" onClick={actions.openSettings} title="HI rules and engine options: Settings › Subtitle files">
+            <Settings aria-hidden />
+            Settings…
+          </Button>
+          <div className="mx-1 h-5 w-px bg-border" aria-hidden />
+          {busy && (
+            <Button size="sm" variant="destructive" onClick={() => void batch.stop()} title="Cancels the running and the waiting subtitles; a step already done stays done">
+              <Square className="fill-current" aria-hidden />
+              Stop
+            </Button>
+          )}
+          <Button
+            size="sm"
+            disabled={processBlocked !== null}
+            title={processBlocked ?? "Removes HI and syncs as ticked in each row, one subtitle after the other"}
+            onClick={() => processRows(targets)}
+          >
+            <Play aria-hidden />
+            {selected.size > 0 ? `Process ${targets.length} selected` : `Process ${targets.length}`}
+          </Button>
+        </div>
+      </div>
+
+      {shownError && (
+        <div role="alert" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="min-w-0 flex-1 select-text">{shownError}</span>
+          <CopyButton text={shownError} />
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {rows.length === 0 ? (
+        <div className="m-4 flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+          <Captions className="h-10 w-10" aria-hidden />
+          <p className="text-base font-medium text-foreground">No added subtitles yet</p>
+          <p>Drop subtitle files or folders here, from the file manager or the folder sidebar, or add them:</p>
+          <div className="flex items-center gap-2">{addButtons}</div>
+          <p className="max-w-xl text-xs">
+            Each file is assigned to a video of the file list first. Then tick Remove HI and/or Sync and press Process.
+            Muxo works on its own copy; your files stay as they are.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <table className="w-full min-w-[60rem] table-fixed text-xs">
+              <colgroup>
+                <col className="w-9" />
+                <col />
+                <col />
+                <col className="w-44" />
+                <col className="w-20" />
+                <col className="w-16" />
+                <col className="w-72" />
+                <col className="w-28" />
+              </colgroup>
+              <thead className="sticky top-0 z-10 border-b bg-card">
+                <tr>
+                  <th className={HEAD}>
+                    <TriBox
+                      state={columnState(rows, ticked("selected"))}
+                      label="Select all"
+                      onChange={(on) => setSelectedKeys(rows.map((r) => r.key), on)}
+                    />
+                  </th>
+                  <th className={HEAD}>Subtitle</th>
+                  <th className={HEAD}>Video</th>
+                  <th className={HEAD}>Audio for sync</th>
+                  <th className={HEAD}>
+                    <span className="flex items-center gap-1.5">
+                      <TriBox
+                        state={columnState(workable, ticked("hi"))}
+                        label="Remove HI for all"
+                        disabled={workable.length === 0}
+                        onChange={(on) => setIntent(workable.map((r) => r.key), { hi: on })}
+                      />
+                      HI
+                    </span>
+                  </th>
+                  <th className={HEAD}>
+                    <span className="flex items-center gap-1.5">
+                      <TriBox
+                        state={columnState(workable, ticked("sync"))}
+                        label="Sync all"
+                        disabled={workable.length === 0}
+                        onChange={(on) => setIntent(workable.map((r) => r.key), { sync: on })}
+                      />
+                      Sync
+                    </span>
+                  </th>
+                  <th className={HEAD}>Status</th>
+                  <th className={HEAD}>
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const intent = intentOf(row.key);
+                  const file = fileOf.get(row.path);
+                  const choices = file === undefined ? [] : audioChoices(file);
+                  const audio = rowAudio(file, intent);
+                  const status = statusOf(row.key);
+                  const active = status.job !== null && isActiveJob(status.job);
+                  const locked = isLocked(row.path);
+                  const blocked = locked ? "The video waits for or is in a remux." : blockedReason(row, intent, audio);
+                  const rowDisabled = active || !row.srt || row.missing;
+                  const engineMissing = intent.sync ? (chosenEngine?.missing ?? (chosenEngine === null ? "No sync engine is available." : null)) : null;
+                  const processWhy = active
+                    ? "Waiting or running"
+                    : !(intent.hi || intent.sync)
+                      ? "Tick Remove HI or Sync first"
+                      : (blocked ?? engineMissing);
+                  const canProcess = processWhy === null;
+                  const retryable = status.job !== null && ["failed", "cancelled", "interrupted"].includes(status.job.state);
+                  return (
+                    <tr
+                      key={row.key}
+                      aria-current={row.key === current ? "true" : undefined}
+                      // A click on the row, not on one of its controls, makes it current: the cue list shows it.
+                      onClick={(e) => {
+                        if (!(e.target instanceof Element) || e.target.closest("button, input, a, [role='menuitem']") === null) {
+                          setCurrent(row.key);
+                        }
+                      }}
+                      className={cn(
+                        "border-b hover:bg-muted/50",
+                        selected.has(row.key) && "bg-primary/10",
+                        row.key === current && "outline-1 -outline-offset-1 outline-primary/50",
+                      )}
+                    >
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="checkbox"
+                          className={CHECKBOX}
+                          aria-label={`Select ${row.fileName}`}
+                          checked={selected.has(row.key)}
+                          onClick={(e) => tick("selected", row, e.currentTarget.checked, e)}
+                          onChange={() => {}}
+                        />
+                      </td>
+                      <td className="min-w-0 px-2 py-1.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="truncate font-mono text-2xs select-text"
+                            title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
+                            onDoubleClick={() => row.srt && !row.missing && showCues(row)}
+                          >
+                            {row.fileName}
+                          </span>
+                          {row.language && (
+                            <span className="shrink-0 rounded-sm border px-1 text-2xs uppercase leading-4 text-muted-foreground">
+                              {row.language}
+                            </span>
+                          )}
+                        </div>
+                        {(row.missing || !row.srt) && (
+                          <span className="flex items-center gap-1 text-2xs text-warning">
+                            <TriangleAlert className="h-3 w-3" aria-hidden />
+                            {row.missing ? "Muxo's copy is missing" : "Not SRT: play and remove only"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="min-w-0 px-2 py-1.5">
+                        <span className="block truncate" title={row.videoName}>
+                          {row.videoName}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5">
+                        {choices.length > 0 ? (
+                          <select
+                            aria-label={`Audio track for ${row.fileName}`}
+                            className="h-7 w-full rounded-md border bg-background px-1.5 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                            value={audio === null ? "" : String(audio)}
+                            disabled={rowDisabled}
+                            onChange={(e) => setIntent([row.key], { audio: Number(e.target.value) })}
+                          >
+                            {choices.map((c) => (
+                              <option key={c.id} value={String(c.id)}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-muted-foreground" title="The video has no audio track">
+                            —
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <span className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            className={CHECKBOX}
+                            aria-label={`Remove HI from ${row.fileName}`}
+                            title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+                            checked={intent.hi}
+                            disabled={rowDisabled}
+                            onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
+                            onChange={() => {}}
+                          />
+                          {row.srt && !row.missing && (
+                            <HiPreviewButton count={hiCounts.get(row.key)} name={row.fileName} onOpen={() => setPreviewKey(row.key)} />
+                          )}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="checkbox"
+                          className={CHECKBOX}
+                          aria-label={`Sync ${row.fileName}`}
+                          title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+                          checked={intent.sync}
+                          disabled={rowDisabled}
+                          onClick={(e) => tick("sync", row, e.currentTarget.checked, e)}
+                          onChange={() => {}}
+                        />
+                      </td>
+                      <td className="min-w-0 px-2 py-1.5">
+                        <StatusCell status={status} />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-xs"
+                            disabled={!canProcess}
+                            title={processWhy ?? "Process this subtitle"}
+                            onClick={() => processRows([row])}
+                          >
+                            Process
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label={`More for ${row.fileName}`}>
+                                <Ellipsis className="size-3.5" aria-hidden />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="min-w-52">
+                              <DropdownMenuItem
+                                disabled={playBlocked !== null || row.missing}
+                                title={playBlocked ?? undefined}
+                                onSelect={() => actions.play(row.path, row.trackId)}
+                              >
+                                <Tv aria-hidden />
+                                Play in mpv
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={!row.srt || row.missing}
+                                onSelect={() => showCues(row)}
+                              >
+                                <ListOrdered aria-hidden />
+                                Cues…
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={!row.srt || row.missing}
+                                onSelect={() => setPreviewKey(row.key)}
+                              >
+                                <Eye aria-hidden />
+                                Preview HI removal…
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => actions.showInMain(row.path, row.trackId)}>
+                                <ListVideo aria-hidden />
+                                Show in Main
+                              </DropdownMenuItem>
+                              {retryable && status.job !== null && (
+                                <DropdownMenuItem onSelect={() => status.job && actions.retry(status.job.id)}>
+                                  <RotateCcw aria-hidden />
+                                  Retry
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                className="text-destructive focus:text-destructive"
+                                disabled={active || locked}
+                                onSelect={() => setRemoving(row)}
+                              >
+                                <Trash2 aria-hidden />
+                                Remove from the video…
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex h-11 shrink-0 items-center gap-x-4 border-t px-3 text-xs text-muted-foreground">
+            <span className="tabular-nums">
+              <b className="font-semibold text-foreground">{counts.subtitles}</b> subtitles
+            </span>
+            <span className="tabular-nums">
+              <b className="font-semibold text-foreground">{counts.processed}</b> processed
+            </span>
+            {counts.active > 0 && (
+              <span className="tabular-nums">
+                <b className="font-semibold text-foreground">{counts.active}</b> waiting or running
+              </span>
+            )}
+            {counts.errors > 0 && (
+              <span className="tabular-nums text-destructive">
+                <b className="font-semibold">{counts.errors}</b> {counts.errors === 1 ? "error" : "errors"}
+              </span>
+            )}
+            <span className="flex-1" />
+            {selected.size > 0 ? (
+              <>
+                <span className="tabular-nums">
+                  <b className="font-semibold text-foreground">{selected.size}</b> selected
+                </span>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={batch.clearSelection}>
+                  Clear selection
+                </Button>
+              </>
+            ) : (
+              <span className="flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5" aria-hidden />
+                Shift+click selects or ticks a range
+              </span>
+            )}
+          </div>
+        </>
+      )}
+      </div>
+      {/* The cue list of the current row (D75), always there once there are rows; folded in to a
+          narrow rail like the folder sidebar, which is kept. */}
+      {rows.length > 0 &&
+        (batch.cuesOpen ? (
+          <CuePanel
+            key={cuesRow?.key ?? ""}
+            row={cuesRow}
+            version={cuesRow === null ? "" : versionOf(cuesRow)}
+            playBlocked={playBlocked}
+            onHide={() => batch.setCuesOpen(false)}
+          />
+        ) : (
+          <CueRail onShow={() => batch.setCuesOpen(true)} />
+        ))}
+      </div>
+
+      {previewRow !== null && (
+        <HiPreviewDialog
+          row={previewRow}
+          canRemove={
+            isLocked(previewRow.path)
+              ? "The video waits for or is in a remux."
+              : previewBusy
+                ? "It is already waiting or being processed."
+                : null
+          }
+          onRemove={() => {
+            void batch.process([{ path: previewRow.path, trackId: previewRow.trackId, removeHi: true, sync: null }]);
+            setPreviewKey(null);
+          }}
+          onOpenRules={() => {
+            setPreviewKey(null);
+            actions.openSettings();
+          }}
+          onClose={() => setPreviewKey(null)}
+        />
+      )}
+
+      {removing !== null && (
+        <Dialog open onOpenChange={(open) => !open && setRemoving(null)}>
+          <DialogContent className="flex w-[30rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
+            <div className="flex flex-col gap-2 pr-8">
+              <DialogTitle>Remove {removing.fileName}?</DialogTitle>
+              <DialogDescription>
+                It is no longer added to {removing.videoName}. Muxo&apos;s copy goes, with any HI removal or sync done
+                on it; your own file stays as it is.
+              </DialogDescription>
+            </div>
+            <div className="mt-1 flex items-center justify-end gap-2">
+              <Button size="sm" variant="outline" autoFocus onClick={() => setRemoving(null)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => {
+                  actions.remove(removing.path, removing.trackId);
+                  setRemoving(null);
+                }}
+              >
+                Remove
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </section>
+  );
+}

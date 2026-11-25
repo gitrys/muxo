@@ -98,6 +98,10 @@ export const commands = {
 	playbackSpeed: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("playback_speed", undefined, options)),
 	/**  Sets mpv's playback speed (0.25 to 4). */
 	setPlaybackSpeed: (speed: number | null, options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("set_playback_speed", { speed }, options)),
+	/**  Whether the cue list of the Subtitles tab is open (D75). */
+	cuePanelOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("cue_panel_open", undefined, options)),
+	/**  Opens or folds in the cue list; kept for the next start. */
+	setCuePanelOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_cue_panel_open", { open }, options)),
 	/**
 	 *  Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
 	 *  window; Muxo does not wait for it.
@@ -145,6 +149,45 @@ export const commands = {
 	 *  remux; the engine's options and the check are taken from the settings now.
 	 */
 	syncSubtitle: (request: SyncRequest, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("sync_subtitle", { request }, options)),
+	/**
+	 *  Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
+	 *  syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
+	 *  queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
+	 *  comes back with the reason; the others are queued anyway.
+	 */
+	processSubtitles: (requests: ProcessRequest_Deserialize[], options?: InvokeOptions) => typedError<ProcessQueued_Serialize[], AppError>(__TAURI_INVOKE("process_subtitles", { requests }, options)),
+	/**
+	 *  "Stop" of the Subtitles tab (D74): cancels the waiting processing jobs and the running one;
+	 *  returns how many. A step that already replaced the copy stays done.
+	 */
+	stopSubtitleProcessing: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("stop_subtitle_processing", undefined, options)),
+	/**
+	 *  For each subtitle file, the listed video it surely belongs to (D74, by `sidecar::sure_videos`:
+	 *  season and episode, else the name), else null. Names only; the disk is not touched.
+	 */
+	matchSubtitles: (subtitles: string[], options?: InvokeOptions) => typedError<(string | null)[], AppError>(__TAURI_INVOKE("match_subtitles", { subtitles }, options)),
+	/**
+	 *  The subtitle files among `paths`: subtitles as they are, folders searched with their
+	 *  subfolders (D74).
+	 */
+	subtitleFiles: (paths: string[], options?: InvokeOptions) => typedError<SubtitleFiles, AppError>(__TAURI_INVOKE("subtitle_files", { paths }, options)),
+	/**  The cues of the added subtitle `trackId` of `path`, for the cue list (D75). */
+	subtitleCues: (path: string, trackId: number, options?: InvokeOptions) => typedError<CueRow[], AppError>(__TAURI_INVOKE("subtitle_cues", { path, trackId }, options)),
+	/**
+	 *  What the HI removal with the current rules would change in the added subtitle `trackId` of
+	 *  `path` (D75).
+	 */
+	hiPreviewOf: (path: string, trackId: number, options?: InvokeOptions) => typedError<HiPreview_Serialize, AppError>(__TAURI_INVOKE("hi_preview_of", { path, trackId }, options)),
+	/**
+	 *  For each added subtitle, how many cues the HI removal with the current rules would change;
+	 *  null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D75).
+	 */
+	hiChangeCounts: (items: TrackRef[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("hi_change_counts", { items }, options)),
+	/**
+	 *  Plays `path` with its subtitle track `trackId` from `startMs` on (D75, the cue list): in the
+	 *  mpv Muxo started for it if that still shows it, else in a new one.
+	 */
+	playSubtitleAt: (path: string, trackId: number, startMs: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_subtitle_at", { path, trackId, startMs }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -388,7 +431,7 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.1.0" as const;
 
-export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
@@ -499,6 +542,16 @@ export type AudioSlot = {
 	default: boolean,
 };
 
+/**  One cue of the list. */
+export type CueRow = {
+	/**  1-based, in file order. */
+	index: number,
+	/**  As written ("00:01:02,500"). */
+	start: string,
+	startMs: number,
+	text: string,
+};
+
 /**
  *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
  *  without a rule having a say.
@@ -551,6 +604,13 @@ export type Downloaded_Serialize = {
 	/**  Fetched from SubDL just now (counts as a download); `false` when the archive was there. */
 	downloaded: boolean,
 };
+
+/**  Why a cue is left out after the HI removal. */
+export type Dropped = 
+/**  Nothing is left ("drop empty cues"). */
+"empty" | 
+/**  Only music symbols are left ("drop music-only cues"). */
+"music";
 
 /**  What applying changes to other files did (D62). */
 export type EditsApplied = {
@@ -892,6 +952,46 @@ export type ForcedByCues = {
 	minReference: number,
 };
 
+/**  A cue the HI removal changes or leaves out. */
+export type HiChange = HiChange_Serialize | HiChange_Deserialize;
+
+/**  A cue the HI removal changes or leaves out. */
+export type HiChange_Deserialize = {
+	index: number,
+	start: string,
+	startMs: number,
+	before: string,
+	after: string,
+	dropped?: Dropped | null,
+};
+
+/**  A cue the HI removal changes or leaves out. */
+export type HiChange_Serialize = {
+	index: number,
+	start: string,
+	startMs: number,
+	before: string,
+	after: string,
+	dropped: Dropped | null,
+};
+
+/**  What the HI removal would do to a subtitle. */
+export type HiPreview = HiPreview_Serialize | HiPreview_Deserialize;
+
+/**  What the HI removal would do to a subtitle. */
+export type HiPreview_Deserialize = {
+	/**  All cues of the subtitle. */
+	total: number,
+	changes: HiChange_Deserialize[],
+};
+
+/**  What the HI removal would do to a subtitle. */
+export type HiPreview_Serialize = {
+	/**  All cues of the subtitle. */
+	total: number,
+	changes: HiChange_Serialize[],
+};
+
 /**  What the HI removal removes (Settings › Subtitle files); the defaults are the old app's. */
 export type HiRules = HiRules_Serialize | HiRules_Deserialize;
 
@@ -1015,6 +1115,8 @@ export type Job_Deserialize = {
 	title: string,
 	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
 	subject?: string | null,
+	/**  The track of the subject, for jobs on one track (a subtitle's processing, D74). */
+	track?: number | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
 	progress?: number | null,
@@ -1037,6 +1139,8 @@ export type Job_Serialize = {
 	title: string,
 	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
 	subject: string | null,
+	/**  The track of the subject, for jobs on one track (a subtitle's processing, D74). */
+	track: number | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
 	progress: number | null,
@@ -1406,6 +1510,55 @@ export type PackageStatus_Serialize = {
 	 *  search.
 	 */
 	folder: string | null,
+};
+
+/**  What became of one request: its job, or why it was not queued. */
+export type ProcessQueued = ProcessQueued_Serialize | ProcessQueued_Deserialize;
+
+/**  What became of one request: its job, or why it was not queued. */
+export type ProcessQueued_Deserialize = {
+	path: string,
+	trackId: number,
+	job?: number | null,
+	error?: string | null,
+};
+
+/**  What became of one request: its job, or why it was not queued. */
+export type ProcessQueued_Serialize = {
+	path: string,
+	trackId: number,
+	job: number | null,
+	error: string | null,
+};
+
+/**  What the window asks for one row of the Subtitles tab. */
+export type ProcessRequest = ProcessRequest_Serialize | ProcessRequest_Deserialize;
+
+/**  What the window asks for one row of the Subtitles tab. */
+export type ProcessRequest_Deserialize = {
+	/**  The listed video. */
+	path: string,
+	/**  Its added subtitle. */
+	trackId: number,
+	removeHi: boolean,
+	/**  Sync to this audio track with this engine; none: no sync. */
+	sync?: ProcessSyncRequest | null,
+};
+
+/**  What the window asks for one row of the Subtitles tab. */
+export type ProcessRequest_Serialize = {
+	/**  The listed video. */
+	path: string,
+	/**  Its added subtitle. */
+	trackId: number,
+	removeHi: boolean,
+	/**  Sync to this audio track with this engine; none: no sync. */
+	sync: ProcessSyncRequest | null,
+};
+
+export type ProcessSyncRequest = {
+	audioTrackId: number,
+	engine: string,
 };
 
 /**  Which tracks to keep, in which order, for files of certain original languages. */
@@ -2128,6 +2281,13 @@ export type SubtitleDuplicates = {
 	formats: ([string, string])[],
 };
 
+/**  The subtitle files among dropped or chosen paths (D74). */
+export type SubtitleFiles = {
+	files: string[],
+	/**  Given files that are no subtitles. */
+	skipped: number,
+};
+
 /**
  *  Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
  *  or a subfolder `_subtitles` next to it.
@@ -2601,6 +2761,12 @@ export type TrackProposal_Serialize = {
 	codec: string,
 	/**  The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels. */
 	channels: string | null,
+};
+
+/**  An added subtitle: the listed file and the track. */
+export type TrackRef = {
+	path: string,
+	trackId: number,
 };
 
 export type Track_Deserialize = {
