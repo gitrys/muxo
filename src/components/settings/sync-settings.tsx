@@ -20,8 +20,9 @@ function defaultOf(option: EngineOption_Serialize): OptionValue {
 }
 
 /**
- * Settings › Subtitle files › Sync (D68): the engine "Sync to audio…" starts with, the check, and
- * every engine's options, made from the engines' descriptions, so a new engine brings its own.
+ * Settings › Subtitle files › Sync (D68): the engine "Sync to audio…" starts with, with a sentence
+ * on it and its options (only the chosen engine's; the others' stay saved), then the check.
+ * Options are made from the engines' descriptions, so a new engine brings its own.
  */
 export function SyncSettings() {
   const settings = useBackendValue(commands.syncSettings, "The sync settings");
@@ -48,13 +49,27 @@ export function SyncSettings() {
   const save = (next: SyncSettings_Serialize) => void settings.save(() => commands.setSyncSettings(next));
   const setValue = (engine: string, key: string, value: OptionValue) =>
     save({ ...current, options: { ...current.options, [engine]: { ...current.options[engine], [key]: value } } });
+  // Only the chosen engine's options are shown; the others' stay saved (observation 13).
+  const chosen = engines.find((e) => e.id === current.engine) ?? engines[0];
 
   return (
     // The anchor only once read, so a link waits for the full section (D80).
     <SettingsSection id={SYNC_SETTINGS} title="Sync">
       <SettingRow
         name="Engine"
-        hint="The one “Sync to audio…” starts with; each sync can take another."
+        hint={
+          <>
+            The one “Sync to audio…” starts with; each sync can take another. Below are the options of the chosen
+            engine.
+            {chosen && <span className="mt-1 block text-foreground">{chosen.summary}</span>}
+            {chosen?.missing && (
+              <span className="mt-1 flex items-center gap-1.5 text-warning">
+                <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {chosen.missing}
+              </span>
+            )}
+          </>
+        }
         disabled={settings.busy}
         onReset={current.engine === engines[0]?.id ? null : () => save({ ...current, engine: engines[0]?.id ?? "alass" })}
       >
@@ -66,6 +81,28 @@ export function SyncSettings() {
           onChange={(engine) => save({ ...current, engine })}
         />
       </SettingRow>
+      {chosen?.options.map((option) => {
+        const value = current.options[chosen.id]?.[option.key] ?? defaultOf(option);
+        const fallback = defaultOf(option);
+        return (
+          <SettingRow
+            key={`${chosen.id}-${option.key}`}
+            name={option.label}
+            hint={option.hint ?? undefined}
+            disabled={settings.busy}
+            onReset={value === fallback ? null : () => setValue(chosen.id, option.key, fallback)}
+          >
+            <OptionField
+              option={option}
+              value={value}
+              // The engine stays in the accessible name: the visible one is in the row above.
+              label={`${chosen.name}: ${option.label}`}
+              disabled={settings.busy}
+              onChange={(next) => setValue(chosen.id, option.key, next)}
+            />
+          </SettingRow>
+        );
+      })}
       <SettingRow
         name="Reject implausible sync"
         hint="Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
@@ -80,29 +117,6 @@ export function SyncSettings() {
         />
       </SettingRow>
       <SileroRow onChanged={sileroChanged} />
-      {engines.map((engine) =>
-        engine.options.map((option) => {
-          const value = current.options[engine.id]?.[option.key] ?? defaultOf(option);
-          const fallback = defaultOf(option);
-          return (
-            <SettingRow
-              key={`${engine.id}-${option.key}`}
-              name={`${engine.name}: ${option.label}`}
-              hint={option.hint ?? undefined}
-              disabled={settings.busy}
-              onReset={value === fallback ? null : () => setValue(engine.id, option.key, fallback)}
-            >
-              <OptionField
-                option={option}
-                value={value}
-                label={`${engine.name}: ${option.label}`}
-                disabled={settings.busy}
-                onChange={(next) => setValue(engine.id, option.key, next)}
-              />
-            </SettingRow>
-          );
-        }),
-      )}
       {error && (
         <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -188,6 +202,9 @@ function SileroRow({ onChanged }: { onChanged: () => void }) {
   );
 }
 
+/** Up to this many choices show as segments; more as a list. */
+const SEGMENTS_MAX = 3;
+
 /** The control for one option, by its type. */
 function OptionField({
   option,
@@ -206,7 +223,22 @@ function OptionField({
     case "toggle":
       return <Switch checked={value === true} label={label} disabled={disabled} onChange={onChange} />;
     case "choice":
-      return (
+      // More than a few choices (speech detection with silero: seven) would be too wide as segments.
+      return option.choices.length > SEGMENTS_MAX ? (
+        <select
+          aria-label={label}
+          className={cn(FIELD, "w-56")}
+          disabled={disabled}
+          value={typeof value === "string" ? value : option.default}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {option.choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      ) : (
         <SegmentedControl
           label={label}
           value={typeof value === "string" ? value : option.default}

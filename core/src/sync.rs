@@ -108,6 +108,8 @@ pub struct Engine {
     pub license: &'static str,
     /// The package that installs it (D67).
     pub package: ToolPackage,
+    /// One sentence on how it works, shown with the choice of engine.
+    pub summary: &'static str,
     /// Things worth knowing when choosing it, shown in the dialog.
     pub notes: &'static [&'static str],
     pub options: fn() -> Vec<EngineOption>,
@@ -162,6 +164,15 @@ fn alass_options() -> Vec<EngineOption> {
             Some("Corrects subtitles made for another frame rate (e.g. 25 vs 23.976)."),
             OptionKind::Toggle { default: true },
         ),
+        option(
+            "speedOptimization",
+            "Speed optimization",
+            Some(
+                "Much faster at a small cost in accuracy; switch it off when a sync is slightly \
+                 off.",
+            ),
+            OptionKind::Toggle { default: true },
+        ),
     ]
 }
 
@@ -184,6 +195,10 @@ fn alass_command(
     }
     if values.get("guessFps") == Some(&OptionValue::Toggle(false)) {
         args.push("--disable-fps-guessing".into());
+    }
+    // alass speeds up by default (`-O 1`); 0 switches that off.
+    if values.get("speedOptimization") == Some(&OptionValue::Toggle(false)) {
+        args.extend(["--speed-optimization".into(), "0".into()]);
     }
     args.extend([
         input.reference.as_os_str().to_owned(),
@@ -250,29 +265,48 @@ fn python_command(
 /// set up in Muxo's Python.
 pub const SILERO_VAD: &str = "silero";
 
+/// ffsubsync's speech detections that combine WebRTC and silero; they need silero too.
+const FUSED_VADS: [(&str, &str); 4] = [
+    ("fused", "WebRTC + silero"),
+    ("fused:weighted", "WebRTC + silero, weighted"),
+    ("fused:intersection", "WebRTC + silero, both agree"),
+    ("fused:union", "WebRTC + silero, either"),
+];
+
+/// A choice that only works with silero set up (D70): silero itself and the fused detections.
+fn needs_silero(choice: &str) -> bool {
+    choice == SILERO_VAD || FUSED_VADS.iter().any(|(value, _)| *value == choice)
+}
+
 fn ffsubsync_options() -> Vec<EngineOption> {
+    let mut vads = vec![
+        OptionChoice {
+            value: "webrtc".to_owned(),
+            label: "WebRTC".to_owned(),
+        },
+        OptionChoice {
+            value: "auditok".to_owned(),
+            label: "auditok".to_owned(),
+        },
+        OptionChoice {
+            value: SILERO_VAD.to_owned(),
+            label: "silero".to_owned(),
+        },
+    ];
+    vads.extend(FUSED_VADS.iter().map(|(value, label)| OptionChoice {
+        value: (*value).to_owned(),
+        label: (*label).to_owned(),
+    }));
     vec![
         option(
             "vad",
             "Speech detection",
             Some(
-                "How ffsubsync finds speech in the audio; auditok is an alternative when WebRTC finds too little.",
+                "How ffsubsync finds speech in the audio; auditok is an alternative when WebRTC \
+                 finds too little. With silero set up, it can also be combined with WebRTC.",
             ),
             OptionKind::Choice {
-                choices: vec![
-                    OptionChoice {
-                        value: "webrtc".to_owned(),
-                        label: "WebRTC".to_owned(),
-                    },
-                    OptionChoice {
-                        value: "auditok".to_owned(),
-                        label: "auditok".to_owned(),
-                    },
-                    OptionChoice {
-                        value: SILERO_VAD.to_owned(),
-                        label: "silero".to_owned(),
-                    },
-                ],
+                choices: vads,
                 default: "webrtc".to_owned(),
             },
         ),
@@ -298,6 +332,20 @@ fn ffsubsync_options() -> Vec<EngineOption> {
             "Fine frame rate search",
             Some("Searches the frame rate ratio more finely (golden-section search); slower."),
             OptionKind::Toggle { default: false },
+        ),
+        option(
+            "splitPenalty",
+            "Split penalty",
+            Some(
+                "0: one shift for all cues. Above 0, parts may get their own shift (e.g. a missing \
+                 ad break or another cut); lower values split more eagerly, 4 to 20 is typical.",
+            ),
+            OptionKind::Number {
+                min: 0.0,
+                max: 100.0,
+                step: 1.0,
+                default: 0.0,
+            },
         ),
     ]
 }
@@ -328,6 +376,13 @@ fn ffsubsync_command(
     }
     if values.get("fineFps") == Some(&OptionValue::Toggle(true)) {
         args.push("--gss".into());
+    }
+    // Without the flag ffsubsync uses one shift for all cues; 0 stands for that.
+    if let Some(OptionValue::Number(penalty)) = values.get("splitPenalty")
+        && *penalty > 0.0
+    {
+        args.push("--split-penalty".into());
+        args.push(penalty.to_string().into());
     }
     python_command(
         input,
@@ -415,6 +470,8 @@ pub const ENGINES: &[Engine] = &[
         name: "alass",
         license: "GPL-3.0",
         package: ToolPackage::Alass,
+        summary: "Lines the cues up with where speech is in the audio, in any language; can give \
+                  parts their own shift.",
         notes: &[],
         options: alass_options,
         reports_progress: true,
@@ -429,6 +486,7 @@ pub const ENGINES: &[Engine] = &[
         name: "ffsubsync",
         license: "MIT",
         package: ToolPackage::Python,
+        summary: "Finds speech in the audio and shifts the cues to line up with it.",
         notes: &[],
         options: ffsubsync_options,
         reports_progress: true,
@@ -443,6 +501,7 @@ pub const ENGINES: &[Engine] = &[
         name: "autosubsync",
         license: "MIT",
         package: ToolPackage::Python,
+        summary: "Detects speech with a trained model and fits both shift and frame rate.",
         notes: &[
             "Checks its own result: when it finds no good fit, the subtitle stays as it was, \
              unless \"Reject implausible sync\" is off.",
@@ -502,6 +561,7 @@ pub struct EngineInfo {
     pub name: String,
     pub license: String,
     pub package: ToolPackage,
+    pub summary: String,
     pub notes: Vec<String>,
     pub options: Vec<EngineOption>,
     pub reports_progress: bool,
@@ -509,7 +569,7 @@ pub struct EngineInfo {
     pub missing: Option<String>,
 }
 
-/// The engines as the window sees them; the choice "silero" only when `silero` (usable, D70).
+/// The engines as the window sees them; choices that need silero only when `silero` (usable, D70).
 pub fn engine_infos(locator: &ToolLocator, silero: bool) -> Vec<EngineInfo> {
     ENGINES
         .iter()
@@ -518,6 +578,7 @@ pub fn engine_infos(locator: &ToolLocator, silero: bool) -> Vec<EngineInfo> {
             name: engine.name.to_owned(),
             license: engine.license.to_owned(),
             package: engine.package,
+            summary: engine.summary.to_owned(),
             notes: engine.notes.iter().map(|n| (*n).to_owned()).collect(),
             options: (engine.options)()
                 .into_iter()
@@ -525,7 +586,7 @@ pub fn engine_infos(locator: &ToolLocator, silero: bool) -> Vec<EngineInfo> {
                     if let OptionKind::Choice { choices, .. } = &mut option.kind
                         && !silero
                     {
-                        choices.retain(|choice| choice.value != SILERO_VAD);
+                        choices.retain(|choice| !needs_silero(&choice.value));
                     }
                     option
                 })
@@ -546,15 +607,15 @@ pub fn engine_infos(locator: &ToolLocator, silero: bool) -> Vec<EngineInfo> {
         .collect()
 }
 
-/// `values` for a run: a choice that is not usable now (silero while it is off or missing, D70)
-/// falls back to the option's default.
+/// `values` for a run: a choice that is not usable now (silero or a fused detection while silero
+/// is off or missing, D70) falls back to the option's default.
 pub fn usable_values(engine: &Engine, mut values: OptionValues, silero: bool) -> OptionValues {
     if silero {
         return values;
     }
     for option in (engine.options)() {
         if let OptionKind::Choice { default, .. } = option.kind
-            && values.get(&option.key) == Some(&OptionValue::Choice(SILERO_VAD.to_owned()))
+            && matches!(values.get(&option.key), Some(OptionValue::Choice(c)) if needs_silero(c))
         {
             values.insert(option.key, OptionValue::Choice(default));
         }
@@ -1161,6 +1222,7 @@ mod tests {
     #[test]
     fn every_engine_description_is_complete() {
         for engine in ENGINES {
+            assert!(!engine.summary.is_empty(), "{}", engine.id);
             let options = (engine.options)();
             let defaults = resolved_values(engine, None);
             assert_eq!(defaults.len(), options.len(), "{}", engine.id);
@@ -1303,6 +1365,11 @@ mod tests {
         assert!(args.contains(&"auditok".to_owned()));
         assert!(args.contains(&"--no-fix-framerate".to_owned()));
         assert!(args.contains(&"--gss".to_owned()));
+        // A split penalty above 0 splits; 0 (the default, checked above) adds nothing.
+        values.insert("splitPenalty".to_owned(), OptionValue::Number(8.0));
+        let args = args_of(&(ffsubsync.command)(&input, &values).unwrap());
+        let at = args.iter().position(|a| a == "--split-penalty").unwrap();
+        assert_eq!(args[at + 1], "8");
 
         let autosubsync = engine("autosubsync").unwrap();
         let mut values = resolved_values(autosubsync, None);
@@ -1339,6 +1406,51 @@ mod tests {
     }
 
     #[test]
+    fn alass_runs_with_its_options() {
+        let (root, locator) = fake_tools("alass");
+        let alass = root.join("tools").join("alass");
+        fs::create_dir_all(&alass).unwrap();
+        fs::write(alass.join(platform::executable_name("alass-cli")), "").unwrap();
+        let ffmpeg_dir = root.join("tools").join("ffmpeg").join("bin");
+        fs::write(ffmpeg_dir.join(platform::executable_name("ffprobe")), "").unwrap();
+        let input = EngineInput {
+            reference: Path::new("audio.wav"),
+            subtitle: Path::new("input.srt"),
+            output: Path::new("output.srt"),
+            tools: &locator,
+        };
+        let engine = engine("alass").unwrap();
+
+        // The defaults are alass's own: only the files.
+        let mut values = resolved_values(engine, None);
+        let command = (engine.command)(&input, &values).unwrap();
+        assert_eq!(
+            args_of(&command),
+            ["audio.wav", "input.srt", "output.srt"].map(str::to_owned)
+        );
+        assert!(command.env.iter().any(|(k, _)| *k == "ALASS_FFMPEG_PATH"));
+
+        // Speed optimization off is `-O 0`; the files stay last.
+        values.insert("speedOptimization".to_owned(), OptionValue::Toggle(false));
+        values.insert("splitPenalty".to_owned(), OptionValue::Number(12.0));
+        let args = args_of(&(engine.command)(&input, &values).unwrap());
+        assert_eq!(
+            args,
+            [
+                "--split-penalty",
+                "12",
+                "--speed-optimization",
+                "0",
+                "audio.wav",
+                "input.srt",
+                "output.srt"
+            ]
+            .map(str::to_owned)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_missing_python_names_the_package() {
         let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-tools")]);
         let infos = engine_infos(&locator, false);
@@ -1364,7 +1476,18 @@ mod tests {
             }
         };
         assert_eq!(vad_choices(false), ["webrtc", "auditok"]);
-        assert_eq!(vad_choices(true), ["webrtc", "auditok", "silero"]);
+        assert_eq!(
+            vad_choices(true),
+            [
+                "webrtc",
+                "auditok",
+                "silero",
+                "fused",
+                "fused:weighted",
+                "fused:intersection",
+                "fused:union"
+            ]
+        );
 
         // A stored "silero" is kept as a setting, but a run without silero takes WebRTC.
         let ffsubsync = engine("ffsubsync").unwrap();
@@ -1374,6 +1497,18 @@ mod tests {
         let run = usable_values(ffsubsync, stored.clone(), false);
         assert_eq!(
             run.get("vad"),
+            Some(&OptionValue::Choice("webrtc".to_owned()))
+        );
+        assert_eq!(usable_values(ffsubsync, stored.clone(), true), stored);
+
+        // A fused detection needs silero as well.
+        stored.insert(
+            "vad".to_owned(),
+            OptionValue::Choice("fused:union".to_owned()),
+        );
+        assert_eq!(resolved_values(ffsubsync, Some(&stored)), stored);
+        assert_eq!(
+            usable_values(ffsubsync, stored.clone(), false).get("vad"),
             Some(&OptionValue::Choice("webrtc".to_owned()))
         );
         assert_eq!(usable_values(ffsubsync, stored.clone(), true), stored);
