@@ -67,84 +67,88 @@ export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: strin
   // Only the chosen engine's options are shown; the others' stay saved (observation 13).
   const chosen = engines.find((e) => e.id === current.engine) ?? engines[0];
 
+  const hasOptions = chosen !== undefined && (chosen.options.length > 0 || chosen.usesSilero);
+
+  // Two sections, so the tools panel can set them side by side (D93 addendum): what holds for
+  // every engine, and the chosen engine's own options. The settings page stacks them.
   return (
-    // The anchor only once read, so a link waits for the full section (D80).
-    <SettingsSection id={id} title="Sync">
-      <SettingRow
-        name="Engine"
-        hint={
-          <>
-            The one “Sync to audio…” starts with; each sync can take another.
-            {chosen && <span className="mt-1 block text-foreground">{chosen.summary}</span>}
-            {chosen?.missing && (
-              <span className="mt-1 flex items-center gap-1.5 text-warning">
-                <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {chosen.missing}
-              </span>
-            )}
-          </>
-        }
-        disabled={settings.busy}
-        onReset={current.engine === engines[0]?.id ? null : () => save({ ...current, engine: engines[0]?.id ?? "alass" })}
-      >
-        <SegmentedControl
-          label="Engine"
-          value={current.engine}
-          options={engines.map((e) => ({ value: e.id, label: e.missing === null ? e.name : `${e.name} (not installed)` }))}
+    <>
+      {/* The anchor only once read, so a link waits for the full section (D80). */}
+      <SettingsSection id={id} title="Sync">
+        <SettingRow
+          name="Engine"
+          hint={
+            <>
+              The one “Sync to audio…” starts with; each sync can take another.
+              {chosen && <span className="mt-1 block text-foreground">{chosen.summary}</span>}
+              {chosen?.missing && (
+                <span className="mt-1 flex items-center gap-1.5 text-warning">
+                  <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  {chosen.missing}
+                </span>
+              )}
+            </>
+          }
           disabled={settings.busy}
-          onChange={(engine) => save({ ...current, engine })}
-        />
-      </SettingRow>
-      {/* For every engine; the chosen engine's own options follow under their heading. */}
-      <SettingRow
-        name="Reject implausible sync"
-        hint="For every engine. Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
-        disabled={settings.busy}
-        onReset={current.rejectImplausible ? null : () => save({ ...current, rejectImplausible: true })}
-      >
-        <Switch
-          checked={current.rejectImplausible}
-          label="Reject implausible sync"
-          disabled={settings.busy}
-          onChange={(on) => save({ ...current, rejectImplausible: on })}
-        />
-      </SettingRow>
-      {chosen && (
-        <h4 className="pt-4 pb-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Options for {chosen.name}
-        </h4>
-      )}
-      {chosen?.options.map((option) => {
-        const value = current.options[chosen.id]?.[option.key] ?? defaultOf(option);
-        const fallback = defaultOf(option);
-        return (
-          <SettingRow
-            key={`${chosen.id}-${option.key}`}
-            name={option.label}
-            hint={option.hint ?? undefined}
+          onReset={current.engine === engines[0]?.id ? null : () => save({ ...current, engine: engines[0]?.id ?? "alass" })}
+        >
+          <SegmentedControl
+            label="Engine"
+            value={current.engine}
+            options={engines.map((e) => ({ value: e.id, label: e.missing === null ? e.name : `${e.name} (not installed)` }))}
             disabled={settings.busy}
-            onReset={value === fallback ? null : () => setValue(chosen.id, option.key, fallback)}
-          >
-            <OptionField
-              option={option}
-              value={value}
-              // The engine stays in the accessible name: the visible one is in the row above.
-              label={`${chosen.name}: ${option.label}`}
-              disabled={settings.busy}
-              onChange={(next) => setValue(chosen.id, option.key, next)}
-            />
-          </SettingRow>
-        );
-      })}
-      {/* Only with an engine that can use silero (ffsubsync): it belongs to its options. */}
-      {chosen?.usesSilero && <SileroRow onChanged={sileroChanged} />}
-      {error && (
-        <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {error}
-        </p>
+            onChange={(engine) => save({ ...current, engine })}
+          />
+        </SettingRow>
+        <SettingRow
+          name="Reject implausible sync"
+          hint="For every engine. Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
+          disabled={settings.busy}
+          onReset={current.rejectImplausible ? null : () => save({ ...current, rejectImplausible: true })}
+        >
+          <Switch
+            checked={current.rejectImplausible}
+            label="Reject implausible sync"
+            disabled={settings.busy}
+            onChange={(on) => save({ ...current, rejectImplausible: on })}
+          />
+        </SettingRow>
+        {error && (
+          <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
+            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {error}
+          </p>
+        )}
+      </SettingsSection>
+      {hasOptions && (
+        <SettingsSection title={`Options for ${chosen.name}`}>
+          {chosen.options.map((option) => {
+            const value = current.options[chosen.id]?.[option.key] ?? defaultOf(option);
+            const fallback = defaultOf(option);
+            return (
+              <SettingRow
+                key={`${chosen.id}-${option.key}`}
+                name={option.label}
+                hint={option.hint ?? undefined}
+                disabled={settings.busy}
+                onReset={value === fallback ? null : () => setValue(chosen.id, option.key, fallback)}
+              >
+                <OptionField
+                  option={option}
+                  value={value}
+                  // The engine stays in the accessible name: the visible one is in the section title.
+                  label={`${chosen.name}: ${option.label}`}
+                  disabled={settings.busy}
+                  onChange={(next) => setValue(chosen.id, option.key, next)}
+                />
+              </SettingRow>
+            );
+          })}
+          {/* Only with an engine that can use silero (ffsubsync): it belongs to its options. */}
+          {chosen.usesSilero && <SileroRow onChanged={sileroChanged} />}
+        </SettingsSection>
       )}
-    </SettingsSection>
+    </>
   );
 }
 

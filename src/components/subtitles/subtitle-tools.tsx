@@ -154,7 +154,8 @@ export function SubtitleToolsPanel({
             </div>
           )
         ) : (
-          <div className="max-w-[52rem]">
+          // "Sync" and the engine's options side by side while there is room (D93 addendum).
+          <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fill,minmax(30rem,1fr))]">
             <SyncSettings sync={sync} />
           </div>
         )}
