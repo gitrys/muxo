@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::jobs::{JobContext, JobKind};
+use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::Track;
 use crate::subtitles::hi::{self, HiRules};
@@ -237,6 +237,8 @@ impl JobKind for ProcessKind {
             }
         };
         let mut said = Vec::new();
+        // Only a sync has something to tell beyond "succeeded" (D82).
+        let mut ended = None;
 
         if let Some(rules) = &params.remove_hi {
             progress(Some(0.0), "Removing HI…");
@@ -272,6 +274,9 @@ impl JobKind for ProcessKind {
             if outcome.applied {
                 self.rewritten(&params, outcome.cues)?;
             }
+            ended = Some(JobOutcome::SyncEnded {
+                applied: outcome.applied,
+            });
             said.push(sync::outcome_message(
                 engine,
                 &outcome,
@@ -279,7 +284,7 @@ impl JobKind for ProcessKind {
                 &file_name,
             ));
         }
-        context.finish(&said.join(" "))
+        context.finish(&said.join(" "), ended)
     }
 
     /// A work folder and a half-written copy left by a crash go; the copy itself is whole.

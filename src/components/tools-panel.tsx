@@ -317,13 +317,13 @@ function InstallArea({
     job && (job.state === "failed" || job.state === "cancelled" || job.state === "interrupted");
   if (pkg.ready && update === null) return null;
   if (job && failed) {
-    const what = job.title.startsWith("Update") ? "Update" : "Installation";
+    // The title says what it was, e.g. "Update MKVToolNix" (D82: shown, never parsed).
     const outcome =
       job.state === "failed"
-        ? `${what} failed`
+        ? `${job.title} failed`
         : job.state === "cancelled"
-          ? `${what} cancelled`
-          : `${what} interrupted`;
+          ? `${job.title} cancelled`
+          : `${job.title} interrupted`;
     return (
       <div
         role="alert"

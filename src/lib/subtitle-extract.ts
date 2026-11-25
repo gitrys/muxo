@@ -27,10 +27,10 @@ function fileName(path: string): string {
 export function describeExtractEnded(job: Job_Serialize): { text: string; saved: boolean } | null {
   switch (job.state) {
     case "succeeded": {
-      const file = fileName(job.message ?? "the subtitle");
-      // "Add subtitle track 3 of Film.mkv without HI" (D66): saved and added as a track.
-      const added = job.title.startsWith("Add ");
-      return { text: added ? `Added ${file} as a track` : `Saved ${file}`, saved: true };
+      // Saved, and with "without HI" also added as a track (D66); the backend says which (D82).
+      const outcome = job.outcome?.kind === "subtitleSaved" ? job.outcome : null;
+      const file = outcome === null ? "the subtitle" : fileName(outcome.path);
+      return { text: outcome?.added ? `Added ${file} as a track` : `Saved ${file}`, saved: true };
     }
     case "failed":
       return { text: `${job.title} failed: ${job.error ?? job.message ?? "unknown error"}`, saved: false };

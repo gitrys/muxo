@@ -1416,12 +1416,11 @@ fn reveal_saved_subtitle(jobs: State<'_, Jobs>, job_id: u32) -> Result<(), AppEr
     let saved = snapshot
         .jobs
         .iter()
-        .find(|job| {
-            job.id == job_id
-                && job.kind == extract::JOB_KIND
-                && job.state == jobs::JobState::Succeeded
+        .find(|job| job.id == job_id && job.state == jobs::JobState::Succeeded)
+        .and_then(|job| match &job.outcome {
+            Some(jobs::JobOutcome::SubtitleSaved { path, .. }) => Some(path.clone()),
+            _ => None,
         })
-        .and_then(|job| job.message.clone())
         .ok_or_else(|| AppError::InvalidState("This subtitle was not saved.".to_owned()))?;
     platform::reveal_in_file_manager(Path::new(&saved))
 }

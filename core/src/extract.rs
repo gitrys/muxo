@@ -13,7 +13,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::external;
-use crate::jobs::{JobContext, JobKind};
+use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
@@ -346,7 +346,14 @@ impl JobKind for ExtractKind {
         if params.mode == ExtractMode::AddNoHi {
             self.add(&params.path, &saved)?;
         }
-        context.finish(&saved.to_string_lossy())
+        let path = saved.to_string_lossy();
+        context.finish(
+            &path,
+            Some(JobOutcome::SubtitleSaved {
+                path: path.clone().into_owned(),
+                added: params.mode == ExtractMode::AddNoHi,
+            }),
+        )
     }
 
     /// A temporary file left by a crash goes; the next run starts afresh.

@@ -13,6 +13,7 @@ function job(id: number, kind: string, state: JobState, extra: Partial<Job_Seria
     progress: null,
     message: null,
     error: null,
+    outcome: null,
     attempts: 1,
     createdAt: id,
     updatedAt: id,

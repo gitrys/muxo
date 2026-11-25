@@ -52,6 +52,7 @@ function running(path: string): Job_Serialize {
     progress: 0.5,
     message: null,
     error: null,
+    outcome: null,
     attempts: 1,
     createdAt: 1,
     updatedAt: 1,

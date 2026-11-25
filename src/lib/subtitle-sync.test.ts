@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
-import { audioChoices, defaultAudio, describeSilero, describeSyncEnded, isActiveSync, latestSileroJob } from "./subtitle-sync";
+import {
+  audioChoices,
+  defaultAudio,
+  describeSilero,
+  describeSyncEnded,
+  isActiveSync,
+  latestSileroJob,
+  syncRefused,
+} from "./subtitle-sync";
 
 function file(): LibraryFile_Serialize {
   const audio = (id: number, language: string, codec: string) => ({ id, kind: "audio", language, external: null, codec });
@@ -44,6 +52,7 @@ function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {})
     progress: null,
     message: null,
     error: null,
+    outcome: null,
     ...fields,
   } as Job_Serialize;
 }
@@ -60,11 +69,22 @@ describe("subtitle sync", () => {
   });
 
   it("tells a sync taken from one refused", () => {
-    expect(describeSyncEnded(job("succeeded", { message: "Synced Film.en.srt of Film.mkv with alass: shifted by −2.0 s." })))
-      .toEqual({ text: "Synced Film.en.srt of Film.mkv with alass: shifted by −2.0 s.", applied: true, warning: false });
-    const refused = describeSyncEnded(job("succeeded", { message: "Not applied: alass moved the cues unevenly." }));
+    const synced = { kind: "syncEnded", applied: true } as const;
+    const refusedOutcome = { kind: "syncEnded", applied: false } as const;
+    expect(
+      describeSyncEnded(
+        job("succeeded", { message: "Synced Film.en.srt of Film.mkv with alass: shifted by −2.0 s.", outcome: synced }),
+      ),
+    ).toEqual({ text: "Synced Film.en.srt of Film.mkv with alass: shifted by −2.0 s.", applied: true, warning: false });
+    const refused = describeSyncEnded(
+      job("succeeded", { message: "Not applied: alass moved the cues unevenly.", outcome: refusedOutcome }),
+    );
     expect(refused?.applied).toBe(false);
     expect(refused?.warning).toBe(true);
+    // D82: the outcome decides; the words of the message are only shown.
+    expect(describeSyncEnded(job("succeeded", { message: "Not applied: reworded", outcome: synced }))?.applied).toBe(true);
+    expect(syncRefused(job("succeeded", { outcome: refusedOutcome }))).toBe(true);
+    expect(syncRefused(job("succeeded", { message: "Not applied: …" }))).toBe(false);
     expect(describeSyncEnded(job("failed", { error: "alass could not sync" }))?.text).toContain("failed: alass could not sync");
     expect(describeSyncEnded(job("running"))).toBeNull();
     expect(isActiveSync(job("queued"))).toBe(true);
@@ -83,6 +103,7 @@ describe("silero (D70)", () => {
     progress: null,
     message: null,
     error: null,
+    outcome: null,
     attempts: 1,
     createdAt: 1,
     updatedAt: 1,

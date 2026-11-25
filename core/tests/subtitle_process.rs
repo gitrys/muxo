@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::db::Db;
 use muxo_core::external::SubtitleStore;
-use muxo_core::jobs::{Job, JobKind, JobManager, JobState, JobsSnapshot};
+use muxo_core::jobs::{Job, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot};
 use muxo_core::library::{self, FileStatus, Library, LibrarySnapshot};
 use muxo_core::mkvmerge::Track;
 use muxo_core::subtitle_process::{self, ProcessKind, ProcessParams, ProcessSync};
@@ -172,12 +172,22 @@ fn setup(dir: &Path, subtitle: &str) -> Setup {
         )
     };
     let notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync> = Arc::new(|_| {});
-    let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ProcessKind::new(
-        Arc::clone(&library),
-        Arc::new(locator()),
-        dir.join("data/temp"),
-        notify,
-    ))];
+    let tools = Arc::new(locator());
+    let kinds: Vec<Arc<dyn JobKind>> = vec![
+        Arc::new(ProcessKind::new(
+            Arc::clone(&library),
+            Arc::clone(&tools),
+            dir.join("data/temp"),
+            Arc::clone(&notify),
+        )),
+        // The single sync of the track table (D68), to check what it reports (D82).
+        Arc::new(sync::SyncKind::new(
+            Arc::clone(&library),
+            tools,
+            dir.join("data/temp"),
+            notify,
+        )),
+    ];
     let (sender, snapshots) = mpsc::channel();
     let jobs = JobManager::start(db, kinds, move |snapshot| {
         let _ = sender.send(snapshot);
@@ -281,6 +291,8 @@ fn hi_alone_is_removed_from_the_copy_and_the_original_stays() {
         job.message.as_deref(),
         Some("Removed HI from Film.en.srt: 10 of 30 cues changed.")
     );
+    // Without a sync there is nothing to tell beyond "succeeded" (D82).
+    assert_eq!(job.outcome, None);
     let copy = fs::read_to_string(&s.copy).unwrap();
     assert!(!copy.contains("[HUMMING]"), "{copy}");
     assert!(copy.contains("Line 1 Grüße"));
@@ -306,6 +318,7 @@ fn hi_and_sync_run_in_one_job() {
     let job = s.ended(s.enqueue(&s.params(true, Some(true))));
 
     assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    assert_eq!(job.outcome, Some(JobOutcome::SyncEnded { applied: true }));
     let message = job.message.unwrap();
     assert!(
         message.starts_with("Removed HI from Film.en.srt: 10 of 30 cues changed. Synced"),
@@ -331,6 +344,8 @@ fn a_refused_sync_keeps_the_hi_step() {
     let job = s.ended(s.enqueue(&s.params(true, Some(true))));
 
     assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    // The window learns of the refusal from the outcome, not from the words (D82).
+    assert_eq!(job.outcome, Some(JobOutcome::SyncEnded { applied: false }));
     let message = job.message.unwrap();
     assert!(message.contains("Not applied"), "{message}");
     let copy = fs::read_to_string(&s.copy).unwrap();
@@ -338,6 +353,38 @@ fn a_refused_sync_keeps_the_hi_step() {
     let timing =
         |text: &str| -> Vec<String> { srt::parse(text).into_iter().map(|c| c.start).collect() };
     assert_eq!(timing(&copy), timing(&original), "the timing stays");
+    s.jobs.shutdown();
+}
+
+/// The single sync (D68) tells whether its result was taken as a field, like the batch (D82).
+#[test]
+fn a_single_sync_reports_whether_it_was_applied() {
+    let dir = TempDir::new("process-single-sync");
+    let s = setup(&dir.0, &subtitle(|_| 2000));
+    let engine = sync::engine("alass").unwrap();
+    let params = sync::SyncParams {
+        path: s.film.to_string_lossy().into_owned(),
+        track_id: s.track_id,
+        audio_track_id: 0,
+        engine: engine.id.to_owned(),
+        values: sync::resolved_values(engine, None),
+        reject_implausible: true,
+    };
+    let id = s
+        .jobs
+        .enqueue_for_track(
+            sync::JOB_KIND,
+            "Sync",
+            Some(&params.path),
+            Some(params.track_id),
+            &params,
+        )
+        .unwrap();
+    let job = s.ended(id);
+
+    assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    assert_eq!(job.outcome, Some(JobOutcome::SyncEnded { applied: true }));
+    assert!(job.message.unwrap().contains("shifted by"));
     s.jobs.shutdown();
 }
 

@@ -54,6 +54,7 @@ function job(id: number, state: Job_Serialize["state"], fields: Partial<Job_Seri
     progress: null,
     message: null,
     error: null,
+    outcome: null,
     attempts: 1,
     createdAt: 0,
     updatedAt: 0,
@@ -151,9 +152,14 @@ describe("subtitle batch status", () => {
       text: "Syncing with alass… 40 %",
     });
     expect(rowStatus(job(1, "succeeded", { message: "Removed HI from a.srt: 3 of 30 cues changed." })).tone).toBe("ok");
+    const refused = { kind: "syncEnded", applied: false } as const;
     expect(
-      rowStatus(job(1, "succeeded", { message: "Removed HI … Not applied: alass moved the cues unevenly." })).tone,
+      rowStatus(job(1, "succeeded", { message: "Removed HI … Not applied: alass moved the cues unevenly.", outcome: refused }))
+        .tone,
     ).toBe("warn");
+    expect(rowStatus(job(1, "succeeded", { outcome: { kind: "syncEnded", applied: true } })).tone).toBe("ok");
+    // D82: the outcome decides, not the words; a message alone no longer counts as refused.
+    expect(rowStatus(job(1, "succeeded", { message: "Not applied: …" })).tone).toBe("ok");
     expect(rowStatus(job(1, "failed", { error: "alass could not sync" }))).toMatchObject({
       tone: "error",
       text: "alass could not sync",
@@ -182,7 +188,7 @@ describe("subtitle batch status", () => {
     });
     const mixed = processSummary([
       job(1, "succeeded"),
-      job(2, "succeeded", { message: "Not applied: …" }),
+      job(2, "succeeded", { message: "Not applied: …", outcome: { kind: "syncEnded", applied: false } }),
       job(3, "failed"),
       job(4, "cancelled"),
     ]);

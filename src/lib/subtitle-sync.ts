@@ -30,6 +30,11 @@ export function defaultAudio(choices: AudioChoice[]): number | null {
   return (choices.find((c) => c.kept) ?? choices[0])?.id ?? null;
 }
 
+/** True if the job's sync ran but its result was refused, so the subtitle stayed as it was (D82). */
+export function syncRefused(job: Job_Serialize): boolean {
+  return job.outcome?.kind === "syncEnded" && !job.outcome.applied;
+}
+
 export function isActiveSync(job: Job_Serialize): boolean {
   return job.kind === JOB_KINDS.subtitleSync && (job.state === "queued" || job.state === "running");
 }
@@ -39,7 +44,7 @@ export function describeSyncEnded(job: Job_Serialize): { text: string; applied: 
   switch (job.state) {
     case "succeeded": {
       const text = job.message ?? "Synced.";
-      const refused = text.startsWith("Not applied");
+      const refused = syncRefused(job);
       return { text, applied: !refused, warning: refused };
     }
     case "failed":

@@ -1233,3 +1233,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Fenster erst nach dem ersten Bild zeigen: In Dev wären dann ~10 s gar nichts zu sehen, und ein JavaScript-Fehler ließe die App unsichtbar.
   - Lade-Hinweis, Vite-Warmup, `lucide-react` als Einzel-Icons: Aufwand ohne klaren Nutzen, Dev bleibt Dev.
 - **Offen:** Beim Erscheinen zeigte eine Probe einmal Schwarz (unter 0,5 s); vermutlich die Einblend-Animation von Windows, nicht geklärt. Linux (WebKitGTK) nicht geprüft.
+
+## D82 – Jobs melden ihr Ergebnis als Feld (Audit Frontend-Logik, A2)
+
+*2026-11-25*
+
+- **Anlass:** Audit `audit/2026-11-25_frontend-logik.md`, Punkt A2: Das Fenster las Ergebnisse aus Texten des Backends. „Not applied“ in der Meldung hieß „Sync abgelehnt“ (`subtitle-batch.ts`, `subtitle-sync.ts`), `title.startsWith("Add ")` hieß „als Spur hinzugefügt“, die Meldung eines Extract-Jobs war der Pfad (`subtitle-extract.ts`; auch `reveal_saved_subtitle` las ihn so), und `title.startsWith("Update")` unterschied Update und Installation (`tools-panel.tsx`). Eine umformulierte Meldung hätte einen abgelehnten Sync als Erfolg gemeldet.
+- **Entscheidung:**
+  - `Job` bekommt `outcome: Option<JobOutcome>`, gespeichert als JSON in der neuen Spalte `outcome` (`jobs` v4). `JobOutcome` ist `SubtitleSaved { path, added }` (Extract) oder `SyncEnded { applied }` (einzelner Sync und Stapel mit Sync). Arten ohne mehr als „erfolgreich“ melden keins, auch der Stapel nur mit HI-Entfernung.
+  - `JobContext::finish(message, outcome)`. Nur ein erfolgreicher Job behält es; Start und Retry leeren das Feld, Abbruch und Fehler schreiben keins.
+  - Die Meldung bleibt der Text zum Anzeigen und wird nicht mehr ausgewertet. Das Tools-Panel zeigt den Jobtitel („Update MKVToolNix failed“) statt ihn zu zerlegen.
+  - **Migration:** Ältere beendete Jobs bekommen das Feld einmalig aus ihren Texten, nach denselben Regeln, die das Fenster bisher anwandte (`LIKE '%not applied%'`, Titel `Add %`, Meldung als Pfad). Das ist die letzte Stelle, die diese Texte dafür liest.
+  - Ein Ergebnis, das nicht gelesen werden kann (z. B. aus einer neueren Muxo-Version), wird geloggt und weggelassen; die Jobliste lädt trotzdem.
+- **Begründung:** D7: Das Backend weiß, was passiert ist (`SyncOutcome.applied`, Pfad, `ExtractMode`), und sagt es; das Fenster rät es nicht aus Wörtern.
+- **Folgen:**
+  - Tests: Ergebnis gespeichert und nach Neustart gelesen, Retry leert es, unlesbares Ergebnis, Migration alter Zeilen (`core/tests/jobs.rs`); Stapel und einzelner Sync (`subtitle_process.rs`), Extract als Job (`extract.rs`); im Fenster gilt eine Meldung „Not applied“ ohne Feld nicht mehr als abgelehnt.
+  - Ältere Muxo-Versionen öffnen die Datenbank nicht mehr (Schema `jobs` v4 ist neuer, wie bei jeder Migration).

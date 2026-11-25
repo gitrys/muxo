@@ -7,13 +7,20 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use muxo_core::analysis::{self, AnalysisTools};
-use muxo_core::external;
-use muxo_core::extract::{self, ExtractTools};
+use muxo_core::db::Db;
+use muxo_core::external::{self, SubtitleStore};
+use muxo_core::extract::{self, ExtractKind, ExtractMode, ExtractParams, ExtractTools};
+use muxo_core::jobs::{Job, JobKind, JobManager, JobOutcome, JobState};
+use muxo_core::library::{self, FileStatus, Library, LibrarySnapshot};
 use muxo_core::mkvmerge::{ExternalSource, Track, TrackKind};
 use muxo_core::settings::SubtitleFolder;
 use muxo_core::subtitles::hi::HiRules;
+use muxo_core::tools::ToolLocator;
 use muxo_core::{AppError, platform, tools};
 
 struct TempDir(PathBuf);
@@ -357,4 +364,99 @@ fn a_subtitle_without_hi_added_as_a_track_is_no_hi_track() {
     // The language comes from the file name, as an IETF tag (D34).
     assert_eq!(added.language_ietf.as_deref(), Some("en"));
     assert_eq!(track.language_ietf.as_deref(), Some("en"));
+}
+
+/// Runs one `subtitle-extract` job on `video` (listed and analysed) and returns it once it ended.
+fn run_job(dir: &Path, video: &Path, track_id: u32, mode: ExtractMode) -> Job {
+    let db = Arc::new(Db::open_in(&dir.join("data")).unwrap());
+    let (library, _) = Library::load(Arc::clone(&db)).unwrap();
+    let library = Arc::new(Mutex::new(library));
+    let added = library::lock(&library).add_pending(vec![video.to_path_buf()]);
+    let store = dir.join("data/subtitles");
+    analysis::analyze_with_subtitles(
+        &library,
+        &added.to_analyze,
+        &AnalysisTools {
+            mkvmerge: Ok(tool(&muxo_core::mkvmerge::TOOL)),
+            ffprobe: Some(tool(&tools::FFPROBE)),
+        },
+        Some(&SubtitleStore::new(store.clone(), true)),
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    assert!(matches!(
+        library::lock(&library)
+            .file(&video.to_string_lossy())
+            .unwrap()
+            .status,
+        FileStatus::Ready { .. }
+    ));
+    let notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync> = Arc::new(|_| {});
+    let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ExtractKind::new(
+        Arc::clone(&library),
+        Arc::new(ToolLocator::new(vec![repo_root()])),
+        Some(store),
+        notify,
+    ))];
+    let (sender, snapshots) = mpsc::channel();
+    let jobs = JobManager::start(db, kinds, move |snapshot| {
+        let _ = sender.send(snapshot);
+    })
+    .unwrap();
+    let params = ExtractParams {
+        path: video.to_string_lossy().into_owned(),
+        track_id,
+        mode,
+        folder: SubtitleFolder::NextToVideo,
+        rules: HiRules::default(),
+    };
+    let id = jobs
+        .enqueue(extract::JOB_KIND, "Save", Some(&params.path), &params)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let job = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let snapshot = snapshots
+            .recv_timeout(left)
+            .unwrap_or_else(|_| panic!("job {id} did not end"));
+        if let Some(job) = snapshot.jobs.into_iter().find(|j| j.id == id)
+            && !matches!(job.state, JobState::Queued | JobState::Running)
+        {
+            break job;
+        }
+    };
+    jobs.shutdown();
+    job
+}
+
+/// The job tells the saved file and whether it was added as a track as a field (D82), so the
+/// window reads neither its title nor its message for it.
+#[test]
+fn the_job_reports_what_it_saved() {
+    let dir = TempDir::new("extract-job-saved");
+    let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
+    let job = run_job(
+        &dir.0,
+        &video,
+        first(&tracks, "SubRip/SRT").id,
+        ExtractMode::Srt,
+    );
+    assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    let Some(JobOutcome::SubtitleSaved { path, added }) = job.outcome else {
+        panic!("no outcome: {job:?}");
+    };
+    assert!(!added);
+    assert!(Path::new(&path).is_file(), "{path}");
+    assert_eq!(job.message.as_deref(), Some(path.as_str()));
+
+    let dir = TempDir::new("extract-job-added");
+    let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
+    let job = run_job(&dir.0, &video, sdh(&tracks).id, ExtractMode::AddNoHi);
+    assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    let Some(JobOutcome::SubtitleSaved { path, added }) = job.outcome else {
+        panic!("no outcome: {job:?}");
+    };
+    assert!(added);
+    assert!(path.ends_with(".no-hi.srt"), "{path}");
 }

@@ -26,6 +26,7 @@ function job(id: number, subject: string, state: JobState, extra: Partial<Job_Se
     progress: null,
     message: null,
     error: null,
+    outcome: null,
     attempts: 1,
     createdAt: id,
     updatedAt: id,

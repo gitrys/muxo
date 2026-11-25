@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::jobs::{JobContext, JobKind};
+use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::platform;
@@ -1085,12 +1085,12 @@ impl JobKind for SyncKind {
             };
             (self.notify)(snapshot);
         }
-        context.finish(&outcome_message(
-            engine,
-            &outcome,
-            &subtitle_name,
-            &file_name,
-        ))
+        context.finish(
+            &outcome_message(engine, &outcome, &subtitle_name, &file_name),
+            Some(JobOutcome::SyncEnded {
+                applied: outcome.applied,
+            }),
+        )
     }
 
     /// A work folder left by a crash goes; the copy is replaced in one step, so it is whole.

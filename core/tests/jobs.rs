@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use muxo_core::AppError;
 use muxo_core::db::{self, Db};
-use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
+use muxo_core::jobs::{JobContext, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot};
 use muxo_core::platform;
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -55,7 +55,13 @@ impl JobKind for Finish {
     }
     fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
         context.progress(Some(0.5), "Saving…")?;
-        context.finish("Saved a.srt")
+        context.finish(
+            "Saved a.srt",
+            Some(JobOutcome::SubtitleSaved {
+                path: "a.srt".to_owned(),
+                added: false,
+            }),
+        )
     }
 }
 
@@ -166,11 +172,11 @@ fn database_is_created_migrated_and_reopened() {
     let dir = TempDir::new("db-open");
     let db = Db::open_in(&dir.0).unwrap();
     assert!(dir.0.join(db::FILE_NAME).is_file());
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 3);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 4);
     drop(db);
 
     let db = Db::open_in(&dir.0).unwrap();
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 3);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 4);
 }
 
 #[test]
@@ -195,13 +201,184 @@ fn database_from_stage_2a_is_migrated_and_keeps_its_jobs() {
     }
 
     let db = Arc::new(Db::open_in(&dir.0).unwrap());
-    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 3);
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 4);
     let jobs = start(Arc::clone(&db));
     let snapshot = jobs.manager.snapshot().unwrap();
     assert_eq!(snapshot.jobs.len(), 1);
     assert_eq!(snapshot.jobs[0].title, "Old job");
     assert_eq!(snapshot.jobs[0].subject, None);
     assert_eq!(snapshot.jobs[0].track, None);
+    jobs.manager.shutdown();
+}
+
+/// D82: jobs that ended before the `outcome` column get it once from their texts, as the window
+/// read them until then; nothing else is touched.
+#[test]
+fn database_from_before_outcomes_gets_them_from_the_texts() {
+    let dir = TempDir::new("db-migrate-outcome");
+    {
+        let c = rusqlite::Connection::open(dir.0.join(db::FILE_NAME)).unwrap();
+        c.execute_batch(
+            "CREATE TABLE schema_versions (table_name TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL);
+             INSERT INTO schema_versions VALUES ('jobs', 3);",
+        )
+        .unwrap();
+        for step in &muxo_core::jobs::MIGRATIONS.steps[..3] {
+            c.execute_batch(step).unwrap();
+        }
+        let rows: [(&str, &str, &str, &str, &str); 8] = [
+            (
+                "subtitle-sync",
+                "Sync",
+                "{}",
+                "succeeded",
+                "Synced a.srt with alass: shifted by +2.0 s.",
+            ),
+            (
+                "subtitle-sync",
+                "Sync",
+                "{}",
+                "succeeded",
+                "Not applied: alass moved the cues unevenly.",
+            ),
+            (
+                "subtitle-process",
+                "Process",
+                r#"{"sync":{"engine":"alass"}}"#,
+                "succeeded",
+                "Removed HI from a.srt: 3 of 30 cues changed. Not applied: alass found no good fit.",
+            ),
+            (
+                "subtitle-process",
+                "Process",
+                r#"{"sync":null}"#,
+                "succeeded",
+                "Removed HI from a.srt.",
+            ),
+            (
+                "subtitle-extract",
+                "Save subtitle track 3 of Film.mkv",
+                "{}",
+                "succeeded",
+                "D:\\Film.de.srt",
+            ),
+            (
+                "subtitle-extract",
+                "Add subtitle track 3 of Film.mkv without HI",
+                "{}",
+                "succeeded",
+                "D:\\Film.en.no-hi.srt",
+            ),
+            (
+                "subtitle-sync",
+                "Sync",
+                "{}",
+                "failed",
+                "Not applied: never mind",
+            ),
+            ("remux-file", "Remux", "{}", "succeeded", "Done."),
+        ];
+        for (kind, title, params, state, message) in rows {
+            c.execute(
+                "INSERT INTO jobs (kind, title, params, state, message, attempts, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 5, 6)",
+                params![kind, title, params, state, message],
+            )
+            .unwrap();
+        }
+    }
+
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    assert_eq!(db::schema_version(&db, "jobs").unwrap(), 4);
+    let jobs = start(Arc::clone(&db));
+    let snapshot = jobs.manager.snapshot().unwrap();
+    // Newest first: the rows above in reverse.
+    let outcomes: Vec<Option<JobOutcome>> = snapshot
+        .jobs
+        .iter()
+        .rev()
+        .map(|j| j.outcome.clone())
+        .collect();
+    let synced = |applied| Some(JobOutcome::SyncEnded { applied });
+    let saved = |path: &str, added| {
+        Some(JobOutcome::SubtitleSaved {
+            path: path.to_owned(),
+            added,
+        })
+    };
+    assert_eq!(
+        outcomes,
+        vec![
+            synced(true),
+            synced(false),
+            synced(false),
+            None,
+            saved("D:\\Film.de.srt", false),
+            saved("D:\\Film.en.no-hi.srt", true),
+            None,
+            None,
+        ]
+    );
+    // The texts stay what they were.
+    assert_eq!(
+        snapshot.jobs.last().unwrap().message.as_deref(),
+        Some("Synced a.srt with alass: shifted by +2.0 s.")
+    );
+    jobs.manager.shutdown();
+}
+
+/// A job that runs again starts without the outcome of before; a failed run stores none.
+#[test]
+fn a_retried_job_loses_its_old_outcome() {
+    let dir = TempDir::new("job-outcome-retry");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    // A failed job that carries an outcome, which the app never writes itself.
+    db.write(|t| {
+        t.execute(
+            "INSERT INTO jobs (kind, title, params, state, outcome, attempts, created_at, updated_at)
+             VALUES ('fail', 'Old', '{}', 'failed', '{\"kind\":\"syncEnded\",\"applied\":true}', 1, 5, 6)",
+            [],
+        )
+    })
+    .unwrap();
+    let jobs = start(Arc::clone(&db));
+    let id = jobs.manager.snapshot().unwrap().jobs[0].id;
+    assert!(jobs.manager.snapshot().unwrap().jobs[0].outcome.is_some());
+
+    jobs.manager.retry(id).unwrap();
+    let (failed, seen) = wait_for(&jobs.snapshots, |s| {
+        s.jobs
+            .iter()
+            .any(|j| j.id == id && j.state == JobState::Failed && j.attempts == 2)
+    });
+    // Every snapshot from the retry on: queued, running, then failed in the second attempt.
+    let after_retry: Vec<&JobsSnapshot> = seen
+        .iter()
+        .chain([&failed])
+        .filter(|s| s.jobs[0].state != JobState::Failed || s.jobs[0].attempts == 2)
+        .collect();
+    assert!(after_retry.len() >= 2, "{after_retry:?}");
+    assert!(after_retry.iter().all(|s| s.jobs[0].outcome.is_none()));
+    jobs.manager.shutdown();
+}
+
+/// An outcome this app cannot read (e.g. from a newer Muxo) is left out; the jobs still load.
+#[test]
+fn an_unreadable_outcome_does_not_stop_the_job_list() {
+    let dir = TempDir::new("job-outcome-unknown");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    db.write(|t| {
+        t.execute(
+            "INSERT INTO jobs (kind, title, params, state, outcome, attempts, created_at, updated_at)
+             VALUES ('succeed', 'New', '{}', 'succeeded', '{\"kind\":\"somethingNew\"}', 1, 5, 6)",
+            [],
+        )
+    })
+    .unwrap();
+    let jobs = start(db);
+    let snapshot = jobs.manager.snapshot().unwrap();
+    assert_eq!(snapshot.jobs.len(), 1);
+    assert_eq!(snapshot.jobs[0].outcome, None);
     jobs.manager.shutdown();
 }
 
@@ -380,6 +557,21 @@ fn a_finished_job_keeps_its_result_message() {
     };
     assert_eq!(message(finish).as_deref(), Some("Saved a.srt"));
     assert_eq!(message(plain).as_deref(), Some("Done."));
+    let outcome = |snapshot: &JobsSnapshot, id: u32| {
+        snapshot
+            .jobs
+            .iter()
+            .find(|j| j.id == id)
+            .and_then(|j| j.outcome.clone())
+    };
+    let saved = Some(JobOutcome::SubtitleSaved {
+        path: "a.srt".to_owned(),
+        added: false,
+    });
+    // D82: the outcome comes with the message; a kind without one has none.
+    assert_eq!(outcome(&done, finish), saved);
+    assert_eq!(outcome(&done, plain), None);
+    assert_eq!(outcome(&jobs.manager.snapshot().unwrap(), finish), saved);
     // Stored, not only sent: a restart reads the same.
     assert_eq!(
         jobs.manager

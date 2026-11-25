@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Type as SqlType;
 use rusqlite::{OptionalExtension, Row, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
@@ -80,8 +80,33 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         "ALTER TABLE jobs ADD COLUMN subject TEXT;",
         // The track of the subject a job works on, e.g. an added subtitle (D74).
         "ALTER TABLE jobs ADD COLUMN track INTEGER;",
+        // What a succeeded job did, as `JobOutcome` in JSON (D82). Jobs that ended before have
+        // it filled in once from their texts, the last time those texts are read for it; the
+        // kind names are those of `sync`, `subtitle_process` and `extract`.
+        "ALTER TABLE jobs ADD COLUMN outcome TEXT;
+         UPDATE jobs SET outcome = json_object('kind', 'syncEnded', 'applied',
+                json(CASE WHEN message LIKE '%not applied%' THEN 'false' ELSE 'true' END))
+          WHERE state = 'succeeded'
+            AND (kind = 'subtitle-sync'
+                 OR (kind = 'subtitle-process' AND json_extract(params, '$.sync') IS NOT NULL));
+         UPDATE jobs SET outcome = json_object('kind', 'subtitleSaved', 'path', message, 'added',
+                json(CASE WHEN title LIKE 'Add %' THEN 'true' ELSE 'false' END))
+          WHERE state = 'succeeded' AND kind = 'subtitle-extract' AND message IS NOT NULL;",
     ],
 };
+
+/// What a succeeded job did, for the window to act on (D82): a field instead of words to look
+/// for in its message, which stays the text to show. `None` for kinds with nothing to tell
+/// beyond "succeeded".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JobOutcome {
+    /// A subtitle track saved as SRT (D65); `added` when it also became a track of the file (D66).
+    SubtitleSaved { path: String, added: bool },
+    /// A sync ran, alone (D68) or after removing HI (D74); `applied` is false when its result was
+    /// refused as implausible and the subtitle stayed as it was.
+    SyncEnded { applied: bool },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -140,6 +165,8 @@ pub struct Job {
     pub message: Option<String>,
     /// Set when the job failed.
     pub error: Option<String>,
+    /// What the job did; only for a succeeded job, and only from kinds that report one.
+    pub outcome: Option<JobOutcome>,
     /// How often the job was started.
     pub attempts: u32,
     /// Milliseconds since 1970-01-01 UTC.
@@ -175,8 +202,8 @@ pub struct JobContext<'a> {
     id: u32,
     cancel: &'a AtomicBool,
     inner: &'a Inner,
-    /// Set by [`JobContext::finish`]: the message the job keeps when it succeeds.
-    result: Mutex<Option<String>>,
+    /// Set by [`JobContext::finish`]: the message and outcome the job keeps when it succeeds.
+    result: Mutex<Option<(String, Option<JobOutcome>)>>,
 }
 
 impl JobContext<'_> {
@@ -216,11 +243,12 @@ impl JobContext<'_> {
         Ok(())
     }
 
-    /// Reports the job's result: shown now at full progress and kept as its message when it
-    /// succeeds (e.g. the saved file, how far a sync moved the cues). Without it a successful job
-    /// says "Done.".
-    pub fn finish(&self, message: &str) -> Result<(), AppError> {
-        *self.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
+    /// Reports the job's result: `message` is shown now at full progress and kept as its message
+    /// when it succeeds (e.g. the saved file, how far a sync moved the cues); `outcome` is kept
+    /// with it for the window to act on (D82). Without it a successful job says "Done.".
+    pub fn finish(&self, message: &str, outcome: Option<JobOutcome>) -> Result<(), AppError> {
+        *self.result.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((message.to_owned(), outcome));
         self.progress(Some(1.0), message)
     }
 }
@@ -424,7 +452,7 @@ impl JobManager {
         let changed = self.inner.db.write(|t| {
             t.execute(
                 "UPDATE jobs SET state = ?2, progress = NULL, message = NULL, error = NULL,
-                 updated_at = ?3 WHERE id = ?1 AND state IN (?4, ?5, ?6)",
+                 outcome = NULL, updated_at = ?3 WHERE id = ?1 AND state IN (?4, ?5, ?6)",
                 params![
                     id,
                     JobState::Queued.as_str(),
@@ -519,7 +547,7 @@ impl Inner {
         let jobs = self.db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT id, kind, title, state, progress, message, error, attempts, created_at,
-                        updated_at, subject, track
+                        updated_at, subject, track, outcome
                  FROM jobs ORDER BY id DESC",
             )?;
             statement
@@ -675,7 +703,7 @@ impl Inner {
             if let Some((id, _, _)) = &next {
                 t.execute(
                     "UPDATE jobs SET state = ?2, attempts = attempts + 1, progress = NULL,
-                     message = NULL, error = NULL, updated_at = ?3 WHERE id = ?1",
+                     message = NULL, error = NULL, outcome = NULL, updated_at = ?3 WHERE id = ?1",
                     params![id, JobState::Running.as_str(), now_ms()],
                 )?;
             }
@@ -725,17 +753,22 @@ impl Inner {
             .result
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        let (state, progress, message, error) = match result {
-            Ok(()) => (
-                JobState::Succeeded,
-                Some(1.0),
-                Some(finished.unwrap_or_else(|| "Done.".to_owned())),
-                None,
-            ),
+        let (state, progress, message, error, outcome) = match result {
+            Ok(()) => {
+                let (message, outcome) = finished.unwrap_or_else(|| ("Done.".to_owned(), None));
+                (
+                    JobState::Succeeded,
+                    Some(1.0),
+                    Some(message),
+                    None,
+                    outcome.as_ref().and_then(|o| outcome_json(job.id, o)),
+                )
+            }
             Err(_) if cancelled => (
                 JobState::Cancelled,
                 None,
                 Some("Cancelled.".to_owned()),
+                None,
                 None,
             ),
             Err(AppError::Cancelled(_)) => (
@@ -743,8 +776,9 @@ impl Inner {
                 None,
                 Some("Cancelled.".to_owned()),
                 None,
+                None,
             ),
-            Err(e) => (JobState::Failed, None, None, Some(e.to_string())),
+            Err(e) => (JobState::Failed, None, None, Some(e.to_string()), None),
         };
         match &error {
             Some(error) => log::warn!("Job {} ({}) failed: {error}", job.id, job.kind),
@@ -756,8 +790,16 @@ impl Inner {
             // Keep the last progress when the job did not succeed.
             t.execute(
                 "UPDATE jobs SET state = ?2, progress = COALESCE(?3, progress), message = ?4,
-                 error = ?5, updated_at = ?6 WHERE id = ?1",
-                params![job.id, state.as_str(), progress, message, error, now_ms()],
+                 error = ?5, outcome = ?6, updated_at = ?7 WHERE id = ?1",
+                params![
+                    job.id,
+                    state.as_str(),
+                    progress,
+                    message,
+                    error,
+                    outcome,
+                    now_ms()
+                ],
             )
         });
         worker.running = None;
@@ -775,6 +817,23 @@ fn parse_params(params: &str) -> Result<serde_json::Value, AppError> {
         .map_err(|e| AppError::Internal(format!("The stored job parameters are invalid: {e}.")))
 }
 
+/// The outcome as stored; `None` (logged) in the unlikely case it cannot be written as JSON, so
+/// the job still ends as succeeded with its message.
+fn outcome_json(id: u32, outcome: &JobOutcome) -> Option<String> {
+    serde_json::to_string(outcome)
+        .inspect_err(|e| log::error!("Storing the outcome of job {id} failed: {e}"))
+        .ok()
+}
+
+/// The stored outcome; one that cannot be read (e.g. written by a newer Muxo) is logged and
+/// left out, so the job list still loads.
+fn outcome_from(id: u32, stored: Option<String>) -> Option<JobOutcome> {
+    let stored = stored?;
+    serde_json::from_str(&stored)
+        .inspect_err(|e| log::warn!("The outcome of job {id} cannot be read ({e}): {stored}"))
+        .ok()
+}
+
 fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
     let state: String = row.get(3)?;
     let state = JobState::parse(&state).ok_or_else(|| {
@@ -786,8 +845,9 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
     })?;
     let created_at: i64 = row.get(8)?;
     let updated_at: i64 = row.get(9)?;
+    let id: u32 = row.get(0)?;
     Ok(Job {
-        id: row.get(0)?,
+        id,
         kind: row.get(1)?,
         title: row.get(2)?,
         subject: row.get(10)?,
@@ -796,6 +856,7 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
         progress: row.get(4)?,
         message: row.get(5)?,
         error: row.get(6)?,
+        outcome: outcome_from(id, row.get(12)?),
         attempts: row.get(7)?,
         created_at: created_at as f64,
         updated_at: updated_at as f64,

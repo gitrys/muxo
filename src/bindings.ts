@@ -1175,6 +1175,20 @@ export type HistoryStepped = {
 
 export type Job = Job_Serialize | Job_Deserialize;
 
+/**
+ *  What a succeeded job did, for the window to act on (D82): a field instead of words to look
+ *  for in its message, which stays the text to show. `None` for kinds with nothing to tell
+ *  beyond "succeeded".
+ */
+export type JobOutcome = 
+/**  A subtitle track saved as SRT (D65); `added` when it also became a track of the file (D66). */
+{ kind: "subtitleSaved"; path: string; added: boolean } | 
+/**
+ *  A sync ran, alone (D68) or after removing HI (D74); `applied` is false when its result was
+ *  refused as implausible and the subtitle stayed as it was.
+ */
+{ kind: "syncEnded"; applied: boolean };
+
 export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | 
 /**  The app stopped while the job was running; it can be retried. */
 "interrupted";
@@ -1196,6 +1210,8 @@ export type Job_Deserialize = {
 	message?: string | null,
 	/**  Set when the job failed. */
 	error?: string | null,
+	/**  What the job did; only for a succeeded job, and only from kinds that report one. */
+	outcome?: JobOutcome | null,
 	/**  How often the job was started. */
 	attempts: number,
 	/**  Milliseconds since 1970-01-01 UTC. */
@@ -1220,6 +1236,8 @@ export type Job_Serialize = {
 	message: string | null,
 	/**  Set when the job failed. */
 	error: string | null,
+	/**  What the job did; only for a succeeded job, and only from kinds that report one. */
+	outcome: JobOutcome | null,
 	/**  How often the job was started. */
 	attempts: number,
 	/**  Milliseconds since 1970-01-01 UTC. */

@@ -12,6 +12,7 @@ function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {})
     progress: null,
     message: null,
     error: null,
+    outcome: null,
     ...fields,
   } as Job_Serialize;
 }
@@ -33,7 +34,10 @@ describe("extraction jobs", () => {
   });
 
   it("names the saved file or why there is none", () => {
-    expect(describeExtractEnded(job("succeeded", { message: "D:\\Film.ID3.de.srt" }))).toEqual({
+    const saved = (path: string, added: boolean) => ({ kind: "subtitleSaved", path, added }) as const;
+    expect(
+      describeExtractEnded(job("succeeded", { message: "D:\\Film.ID3.de.srt", outcome: saved("D:\\Film.ID3.de.srt", false) })),
+    ).toEqual({
       text: "Saved Film.ID3.de.srt",
       saved: true,
     });
@@ -43,8 +47,17 @@ describe("extraction jobs", () => {
     expect(describeExtractEnded(job("running"))).toBeNull();
     expect(
       describeExtractEnded(
-        job("succeeded", { title: "Add subtitle track 3 of Film.mkv without HI", message: "D:\\Film.ID3.en.no-hi.srt" }),
+        job("succeeded", {
+          title: "Add subtitle track 3 of Film.mkv without HI",
+          message: "D:\\Film.ID3.en.no-hi.srt",
+          outcome: saved("D:\\Film.ID3.en.no-hi.srt", true),
+        }),
       )?.text,
     ).toBe("Added Film.ID3.en.no-hi.srt as a track");
+    // D82: what was done comes from the outcome, not from the title or the message.
+    expect(
+      describeExtractEnded(job("succeeded", { title: "Add …", message: "D:\\x.srt", outcome: saved("D:\\y.no-hi.srt", false) }))
+        ?.text,
+    ).toBe("Saved y.no-hi.srt");
   });
 });

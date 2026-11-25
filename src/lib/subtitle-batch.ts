@@ -1,5 +1,5 @@
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
-import { audioChoices, defaultAudio } from "@/lib/subtitle-sync";
+import { audioChoices, defaultAudio, syncRefused } from "@/lib/subtitle-sync";
 
 /**
  * The Subtitles tab (D74, issue #11 part 4a): one row per added subtitle of the file list (D34),
@@ -114,7 +114,7 @@ export function rowStatus(job: Job_Serialize | undefined): RowStatus {
       return { tone: "running", text: job.message ?? "Running…", progress: job.progress, job };
     case "succeeded": {
       const text = job.message ?? "Done.";
-      return { tone: /not applied/i.test(text) ? "warn" : "ok", text, progress: null, job };
+      return { tone: syncRefused(job) ? "warn" : "ok", text, progress: null, job };
     }
     case "failed":
       return { tone: "error", text: job.error ?? job.message ?? "Failed.", progress: null, job };
@@ -175,7 +175,7 @@ export function processSummary(ended: Job_Serialize[]): { text: string; warning:
   let stopped = 0;
   for (const job of ended) {
     if (job.state === "succeeded") {
-      if (/not applied/i.test(job.message ?? "")) notApplied++;
+      if (syncRefused(job)) notApplied++;
       else done++;
     } else if (job.state === "failed") failed++;
     else stopped++;
