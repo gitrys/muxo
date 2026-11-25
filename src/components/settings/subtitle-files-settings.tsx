@@ -3,10 +3,12 @@ import { CircleAlert } from "lucide-react";
 import { commands, type HiRules_Serialize, type SubtitleFolder } from "@/bindings";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
-import { HI_RULES } from "@/lib/navigation";
+import { HI_RULES, SYNC_SETTINGS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
-import { SyncSettings } from "./sync-settings";
+import { SyncSettings, useSyncSettings } from "./sync-settings";
+
+type SubtitleFiles = ReturnType<typeof useSubtitleFiles>;
 
 type Rules = HiRules_Serialize;
 type Flag = { [K in keyof Rules]: Rules[K] extends boolean ? K : never }[keyof Rules];
@@ -23,6 +25,7 @@ const FOLDERS: { value: SubtitleFolder; label: string }[] = [
  */
 export function SubtitleFilesSettings() {
   const s = useSubtitleFiles();
+  const sync = useSyncSettings();
   if (s.folder === null || s.rules === null) {
     return (
       <div className="flex flex-col gap-2">
@@ -30,6 +33,36 @@ export function SubtitleFilesSettings() {
       </div>
     );
   }
+
+  return (
+    <div className="flex flex-col gap-6">
+      {s.error && <ErrorLine text={s.error} />}
+      <SettingsSection title="Saving">
+        <SettingRow
+          name="Save subtitles to"
+          hint="Where “Save as SRT” puts its files. Next to the video, players such as mpv, Jellyfin and Kodi find them by themselves."
+          disabled={s.busy}
+          onReset={s.folder === "nextToVideo" ? null : () => void s.setFolder("nextToVideo")}
+        >
+          <SegmentedControl label="Save subtitles to" value={s.folder} options={FOLDERS} disabled={s.busy} onChange={(f) => void s.setFolder(f)} />
+        </SettingRow>
+      </SettingsSection>
+
+      <HiRulesSections files={s} anchor={HI_RULES} />
+
+      <HiPreview rules={s.rules} />
+
+      <SyncSettings sync={sync} id={SYNC_SETTINGS} />
+    </div>
+  );
+}
+
+/**
+ * The HI rules (D66) as sections, saved on each change: on this page and in the tools panel of
+ * the Subtitles tab (D93), from the same state. `anchor`: the id a link opens them at (only here).
+ */
+export function HiRulesSections({ files: s, anchor }: { files: SubtitleFiles; anchor?: string }) {
+  if (s.rules === null) return null;
   const rules = s.rules;
   const defaults = s.defaults;
   const set = (patch: Partial<Rules>) => void s.setRules({ ...rules, ...patch });
@@ -56,20 +89,8 @@ export function SubtitleFilesSettings() {
   );
 
   return (
-    <div className="flex flex-col gap-6">
-      {s.error && <ErrorLine text={s.error} />}
-      <SettingsSection title="Saving">
-        <SettingRow
-          name="Save subtitles to"
-          hint="Where “Save as SRT” puts its files. Next to the video, players such as mpv, Jellyfin and Kodi find them by themselves."
-          disabled={s.busy}
-          onReset={s.folder === "nextToVideo" ? null : () => void s.setFolder("nextToVideo")}
-        >
-          <SegmentedControl label="Save subtitles to" value={s.folder} options={FOLDERS} disabled={s.busy} onChange={(f) => void s.setFolder(f)} />
-        </SettingRow>
-      </SettingsSection>
-
-      <SettingsSection id={HI_RULES} title="Remove text between">
+    <>
+      <SettingsSection id={anchor} title="Remove text between">
         {flag("betweenSquare", "Brackets [ ]")}
         {flag("betweenRound", "Parentheses ( )")}
         {flag("betweenCurly", "Curly brackets { }")}
@@ -105,11 +126,7 @@ export function SubtitleFilesSettings() {
         {flag("dropEmptyCues", "Drop cues left empty")}
         {flag("dropMusicOnlyCues", "Drop cues left with music symbols only")}
       </SettingsSection>
-
-      <HiPreview rules={rules} />
-
-      <SyncSettings />
-    </div>
+    </>
   );
 }
 

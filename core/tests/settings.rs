@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use muxo_core::db::Db;
-use muxo_core::settings::Settings;
+use muxo_core::settings::{Settings, SubtitleTools, SubtitleToolsTab};
 use muxo_core::tmdb::TmdbLimits;
 use muxo_core::tools::ToolPackage;
 use muxo_core::{AppError, mkvmerge, platform};
@@ -506,4 +506,31 @@ fn the_window_starts_in_the_background_of_the_theme() {
     // "System" follows it.
     assert_eq!(Theme::System.start_background(true), dark);
     assert_eq!(Theme::System.start_background(false), light);
+}
+
+#[test]
+fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-subtitle-tools");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let closed = SubtitleTools {
+        open: false,
+        tab: SubtitleToolsTab::Hi,
+    };
+    assert_eq!(
+        settings.subtitle_tools(),
+        closed,
+        "closed on HI until opened"
+    );
+    let on_sync = SubtitleTools {
+        open: true,
+        tab: SubtitleToolsTab::Sync,
+    };
+    assert_eq!(settings.set_subtitle_tools(on_sync).unwrap(), on_sync);
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().subtitle_tools(),
+        on_sync,
+        "open on Sync after a restart"
+    );
+    assert_eq!(Settings::in_memory().subtitle_tools(), closed);
 }

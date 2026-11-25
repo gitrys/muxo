@@ -106,6 +106,12 @@ export const commands = {
 	serverGuideOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("server_guide_open", undefined, options)),
 	/**  Opens or folds in the SSH setup guide; kept for the next start. */
 	setServerGuideOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_server_guide_open", { open }, options)),
+	/**  The tools panel of the Subtitles tab: open or not, and its tab (D93). */
+	subtitleTools: (options?: InvokeOptions) => typedError<SubtitleTools_Serialize, AppError>(__TAURI_INVOKE("subtitle_tools", undefined, options)),
+	/**  Opens, closes or switches the tools panel; kept for the next start. */
+	setSubtitleTools: (tools: SubtitleTools_Deserialize, options?: InvokeOptions) => typedError<SubtitleTools_Serialize, AppError>(__TAURI_INVOKE("set_subtitle_tools", { tools }, options)),
+	/**  How many of the main HI rules `rules` has on (the chip in the Subtitles tab, D93). */
+	hiRuleCount: (rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<HiRuleCount, AppError>(__TAURI_INVOKE("hi_rule_count", { rules }, options)),
 	/**
 	 *  Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
 	 *  window; Muxo does not wait for it.
@@ -1325,6 +1331,12 @@ export type HiPreview_Serialize = {
 	/**  All cues of the subtitle. */
 	total: number,
 	changes: HiChange_Serialize[],
+};
+
+/**  How many of the main HI rules are on (Subtitles tab, chip "Remove HI · 6 of 9 rules", D93). */
+export type HiRuleCount = {
+	active: number,
+	total: number,
 };
 
 /**  What the HI removal removes (Settings › Subtitle files); the defaults are the old app's. */
@@ -2883,6 +2895,33 @@ export type SubtitleTemplates = {
 	full: string,
 	sdh: string,
 	commentary: string,
+};
+
+/**
+ *  The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until
+ *  opened.
+ */
+export type SubtitleTools = SubtitleTools_Serialize | SubtitleTools_Deserialize;
+
+/**  The tab of the tools panel in the Subtitles tab (D93). */
+export type SubtitleToolsTab = "hi" | "sync";
+
+/**
+ *  The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until
+ *  opened.
+ */
+export type SubtitleTools_Deserialize = {
+	open?: boolean,
+	tab?: SubtitleToolsTab,
+};
+
+/**
+ *  The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until
+ *  opened.
+ */
+export type SubtitleTools_Serialize = {
+	open: boolean,
+	tab: SubtitleToolsTab,
 };
 
 /**

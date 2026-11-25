@@ -76,7 +76,37 @@ impl Default for HiRules {
     }
 }
 
+/// How many of the main HI rules are on (Subtitles tab, chip "Remove HI · 6 of 9 rules", D93).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HiRuleCount {
+    pub active: u32,
+    pub total: u32,
+}
+
 impl HiRules {
+    /// The main rules that are on, of all main rules. The modifiers ("only separate lines", "only
+    /// if it is uppercase", …) and what happens after removal are not rules of their own, as in the
+    /// old app.
+    pub fn rule_count(&self) -> HiRuleCount {
+        let main = [
+            self.between_square,
+            self.between_round,
+            self.between_curly,
+            self.between_question,
+            self.custom_pair,
+            self.before_colon,
+            self.uppercase_lines,
+            self.contains,
+            self.only_music_symbols,
+        ];
+        let active = main.iter().filter(|on| **on).count();
+        HiRuleCount {
+            active: u32::try_from(active).unwrap_or(u32::MAX),
+            total: u32::try_from(main.len()).unwrap_or(u32::MAX),
+        }
+    }
+
     /// The fragments of "remove cue if it contains", split at comma or semicolon.
     fn fragments(&self) -> Vec<String> {
         if !self.contains {

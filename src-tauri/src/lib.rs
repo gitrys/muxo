@@ -855,6 +855,32 @@ fn set_cue_panel_open(settings: State<'_, SharedSettings>, open: bool) -> Result
     lock_settings(&settings).set_cue_panel_open(open)
 }
 
+/// The tools panel of the Subtitles tab: open or not, and its tab (D93).
+#[tauri::command]
+#[specta::specta]
+fn subtitle_tools(
+    settings: State<'_, SharedSettings>,
+) -> Result<settings::SubtitleTools, AppError> {
+    Ok(lock_settings(&settings).subtitle_tools())
+}
+
+/// Opens, closes or switches the tools panel; kept for the next start.
+#[tauri::command]
+#[specta::specta]
+fn set_subtitle_tools(
+    settings: State<'_, SharedSettings>,
+    tools: settings::SubtitleTools,
+) -> Result<settings::SubtitleTools, AppError> {
+    lock_settings(&settings).set_subtitle_tools(tools)
+}
+
+/// How many of the main HI rules `rules` has on (the chip in the Subtitles tab, D93).
+#[tauri::command]
+#[specta::specta]
+fn hi_rule_count(rules: HiRules) -> Result<hi::HiRuleCount, AppError> {
+    Ok(rules.rule_count())
+}
+
 /// Whether the SSH setup guide in Settings › Servers is open.
 #[tauri::command]
 #[specta::specta]
@@ -3056,6 +3082,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_cue_panel_open,
             server_guide_open,
             set_server_guide_open,
+            subtitle_tools,
+            set_subtitle_tools,
+            hi_rule_count,
             play_with_subtitle,
             extract_subtitle,
             reveal_saved_subtitle,

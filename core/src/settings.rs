@@ -46,6 +46,25 @@ const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
 const CUE_PANEL_OPEN: &str = "cue_panel_open";
 const SERVER_GUIDE_OPEN: &str = "server_guide_open";
+const SUBTITLE_TOOLS: &str = "subtitle_tools";
+
+/// The tab of the tools panel in the Subtitles tab (D93).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SubtitleToolsTab {
+    #[default]
+    Hi,
+    Sync,
+}
+
+/// The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until
+/// opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SubtitleTools {
+    pub open: bool,
+    pub tab: SubtitleToolsTab,
+}
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 
 /// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
@@ -323,6 +342,7 @@ pub struct Settings {
     cue_panel_open: bool,
     /// The SSH setup guide in Settings › Servers is open (D51); open unless folded in.
     server_guide_open: bool,
+    subtitle_tools: SubtitleTools,
     /// The profiles folded in Settings › Profiles, by name (profile names are unique).
     collapsed_profiles: Vec<String>,
 }
@@ -370,6 +390,7 @@ impl Settings {
             .checked();
         let cue_panel_open = read::<bool>(&db, CUE_PANEL_OPEN)?.unwrap_or(true);
         let server_guide_open = read::<bool>(&db, SERVER_GUIDE_OPEN)?.unwrap_or(true);
+        let subtitle_tools = read::<SubtitleTools>(&db, SUBTITLE_TOOLS)?.unwrap_or_default();
         let collapsed_profiles = checked_profile_names(
             read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
         );
@@ -390,6 +411,7 @@ impl Settings {
             sync,
             cue_panel_open,
             server_guide_open,
+            subtitle_tools,
             collapsed_profiles,
         })
     }
@@ -543,6 +565,17 @@ impl Settings {
         self.write(SERVER_GUIDE_OPEN, &open)?;
         self.server_guide_open = open;
         Ok(open)
+    }
+
+    /// The tools panel of the Subtitles tab (D93).
+    pub fn subtitle_tools(&self) -> SubtitleTools {
+        self.subtitle_tools
+    }
+
+    pub fn set_subtitle_tools(&mut self, tools: SubtitleTools) -> Result<SubtitleTools, AppError> {
+        self.write(SUBTITLE_TOOLS, &tools)?;
+        self.subtitle_tools = tools;
+        Ok(tools)
     }
 
     /// Where subtitles saved from a track go (D66).

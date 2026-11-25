@@ -1402,3 +1402,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Tests: Migration (Teilung, Leerzeichen wie zuvor beim Prüfen entfernt, zweiter Lauf, alte neben neuer Liste), `codec_label` je Art, Prüfung je Liste (`rules.rs`); alte Regeln über den echten Ladeweg ohne Hinweis gelesen (`core/tests/library.rs`).
   - Nicht automatisch testbar: der Editor in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.
+
+## D93 – HI- und Sync-Einstellungen im Untertitel-Tab (Beobachtung 12)
+
+*2026-11-25*
+
+- **Anlass:** Die HI-Regeln und die Sync-Optionen standen nur in Settings › Subtitle files; im Untertitel-Tab gab es nur „Sync with“ und „Settings…“. Die alte App hatte sie im Tab, als Chips mit Panel (`subtitles-tools-settings.tsx`).
+- **Entscheidung:**
+  - **Chips und Panel wie in der alten App:** In der Werkzeugleiste „Remove HI · N of 9 rules“ und „Sync · ‹Engine›“. Ein Klick öffnet darunter ein Panel auf diesem Werkzeug, ein Klick auf das offene schließt es. Im Panel wechselt ein Segment-Umschalter zwischen „Remove HI“ und „Sync“ (vorhandenes Muster, keine neuen Tasten). Das Panel ist höchstens 45 % der Fensterhöhe hoch und scrollt selbst, damit die Tabelle sichtbar bleibt. Unter der Werkzeugleiste statt als Popover: Es bleibt beim Arbeiten offen, und man sieht Zeilen und Einstellungen zugleich.
+  - **Eine Quelle:** Panel und Settings-Seite nutzen dieselben Bausteine (`HiRulesSections`, `SyncSettings` mit `useSyncSettings`) und dieselben Werte im Backend; jede Änderung wird sofort gespeichert. Die Vorschau mit Beispiel-Cues bleibt nur in den Settings, sonst würde das Panel zu hoch.
+  - **Eine Engine:** „Sync with“ im Tab entfällt. Der Tab synct mit der Engine aus den Sync-Einstellungen, die der Chip zeigt und das Panel ändert. Zwei Engine-Auswahlen nebeneinander (Tab und Panel) wären widersprüchlich. Folge: Eine Engine-Wahl im Tab ändert auch die Standard-Engine, mit der „Sync to audio…“ beginnt; der Dialog lässt dort weiter je Sync eine andere wählen. Fehlt die gewählte Engine, nimmt der Tab nicht mehr still eine andere: „Process“ ist dann mit dem Grund gesperrt.
+  - **Zählung im Backend:** Welche Regeln als die 9 Hauptregeln zählen, weiß `HiRules::rule_count` (Command `hi_rule_count`), nicht die Oberfläche; Zusätze („only separate lines“, „only if it is uppercase“ …) und „After removal“ zählen nicht, wie in der alten App.
+  - **Zustand im Backend:** Offen oder zu und der Reiter sind die Einstellung `subtitle_tools` (`SubtitleTools { open, tab }`, Commands `subtitle_tools`/`set_subtitle_tools`); Standard zu, Reiter „Remove HI“.
+  - **Folgen im Tab:** Die Zahl geänderter Cues je Zeile (D75) wird neu gezählt, wenn sich die Regeln ändern (die Regeln gehören zur Signatur der Zählung). „Settings…“ bleibt und führt zu Speicherort und Vorschau. Der Scrollbereich des Panels ist `relative`, damit `sr-only`-Texte der Änderungspunkte nicht herausragen (wie Plan 3a in den Settings).
+- **Folgen:**
+  - Tests: `rule_count` (keine, Standard 5, nur Zusätze 0, alle 9; `core/tests/hi.rs`), `subtitle_tools` (Standard, nach Neustart, ohne Datenbank; `core/tests/settings.rs`).
+  - Nicht automatisch testbar: Chips, Panel und ihr Zusammenspiel in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.

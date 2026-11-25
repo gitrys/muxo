@@ -21,7 +21,6 @@ import {
 import {
   commands,
   JOB_KINDS,
-  type EngineInfo_Serialize,
   type Job_Serialize,
   type LibraryFile_Serialize,
 } from "@/bindings";
@@ -37,6 +36,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { CuePanel, CueRail } from "@/components/subtitles/cue-panel";
+import {
+  SubtitleToolsChips,
+  SubtitleToolsPanel,
+  useHiRuleCount,
+  useSubtitleTools,
+} from "@/components/subtitles/subtitle-tools";
+import { useSyncSettings } from "@/components/settings/sync-settings";
+import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
 import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
@@ -222,29 +229,17 @@ export function SubtitlesView({
     if (!batch.cuesOpen) batch.setCuesOpen(true);
   };
 
-  // The engine for this tab's syncs: the one from the settings to start with (D68).
-  const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
-  const [engine, setEngine] = useState<string | null>(null);
-  const [engineError, setEngineError] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    void Promise.all([commands.syncEngines(), commands.syncSettings()])
-      .then(([list, settings]) => {
-        if (!active) return;
-        if (list.status === "error") return setEngineError(list.error.message);
-        setEngines(list.data);
-        const preferred = settings.status === "ok" ? settings.data.engine : null;
-        const ready = list.data.filter((e) => e.missing === null);
-        setEngine((ready.find((e) => e.id === preferred) ?? ready[0] ?? list.data[0])?.id ?? null);
-      })
-      .catch((e: unknown) => {
-        if (active) setEngineError(`The sync engines could not be read: ${String(e)}`);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  // The HI rules and the sync settings, the same as in Settings › Subtitle files (D93): the tools
+  // panel changes them, the chips show them, and this tab's syncs take the engine chosen there.
+  const subtitleFiles = useSubtitleFiles();
+  const sync = useSyncSettings();
+  const toolsPanel = useSubtitleTools();
+  const hiRuleCount = useHiRuleCount(subtitleFiles.rules);
+  const engines = sync.engineList.value;
+  const engine = sync.settings.value?.engine ?? null;
+  const engineError = sync.settings.error ?? sync.engineList.error;
   const chosenEngine = engines?.find((e) => e.id === engine) ?? null;
+  const engineName = chosenEngine === null ? null : `${chosenEngine.name}${chosenEngine.missing === null ? "" : " (not installed)"}`;
 
   // Shift+click ranges per column (as in the old app): the last row clicked without Shift.
   const anchors = useRef<Record<Column, string | null>>({ selected: null, hi: null, sync: null });
@@ -309,7 +304,8 @@ export function SubtitlesView({
     void batch.pick(folder).then((found) => found !== null && found.length > 0 && actions.assign(found));
 
   const [removing, setRemoving] = useState<BatchRow | null>(null);
-  const shownError = batch.error ?? error ?? engineError ?? batch.cuesError;
+  const shownError =
+    batch.error ?? error ?? engineError ?? batch.cuesError ?? subtitleFiles.error ?? toolsPanel.error ?? hiRuleCount.error;
 
   // The HI preview (D75): its dialog, and per row how many cues the current rules would change,
   // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
@@ -321,7 +317,10 @@ export function SubtitlesView({
     return `${row.cues ?? "?"}:${job?.id ?? 0}:${job?.state ?? ""}`;
   };
   const previewable = rows.filter((r) => r.srt && !r.missing);
-  const countsSignature = previewable.map((r) => `${r.key}|${versionOf(r)}`).join("\n");
+  // The rules count too: changed in the tools panel, the counts must follow (D93).
+  const rulesKey = subtitleFiles.rules === null ? "" : JSON.stringify(subtitleFiles.rules);
+  const countsSignature =
+    previewable.length === 0 ? "" : [rulesKey, ...previewable.map((r) => `${r.key}|${versionOf(r)}`)].join("\n");
   // The rows as they are now, for the counts below; the signature says when to count again.
   const rowsNow = useRef(rows);
   useEffect(() => {
@@ -371,26 +370,22 @@ export function SubtitlesView({
     <section ref={dropZone} aria-label="Subtitles" className={cn("flex min-h-0 min-w-0 flex-1 flex-col", dropOver && DROP_FRAME)}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
         {addButtons}
+        <div className="mx-1 h-5 w-px bg-border" aria-hidden />
+        <SubtitleToolsChips
+          tools={toolsPanel.tools}
+          onChange={toolsPanel.set}
+          hiCount={hiRuleCount.count}
+          engineName={engineName}
+        />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {/* First in the right-aligned group, so the buttons right of it stay where they are (D80). */}
           {back !== null && <BackButton back={back} />}
-          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            Sync with
-            <select
-              className="h-8 rounded-md border bg-background px-2 text-sm text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              value={engine ?? ""}
-              disabled={engines === null}
-              onChange={(e) => setEngine(e.target.value)}
-            >
-              {engines?.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                  {e.missing === null ? "" : " (not installed)"}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button size="sm" variant="ghost" onClick={actions.openSettings} title="HI rules and engine options: Settings › Subtitle files">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={actions.openSettings}
+            title="Where saved subtitles go, and the HI preview with sample cues: Settings › Subtitle files"
+          >
             <Settings aria-hidden />
             Settings…
           </Button>
@@ -412,6 +407,8 @@ export function SubtitlesView({
           </Button>
         </div>
       </div>
+
+      <SubtitleToolsPanel tools={toolsPanel.tools} onChange={toolsPanel.set} files={subtitleFiles} sync={sync} />
 
       {shownError && (
         <div role="alert" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">

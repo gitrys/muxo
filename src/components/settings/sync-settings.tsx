@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { useJobs } from "@/hooks/use-jobs";
 import { describeSilero, latestSileroJob } from "@/lib/subtitle-sync";
-import { SYNC_SETTINGS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
@@ -20,15 +19,13 @@ function defaultOf(option: EngineOption_Serialize): OptionValue {
 }
 
 /**
- * Settings › Subtitle files › Sync (D68): first what holds for every engine (the engine "Sync to
- * audio…" starts with, with a sentence on it, and the check), then under their own heading the
- * options of the chosen engine only (the others' stay saved), with silero's switch for an engine
- * that can use it. Options are made from the engines' descriptions, so a new engine brings its own.
+ * The sync settings and the engines as the backend keeps them (D68), read again after silero
+ * changed (its choices come or go, D70). Used by Settings › Subtitle files and by the Subtitles
+ * tab, whose syncs take the engine chosen here (D93).
  */
-export function SyncSettings() {
+export function useSyncSettings() {
   const settings = useBackendValue(commands.syncSettings, "The sync settings");
   const engineList = useBackendValue(commands.syncEngines, "The sync engines");
-  // Read the engines again after silero changed (its choice comes or goes, D70).
   const sileroChanged = () => {
     void engineList.update(() => commands.syncEngines(), (data) => data, "The sync engines could not be read");
     void settings.save(() => commands.syncSettings());
@@ -36,6 +33,20 @@ export function SyncSettings() {
   // Here, not in the silero row: that row is shown only with ffsubsync, and a setup that ends
   // while another engine is chosen must still bring silero's choices.
   useSileroSetupEnd(sileroChanged);
+  return { settings, engineList, sileroChanged };
+}
+
+export type SyncSettingsState = ReturnType<typeof useSyncSettings>;
+
+/**
+ * Settings › Subtitle files › Sync (D68), and the Sync tab of the Subtitles tab's tools panel
+ * (D93): first what holds for every engine (the engine syncs start with, with a sentence on it,
+ * and the check), then under their own heading the options of the chosen engine only (the
+ * others' stay saved), with silero's switch for an engine that can use it. Options are made from
+ * the engines' descriptions, so a new engine brings its own. `id`: the anchor a link opens it at.
+ */
+export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: string }) {
+  const { settings, engineList, sileroChanged } = sync;
   const engines = engineList.value;
   // A failed read is said, not left as "Reading…" (audit rules 2–15, point 5).
   const error = settings.error ?? engineList.error;
@@ -58,7 +69,7 @@ export function SyncSettings() {
 
   return (
     // The anchor only once read, so a link waits for the full section (D80).
-    <SettingsSection id={SYNC_SETTINGS} title="Sync">
+    <SettingsSection id={id} title="Sync">
       <SettingRow
         name="Engine"
         hint={

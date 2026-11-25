@@ -359,3 +359,37 @@ fn the_default_rules_are_the_old_apps() {
         ("♪", "♪")
     );
 }
+
+#[test]
+fn the_chip_counts_the_nine_main_rules_only() {
+    let count = |rules: &HiRules| {
+        let c = rules.rule_count();
+        (c.active, c.total)
+    };
+    assert_eq!(count(&off()), (0, 9));
+    // The defaults: brackets, parentheses, curly brackets, before a colon, music symbols.
+    assert_eq!(count(&HiRules::default()), (5, 9));
+    // Modifiers and what happens after removal are not rules of their own.
+    let modifiers = HiRules {
+        only_separate_line: true,
+        colon_only_uppercase: true,
+        colon_only_separate_line: true,
+        drop_empty_cues: true,
+        drop_music_only_cues: true,
+        ..off()
+    };
+    assert_eq!(count(&modifiers), (0, 9));
+    let all = HiRules {
+        between_square: true,
+        between_round: true,
+        between_curly: true,
+        between_question: true,
+        custom_pair: true,
+        before_colon: true,
+        uppercase_lines: true,
+        contains: true,
+        only_music_symbols: true,
+        ..off()
+    };
+    assert_eq!(count(&all), (9, 9));
+}
