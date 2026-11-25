@@ -302,7 +302,7 @@ Klassen sind die aus dem Main-Tab; Fundstelle in Klammern. Alle Bausteine stehen
 | hover | `hover:bg-accent` (Buttons, Menü), `hover:bg-muted` (Chips), `ROW_HOVER` (Zeilen), `hover:text-foreground` (dezente Icons) |
 | focus | `focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring` – nur `focus-visible`, nie bei Mausklick |
 | active / gewählt | `aria-pressed` bzw. `aria-checked` setzen; Optik wie Filter-Chip aktiv oder `ROW_SELECTED` |
-| disabled | `disabled:opacity-50` (Buttons) bzw. `disabled:opacity-60 disabled:cursor-not-allowed`; Grund im `title` nennen |
+| disabled | `disabled:opacity-50` (Buttons) bzw. `disabled:opacity-60 disabled:cursor-not-allowed`; Grund im `title` nennen. **Gesperrt mit Grund:** `aria-disabled` statt `disabled` (`opacity-50 cursor-default`, Hover-Hintergrund neutral, Klick ohne Wirkung, Grund im `title` und im `aria-label`), denn `Button` hat `disabled:pointer-events-none` und zeigte den `title` sonst nie (D28-Nachtrag 2026-11-25, „Edit in place“; ebenso der Zoom-Stufenschalter). Kein Hinweistext dauerhaft darunter. |
 | loading | `Loader2 animate-spin text-primary` neben dem Text; der Bereich bleibt stehen, kein Springen |
 | empty | Leerzustand aus Abschnitt 6 |
 | error | Text `text-destructive` + Icon, oder Fehler-Banner mit Handlungsvorschlag |
