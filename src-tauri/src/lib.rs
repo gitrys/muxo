@@ -765,6 +765,20 @@ fn step_history(
     Ok(stepped)
 }
 
+/// Whether the cue list of the Subtitles tab is open (D71).
+#[tauri::command]
+#[specta::specta]
+fn cue_panel_open(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).cue_panel_open())
+}
+
+/// Opens or folds in the cue list; kept for the next start.
+#[tauri::command]
+#[specta::specta]
+fn set_cue_panel_open(settings: State<'_, SharedSettings>, open: bool) -> Result<bool, AppError> {
+    lock_settings(&settings).set_cue_panel_open(open)
+}
+
 /// mpv's playback speed (D64); 1 is normal speed.
 #[tauri::command]
 #[specta::specta]
@@ -2516,6 +2530,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             redo_change,
             playback_speed,
             set_playback_speed,
+            cue_panel_open,
+            set_cue_panel_open,
             play_with_subtitle,
             extract_subtitle,
             reveal_saved_subtitle,

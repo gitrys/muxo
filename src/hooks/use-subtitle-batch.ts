@@ -3,10 +3,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { commands, JOB_KINDS, SUBTITLE_EXTENSIONS, type Job_Serialize, type ProcessRequest } from "@/bindings";
 import { isActiveJob, NO_INTENT, processSummary, rowKey, type RowIntent } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
+import { useBackendValue } from "./use-backend-value";
 
 /**
- * The Subtitles tab's state in the window (D70): what is ticked per row and which rows are
- * selected, kept here so it survives switching tabs (not a restart); and the intents it sends.
+ * The Subtitles tab's state in the window (D70): what is ticked per row, which rows are selected
+ * and which one is current, kept here so it survives switching tabs (not a restart); whether the
+ * cue list is open (saved); and the intents it sends.
  * The subtitles themselves and their results are the backend's (file list, jobs).
  */
 export function useSubtitleBatch() {
@@ -37,6 +39,12 @@ export function useSubtitleBatch() {
   }, []);
 
   const clearSelection = useCallback(() => setSelected(new Set()), []);
+
+  // The subtitle whose cues the cue list shows (a click on its row), apart from the ticked
+  // selection; and whether the cue list is open, which the backend keeps (D71).
+  const [current, setCurrent] = useState<string | null>(null);
+  const cuePanel = useBackendValue(commands.cuePanelOpen, "The cue list's state");
+  const setCuesOpen = (open: boolean) => void cuePanel.save(() => commands.setCuePanelOpen(open));
 
   /** Queues the rows; a refused row keeps its ticks and is named in the message. */
   const process = useCallback(async (requests: ProcessRequest[]) => {
@@ -131,6 +139,12 @@ export function useSubtitleBatch() {
     selected,
     setSelectedKeys,
     clearSelection,
+    current,
+    setCurrent,
+    // Open until read otherwise: the setting is read when the window starts, long before the tab is shown.
+    cuesOpen: cuePanel.value ?? true,
+    setCuesOpen,
+    cuesError: cuePanel.error,
     process,
     stop,
     subtitleFilesIn,

@@ -98,6 +98,10 @@ export const commands = {
 	playbackSpeed: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("playback_speed", undefined, options)),
 	/**  Sets mpv's playback speed (0.25 to 4). */
 	setPlaybackSpeed: (speed: number | null, options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("set_playback_speed", { speed }, options)),
+	/**  Whether the cue list of the Subtitles tab is open (D71). */
+	cuePanelOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("cue_panel_open", undefined, options)),
+	/**  Opens or folds in the cue list; kept for the next start. */
+	setCuePanelOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_cue_panel_open", { open }, options)),
 	/**
 	 *  Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
 	 *  window; Muxo does not wait for it.

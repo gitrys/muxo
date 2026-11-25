@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CircleAlert, LoaderCircle, Play, X } from "lucide-react";
+import { CircleAlert, ListOrdered, LoaderCircle, PanelRightClose, PanelRightOpen, Play } from "lucide-react";
 import { commands, type CueRow } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useDelayed } from "@/hooks/use-delayed";
@@ -13,33 +13,58 @@ function oneLine(text: string, max = 140): string {
   return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
 }
 
+/** Why the cues of `row` cannot be shown, else null. */
+function noCues(row: BatchRow | null): string | null {
+  if (row === null) return "Click a subtitle to see its cues.";
+  if (row.missing) return "Muxo's copy of this subtitle is missing.";
+  if (!row.srt) return "Muxo shows the cues of SRT subtitles only.";
+  return null;
+}
+
+/** The cue list folded in (D71): a narrow rail at the right, as the folder sidebar's at the left. */
+export function CueRail({ onShow }: { onShow: () => void }) {
+  return (
+    <nav aria-label="Cues (folded in)" className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2">
+      <Button variant="ghost" size="icon-sm" onClick={onShow} aria-label="Show cues" title="Show cues">
+        <PanelRightOpen />
+      </Button>
+    </nav>
+  );
+}
+
 /**
- * The cues of one added subtitle (D71, inventory 7.8, as the old app's cue window), at the right
- * of the Subtitles tab and not modal: filter by text, time or number; double-click or Enter plays
- * the film in mpv from that cue, in the one mpv Muxo keeps for it. Read again when the copy
- * changed (`version`, e.g. after HI removal or a sync).
+ * The cues of the current added subtitle (D71, inventory 7.8, as the old app's cue window), at the
+ * right of the Subtitles tab: it follows the row clicked last and stays open until folded in.
+ * Filter by text, time or number; double-click or Enter plays the film in mpv from that cue, in
+ * the one mpv Muxo keeps for it. Read again when the copy changed (`version`, e.g. after HI
+ * removal or a sync). Keyed by the row, so a new row starts with an empty filter.
  */
 export function CuePanel({
   row,
   version,
   playBlocked,
-  onClose,
+  onHide,
 }: {
-  row: BatchRow;
+  row: BatchRow | null;
   version: string;
   /** Why playing does not work (mpv missing), else null. */
   playBlocked: string | null;
-  onClose: () => void;
+  onHide: () => void;
 }) {
   const [cues, setCues] = useState<CueRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<number | null>(null);
+  const unavailable = noCues(row);
+  // Read again only when another subtitle is shown or its copy changed, not on every new row object.
+  const path = row?.path ?? null;
+  const trackId = row?.trackId ?? null;
 
   useEffect(() => {
+    if (path === null || trackId === null || unavailable !== null) return;
     let active = true;
     commands
-      .subtitleCues(row.path, row.trackId)
+      .subtitleCues(path, trackId)
       .then((result) => {
         if (!active) return;
         if (result.status === "ok") {
@@ -51,14 +76,15 @@ export function CuePanel({
     return () => {
       active = false;
     };
-  }, [row.path, row.trackId, version]);
+  }, [path, trackId, unavailable, version]);
 
-  const slow = useDelayed(cues === null && error === null);
+  const loading = unavailable === null && cues === null && error === null;
+  const slow = useDelayed(loading);
   const shown = useMemo(() => filterCues(cues ?? [], filter), [cues, filter]);
 
   function play(cue: CueRow) {
     setChosen(cue.index);
-    if (playBlocked !== null) return;
+    if (row === null || playBlocked !== null) return;
     setError(null);
     void commands
       .playSubtitleAt(row.path, row.trackId, cue.startMs)
@@ -67,41 +93,36 @@ export function CuePanel({
   }
 
   return (
-    <aside
-      aria-label={`Cues of ${row.fileName}`}
-      className="flex w-96 shrink-0 flex-col border-l bg-card"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
+    <aside aria-label={row === null ? "Cues" : `Cues of ${row.fileName}`} className="flex w-96 shrink-0 flex-col border-l bg-card">
       <div className="flex shrink-0 flex-col gap-1.5 border-b px-3 py-2">
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={row.fileName}>
-            {row.fileName}
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={row?.fileName}>
+            {row?.fileName ?? "Cues"}
           </h2>
-          <Button size="sm" variant="ghost" className="h-7 w-7 p-0" aria-label="Close the cue list" title="Close (Esc)" onClick={onClose}>
-            <X aria-hidden />
+          <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Hide cues" title="Hide cues" onClick={onHide}>
+            <PanelRightClose />
           </Button>
         </div>
-        <p className="truncate text-xs text-muted-foreground" title={row.videoName}>
-          {row.videoName}
-        </p>
-        <p className="text-xs text-muted-foreground tabular-nums">
-          {/* A no-break space keeps the line's height while loading, so the filter does not move. */}
-          {cues !== null ? `${cues.length} cues · double-click to play from a cue` : slow ? "Reading…" : " "}
-        </p>
-        <input
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter by text, time or number…"
-          aria-label="Filter the cues"
-          className="h-8 rounded-md border bg-background px-2 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        {playBlocked !== null && <p className="text-xs text-warning">{playBlocked}</p>}
+        {row !== null && unavailable === null && (
+          <>
+            <p className="truncate text-xs text-muted-foreground" title={row.videoName}>
+              {row.videoName}
+            </p>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {/* A no-break space keeps the line's height while loading, so the filter does not move. */}
+              {cues !== null ? `${cues.length} cues · double-click to play from a cue` : slow ? "Reading…" : " "}
+            </p>
+            <input
+              type="search"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter by text, time or number…"
+              aria-label="Filter the cues"
+              className="h-8 rounded-md border bg-background px-2 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            {playBlocked !== null && <p className="text-xs text-warning">{playBlocked}</p>}
+          </>
+        )}
         {error !== null && (
           <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
             <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -109,7 +130,12 @@ export function CuePanel({
           </p>
         )}
       </div>
-      {cues === null && error === null ? (
+      {unavailable !== null ? (
+        <p className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+          <ListOrdered className="h-8 w-8" aria-hidden />
+          {unavailable}
+        </p>
+      ) : loading ? (
         slow && (
           <p role="status" className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground">
             <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />

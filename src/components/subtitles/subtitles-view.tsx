@@ -36,7 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CuePanel } from "@/components/subtitles/cue-panel";
+import { CuePanel, CueRail } from "@/components/subtitles/cue-panel";
 import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
 import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
@@ -192,7 +192,12 @@ export function SubtitlesView({
   const fileOf = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const latest = useMemo(() => latestJobs(jobs), [jobs]);
   const statusOf = (key: string) => rowStatus(latest.get(key));
-  const { intentOf, setIntent, selected, setSelectedKeys } = batch;
+  const { intentOf, setIntent, selected, setSelectedKeys, current, setCurrent } = batch;
+  /** Makes the row current and opens the cue list on it (row menu, double-click on the name). */
+  const showCues = (row: BatchRow) => {
+    setCurrent(row.key);
+    if (!batch.cuesOpen) batch.setCuesOpen(true);
+  };
 
   // The engine for this tab's syncs: the one from the settings to start with (D68).
   const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
@@ -281,12 +286,11 @@ export function SubtitlesView({
     void batch.pick(folder).then((found) => found !== null && found.length > 0 && actions.assign(found));
 
   const [removing, setRemoving] = useState<BatchRow | null>(null);
-  const shownError = batch.error ?? error ?? engineError;
+  const shownError = batch.error ?? error ?? engineError ?? batch.cuesError;
 
   // The HI preview (D71): its dialog, and per row how many cues the current rules would change,
   // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
   const [previewKey, setPreviewKey] = useState<string | null>(null);
-  const [cuesKey, setCuesKey] = useState<string | null>(null);
   const [hiCounts, setHiCounts] = useState<ReadonlyMap<string, number | null>>(new Map());
   const versionOf = (row: BatchRow) => {
     const job = latest.get(row.key);
@@ -317,7 +321,7 @@ export function SubtitlesView({
   const previewRow = rows.find((r) => r.key === previewKey) ?? null;
   const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
   const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
-  const cuesRow = rows.find((r) => r.key === cuesKey) ?? null;
+  const cuesRow = rows.find((r) => r.key === current) ?? null;
 
   const addButtons = (
     <>
@@ -473,7 +477,18 @@ export function SubtitlesView({
                   return (
                     <tr
                       key={row.key}
-                      className={cn("border-b hover:bg-muted/50", selected.has(row.key) && "bg-primary/10")}
+                      aria-current={row.key === current ? "true" : undefined}
+                      // A click on the row, not on one of its controls, makes it current: the cue list shows it.
+                      onClick={(e) => {
+                        if (!(e.target instanceof Element) || e.target.closest("button, input, a, [role='menuitem']") === null) {
+                          setCurrent(row.key);
+                        }
+                      }}
+                      className={cn(
+                        "border-b hover:bg-muted/50",
+                        selected.has(row.key) && "bg-primary/10",
+                        row.key === current && "outline-1 -outline-offset-1 outline-primary/50",
+                      )}
                     >
                       <td className="px-2 py-1.5">
                         <input
@@ -490,7 +505,7 @@ export function SubtitlesView({
                           <span
                             className="truncate font-mono text-2xs select-text"
                             title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
-                            onDoubleClick={() => row.srt && !row.missing && setCuesKey(row.key)}
+                            onDoubleClick={() => row.srt && !row.missing && showCues(row)}
                           >
                             {row.fileName}
                           </span>
@@ -594,7 +609,7 @@ export function SubtitlesView({
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 disabled={!row.srt || row.missing}
-                                onSelect={() => setCuesKey(row.key)}
+                                onSelect={() => showCues(row)}
                               >
                                 <ListOrdered aria-hidden />
                                 Cues…
@@ -672,15 +687,20 @@ export function SubtitlesView({
         </>
       )}
       </div>
-      {cuesRow !== null && (
-        <CuePanel
-          key={cuesRow.key}
-          row={cuesRow}
-          version={versionOf(cuesRow)}
-          playBlocked={playBlocked}
-          onClose={() => setCuesKey(null)}
-        />
-      )}
+      {/* The cue list of the current row (D71), always there once there are rows; folded in to a
+          narrow rail like the folder sidebar, which is kept. */}
+      {rows.length > 0 &&
+        (batch.cuesOpen ? (
+          <CuePanel
+            key={cuesRow?.key ?? ""}
+            row={cuesRow}
+            version={cuesRow === null ? "" : versionOf(cuesRow)}
+            playBlocked={playBlocked}
+            onHide={() => batch.setCuesOpen(false)}
+          />
+        ) : (
+          <CueRail onShow={() => batch.setCuesOpen(true)} />
+        ))}
       </div>
 
       {previewRow !== null && (
