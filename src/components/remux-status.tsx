@@ -11,11 +11,11 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import type { QuickEdit_Serialize } from "@/bindings";
+import type { FileWork_Serialize, QuickEdit_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import type { Activity } from "@/lib/activity";
-import { QUICK_EDIT_BLOCKER_TEXT, isQuickEdit, type FileRemux } from "@/lib/remux-jobs";
+import { QUICK_EDIT_BLOCKER_TEXT } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
 function ProgressBar({ value, label }: { value: number | null; label: string }) {
@@ -140,18 +140,18 @@ export function RemuxBar({
   );
 }
 
-/** One line in the file list: where the file stands with its remux or Quick-Edit. */
-export function RemuxStateLine({ remux }: { remux: Exclude<FileRemux, null> }) {
-  switch (remux.kind) {
+/** One line in the file list: where the file stands with its remux or Quick-Edit (D83). */
+export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
+  switch (work.state) {
     case "waiting":
       return (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {isQuickEdit(remux.job) ? "Waiting to edit in place" : "Waiting to remux"}
+          {work.kind === "quickEdit" ? "Waiting to edit in place" : "Waiting to remux"}
         </span>
       );
     case "running": {
-      if (isQuickEdit(remux.job)) {
+      if (work.kind === "quickEdit") {
         return (
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
@@ -159,7 +159,7 @@ export function RemuxStateLine({ remux }: { remux: Exclude<FileRemux, null> }) {
           </span>
         );
       }
-      const percent = remux.job.progress === null ? null : Math.round(remux.job.progress * 100);
+      const percent = work.progress === null ? null : Math.round(work.progress * 100);
       return (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
@@ -169,17 +169,19 @@ export function RemuxStateLine({ remux }: { remux: Exclude<FileRemux, null> }) {
     }
     case "failed":
       return (
-        <span className="flex items-center gap-1.5 text-xs text-destructive" title={remux.job.error ?? undefined}>
+        <span className="flex items-center gap-1.5 text-xs text-destructive" title={work.error ?? undefined}>
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {isQuickEdit(remux.job) ? "Edit in place failed" : "Remux failed"}
+          {work.kind === "quickEdit" ? "Edit in place failed" : "Remux failed"}
         </span>
       );
     case "done":
       return (
-        <span className="flex items-center gap-1.5 text-xs text-success" title={remux.remuxed.output}>
+        <span className="flex items-center gap-1.5 text-xs text-success" title={work.record?.output}>
           <CircleCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {remux.remuxed.inPlace ? "Done · edited in place" : "Done"}
-          {remux.remuxed.warnings !== null && <span className="text-warning">· with warnings</span>}
+          {work.inPlace ? "Done · edited in place" : "Done"}
+          {work.record !== null && work.record.warnings !== null && (
+            <span className="text-warning">· with warnings</span>
+          )}
         </span>
       );
   }
@@ -200,22 +202,22 @@ function noticeTitle(quick: boolean, running: boolean): string {
  * writes could damage the file (D28).
  */
 export function FileRemuxNotice({
-  remux,
+  work,
   onCancel,
   onRetry,
   onReveal,
 }: {
-  remux: FileRemux;
+  work: FileWork_Serialize | undefined;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onReveal: () => void;
 }) {
-  if (remux === null) return null;
-  switch (remux.kind) {
+  if (work === undefined) return null;
+  switch (work.state) {
     case "waiting":
     case "running": {
-      const quick = isQuickEdit(remux.job);
-      const running = remux.kind === "running";
+      const quick = work.kind === "quickEdit";
+      const running = work.state === "running";
       const cancellable = !(quick && running);
       return (
         <div className="mx-4 mt-3 flex flex-col gap-1.5 rounded-lg border px-3 py-2" aria-live="polite">
@@ -232,19 +234,20 @@ export function FileRemuxNotice({
                 : "mkvpropedit is writing into the original file; this cannot be cancelled."}
             </span>
             {cancellable && (
-              <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(remux.job.id)}>
+              <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(work.job)}>
                 <X aria-hidden />
                 Cancel
               </Button>
             )}
           </div>
-          {running && !quick && <ProgressBar value={remux.job.progress} label="Remux progress of this file" />}
+          {work.state === "running" && !quick && (
+            <ProgressBar value={work.progress} label="Remux progress of this file" />
+          )}
         </div>
       );
     }
     case "failed": {
-      const quick = isQuickEdit(remux.job);
-      const what = quick ? "Editing in place" : "The remux";
+      const what = work.kind === "quickEdit" ? "Editing in place" : "The remux";
       return (
         <div
           role="alert"
@@ -253,23 +256,26 @@ export function FileRemuxNotice({
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="font-semibold">
-              {what} {remux.job.state === "interrupted" ? "was interrupted" : "failed"}
+              {what} {work.interrupted ? "was interrupted" : "failed"}
             </span>
-            {remux.job.error && <span className="select-text break-words text-muted-foreground">{remux.job.error}</span>}
+            {work.error && <span className="select-text break-words text-muted-foreground">{work.error}</span>}
           </span>
-          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onRetry(remux.job.id)}>
+          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onRetry(work.job)}>
             <RotateCcw aria-hidden />
             Retry
           </Button>
-          {remux.job.error && <CopyButton text={remux.job.error} />}
+          {work.error && <CopyButton text={work.error} />}
         </div>
       );
     }
     case "done": {
-      const inPlace = remux.remuxed.inPlace;
+      // A listed file always has its record; without one there is nothing to show here.
+      const record = work.record;
+      if (record === null) return null;
+      const inPlace = work.inPlace;
       return (
         <div role="status" className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm">
-          {remux.remuxed.warnings === null ? (
+          {record.warnings === null ? (
             <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
           ) : (
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
@@ -278,18 +284,18 @@ export function FileRemuxNotice({
             {inPlace ? (
               <span>
                 <span className="font-semibold">Done:</span> edited in place
-                <span className="text-muted-foreground"> · {formatTime(remux.remuxed.atMs)}</span>
+                <span className="text-muted-foreground"> · {formatTime(record.atMs)}</span>
               </span>
             ) : (
               <span>
                 <span className="font-semibold">Done:</span> remuxed to{" "}
-                <span className="select-text break-all">{remux.remuxed.output}</span>
-                <span className="text-muted-foreground"> · {formatTime(remux.remuxed.atMs)}</span>
+                <span className="select-text break-all">{record.output}</span>
+                <span className="text-muted-foreground"> · {formatTime(record.atMs)}</span>
               </span>
             )}
-            {remux.remuxed.warnings !== null && (
+            {record.warnings !== null && (
               <span className="select-text break-words text-muted-foreground">
-                {inPlace ? "mkvpropedit" : "mkvmerge"} warnings: {remux.remuxed.warnings}
+                {inPlace ? "mkvpropedit" : "mkvmerge"} warnings: {record.warnings}
               </span>
             )}
             <span className="text-xs text-muted-foreground">

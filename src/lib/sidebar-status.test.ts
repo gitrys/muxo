@@ -1,27 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { JOB_KINDS, type Job_Serialize, type JobState, type LibraryFile_Serialize, type Track_Serialize } from "@/bindings";
+import type { LibraryFile_Serialize, Track_Serialize, WorkFile_Serialize } from "@/bindings";
 import { entryStatus, sidebarStatus, type SidebarStatus } from "./sidebar-status";
+import { EMPTY_WORK_VIEW, workFrom } from "./work";
 
 const statusText = (status: SidebarStatus, entry: { kind: string; path: string; name: string }) =>
   entryStatus(status, entry)?.text ?? null;
-
-function job(id: number, subject: string, state: JobState, kind: string = JOB_KINDS.remux): Job_Serialize {
-  return {
-    id,
-    kind,
-    title: subject,
-    subject,
-    track: null,
-    state,
-    progress: null,
-    message: null,
-    error: null,
-    outcome: null,
-    attempts: 1,
-    createdAt: id,
-    updatedAt: id,
-  };
-}
 
 function file(
   path: string,
@@ -59,24 +42,32 @@ const remuxed = { output: "out.mkv", atMs: 1, warnings: null, inPlace: false };
 const video = (path: string) => ({ kind: "video", path, name: path });
 
 describe("sidebarStatus", () => {
+  // Where the files stand comes from the backend (D83); here only how the sidebar shows it.
+  const view = (files: WorkFile_Serialize[]) => workFrom({ ...EMPTY_WORK_VIEW, files });
+  const done = (path: string, inPlace = false): WorkFile_Serialize => ({
+    path,
+    work: { state: "done", inPlace, record: inPlace ? null : remuxed },
+  });
+
   it("marks listed videos and the done ones", () => {
-    const status = sidebarStatus([file("D:/a.mkv"), file("D:/b.mkv", { remuxed })], []);
+    const status = sidebarStatus([file("D:/a.mkv"), file("D:/b.mkv", { remuxed })], view([done("D:/b.mkv")]));
     expect(statusText(status, video("D:/a.mkv"))).toBe("In the file list");
     expect(statusText(status, video("D:/b.mkv"))).toBe("Remuxed");
     expect(statusText(status, video("D:/c.mkv"))).toBeNull();
   });
 
-  it("keeps a done file done after it left the list, while its job is kept", () => {
-    const jobs = [job(2, "D:/gone.mkv", "succeeded"), job(1, "D:/edited.mkv", "succeeded", JOB_KINDS.quickEdit)];
-    const status = sidebarStatus([], jobs);
+  it("keeps a file the backend calls done done after it left the list", () => {
+    const status = sidebarStatus([], view([done("D:/gone.mkv"), done("D:/edited.mkv", true)]));
     expect(statusText(status, video("D:/gone.mkv"))).toBe("Remuxed");
     expect(statusText(status, video("D:/edited.mkv"))).toBe("Edited in place");
-    // A failed last try is not done.
-    expect(statusText(sidebarStatus([], [job(3, "D:/x.mkv", "failed")]), video("D:/x.mkv"))).toBeNull();
   });
 
   it("does not count a file in a new remux as done", () => {
-    const status = sidebarStatus([file("D:/b.mkv", { remuxed })], [job(5, "D:/b.mkv", "running")]);
+    const running: WorkFile_Serialize = {
+      path: "D:/b.mkv",
+      work: { state: "running", job: 5, kind: "remux", progress: null, message: null },
+    };
+    const status = sidebarStatus([file("D:/b.mkv", { remuxed })], view([running]));
     expect(statusText(status, video("D:/b.mkv"))).toBe("In the file list");
   });
 
@@ -86,7 +77,7 @@ describe("sidebarStatus", () => {
         file("D:/a.mkv", { title: "Film A", added: ["Film.de.srt"] }),
         file("D:/b.mkv", { added: ["film.DE.srt"] }),
       ],
-      [],
+      view([]),
     );
     expect(statusText(status, { kind: "subtitle", path: "D:/x/FILM.de.srt", name: "FILM.de.srt" })).toBe(
       "Already added to Film A, D:/b.mkv",

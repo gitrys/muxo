@@ -38,7 +38,9 @@ Die Priorität richtet sich nach der Folge: Wo zwei Stellen dieselbe Regel haben
 - **Fehlerszenario:** Der Text im Backend wird umformuliert („Sync refused: …“). → Das Frontend meldet einen abgelehnten Sync als „Done“ und grün, und „Play“ wird angeboten, obwohl die Kopie unverändert ist. Das wäre eine falsche Erfolgsmeldung.
 - **Lösung:** Jobs bekommen ein strukturiertes Ergebnis (zum Beispiel `outcome: "applied" | "notApplied" | "saved" | "added"`) statt eines freien Texts, aus dem man es herausliest.
 
-### A3 – Abgeleiteter Datei- und Job-Zustand · P2
+### A3 – Abgeleiteter Datei- und Job-Zustand · P2 · **Teil Remux erledigt (D83)**
+
+> Umgesetzt am 2026-11-25: `remuxBatch`, `latestRemuxJobs`/`remuxOf`/`isRemuxing`/`isDone`, die Zahl für „Remux N ready“, `quickEditable` und `writingJobs` kommen als `WorkView` aus dem Backend (`core/src/work.rs`, Event `WorkChanged`). Offen bleibt der Rest der Tabelle unten: `fileMenu`, `needsReview`/`tmdbUncertain`, `sidebarStatus` (Untertitel), `activities` außer Remux, Tools-Panel, `pendingUpdate`, `languageSource`.
 
 Diese Funktionen bestimmen, wo eine Datei steht. Mehrere davon gibt es im Backend schon als Regel.
 

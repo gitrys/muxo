@@ -1,5 +1,6 @@
 import { Captions, FilePen, FolderOpen, Globe, RefreshCw, RotateCcw, Search, Shuffle, Trash2 } from "lucide-react";
-import type { Job_Serialize, LibraryFile_Serialize } from "@/bindings";
+import type { LibraryFile_Serialize } from "@/bindings";
+import type { Work } from "@/lib/work";
 import { Button } from "@/components/ui/button";
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -35,17 +36,17 @@ export type FileMenuActions = {
  */
 export function FileListMenu({
   files,
-  jobs,
+  work,
   actions,
   season = null,
 }: {
   files: LibraryFile_Serialize[];
-  jobs: Map<string, Job_Serialize>;
+  work: Work;
   actions: FileMenuActions;
   /** Opened on a season heading (D60). */
   season?: string | null;
 }) {
-  const menu = fileMenu(files, jobs);
+  const menu = fileMenu(files, work);
   const paths = files.map((f) => f.path);
   const single = menu.single;
   return (

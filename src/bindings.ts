@@ -380,6 +380,11 @@ export const commands = {
 	 *  when the database could not be opened at start.
 	 */
 	jobsSnapshot: (options?: InvokeOptions) => typedError<JobsSnapshot_Serialize, AppError>(__TAURI_INVOKE("jobs_snapshot", undefined, options)),
+	/**
+	 *  Where the files stand with remux and Quick-Edit, for the first render; later changes arrive
+	 *  as `WorkChanged` (D83).
+	 */
+	workView: (options?: InvokeOptions) => typedError<WorkView_Serialize, AppError>(__TAURI_INVOKE("work_view", undefined, options)),
 	/**  Cancels a queued job, or asks a running one to stop. */
 	cancelJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_job", { id }, options)),
 	/**  Queues a failed, cancelled or interrupted job again. */
@@ -433,6 +438,7 @@ export const events = {
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
 	serverStatusChanged: makeEvent<ServerStatusChanged, ServerStatusChanged>("server-status-changed"),
+	workChanged: makeEvent<WorkChanged_Serialize, WorkChanged_Deserialize>("work-changed"),
 };
 
 /* Constants */
@@ -892,6 +898,41 @@ tracks: Track_Serialize[];
 proposal: Proposal_Serialize } | { status: "failed"; error: AppError } | 
 /**  The file no longer exists at its path (found on start); it stays until the user removes it. */
 { status: "missing" };
+
+/**  Where one file stands with its remux or Quick-Edit (D27, D28). */
+export type FileWork = FileWork_Serialize | FileWork_Deserialize;
+
+/**  Where one file stands with its remux or Quick-Edit (D27, D28). */
+export type FileWork_Deserialize = 
+/**  Queued: its tracks are locked. */
+{ state: "waiting"; job: number; kind: WriteKind } | 
+/**  Being written: its tracks are locked. */
+{ state: "running"; job: number; kind: WriteKind; 
+/**  0.0 to 1.0, when known. */
+progress?: number | null; message?: string | null } | 
+/**  The last try failed or was interrupted, and the file is not done. */
+{ state: "failed"; job: number; kind: WriteKind; interrupted: boolean; error?: string | null } | 
+/**
+ *  Written and not changed since. `record` is the file list's (D27); `None` for a file no
+ *  longer listed, which counts as done while its last successful job is kept (D55).
+ */
+{ state: "done"; inPlace: boolean; record?: Remuxed_Deserialize | null };
+
+/**  Where one file stands with its remux or Quick-Edit (D27, D28). */
+export type FileWork_Serialize = 
+/**  Queued: its tracks are locked. */
+{ state: "waiting"; job: number; kind: WriteKind } | 
+/**  Being written: its tracks are locked. */
+{ state: "running"; job: number; kind: WriteKind; 
+/**  0.0 to 1.0, when known. */
+progress: number | null; message: string | null } | 
+/**  The last try failed or was interrupted, and the file is not done. */
+{ state: "failed"; job: number; kind: WriteKind; interrupted: boolean; error: string | null } | 
+/**
+ *  Written and not changed since. `record` is the file list's (D27); `None` for a file no
+ *  longer listed, which counts as done while its last successful job is kept (D55).
+ */
+{ state: "done"; inPlace: boolean; record: Remuxed_Serialize | null };
 
 /**
  *  Forced / HI guessed from a result: only a suggestion, the user decides (Part 2 checks the file
@@ -1859,6 +1900,41 @@ export type ReasonSource =
 
 /**  How the track table shows the removed tracks at first (Inventar 3.4, D32). */
 export type RemovedTracks = "expanded" | "collapsed";
+
+/**  The remux jobs that run now as one batch: those added since the oldest queued or running one. */
+export type RemuxBatch = RemuxBatch_Serialize | RemuxBatch_Deserialize;
+
+/**  The remux jobs that run now as one batch: those added since the oldest queued or running one. */
+export type RemuxBatch_Deserialize = {
+	/**  Jobs of the batch that ended (succeeded, failed, cancelled). */
+	ended: number,
+	total: number,
+	/**  0.0 to 1.0: the ended jobs plus the share of the running one. */
+	progress: number | null,
+	/**  The running job and what it does now. */
+	running?: number | null,
+	runningMessage?: string | null,
+	/**  The queued and running jobs, for "Cancel all"; newest first. */
+	active: number[],
+	/**  Every job of the batch, to tell what it did once it ended (ta_01); newest first. */
+	ids: number[],
+};
+
+/**  The remux jobs that run now as one batch: those added since the oldest queued or running one. */
+export type RemuxBatch_Serialize = {
+	/**  Jobs of the batch that ended (succeeded, failed, cancelled). */
+	ended: number,
+	total: number,
+	/**  0.0 to 1.0: the ended jobs plus the share of the running one. */
+	progress: number | null,
+	/**  The running job and what it does now. */
+	running: number | null,
+	runningMessage: string | null,
+	/**  The queued and running jobs, for "Cancel all"; newest first. */
+	active: number[],
+	/**  Every job of the batch, to tell what it did once it ended (ta_01); newest first. */
+	ids: number[],
+};
 
 export type RemuxStarted = {
 	queued: number,
@@ -2943,6 +3019,60 @@ export type VideoNaming =
 { template: string } | 
 /**  The name in the file stays. */
 "keep";
+
+/**  Where the files stand with remux and Quick-Edit (D83), after a change of the jobs or the list. */
+export type WorkChanged = WorkChanged_Serialize | WorkChanged_Deserialize;
+
+/**  Where the files stand with remux and Quick-Edit (D83), after a change of the jobs or the list. */
+export type WorkChanged_Deserialize = WorkView_Deserialize;
+
+/**  Where the files stand with remux and Quick-Edit (D83), after a change of the jobs or the list. */
+export type WorkChanged_Serialize = WorkView_Serialize;
+
+/**  One file with where it stands; files with nothing to tell are left out. */
+export type WorkFile = WorkFile_Serialize | WorkFile_Deserialize;
+
+/**  One file with where it stands; files with nothing to tell are left out. */
+export type WorkFile_Deserialize = {
+	path: string,
+	work: FileWork_Deserialize,
+};
+
+/**  One file with where it stands; files with nothing to tell are left out. */
+export type WorkFile_Serialize = {
+	path: string,
+	work: FileWork_Serialize,
+};
+
+/**  Everything about writing files the window shows (D83). */
+export type WorkView = WorkView_Serialize | WorkView_Deserialize;
+
+/**  Everything about writing files the window shows (D83). */
+export type WorkView_Deserialize = {
+	files: WorkFile_Deserialize[],
+	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
+	ready: string[],
+	/**  The files Quick-Edit can write now, in list order. */
+	quickEditable: string[],
+	batch?: RemuxBatch_Deserialize | null,
+	/**  Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51). */
+	writing: number,
+};
+
+/**  Everything about writing files the window shows (D83). */
+export type WorkView_Serialize = {
+	files: WorkFile_Serialize[],
+	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
+	ready: string[],
+	/**  The files Quick-Edit can write now, in list order. */
+	quickEditable: string[],
+	batch: RemuxBatch_Serialize | null,
+	/**  Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51). */
+	writing: number,
+};
+
+/**  Which job writes a file. */
+export type WriteKind = "remux" | "quickEdit";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

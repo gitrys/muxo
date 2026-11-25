@@ -4,8 +4,7 @@ import { isActiveExtract } from "@/lib/subtitle-extract";
  * What runs in the background and what stopped (D38): the bar at the bottom of Main shows what
  * runs, a toast tells what stopped. Derived from the jobs the backend sends, nothing kept here.
  */
-import { JOB_KINDS, type Job_Serialize } from "@/bindings";
-import { remuxBatch } from "@/lib/remux-jobs";
+import { JOB_KINDS, type Job_Serialize, type RemuxBatch_Serialize } from "@/bindings";
 import type { Notice } from "@/lib/toasts";
 
 /** The newest analysis job, if any (the backend sends jobs newest first). */
@@ -44,15 +43,15 @@ function waitingOr(job: Job_Serialize, fallback: string): string {
 }
 
 /** What runs now, in this order: remux, analysis, TMDB lookup, saving subtitles. */
-export function activities(jobs: Job_Serialize[]): Activity[] {
+export function activities(jobs: Job_Serialize[], batch: RemuxBatch_Serialize | null): Activity[] {
   const running: Activity[] = [];
-  const batch = remuxBatch(jobs);
+  // The remux batch as the backend counts it (D83).
   if (batch !== null) {
     const current = Math.min(batch.ended + 1, batch.total);
     running.push({
       key: "remux",
       label: `Remuxing ${current} of ${batch.total} ${batch.total === 1 ? "file" : "files"}`,
-      detail: batch.running?.message ?? "Waiting…",
+      detail: batch.runningMessage ?? "Waiting…",
       progress: batch.progress,
       cancel: batch.active,
     });

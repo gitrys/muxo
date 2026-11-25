@@ -12,7 +12,7 @@ import {
   Search,
   TriangleAlert,
 } from "lucide-react";
-import type { FileStatus_Serialize, Job_Serialize, LibraryFile_Serialize } from "@/bindings";
+import type { FileStatus_Serialize, FileWork_Serialize, LibraryFile_Serialize } from "@/bindings";
 import { FileListMenu, type FileMenuActions } from "@/components/file-list-menu";
 import { RemuxStateLine } from "@/components/remux-status";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -30,7 +30,7 @@ import { listStatus, totalBytes } from "@/lib/list-status";
 import { appDropZoneRef } from "@/lib/app-drag";
 import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan, type DropTarget } from "@/lib/drop-plan";
 import { isSeasonId } from "@/lib/season-subtitles";
-import { isDone, isRemuxing, remuxOf } from "@/lib/remux-jobs";
+import type { Work } from "@/lib/work";
 import { rowMenuTargets } from "@/lib/file-menu";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { formatSize } from "@/lib/folder-sidebar";
@@ -53,8 +53,8 @@ type FileListProps = {
   onRemove: (paths: string[]) => void;
   /** An analysis is running, so pending files are being analysed (else they wait for a retry). */
   analysing: boolean;
-  /** The newest remux job of each file, by path (D27). */
-  remuxJobs: Map<string, Job_Serialize>;
+  /** Where the files stand with remux and Quick-Edit, from the backend (D27, D83). */
+  work: Work;
   /** Done files are listed too (else hidden, Inventar 1.4). */
   showDone: boolean;
   onToggleShowDone: () => void;
@@ -87,7 +87,7 @@ export function FileList({
   onChange,
   onRemove,
   analysing,
-  remuxJobs,
+  work,
   showDone,
   onToggleShowDone,
   onClearDone,
@@ -130,16 +130,16 @@ export function FileList({
     });
   const listZone = dropZone({ kind: "list" });
 
-  const done = useMemo(() => files.filter((f) => isDone(f, remuxJobs.get(f.path))), [files, remuxJobs]);
+  const done = useMemo(() => files.filter((f) => work.of(f.path)?.state === "done"), [files, work]);
   // Search and hidden done files first; the chips count these, then their filter applies (D41).
   const searched = useMemo(() => {
     const hidden = showDone ? new Set<string>() : new Set(done.map((f) => f.path));
     return files.filter((f) => !hidden.has(f.path) && matchesQuery(f, query));
   }, [files, query, done, showDone]);
-  const counts = useMemo(() => filterCounts(searched, remuxJobs), [searched, remuxJobs]);
+  const counts = useMemo(() => filterCounts(searched, work), [searched, work]);
   const shown = useMemo(
-    () => searched.filter((f) => matchesFilter(f, filter, remuxJobs)),
-    [searched, filter, remuxJobs],
+    () => searched.filter((f) => matchesFilter(f, filter, work)),
+    [searched, filter, work],
   );
   const groups = useMemo(() => groupFiles(shown), [shown]);
   const searching = query.trim() !== "";
@@ -346,7 +346,7 @@ export function FileList({
     const rowZone = dropZone({
       kind: "file",
       path: file.path,
-      locked: isRemuxing(remuxOf(file, remuxJobs.get(file.path))),
+      locked: work.locked(file.path),
     });
     return (
       <li key={file.path}>
@@ -390,7 +390,7 @@ export function FileList({
               Press Delete again to remove {armed.count === 1 ? "it" : `${armed.count} files`} from the list
             </span>
           ) : (
-            <FileLine file={file} job={remuxJobs.get(file.path)} analysing={analysing} />
+            <FileLine file={file} work={work.of(file.path)} analysing={analysing} />
           )}
         </button>
       </li>
@@ -478,7 +478,7 @@ export function FileList({
           </div>
         </ContextMenuTrigger>
         {/* A file that left the list while the menu was open gets no actions. */}
-        {menuFiles.length > 0 && <FileListMenu files={menuFiles} jobs={remuxJobs} actions={menu} season={menuSeason} />}
+        {menuFiles.length > 0 && <FileListMenu files={menuFiles} work={work} actions={menu} season={menuSeason} />}
       </ContextMenu>
 
       {/* Always there with the same height, so nothing in the list moves when it changes (D38). */}
@@ -559,18 +559,17 @@ function SectionHeader({
 /** The second line of a row: the remux state of an analysed file if it has one, else its status. */
 function FileLine({
   file,
-  job,
+  work,
   analysing,
 }: {
   file: LibraryFile_Serialize;
-  job: Job_Serialize | undefined;
+  work: FileWork_Serialize | undefined;
   analysing: boolean;
 }) {
-  const remux = file.status.status === "ready" ? remuxOf(file, job) : null;
-  return remux === null ? (
+  return file.status.status !== "ready" || work === undefined ? (
     <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={tmdbUncertain(file)} />
   ) : (
-    <RemuxStateLine remux={remux} />
+    <RemuxStateLine work={work} />
   );
 }
 

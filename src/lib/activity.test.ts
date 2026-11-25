@@ -23,8 +23,8 @@ function job(id: number, kind: string, state: JobState, extra: Partial<Job_Seria
 
 describe("activities", () => {
   it("is empty while nothing runs", () => {
-    expect(activities([])).toEqual([]);
-    expect(activities([job(1, JOB_KINDS.analysis, "succeeded"), job(2, JOB_KINDS.tmdbLookup, "failed")])).toEqual([]);
+    expect(activities([], null)).toEqual([]);
+    expect(activities([job(1, JOB_KINDS.analysis, "succeeded"), job(2, JOB_KINDS.tmdbLookup, "failed")], null)).toEqual([]);
   });
 
   it("lists remux, analysis and TMDB lookup in this order, with progress and what Cancel stops", () => {
@@ -34,7 +34,9 @@ describe("activities", () => {
       job(7, JOB_KINDS.remux, "queued", { subject: "b" }),
       job(6, JOB_KINDS.remux, "running", { subject: "a", progress: 0.5, message: "Muxing" }),
     ];
-    const shown = activities(jobs);
+    // The batch as the backend counts it (D83); the remux jobs above are not counted here.
+    const batch = { ended: 0, total: 2, progress: 0.25, running: 6, runningMessage: "Muxing", active: [7, 6], ids: [7, 6] };
+    const shown = activities(jobs, batch);
     expect(shown.map((a) => a.key)).toEqual(["remux", "analysis", "tmdb"]);
     expect(shown[0]).toMatchObject({ label: "Remuxing 1 of 2 files", detail: "Muxing", progress: 0.25 });
     expect([...shown[0].cancel].sort()).toEqual([6, 7]);
@@ -49,7 +51,7 @@ describe("activities", () => {
       job(3, JOB_KINDS.subtitleExtract, "succeeded"),
       job(2, JOB_KINDS.analysis, "running"),
     ];
-    const parts = activities(jobs);
+    const parts = activities(jobs, null);
     expect(parts.map((part) => part.key)).toEqual(["analysis", "subtitles"]);
     expect(parts[1]).toEqual({
       key: "subtitles",
@@ -65,7 +67,7 @@ describe("activities", () => {
       progress: 0.3,
       message: "Installing PyTorch (CPU)… torch",
     });
-    expect(activities([running])).toEqual([
+    expect(activities([running], null)).toEqual([
       {
         key: "silero",
         label: "Setting up silero",
@@ -74,13 +76,13 @@ describe("activities", () => {
         cancel: [5],
       },
     ]);
-    expect(activities([job(6, JOB_KINDS.sileroInstall, "queued")])[0]?.detail).toBe("Waiting…");
-    expect(activities([job(7, JOB_KINDS.sileroInstall, "succeeded")])).toEqual([]);
+    expect(activities([job(6, JOB_KINDS.sileroInstall, "queued")], null)[0]?.detail).toBe("Waiting…");
+    expect(activities([job(7, JOB_KINDS.sileroInstall, "succeeded")], null)).toEqual([]);
   });
 
   it("looks only at the newest analysis", () => {
     const jobs = [job(5, JOB_KINDS.analysis, "succeeded"), job(4, JOB_KINDS.analysis, "running")];
-    expect(activities(jobs)).toEqual([]);
+    expect(activities(jobs, null)).toEqual([]);
   });
 });
 

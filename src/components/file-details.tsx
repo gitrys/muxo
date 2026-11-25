@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CircleAlert, FileQuestion, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
 import type {
   ExtractMode,
+  FileWork_Serialize,
   FlagStyle,
   HistoryState_Serialize,
   LibraryFile_Serialize,
@@ -27,7 +28,7 @@ import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan } from "@/lib/drop-pla
 import { countsLabel, keptTracks } from "@/lib/file-heading";
 import { formatSize } from "@/lib/folder-sidebar";
 import { sourceTarget } from "@/lib/reason-source";
-import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
+import { isLocked } from "@/lib/work";
 import type { HistoryAction } from "@/lib/history";
 import type { ReturnPoint } from "@/lib/linked";
 import { HI_RULES } from "@/lib/navigation";
@@ -133,8 +134,8 @@ export type FileActions = {
 
 type FileDetailsProps = {
   file: LibraryFile_Serialize | null;
-  /** Where the file stands with its remux (D27). */
-  remux: FileRemux;
+  /** Where the file stands with its remux or Quick-Edit, as the backend says (D27, D83). */
+  work: FileWork_Serialize | undefined;
   /** The TMDB match and its correction (D29, 6b). */
   tmdb: ReturnType<typeof useTmdb>;
   /** The removed tracks start collapsed (D32). */
@@ -161,7 +162,7 @@ type FileDetailsProps = {
  */
 export function FileDetails({
   file,
-  remux,
+  work,
   tmdb,
   removedCollapsed,
   flagStyle,
@@ -183,7 +184,7 @@ export function FileDetails({
       </p>
     );
   }
-  const locked = isRemuxing(remux);
+  const locked = isLocked(work);
   const kept = keptTracks(file);
   const size = formatSize(file.size);
   /** This file and a track, as the way back from a link at the track. */
@@ -218,12 +219,12 @@ export function FileDetails({
               <span className="shrink-0 text-base text-muted-foreground tabular-nums">{file.title.year}</span>
             )}
             <span className="shrink-0 self-center">
-              {remux === null ? (
+              {work === undefined ? (
                 // Without the warnings: the details say them in full, the TMDB match beside the
                 // language chip and tracks without a language above the table.
                 <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={false} quiet />
               ) : (
-                <RemuxStateLine remux={remux} />
+                <RemuxStateLine work={work} />
               )}
             </span>
           </div>
@@ -235,7 +236,7 @@ export function FileDetails({
               disabled={file.status.status !== "ready" || locked}
             >
               <Shuffle aria-hidden />
-              {remux?.kind === "done" ? "Remux again" : "Remux"}
+              {work?.state === "done" ? "Remux again" : "Remux"}
             </Button>
             {file.status.status === "ready" && (
               <QuickEditButton
@@ -314,7 +315,7 @@ export function FileDetails({
         </div>
       )}
       <FileRemuxNotice
-        remux={remux}
+        work={work}
         onCancel={actions.cancelJob}
         onRetry={actions.retryJob}
         onReveal={() => actions.revealRemuxed(file.path)}

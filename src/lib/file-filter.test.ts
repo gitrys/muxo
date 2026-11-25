@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
 import { filterCounts, matchesFilter } from "./file-filter";
+import { EMPTY_WORK_VIEW, workFrom, type Work } from "./work";
 
 type Options = {
   ready?: boolean;
@@ -40,7 +41,16 @@ function file(path: string, { ready = true, unknownLanguages = 0, blocker = "mov
   } as LibraryFile_Serialize;
 }
 
-const none = new Map();
+/** The backend's view (D83): `done` files are done, `quick` ones can be edited in place. */
+function work(done: string[] = [], quick: string[] = []): Work {
+  return workFrom({
+    ...EMPTY_WORK_VIEW,
+    files: done.map((path) => ({ path, work: { state: "done", inPlace: false, record: null } })),
+    quickEditable: quick,
+  });
+}
+
+const none = work();
 
 describe("matchesFilter", () => {
   it("Review: a kept track without a language", () => {
@@ -50,13 +60,19 @@ describe("matchesFilter", () => {
 
   it("Ready: analysed, nothing to review, not done", () => {
     expect(matchesFilter(file("a"), "ready", none)).toBe(true);
+    // A file being remuxed stays under "Ready" until it is done, as before D83.
+    const running = workFrom({
+      ...EMPTY_WORK_VIEW,
+      files: [{ path: "a", work: { state: "running", job: 1, kind: "remux", progress: 0.5, message: null } }],
+    });
+    expect(matchesFilter(file("a"), "ready", running)).toBe(true);
     expect(matchesFilter(file("b", { unknownLanguages: 1 }), "ready", none)).toBe(false);
-    expect(matchesFilter(file("c", { done: true }), "ready", none)).toBe(false);
+    expect(matchesFilter(file("c", { done: true }), "ready", work(["c"]))).toBe(false);
     expect(matchesFilter(file("d", { ready: false }), "ready", none)).toBe(false);
   });
 
   it("In place: Quick-Edit can write the proposal", () => {
-    expect(matchesFilter(file("a", { blocker: null }), "inplace", none)).toBe(true);
+    expect(matchesFilter(file("a", { blocker: null }), "inplace", work([], ["a"]))).toBe(true);
     expect(matchesFilter(file("b", { blocker: "removed" }), "inplace", none)).toBe(false);
     expect(matchesFilter(file("c", { blocker: "nothing" }), "inplace", none)).toBe(false);
   });
@@ -74,6 +90,6 @@ describe("filterCounts", () => {
       file("c", { blocker: null }),
       file("d", { ready: false }),
     ];
-    expect(filterCounts(files, none)).toEqual({ all: 4, review: 1, ready: 2, inplace: 1 });
+    expect(filterCounts(files, work([], ["c"]))).toEqual({ all: 4, review: 1, ready: 2, inplace: 1 });
   });
 });

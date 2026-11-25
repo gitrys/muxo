@@ -1,5 +1,5 @@
-import type { Job_Serialize, LibraryFile_Serialize } from "@/bindings";
-import { isQuickEdit, latestRemuxJobs, remuxOf } from "./remux-jobs";
+import type { LibraryFile_Serialize } from "@/bindings";
+import type { Work } from "./work";
 
 /**
  * What the folder sidebar shows beside a video (D55): in the file list, or done (remuxed or
@@ -21,20 +21,16 @@ export type SidebarStatus = {
  * its last successful remux or Quick-Edit job is kept (the newest 200 jobs, D36). Added subtitles
  * are found by their file name, without case, as in the old app.
  */
-export function sidebarStatus(files: readonly LibraryFile_Serialize[], jobs: Job_Serialize[]): SidebarStatus {
-  const latest = latestRemuxJobs(jobs);
+export function sidebarStatus(files: readonly LibraryFile_Serialize[], work: Work): SidebarStatus {
   const videos = new Map<string, VideoStatus>();
   const subtitles = new Map<string, string[]>();
 
-  for (const [path, job] of latest) {
-    if (job.state === "succeeded") videos.set(path, { kind: "done", inPlace: isQuickEdit(job) });
+  // Done as the backend says (D83), also for files no longer listed.
+  for (const { path, work: state } of work.view.files) {
+    if (state.state === "done") videos.set(path, { kind: "done", inPlace: state.inPlace });
   }
   for (const file of files) {
-    const remux = remuxOf(file, latest.get(file.path));
-    videos.set(
-      file.path,
-      remux?.kind === "done" ? { kind: "done", inPlace: remux.remuxed.inPlace } : { kind: "listed" },
-    );
+    if (!videos.has(file.path)) videos.set(file.path, { kind: "listed" });
     if (file.status.status !== "ready") continue;
     const title = file.title.title || file.name;
     for (const track of file.status.tracks) {

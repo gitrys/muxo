@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { Job_Serialize, LibraryFile_Serialize } from "@/bindings";
-import { describeRemuxFinished, remuxBatch } from "@/lib/remux-jobs";
+import type { Job_Serialize, LibraryFile_Serialize, RemuxBatch_Serialize } from "@/bindings";
+import { describeRemuxFinished } from "@/lib/remux-jobs";
 import { showToast } from "@/lib/toasts";
 
 /**
@@ -10,13 +10,14 @@ import { showToast } from "@/lib/toasts";
  */
 export function useRemuxFinished(
   jobs: Job_Serialize[],
+  /** The running remux batch as the backend counts it (D83). */
+  batch: RemuxBatch_Serialize | null,
   files: LibraryFile_Serialize[],
   outputDir: string | null,
   onOpen: () => void,
 ) {
   const running = useRef<number[] | null>(null);
   useEffect(() => {
-    const batch = remuxBatch(jobs);
     if (batch !== null) {
       running.current = batch.ids;
       return;
@@ -32,5 +33,5 @@ export function useRemuxFinished(
       finished.warning ? "warning" : "info",
       finished.wrote && outputDir !== null ? { label: "Open folder", run: onOpen } : undefined,
     );
-  }, [jobs, files, outputDir, onOpen]);
+  }, [jobs, batch, files, outputDir, onOpen]);
 }

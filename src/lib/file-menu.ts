@@ -1,5 +1,6 @@
-import type { Job_Serialize, LibraryFile_Serialize } from "@/bindings";
-import { isRemuxing, QUICK_EDIT_BLOCKER_TEXT, quickEditable, remuxOf } from "./remux-jobs";
+import type { LibraryFile_Serialize } from "@/bindings";
+import { QUICK_EDIT_BLOCKER_TEXT } from "./remux-jobs";
+import type { Work } from "./work";
 import type { MultiSelection } from "./selection";
 
 /**
@@ -28,10 +29,10 @@ export type FileMenu = {
   reveal: boolean;
 };
 
-export function fileMenu(files: LibraryFile_Serialize[], jobs: Map<string, Job_Serialize>): FileMenu {
-  const locked = (f: LibraryFile_Serialize) => isRemuxing(remuxOf(f, jobs.get(f.path)));
+export function fileMenu(files: LibraryFile_Serialize[], work: Work): FileMenu {
+  const locked = (f: LibraryFile_Serialize) => work.locked(f.path);
   const single = files.length === 1 ? (files[0] ?? null) : null;
-  const quickEdit = quickEditable(files, jobs).map((f) => f.path);
+  const quickEdit = files.filter((f) => work.quickEditable(f.path)).map((f) => f.path);
   return {
     single,
     count: files.length,

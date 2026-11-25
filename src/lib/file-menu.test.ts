@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Job_Serialize, LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
+import type { LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
 import { countSuffix, fileMenu, rowMenuTargets } from "./file-menu";
+import { EMPTY_WORK_VIEW, workFrom, type Work } from "./work";
 
 function pending(path: string): LibraryFile_Serialize {
   return {
@@ -41,22 +42,16 @@ function ready(path: string, editCount: number, blocker: QuickEditBlocker | null
   };
 }
 
-function running(path: string): Job_Serialize {
-  return {
-    id: 1,
-    kind: "remux-file",
-    title: `Remux ${path}`,
-    subject: path,
-    track: null,
-    state: "running",
-    progress: 0.5,
-    message: null,
-    error: null,
-    outcome: null,
-    attempts: 1,
-    createdAt: 1,
-    updatedAt: 1,
-  };
+/** The backend's view (D83): `running` files are in a remux, `quick` ones can be edited in place. */
+function work(running: string[] = [], quick: string[] = []): Work {
+  return workFrom({
+    ...EMPTY_WORK_VIEW,
+    files: running.map((path) => ({
+      path,
+      work: { state: "running", job: 1, kind: "remux", progress: 0.5, message: null },
+    })),
+    quickEditable: quick,
+  });
 }
 
 describe("rowMenuTargets", () => {
@@ -75,7 +70,7 @@ describe("rowMenuTargets", () => {
 describe("fileMenu", () => {
   it("offers each entry for the files it can act on", () => {
     const files = [ready("/a", 2, null), ready("/b", 0, "removed"), pending("/c")];
-    const menu = fileMenu(files, new Map());
+    const menu = fileMenu(files, work([], ["/a"]));
     expect(menu.single).toBeNull();
     expect(menu.count).toBe(3);
     expect(menu.remux).toEqual(["/a", "/b"]);
@@ -88,14 +83,14 @@ describe("fileMenu", () => {
   });
 
   it("leaves out a file in a remux and says why it cannot be edited in place", () => {
-    const menu = fileMenu([ready("/a", 1, null)], new Map([["/a", running("/a")]]));
+    const menu = fileMenu([ready("/a", 1, null)], work(["/a"]));
     expect(menu.single?.path).toBe("/a");
     expect(menu.remux).toEqual([]);
     expect(menu.revert).toEqual([]);
     expect(menu.addSubtitle).toBe(false);
     expect(menu.reveal).toBe(true);
     expect(menu.quickEditWhy).toBe("The file is being remuxed or edited.");
-    expect(fileMenu([ready("/b", 0, "moved")], new Map()).quickEditWhy).toBe(
+    expect(fileMenu([ready("/b", 0, "moved")], work()).quickEditWhy).toBe(
       "Tracks are reordered, which needs a remux.",
     );
   });

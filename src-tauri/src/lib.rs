@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
@@ -15,7 +15,7 @@ use muxo_core::folders::favorites::CheckedFolder;
 use muxo_core::folders::{
     self, Favorite, FavoriteListing, Favorites, FolderSidebar, FolderWatcher, Lister, TrashResult,
 };
-use muxo_core::jobs::{self, JobKind, JobManager, JobsSnapshot};
+use muxo_core::jobs::{self, Job, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
 use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot,
@@ -45,6 +45,7 @@ use muxo_core::tmdb::{
 use muxo_core::tool_install::{self, HttpTransport, OnInstalled, ToolInstallKind};
 use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
+use muxo_core::work::{self, WorkView};
 use muxo_core::{
     AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, subtitle_process,
     sync,
@@ -96,6 +97,44 @@ struct Subtitles(Option<Arc<SubtitleStore>>);
 
 /// Sends `LibraryChanged` (D36): at once for commands, at a bounded rate for background work.
 struct LibrarySender(Arc<Coalescer>);
+
+/// Sends `WorkChanged` (D83): where the files stand with being written, made from the newest jobs
+/// and the file list when it is sent. The jobs report through `jobs_changed`; the file list
+/// sends it right after itself, so the two never disagree for long.
+struct WorkSender {
+    /// The newest jobs, as the job system last reported them.
+    jobs: Mutex<Vec<Job>>,
+    library: SharedLibrary,
+    sender: OnceLock<Coalescer>,
+}
+
+type SharedWork = Arc<WorkSender>;
+
+impl WorkSender {
+    /// The view now. Takes the lock of the jobs, then that of the list, never both at once.
+    fn view(&self) -> WorkView {
+        let jobs = self
+            .jobs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        work::work_view(&jobs, library::lock(&self.library).files())
+    }
+
+    fn jobs_changed(&self, snapshot: &JobsSnapshot) {
+        *self.jobs.lock().unwrap_or_else(PoisonError::into_inner) = snapshot.jobs.clone();
+        if let Some(sender) = self.sender.get() {
+            sender.soon();
+        }
+    }
+
+    /// Sends at once; for the file list's sender, after it sent the list.
+    fn send_now(&self) {
+        if let Some(sender) = self.sender.get() {
+            sender.now();
+        }
+    }
+}
 
 /// Saves the main window's place while it is moved or resized (D32), not only when it closes.
 struct WindowSaver(Coalescer);
@@ -154,6 +193,10 @@ pub struct LibraryChanged(LibrarySnapshot);
 /// Sent after every change of a job, with all jobs.
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct JobsChanged(JobsSnapshot);
+
+/// Where the files stand with remux and Quick-Edit (D83), after a change of the jobs or the list.
+#[derive(Debug, Clone, Serialize, Type, Event)]
+pub struct WorkChanged(WorkView);
 
 /// Whether the servers are online, sent whenever one changes (D50).
 #[derive(Debug, Clone, Serialize, Type, Event)]
@@ -2571,6 +2614,8 @@ struct JobShared {
     /// Given here, not found in the app state: a job left queued by the last session can report
     /// before `setup` has stored anything.
     library_sender: Arc<Coalescer>,
+    /// Told of every change of the jobs (D83).
+    work: SharedWork,
 }
 
 fn start_jobs(
@@ -2586,7 +2631,9 @@ fn start_jobs(
         tools,
         subtitles,
         library_sender,
+        work,
     } = shared;
+    let work_for_start = Arc::clone(&work);
     let mut analyze = AnalyzeKind::new(
         Arc::clone(&library),
         Arc::clone(&tools),
@@ -2642,11 +2689,18 @@ fn start_jobs(
         )),
     ];
     let app = app.clone();
-    JobManager::start(db, kinds, move |snapshot| {
+    let manager = JobManager::start(db, kinds, move |snapshot| {
+        work.jobs_changed(&snapshot);
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
             log::warn!("Sending JobsChanged failed: {e}");
         }
-    })
+    })?;
+    // The jobs of the last session, in case the start reported none (D83).
+    match manager.snapshot() {
+        Ok(snapshot) => work_for_start.jobs_changed(&snapshot),
+        Err(e) => log::warn!("The jobs could not be read for the work state: {e}"),
+    }
+    Ok(manager)
 }
 
 /// After a tool was installed: analyses again the files that failed for a reason outside the file
@@ -2752,17 +2806,58 @@ fn start_server_monitor(app: &AppHandle, servers: &SharedServers) -> Option<Serv
 const LIBRARY_SEND_INTERVAL: Duration = Duration::from_millis(150);
 
 /// Starts the sender of the file list (D36). It reads the list itself, at the time of sending,
-/// so a newer list is never followed by an older one.
-fn library_sender(app: &AppHandle, library: &SharedLibrary) -> Result<Arc<Coalescer>, AppError> {
+/// so a newer list is never followed by an older one. Right after the list it sends where the
+/// files stand with being written (D83), which depends on the list too.
+fn library_sender(
+    app: &AppHandle,
+    library: &SharedLibrary,
+    work: &SharedWork,
+) -> Result<Arc<Coalescer>, AppError> {
     let app = app.clone();
     let library = Arc::clone(library);
+    let work = Arc::clone(work);
     let sender = Coalescer::start("library", LIBRARY_SEND_INTERVAL, move || {
         let snapshot = library::lock(&library).snapshot();
         if let Err(e) = LibraryChanged(snapshot).emit(&app) {
             log::warn!("Sending LibraryChanged failed: {e}");
         }
+        work.send_now();
     })?;
     Ok(Arc::new(sender))
+}
+
+/// Starts the sender of `WorkChanged` (D83), at most once per interval like the file list.
+fn work_sender(app: &AppHandle, library: &SharedLibrary) -> Result<SharedWork, AppError> {
+    let work = Arc::new(WorkSender {
+        jobs: Mutex::new(Vec::new()),
+        library: Arc::clone(library),
+        sender: OnceLock::new(),
+    });
+    let app = app.clone();
+    // Weak: the sender is part of `work` and must not keep it alive by itself.
+    let weak: Weak<WorkSender> = Arc::downgrade(&work);
+    let sender = Coalescer::start("work", LIBRARY_SEND_INTERVAL, move || {
+        let Some(work) = weak.upgrade() else {
+            return;
+        };
+        if let Err(e) = WorkChanged(work.view()).emit(&app) {
+            log::warn!("Sending WorkChanged failed: {e}");
+        }
+    })?;
+    if work.sender.set(sender).is_err() {
+        return Err(AppError::Internal(
+            "The sender of the work state was started twice.".to_owned(),
+        ));
+    }
+    Ok(work)
+}
+
+/// Where the files stand with remux and Quick-Edit, for the first render; later changes arrive
+/// as `WorkChanged` (D83).
+#[tauri::command]
+#[specta::specta]
+fn work_view(work: State<'_, SharedWork>) -> Result<WorkView, AppError> {
+    Ok(work.view())
 }
 
 /// For commands: sends the file list before the command returns, as the window expects (D36).
@@ -2895,6 +2990,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_log_level,
             open_log_folder,
             jobs_snapshot,
+            work_view,
             cancel_job,
             retry_job,
             install_tool,
@@ -2916,6 +3012,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .events(collect_events![
             LibraryChanged,
             JobsChanged,
+            WorkChanged,
             ServerStatusChanged,
             FolderChanged
         ])
@@ -3003,7 +3100,7 @@ pub fn run() {
             // a database.
             let subdl_secrets = || Secrets::load_for("SubDL", Box::new(KeyringStore::subdl()));
             let mut subdl_client: Option<SharedSubdl> = None;
-            let (jobs, library, sender, to_analyze, settings, tmdb_client) = match open_db() {
+            let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
                     let subdl = Subdl::new(
                         Arc::new(muxo_core::subdl::HttpTransport::default()),
@@ -3031,7 +3128,8 @@ pub fn run() {
                         Servers::in_memory()
                     });
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
-                    let sender = library_sender(handle, &library)?;
+                    let work = work_sender(handle, &library)?;
+                    let sender = library_sender(handle, &library, &work)?;
                     let tmdb_client: SharedTmdb = Arc::new(Tmdb::new(
                         Arc::new(tmdb::HttpTransport::default()),
                         Some(Arc::clone(&db)),
@@ -3052,17 +3150,28 @@ pub fn run() {
                             tools: Arc::clone(&tools),
                             subtitles: Some(store),
                             library_sender: Arc::clone(&sender),
+                            work: Arc::clone(&work),
                         },
                     );
-                    (jobs, library, sender, to_analyze, settings, tmdb_client)
+                    (
+                        jobs,
+                        library,
+                        sender,
+                        work,
+                        to_analyze,
+                        settings,
+                        tmdb_client,
+                    )
                 }
                 Err(e) => {
                     let library: SharedLibrary = Arc::new(Mutex::new(Library::unsaved(&e)));
-                    let sender = library_sender(handle, &library)?;
+                    let work = work_sender(handle, &library)?;
+                    let sender = library_sender(handle, &library, &work)?;
                     (
                         Err(e),
                         library,
                         sender,
+                        work,
                         Vec::new(),
                         Settings::in_memory(),
                         Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
@@ -3070,6 +3179,7 @@ pub fn run() {
                 }
             };
             app.manage(LibrarySender(sender));
+            app.manage::<SharedWork>(work);
             app.manage(Subtitles(subtitle_store));
             // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.

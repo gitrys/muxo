@@ -1,18 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { JOB_KINDS, type Job_Serialize, type JobState, type LibraryFile_Serialize } from "@/bindings";
+import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
 import {
   outputDirDialogStart,
   describeQuickEditStarted,
   describeRemuxFinished,
   describeRemuxStarted,
-  isDone,
-  isRemuxing,
-  latestRemuxJobs,
   needsReview,
-  quickEditable,
-  remuxBatch,
-  remuxOf,
-  writingJobs,
 } from "./remux-jobs";
 
 function job(id: number, subject: string, state: JobState, extra: Partial<Job_Serialize> = {}): Job_Serialize {
@@ -53,54 +46,6 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
 
 const done = { output: "out/a.mkv", atMs: 1, warnings: null, inPlace: false };
 
-describe("remux state of a file", () => {
-  it("takes the newest remux job of each file", () => {
-    // Newest first, as the backend sends them.
-    const jobs = [job(3, "a", "running"), job(2, "b", "failed"), job(1, "a", "succeeded")];
-    jobs.push({ ...job(0, "a", "running"), kind: "analyze-files" });
-    const latest = latestRemuxJobs(jobs);
-    expect(latest.get("a")?.id).toBe(3);
-    expect(latest.get("b")?.id).toBe(2);
-    expect(latest.size).toBe(2);
-  });
-
-  it("puts an active job first, then the record, then a failure", () => {
-    expect(remuxOf(file("a", done), job(1, "a", "queued"))?.kind).toBe("waiting");
-    expect(remuxOf(file("a", done), job(1, "a", "running"))?.kind).toBe("running");
-    expect(remuxOf(file("a", done), job(1, "a", "succeeded"))?.kind).toBe("done");
-    expect(remuxOf(file("a"), job(1, "a", "failed"))?.kind).toBe("failed");
-    expect(remuxOf(file("a"), job(1, "a", "interrupted"))?.kind).toBe("failed");
-    expect(remuxOf(file("a"), job(1, "a", "cancelled"))).toBeNull();
-    // Remuxed, then changed by hand: the record is gone and the old job no longer counts.
-    expect(remuxOf(file("a"), job(1, "a", "succeeded"))).toBeNull();
-    expect(isRemuxing(remuxOf(file("a"), job(1, "a", "queued")))).toBe(true);
-    expect(isRemuxing(remuxOf(file("a", done), undefined))).toBe(false);
-  });
-});
-
-describe("remux batch", () => {
-  it("counts the jobs since the oldest active one", () => {
-    const jobs = [
-      job(5, "c", "queued"),
-      job(4, "b", "running", { progress: 0.5 }),
-      job(3, "a", "succeeded"),
-      job(1, "old", "succeeded"),
-    ];
-    // Job 3 ended inside the batch only if it was added after the oldest active job (4).
-    const batch = remuxBatch(jobs);
-    expect(batch?.total).toBe(2);
-    expect(batch?.ended).toBe(0);
-    expect(batch?.progress).toBe(0.25);
-    expect(batch?.running?.id).toBe(4);
-    expect(batch?.active).toEqual([5, 4]);
-    expect(batch?.ids).toEqual([5, 4]);
-
-    const later = remuxBatch([job(6, "d", "running", { progress: 0 }), job(5, "c", "succeeded", { createdAt: 6 })]);
-    expect(later?.total).toBe(2);
-    expect(later?.ended).toBe(1);
-    expect(remuxBatch([job(1, "a", "succeeded")])).toBeNull();
-  });
-});
 
 describe("remux start message", () => {
   it("says what was queued and what was skipped", () => {
@@ -139,13 +84,6 @@ function ready(
 }
 
 describe("done and review", () => {
-  it("counts a file as done only while it is not in a remux again", () => {
-    expect(isDone(file("a", done), job(1, "a", "succeeded"))).toBe(true);
-    expect(isDone(file("a", done), undefined)).toBe(true);
-    expect(isDone(file("a", done), job(2, "a", "running"))).toBe(false);
-    expect(isDone(file("a"), job(1, "a", "succeeded"))).toBe(false);
-  });
-
   it("asks for a review when a kept track has no language", () => {
     expect(needsReview(ready("a", [3]))).toBe(true);
     expect(needsReview(ready("a", []))).toBe(false);
@@ -204,35 +142,11 @@ describe("remux end message", () => {
 });
 
 describe("quick edit", () => {
-  it("counts Quick-Edit jobs as the file's newest write", () => {
-    const jobs = [{ ...job(2, "a", "running"), kind: "quick-edit-file" }, job(1, "a", "succeeded")];
-    expect(latestRemuxJobs(jobs).get("a")?.kind).toBe("quick-edit-file");
-  });
-
-  it("offers only analysed, possible files that are not busy", () => {
-    const files = [ready("a", [], null), ready("b", [], "removed"), ready("c", [], null), file("d")];
-    const busy = new Map([["c", { ...job(3, "c", "queued"), kind: "quick-edit-file" }]]);
-    expect(quickEditable(files, busy).map((f) => f.path)).toEqual(["a"]);
-  });
-
   it("says what was queued and what was skipped", () => {
     expect(describeQuickEditStarted({ queued: 1, skipped: [] })).toBe("Editing 1 file in place.");
     expect(
       describeQuickEditStarted({ queued: 0, skipped: [{ name: "b.mkv", reason: "tracks are removed, which needs a remux" }] }),
     ).toBe("1 skipped: b.mkv (tracks are removed, which needs a remux).");
-  });
-});
-
-describe("writing jobs", () => {
-  it("counts queued and running remux and Quick-Edit jobs, nothing else", () => {
-    const jobs = [
-      job(1, "/a.mkv", "running"),
-      job(2, "/b.mkv", "queued", { kind: JOB_KINDS.quickEdit }),
-      job(3, "/c.mkv", "succeeded"),
-      job(4, "/d.mkv", "running", { kind: JOB_KINDS.analysis }),
-    ];
-    expect(writingJobs(jobs)).toBe(2);
-    expect(writingJobs([])).toBe(0);
   });
 });
 

@@ -36,6 +36,7 @@ import { useNotice } from "@/hooks/use-notice";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
 import { useRemuxFinished } from "@/hooks/use-remux-finished";
+import { useWork } from "@/hooks/use-work";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useServers } from "@/hooks/use-servers";
@@ -70,7 +71,6 @@ import { useMouseHistory } from "@/hooks/use-mouse-history";
 import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
-import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf, writingJobs } from "@/lib/remux-jobs";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
@@ -148,6 +148,8 @@ export default function App() {
   const drop = useFileDrop(addDropped);
   const tools = useTools();
   const jobs = useJobs();
+  // Where the files stand with remux and Quick-Edit, as the backend decides it (D83).
+  const work = useWork();
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const rules = useRules();
   const tmdb = useTmdb();
@@ -171,7 +173,7 @@ export default function App() {
   const remux = useRemux();
   const { openOutputDir } = remux;
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
-  useRemuxFinished(jobs.jobs, files, remux.outputDir, openOutput);
+  useRemuxFinished(jobs.jobs, work.view.batch, files, remux.outputDir, openOutput);
   useSubtitleSaved(jobs.jobs);
   useSubtitlesProcessed(jobs.jobs);
   // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
@@ -186,16 +188,12 @@ export default function App() {
   const [showDone, setShowDone] = useState(false);
   // The quick filter of the file list (D41).
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
-  const remuxJobs = useMemo(() => latestRemuxJobs(jobs.jobs), [jobs.jobs]);
   // Marks in the folder sidebar: in the list, done, already added (D55).
-  const entryStatuses = useMemo(() => sidebarStatus(files, jobs.jobs), [files, jobs.jobs]);
-  const remuxOfFile = (file: LibraryFile_Serialize) => remuxOf(file, remuxJobs.get(file.path));
-  // What the remux button takes: the selected files, else every file that is ready.
+  const entryStatuses = useMemo(() => sidebarStatus(files, work), [files, work]);
+  const isLocked = (file: LibraryFile_Serialize) => work.locked(file.path);
+  // What the remux button takes: the selected files, else every file the backend calls ready.
   const remuxSelected = selection.ids.size > 1;
-  const remuxTargets = remuxSelected
-    ? files.filter((f) => selection.ids.has(f.path))
-    : files.filter((f) => f.status.status === "ready" && f.remuxed === null && !isRemuxing(remuxOfFile(f)));
-  const remuxCount = remuxSelected ? selection.ids.size : remuxTargets.length;
+  const remuxCount = remuxSelected ? selection.ids.size : work.view.ready.length;
   // A drop from the folder sidebar (D43): videos and folders into the list, subtitles to the file.
   const applyDrop = (plan: DropPlan) => {
     if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
@@ -205,7 +203,7 @@ export default function App() {
   // Subtitles for the episodes of a season, assigned in a dialog (D60).
   const [seasonAdd, setSeasonAdd] = useState<{ season: Season; subtitles: string[] } | null>(null);
   function openSeasonAdd(seasonId: string, subtitles: string[]) {
-    const season = findSeason(files, seasonId, (f) => isRemuxing(remuxOfFile(f)));
+    const season = findSeason(files, seasonId, (f) => isLocked(f));
     if (season !== null && subtitles.length > 0) setSeasonAdd({ season, subtitles });
   }
   // The file whose changes go to files with the same tracks (D62); null while its dialog is closed.
@@ -213,7 +211,7 @@ export default function App() {
   const applySource = applyFrom === null ? null : (files.find((f) => f.path === applyFrom) ?? null);
   // The folder sidebar adds without dragging (D44): menu, Enter, Alt+Enter, "Add this folder".
   const sidebarTargets: SidebarTargets = {
-    files: files.map((f) => ({ path: f.path, name: f.name, locked: isRemuxing(remuxOfFile(f)) })),
+    files: files.map((f) => ({ path: f.path, name: f.name, locked: isLocked(f) })),
     openFile: view === "files" && !remuxSelected && selected !== null ? selected.path : null,
     addToList: (paths) => void addPaths(paths).then(showAdded),
     addSubtitles: (file, subtitles) => void library.addSubtitleFiles(file, subtitles),
@@ -466,7 +464,7 @@ export default function App() {
           )}
           <ServerMenu
             servers={servers}
-            writing={writingJobs(jobs.jobs)}
+            writing={work.view.writing}
             onOpenSettings={() => jump({ tab: "settings", page: "servers", anchor: SERVER_LIST })}
           />
           <ThemeToggle appearance={appearance} />
@@ -584,7 +582,7 @@ export default function App() {
             onChange={changeSelection}
             onRemove={(paths) => void library.removeFiles(paths)}
             analysing={analysing}
-            remuxJobs={remuxJobs}
+            work={work}
             showDone={showDone}
             onToggleShowDone={() => setShowDone((shown) => !shown)}
             onClearDone={(paths) => void library.clearDone(paths)}
@@ -625,7 +623,7 @@ export default function App() {
             <ApplyEditsDialog
               source={applySource}
               files={files}
-              isLocked={(f) => isRemuxing(remuxOfFile(f))}
+              isLocked={(f) => isLocked(f)}
               onCancel={() => setApplyFrom(null)}
               onApply={(targets) => {
                 setApplyFrom(null);
@@ -706,10 +704,7 @@ export default function App() {
               files={files}
               jobs={jobs.jobs}
               batch={subtitleBatch}
-              isLocked={(path) => {
-                const file = files.find((f) => f.path === path);
-                return file !== undefined && isRemuxing(remuxOfFile(file));
-              }}
+              isLocked={work.locked}
               playBlocked={
                 tools.status === null || tools.status.mpv.state.kind === "found" ? null : "mpv was not found (Settings › Tools)"
               }
@@ -767,7 +762,7 @@ export default function App() {
               quickLanguages={quickLanguages}
               onSetOriginal={(language) => library.setOriginalLanguage([...selection.ids], language)}
               onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
-              quickEditCount={quickEditable(files.filter((file) => selection.ids.has(file.path)), remuxJobs).length}
+              quickEditCount={work.view.quickEditable.filter((path) => selection.ids.has(path)).length}
               onQuickEdit={() => void remux.quickEdit([...selection.ids])}
               onRemove={() => void library.removeFiles([...selection.ids])}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
@@ -775,7 +770,7 @@ export default function App() {
           ) : (
             <FileDetails
               file={selected}
-              remux={selected === null ? null : remuxOfFile(selected)}
+              work={selected === null ? undefined : work.of(selected.path)}
               tmdb={tmdb}
               removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
               flagStyle={appearance.appearance?.flagStyle ?? "letters"}
@@ -804,7 +799,7 @@ export default function App() {
           onChooseOutputDir={() => void remux.chooseOutputDir(selected?.path ?? null)}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
-          activities={activities(jobs.jobs)}
+          activities={activities(jobs.jobs, work.view.batch)}
           onCancel={(id) => void jobs.cancelJob(id)}
         />
       )}
@@ -813,7 +808,7 @@ export default function App() {
           subtitles={assigning}
           videos={files
             .filter((f) => f.status.status === "ready")
-            .map((f) => ({ path: f.path, name: f.name, locked: isRemuxing(remuxOfFile(f)) }))}
+            .map((f) => ({ path: f.path, name: f.name, locked: isLocked(f) }))}
           onCancel={() => setAssigning(null)}
           onAdd={(groups) => {
             setAssigning(null);

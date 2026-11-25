@@ -15,7 +15,7 @@ use muxo_core::db::Db;
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
 use muxo_core::library::{self, Library};
 use muxo_core::remux::{self, RemuxKind, RemuxParams};
-use muxo_core::{AppError, mkvmerge, platform};
+use muxo_core::{AppError, mkvmerge, platform, work};
 use serde_json::Value;
 
 struct TempDir(PathBuf);
@@ -95,6 +95,13 @@ fn all_ended(snapshot: &JobsSnapshot) -> bool {
         .all(|j| !matches!(j.state, JobState::Queued | JobState::Running))
 }
 
+/// "Remux all ready" takes exactly the files the window counts as ready (D83): both use one rule.
+fn assert_same_ready(jobs: &JobManager, library: &std::sync::Mutex<Library>) {
+    let guard = library::lock(library);
+    let view = work::work_view(&jobs.snapshot().unwrap().jobs, guard.files());
+    assert_eq!(view.ready, remux::ready_to_remux(jobs, &guard).unwrap());
+}
+
 #[test]
 fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
     let dir = TempDir::new("remux-job");
@@ -112,6 +119,7 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
         remux::ready_to_remux(&jobs, &library::lock(&library)).unwrap(),
         std::slice::from_ref(&film)
     );
+    assert_same_ready(&jobs, &library);
     let started = remux::enqueue_remux(
         &jobs,
         &library::lock(&library),
@@ -149,6 +157,7 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
             .unwrap()
             .is_empty()
     );
+    assert_same_ready(&jobs, &library);
     remux::enqueue_remux(
         &jobs,
         &library::lock(&library),
@@ -212,6 +221,7 @@ fn changes_are_locked_while_a_file_is_remuxed() {
             .unwrap()
             .is_empty()
     );
+    assert_same_ready(&jobs, &library);
 
     let id = jobs.snapshot().unwrap().jobs[0].id;
     jobs.cancel(id).unwrap();

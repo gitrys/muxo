@@ -14,7 +14,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::jobs::{JobContext, JobKind, JobManager};
-use crate::library::{self, FileStatus, Library, LibrarySnapshot};
+use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::platform;
 use crate::proposal::{Proposal, TrackProposal};
@@ -452,14 +452,18 @@ pub struct RemuxStarted {
 pub fn ready_to_remux(jobs: &JobManager, library: &Library) -> Result<Vec<String>, AppError> {
     let mut ready = Vec::new();
     for file in library.files() {
-        if matches!(file.status, FileStatus::Ready { .. })
-            && file.remuxed.is_none()
-            && busy_reason(jobs, &file.path)?.is_none()
-        {
+        // Asked only for analysed, not remuxed files: each check reads the database.
+        if ready_for_remux(file, false) && busy_reason(jobs, &file.path)?.is_none() {
             ready.push(file.path.clone());
         }
     }
     Ok(ready)
+}
+
+/// The one rule for "ready to remux" (D83): analysed, not remuxed yet, and not `busy` with a
+/// remux or Quick-Edit. Used by "Remux all ready" and by the count the window shows.
+pub fn ready_for_remux(file: &LibraryFile, busy: bool) -> bool {
+    !busy && matches!(file.status, FileStatus::Ready { .. }) && file.remuxed.is_none()
 }
 
 /// Queues one `remux-file` job per file of `paths` into `output_dir`. Files that are not listed,

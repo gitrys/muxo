@@ -1249,3 +1249,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Tests: Ergebnis gespeichert und nach Neustart gelesen, Retry leert es, unlesbares Ergebnis, Migration alter Zeilen (`core/tests/jobs.rs`); Stapel und einzelner Sync (`subtitle_process.rs`), Extract als Job (`extract.rs`); im Fenster gilt eine Meldung „Not applied“ ohne Feld nicht mehr als abgelehnt.
   - Ältere Muxo-Versionen öffnen die Datenbank nicht mehr (Schema `jobs` v4 ist neuer, wie bei jeder Migration).
+
+## D83 – Den Remux-Stand bestimmt das Backend (Audit Frontend-Logik, A3 Remux)
+
+*2026-11-25*
+
+- **Anlass:** Audit `audit/2026-11-25_frontend-logik.md`, Punkt A3 (Teil Remux): Das Fenster bestimmte aus Jobs und Liste selbst, wo eine Datei mit Remux und Quick-Edit steht (`latestRemuxJobs`, `remuxOf`, `isRemuxing`, `isDone`), den laufenden Remux-Lauf (`remuxBatch`), die Zahl für „Remux N ready“ (`App.tsx`, dieselbe Regel wie `remux::ready_to_remux`), welche Dateien Quick-Edit schreiben kann (`quickEditable`) und wie viele Jobs gerade schreiben (`writingJobs`). Anlass war der Plan für den Fortschritt in der Taskleiste, der den Lauf sonst ein zweites Mal hätte rechnen müssen.
+- **Entscheidung:**
+  - `core/src/work.rs`: `work_view(jobs, files) -> WorkView` mit `files` (je Datei `FileWork`: `Waiting`, `Running` mit Fortschritt und Meldung, `Failed` mit Fehler und „unterbrochen“, `Done` mit dem Eintrag der Liste; Art Remux oder Quick-Edit, Job-ID), `ready`, `quickEditable`, `batch` (`RemuxBatch`) und `writing`. Vorrang wie bisher: Ein wartender oder laufender Job gewinnt, dann „erledigt“, dann ein fehlgeschlagener Versuch. Eine Datei, die nicht mehr in der Liste ist, gilt als erledigt, solange ihr letzter erfolgreicher Job gespeichert ist (D55).
+  - **Eine Regel „bereit“:** `remux::ready_for_remux(file, busy)` gilt für „Remux all ready“ und für die Zahl im Fenster.
+  - **Eigenes Event:** `WorkChanged(WorkView)` über einen eigenen `Coalescer` (höchstens alle 150 ms wie die Liste) und das Command `work_view` für das erste Bild. Angestoßen von jeder Job-Änderung (der Callback merkt sich die Jobs) und direkt nach jedem `LibraryChanged`, also auch, wenn eine Änderung von Hand „Done“ wegnimmt. Der Sender liest erst die gemerkten Jobs, dann die Liste, nie beide Locks zugleich.
+  - Das Fenster liest nur noch nach (`src/lib/work.ts`: `of`, `locked`, `quickEditable`). Gelöscht: `latestRemuxJobs`, `remuxOf`, `isRemuxing`, `isDone`, `remuxBatch`, `quickEditable`, `writingJobs`. Die Formulierung der Meldungen (`describeRemuxFinished` u. a.) bleibt im Fenster.
+- **Begründung:** D7. Die Regeln standen teils doppelt (`ready_to_remux`, Sperre über `busy_reason`). Danach kann der Fortschritt in der Taskleiste `WorkView.batch` im selben Sender lesen, ohne eigene Rechnung.
+- **Folgen:**
+  - Der Fortschritt in Zeile, Details und Banner kommt gebündelt höchstens alle 150 ms statt bei jedem Prozent.
+  - Der Schnellfilter „Ready“ zeigt eine Datei im Remux weiter (wie vorher); nur „erledigt“ kommt jetzt aus dem Backend.
+  - Tests: die Fälle aus `remux-jobs.test.ts` als Unit-Tests in `work.rs`; `remux_job.rs` prüft an drei Stellen, dass `WorkView.ready` gleich `ready_to_remux` ist.
+  - Offen aus A3 (eigener Plan): Fähigkeiten im Kontextmenü (`fileMenu`), `needsReview`, Untertitel in der Seitenleiste, Aktivitäten außer Remux, Installationsstand, `pendingUpdate`, `languageSource`.

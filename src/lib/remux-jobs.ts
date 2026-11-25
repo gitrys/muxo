@@ -1,92 +1,5 @@
-import {
-  JOB_KINDS,
-  type Job_Serialize,
-  type LibraryFile_Serialize,
-  type QuickEditBlocker,
-  type RemuxStarted,
-  type Remuxed_Serialize,
-} from "@/bindings";
+import type { Job_Serialize, LibraryFile_Serialize, QuickEditBlocker, RemuxStarted } from "@/bindings";
 import { tmdbUncertain } from "./tmdb-match";
-
-/** True for a Quick-Edit job, false for a remux. */
-export function isQuickEdit(job: Job_Serialize): boolean {
-  return job.kind === JOB_KINDS.quickEdit;
-}
-
-/**
- * The newest remux or Quick-Edit job of each file, by path (the backend sends jobs newest
- * first). The two exclude each other, so the newest one says where the file stands.
- */
-export function latestRemuxJobs(jobs: Job_Serialize[]): Map<string, Job_Serialize> {
-  const latest = new Map<string, Job_Serialize>();
-  for (const job of jobs) {
-    const writes = job.kind === JOB_KINDS.remux || job.kind === JOB_KINDS.quickEdit;
-    if (writes && job.subject !== null && !latest.has(job.subject)) {
-      latest.set(job.subject, job);
-    }
-  }
-  return latest;
-}
-
-/** Where a file stands with its remux or Quick-Edit (D27, D28). */
-export type FileRemux =
-  | { kind: "waiting"; job: Job_Serialize }
-  | { kind: "running"; job: Job_Serialize }
-  | { kind: "failed"; job: Job_Serialize }
-  | { kind: "done"; remuxed: Remuxed_Serialize }
-  | null;
-
-/**
- * A queued or running job wins; then the record of a finished remux; then a failed or
- * interrupted last try. A cancelled try, or a failure followed by a change by hand (the file is
- * neither done nor in remux then), shows nothing.
- */
-export function remuxOf(file: LibraryFile_Serialize, job: Job_Serialize | undefined): FileRemux {
-  if (job?.state === "queued") return { kind: "waiting", job };
-  if (job?.state === "running") return { kind: "running", job };
-  if (file.remuxed !== null) return { kind: "done", remuxed: file.remuxed };
-  if (job !== undefined && (job.state === "failed" || job.state === "interrupted")) {
-    return { kind: "failed", job };
-  }
-  return null;
-}
-
-/** True while the file waits for or is in a remux: its tracks are locked then. */
-export function isRemuxing(remux: FileRemux): boolean {
-  return remux !== null && (remux.kind === "waiting" || remux.kind === "running");
-}
-
-/** The remux jobs that run now as one batch: since the oldest queued or running one was added. */
-export type RemuxBatch = {
-  /** Jobs of the batch that ended (succeeded, failed, cancelled). */
-  ended: number;
-  total: number;
-  /** 0 to 1: ended jobs plus the share of the running one. */
-  progress: number;
-  running: Job_Serialize | undefined;
-  /** Ids of the queued and running jobs, for "Cancel all". */
-  active: number[];
-  /** Ids of every job of the batch, to tell what it did once it ended (ta_01). */
-  ids: number[];
-};
-
-export function remuxBatch(jobs: Job_Serialize[]): RemuxBatch | null {
-  const remuxes = jobs.filter((job) => job.kind === JOB_KINDS.remux);
-  const active = remuxes.filter((job) => job.state === "queued" || job.state === "running");
-  if (active.length === 0) return null;
-  const since = Math.min(...active.map((job) => job.createdAt ?? 0));
-  const batch = remuxes.filter((job) => (job.createdAt ?? 0) >= since);
-  const running = active.find((job) => job.state === "running");
-  const ended = batch.length - active.length;
-  return {
-    ended,
-    total: batch.length,
-    progress: (ended + (running?.progress ?? 0)) / batch.length,
-    running,
-    active: active.map((job) => job.id),
-    ids: batch.map((job) => job.id),
-  };
-}
 
 /** What an ended remux batch did, for the message at its end (ta_01). */
 export type RemuxFinished = {
@@ -156,11 +69,6 @@ export function describeRemuxStarted(result: RemuxStarted): string {
   return parts.length === 0 ? "No file is ready to remux." : parts.join(" ");
 }
 
-/** True if the file is remuxed and not in a remux again: it counts as done (Inventar 1.4). */
-export function isDone(file: LibraryFile_Serialize, job: Job_Serialize | undefined): boolean {
-  return remuxOf(file, job)?.kind === "done";
-}
-
 /**
  * True if the file is worth a look before the remux (ta_01): a kept audio or subtitle track has
  * no language (Inventar 6.6), or TMDB's match is uncertain (its original language decides the
@@ -184,16 +92,6 @@ export function describeQuickEditStarted(result: RemuxStarted): string {
   return parts.length === 0 ? "No file can be edited in place." : parts.join(" ");
 }
 
-/** The files of a list Quick-Edit can write now: analysed, possible by the proposal, not busy. */
-export function quickEditable(files: LibraryFile_Serialize[], jobs: Map<string, Job_Serialize>): LibraryFile_Serialize[] {
-  return files.filter(
-    (f) =>
-      f.status.status === "ready" &&
-      f.status.proposal.quickEdit.blocker === null &&
-      !isRemuxing(remuxOf(f, jobs.get(f.path))),
-  );
-}
-
 /** Why Quick-Edit cannot write the proposal, for the button's explanation. */
 export const QUICK_EDIT_BLOCKER_TEXT: Record<QuickEditBlocker, string> = {
   external: "Subtitle files are added, which needs a remux.",
@@ -201,15 +99,6 @@ export const QUICK_EDIT_BLOCKER_TEXT: Record<QuickEditBlocker, string> = {
   moved: "Tracks are reordered, which needs a remux.",
   nothing: "Nothing to change: the file already has these values.",
 };
-
-/** How many remux or Quick-Edit jobs are queued or running: writing files (asked before a suspend, D51). */
-export function writingJobs(jobs: Job_Serialize[]): number {
-  return jobs.filter(
-    (job) =>
-      (job.kind === JOB_KINDS.remux || job.kind === JOB_KINDS.quickEdit) &&
-      (job.state === "queued" || job.state === "running"),
-  ).length;
-}
 
 /**
  * Where the dialog for the output folder starts (ta_01 point 7, #8): in the output folder chosen
