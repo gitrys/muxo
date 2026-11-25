@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AudioWaveform, ChevronDown, CircleAlert, Eraser, X } from "lucide-react";
+import { AudioWaveform, ChevronDown, CircleAlert, Eraser } from "lucide-react";
 import {
   commands,
   type HiRuleCount,
@@ -7,7 +7,6 @@ import {
   type SubtitleTools_Serialize,
   type SubtitleToolsTab,
 } from "@/bindings";
-import { Button } from "@/components/ui/button";
 import { HiRulesSections } from "@/components/settings/subtitle-files-settings";
 import { SyncSettings, type SyncSettingsState } from "@/components/settings/sync-settings";
 import { useBackendValue } from "@/hooks/use-backend-value";
@@ -95,7 +94,8 @@ export function SubtitleToolsChips({
             aria-expanded={open}
             aria-controls={PANEL_ID}
             aria-label={`${tab.label} settings: ${values[tab.value]}`}
-            title={open ? `Close the ${tab.label} settings` : `Show the ${tab.label} settings`}
+            // The panel has no head of its own (D93 addendum): what it would say is here.
+            title={`${open ? "Close" : "Show"} the ${tab.label} settings. Saved right away, the same as in Settings › Subtitle files; a Process already started keeps the settings it started with.`}
             onClick={() => onChange(open ? { ...tools, open: false } : { open: true, tab: tab.value })}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
@@ -120,39 +120,22 @@ export function SubtitleToolsChips({
 /**
  * The panel below the toolbar (D93): the HI rules or the sync settings, the same building blocks
  * and values as Settings › Subtitle files, saved on each change. At most 45 % of the window high,
- * so the table stays in sight; it scrolls itself. Nothing while closed.
+ * so the table stays in sight; it scrolls itself. Nothing while closed. No head of its own: the
+ * chips open, switch and close it (D93 addendum).
  */
 export function SubtitleToolsPanel({
   tools,
-  onChange,
   files,
   sync,
 }: {
   tools: SubtitleTools_Serialize;
-  onChange: (next: SubtitleTools_Serialize) => void;
   files: SubtitleFiles;
   sync: SyncSettingsState;
 }) {
   if (!tools.open) return null;
+  const label = TABS.find((tab) => tab.value === tools.tab)?.label ?? "Tool";
   return (
-    <section id={PANEL_ID} aria-label="Subtitle tool settings" className="flex shrink-0 flex-col border-b bg-background">
-      {/* The chips switch the tool; the head only names it (D93 addendum). */}
-      <div className="flex flex-wrap items-center gap-3 border-b px-4 py-1.5">
-        <h2 className="text-sm font-semibold">{TABS.find((tab) => tab.value === tools.tab)?.label}</h2>
-        <span className="ml-auto text-xs text-muted-foreground">
-          Saved right away, the same as in Settings › Subtitle files. A Process already started keeps the settings it
-          started with.
-        </span>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Close the tool settings"
-          title="Close"
-          onClick={() => onChange({ ...tools, open: false })}
-        >
-          <X aria-hidden />
-        </Button>
-      </div>
+    <section id={PANEL_ID} aria-label={`${label} settings`} className="flex shrink-0 flex-col border-b bg-background">
       {/* `relative`: the `sr-only` text of a changed-value dot is clipped in here, not by the tab
           around it (observation after D68/D69 addenda). */}
       <div className="relative max-h-[45vh] min-w-0 overflow-y-auto p-4">

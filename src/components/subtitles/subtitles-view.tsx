@@ -408,7 +408,7 @@ export function SubtitlesView({
         </div>
       </div>
 
-      <SubtitleToolsPanel tools={toolsPanel.tools} onChange={toolsPanel.set} files={subtitleFiles} sync={sync} />
+      <SubtitleToolsPanel tools={toolsPanel.tools} files={subtitleFiles} sync={sync} />
 
       {shownError && (
         <div role="alert" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">
