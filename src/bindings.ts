@@ -1794,8 +1794,16 @@ export type Naming = {
 	subtitles: SubtitleTemplates,
 	/**  Channel count → label ("6" → "5.1"); other counts show as "N ch". */
 	channels: ([number, string])[],
-	/**  mkvmerge's codec name → label ("AC-3" → "AC3"); other codecs keep mkvmerge's name. */
-	codecs: ([string, string])[],
+	/**
+	 *  mkvmerge's name of a video codec → label ("HEVC/H.265/MPEG-H" → "HEVC"); other video
+	 *  codecs keep mkvmerge's name (D92).
+	 */
+	videoCodecs: ([string, string])[],
+	/**
+	 *  mkvmerge's name of an audio codec → label ("AC-3" → "AC3"); other audio codecs keep
+	 *  mkvmerge's name (D92).
+	 */
+	audioCodecs: ([string, string])[],
 };
 
 export type OptionChoice = {

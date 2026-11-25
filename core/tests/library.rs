@@ -1074,6 +1074,37 @@ fn saved_rules_from_before_one_format_list_keep_their_format_order() {
 }
 
 #[test]
+fn saved_rules_with_one_codec_list_are_read_with_two() {
+    let dir = TempDir::new("library-rules-codecs");
+    let db = open(&dir.0);
+    // Saved before D92: one list of codec names for video and audio.
+    let mut old = serde_json::to_value(RuleSet::default()).unwrap();
+    let naming = old["naming"].as_object_mut().unwrap();
+    naming.remove("videoCodecs");
+    naming.remove("audioCodecs");
+    naming.insert(
+        "codecs".to_owned(),
+        serde_json::json!([["AC-3", "DD"], ["HEVC/H.265/MPEG-H", "HEVC"]]),
+    );
+    let stored = old.to_string();
+    db.write(|t| t.execute("INSERT INTO rules (id, rule_set) VALUES (1, ?1)", [&stored]))
+        .unwrap();
+
+    let (library, _) = Library::load(db).unwrap();
+    assert_eq!(
+        library.snapshot().rules_notice,
+        None,
+        "old rules are read, not refused"
+    );
+    let naming = &library.rules().naming;
+    assert_eq!(
+        naming.video_codecs,
+        [("HEVC/H.265/MPEG-H".to_owned(), "HEVC".to_owned())]
+    );
+    assert_eq!(naming.audio_codecs, [("AC-3".to_owned(), "DD".to_owned())]);
+}
+
+#[test]
 fn seen_values_without_a_name_are_noted_once_and_kept() {
     let dir = TempDir::new("library-seen");
     let files = media(&dir.0);

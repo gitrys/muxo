@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowRight, CircleAlert } from "lucide-react";
 import type { Naming, SubtitleTemplates } from "@/bindings";
 import { useNamePreview } from "@/hooks/use-name-preview";
@@ -147,35 +147,89 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Codec names" disabled={disabled} onReset={resetOf("codecs")}>
-        <p className="py-3 text-xs text-muted-foreground">
-          What {"{codec}"} and the track table (under “Type”) show: the codec as mkvmerge reports it (in the tooltip there) and its name.
-          Codecs not listed keep mkvmerge’s name.
-        </p>
-        <div className="flex flex-wrap items-start gap-x-10">
-          <PairTable
-            rows={naming.codecs}
-            label="Codec names"
-            from={{ header: "mkvmerge codec", placeholder: "e.g. E-AC-3", width: "w-48" }}
-            to={{ header: "Name", placeholder: "e.g. EAC3", width: "w-32" }}
-            addLabel="Add codec name"
-            emptyRow={["", ""]}
-            renderFrom={textFrom(disabled)}
-            disabled={disabled}
-            onChange={(codecs) => setNaming({ codecs })}
-          />
-          <SeenWithoutName
-            items={unnamedCodecs(seen.values, naming.codecs, ["audio", "video"])}
-            what="audio and video codec"
-            anySeen={seen.values.length > 0}
-            error={seen.error}
-            disabled={disabled}
-            onAdd={(value) => setNaming({ codecs: [...naming.codecs, [value, ""]] })}
-            onForget={seen.forget}
-          />
-        </div>
-      </SettingsSection>
+      {/* One list per kind (D92): a name for a video codec never applies to audio, and back. */}
+      <CodecNames
+        kind="video"
+        rows={naming.videoCodecs}
+        intro={
+          <>
+            What the track table shows under “Type” for a video track: the codec as mkvmerge reports it (in the tooltip
+            there) and its name. Video codecs not listed keep mkvmerge’s name.
+          </>
+        }
+        placeholders={["e.g. HEVC/H.265/MPEG-H", "e.g. HEVC"]}
+        seen={seen}
+        disabled={disabled}
+        onReset={resetOf("videoCodecs")}
+        onChange={(videoCodecs) => setNaming({ videoCodecs })}
+      />
+      <CodecNames
+        kind="audio"
+        rows={naming.audioCodecs}
+        intro={
+          <>
+            What {"{codec}"} and the track table (under “Type”) show for an audio track: the codec as mkvmerge reports it
+            (in the tooltip there) and its name. Audio codecs not listed keep mkvmerge’s name.
+          </>
+        }
+        placeholders={["e.g. E-AC-3", "e.g. EAC3"]}
+        seen={seen}
+        disabled={disabled}
+        onReset={resetOf("audioCodecs")}
+        onChange={(audioCodecs) => setNaming({ audioCodecs })}
+      />
     </div>
+  );
+}
+
+/** The names of one kind's codecs (D92), with the codecs of that kind seen without a name (D46). */
+function CodecNames({
+  kind,
+  rows,
+  intro,
+  placeholders,
+  seen,
+  disabled,
+  onReset,
+  onChange,
+}: {
+  kind: "video" | "audio";
+  rows: [string, string][];
+  intro: ReactNode;
+  /** For the codec and the name of an empty row. */
+  placeholders: [string, string];
+  seen: ReturnType<typeof useSeenValues>;
+  disabled: boolean;
+  onReset: (() => void) | null;
+  onChange: (rows: [string, string][]) => void;
+}) {
+  const title = kind === "video" ? "Video codec names" : "Audio codec names";
+  return (
+    <SettingsSection title={title} disabled={disabled} onReset={onReset}>
+      <p className="py-3 text-xs text-muted-foreground">{intro}</p>
+      <div className="flex flex-wrap items-start gap-x-10">
+        <PairTable
+          rows={rows}
+          label={title}
+          from={{ header: "mkvmerge codec", placeholder: placeholders[0], width: "w-48" }}
+          to={{ header: "Name", placeholder: placeholders[1], width: "w-32" }}
+          addLabel={`Add ${kind} codec name`}
+          emptyRow={["", ""]}
+          renderFrom={textFrom(disabled)}
+          disabled={disabled}
+          onChange={onChange}
+        />
+        <SeenWithoutName
+          items={unnamedCodecs(seen.values, rows, [kind])}
+          what={`${kind} codec`}
+          anySeen={seen.values.length > 0}
+          error={seen.error}
+          disabled={disabled}
+          onAdd={(value) => onChange([...rows, [value, ""]])}
+          onForget={seen.forget}
+        />
+      </div>
+    </SettingsSection>
   );
 }
 

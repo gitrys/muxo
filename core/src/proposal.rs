@@ -639,7 +639,7 @@ pub fn propose_with(
             proposal.codec = if info.track.kind == TrackKind::Subtitles {
                 rules.subtitle_duplicates.format_name(&info.track.codec)
             } else {
-                rules.naming.codec_label(&info.track.codec)
+                rules.naming.codec_label(info.track.kind, &info.track.codec)
             };
             proposal.channels = info.track.channels.map(|n| rules.naming.channels_label(n));
             proposal
@@ -1096,7 +1096,8 @@ fn name_by_rules(
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
-            let codec = naming.codec_label(&track.codec);
+            // `{codec}` in the audio template: the audio list (D92).
+            let codec = naming.codec_label(TrackKind::Audio, &track.codec);
             let channels = track
                 .channels
                 .map(|n| naming.channels_label(n))
@@ -2897,7 +2898,10 @@ mod tests {
         assert_eq!(name_of(&p, 2), Some("English AC3"));
         let naming = RuleSet::default().naming;
         assert_eq!(naming.channels_label(10), "10 ch");
-        assert_eq!(naming.codec_label("dts-hd master audio"), "DTS-HD MA");
+        assert_eq!(
+            naming.codec_label(TrackKind::Audio, "dts-hd master audio"),
+            "DTS-HD MA"
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::language::LanguageTag;
+use crate::mkvmerge::TrackKind;
 
 /// What a profile slot names as language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -155,12 +156,79 @@ impl SubtitleDuplicates {
     }
 }
 
+/// Turns stored rules into the current form (D45, D92). Rules already in the current form stay as
+/// they are.
+pub fn migrate_stored(rules: &mut serde_json::Value) {
+    migrate_format_priority(rules);
+    migrate_codec_names(rules);
+}
+
+/// The names mkvmerge (v103) gives video codecs, from its codec table: a stored codec name that
+/// is one of them goes to the video list when the one list is split (D92).
+const MKVMERGE_VIDEO_CODECS: &[&str] = &[
+    "AV1",
+    "AVC/H.264/MPEG-4p10",
+    "Bitfields",
+    "Cinepak",
+    "Dirac",
+    "HEVC/H.265/MPEG-H",
+    "MPEG-1/2",
+    "MPEG-4p2",
+    "ProRes",
+    "RLE4",
+    "RLE8",
+    "RealVideo",
+    "Sorenson v1",
+    "Sorenson v3",
+    "Theora",
+    "Uncompressed",
+    "VC-1",
+    "VP8",
+    "VP9",
+];
+
+/// Splits the one list of codec names from before D92 (`naming.codecs`) into `videoCodecs` and
+/// `audioCodecs`: a known video codec of mkvmerge goes to the video list, every other row (the
+/// defaults were all audio) to the audio list, each in its old order. Rows stay as they were; the
+/// check after loading refuses what it refused before.
+fn migrate_codec_names(rules: &mut serde_json::Value) {
+    let Some(naming) = rules
+        .get_mut("naming")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(codecs) = naming.remove("codecs") else {
+        return;
+    };
+    // Lists in the current form win; the old one then had no use.
+    if naming.contains_key("videoCodecs") || naming.contains_key("audioCodecs") {
+        return;
+    }
+    let is_video = |pair: &serde_json::Value| {
+        pair.get(0)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|codec| {
+                MKVMERGE_VIDEO_CODECS
+                    .iter()
+                    .any(|video| video.eq_ignore_ascii_case(codec.trim()))
+            })
+    };
+    let (video, audio): (Vec<_>, Vec<_>) = codecs
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .partition(is_video);
+    naming.insert("videoCodecs".to_owned(), serde_json::Value::Array(video));
+    naming.insert("audioCodecs".to_owned(), serde_json::Value::Array(audio));
+}
+
 /// Turns stored rules from before D45 into the current form: the old ranked format names
 /// (`formatPriority`) and codec → format pairs (`formats`) become one ordered list. Pairs follow
 /// the rank of their format, unranked pairs come after them in their old order; ranked formats no
 /// codec led to (like "SSA", which mkvmerge reports as "SubStationAlpha") had no effect and go.
-/// Rules already in the current form stay as they are.
-pub fn migrate_stored(rules: &mut serde_json::Value) {
+fn migrate_format_priority(rules: &mut serde_json::Value) {
     let Some(duplicates) = rules
         .get_mut("subtitleDuplicates")
         .and_then(serde_json::Value::as_object_mut)
@@ -247,8 +315,12 @@ pub struct Naming {
     pub subtitles: SubtitleTemplates,
     /// Channel count → label ("6" → "5.1"); other counts show as "N ch".
     pub channels: Vec<(u32, String)>,
-    /// mkvmerge's codec name → label ("AC-3" → "AC3"); other codecs keep mkvmerge's name.
-    pub codecs: Vec<(String, String)>,
+    /// mkvmerge's name of a video codec → label ("HEVC/H.265/MPEG-H" → "HEVC"); other video
+    /// codecs keep mkvmerge's name (D92).
+    pub video_codecs: Vec<(String, String)>,
+    /// mkvmerge's name of an audio codec → label ("AC-3" → "AC3"); other audio codecs keep
+    /// mkvmerge's name (D92).
+    pub audio_codecs: Vec<(String, String)>,
 }
 
 impl Naming {
@@ -259,8 +331,15 @@ impl Naming {
             .map_or_else(|| format!("{count} ch"), |(_, label)| label.clone())
     }
 
-    pub fn codec_label(&self, codec: &str) -> String {
-        self.codecs
+    /// The name of `codec` for a track of `kind`, from the list of that kind; subtitles (their
+    /// formats are elsewhere, D45) and other tracks keep mkvmerge's name.
+    pub fn codec_label(&self, kind: TrackKind, codec: &str) -> String {
+        let names = match kind {
+            TrackKind::Video => &self.video_codecs,
+            TrackKind::Audio => &self.audio_codecs,
+            TrackKind::Subtitles | TrackKind::Other => return codec.to_owned(),
+        };
+        names
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(codec))
             .map_or_else(|| codec.to_owned(), |(_, label)| label.clone())
@@ -405,7 +484,8 @@ impl RuleSet {
             }
             counts.push(*count);
         }
-        checked_codec_pairs(&mut naming.codecs, "Codec names", "name")?;
+        checked_codec_pairs(&mut naming.video_codecs, "Video codec names", "name")?;
+        checked_codec_pairs(&mut naming.audio_codecs, "Audio codec names", "name")?;
         Ok(self)
     }
 }
@@ -609,7 +689,9 @@ impl Default for RuleSet {
                 .into_iter()
                 .map(|(n, label)| (n, label.to_owned()))
                 .collect(),
-                codecs: [
+                // Video codecs keep mkvmerge's names unless the user names them.
+                video_codecs: Vec::new(),
+                audio_codecs: [
                     ("AC-3", "AC3"),
                     ("E-AC-3", "EAC3"),
                     ("E-AC-3 Atmos", "EAC3 Atmos"),
@@ -917,6 +999,77 @@ mod tests {
     }
 
     #[test]
+    fn stored_codec_names_from_before_d92_are_split_by_kind() {
+        let mut old = serde_json::to_value(RuleSet::default()).unwrap();
+        let naming = old["naming"].as_object_mut().unwrap();
+        naming.remove("videoCodecs");
+        naming.remove("audioCodecs");
+        naming.insert(
+            "codecs".to_owned(),
+            serde_json::json!([
+                ["AC-3", "AC3"],
+                ["HEVC/H.265/MPEG-H", "HEVC"],
+                ["ALAC", "ALAC"],
+                [" avc/h.264/mpeg-4p10 ", "H.264"],
+            ]),
+        );
+        migrate_stored(&mut old);
+        let naming = &old["naming"];
+        assert_eq!(naming.get("codecs"), None);
+        assert_eq!(
+            naming["videoCodecs"],
+            serde_json::json!([
+                ["HEVC/H.265/MPEG-H", "HEVC"],
+                [" avc/h.264/mpeg-4p10 ", "H.264"]
+            ])
+        );
+        assert_eq!(
+            naming["audioCodecs"],
+            serde_json::json!([["AC-3", "AC3"], ["ALAC", "ALAC"]])
+        );
+        // Read and checked like saved rules: the stray spaces go, as they did before.
+        let rules: RuleSet = serde_json::from_value(old.clone()).unwrap();
+        let rules = rules.checked().unwrap();
+        assert_eq!(
+            rules.naming.video_codecs[1],
+            ("avc/h.264/mpeg-4p10".to_owned(), "H.264".to_owned())
+        );
+        // A second run changes nothing.
+        let mut again = old.clone();
+        migrate_stored(&mut again);
+        assert_eq!(again, old);
+        // With the new lists present, a stray old one is dropped and they stay.
+        let mut mixed = old.clone();
+        mixed["naming"]["codecs"] = serde_json::json!([["VP9", "VP9"]]);
+        migrate_stored(&mut mixed);
+        assert_eq!(mixed, old);
+    }
+
+    #[test]
+    fn codec_names_apply_to_their_kind_only() {
+        let mut naming = RuleSet::default().naming;
+        naming
+            .video_codecs
+            .push(("HEVC/H.265/MPEG-H".to_owned(), "HEVC".to_owned()));
+        assert_eq!(
+            naming.codec_label(TrackKind::Video, "hevc/h.265/mpeg-h"),
+            "HEVC"
+        );
+        assert_eq!(naming.codec_label(TrackKind::Audio, "AC-3"), "AC3");
+        // A name of one kind does not apply to the other.
+        assert_eq!(naming.codec_label(TrackKind::Video, "AC-3"), "AC-3");
+        assert_eq!(
+            naming.codec_label(TrackKind::Audio, "HEVC/H.265/MPEG-H"),
+            "HEVC/H.265/MPEG-H"
+        );
+        assert_eq!(naming.codec_label(TrackKind::Other, "AC-3"), "AC-3");
+        assert_eq!(
+            naming.codec_label(TrackKind::Subtitles, "SubRip/SRT"),
+            "SubRip/SRT"
+        );
+    }
+
+    #[test]
     fn the_check_refuses_rules_that_match_nothing() {
         let refused = |change: &dyn Fn(&mut RuleSet)| {
             let mut rules = RuleSet::default();
@@ -1006,22 +1159,49 @@ mod tests {
         assert!(twice.contains("6 channels are listed twice"), "{twice}");
         let codec = refused(&|r| {
             r.naming
-                .codecs
+                .audio_codecs
                 .push(("ac-3".to_owned(), "Dolby".to_owned()))
         });
         assert!(
-            codec.starts_with("Codec names: the codec \"ac-3\""),
+            codec.starts_with("Audio codec names: the codec \"ac-3\""),
             "{codec}"
         );
-        let half = refused(&|r| r.naming.codecs.push((String::new(), "X".to_owned())));
-        assert!(half.starts_with("Codec names, row 10"), "{half}");
+        let half = refused(&|r| r.naming.audio_codecs.push((String::new(), "X".to_owned())));
+        assert!(half.starts_with("Audio codec names, row 10"), "{half}");
+        let video = refused(&|r| {
+            r.naming.video_codecs.extend([
+                ("VP9".to_owned(), "VP9".to_owned()),
+                ("vp9".to_owned(), "Google VP9".to_owned()),
+            ])
+        });
+        assert!(
+            video.starts_with("Video codec names: the codec \"vp9\""),
+            "{video}"
+        );
+        // The same codec in both lists is two rows of different kinds, not a duplicate.
+        let mut both = RuleSet::default();
+        both.naming
+            .video_codecs
+            .push(("AC-3".to_owned(), "odd".to_owned()));
+        assert!(both.checked().is_ok());
 
         let mut rules = RuleSet::default();
         rules.naming.channels[0].1 = " Mono ".to_owned();
-        rules.naming.codecs[0] = (" AC-3 ".to_owned(), " DD ".to_owned());
+        rules.naming.audio_codecs[0] = (" AC-3 ".to_owned(), " DD ".to_owned());
+        rules
+            .naming
+            .video_codecs
+            .push((" AV1 ".to_owned(), " AV1 10-bit ".to_owned()));
         let rules = rules.checked().unwrap();
         assert_eq!(rules.naming.channels[0], (1, "Mono".to_owned()));
-        assert_eq!(rules.naming.codecs[0], ("AC-3".to_owned(), "DD".to_owned()));
+        assert_eq!(
+            rules.naming.audio_codecs[0],
+            ("AC-3".to_owned(), "DD".to_owned())
+        );
+        assert_eq!(
+            rules.naming.video_codecs[0],
+            ("AV1".to_owned(), "AV1 10-bit".to_owned())
+        );
     }
 
     #[test]

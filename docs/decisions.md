@@ -1388,3 +1388,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Test: `server_guide_open` (Standard, Speichern, nach Neustart, ohne Datenbank) in `core/tests/settings.rs`.
   - Nicht automatisch testbar (Layout und Farben in der laufenden App, kein Renderer für Komponenten): Prüfschritte in `docs/e2e-pending.md`.
+
+## D92 – Codec-Namen getrennt nach Video und Audio (Beobachtung 15)
+
+*2026-11-25*
+
+- **Anlass:** Settings › Track names hatte eine Tabelle „mkvmerge codec → Name“ für Video und Audio gemischt (D24, Nachtrag 3d-3); der Nutzer wünscht zwei Tabellen mit Überschrift.
+- **Entscheidung:**
+  - **Datenmodell:** `Naming.codecs` wird zu `video_codecs` und `audio_codecs`. `Naming::codec_label(kind, codec)` sucht in der Liste der Spurart; Untertitel (Formate, D45) und andere Spuren behalten mkvmerges Namen. `{codec}` in der Audio-Vorlage nimmt die Audio-Liste. Der Standard bleibt: die Audio-Namen wie bisher, keine Video-Namen (Video zeigt weiter mkvmerges Namen). Eine Spur der Art „other“ nahm früher einen passenden Namen aus der gemeinsamen Liste; jetzt behält sie mkvmerges Namen.
+  - **Prüfung beim Speichern:** wie bisher (`checked_codec_pairs`), je Liste mit ihrem Namen in der Meldung („Video codec names, row 3: …“). Derselbe Codec in beiden Listen ist erlaubt (zwei Arten, kein Doppel).
+  - **Migration gespeicherter Regeln** (`rules::migrate_stored`, einziger Ladeweg `library::read_rules`): Eine alte Liste `codecs` wird geteilt. Zeilen mit einem Video-Codec-Namen von mkvmerge kommen in die Video-Liste, alle anderen in die Audio-Liste, je in alter Reihenfolge. Die Video-Namen stammen aus der Codec-Tabelle von mkvmerge v103 `[VERIFIED]` (im Programm die Namen vor „AAC“: AV1, AVC/H.264/MPEG-4p10, Bitfields, Cinepak, Dirac, HEVC/H.265/MPEG-H, MPEG-1/2, MPEG-4p2, ProRes, RLE4, RLE8, RealVideo, Sorenson v1, Sorenson v3, Theora, Uncompressed, VC-1, VP8, VP9). Die gesehenen Werte (D46) zieht die Migration nicht heran: Sie arbeitet nur auf dem gespeicherten JSON, ohne Datenbank, und bleibt so beim Laden immer gleich. Gibt es die neuen Listen schon, fällt eine alte weg. Ein zweiter Lauf ändert nichts.
+  - **Editor:** zwei Abschnitte untereinander, „Video codec names“ und „Audio codec names“, je mit eigenem „Reset“ und „Seen without a name“ nur mit Codecs dieser Art. Untereinander statt nebeneinander, weil neben jeder Tabelle schon „Seen without a name“ steht.
+- **Folgen:**
+  - Tests: Migration (Teilung, Leerzeichen wie zuvor beim Prüfen entfernt, zweiter Lauf, alte neben neuer Liste), `codec_label` je Art, Prüfung je Liste (`rules.rs`); alte Regeln über den echten Ladeweg ohne Hinweis gelesen (`core/tests/library.rs`).
+  - Nicht automatisch testbar: der Editor in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.
