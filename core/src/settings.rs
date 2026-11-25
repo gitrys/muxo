@@ -100,6 +100,20 @@ pub enum Theme {
     Dark,
 }
 
+impl Theme {
+    /// The window's colour until the page has painted (D81), as RGB: `--background` of the
+    /// default scheme in `src/index.css`, dark or light. Other schemes differ slightly, only for
+    /// that moment. `system_dark`: the operating system shows dark now.
+    pub fn start_background(self, system_dark: bool) -> [u8; 3] {
+        let dark = match self {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => system_dark,
+        };
+        if dark { [22, 22, 24] } else { [255, 255, 255] }
+    }
+}
+
 /// How the track table shows the removed tracks at first (Inventar 3.4, D32).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

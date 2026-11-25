@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Class names only from src/ (D81): without it Tailwind searches the whole repository, tool folders
+   that are not in .gitignore included. */
+@import "tailwindcss" source(".");
 
 /*
  * Design tokens taken over from MKV Track Worker (../_dev_trackworker/src/index.css and tailwind.config.js),

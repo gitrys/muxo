@@ -1215,3 +1215,21 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Links mit Rückweg:** Subtitles › „Settings…“ → Subtitle files (Seitenkopf); HI-Vorschau › „Rules“ → Remove text between, der Dialog öffnet sich beim Zurück nicht wieder (sein Zustand liegt im Tab); Zeilenmenü „Show in Main“ → die Spur; bei fehlendem mpv wird „Play in mpv“ zu „Show mpv in Tools“ (die Cue-Liste behält den Hinweis); Online subtitles › „Open Settings › SubDL“ → API key (neuer Anker); Dateimenü „Search subtitles online“ ist jetzt ein Sprung statt eines Tabwechsels von Hand, zurück führt zur Datei.
   - **„Back to …“** im Subtitles-Tab vorn in der rechten Knopfgruppe, im Online-Tab rechts neben „Files“ (Zeile so hoch wie der Knopf); nichts verrückt, wenn er erscheint.
   - Settings › Keyboard: „Switch between the tabs“ statt „Main and Settings“.
+
+## D81 – Start ohne weißes Fenster, Tailwind sucht nur in `src/`
+
+*2026-11-25*
+
+- **Anlass:** Video des Nutzers, `npm run tauri dev`: etwa 8–10 s weißes Fenster, dann die dunkle App.
+- **Gemessen** (WebView2 über den DevTools-Port, Skript außerhalb des Repos):
+  - Release: Fenster nach 0,27 s sichtbar, React zeichnet nach 0,39 s, 28 Dateien.
+  - Dev: Fenster nach 1,4 s, React nach 10–11 s, 236 Dateien, davon 181 Module.
+  - Die Wartezeit in Dev ist das Übersetzen des Modulbaums durch einen frisch gestarteten Vite-Server (`DEBUG=vite:time`, rund 8,5 s), ohne einzelnen Hauptschuldigen (`react-dom`, `lucide-react`, `App.tsx`, `index.css`). Ein Neuaufbau des Abhängigkeits-Caches ist widerlegt (zweiter Lauf gleich langsam).
+- **Ursache des Weiß:** Das Backend zeigt das Fenster am Ende seines Starts (D32), die Seite hat dann noch kein CSS, und WebView2 malt sein Standard-Weiß.
+- **Entscheidung:**
+  - **Fensterhintergrund vor dem Zeigen** aus dem gespeicherten Theme (`Theme::start_background`, `apply_start_background`): dunkel `rgb(22, 22, 24)`, hell weiß; „System“ nach dem Betriebssystem. Andere Farbschemata haben einen etwas anderen Ton, nur bis zum ersten CSS. WebView2 zeigt diese Farbe, bis die Seite selbst malt. Geprüft mit Bildschirmproben des Fensters (ffmpeg `gdigrab`): Dev vorher ~9 s weiß, jetzt vom Erscheinen an dunkel.
+  - **Tailwind nur in `src/`** (`@import "tailwindcss" source(".")`): Ohne Angabe durchsuchte es das ganze Repository samt nicht ignorierter Tool-Ordner (`tools-01/`, 4.563 Dateien, 108.836 statt 3.801 Kandidaten, ~0,43 s statt 0,03 s je Durchlauf, jede Datei als Watch-Datei bei Vite). Das gebaute CSS verliert 87 Selektoren (73,5 → 65,9 KB), keiner davon wird in `src/` als Klasse benutzt.
+- **Verworfen:**
+  - Fenster erst nach dem ersten Bild zeigen: In Dev wären dann ~10 s gar nichts zu sehen, und ein JavaScript-Fehler ließe die App unsichtbar.
+  - Lade-Hinweis, Vite-Warmup, `lucide-react` als Einzel-Icons: Aufwand ohne klaren Nutzen, Dev bleibt Dev.
+- **Offen:** Beim Erscheinen zeigte eine Probe einmal Schwarz (unter 0,5 s); vermutlich die Einblend-Animation von Windows, nicht geklärt. Linux (WebKitGTK) nicht geprüft.

@@ -480,3 +480,15 @@ fn the_subtitle_folder_and_the_hi_rules_survive_a_restart() {
     assert_eq!(settings.subtitle_folder(), SubtitleFolder::Subfolder);
     assert_eq!(settings.hi_rules(), &rules);
 }
+
+#[test]
+fn the_window_starts_in_the_background_of_the_theme() {
+    use muxo_core::settings::Theme;
+    let (dark, light) = ([22, 22, 24], [255, 255, 255]);
+    // A chosen theme wins over the system.
+    assert_eq!(Theme::Dark.start_background(false), dark);
+    assert_eq!(Theme::Light.start_background(true), light);
+    // "System" follows it.
+    assert_eq!(Theme::System.start_background(true), dark);
+    assert_eq!(Theme::System.start_background(false), light);
+}

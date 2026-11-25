@@ -2389,6 +2389,20 @@ fn apply_theme(app: &AppHandle, theme: Theme) {
     }
 }
 
+/// Colours the window in the theme's background before it shows, so it is not white until the
+/// page has painted (D81). After `apply_theme`: for `System` the window reports the system's
+/// choice then.
+fn apply_start_background(app: &AppHandle, theme: Theme) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+    let [r, g, b] = theme.start_background(system_dark);
+    if let Err(e) = window.set_background_color(Some(tauri::window::Color(r, g, b, 255))) {
+        log::warn!("The window background could not be set: {e}");
+    }
+}
+
 /// Puts the window where it was last closed, if that still fits a screen, and shows it. Without a
 /// saved or fitting place it keeps the size from tauri.conf.json.
 fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
@@ -3085,6 +3099,7 @@ pub fn run() {
             app.manage::<SharedSshKeys>(Arc::new(SshKeys::new(Arc::new(Keyring))));
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);
+            apply_start_background(handle, settings.appearance().theme);
             // Before it shows, so it opens at the saved zoom without a jump (D78).
             apply_zoom(handle, settings.appearance().zoom);
             restore_window(handle, settings.window());
