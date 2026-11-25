@@ -85,12 +85,11 @@ pub fn env_root(python: &Path) -> Option<PathBuf> {
 /// site-packages, no pip configuration of the user's, UTF-8 output (ffsubsync prints with `rich`),
 /// and torch's cache inside the environment (silero, D70) instead of the user's home.
 pub fn run_env(python: &Path) -> Vec<(&'static str, OsString)> {
-    let devnull = if cfg!(windows) { "nul" } else { "/dev/null" };
     let mut vars: Vec<(&'static str, OsString)> = vec![
         ("PYTHONNOUSERSITE", "1".into()),
         ("PYTHONUTF8", "1".into()),
         ("PYTHONIOENCODING", "utf-8".into()),
-        ("PIP_CONFIG_FILE", devnull.into()),
+        ("PIP_CONFIG_FILE", platform::NULL_DEVICE.into()),
     ];
     if let Some(root) = env_root(python) {
         vars.push(("TORCH_HOME", root.join(TORCH_HOME).into_os_string()));
@@ -670,14 +669,15 @@ pub fn extract_tree(
                     .unpack(&target)
                     .map_err(|e| tool_install::io_error(&target, e))?;
             }
-            tar::EntryType::Symlink if cfg!(unix) => {
+            tar::EntryType::Symlink if platform::SYMLINKS => {
                 let link = entry
                     .link_name()
                     .map_err(unreadable)?
                     .ok_or_else(|| refused(&path, "a link without a target"))?;
                 check_link(&relative, &link).map_err(|reason| refused(&path, &reason))?;
                 parent_ready(&target)?;
-                make_symlink(&link, &target)?;
+                platform::make_symlink(&link, &target)
+                    .map_err(|e| tool_install::io_error(&target, e))?;
             }
             other => {
                 return Err(refused(&path, &format!("an entry of kind {other:?}")));
@@ -743,16 +743,6 @@ fn check_link(link: &Path, target: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-#[cfg(unix)]
-fn make_symlink(link: &Path, target: &Path) -> Result<(), AppError> {
-    std::os::unix::fs::symlink(link, target).map_err(|e| tool_install::io_error(target, e))
-}
-
-#[cfg(not(unix))]
-fn make_symlink(_link: &Path, target: &Path) -> Result<(), AppError> {
-    Err(refused(target, "a link, which Muxo does not create here"))
 }
 
 #[cfg(test)]

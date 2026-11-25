@@ -12,6 +12,7 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::edits::MoveDirection;
+use crate::platform;
 
 pub const MIGRATIONS: TableMigrations = TableMigrations {
     table: "favorite_folders",
@@ -142,7 +143,11 @@ impl Favorites {
     pub fn add_checked(&mut self, folder: CheckedFolder) -> Result<Favorite, AppError> {
         let path = folder.0.as_path();
         let path_text = path.to_string_lossy().into_owned();
-        if let Some(known) = self.list.iter().find(|f| same_path(&f.path, &path_text)) {
+        if let Some(known) = self
+            .list
+            .iter()
+            .find(|f| platform::paths_equal(&f.path, &path_text))
+        {
             return Err(AppError::InvalidInput(format!(
                 "{} is already a favorite (\"{}\").",
                 path.display(),
@@ -363,14 +368,4 @@ impl Favorites {
 /// Positions are small; SQLite stores them as i64.
 fn sql_position(position: usize) -> i64 {
     i64::try_from(position).unwrap_or(i64::MAX)
-}
-
-/// Windows paths differ only in case and a trailing separator for the same folder.
-fn same_path(a: &str, b: &str) -> bool {
-    let trim = |p: &str| p.trim_end_matches(['/', '\\']).to_owned();
-    if cfg!(windows) {
-        trim(a).to_lowercase() == trim(b).to_lowercase()
-    } else {
-        trim(a) == trim(b)
-    }
 }

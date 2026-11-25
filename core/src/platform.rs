@@ -194,6 +194,41 @@ pub fn make_executable(path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+/// True if both name the same folder or file as the system compares paths: on Windows without
+/// regard to case, on Linux exactly; a separator at the end does not count (D88).
+pub fn paths_equal(a: &str, b: &str) -> bool {
+    let trim = |p: &str| p.trim_end_matches(['/', '\\']).to_owned();
+    if cfg!(windows) {
+        trim(a).to_lowercase() == trim(b).to_lowercase()
+    } else {
+        trim(a) == trim(b)
+    }
+}
+
+/// The device that reads as empty, e.g. for a configuration file a program must not find.
+pub const NULL_DEVICE: &str = if cfg!(windows) { "nul" } else { "/dev/null" };
+
+/// Whether Muxo creates symbolic links (from archives of tools, D70). Only on Unix: on Windows
+/// they need rights a user often lacks, and no tool Muxo installs there needs them.
+pub const SYMLINKS: bool = cfg!(unix);
+
+/// Creates the symbolic link `target` pointing to `link`. Fails with `Unsupported` where
+/// [`SYMLINKS`] is false.
+pub fn make_symlink(link: &Path, target: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(link, target)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (link, target);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Muxo creates no links on this system",
+        ))
+    }
+}
+
 /// Shows a file in the system's file manager (D17): on Windows the Explorer with the file
 /// selected, on Linux its folder via `xdg-open` (there is no common way to select a file).
 pub fn reveal_in_file_manager(path: &Path) -> Result<(), AppError> {
@@ -933,6 +968,26 @@ fn unescape_mount(point: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_compare_as_the_system_does() {
+        assert!(paths_equal(r"D:\Films", r"D:\Films\"));
+        assert!(paths_equal("/media/films/", "/media/films"));
+        assert!(!paths_equal(r"D:\Films", r"D:\Films 2"));
+        // Case counts only where the file system ignores it.
+        assert_eq!(paths_equal(r"D:\Films", r"d:\films"), cfg!(windows));
+        assert_eq!(paths_equal("/media/Films", "/media/films"), cfg!(windows));
+    }
+
+    #[test]
+    fn the_null_device_and_links_fit_the_system() {
+        assert_eq!(NULL_DEVICE, if cfg!(windows) { "nul" } else { "/dev/null" });
+        assert_eq!(SYMLINKS, cfg!(unix));
+        if !SYMLINKS {
+            let refused = make_symlink(Path::new("a"), Path::new("b")).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+        }
+    }
 
     #[test]
     fn drive_letters_and_types_are_read() {

@@ -1328,3 +1328,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nicht entschieden:** Punkt 7 (Plattform-Weichen außerhalb von `platform.rs`) und Punkt 11 (Tests bei Layout-Fixes) betreffen die Regeln selbst; offen beim Nutzer.
 - **Folgen:**
   - Tests: Standardbreite zwischen den Grenzen (`folders`), „New server“ braucht nur Name, Adresse und MAC (`servers`). Die Fehleranzeigen in Komponenten haben keinen automatischen Test (kein Renderer, wie `e769646`); sie stehen in `docs/e2e-pending.md`.
+
+## D88 – Systemverhalten nur in `platform.rs` (Regel-Audit, Punkt 7)
+
+*2026-11-25*
+
+- **Anlass:** `audit/2026-11-25_regeln-2-15.md` Punkt 7 und die neu gefasste Regel in AGENTS.md §10: Unterschiede im Verhalten des Systems stehen nur in `platform.rs`; Name, Ort und Installationshinweis eines Tools je System bleiben mit `cfg!` bei der Beschreibung des Tools.
+- **Entscheidung:** Vier Stellen ziehen um, ohne Änderung im Verhalten:
+  - `platform::paths_equal` (vorher `same_path` in `folders/favorites.rs`): unter Windows ohne Groß- und Kleinschreibung, unter Linux genau; ein Trenner am Ende zählt nicht.
+  - `platform::NULL_DEVICE` (vorher in `python_env::run_env`): `nul` bzw. `/dev/null`.
+  - `platform::SYMLINKS` und `platform::make_symlink` (vorher `cfg!(unix)` und zwei `make_symlink` in `python_env.rs`): Links aus Tool-Archiven nur unter Unix.
+  - Bleiben, weil sie ein Tool beschreiben: `tools.rs` (Python-Name, Fundorte und Hinweise für 7-Zip und mpv), `tool_install.rs` (Name des alass-Downloads), `python_env.rs` (Layout `Scripts` bzw. `bin` der Python-Umgebung).
+- **Folgen:**
+  - Tests: `platform.rs` (Pfadvergleich je System, Gerät und Links); die vorhandenen Tests für Favoriten und Python-Archive laufen unverändert.
+  - Der Unix-Zweig von `make_symlink` wird unter Windows nicht kompiliert (kein Linux-Ziel installiert); er ist derselbe Aufruf wie vorher und wird beim nächsten Linux-Test unter WSL gebaut.
