@@ -220,7 +220,7 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 - Jeder Command liefert `Result<T, AppError>`.
 - TypeScript-Typen werden mit `tauri-specta` aus Rust erzeugt, nie von Hand doppelt gepflegt.
 - Langlaufende Aktionen laufen als Jobs im Backend: Status, Fortschritt, Abbruch, Wiederholen, überstehen einen Neustart.
-- Ein Plattform-Modul in `core` kapselt alle Unterschiede zwischen Windows und Linux.
+- Unterschiede im Verhalten des Systems zwischen Windows und Linux (Prozesse, Pfade und ihr Vergleich, Dateimanager, Geräte wie `/dev/null`, Links, Rechte) stehen nur im Plattform-Modul `core/src/platform.rs`. Was ein Tool je System heißt, wo es liegt oder wie man es installiert, steht bei der Beschreibung des Tools (`tools.rs`, `tool_install.rs`, `python_env.rs`), als Wert mit `cfg!`, nicht als eigener Ablauf.
 - Daten liegen in SQLite. Speichern geschieht in Transaktionen, jede Tabelle hat eine Schema-Version und Migrationen.
 - Kein `any` in TypeScript; Clippy-Warnungen sind Fehler.
 
@@ -230,7 +230,7 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 - Dependencies und Lizenz: Muxo steht unter GPL-3.0-or-later. Neue Dependencies müssen damit kompatibel sein (also nie GPL-2.0-only). Eine neue Rust-Dependency braucht eine Lizenz aus `deny.toml` (`cargo deny check`); sonst wird die Liste bewusst erweitert und in D21 begründet. Neue npm-Laufzeitpakete werden genauso von Hand geprüft (Befehl in D21).
 - Panics: Clippy verbietet `unwrap`, `expect`, `panic!`, `todo!` und `unimplemented!` außerhalb von Tests, `unsafe` ist verboten (`[workspace.lints]`). Ausnahmen nur mit `#[expect(clippy::..., reason = "...")]` und nachweisbarem Grund. Der Job-Worker fängt Panics mit `catch_unwind` ab, deshalb nie `panic = "abort"` setzen; der Build bricht dann ab (D20).
 - Crash-Log: Panics und fatale Startfehler landen in `logs/crash.log` im Datenordner (`core/src/crash_log.rs`, D20).
-- Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen. Jeder Fix eines Absturzes oder Fehlverhaltens bekommt einen Regressionstest, der ohne den Fix fehlschlägt; lässt sich der Fehler nicht testen, prüft ihn der Build (wie `cfg(panic)` in D20).
+- Tests: `core` wird gegen die echten Dateien in `tests/fixtures/` getestet statt gegen Attrappen. Jeder Fix eines Absturzes oder Fehlverhaltens bekommt, in dieser Reihenfolge: (1) einen automatischen Regressionstest, der ohne den Fix fehlschlägt; (2) wenn das nicht geht, eine Prüfung durch den Build (wie `cfg(panic)` in D20); (3) wenn auch das nicht geht (Layout, Fensterverhalten, Abläufe nur in der laufenden App), einen Eintrag in `docs/e2e-pending.md` mit dem konkreten Prüfschritt und im Commit den Satz, warum kein Test möglich ist. Ein Fix ohne eines davon ist nicht fertig.
 - UI: Neue und übernommene Oberflächen richten sich nach `docs/style-guide.md`. Farben, Radien und Schriftgrößen nur über die Tokens in `src/index.css`.
 
 ## 11. Weitere Projektregeln
