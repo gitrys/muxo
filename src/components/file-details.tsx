@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CircleAlert, FileQuestion, LoaderCircle, RefreshCw, Shuffle, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, FileQuestion, LoaderCircle, RefreshCw, Shuffle, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import type {
   ExtractMode,
   FileWork_Serialize,
@@ -98,6 +98,8 @@ export type FileActions = {
   /** A drop from the folder sidebar (D43). */
   drop: (plan: DropPlan) => void;
   remux: (path: string) => void;
+  /** Shows the mkvmerge command "Remux" would run, without running it (dry run, D90). */
+  showRemuxCommand: (path: string) => void;
   /** Writes the proposal into the file itself (Quick-Edit, D28). */
   quickEdit: (path: string) => void;
   cancelJob: (id: number) => void;
@@ -249,6 +251,18 @@ export function FileDetails({
             )}
             {/* Symbols only (D49 addendum); "Add subtitle…" and "Show in folder" are in the list's
                 context menu (D52), adding subtitles also by dragging from the sidebar (D43). */}
+            <Button
+              size="icon-sm"
+              variant="outline"
+              className="shrink-0"
+              aria-label="Show mkvmerge command"
+              title="Show the mkvmerge command Remux would run (nothing is run)"
+              onClick={() => actions.showRemuxCommand(file.path)}
+              // The command needs the tracks; like Remux it waits for the analysis.
+              disabled={file.status.status !== "ready"}
+            >
+              <SquareTerminal aria-hidden />
+            </Button>
             <Button
               size="icon-sm"
               variant="outline"

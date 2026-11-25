@@ -1358,3 +1358,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Tests: Flags je Art und dieselben Listen in der Konstante, Positionen, verschoben/entfernt, Ränder beim Verschieben, `writes_change` gleich `changes` (`proposal.rs`); Forced/HI mit Hinweisen und „no HI“ (`subdl/hints.rs`), `suggested` im Suchergebnis (`core/tests/subdl.rs`); im Fenster nur noch die Texte und das Nachschlagen.
   - Behoben nebenbei: `use-folder-sidebar.test.ts` ließ sich seit D87 nicht laden (die Attrappe der Bindings kannte die neuen Konstanten nicht); sie nimmt jetzt die echten Konstanten.
+
+## D90 – Remux-Probelauf und Fortschritt in der Taskleiste (Inventar 6.8, 6.9)
+
+*2026-11-25*
+
+- **Anlass:** Wunsch des Nutzers (Migration aus MKV Track Worker): „Remux: Probelauf, Fortschritt in der Taskleiste“.
+- **Entscheidung:**
+  - **Probelauf als Anzeige, nicht als Schalter:** Ein Symbol-Knopf „Show mkvmerge command“ in der Titelzeile der Details öffnet einen Dialog mit dem Befehl, den „Remux“ jetzt ausführen würde (Monospace, „Copy“). Nichts wird ausgeführt oder geschrieben. Die alte App hatte `processing.dry_run` als Einstellung, mit der „Remux“ still nur den Befehl loggte; vergessen, schreibt der Remux nichts. Ohne Ausgabeordner fragt das Fenster wie beim Remux zuerst danach.
+  - **Eine Prüfung für Job und Probelauf:** `remux::remux_input` (in der Liste, analysiert, hinzugefügte Untertitel vorhanden) mit denselben Meldungen wie bisher im Job. `remux::command` baut den Aufruf mit `remux::arguments` und dem freien Endnamen (`target_path`), nicht der `.partial.mkv`; der Hinweis im Dialog nennt die Zwischendatei. Die Liste ist nur für die Eingabe gesperrt, die Suche nach dem freien Namen geht ohne ihren Lock auf die Platte.
+  - **Quoting im Plattform-Modul** (Regel D88): `platform::command_line` mit `quote_windows` (Regeln von `CommandLineToArgvW`: Leerzeichen und Anführungszeichen, Backslashes davor verdoppelt) bzw. `quote_posix` (einfache Anführungszeichen, `'` als `'\''`). Der Hinweis im Dialog warnt, dass in cmd.exe ein `%` in einem Spurnamen anders wirken kann.
+  - **Taskleiste aus dem Arbeitsstand:** Der Sender von `WorkChanged` (D83) setzt nach jedem Senden den Fortschritt am Taskleisten-Knopf des Hauptfensters: „Normal“ mit dem Prozent des Remux-Laufs (`work::taskbar_percent`, aus `WorkView.batch`), solange einer wartet oder läuft, danach ausgeblendet; nur bei einer Änderung. Quick-Edit und Analyse zeigen dort nichts, wie in der alten App. `set_progress_bar` schickt nur eine Nachricht an die Ereignisschleife und wartet nicht (tauri-runtime-wry), darf also aus dem Sender-Thread kommen. Ein Fehler wird geloggt und nicht wiederholt.
+- **Folgen:**
+  - Tests: Quoting beider Regeln und `command_line` (`platform.rs`); Taskleiste nur für Remux-Läufe, 0 % beim Warten, aus ohne Lauf (`work.rs`); Befehl gleich `arguments` mit „Film (2).mkv“ als Ziel, nichts geschrieben, dieselben Ablehnungen wie der Job (`core/tests/remux_job.rs`).
+  - Nicht automatisch testbar: der Taskleisten-Knopf selbst und der Dialog (laufende App, kein Renderer für Komponenten); Prüfschritte in `docs/e2e-pending.md`.
+  - Linux: Der Fortschritt erscheint nur mit libunity (z. B. GNOME mit Dock); unter WSLg vermutlich nicht, das ist kein Fehler.

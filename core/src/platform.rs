@@ -194,6 +194,59 @@ pub fn make_executable(path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+/// A program and its arguments as one line to copy into the system's shell (D90): quoted as
+/// Windows programs split their command line, or for a POSIX shell (bash) on Linux.
+pub fn command_line<S: AsRef<str>>(program: &str, args: &[S]) -> String {
+    let quote = if cfg!(windows) {
+        quote_windows
+    } else {
+        quote_posix
+    };
+    std::iter::once(quote(program))
+        .chain(args.iter().map(|arg| quote(arg.as_ref())))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One argument as `CommandLineToArgvW` and the C runtime read it back: in double quotes when it
+/// is empty or holds blanks or quotes; a quote is escaped with a backslash, and backslashes
+/// right before a quote (or the closing one) are doubled.
+pub fn quote_windows(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\u{b}', '"']) {
+        return arg.to_owned();
+    }
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                quoted.push_str(&"\\".repeat(backslashes));
+                quoted.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+/// One argument for a POSIX shell: as it is when it holds only characters the shell leaves
+/// alone, else in single quotes, with a single quote written as `'\''`.
+pub fn quote_posix(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !arg.is_empty() && arg.chars().all(plain) {
+        return arg.to_owned();
+    }
+    format!("'{}'", arg.replace('\'', r"'\''"))
+}
+
 /// True if both name the same folder or file as the system compares paths: on Windows without
 /// regard to case, on Linux exactly; a separator at the end does not count (D88).
 pub fn paths_equal(a: &str, b: &str) -> bool {
@@ -968,6 +1021,45 @@ fn unescape_mount(point: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_arguments_are_quoted_as_programs_read_them_back() {
+        assert_eq!(quote_windows("--gui-mode"), "--gui-mode");
+        assert_eq!(quote_windows(r"C:\Films\a.mkv"), r"C:\Films\a.mkv");
+        assert_eq!(
+            quote_windows(r"C:\My Films\a.mkv"),
+            r#""C:\My Films\a.mkv""#
+        );
+        assert_eq!(quote_windows(""), r#""""#);
+        assert_eq!(quote_windows(r#"2:say "hi""#), r#""2:say \"hi\"""#);
+        // Backslashes before a quote and before the closing quote are doubled.
+        assert_eq!(quote_windows(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(quote_windows(r"C:\My Folder\"), r#""C:\My Folder\\""#);
+    }
+
+    #[test]
+    fn posix_arguments_are_quoted_for_the_shell() {
+        assert_eq!(quote_posix("--gui-mode"), "--gui-mode");
+        assert_eq!(quote_posix("/media/films/a.mkv"), "/media/films/a.mkv");
+        assert_eq!(
+            quote_posix("/media/My Films/a.mkv"),
+            "'/media/My Films/a.mkv'"
+        );
+        assert_eq!(quote_posix(""), "''");
+        assert_eq!(quote_posix("2:Director's cut"), r"'2:Director'\''s cut'");
+        assert_eq!(quote_posix("$HOME"), "'$HOME'");
+    }
+
+    #[test]
+    fn a_command_line_quotes_program_and_arguments_for_the_system() {
+        let line = command_line("mkvmerge", &["-o", "a b.mkv"]);
+        let expected = if cfg!(windows) {
+            r#"mkvmerge -o "a b.mkv""#
+        } else {
+            "mkvmerge -o 'a b.mkv'"
+        };
+        assert_eq!(line, expected);
+    }
 
     #[test]
     fn paths_compare_as_the_system_does() {

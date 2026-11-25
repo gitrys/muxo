@@ -68,6 +68,12 @@ export function useRemux() {
     }
   }, [outputDir]);
 
+  /** True once an output folder is set; without one, asks for it first (next to `nearFile`). */
+  const ensureOutputDir = useCallback(
+    async (nearFile: string | null): Promise<boolean> => outputDir !== null || (await chooseOutputDir(nearFile)) !== null,
+    [outputDir, chooseOutputDir],
+  );
+
   /** Remuxes the given files, or all ready ones (`null`). Without an output folder, asks first. */
   const remux = useCallback(
     async (paths: string[] | null) => {
@@ -120,6 +126,7 @@ export function useRemux() {
     outputDir,
     error,
     chooseOutputDir,
+    ensureOutputDir,
     openOutputDir,
     quickEdit,
     remux,

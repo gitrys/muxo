@@ -222,6 +222,11 @@ export const commands = {
 	 */
 	remuxFiles: (paths: string[] | null, options?: InvokeOptions) => typedError<RemuxStarted, AppError>(__TAURI_INVOKE("remux_files", { paths }, options)),
 	/**
+	 *  The mkvmerge call a remux of `path` would run now (dry run, D90): shown and copied, never
+	 *  run. The same checks as the remux itself; without an output folder the same message.
+	 */
+	remuxCommand: (path: string, options?: InvokeOptions) => typedError<RemuxCommand, AppError>(__TAURI_INVOKE("remux_command", { path }, options)),
+	/**
 	 *  Queues a Quick-Edit job per file (Flow 4, D28): mkvpropedit writes the proposal into the file
 	 *  itself. Files it cannot do are skipped with the reason.
 	 */
@@ -2225,6 +2230,19 @@ export type RemuxBatch_Serialize = {
 	active: number[],
 	/**  Every job of the batch, to tell what it did once it ended (ta_01); newest first. */
 	ids: number[],
+};
+
+/**  The mkvmerge call a remux of a file would run, to look at and copy (dry run, D90). */
+export type RemuxCommand = {
+	program: string,
+	args: string[],
+	/**  Program and arguments as one line for the system's shell. */
+	line: string,
+	/**
+	 *  The file the remux would write now; the remux itself writes a `.partial.mkv` first and
+	 *  renames it at the end.
+	 */
+	output: string,
 };
 
 export type RemuxStarted = {

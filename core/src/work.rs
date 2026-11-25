@@ -465,6 +465,13 @@ fn file_actions(file: &LibraryFile, busy: bool) -> FileActions {
     }
 }
 
+/// What the taskbar button shows of the remux batch (D90, Inventar 6.8): its progress in whole
+/// percent while one waits or runs, `None` to hide it. Quick-Edit and analysis show nothing
+/// there, as in the old app.
+pub fn taskbar_percent(batch: Option<&RemuxBatch>) -> Option<u64> {
+    batch.map(|batch| (batch.progress.clamp(0.0, 1.0) * 100.0).round() as u64)
+}
+
 /// The remux batch running now; `None` when no remux waits or runs.
 fn remux_batch(jobs: &[Job]) -> Option<RemuxBatch> {
     let mut remuxes: Vec<&Job> = jobs.iter().filter(|j| j.kind == remux::JOB_KIND).collect();
@@ -695,6 +702,31 @@ mod tests {
             })
         );
         assert_eq!(work_of(&view, "gone-failed"), None);
+    }
+
+    #[test]
+    fn the_taskbar_shows_the_remux_batch_only() {
+        let mut running = job(2, "b", JobState::Running);
+        running.progress = Some(0.5);
+        // One of two remuxes half done: a quarter.
+        let jobs = [job(3, "c", JobState::Queued), running];
+        assert_eq!(
+            taskbar_percent(work_view(&jobs, &[]).batch.as_ref()),
+            Some(25)
+        );
+        // Waiting only: shown at 0, so the button says something runs.
+        let waiting = [job(1, "a", JobState::Queued)];
+        assert_eq!(
+            taskbar_percent(work_view(&waiting, &[]).batch.as_ref()),
+            Some(0)
+        );
+        // No remux, or only a Quick-Edit: hidden.
+        assert_eq!(taskbar_percent(work_view(&[], &[]).batch.as_ref()), None);
+        let quick_only = [quick(1, "a", JobState::Running)];
+        assert_eq!(
+            taskbar_percent(work_view(&quick_only, &[]).batch.as_ref()),
+            None
+        );
     }
 
     #[test]

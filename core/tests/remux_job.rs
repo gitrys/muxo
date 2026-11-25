@@ -249,3 +249,59 @@ fn an_interrupted_remux_leaves_no_partial_file() {
         .unwrap();
     assert!(!partial.exists());
 }
+
+/// The dry run (D90): the command "Remux" would run, with the same checks as the job and the
+/// free final name as its output; it runs nothing and writes nothing.
+#[test]
+fn the_dry_run_shows_the_command_the_remux_would_run() {
+    let dir = TempDir::new("remux-dry-run");
+    let (_db, library, film) = library_with_film(&dir.0);
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+    // "Film.mkv" is taken: the remux would write "Film (2).mkv".
+    fs::write(out.join("Film.mkv"), b"taken").unwrap();
+
+    let (name, tracks, proposal) = remux::remux_input(&library::lock(&library), &film).unwrap();
+    assert_eq!(name, "Film.mkv");
+    let mkvmerge = mkvmerge_path();
+    let command = remux::command(&mkvmerge, Path::new(&film), &tracks, &proposal, &out).unwrap();
+    let target = out.join("Film (2).mkv");
+    assert_eq!(PathBuf::from(&command.output), target);
+    let expected: Vec<String> = remux::arguments(&tracks, &proposal, Path::new(&film), &target)
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(command.args, expected);
+    assert_eq!(command.program, mkvmerge.to_string_lossy());
+    assert_eq!(
+        command.line,
+        platform::command_line(&command.program, &command.args)
+    );
+    // Nothing was written.
+    let names: Vec<_> = fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["Film.mkv"]);
+
+    // The same refusals as the job.
+    let missing_dir = remux::command(
+        &mkvmerge,
+        Path::new(&film),
+        &tracks,
+        &proposal,
+        &dir.0.join("gone"),
+    );
+    assert!(matches!(missing_dir, Err(AppError::Io(m)) if m.contains("does not exist")));
+    assert!(matches!(
+        remux::remux_input(&library::lock(&library), "not/listed.mkv"),
+        Err(AppError::InvalidState(m)) if m.contains("no longer in the file list")
+    ));
+    let pending = dir.0.join("media/Other.mkv");
+    fs::copy(&film, &pending).unwrap();
+    library::lock(&library).add_pending(vec![pending.clone()]);
+    assert!(matches!(
+        remux::remux_input(&library::lock(&library), &pending.to_string_lossy()),
+        Err(AppError::InvalidState(m)) if m.contains("not analysed")
+    ));
+}

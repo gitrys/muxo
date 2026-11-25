@@ -147,6 +147,74 @@ pub fn missing_external(tracks: &[Track], proposal: &Proposal) -> Option<String>
         .map(|source| source.file_name.clone())
 }
 
+/// What a remux of `path` takes from the list: the file's name, its tracks and the proposal as
+/// they are now. Refused, with the reason the window shows, when the file is no longer listed,
+/// not analysed, or a kept added subtitle is gone. The one check for the job and the dry run
+/// (D90).
+pub fn remux_input(
+    library: &Library,
+    path: &str,
+) -> Result<(String, Vec<Track>, Proposal), AppError> {
+    let file = library
+        .file(path)
+        .ok_or_else(|| AppError::InvalidState(format!("{path} is no longer in the file list.")))?;
+    let FileStatus::Ready { tracks, proposal } = &file.status else {
+        return Err(AppError::InvalidState(format!(
+            "{} is not analysed, so it cannot be remuxed. Re-analyse it first.",
+            file.name
+        )));
+    };
+    if let Some(gone) = missing_external(tracks, proposal) {
+        return Err(AppError::InvalidState(format!(
+            "The added subtitle {gone} of {} is gone; add it again or remove it from the tracks.",
+            file.name
+        )));
+    }
+    Ok((file.name.clone(), tracks.clone(), proposal.clone()))
+}
+
+/// The mkvmerge call a remux of a file would run, to look at and copy (dry run, D90).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemuxCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    /// Program and arguments as one line for the system's shell.
+    pub line: String,
+    /// The file the remux would write now; the remux itself writes a `.partial.mkv` first and
+    /// renames it at the end.
+    pub output: String,
+}
+
+/// The call a remux of `source` into `output_dir` would run now, with the free final name as
+/// its output ([`target_path`]). Runs nothing and writes nothing.
+pub fn command(
+    mkvmerge: &Path,
+    source: &Path,
+    tracks: &[Track],
+    proposal: &Proposal,
+    output_dir: &Path,
+) -> Result<RemuxCommand, AppError> {
+    if !output_dir.is_dir() {
+        return Err(AppError::Io(format!(
+            "The output folder {} does not exist. Choose another one.",
+            output_dir.display()
+        )));
+    }
+    let output = target_path(output_dir, source)?;
+    let args: Vec<String> = arguments(tracks, proposal, source, &output)
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let program = mkvmerge.to_string_lossy().into_owned();
+    Ok(RemuxCommand {
+        line: platform::command_line(&program, &args),
+        program,
+        args,
+        output: output.to_string_lossy().into_owned(),
+    })
+}
+
 /// A free name for the remuxed `source` in `output_dir`: its name with `.mkv`, else with
 /// " (2)", " (3)" and so on. Never the source itself (it exists, so it is never free).
 pub fn target_path(output_dir: &Path, source: &Path) -> Result<PathBuf, AppError> {
@@ -364,28 +432,7 @@ impl JobKind for RemuxKind {
         let params: RemuxParams = serde_json::from_value(params.clone())
             .map_err(|e| AppError::Internal(format!("Invalid remux parameters: {e}.")))?;
         // The proposal as it is now: changes are locked while the job is queued or running.
-        let (name, tracks, proposal) = {
-            let library = library::lock(&self.library);
-            let file = library.file(&params.path).ok_or_else(|| {
-                AppError::InvalidState(format!("{} is no longer in the file list.", params.path))
-            })?;
-            match &file.status {
-                FileStatus::Ready { tracks, proposal } => {
-                    (file.name.clone(), tracks.clone(), proposal.clone())
-                }
-                _ => {
-                    return Err(AppError::InvalidState(format!(
-                        "{} is not analysed, so it cannot be remuxed. Re-analyse it first.",
-                        file.name
-                    )));
-                }
-            }
-        };
-        if let Some(gone) = missing_external(&tracks, &proposal) {
-            return Err(AppError::InvalidState(format!(
-                "The added subtitle {gone} of {name} is gone; add it again or remove it from the tracks."
-            )));
-        }
+        let (name, tracks, proposal) = remux_input(&library::lock(&self.library), &params.path)?;
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let report = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {

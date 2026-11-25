@@ -8,6 +8,7 @@ import { FileDetails, SelectionDetails, type FileActions } from "@/components/fi
 import { FileList } from "@/components/file-list";
 import { QuickEditDialog, type FileMenuActions } from "@/components/file-list-menu";
 import { ApplyEditsDialog } from "@/components/apply-edits-dialog";
+import { RemuxCommandDialog } from "@/components/remux-command-dialog";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { SyncDialog } from "@/components/sync-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
@@ -176,6 +177,8 @@ export default function App() {
   useSubtitlesProcessed(jobs.jobs);
   // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
   const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
+  // The file whose mkvmerge command is shown (dry run, D90).
+  const [commandFor, setCommandFor] = useState<string | null>(null);
   const rememberSync = useSubtitleSynced(jobs.jobs, (path, trackId) => void library.playWithSubtitle(path, trackId));
   const syncFile = syncFor === null ? null : (files.find((f) => f.path === syncFor.path) ?? null);
   const syncTrack =
@@ -218,6 +221,11 @@ export default function App() {
   const fileActions: FileActions = {
     drop: applyDrop,
     remux: (path) => void remux.remux([path]),
+    // The command needs the output folder like the remux, so it asks for one first.
+    showRemuxCommand: (path) =>
+      void remux.ensureOutputDir(path).then((ready) => {
+        if (ready) setCommandFor(path);
+      }),
     quickEdit: (path) => void remux.quickEdit([path]),
     cancelJob: (id) => void jobs.cancelJob(id),
     retryJob: (id) => void jobs.retryJob(id),
@@ -614,6 +622,13 @@ export default function App() {
                   if (id !== null) rememberSync(id, target.path, target.trackId);
                 });
               }}
+            />
+          )}
+          {commandFor !== null && (
+            <RemuxCommandDialog
+              path={commandFor}
+              name={files.find((f) => f.path === commandFor)?.name ?? commandFor}
+              onClose={() => setCommandFor(null)}
             />
           )}
           {applySource !== null && (

@@ -52,6 +52,7 @@ use muxo_core::{
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::{Builder, ErrorHandlingMode, Event, collect_commands, collect_events};
 
@@ -619,6 +620,30 @@ fn remux_files(
         None => remux::ready_to_remux(jobs, &guard)?,
     };
     remux::enqueue_remux(jobs, &guard, &output_dir, &paths)
+}
+
+/// The mkvmerge call a remux of `path` would run now (dry run, D90): shown and copied, never
+/// run. The same checks as the remux itself; without an output folder the same message.
+#[tauri::command]
+#[specta::specta]
+fn remux_command(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    path: String,
+) -> Result<remux::RemuxCommand, AppError> {
+    let output_dir = lock_settings(&settings)
+        .output_dir()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            AppError::InvalidState(
+                "Choose an output folder first: remuxed files are written there.".to_owned(),
+            )
+        })?;
+    // The list only for the input; looking for a free name goes to the disk without its lock.
+    let (_, tracks, proposal) = remux::remux_input(&library::lock(&library), &path)?;
+    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+    remux::command(&mkvmerge, Path::new(&path), &tracks, &proposal, &output_dir)
 }
 
 /// The rules proposals are made with (D26).
@@ -2897,6 +2922,33 @@ fn library_sender(
     Ok(Arc::new(sender))
 }
 
+/// Shows the remux batch on the main window's taskbar button (D90, Inventar 6.8): `percent`
+/// while one runs, nothing (`None`) after; only when it changed since the last call. Tauri sends
+/// this to the event loop without waiting, so the sender thread may call it. On Linux only
+/// desktops with libunity show it; elsewhere it does nothing, which is no error.
+fn show_taskbar_progress(app: &AppHandle, last: &Mutex<Option<Option<u64>>>, percent: Option<u64>) {
+    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last == Some(percent) {
+        return;
+    }
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let state = ProgressBarState {
+        status: Some(if percent.is_some() {
+            ProgressBarStatus::Normal
+        } else {
+            ProgressBarStatus::None
+        }),
+        progress: percent,
+    };
+    // Kept as shown even when it failed: a system without the feature would fail every time.
+    *last = Some(percent);
+    if let Err(e) = window.set_progress_bar(state) {
+        log::warn!("The taskbar progress could not be shown: {e}");
+    }
+}
+
 /// Starts the sender of `WorkChanged` (D83), at most once per interval like the file list.
 fn work_sender(app: &AppHandle, library: &SharedLibrary) -> Result<SharedWork, AppError> {
     let work = Arc::new(WorkSender {
@@ -2907,11 +2959,15 @@ fn work_sender(app: &AppHandle, library: &SharedLibrary) -> Result<SharedWork, A
     let app = app.clone();
     // Weak: the sender is part of `work` and must not keep it alive by itself.
     let weak: Weak<WorkSender> = Arc::downgrade(&work);
+    // What the taskbar shows now; `None` before the first send.
+    let taskbar: Mutex<Option<Option<u64>>> = Mutex::new(None);
     let sender = Coalescer::start("work", LIBRARY_SEND_INTERVAL, move || {
         let Some(work) = weak.upgrade() else {
             return;
         };
-        if let Err(e) = WorkChanged(work.view()).emit(&app) {
+        let view = work.view();
+        show_taskbar_progress(&app, &taskbar, work::taskbar_percent(view.batch.as_ref()));
+        if let Err(e) = WorkChanged(view).emit(&app) {
             log::warn!("Sending WorkChanged failed: {e}");
         }
     })?;
@@ -3014,6 +3070,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             output_dir,
             set_output_dir,
             remux_files,
+            remux_command,
             quick_edit_files,
             tmdb_status,
             set_tmdb_key,

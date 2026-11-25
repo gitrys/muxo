@@ -89,8 +89,8 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 6.5 | Rückfrage, wenn die Zieldatei schon existiert | `remux-overwrite-dialog.tsx` | MVP | In 4a ersetzt: statt Rückfrage automatisch ein freier Name „Film (2).mkv“ (Entscheidung des Nutzers); die Quelle wird nie überschrieben (D27) |
 | 6.6 | Hinweis auf Dateien mit unbekannter Spursprache | `bottom-control-bar.tsx` | MVP | In 4b: der Vorschlag nennt behaltene Audio- und Untertitelspuren ohne Sprache (`unknownLanguages`), Warnung über der Spurtabelle, „language unknown“ in der Liste, „N need review“ in der Leiste; blockiert nichts (D27, Nachtrag 4b) |
 | 6.7 | Erledigte Dateien erneut remuxen | `bottom-control-bar.tsx` | MVP | In 4a: „Remux again“ je Datei oder über die Auswahl; „Remux N ready“ lässt erledigte Dateien aus (D27) |
-| 6.8 | Fortschritt in der Taskleiste | `set-taskbar-progress` | Später | Unter Linux/Wayland nicht einheitlich verfügbar |
-| 6.9 | Probelauf: nur den `mkvmerge`-Befehl erzeugen, nicht ausführen | `processing.dry_run`, `run-remux-job.ts` | Später | Nützlich zur Fehlersuche, sonst entbehrlich |
+| 6.8 | Fortschritt in der Taskleiste | `set-taskbar-progress` | Später | Umgesetzt (D90): Fortschritt des Remux-Laufs am Taskleisten-Knopf, aus dem Arbeitsstand des Backends; unter Linux nur mit libunity (z. B. GNOME mit Dock) |
+| 6.9 | Probelauf: nur den `mkvmerge`-Befehl erzeugen, nicht ausführen | `processing.dry_run`, `run-remux-job.ts` | Später | Umgesetzt (D90): Knopf „Show mkvmerge command“ in den Details zeigt den Befehl zum Kopieren, mit denselben Prüfungen wie der Remux; kein globaler Schalter wie in der alten App |
 | 6.10 | Quick-Edit mit `mkvpropedit`, einzeln oder für die Auswahl, mit Rückfrage | `quick-edit-file`, `queue-row-menu.tsx` | MVP | In MVP 5: Job je Datei, einzeln („Edit in place“ in den Details) und für die Auswahl, Rückfrage in derselben Zeile, Grund bei gesperrtem Knopf; Abgleich mit der Analyse direkt vorher, Neuanalyse danach, „Done · edited in place“ (D28) |
 
 ## 7. Untertitel
