@@ -4,9 +4,11 @@ import {
   Check,
   CircleAlert,
   Ellipsis,
+  Eye,
   FilePlus,
   FolderOpen,
   Info,
+  ListOrdered,
   ListVideo,
   LoaderCircle,
   Play,
@@ -34,6 +36,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { CuePanel } from "@/components/subtitles/cue-panel";
+import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
 import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
 import { DROP_FRAME } from "@/lib/drop-plan";
@@ -124,6 +128,26 @@ function StatusCell({ status }: { status: RowStatus }) {
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * Opens the HI preview of a row (D71); a dot in the warning colour when the current rules would
+ * change cues there, with the number in the label (not by colour alone).
+ */
+function HiPreviewButton({ count, name, onOpen }: { count: number | null | undefined; name: string; onOpen: () => void }) {
+  const changes = count ?? 0;
+  const label =
+    count === undefined || count === null
+      ? `Preview the HI removal of ${name}`
+      : changes === 0
+        ? `Preview the HI removal of ${name}: the rules change nothing`
+        : `Preview the HI removal of ${name}: the rules change ${changes} ${changes === 1 ? "cue" : "cues"}`;
+  return (
+    <Button size="sm" variant="ghost" className="relative h-6 w-6 p-0" aria-label={label} title={label} onClick={onOpen}>
+      <Eye className="size-3.5" aria-hidden />
+      {changes > 0 && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-warning" aria-hidden />}
+    </Button>
   );
 }
 
@@ -259,6 +283,42 @@ export function SubtitlesView({
   const [removing, setRemoving] = useState<BatchRow | null>(null);
   const shownError = batch.error ?? error ?? engineError;
 
+  // The HI preview (D71): its dialog, and per row how many cues the current rules would change,
+  // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [cuesKey, setCuesKey] = useState<string | null>(null);
+  const [hiCounts, setHiCounts] = useState<ReadonlyMap<string, number | null>>(new Map());
+  const versionOf = (row: BatchRow) => {
+    const job = latest.get(row.key);
+    return `${row.cues ?? "?"}:${job?.id ?? 0}:${job?.state ?? ""}`;
+  };
+  const previewable = rows.filter((r) => r.srt && !r.missing);
+  const countsSignature = previewable.map((r) => `${r.key}|${versionOf(r)}`).join("\n");
+  // The rows as they are now, for the counts below; the signature says when to count again.
+  const rowsNow = useRef(rows);
+  useEffect(() => {
+    rowsNow.current = rows;
+  }, [rows]);
+  useEffect(() => {
+    let active = true;
+    const targets = rowsNow.current.filter((r) => r.srt && !r.missing);
+    if (countsSignature === "" || targets.length === 0) return;
+    void commands
+      .hiChangeCounts(targets.map((row) => ({ path: row.path, trackId: row.trackId })))
+      .then((result) => {
+        if (!active || result.status === "error") return;
+        setHiCounts(new Map(targets.map((row, i) => [row.key, result.data[i] ?? null])));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [countsSignature]);
+  const previewRow = rows.find((r) => r.key === previewKey) ?? null;
+  const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
+  const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
+  const cuesRow = rows.find((r) => r.key === cuesKey) ?? null;
+
   const addButtons = (
     <>
       <Button size="sm" variant="outline" onClick={() => add(false)}>
@@ -324,6 +384,8 @@ export function SubtitlesView({
         </div>
       )}
 
+      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {rows.length === 0 ? (
         <div className="m-4 flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
           <Captions className="h-10 w-10" aria-hidden />
@@ -344,7 +406,7 @@ export function SubtitlesView({
                 <col />
                 <col />
                 <col className="w-44" />
-                <col className="w-16" />
+                <col className="w-20" />
                 <col className="w-16" />
                 <col className="w-72" />
                 <col className="w-28" />
@@ -425,7 +487,11 @@ export function SubtitlesView({
                       </td>
                       <td className="min-w-0 px-2 py-1.5">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate font-mono text-2xs select-text" title={row.fileName}>
+                          <span
+                            className="truncate font-mono text-2xs select-text"
+                            title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
+                            onDoubleClick={() => row.srt && !row.missing && setCuesKey(row.key)}
+                          >
                             {row.fileName}
                           </span>
                           {row.language && (
@@ -468,16 +534,21 @@ export function SubtitlesView({
                         )}
                       </td>
                       <td className="px-2 py-1.5">
-                        <input
-                          type="checkbox"
-                          className={CHECKBOX}
-                          aria-label={`Remove HI from ${row.fileName}`}
-                          title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
-                          checked={intent.hi}
-                          disabled={rowDisabled}
-                          onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
-                          onChange={() => {}}
-                        />
+                        <span className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            className={CHECKBOX}
+                            aria-label={`Remove HI from ${row.fileName}`}
+                            title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+                            checked={intent.hi}
+                            disabled={rowDisabled}
+                            onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
+                            onChange={() => {}}
+                          />
+                          {row.srt && !row.missing && (
+                            <HiPreviewButton count={hiCounts.get(row.key)} name={row.fileName} onOpen={() => setPreviewKey(row.key)} />
+                          )}
+                        </span>
                       </td>
                       <td className="px-2 py-1.5">
                         <input
@@ -520,6 +591,20 @@ export function SubtitlesView({
                               >
                                 <Tv aria-hidden />
                                 Play in mpv
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={!row.srt || row.missing}
+                                onSelect={() => setCuesKey(row.key)}
+                              >
+                                <ListOrdered aria-hidden />
+                                Cues…
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={!row.srt || row.missing}
+                                onSelect={() => setPreviewKey(row.key)}
+                              >
+                                <Eye aria-hidden />
+                                Preview HI removal…
                               </DropdownMenuItem>
                               <DropdownMenuItem onSelect={() => actions.showInMain(row.path, row.trackId)}>
                                 <ListVideo aria-hidden />
@@ -585,6 +670,39 @@ export function SubtitlesView({
             )}
           </div>
         </>
+      )}
+      </div>
+      {cuesRow !== null && (
+        <CuePanel
+          key={cuesRow.key}
+          row={cuesRow}
+          version={versionOf(cuesRow)}
+          playBlocked={playBlocked}
+          onClose={() => setCuesKey(null)}
+        />
+      )}
+      </div>
+
+      {previewRow !== null && (
+        <HiPreviewDialog
+          row={previewRow}
+          canRemove={
+            isLocked(previewRow.path)
+              ? "The video waits for or is in a remux."
+              : previewBusy
+                ? "It is already waiting or being processed."
+                : null
+          }
+          onRemove={() => {
+            void batch.process([{ path: previewRow.path, trackId: previewRow.trackId, removeHi: true, sync: null }]);
+            setPreviewKey(null);
+          }}
+          onOpenRules={() => {
+            setPreviewKey(null);
+            actions.openSettings();
+          }}
+          onClose={() => setPreviewKey(null)}
+        />
       )}
 
       {removing !== null && (

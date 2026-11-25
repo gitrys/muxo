@@ -108,6 +108,30 @@ pub struct HiRemoved {
     pub changed: usize,
 }
 
+/// Why a cue is left out after the HI removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Dropped {
+    /// Nothing is left ("drop empty cues").
+    Empty,
+    /// Only music symbols are left ("drop music-only cues").
+    Music,
+}
+
+/// One cue's text after the HI removal, and whether the cue is left out. The one place that
+/// decides it, for the removal and its preview (D71).
+pub fn cue_outcome(text: &str, rules: &HiRules) -> (String, Option<Dropped>) {
+    let after = remove_from_text(text, rules);
+    let dropped = if rules.drop_empty_cues && srt::is_empty_text(&after) {
+        Some(Dropped::Empty)
+    } else if rules.drop_music_only_cues && srt::is_music_only_text(&after) {
+        Some(Dropped::Music)
+    } else {
+        None
+    };
+    (after, dropped)
+}
+
 /// [`remove_from_srt`], also telling how many cues it changed (the Subtitles tab, D70).
 pub fn remove_counted(content: &str, rules: &HiRules) -> HiRemoved {
     let before = srt::parse(content);
@@ -116,13 +140,11 @@ pub fn remove_counted(content: &str, rules: &HiRules) -> HiRemoved {
     let cues: Vec<srt::Cue> = before
         .into_iter()
         .filter_map(|cue| {
-            let text = remove_from_text(&cue.text, rules);
-            let dropped = (rules.drop_empty_cues && srt::is_empty_text(&text))
-                || (rules.drop_music_only_cues && srt::is_music_only_text(&text));
-            if dropped || text != cue.text {
+            let (text, dropped) = cue_outcome(&cue.text, rules);
+            if dropped.is_some() || text != cue.text {
                 changed += 1;
             }
-            (!dropped).then_some(srt::Cue { text, ..cue })
+            dropped.is_none().then_some(srt::Cue { text, ..cue })
         })
         .collect();
     HiRemoved {

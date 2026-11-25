@@ -159,6 +159,23 @@ export const commands = {
 	 *  subfolders (D70).
 	 */
 	subtitleFiles: (paths: string[], options?: InvokeOptions) => typedError<SubtitleFiles, AppError>(__TAURI_INVOKE("subtitle_files", { paths }, options)),
+	/**  The cues of the added subtitle `trackId` of `path`, for the cue list (D71). */
+	subtitleCues: (path: string, trackId: number, options?: InvokeOptions) => typedError<CueRow[], AppError>(__TAURI_INVOKE("subtitle_cues", { path, trackId }, options)),
+	/**
+	 *  What the HI removal with the current rules would change in the added subtitle `trackId` of
+	 *  `path` (D71).
+	 */
+	hiPreviewOf: (path: string, trackId: number, options?: InvokeOptions) => typedError<HiPreview_Serialize, AppError>(__TAURI_INVOKE("hi_preview_of", { path, trackId }, options)),
+	/**
+	 *  For each added subtitle, how many cues the HI removal with the current rules would change;
+	 *  null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D71).
+	 */
+	hiChangeCounts: (items: TrackRef[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("hi_change_counts", { items }, options)),
+	/**
+	 *  Plays `path` with its subtitle track `trackId` from `startMs` on (D71, the cue list): in the
+	 *  mpv Muxo started for it if that still shows it, else in a new one.
+	 */
+	playSubtitleAt: (path: string, trackId: number, startMs: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_subtitle_at", { path, trackId, startMs }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -468,6 +485,16 @@ export type AudioSlot = {
 	default: boolean,
 };
 
+/**  One cue of the list. */
+export type CueRow = {
+	/**  1-based, in file order. */
+	index: number,
+	/**  As written ("00:01:02,500"). */
+	start: string,
+	startMs: number,
+	text: string,
+};
+
 /**
  *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
  *  without a rule having a say.
@@ -499,6 +526,13 @@ export type Decision_Serialize = {
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
 };
+
+/**  Why a cue is left out after the HI removal. */
+export type Dropped = 
+/**  Nothing is left ("drop empty cues"). */
+"empty" | 
+/**  Only music symbols are left ("drop music-only cues"). */
+"music";
 
 /**  What applying changes to other files did (D62). */
 export type EditsApplied = {
@@ -804,6 +838,46 @@ export type ForcedByCues = {
 	maxPercent: number,
 	/**  The longest subtitle needs at least this many entries, so short clips prove nothing. */
 	minReference: number,
+};
+
+/**  A cue the HI removal changes or leaves out. */
+export type HiChange = HiChange_Serialize | HiChange_Deserialize;
+
+/**  A cue the HI removal changes or leaves out. */
+export type HiChange_Deserialize = {
+	index: number,
+	start: string,
+	startMs: number,
+	before: string,
+	after: string,
+	dropped?: Dropped | null,
+};
+
+/**  A cue the HI removal changes or leaves out. */
+export type HiChange_Serialize = {
+	index: number,
+	start: string,
+	startMs: number,
+	before: string,
+	after: string,
+	dropped: Dropped | null,
+};
+
+/**  What the HI removal would do to a subtitle. */
+export type HiPreview = HiPreview_Serialize | HiPreview_Deserialize;
+
+/**  What the HI removal would do to a subtitle. */
+export type HiPreview_Deserialize = {
+	/**  All cues of the subtitle. */
+	total: number,
+	changes: HiChange_Deserialize[],
+};
+
+/**  What the HI removal would do to a subtitle. */
+export type HiPreview_Serialize = {
+	/**  All cues of the subtitle. */
+	total: number,
+	changes: HiChange_Serialize[],
 };
 
 /**  What the HI removal removes (Settings › Subtitle files); the defaults are the old app's. */
@@ -2209,6 +2283,12 @@ export type TrackProposal_Serialize = {
 	codec: string,
 	/**  The channels by the names of the rules (6 → "5.1", else "N ch"); `None` without channels. */
 	channels: string | null,
+};
+
+/**  An added subtitle: the listed file and the track. */
+export type TrackRef = {
+	path: string,
+	trackId: number,
 };
 
 export type Track_Deserialize = {

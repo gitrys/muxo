@@ -242,6 +242,107 @@ where
     Ok(())
 }
 
+/// How long [`mpv_command`] waits for mpv's answer.
+const MPV_ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Where an mpv started by Muxo listens for commands (`--input-ipc-server`, D71): a named pipe on
+/// Windows, a socket in `temp_dir` elsewhere. `name` tells Muxo's channels apart.
+pub fn mpv_ipc_path(name: &str, temp_dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!(r"\\.\pipe\{name}"))
+    } else {
+        temp_dir.join(format!("{name}.sock"))
+    }
+}
+
+/// Sends `command` (mpv's JSON IPC, e.g. `["seek", 12.5, "absolute"]`) to the mpv listening at
+/// `ipc` and returns its answer's `data`. `Ok(None)`: nobody listens there (no mpv, or the user
+/// closed it); an error when mpv refuses the command or does not answer in time.
+pub fn mpv_command(
+    ipc: &Path,
+    command: &[serde_json::Value],
+) -> Result<Option<serde_json::Value>, AppError> {
+    let Some(stream) = mpv_connect(ipc)? else {
+        return Ok(None);
+    };
+    let line = format!(
+        "{}\n",
+        serde_json::json!({ "command": command, "request_id": 1 })
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // The answer is read on a thread: a named pipe has no read timeout without unsafe code.
+    thread::spawn(move || {
+        let _ = sender.send(mpv_exchange(stream, &line));
+    });
+    let answer = receiver
+        .recv_timeout(MPV_ANSWER_TIMEOUT)
+        .map_err(|_| AppError::ToolFailed("mpv did not answer.".to_owned()))??;
+    match answer.get("error").and_then(|e| e.as_str()) {
+        Some("success") => Ok(Some(
+            answer
+                .get("data")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null),
+        )),
+        error => Err(AppError::ToolFailed(format!(
+            "mpv refused the command: {}.",
+            error.unwrap_or("no answer")
+        ))),
+    }
+}
+
+/// Writes the command line and reads lines until the answer to it (mpv also sends events).
+fn mpv_exchange<S: std::io::Read + std::io::Write>(
+    mut stream: S,
+    line: &str,
+) -> Result<serde_json::Value, AppError> {
+    use std::io::BufRead;
+    let io = |e: std::io::Error| AppError::ToolFailed(format!("Talking to mpv failed: {e}."));
+    stream.write_all(line.as_bytes()).map_err(io)?;
+    stream.flush().map_err(io)?;
+    let mut reader = std::io::BufReader::new(stream);
+    let mut text = String::new();
+    loop {
+        text.clear();
+        if reader.read_line(&mut text).map_err(io)? == 0 {
+            return Err(AppError::ToolFailed(
+                "mpv closed the connection.".to_owned(),
+            ));
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if value.get("request_id").and_then(serde_json::Value::as_u64) == Some(1) {
+            return Ok(value);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn mpv_connect(ipc: &Path) -> Result<Option<std::fs::File>, AppError> {
+    match std::fs::OpenOptions::new().read(true).write(true).open(ipc) {
+        Ok(pipe) => Ok(Some(pipe)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::ToolFailed(format!(
+            "mpv's channel could not be opened: {e}."
+        ))),
+    }
+}
+
+#[cfg(not(windows))]
+fn mpv_connect(ipc: &Path) -> Result<Option<std::os::unix::net::UnixStream>, AppError> {
+    use std::io::ErrorKind;
+    match std::os::unix::net::UnixStream::connect(ipc) {
+        Ok(socket) => Ok(Some(socket)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+            Ok(None)
+        }
+        Err(e) => Err(AppError::ToolFailed(format!(
+            "mpv's channel could not be opened: {e}."
+        ))),
+    }
+}
+
 fn launch_file_manager(mut command: Command) -> Result<(), AppError> {
     let mut child = command.spawn().map_err(|e| {
         AppError::ToolFailed(if e.kind() == std::io::ErrorKind::NotFound {
