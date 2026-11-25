@@ -60,14 +60,21 @@ export function keepAtTop(section: HTMLElement) {
 export type ReturnPoint = { path: string; name: string; trackId: number };
 
 /**
- * How the track table starts when the user comes back to `trackId`: that row open, and the group
- * of removed tracks open if the track is in it (`null`: as the setting says).
+ * A track the track table shows when it starts: scrolled into view and framed for a moment. Its
+ * row opens only on the way back to where a link was followed (`openRow`, D54 addendum: the user
+ * came from that open row); "Show in Main" only shows the track.
+ */
+export type TrackReveal = { trackId: number; openRow: boolean };
+
+/**
+ * How the track table starts with `reveal`: its row open if asked for, and the group of removed
+ * tracks open if the track is in it, else it could not be seen (`null`: as the setting says).
  */
 export function revealedStart(
-  trackId: number | null,
+  reveal: TrackReveal | null,
   tracks: readonly TrackProposal_Serialize[],
 ): { open: number[]; removedHidden: boolean | null } {
-  const track = trackId === null ? undefined : tracks.find((t) => t.id === trackId);
-  if (!track) return { open: [], removedHidden: null };
-  return { open: [track.id], removedHidden: track.keep ? null : false };
+  const track = reveal === null ? undefined : tracks.find((t) => t.id === reveal.trackId);
+  if (!reveal || !track) return { open: [], removedHidden: null };
+  return { open: reveal.openRow ? [track.id] : [], removedHidden: track.keep ? null : false };
 }

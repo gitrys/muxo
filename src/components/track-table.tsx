@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
-import { LINKED_FRAME, markLinked, revealedStart } from "@/lib/linked";
+import { LINKED_FRAME, markLinked, revealedStart, type TrackReveal } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { carries, FLAG_KEYS, FLAGS } from "@/lib/track-flags";
@@ -155,10 +155,10 @@ type TrackTableProps = {
   /** Follows a link at a track to another part of the app (D80); without it no such links. */
   onLink?: (link: TrackLink, trackId: number) => void;
   /**
-   * The track the user comes back to from a link (D54 addendum): its row starts open, is scrolled
-   * into view and framed for a moment; `onRevealed` says it was shown.
+   * The track to show (`TrackReveal`): scrolled into view and framed for a moment, its row open
+   * when the user comes back to it from a link (D54 addendum); `onRevealed` says it was shown.
    */
-  reveal?: number | null;
+  reveal?: TrackReveal | null;
   onRevealed?: () => void;
 };
 
@@ -213,7 +213,7 @@ export function TrackTable({
 
   useEffect(() => {
     if (reveal === null) return;
-    const row = document.querySelector<HTMLElement>(`[data-track-row="${reveal}"]`);
+    const row = document.querySelector<HTMLElement>(`[data-track-row="${reveal.trackId}"]`);
     if (row) {
       row.scrollIntoView({ block: "center" });
       markLinked(row);

@@ -8,7 +8,6 @@ import {
   FilePlus,
   FolderOpen,
   Info,
-  ListOrdered,
   ListVideo,
   LoaderCircle,
   Play,
@@ -112,8 +111,9 @@ function StatusCell({ status }: { status: RowStatus }) {
       {icon}
       <span
         className={cn(
-          "min-w-0 flex-1 truncate select-text",
-          status.tone === "error" && "text-destructive",
+          "min-w-0 flex-1 truncate",
+          // Only an error can be selected, to copy it; dragging over a row selects nothing else.
+          status.tone === "error" && "text-destructive select-text",
           status.tone === "warn" && "text-warning",
           status.tone === "muted" && "text-muted-foreground",
         )}
@@ -216,7 +216,7 @@ export function SubtitlesView({
   const latest = useMemo(() => latestJobs(jobs), [jobs]);
   const statusOf = (key: string) => rowStatus(latest.get(key));
   const { intentOf, setIntent, selected, setSelectedKeys, current, setCurrent } = batch;
-  /** Makes the row current and opens the cue list on it (row menu, double-click on the name). */
+  /** Makes the row current and opens the cue list on it (double-click on the name). */
   const showCues = (row: BatchRow) => {
     setCurrent(row.key);
     if (!batch.cuesOpen) batch.setCuesOpen(true);
@@ -536,7 +536,7 @@ export function SubtitlesView({
                       <td className="min-w-0 px-2 py-1.5">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className="truncate font-mono text-2xs select-text"
+                            className="truncate font-mono text-2xs"
                             title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
                             onDoubleClick={() => row.srt && !row.missing && showCues(row)}
                           >
@@ -653,13 +653,6 @@ export function SubtitlesView({
                                   Play in mpv
                                 </DropdownMenuItem>
                               )}
-                              <DropdownMenuItem
-                                disabled={!row.srt || row.missing}
-                                onSelect={() => showCues(row)}
-                              >
-                                <ListOrdered aria-hidden />
-                                Cues…
-                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 disabled={!row.srt || row.missing}
                                 onSelect={() => setPreviewKey(row.key)}

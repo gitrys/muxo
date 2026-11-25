@@ -30,7 +30,7 @@ import { formatSize } from "@/lib/folder-sidebar";
 import { sourceTarget } from "@/lib/reason-source";
 import { isLocked } from "@/lib/work";
 import type { HistoryAction } from "@/lib/history";
-import type { ReturnPoint } from "@/lib/linked";
+import type { ReturnPoint, TrackReveal } from "@/lib/linked";
 import { HI_RULES } from "@/lib/navigation";
 import type { SettingsPage } from "@/components/settings/settings-view";
 import type { TrackLink } from "@/components/track-table";
@@ -152,8 +152,8 @@ type FileDetailsProps = {
   history: HistoryState_Serialize;
   /** Why mpv cannot play now (not found), or `null` (D64). */
   playBlocked: string | null;
-  /** The track to show again after a link into the settings (D54 addendum). */
-  reveal: number | null;
+  /** The track to show: again after a link into the settings (D54 addendum), or "Show in Main". */
+  reveal: TrackReveal | null;
   onRevealed: () => void;
 };
 
@@ -388,7 +388,7 @@ type FileContentProps = {
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   onLink: (link: TrackLink, trackId: number) => void;
-  reveal: number | null;
+  reveal: TrackReveal | null;
   onRevealed: () => void;
 };
 

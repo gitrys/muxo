@@ -11,7 +11,7 @@ import {
   type Place,
 } from "./navigation";
 
-const file: Place = { tab: "main", view: "files", path: "/a.mkv", trackId: 3, dialog: null };
+const file: Place = { tab: "main", view: "files", path: "/a.mkv", track: { trackId: 3, openRow: true }, dialog: null };
 const tools: Place = { tab: "main", view: "tools", anchor: null };
 const tmdb: Place = { tab: "settings", page: "tmdb", anchor: "tmdb-key" };
 
@@ -44,9 +44,9 @@ describe("jumps", () => {
 
   it("keeps only the newest places", () => {
     let history = EMPTY_HISTORY;
-    for (let i = 0; i < HISTORY_LIMIT + 5; i++) history = jumped(history, { ...file, trackId: i });
+    for (let i = 0; i < HISTORY_LIMIT + 5; i++) history = jumped(history, { ...file, track: { trackId: i, openRow: true } });
     expect(history.back).toHaveLength(HISTORY_LIMIT);
-    expect(lastPlace(history.back)).toEqual({ ...file, trackId: HISTORY_LIMIT + 4 });
+    expect(lastPlace(history.back)).toEqual({ ...file, track: { trackId: HISTORY_LIMIT + 4, openRow: true } });
   });
 });
 
@@ -80,7 +80,7 @@ describe("where the user is", () => {
 
   it("is the tools or the open file in Main", () => {
     expect(placeHere("main", "tools", "profiles", "/a.mkv")).toEqual(tools);
-    expect(placeHere("main", "files", "profiles", "/a.mkv")).toEqual({ ...file, trackId: null });
+    expect(placeHere("main", "files", "profiles", "/a.mkv")).toEqual({ ...file, track: null });
   });
 
   it("leads back to a tab a link was followed from", () => {

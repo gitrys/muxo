@@ -35,7 +35,7 @@ export function CueRail({ onShow }: { onShow: () => void }) {
 /**
  * The cues of the current added subtitle (D75, inventory 7.8, as the old app's cue window), at the
  * right of the Subtitles tab: it follows the row clicked last and stays open until folded in.
- * Filter by text, time or number; double-click or Enter plays the film in mpv from that cue, in
+ * Filter by text, time or number; the play button, a double-click or Enter plays the film in mpv from that cue, in
  * the one mpv Muxo keeps for it. Read again when the copy changed (`version`, e.g. after HI
  * removal or a sync). Keyed by the row, so a new row starts with an empty filter.
  */
@@ -110,7 +110,7 @@ export function CuePanel({
             </p>
             <p className="text-xs text-muted-foreground tabular-nums">
               {/* A no-break space keeps the line's height while loading, so the filter does not move. */}
-              {cues !== null ? `${cues.length} cues · double-click to play from a cue` : slow ? "Reading…" : " "}
+              {cues !== null ? `${cues.length} cues · play button or double-click plays from a cue` : slow ? "Reading…" : " "}
             </p>
             <input
               type="search"
@@ -145,13 +145,11 @@ export function CuePanel({
       ) : (
         <ul className="min-h-0 flex-1 overflow-y-auto py-1" aria-label="Cues">
           {shown.map((cue) => (
-            <li key={cue.index}>
+            // Row and play button are siblings: a button may not hold another one.
+            <li key={cue.index} className={cn("group flex items-start hover:bg-muted/50", chosen === cue.index && "bg-primary/10")}>
               <button
                 type="button"
-                className={cn(
-                  "group flex w-full items-start gap-2 px-3 py-1 text-left text-xs hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  chosen === cue.index && "bg-primary/10",
-                )}
+                className="flex min-w-0 flex-1 items-start gap-2 py-1 pl-3 text-left text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 title={`${cue.text}\n\nDouble-click or Enter: play from here`}
                 onClick={() => setChosen(cue.index)}
                 onDoubleClick={() => play(cue)}
@@ -165,7 +163,20 @@ export function CuePanel({
                 <span className="w-8 shrink-0 text-right tabular-nums text-muted-foreground">{cue.index}</span>
                 <span className="w-20 shrink-0 font-mono text-2xs leading-4">{cue.start}</span>
                 <span className="min-w-0 flex-1">{oneLine(cue.text)}</span>
-                <Play className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" aria-hidden />
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "mr-1.5 ml-1 flex h-5 w-5 shrink-0 items-center justify-center self-start rounded-sm text-muted-foreground/60 hover:bg-muted hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+                  "group-hover:text-muted-foreground",
+                  chosen === cue.index && "text-foreground",
+                )}
+                aria-label={`Play from cue ${cue.index}`}
+                title={playBlocked ?? "Play from here"}
+                disabled={playBlocked !== null}
+                onClick={() => play(cue)}
+              >
+                <Play className="h-3 w-3" aria-hidden />
               </button>
             </li>
           ))}

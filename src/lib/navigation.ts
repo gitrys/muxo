@@ -1,5 +1,6 @@
 import type { AppTab } from "@/components/app-tabs";
 import type { SettingsPage } from "@/components/settings/settings-view";
+import type { TrackReveal } from "@/lib/linked";
 
 /**
  * Jumps inside the app (D80): a link takes the user to another part (a settings page, the tools)
@@ -12,12 +13,12 @@ import type { SettingsPage } from "@/components/settings/settings-view";
 export type OpenDialog = { kind: "language"; paths: string[] } | { kind: "sync"; path: string; trackId: number };
 
 /**
- * A place in the app. `anchor` is the section a link opens (framed for a moment); `trackId` the row
- * shown and framed again in the track table. The Subtitles and Online subtitles tabs keep their
- * own state, so the tab alone is the place (D80 addendum).
+ * A place in the app. `anchor` is the section a link opens (framed for a moment); `track` the row
+ * shown and framed in the track table, open or not. The Subtitles and Online subtitles tabs keep
+ * their own state, so the tab alone is the place (D80 addendum).
  */
 export type Place =
-  | { tab: "main"; view: "files"; path: string | null; trackId: number | null; dialog: OpenDialog | null }
+  | { tab: "main"; view: "files"; path: string | null; track: TrackReveal | null; dialog: OpenDialog | null }
   | { tab: "main"; view: "tools"; anchor: string | null }
   | { tab: "subtitles" }
   | { tab: "online" }
@@ -40,7 +41,7 @@ export function placeHere(
   if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
   if (tab === "subtitles" || tab === "online") return { tab };
   if (view === "tools") return { tab: "main", view: "tools", anchor: null };
-  return { tab: "main", view: "files", path: selectedPath, trackId: null, dialog: null };
+  return { tab: "main", view: "files", path: selectedPath, track: null, dialog: null };
 }
 
 /** At most this many places to go back to; the oldest goes first. */

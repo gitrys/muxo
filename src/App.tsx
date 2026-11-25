@@ -49,6 +49,7 @@ import type { HistoryAction } from "@/lib/history";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
+import type { TrackReveal } from "@/lib/linked";
 import {
   EMPTY_HISTORY,
   HI_RULES,
@@ -96,7 +97,7 @@ export default function App() {
   // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
   // again once back.
   const [history, setHistory] = useState<NavHistory>(EMPTY_HISTORY);
-  const [reveal, setReveal] = useState<{ path: string; trackId: number } | null>(null);
+  const [reveal, setReveal] = useState<{ path: string; track: TrackReveal } | null>(null);
   const clearReveal = useCallback(() => setReveal(null), []);
   /** A tab chosen by the user (or a drop): the way back of a link no longer applies. */
   const showTab = useCallback((next: AppTab) => {
@@ -237,9 +238,12 @@ export default function App() {
         dialog === undefined ? undefined : fromFile(dialog[0] ?? null, null, { kind: "language", paths: dialog }),
       ),
     openSetting: (page, anchor, from) =>
-      jump({ tab: "settings", page, anchor }, fromFile(from.path, from.trackId, null)),
+      jump({ tab: "settings", page, anchor }, fromFile(from.path, { trackId: from.trackId, openRow: true }, null)),
     openTool: (tool, from) =>
-      jump({ tab: "main", view: "tools", anchor: toolCard(tool) }, fromFile(from.path, from.trackId, null)),
+      jump(
+        { tab: "main", view: "tools", anchor: toolCard(tool) },
+        fromFile(from.path, { trackId: from.trackId, openRow: true }, null),
+      ),
     setOriginal: library.setOriginalLanguage,
     setSeriesOriginal: library.setSeriesOriginalLanguage,
     editTrack: library.editTrack,
@@ -306,8 +310,8 @@ export default function App() {
   }
 
   /** The file in Main (with a track to show again, a dialog to open again) as a place. */
-  function fromFile(path: string | null, trackId: number | null, dialog: OpenDialog | null): Place {
-    return { tab: "main", view: "files", path, trackId, dialog };
+  function fromFile(path: string | null, track: TrackReveal | null, dialog: OpenDialog | null): Place {
+    return { tab: "main", view: "files", path, track, dialog };
   }
 
   /** Shows a place; a file no longer listed leaves Main as it is, a dialog of it stays closed. */
@@ -333,7 +337,7 @@ export default function App() {
     const listed = (path: string) => files.some((f) => f.path === path);
     if (place.path !== null && listed(place.path)) {
       changeSelection(place.path, { ids: new Set(), anchor: place.path });
-      if (place.trackId !== null) setReveal({ path: place.path, trackId: place.trackId });
+      if (place.track !== null) setReveal({ path: place.path, track: place.track });
     }
     const dialog = place.dialog;
     if (dialog?.kind === "language" && dialog.paths.some(listed)) setLanguageFor(dialog.paths.filter(listed));
@@ -606,12 +610,12 @@ export default function App() {
               onCancel={() => setSyncFor(null)}
               // Back from the tools or the options opens the dialog again (D80).
               onShowTool={(tool) => {
-                const from = fromFile(syncFor.path, syncFor.trackId, { kind: "sync", ...syncFor });
+                const from = fromFile(syncFor.path, { trackId: syncFor.trackId, openRow: true }, { kind: "sync", ...syncFor });
                 setSyncFor(null);
                 jump({ tab: "main", view: "tools", anchor: toolCard(tool) }, from);
               }}
               onOpenOptions={() => {
-                const from = fromFile(syncFor.path, syncFor.trackId, { kind: "sync", ...syncFor });
+                const from = fromFile(syncFor.path, { trackId: syncFor.trackId, openRow: true }, { kind: "sync", ...syncFor });
                 setSyncFor(null);
                 jump({ tab: "settings", page: "subtitle-files", anchor: SYNC_SETTINGS }, from);
               }}
@@ -726,7 +730,8 @@ export default function App() {
               actions={{
                 assign: setAssigning,
                 play: (path, trackId) => void library.playWithSubtitle(path, trackId),
-                showInMain: (path, trackId) => jump(fromFile(path, trackId, null)),
+                // Only shows the track; its row stays closed (unlike the way back from a link).
+                showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
                 remove: (path, trackId) => void library.removeSubtitle(path, trackId),
                 retry: (id) => void jobs.retryJob(id),
                 openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
@@ -795,7 +800,7 @@ export default function App() {
                   ? null
                   : "mpv was not found"
               }
-              reveal={reveal !== null && reveal.path === selected?.path ? reveal.trackId : null}
+              reveal={reveal !== null && reveal.path === selected?.path ? reveal.track : null}
               onRevealed={clearReveal}
             />
           )}
