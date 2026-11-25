@@ -44,6 +44,28 @@ pub fn is_openable(path: &Path) -> bool {
         .is_some_and(|e| ARCHIVE_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)))
 }
 
+/// Marks which entries of `listing` open like a folder and why an archive does not (D85): a
+/// folder always, ZIP always, RAR and 7z only with `seven_zip` found.
+pub fn mark_openable(listing: &mut Listing, seven_zip: bool) {
+    for entry in &mut listing.entries {
+        if entry.kind != EntryKind::Archive {
+            entry.opens = entry.kind == EntryKind::Directory;
+            entry.closed_reason = None;
+            continue;
+        }
+        let path = Path::new(&entry.name);
+        let zip = is_zip(path);
+        entry.opens = zip || (seven_zip && is_openable(path));
+        entry.closed_reason = (!entry.opens).then(|| {
+            if is_openable(path) {
+                "RAR and 7z open with 7-Zip, which was not found (Settings › Tools)".to_owned()
+            } else {
+                "This archive type can't be opened".to_owned()
+            }
+        });
+    }
+}
+
 fn is_zip(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -372,6 +394,8 @@ pub fn list(
                 modified_ms,
                 created_ms: 0.0,
                 is_new: false,
+                opens: kind == EntryKind::Directory,
+                closed_reason: None,
             }
         })
         .collect();

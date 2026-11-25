@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
 import {
   audioChoices,
-  defaultAudio,
   describeSilero,
   describeSyncEnded,
   isActiveSync,
@@ -58,14 +57,12 @@ function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {})
 }
 
 describe("subtitle sync", () => {
-  it("offers the own audio tracks, kept ones first, and starts with the first kept", () => {
+  it("offers the own audio tracks, kept ones first", () => {
     const choices = audioChoices(file());
     expect(choices).toEqual([
       { id: 2, label: "Audio track 2 · DE · AAC · 2.0", kept: true },
       { id: 1, label: "Audio track 1 · EN · AC3 · 5.1 (removed)", kept: false },
     ]);
-    expect(defaultAudio(choices)).toBe(2);
-    expect(defaultAudio([])).toBeNull();
   });
 
   it("tells a sync taken from one refused", () => {

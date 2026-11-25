@@ -22,6 +22,7 @@ use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::platform;
+use crate::proposal::Proposal;
 use crate::python_env;
 use crate::subtitles::{drift, srt};
 use crate::tools::{self, ToolLocator, ToolPackage};
@@ -942,7 +943,8 @@ pub fn shift_words(ms: i64) -> String {
 pub struct SyncRequest {
     pub path: String,
     pub track_id: u32,
-    pub audio_track_id: u32,
+    /// `None`: the default audio track ([`default_audio`], D85).
+    pub audio_track_id: Option<u32>,
     pub engine: String,
 }
 
@@ -978,6 +980,25 @@ pub fn check_added(tracks: &[Track], track_id: u32) -> Result<&Track, AppError> 
         )));
     }
     Ok(subtitle)
+}
+
+/// The audio track a sync takes when none is chosen (D68, D85): the first kept audio track of the
+/// file itself in the proposed order (the proposal puts the original first), else the first
+/// removed one; `None` without an audio track.
+pub fn default_audio(tracks: &[Track], proposal: &Proposal) -> Option<u32> {
+    let own_audio = |id: u32| {
+        tracks
+            .iter()
+            .any(|t| t.id == id && t.kind == TrackKind::Audio && t.is_own())
+    };
+    let first = |keep: bool| {
+        proposal
+            .tracks
+            .iter()
+            .find(|p| p.keep == keep && own_audio(p.id))
+            .map(|p| p.id)
+    };
+    first(true).or_else(|| first(false))
 }
 
 /// The added subtitle `track_id` of `tracks` and its copy, and that `audio_id` is an audio track

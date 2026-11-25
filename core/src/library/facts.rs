@@ -8,6 +8,8 @@ use specta::Type;
 
 use super::{FileStatus, LibraryFile};
 use crate::language::LanguageTag;
+use crate::mkvmerge::TrackKind;
+use crate::{extract, subtitle_process, sync};
 
 /// Filled in for each snapshot ([`super::Library::snapshot`]); in the list itself it is not kept
 /// up to date, so the backend asks the methods below instead of reading it.
@@ -22,6 +24,24 @@ pub struct FileFacts {
     /// The original language the file has now and where it comes from (D40); `None` before the
     /// analysis when nothing gives one.
     pub original: Option<OriginalSource>,
+    /// The audio track a sync takes when none is chosen ([`sync::default_audio`], D85); `None`
+    /// before the analysis or without an audio track.
+    pub sync_audio: Option<u32>,
+    /// What each subtitle track of the analysed file allows (D85).
+    pub subtitles: Vec<SubtitleCheck>,
+}
+
+/// What one subtitle track allows (D65, D66, D68).
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleCheck {
+    pub track: u32,
+    /// An added SRT subtitle: the cue list can show it.
+    pub srt: bool,
+    /// Why HI removal and sync cannot work on it; `None` when they can.
+    pub process_blocked: Option<String>,
+    /// Why "Save as SRT" cannot take it; `None` when it can.
+    pub save_blocked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -92,10 +112,30 @@ impl LibraryFile {
     }
 
     pub(super) fn facts(&self) -> FileFacts {
+        let (sync_audio, subtitles) = match &self.status {
+            FileStatus::Ready { tracks, proposal } => (
+                sync::default_audio(tracks, proposal),
+                tracks
+                    .iter()
+                    .filter(|t| t.kind == TrackKind::Subtitles)
+                    .map(|t| SubtitleCheck {
+                        track: t.id,
+                        srt: subtitle_process::is_added_srt(t),
+                        process_blocked: subtitle_process::process_blocked(t),
+                        save_blocked: extract::extractable(tracks, t.id)
+                            .err()
+                            .map(|e| e.to_string()),
+                    })
+                    .collect(),
+            ),
+            _ => (None, Vec::new()),
+        };
         FileFacts {
             needs_review: self.needs_review(),
             tmdb_uncertain: self.tmdb_uncertain(),
             original: self.original_source(),
+            sync_audio,
+            subtitles,
         }
     }
 }
@@ -268,6 +308,110 @@ mod tests {
         .unwrap();
         assert!(from_tmdb.uncertain);
         assert!(from_tmdb.reason.starts_with("TMDB"), "{}", from_tmdb.reason);
+    }
+
+    fn track(id: u32, kind: &str, codec: &str, external: Option<(&str, bool)>) -> Track {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": kind, "codec": codec, "language": null,
+            "languageIetf": null, "name": null, "channels": null,
+            "flags": { "default": false, "enabled": true, "forced": false,
+                       "hearingImpaired": false, "commentary": false, "original": false,
+                       "visualImpaired": false },
+            "cues": null, "cuesEstimated": false, "number": null,
+            "external": external.map(|(path, missing)| serde_json::json!({
+                "path": path, "fileName": path, "sourceId": 0, "missing": missing
+            }))
+        }))
+        .unwrap()
+    }
+
+    /// The cases of the window's `subtitle-sync.test.ts` (defaultAudio) before D85.
+    #[test]
+    fn a_sync_takes_the_first_kept_audio_track_else_the_first_removed() {
+        let tracks = vec![
+            track(0, "video", "AVC/H.264/MPEG-4p10", None),
+            track(1, "audio", "AC-3", None),
+            track(2, "audio", "AC-3", None),
+            track(1000, "subtitles", "SubRip/SRT", Some(("a.en.srt", false))),
+        ];
+        let mut proposal = crate::proposal::propose(&tracks, &crate::rules::RuleSet::default());
+        let set = |proposal: &mut Proposal, order: [u32; 2], kept: [bool; 2]| {
+            proposal.tracks.retain(|p| p.id != 1 && p.id != 2);
+            let mut audio: Vec<_> =
+                crate::proposal::propose(&tracks, &crate::rules::RuleSet::default())
+                    .tracks
+                    .into_iter()
+                    .filter(|p| p.id == 1 || p.id == 2)
+                    .collect();
+            audio.sort_by_key(|p| order.iter().position(|id| *id == p.id));
+            for (p, keep) in audio.iter_mut().zip(kept) {
+                p.keep = keep;
+            }
+            proposal.tracks.splice(1..1, audio);
+        };
+        // Kept tracks in the proposed order come first.
+        set(&mut proposal, [2, 1], [true, true]);
+        assert_eq!(sync::default_audio(&tracks, &proposal), Some(2));
+        set(&mut proposal, [1, 2], [false, true]);
+        assert_eq!(sync::default_audio(&tracks, &proposal), Some(2));
+        // All removed: the first of them.
+        set(&mut proposal, [2, 1], [false, false]);
+        assert_eq!(sync::default_audio(&tracks, &proposal), Some(2));
+        // No audio at all.
+        assert_eq!(sync::default_audio(&tracks[..1], &proposal), None);
+
+        let file = ready("a", Vec::new(), tracks);
+        let facts = file.facts();
+        let check = |id: u32| facts.subtitles.iter().find(|c| c.track == id).cloned();
+        let added = check(1000).unwrap();
+        assert!(added.srt && added.process_blocked.is_none());
+        assert_eq!(
+            added.save_blocked.as_deref(),
+            Some("An added subtitle is a file already.")
+        );
+    }
+
+    /// The cases of the window's `subtitle-batch.test.ts` / `subtitle-extract.test.ts`
+    /// (blockedReason, saveBlocked) before D85.
+    #[test]
+    fn each_subtitle_says_what_it_allows() {
+        let tracks = vec![
+            track(3, "subtitles", "SubRip/SRT", None),
+            track(4, "subtitles", "HDMV PGS", None),
+            track(1000, "subtitles", "SubStationAlpha", Some(("b.ass", false))),
+            track(1001, "subtitles", "SubRip/SRT", Some(("c.srt", true))),
+        ];
+        let checks = ready("a", Vec::new(), tracks).facts().subtitles;
+        let of = |id: u32| checks.iter().find(|c| c.track == id).unwrap();
+        // Own text track: can be saved, not processed (it is no file yet).
+        assert_eq!(of(3).save_blocked, None);
+        assert!(
+            of(3)
+                .process_blocked
+                .as_deref()
+                .unwrap()
+                .starts_with("Only added subtitles")
+        );
+        assert!(!of(3).srt);
+        assert_eq!(
+            of(4).save_blocked.as_deref(),
+            Some("HDMV PGS is an image subtitle; it cannot become text.")
+        );
+        assert_eq!(
+            of(1000).process_blocked.as_deref(),
+            Some("Remove HI and sync work on SRT subtitles only.")
+        );
+        assert!(!of(1000).srt);
+        assert!(
+            of(1001)
+                .process_blocked
+                .as_deref()
+                .unwrap()
+                .contains("is missing")
+        );
+        // Before the analysis there is nothing to tell.
+        assert!(file("p").facts().subtitles.is_empty());
+        assert_eq!(file("p").facts().sync_audio, None);
     }
 
     #[test]

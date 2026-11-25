@@ -449,6 +449,7 @@ function FileContent({
           fileName={file.name}
           tracks={file.status.tracks}
           proposal={file.status.proposal}
+          subtitleChecks={file.facts.subtitles}
           onChange={onEdit}
           onRevert={onRevert}
           onMove={onMove}

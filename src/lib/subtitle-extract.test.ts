@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize } from "@/bindings";
-import { describeExtractEnded, isActiveExtract, saveBlocked } from "./subtitle-extract";
+import { describeExtractEnded, isActiveExtract } from "./subtitle-extract";
 
 function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {}): Job_Serialize {
   return {
@@ -16,15 +16,6 @@ function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {})
     ...fields,
   } as Job_Serialize;
 }
-
-describe("saveBlocked", () => {
-  it("lets text subtitles become SRT, not image ones", () => {
-    expect(saveBlocked({ codec: "SubRip/SRT" })).toBeNull();
-    expect(saveBlocked({ codec: "SubStationAlpha" })).toBeNull();
-    expect(saveBlocked({ codec: "HDMV PGS" })).toBe("HDMV PGS is an image subtitle; it cannot become text");
-    expect(saveBlocked({ codec: "VobSub" })).not.toBeNull();
-  });
-});
 
 describe("extraction jobs", () => {
   it("tells running from ended ones", () => {

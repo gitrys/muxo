@@ -1217,9 +1217,23 @@ fn set_silero(
     Ok(status)
 }
 
+/// The audio track a sync uses: the chosen one, else the file's default (D85).
+fn chosen_or_default_audio(
+    chosen: Option<u32>,
+    tracks: &[muxo_core::mkvmerge::Track],
+    proposal: &proposal::Proposal,
+) -> Result<u32, AppError> {
+    chosen
+        .or_else(|| sync::default_audio(tracks, proposal))
+        .ok_or_else(|| {
+            AppError::InvalidState("The video has no audio track to sync to.".to_owned())
+        })
+}
+
 /// Syncs the added subtitle `trackId` of the listed file `path` to its audio track
-/// `audioTrackId` with `engine` (D68), as a job; returns its id. Not while the file is in a
-/// remux; the engine's options and the check are taken from the settings now.
+/// `audioTrackId` (none: the default, D85) with `engine` (D68), as a job; returns its id. Not
+/// while the file is in a remux; the engine's options and the check are taken from the settings
+/// now.
 #[tauri::command]
 #[specta::specta]
 fn sync_subtitle(
@@ -1244,21 +1258,25 @@ fn sync_subtitle(
             engine.name
         ))
     })?;
-    let title = {
+    let (title, audio_track_id) = {
         let library = library::lock(&library);
         let file = library
             .file(&path)
             .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
-        let library::FileStatus::Ready { tracks, .. } = &file.status else {
+        let library::FileStatus::Ready { tracks, proposal } = &file.status else {
             return Err(AppError::InvalidState(format!(
                 "{} is not analysed yet.",
                 file.name
             )));
         };
-        sync::check_tracks(tracks, track_id, audio_track_id)?;
-        format!(
-            "Sync subtitle track {track_id} of {} with {}",
-            file.name, engine.name
+        let audio = chosen_or_default_audio(audio_track_id, tracks, proposal)?;
+        sync::check_tracks(tracks, track_id, audio)?;
+        (
+            format!(
+                "Sync subtitle track {track_id} of {} with {}",
+                file.name, engine.name
+            ),
+            audio,
         )
     };
     let settings = lock_settings(&settings).sync();
@@ -1311,7 +1329,7 @@ fn process_subtitles(
                 "It is already waiting or being processed.".to_owned(),
             ));
         }
-        let sync = match &request.sync {
+        let engine = match &request.sync {
             Some(step) => {
                 let engine = sync::engine(&step.engine)?;
                 tools.find(&engine.program).map_err(|_| {
@@ -1320,38 +1338,45 @@ fn process_subtitles(
                         engine.name
                     ))
                 })?;
-                Some(subtitle_process::ProcessSync {
-                    audio_track_id: step.audio_track_id,
-                    engine: engine.id.to_owned(),
-                    values: sync::usable_values(engine, sync_settings.values(engine), silero),
-                    reject_implausible: sync_settings.reject_implausible,
-                })
+                Some(engine)
             }
             None => None,
         };
-        let title = {
+        let (title, audio) = {
             let library = library::lock(&library);
             let file = library.file(&request.path).ok_or_else(|| {
                 AppError::InvalidState(format!("{} is not in the file list.", request.path))
             })?;
-            let library::FileStatus::Ready { tracks, .. } = &file.status else {
+            let library::FileStatus::Ready { tracks, proposal } = &file.status else {
                 return Err(AppError::InvalidState(format!(
                     "{} is not analysed yet.",
                     file.name
                 )));
             };
-            let subtitle = subtitle_process::check(
-                tracks,
-                request.track_id,
-                request.remove_hi,
-                sync.as_ref().map(|s| s.audio_track_id),
-            )?;
+            let audio = match &request.sync {
+                Some(step) => Some(chosen_or_default_audio(
+                    step.audio_track_id,
+                    tracks,
+                    proposal,
+                )?),
+                None => None,
+            };
+            let subtitle =
+                subtitle_process::check(tracks, request.track_id, request.remove_hi, audio)?;
             let name = subtitle.external.as_ref().map_or_else(
                 || format!("track {}", request.track_id),
                 |e| e.file_name.clone(),
             );
-            format!("Process {name} of {}", file.name)
+            (format!("Process {name} of {}", file.name), audio)
         };
+        let sync = engine
+            .zip(audio)
+            .map(|(engine, audio)| subtitle_process::ProcessSync {
+                audio_track_id: audio,
+                engine: engine.id.to_owned(),
+                values: sync::usable_values(engine, sync_settings.values(engine), silero),
+                reject_implausible: sync_settings.reject_implausible,
+            });
         manager.enqueue_for_track(
             subtitle_process::JOB_KIND,
             &title,
@@ -3059,7 +3084,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
         // The window finds its jobs by these names (ta_06 B2).
         .constant("JOB_KINDS", jobs::JOB_KINDS)
-        .constant("TEXT_SUBTITLE_CODECS", extract::TEXT_SUBTITLE_CODECS)
         // Known at the first paint, so the header does not shift when it arrives.
         .constant("APP_VERSION", muxo_core::app_info().version)
 }

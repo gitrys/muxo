@@ -206,18 +206,3 @@ export function trashMessage(result: TrashResult): { text: string; tone: "info" 
   }
   return { text: parts.join(" "), tone: result.failed.length > 0 ? "warning" : "info" };
 }
-
-/** Opens like a folder: a folder, a ZIP archive (D59), RAR and 7z when 7-Zip is there (D61). */
-export function opensLikeFolder(entry: Pick<FolderEntry, "kind" | "name">, sevenZip = false): boolean {
-  if (entry.kind === "directory") return true;
-  if (entry.kind !== "archive") return false;
-  return /\.zip$/i.test(entry.name) || (sevenZip && /\.(rar|7z)$/i.test(entry.name));
-}
-
-/** Why an archive does not open, for its tooltip; null for one that does. */
-export function archiveHint(entry: Pick<FolderEntry, "kind" | "name">, sevenZip = false): string | null {
-  if (entry.kind !== "archive" || opensLikeFolder(entry, sevenZip)) return null;
-  return /\.(rar|7z)$/i.test(entry.name)
-    ? "RAR and 7z open with 7-Zip, which was not found (Settings › Tools)"
-    : "This archive type can't be opened";
-}

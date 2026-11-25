@@ -3,7 +3,7 @@ import { CircleAlert, Info, LoaderCircle, SlidersHorizontal, Wrench } from "luci
 import { commands, type EngineInfo_Serialize, type LibraryFile_Serialize, type ToolPackage } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { audioChoices, defaultAudio } from "@/lib/subtitle-sync";
+import { audioChoices } from "@/lib/subtitle-sync";
 import { cn } from "@/lib/utils";
 
 const SELECT =
@@ -35,7 +35,8 @@ export function SyncDialog({
   onOpenOptions: () => void;
 }) {
   const choices = audioChoices(file);
-  const [audio, setAudio] = useState<number | null>(() => defaultAudio(choices));
+  // The backend says which track a sync takes when none is chosen (D85).
+  const [audio, setAudio] = useState<number | null>(() => file.facts.syncAudio);
   const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
   const [engine, setEngine] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -1,15 +1,9 @@
-import { JOB_KINDS, TEXT_SUBTITLE_CODECS, type Job_Serialize, type Track_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize } from "@/bindings";
 
 /**
- * Saving a subtitle track as SRT (D65): which tracks can, the jobs that run, and what the window
- * says once one ends.
+ * Saving a subtitle track as SRT (D65): the jobs that run, and what the window says once one ends.
+ * Which tracks can be saved the backend says (`facts.subtitles`, D85).
  */
-
-/** Why the track cannot be saved as SRT, or null when it can (text subtitles only, D65). */
-export function saveBlocked(track: Pick<Track_Serialize, "codec">): string | null {
-  const text = TEXT_SUBTITLE_CODECS.some((codec) => codec.toLowerCase() === track.codec.toLowerCase());
-  return text ? null : `${track.codec} is an image subtitle; it cannot become text`;
-}
 
 export function isExtract(job: Job_Serialize): boolean {
   return job.kind === JOB_KINDS.subtitleExtract;

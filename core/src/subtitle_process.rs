@@ -37,7 +37,8 @@ pub struct ProcessRequest {
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessSyncRequest {
-    pub audio_track_id: u32,
+    /// `None`: the default audio track (`sync::default_audio`, D85).
+    pub audio_track_id: Option<u32>,
     pub engine: String,
 }
 
@@ -99,6 +100,34 @@ pub fn check(
         ));
     }
     Ok(subtitle)
+}
+
+/// Why HI removal and sync cannot work on `track` (D66, D68, D85), from what the file list knows,
+/// without reading the disk: no added subtitle, its copy is missing, or it is no SRT. `None`
+/// when they can; the job checks the disk again when it is asked for.
+pub fn process_blocked(track: &Track) -> Option<String> {
+    let Some(external) = &track.external else {
+        return Some(
+            "Only added subtitles can be synced; save a track as SRT and add it first.".to_owned(),
+        );
+    };
+    if external.missing {
+        return Some(format!(
+            "Muxo's copy of {} is missing; add the subtitle again.",
+            external.file_name
+        ));
+    }
+    (!is_srt(Path::new(&external.path)))
+        .then(|| "Remove HI and sync work on SRT subtitles only.".to_owned())
+}
+
+/// The added subtitle `track` is an SRT file (the only kind HI removal, sync and the cue list
+/// read).
+pub fn is_added_srt(track: &Track) -> bool {
+    track
+        .external
+        .as_ref()
+        .is_some_and(|e| is_srt(Path::new(&e.path)))
 }
 
 fn is_srt(path: &Path) -> bool {

@@ -10,7 +10,7 @@ pub mod download;
 mod hints;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
@@ -301,6 +301,9 @@ pub struct SubdlResult {
     pub note: Option<String>,
     /// Requests it cost of the daily quota, for the counter in the tab (D72).
     pub requests_used: u32,
+    /// The account with this search counted (D85): the quota last read from `/me` plus the
+    /// requests since; `None` while it was never read.
+    pub account: Option<SubdlAccount>,
 }
 
 /// A subtitle language a listed file has.
@@ -432,6 +435,7 @@ pub fn present(
         cached_at_ms: fetched.cached_at_ms,
         note,
         requests_used: fetched.requests,
+        account: None,
     }
 }
 
@@ -815,6 +819,16 @@ pub struct Subdl {
     archives: Option<PathBuf>,
     /// Subtitles saved from SubDL in this session, the only ones "Show in folder" shows (D72).
     saved: Mutex<Vec<PathBuf>>,
+    /// The quotas last read from `/me`, with the search requests counted since (D85).
+    account: Mutex<Option<SubdlAccount>>,
+}
+
+/// `account` after a search that sent `requests` requests: no new `/me` is needed for that (D85).
+pub fn with_requests(account: &SubdlAccount, requests: u32) -> SubdlAccount {
+    let mut counted = account.clone();
+    counted.requests.today = counted.requests.today.saturating_add(requests);
+    counted.requests.remaining = counted.requests.remaining.saturating_sub(requests);
+    counted
 }
 
 impl Subdl {
@@ -825,6 +839,7 @@ impl Subdl {
             secrets,
             archives: None,
             saved: Mutex::new(Vec::new()),
+            account: Mutex::new(None),
         }
     }
 
@@ -880,7 +895,9 @@ impl Subdl {
     pub fn account(&self) -> Result<SubdlAccount, AppError> {
         let key = self.key()?;
         let (status, body) = self.request("/me", &[], &key)?;
-        parse_account(status, &body)
+        let account = parse_account(status, &body)?;
+        *self.account.lock().unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
+        Ok(account)
     }
 
     /// Forgets the key (keyring and session) and empties the cache.
@@ -987,12 +1004,20 @@ impl Subdl {
             }
             _ => fetched,
         };
-        Ok(present(
+        let mut result = present(
             fetched,
             &query.languages,
             reference.map(|r| r.file_name.as_str()),
             note,
-        ))
+        );
+        let mut account = self.account.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = account.as_mut()
+            && result.requests_used > 0
+        {
+            *known = with_requests(known, result.requests_used);
+        }
+        result.account = account.clone();
+        Ok(result)
     }
 
     fn page(

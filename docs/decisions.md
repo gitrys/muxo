@@ -1283,3 +1283,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Der Listen-Snapshot wird je Datei um einige Felder größer (nicht gemessen).
   - Tests: die Fälle der früheren Frontend-Tests als Rust-Tests in `facts.rs`, `work.rs` und `core/tests/tool_install.rs`; die Frontend-Tests prüfen nur noch die Texte.
   - Bleibt im Fenster: Nachschlagen des Untertitelnamens ohne Groß-/Kleinschreibung in der Seitenleiste (gegen die Liste des Backends); `tmdbOfFile` zum Anzeigen der TMDB-Antwort.
+
+## D85 – Standard-Audiospur, Untertitel-, Archiv- und Kontingent-Fakten aus dem Backend (Audit Frontend-Logik, A4)
+
+*2026-11-25*
+
+- **Anlass:** Audit `audit/2026-11-25_frontend-logik.md`, Punkt A4: Fachliche Standardwerte und Fähigkeiten standen nur im Fenster. Die Standard-Audiospur eines Syncs (`defaultAudio`, `rowAudio`; das Backend verlangte eine feste Spur-ID), ob ein Untertitel SRT ist und warum HI-Entfernung, Sync oder „Save as SRT“ nicht gehen (`batchRows` mit Regex, `blockedReason`, `saveBlocked`, `AddedSubtitleMenu`), welche Archive sich öffnen lassen (`opensLikeFolder`, `archiveHint`) und das SubDL-Kontingent nach einer Suche (`withRequests`).
+- **Entscheidung:**
+  - **Sync-Audio:** `sync::default_audio(tracks, proposal)`: die erste behaltene eigene Audiospur in der vorgeschlagenen Reihenfolge, sonst die erste entfernte. `facts.sync_audio` zeigt sie; `SyncRequest.audio_track_id` und `ProcessSyncRequest.audio_track_id` sind jetzt optional, ohne Angabe wählt das Backend dieselbe Spur („The video has no audio track to sync to.“, wenn keine da ist).
+  - **Untertitelspuren:** `facts.subtitles` je Untertitelspur mit `srt`, `process_blocked` (`subtitle_process::process_blocked`, ohne Festplattenzugriff aus `external.missing`) und `save_blocked` (`extract::extractable`). Die Spurtabelle bekommt sie als `subtitleChecks`.
+  - **Archive:** `FolderEntry.opens` und `closed_reason`, gesetzt an einer Stelle (`archive::mark_openable` in `folders::read_folder`): Ordner und ZIP immer, RAR und 7z nur mit 7-Zip.
+  - **SubDL:** `Subdl` merkt sich das zuletzt von `/me` gelesene Konto und zählt die Anfragen jeder Suche dazu (`subdl::with_requests`); `SubdlResult.account` trägt es zurück.
+  - Die Konstante `TEXT_SUBTITLE_CODECS` geht nicht mehr an das Fenster; nur `saveBlocked` hatte sie gebraucht.
+- **Begründung:** D7. Die Regeln standen teils doppelt (`subtitle_process::check`, `extract::extractable`, `archive::is_openable`).
+- **Folgen:**
+  - Sichtbar: Die Gründe übernehmen die Texte des Backends (z. B. „Muxo's copy of a.srt is missing; add the subtitle again.“, „HDMV PGS is an image subtitle; it cannot become text.“).
+  - Wird 7-Zip installiert, öffnen sich RAR und 7z erst nach dem nächsten Lesen des Ordners (vorher: sofort mit dem Tools-Status).
+  - Tests: die früheren Frontend-Fälle als Rust-Tests (`facts.rs`, `core/tests/folders.rs`, `core/tests/subdl.rs`); die Frontend-Tests prüfen nur noch die Anzeige.

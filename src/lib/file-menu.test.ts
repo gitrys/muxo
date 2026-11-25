@@ -17,7 +17,7 @@ function pending(path: string): LibraryFile_Serialize {
     seriesTmdb: null,
     title: { title: "", year: null },
     size: null,
-    facts: { needsReview: false, tmdbUncertain: false, original: null },
+    facts: { needsReview: false, tmdbUncertain: false, original: null, syncAudio: null, subtitles: [] },
   };
 }
 

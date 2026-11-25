@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { FolderSidebarState } from "@/hooks/use-folder-sidebar";
 import { useSubtitleSuggestions } from "@/hooks/use-subtitle-suggestions";
-import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries, opensLikeFolder } from "@/lib/folder-sidebar";
+import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries } from "@/lib/folder-sidebar";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { OWN_MOUSE_HISTORY } from "@/hooks/use-mouse-history";
 import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
@@ -94,8 +94,6 @@ export type SidebarTargets = {
   addSubtitles: (file: string, subtitles: string[]) => void;
   /** What the list and the jobs say about videos and subtitles (D55). */
   status: SidebarStatus;
-  /** 7-Zip is there: RAR and 7z open like folders (D61). */
-  sevenZip: boolean;
 };
 
 type FolderSidebarProps = {
@@ -174,7 +172,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
   };
   // Enter and double-click: a folder opens, a video goes into the list with the selected videos.
   const openOrAdd = (entry: FolderEntry) => {
-    if (opensLikeFolder(entry, targets.sevenZip)) state.openEntry(entry);
+    if (entry.opens) state.openEntry(entry);
     else if (entry.kind === "video" && !inArchive) addToList(entriesFor(entry.path).filter((e) => e.kind === "video"));
   };
   const copyPaths = async (paths: string[]) => {
@@ -340,7 +338,6 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                   onOpen={() => openOrAdd(entry)}
                   getDragItems={() => dragItemsFor(entry.path)}
                   inArchive={inArchive}
-                  sevenZip={targets.sevenZip}
                   fitsOpenFile={targets.openFile !== null && suggestions.get(entry.path) === targets.openFile}
                   status={entryStatus(targets.status, entry)}
                 />

@@ -974,3 +974,44 @@ fn a_search_says_how_many_requests_it_cost() {
         .unwrap();
     assert_eq!(cached.requests_used, 0);
 }
+
+/// D85 (the window's `withRequests` before): a search counts its requests on the quota last read
+/// from `/me`, so the counter needs no new `/me`; a cached answer costs nothing.
+#[test]
+fn a_search_counts_its_requests_on_the_quota_last_read() {
+    let dir = TempDir::new("subdl-quota");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    fake.answer(200, inception_page());
+    let before = subdl
+        .search_for(&query("Inception", &["DE"]), None, false, NOW)
+        .unwrap();
+    assert_eq!(before.account, None, "no quota read yet");
+
+    fake.answer(
+        200,
+        json!({ "status": true, "apiAccount": {
+            "requests": { "today": 3, "limit": 2000, "remaining": 1997 },
+            "downloads": { "today": 1, "limit": 50 } } }),
+    );
+    subdl.account().unwrap();
+    fake.answer(200, inception_page());
+    let searched = subdl
+        .search_for(&query("Inception", &["DE"]), None, true, NOW)
+        .unwrap();
+    assert_eq!(searched.requests_used, 1);
+    let account = searched.account.unwrap();
+    assert_eq!(
+        (account.requests.today, account.requests.remaining),
+        (4, 1996)
+    );
+    assert_eq!(account.downloads.map(|d| d.today), Some(1));
+
+    let cached = subdl
+        .search_for(&query("Inception", &["DE"]), None, false, NOW)
+        .unwrap();
+    assert_eq!(cached.requests_used, 0);
+    assert_eq!(cached.account.unwrap().requests.today, 4);
+
+    let empty = muxo_core::subdl::with_requests(&account, 5000);
+    assert_eq!(empty.requests.remaining, 0);
+}

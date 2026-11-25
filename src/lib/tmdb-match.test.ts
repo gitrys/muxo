@@ -22,7 +22,7 @@ function file(series: boolean): LibraryFile_Serialize {
     seriesTmdb: answer(2),
     title: { title: "", year: null },
     size: null,
-    facts: { needsReview: false, tmdbUncertain: false, original: null },
+    facts: { needsReview: false, tmdbUncertain: false, original: null, syncAudio: null, subtitles: [] },
   };
 }
 

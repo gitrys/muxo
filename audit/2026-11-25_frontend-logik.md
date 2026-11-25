@@ -64,7 +64,9 @@ Diese Funktionen bestimmen, wo eine Datei steht. Mehrere davon gibt es im Backen
 - **Fehlerszenario (Beispiel `App.tsx:197`):** Das Backend ändert `ready_to_remux`, etwa weil eine fehlende hinzugefügte Untertiteldatei die Datei ausschließt. → Der Knopf zeigt „Remux 5 ready“, gestartet werden 4, und eine Meldung „1 skipped“ erscheint. Das ist nur verwirrend, nichts geht verloren. Heute weicht `ready_to_remux` schon ab: Es fragt `busy_reason` auch für Quick-Edit ab, `isRemuxing(remuxOf(...))` dagegen nur für den neuesten Remux- oder Quick-Edit-Job. `[INFERRED]` Ob das sichtbar wird, habe ich nicht geprüft.
 - **Lösung:** Das Backend schickt je Datei einen fertigen Status im `LibrarySnapshot`, etwa `work: { state: waiting|running|failed|done, jobId, progress }`, `locked`, `needsReview`, `actions: { remux, quickEdit: Result<…>, reanalyse, revert, addSubtitle }`. Dazu kommt mit `JobsChanged` eine Zusammenfassung: Remux-Lauf, Aktivitäten, Zahl der schreibenden Jobs, Installationsstand. Das Frontend zeigt das nur noch an.
 
-### A4 – Fachliche Standardwerte und Fähigkeiten · P2
+### A4 – Fachliche Standardwerte und Fähigkeiten · P2 · **erledigt (D85)**
+
+> Umgesetzt am 2026-11-25: Standard-Audiospur (`facts.sync_audio`, optionale Spur in den Commands), Prüfungen je Untertitelspur (`facts.subtitles`), `FolderEntry.opens`/`closed_reason`, SubDL-Konto im Suchergebnis.
 
 | Fundstelle | Was | Begründung |
 |---|---|---|

@@ -1,5 +1,5 @@
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
-import { audioChoices, defaultAudio, syncRefused } from "@/lib/subtitle-sync";
+import { syncRefused } from "@/lib/subtitle-sync";
 
 /**
  * The Subtitles tab (D74, issue #11 part 4a): one row per added subtitle of the file list (D34),
@@ -19,10 +19,12 @@ export type BatchRow = {
   fileName: string;
   language: string | null;
   cues: number | null;
-  /** HI removal and sync work on SRT only (D66, D68). */
+  /** An SRT file, as the backend says (D85): the cue list shows it. */
   srt: boolean;
   /** Muxo's copy is gone. */
   missing: boolean;
+  /** Why HI removal and sync cannot work on it, as the backend says (D85); null when they can. */
+  processBlocked: string | null;
 };
 
 export function rowKey(path: string, trackId: number): string {
@@ -34,9 +36,11 @@ export function batchRows(files: LibraryFile_Serialize[]): BatchRow[] {
   const rows: BatchRow[] = [];
   for (const file of files) {
     if (file.status.status !== "ready") continue;
+    const checks = new Map(file.facts.subtitles.map((check) => [check.track, check]));
     for (const track of file.status.tracks) {
       const external = track.external;
       if (external === null || track.kind !== "subtitles") continue;
+      const check = checks.get(track.id);
       rows.push({
         key: rowKey(file.path, track.id),
         path: file.path,
@@ -45,8 +49,9 @@ export function batchRows(files: LibraryFile_Serialize[]): BatchRow[] {
         fileName: external.fileName,
         language: track.language,
         cues: track.cues,
-        srt: /\.srt$/i.test(external.path),
+        srt: check?.srt ?? false,
         missing: external.missing,
+        processBlocked: check?.processBlocked ?? null,
       });
     }
   }
@@ -58,16 +63,15 @@ export type RowIntent = { hi: boolean; sync: boolean; audio: number | null };
 
 export const NO_INTENT: RowIntent = { hi: false, sync: false, audio: null };
 
-/** The audio track a sync of the row uses: the chosen one, else the first kept one (as in D68). */
+/** The audio track a sync of the row uses: the chosen one, else the backend's default (D68, D85). */
 export function rowAudio(file: LibraryFile_Serialize | undefined, intent: RowIntent): number | null {
   if (intent.audio !== null) return intent.audio;
-  return file === undefined ? null : defaultAudio(audioChoices(file));
+  return file?.facts.syncAudio ?? null;
 }
 
-/** Why the row cannot do what is ticked; null when it can. */
+/** Why the row cannot do what is ticked; null when it can. The reasons are the backend's (D85). */
 export function blockedReason(row: BatchRow, intent: RowIntent, audio: number | null): string | null {
-  if (!row.srt) return "Remove HI and sync work on SRT subtitles only.";
-  if (row.missing) return "Muxo's copy is missing; add the subtitle again.";
+  if (row.processBlocked !== null) return row.processBlocked;
   if (intent.sync && audio === null) return "The video has no audio track to sync to.";
   return null;
 }

@@ -224,16 +224,6 @@ export function quotaText(account: SubdlAccount): { text: string; warn: boolean 
   return { text: parts.join(" · "), warn: levels.some((level) => level !== "ok") };
 }
 
-/** The account after a search that sent `requests` requests (no new `/me` needed for that). */
-export function withRequests(account: SubdlAccount, requests: number): SubdlAccount {
-  if (requests <= 0) return account;
-  const today = account.requests.today + requests;
-  return {
-    ...account,
-    requests: { ...account.requests, today, remaining: Math.max(0, account.requests.remaining - requests) },
-  };
-}
-
 // --- Results table (D73) ------------------------------------------------------------------
 
 export interface ResultColumns {

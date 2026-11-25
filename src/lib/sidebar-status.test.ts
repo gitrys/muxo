@@ -35,7 +35,7 @@ function file(
     seriesTmdb: null,
     title: { title: extra.title ?? "", year: null },
     size: null,
-    facts: { needsReview: false, tmdbUncertain: false, original: null },
+    facts: { needsReview: false, tmdbUncertain: false, original: null, syncAudio: null, subtitles: [] },
   };
 }
 

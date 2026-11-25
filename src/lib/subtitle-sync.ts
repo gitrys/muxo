@@ -25,11 +25,6 @@ export function audioChoices(file: LibraryFile_Serialize): AudioChoice[] {
   });
 }
 
-/** The track the dialog starts with: the first kept audio track (the proposal puts the original first). */
-export function defaultAudio(choices: AudioChoice[]): number | null {
-  return (choices.find((c) => c.kept) ?? choices[0])?.id ?? null;
-}
-
 /** True if the job's sync ran but its result was refused, so the subtitle stayed as it was (D82). */
 export function syncRefused(job: Job_Serialize): boolean {
   return job.outcome?.kind === "syncEnded" && !job.outcome.applied;

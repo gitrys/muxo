@@ -19,7 +19,6 @@ import {
   resultColumns,
   savedText,
   titleLine,
-  withRequests,
 } from "./subdl";
 
 describe("results table (D73)", () => {
@@ -245,8 +244,5 @@ describe("download (D72)", () => {
     expect(quotaLevel({ today: 50, limit: 50, remaining: 0 })).toBe("empty");
     expect(quotaText({ ...account, downloads: { today: 50, limit: 50, remaining: 0 } }).warn).toBe(true);
     expect(quotaText({ ...account, resetAt: "2026-11-25T00:00:00Z" }).text).toMatch(/· resets /);
-    // A search counts up without asking SubDL again; from the cache nothing.
-    expect(withRequests(account, 3).requests).toEqual({ today: 15, limit: 2000, remaining: 1985 });
-    expect(withRequests(account, 0)).toBe(account);
   });
 });

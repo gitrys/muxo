@@ -32,7 +32,6 @@ import {
   quotaText,
   resultColumns,
   titleLine,
-  withRequests,
   type ResultFilter,
   type SearchForm,
 } from "@/lib/subdl";
@@ -160,7 +159,8 @@ export function OnlineSubtitlesTab({
     setLast({ query, path });
     try {
       const result = await unwrap(() => commands.subdlSearch(query, path, refresh), "The SubDL search failed");
-      setAccount((before) => before && withRequests(before, result.requestsUsed));
+      // The backend counted the search on the quota it last read (D85).
+      setAccount((before) => result.account ?? before);
       if (n === counter.current) setSearch({ phase: "done", result });
     } catch (e: unknown) {
       if (n === counter.current) setSearch({ phase: "error", message: messageOf(e) });

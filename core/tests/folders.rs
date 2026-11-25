@@ -926,3 +926,43 @@ fn a_7_zip_entry_is_cut_off_above_the_limit() {
         "{capped:?}"
     );
 }
+
+/// The cases of the window's `folder-sidebar.test.ts` (opensLikeFolder, archiveHint) before D85:
+/// folders and ZIP open, RAR and 7z only with 7-Zip, and an archive that does not says why.
+#[test]
+fn the_listing_says_which_entries_open_like_folders() {
+    let dir = TempDir::new("openable");
+    dir.dir("Season 1");
+    dir.file("Subs.ZIP", 1);
+    dir.file("subs.rar", 1);
+    dir.file("subs.7Z", 1);
+    dir.file("film.zip.mkv", 1);
+    dir.file("a.srt", 1);
+    let entry = |listing: &Listing, name: &str| {
+        listing
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("{name} not listed"))
+            .clone()
+    };
+
+    let without = folders::read_folder(&dir.0, &dir.0, None).unwrap();
+    assert!(entry(&without, "Season 1").opens);
+    assert!(entry(&without, "Subs.ZIP").opens);
+    assert_eq!(entry(&without, "Subs.ZIP").closed_reason, None);
+    let rar = entry(&without, "subs.rar");
+    assert!(!rar.opens);
+    assert_eq!(
+        rar.closed_reason.as_deref(),
+        Some("RAR and 7z open with 7-Zip, which was not found (Settings › Tools)")
+    );
+    assert!(!entry(&without, "film.zip.mkv").opens);
+    assert_eq!(entry(&without, "a.srt").closed_reason, None);
+
+    let seven_zip = dir.0.join("7z.exe");
+    let with = folders::read_folder(&dir.0, &dir.0, Some(&seven_zip)).unwrap();
+    assert!(entry(&with, "subs.rar").opens);
+    assert!(entry(&with, "subs.7Z").opens);
+    assert_eq!(entry(&with, "subs.7Z").closed_reason, None);
+}

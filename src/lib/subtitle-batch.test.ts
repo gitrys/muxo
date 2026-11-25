@@ -20,7 +20,20 @@ function added(id: number, path: string, fileName: string, missing = false) {
   return { id, kind: "subtitles", language: "eng", cues: 30, external: { path, fileName, missing } };
 }
 
-function file(path: string, name: string, tracks: unknown[], ready = true): LibraryFile_Serialize {
+type Added = ReturnType<typeof added>;
+
+/** What the backend says about each added subtitle (D85; decided in `facts.rs`). */
+function checkOf(track: Added) {
+  const srt = track.external.path.endsWith(".srt");
+  const processBlocked = track.external.missing
+    ? `Muxo's copy of ${track.external.fileName} is missing; add the subtitle again.`
+    : srt
+      ? null
+      : "Remove HI and sync work on SRT subtitles only.";
+  return { track: track.id, srt, processBlocked, saveBlocked: "An added subtitle is a file already." };
+}
+
+function file(path: string, name: string, tracks: Added[], ready = true): LibraryFile_Serialize {
   return {
     path,
     name,
@@ -40,6 +53,7 @@ function file(path: string, name: string, tracks: unknown[], ready = true): Libr
           },
         }
       : { status: "pending" },
+    facts: { syncAudio: ready ? 1 : null, subtitles: tracks.map(checkOf) },
   } as unknown as LibraryFile_Serialize;
 }
 
@@ -88,7 +102,7 @@ describe("subtitle batch rows", () => {
     expect(blockedReason(missing!, { ...NO_INTENT, hi: true }, 1)).toContain("missing");
   });
 
-  it("syncs to the chosen audio track, else the first kept one", () => {
+  it("syncs to the chosen audio track, else the backend's default (D85)", () => {
     expect(rowAudio(files[0], NO_INTENT)).toBe(1);
     expect(rowAudio(files[0], { ...NO_INTENT, audio: 7 })).toBe(7);
     expect(rowAudio(undefined, NO_INTENT)).toBeNull();

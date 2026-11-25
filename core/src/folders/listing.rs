@@ -55,6 +55,11 @@ pub struct FolderEntry {
     pub is_new: bool,
     /// What the name of a subtitle says (D44); `None` for other kinds.
     pub subtitle: Option<SubtitleTags>,
+    /// Opens like a folder: a folder, a ZIP archive (D59), RAR and 7z when 7-Zip is there (D61).
+    /// Set by `archive::mark_openable` (D85).
+    pub opens: bool,
+    /// Why an archive does not open, for its tooltip; `None` for anything else.
+    pub closed_reason: Option<String>,
 }
 
 /// Whether `entry` is new since `last_visit` (D56): a file created or changed after it.
@@ -178,6 +183,8 @@ pub fn list(root: &Path, folder: &Path) -> Result<Listing, AppError> {
                 modified_ms,
                 created_ms,
                 is_new: false,
+                opens: kind == EntryKind::Directory,
+                closed_reason: None,
             }
         })
         .collect();

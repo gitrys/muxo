@@ -39,6 +39,7 @@ import type {
   TrackChange_Deserialize,
   TrackKind,
   TrackProposal_Serialize,
+  SubtitleCheck_Serialize,
   Track_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -56,7 +57,6 @@ import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, keptPositions, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { FLAG_KEYS, FLAGS, flagsFor, type FlagKey } from "@/lib/track-flags";
 import type { HistoryAction } from "@/lib/history";
-import { saveBlocked } from "@/lib/subtitle-extract";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and channels or cues below, issue #1), language (with
@@ -120,6 +120,8 @@ type TrackTableProps = {
   fileName: string;
   tracks: Track_Serialize[];
   proposal: Proposal_Serialize;
+  /** What each subtitle track allows, from the backend (D85); none for a file without them. */
+  subtitleChecks?: SubtitleCheck_Serialize[];
   /** One change of the user to a track (D23). */
   onChange: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   /** Drops the user's changes to a track, or to the whole file (`null`). */
@@ -177,6 +179,7 @@ export function TrackTable({
   fileName,
   tracks,
   proposal,
+  subtitleChecks = [],
   onChange,
   onRevert,
   onMove,
@@ -243,6 +246,7 @@ export function TrackTable({
       <TrackRow
         key={p.id}
         track={track}
+        check={subtitleChecks.find((c) => c.track === track.id)}
         proposal={p}
         position={position?.proposed ?? null}
         rows={changeRows(track, p, position, proposal.profileIndex)}
@@ -596,15 +600,17 @@ function PlayButton({
  */
 function SubtitleMenu({
   track,
+  blocked,
   onExtract,
   onHiRules,
 }: {
   track: Track_Serialize;
+  /** Why it cannot be saved as SRT, from the backend (D85); null when it can. */
+  blocked: string | null;
   onExtract: (mode: ExtractMode) => void;
   /** Opens the rules of "without HI" in the settings (D80). */
   onHiRules?: () => void;
 }) {
-  const blocked = saveBlocked(track);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -644,15 +650,18 @@ function SubtitleMenu({
 }
 
 /**
- * What can be done with an added subtitle (D68): sync it to the audio. Blocked with the reason while
- * Muxo's copy is missing or it is no SRT.
+ * What can be done with an added subtitle (D68): sync it to the audio. Blocked with the backend's
+ * reason (D85) while Muxo's copy is missing or it is no SRT.
  */
-function AddedSubtitleMenu({ track, onSync }: { track: Track_Serialize; onSync: () => void }) {
-  const blocked = track.external?.missing
-    ? "Muxo's copy of this subtitle is missing"
-    : track.external?.path.toLowerCase().endsWith(".srt")
-      ? null
-      : "Only SRT subtitles can be synced";
+function AddedSubtitleMenu({
+  track,
+  blocked,
+  onSync,
+}: {
+  track: Track_Serialize;
+  blocked: string | null;
+  onSync: () => void;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -687,6 +696,8 @@ const EXTRACT_ITEMS: { mode: ExtractMode; label: string; Icon: typeof FileDown }
 
 type TrackRowProps = {
   track: Track_Serialize;
+  /** What the subtitle track allows, from the backend (D85); `undefined` for other tracks. */
+  check: SubtitleCheck_Serialize | undefined;
   proposal: TrackProposal_Serialize;
   /** Position after the remux; `null` for a removed track. */
   position: number | null;
@@ -720,6 +731,7 @@ type TrackRowProps = {
 
 function TrackRow({
   track,
+  check,
   proposal,
   position,
   rows,
@@ -801,10 +813,15 @@ function TrackRow({
               />
             )}
             {track.kind === "subtitles" && !track.external && onExtract && (
-              <SubtitleMenu track={track} onExtract={onExtract} onHiRules={onLink && (() => onLink("hiRules"))} />
+              <SubtitleMenu
+                track={track}
+                blocked={check?.saveBlocked ?? null}
+                onExtract={onExtract}
+                onHiRules={onLink && (() => onLink("hiRules"))}
+              />
             )}
             {track.kind === "subtitles" && track.external && onSync && (
-              <AddedSubtitleMenu track={track} onSync={onSync} />
+              <AddedSubtitleMenu track={track} blocked={check?.processBlocked ?? null} onSync={onSync} />
             )}
           </span>
           {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of

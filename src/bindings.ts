@@ -145,10 +145,11 @@ export const commands = {
 	setSyncSettings: (sync: SyncSettings_Deserialize, options?: InvokeOptions) => typedError<SyncSettings_Serialize, AppError>(__TAURI_INVOKE("set_sync_settings", { sync }, options)),
 	/**
 	 *  Syncs the added subtitle `trackId` of the listed file `path` to its audio track
-	 *  `audioTrackId` with `engine` (D68), as a job; returns its id. Not while the file is in a
-	 *  remux; the engine's options and the check are taken from the settings now.
+	 *  `audioTrackId` (none: the default, D85) with `engine` (D68), as a job; returns its id. Not
+	 *  while the file is in a remux; the engine's options and the check are taken from the settings
+	 *  now.
 	 */
-	syncSubtitle: (request: SyncRequest, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("sync_subtitle", { request }, options)),
+	syncSubtitle: (request: SyncRequest_Deserialize, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("sync_subtitle", { request }, options)),
 	/**
 	 *  Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
 	 *  syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
@@ -447,8 +448,6 @@ export const APP_VERSION = "0.1.0" as const;
 export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
-
-export const TEXT_SUBTITLE_CODECS = ["SubRip/SRT","SubStationAlpha","WebVTT","Timed Text"] as const;
 
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
 
@@ -977,6 +976,13 @@ export type FileFacts_Deserialize = {
 	 *  analysis when nothing gives one.
 	 */
 	original?: OriginalSource_Deserialize | null,
+	/**
+	 *  The audio track a sync takes when none is chosen ([`sync::default_audio`], D85); `None`
+	 *  before the analysis or without an audio track.
+	 */
+	syncAudio?: number | null,
+	/**  What each subtitle track of the analysed file allows (D85). */
+	subtitles: SubtitleCheck_Deserialize[],
 };
 
 /**
@@ -996,6 +1002,13 @@ export type FileFacts_Serialize = {
 	 *  analysis when nothing gives one.
 	 */
 	original: OriginalSource_Serialize | null,
+	/**
+	 *  The audio track a sync takes when none is chosen ([`sync::default_audio`], D85); `None`
+	 *  before the analysis or without an audio track.
+	 */
+	syncAudio: number | null,
+	/**  What each subtitle track of the analysed file allows (D85). */
+	subtitles: SubtitleCheck_Serialize[],
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -1138,6 +1151,13 @@ export type FolderEntry_Deserialize = {
 	isNew: boolean,
 	/**  What the name of a subtitle says (D44); `None` for other kinds. */
 	subtitle?: SubtitleTags | null,
+	/**
+	 *  Opens like a folder: a folder, a ZIP archive (D59), RAR and 7z when 7-Zip is there (D61).
+	 *  Set by `archive::mark_openable` (D85).
+	 */
+	opens: boolean,
+	/**  Why an archive does not open, for its tooltip; `None` for anything else. */
+	closedReason?: string | null,
 };
 
 export type FolderEntry_Serialize = {
@@ -1163,6 +1183,13 @@ export type FolderEntry_Serialize = {
 	isNew: boolean,
 	/**  What the name of a subtitle says (D44); `None` for other kinds. */
 	subtitle: SubtitleTags | null,
+	/**
+	 *  Opens like a folder: a folder, a ZIP archive (D59), RAR and 7z when 7-Zip is there (D61).
+	 *  Set by `archive::mark_openable` (D85).
+	 */
+	opens: boolean,
+	/**  Why an archive does not open, for its tooltip; `None` for anything else. */
+	closedReason: string | null,
 };
 
 /**  How the sidebar looks; kept in the settings. */
@@ -1856,7 +1883,7 @@ export type ProcessRequest_Deserialize = {
 	trackId: number,
 	removeHi: boolean,
 	/**  Sync to this audio track with this engine; none: no sync. */
-	sync?: ProcessSyncRequest | null,
+	sync?: ProcessSyncRequest_Deserialize | null,
 };
 
 /**  What the window asks for one row of the Subtitles tab. */
@@ -1867,11 +1894,20 @@ export type ProcessRequest_Serialize = {
 	trackId: number,
 	removeHi: boolean,
 	/**  Sync to this audio track with this engine; none: no sync. */
-	sync: ProcessSyncRequest | null,
+	sync: ProcessSyncRequest_Serialize | null,
 };
 
-export type ProcessSyncRequest = {
-	audioTrackId: number,
+export type ProcessSyncRequest = ProcessSyncRequest_Serialize | ProcessSyncRequest_Deserialize;
+
+export type ProcessSyncRequest_Deserialize = {
+	/**  `None`: the default audio track (`sync::default_audio`, D85). */
+	audioTrackId?: number | null,
+	engine: string,
+};
+
+export type ProcessSyncRequest_Serialize = {
+	/**  `None`: the default audio track (`sync::default_audio`, D85). */
+	audioTrackId: number | null,
 	engine: string,
 };
 
@@ -2534,6 +2570,11 @@ export type SubdlResult_Deserialize = {
 	note?: string | null,
 	/**  Requests it cost of the daily quota, for the counter in the tab (D72). */
 	requestsUsed: number,
+	/**
+	 *  The account with this search counted (D85): the quota last read from `/me` plus the
+	 *  requests since; `None` while it was never read.
+	 */
+	account?: SubdlAccount_Deserialize | null,
 };
 
 /**  A search for the window. */
@@ -2551,6 +2592,11 @@ export type SubdlResult_Serialize = {
 	note: string | null,
 	/**  Requests it cost of the daily quota, for the counter in the tab (D72). */
 	requestsUsed: number,
+	/**
+	 *  The account with this search counted (D85): the quota last read from `/me` plus the
+	 *  requests since; `None` while it was never read.
+	 */
+	account: SubdlAccount_Serialize | null,
 };
 
 /**  One subtitle of a search. */
@@ -2639,6 +2685,31 @@ export type SubdlTitle_Serialize = {
 
 /**  Film or series, as SubDL's `type`. */
 export type SubdlType = "movie" | "tv";
+
+/**  What one subtitle track allows (D65, D66, D68). */
+export type SubtitleCheck = SubtitleCheck_Serialize | SubtitleCheck_Deserialize;
+
+/**  What one subtitle track allows (D65, D66, D68). */
+export type SubtitleCheck_Deserialize = {
+	track: number,
+	/**  An added SRT subtitle: the cue list can show it. */
+	srt: boolean,
+	/**  Why HI removal and sync cannot work on it; `None` when they can. */
+	processBlocked?: string | null,
+	/**  Why "Save as SRT" cannot take it; `None` when it can. */
+	saveBlocked?: string | null,
+};
+
+/**  What one subtitle track allows (D65, D66, D68). */
+export type SubtitleCheck_Serialize = {
+	track: number,
+	/**  An added SRT subtitle: the cue list can show it. */
+	srt: boolean,
+	/**  Why HI removal and sync cannot work on it; `None` when they can. */
+	processBlocked: string | null,
+	/**  Why "Save as SRT" cannot take it; `None` when it can. */
+	saveBlocked: string | null,
+};
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */
 export type SubtitleDuplicates = {
@@ -2733,10 +2804,29 @@ export type SuspendVia =
  *  What the window asks to sync (D68): the added subtitle of a file, to which audio track, with which
  *  engine.
  */
-export type SyncRequest = {
+export type SyncRequest = SyncRequest_Serialize | SyncRequest_Deserialize;
+
+/**
+ *  What the window asks to sync (D68): the added subtitle of a file, to which audio track, with which
+ *  engine.
+ */
+export type SyncRequest_Deserialize = {
 	path: string,
 	trackId: number,
-	audioTrackId: number,
+	/**  `None`: the default audio track ([`default_audio`], D85). */
+	audioTrackId?: number | null,
+	engine: string,
+};
+
+/**
+ *  What the window asks to sync (D68): the added subtitle of a file, to which audio track, with which
+ *  engine.
+ */
+export type SyncRequest_Serialize = {
+	path: string,
+	trackId: number,
+	/**  `None`: the default audio track ([`default_audio`], D85). */
+	audioTrackId: number | null,
 	engine: string,
 };
 

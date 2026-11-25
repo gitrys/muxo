@@ -251,10 +251,12 @@ pub fn read_folder(
     folder: &Path,
     seven_zip: Option<&Path>,
 ) -> Result<Listing, AppError> {
-    match archive::locate(folder) {
-        Some((found, inner)) => archive::list(root, &found, &inner, seven_zip),
-        None => listing::list(root, folder),
-    }
+    let mut listing = match archive::locate(folder) {
+        Some((found, inner)) => archive::list(root, &found, &inner, seven_zip)?,
+        None => listing::list(root, folder)?,
+    };
+    archive::mark_openable(&mut listing, seven_zip.is_some());
+    Ok(listing)
 }
 
 /// Where an entry is on disk for the file manager: the archive itself for an entry inside one
