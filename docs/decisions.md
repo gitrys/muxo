@@ -1418,3 +1418,4 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Tests: `rule_count` (keine, Standard 5, nur Zusätze 0, alle 9; `core/tests/hi.rs`), `subtitle_tools` (Standard, nach Neustart, ohne Datenbank; `core/tests/settings.rs`).
   - Nicht automatisch testbar: Chips, Panel und ihr Zusammenspiel in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.
+- **Nachtrag 2026-11-25 (nach dem Test):** Der Segment-Umschalter im Panel-Kopf entfällt, auf Wunsch des Nutzers: Die Chips schalten schon um. Der Kopf nennt nur das offene Werkzeug, daneben der Hinweis, dass ein schon gestartetes „Process“ seine Einstellungen behält. `[VERIFIED]` (`process_subtitles`): Engine, ihre Optionen, „Reject implausible sync“ und die HI-Regeln gehen beim Klick in die Parameter jedes Auftrags; spätere Änderungen gelten erst für das nächste „Process“, ein „Retry“ wiederholt die alten Werte. Das Panel wird deshalb während eines Laufs nicht gesperrt.

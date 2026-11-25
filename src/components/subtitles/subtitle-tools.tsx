@@ -9,7 +9,6 @@ import {
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { HiRulesSections } from "@/components/settings/subtitle-files-settings";
-import { SegmentedControl } from "@/components/settings/settings-form";
 import { SyncSettings, type SyncSettingsState } from "@/components/settings/sync-settings";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import type { useSubtitleFiles } from "@/hooks/use-subtitle-files";
@@ -137,15 +136,12 @@ export function SubtitleToolsPanel({
   if (!tools.open) return null;
   return (
     <section id={PANEL_ID} aria-label="Subtitle tool settings" className="flex shrink-0 flex-col border-b bg-background">
+      {/* The chips switch the tool; the head only names it (D93 addendum). */}
       <div className="flex flex-wrap items-center gap-3 border-b px-4 py-1.5">
-        <SegmentedControl
-          label="Subtitle tool"
-          value={tools.tab}
-          options={TABS}
-          onChange={(tab) => onChange({ ...tools, tab })}
-        />
+        <h2 className="text-sm font-semibold">{TABS.find((tab) => tab.value === tools.tab)?.label}</h2>
         <span className="ml-auto text-xs text-muted-foreground">
-          Saved right away; the same settings as in Settings › Subtitle files.
+          Saved right away, the same as in Settings › Subtitle files. A Process already started keeps the settings it
+          started with.
         </span>
         <Button
           size="icon-sm"
