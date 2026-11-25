@@ -44,6 +44,7 @@ const PLAYBACK_SPEED: &str = "playback_speed";
 const SUBTITLE_FOLDER: &str = "subtitle_folder";
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
+const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 
 /// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
 /// or a subfolder `_subtitles` next to it.
@@ -278,6 +279,8 @@ pub struct Settings {
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
+    /// The profiles folded in Settings › Profiles, by name (profile names are unique).
+    collapsed_profiles: Vec<String>,
 }
 
 impl Settings {
@@ -319,6 +322,9 @@ impl Settings {
         let sync = read::<SyncSettings>(&db, SYNC)?
             .unwrap_or_default()
             .checked();
+        let collapsed_profiles = checked_profile_names(
+            read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
+        );
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -334,6 +340,7 @@ impl Settings {
             subtitle_folder,
             hi_rules,
             sync,
+            collapsed_profiles,
         })
     }
 
@@ -531,6 +538,19 @@ impl Settings {
         Ok(sidebar)
     }
 
+    /// The profiles folded in Settings › Profiles, by name.
+    pub fn collapsed_profiles(&self) -> &[String] {
+        &self.collapsed_profiles
+    }
+
+    /// Saves them as kept: trimmed, without empty names and doubles (ignoring case).
+    pub fn set_collapsed_profiles(&mut self, names: Vec<String>) -> Result<Vec<String>, AppError> {
+        let names = checked_profile_names(names);
+        self.write(COLLAPSED_PROFILES, &names)?;
+        self.collapsed_profiles = names.clone();
+        Ok(names)
+    }
+
     /// Saves one setting; without a database only the memory changes.
     fn write(&self, key: &str, value: &impl Serialize) -> Result<(), AppError> {
         let Some(db) = &self.db else {
@@ -551,6 +571,18 @@ impl Settings {
 }
 
 /// One saved setting; `None` when it is not there or cannot be read.
+/// Profile names as `RuleSet::checked` keeps them: trimmed, not empty, each once (ignoring case).
+fn checked_profile_names(names: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.trim();
+        if !name.is_empty() && !kept.iter().any(|k| k.to_lowercase() == name.to_lowercase()) {
+            kept.push(name.to_owned());
+        }
+    }
+    kept
+}
+
 fn read<T: DeserializeOwned>(db: &Db, key: &str) -> Result<Option<T>, AppError> {
     let stored: Option<String> = db.read(|c| {
         c.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {

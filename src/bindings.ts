@@ -252,6 +252,10 @@ export const commands = {
 	folderSidebar: (options?: InvokeOptions) => typedError<FolderSidebar_Serialize, AppError>(__TAURI_INVOKE("folder_sidebar", undefined, options)),
 	/**  Saves it; returns it as kept (width within bounds, valid kinds). */
 	setFolderSidebar: (sidebar: FolderSidebar_Deserialize, options?: InvokeOptions) => typedError<FolderSidebar_Serialize, AppError>(__TAURI_INVOKE("set_folder_sidebar", { sidebar }, options)),
+	/**  The profiles folded in Settings › Profiles, by name. */
+	collapsedProfiles: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_profiles", undefined, options)),
+	/**  Saves them; returns them as kept (trimmed, each once). */
+	setCollapsedProfiles: (names: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_profiles", { names }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -463,7 +467,10 @@ export type Appearance_Serialize = {
 
 export type AudioSlot = {
 	language: LanguageRef,
-	/**  The first kept audio track on such a slot becomes the default track. */
+	/**
+	 *  The first kept audio track on this slot becomes the default track. At most one audio slot
+	 *  of a profile is the default slot (`RuleSet::checked` keeps the first).
+	 */
 	default: boolean,
 };
 
@@ -1770,7 +1777,10 @@ export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
 export type SubtitleSlot = {
 	language: LanguageRef,
 	kind: SubtitleKind,
-	/**  The first kept subtitle track on such a slot becomes the default track. */
+	/**
+	 *  The first kept subtitle track on this slot becomes the default track. At most one
+	 *  subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
+	 */
 	default: boolean,
 };
 

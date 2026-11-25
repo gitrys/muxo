@@ -387,6 +387,32 @@ fn the_log_level_survives_a_restart() {
 }
 
 #[test]
+fn folded_profiles_are_tidied_and_survive_a_restart() {
+    let dir = TempDir::new("settings-collapsed-profiles");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(
+        settings.collapsed_profiles().is_empty(),
+        "all open until folded"
+    );
+    let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let kept = settings
+        .set_collapsed_profiles(names(&[
+            " English original ",
+            "",
+            "ENGLISH ORIGINAL",
+            "Anime",
+        ]))
+        .unwrap();
+    assert_eq!(kept, names(&["English original", "Anime"]));
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        settings.collapsed_profiles(),
+        names(&["English original", "Anime"])
+    );
+}
+
+#[test]
 fn the_playback_speed_is_checked_and_survives_a_restart() {
     let dir = TempDir::new("settings-speed");
     let mut settings = Settings::load(open(&dir.0)).unwrap();

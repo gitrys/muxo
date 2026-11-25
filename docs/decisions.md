@@ -1098,3 +1098,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Tests: Rust (speichern und laden, Grenzen beim Speichern, Wert außerhalb beim Laden, alter Stand), `zoom.test.ts` (Stufen und Raster, Grenzen, Tasten, Mausrad mit Pause und Richtungswechsel). Ob `set_zoom` unter WSLg wirkt, ist noch nicht geprüft.
   - Style-Guide: „Stufenschalter“ neu, „Kurzanzeige“ mit Muxo-Pfaden, Segment-Umschalter nennt 130 % als größten Zoom.
   - Damit ist #17 bis auf die Galerie „Preview“ der alten App umgesetzt.
+
+## D73 – Settings scrollen getrennt, Profile als Klappkarten, ein Default-Slot
+
+*2026-11-25*
+
+- **Entscheidung:**
+  - **Getrenntes Scrollen:** In Settings scrollen die Navigation links und die Seite rechts je für sich (`settings-view.tsx`); die Speicherleiste der Regelseiten steht fest unter der Seite statt `sticky`. Vorher scrollten beide als ein Block in `<main>`, die Navigation lief beim Scrollen einer langen Seite mit weg.
+  - **Profil als Klappkarte:** Jedes Profil ist eine eigene Karte mit dem Kopf in der Karte: Klappknopf, Nummer, Name in Überschriftgröße (`text-base font-semibold`), „Fallback“, Änderungspunkt, Reset und Verschieben/Entfernen. Vorher stand der Name als kleines Feld in der grauen Abschnittszeile über der Karte und wirkte wie eine Unterschrift. Zugeklappt fasst der Kopf das Profil in einer Zeile zusammen (Sprachen · Audio mit Default · Zahl der Untertitel-Slots mit Default, `profileSummary`). Über der Liste „Collapse all“ / „Expand all“.
+  - **Klappzustand bleibt:** gespeichert im Backend unter `collapsed_profiles`, als Liste der Profilnamen (Namen sind eindeutig, D22), über Seiten- und Tabwechsel und Neustarts. Ein umbenanntes, zugeklapptes Profil bleibt zugeklappt; Namen gelöschter Profile fallen beim nächsten Umklappen heraus. Ein Link aus dem „Why“ einer Spur (D54) auf ein zugeklapptes Profil klappt es auf. Der Klappzustand ist Ansicht, kein Teil der Regeln: er macht keine Vorschläge neu und zählt nicht als ungespeicherte Änderung.
+  - **Ein Default-Slot pro Art:** Ein Häkchen „Default“ nimmt es den anderen Audio- bzw. Untertitel-Slots desselben Profils (`withDefaultSlot`); keins bleibt möglich (dann setzt das Profil keinen Default dieser Art). `RuleSet::checked` behält beim Laden und Speichern nur den ersten Default-Slot je Art.
+- **Begründung:** Wunsch des Nutzers; die alte App erlaubte ebenso genau einen Default je Art (`ensureExclusiveDefaults`). Mehrere Default-Slots ergaben schon vorher nur einen Default-Track (der erste behaltene auf irgendeinem Default-Slot), die Häkchen versprachen aber mehr.
+- **Folgen:**
+  - Gespeicherte Regeln mit mehreren Default-Slots einer Art behalten nur den ersten. Fand dieser Slot keinen Track, wurde bisher ein Track des nächsten Default-Slots Default, jetzt keiner. Die Standardregeln haben je Art genau einen Default-Slot und ändern sich nicht.
+  - Tests: Rust (`the_check_keeps_one_default_slot_per_kind`, auch über gespeichertes JSON; `folded_profiles_are_tidied_and_survive_a_restart`), `rule-draft.test.ts` (Default exklusiv, Klappen, Umbenennen, Zusammenfassung).
+  - Style-Guide: „Klappkarte“ neu.

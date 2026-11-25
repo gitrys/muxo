@@ -1,20 +1,29 @@
-import { Info, Plus } from "lucide-react";
+import { useEffect } from "react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Info, Plus } from "lucide-react";
 import type { LanguageRef, Profile_Serialize, RuleSet_Serialize, SubtitleKind } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { useCollapsedProfiles } from "@/hooks/use-collapsed-profiles";
+import { LINKED_FRAME } from "@/lib/linked";
 import {
   SUBTITLE_KINDS,
   codeOf,
   defaultOf,
   differsFromDefault,
+  foldedAfter,
+  foldedRenamed,
   hasFallback,
+  isFolded,
   moveItem,
   newAudioSlot,
   newProfile,
   newSubtitleSlot,
+  profileSummary,
   removeAt,
   replaceAt,
+  withDefaultSlot,
 } from "@/lib/rule-draft";
 import { profileAnchor } from "@/lib/reason-source";
+import { cn } from "@/lib/utils";
 import { ChipList } from "./chip-list";
 import { ItemActions, type Update } from "./list-controls";
 import { ChangedDot, FIELD, ResetButton, SettingRow, SettingsSection, Switch } from "./settings-form";
@@ -85,12 +94,19 @@ function DefaultBox({
   );
 }
 
+/**
+ * One profile as a card of its own (style guide "Klappkarte"): the header in the card with the
+ * fold button, number and name as its title; folded, the header sums the profile up in one line.
+ */
 function ProfileEditor({
   profile,
   index,
   count,
   disabled,
+  folded,
+  onFold,
   onChange,
+  onRename,
   onMove,
   defaults,
   onRemove,
@@ -99,39 +115,64 @@ function ProfileEditor({
   index: number;
   count: number;
   disabled: boolean;
+  folded: boolean;
+  onFold: (fold: boolean) => void;
   defaults: RuleSet_Serialize | null;
   onChange: Update<Profile_Serialize>;
+  onRename: (name: string) => void;
   onMove: (delta: -1 | 1) => void;
   onRemove: () => void;
 }) {
   const name = profile.name.trim() === "" ? `Profile ${index + 1}` : profile.name;
   const audioGroup = `audio-${index}`;
   const subtitleGroup = `subtitles-${index}`;
+  const bodyId = `profile-body-${index}`;
   const original = defaultOf(profile, defaults);
   const changed = differsFromDefault(profile, defaults);
+  const summary = profileSummary(profile);
   return (
-    <SettingsSection
-      // A reason in the track table links here (D54).
+    <section
+      // A reason in the track table links here (D54); framed for a moment then, like a section.
       id={profileAnchor(index)}
-      title={
-        <span className="flex items-center gap-2 normal-case tracking-normal">
-          <span className="tabular-nums">{index + 1}.</span>
+      className={cn(
+        "scroll-mt-4 rounded-lg border bg-card ring-offset-4 ring-offset-background",
+        LINKED_FRAME,
+      )}
+    >
+      <div className={cn("flex min-h-11 items-center gap-2 py-1.5 pl-1.5 pr-2", !folded && "border-b")}>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-7 shrink-0"
+          aria-expanded={!folded}
+          aria-controls={bodyId}
+          aria-label={`${folded ? "Expand" : "Collapse"} profile ${name}`}
+          title={folded ? "Expand" : "Collapse"}
+          onClick={() => onFold(!folded)}
+        >
+          <ChevronRight className={cn("motion-safe:transition-transform", !folded && "rotate-90")} aria-hidden />
+        </Button>
+        <h3 className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="text-sm tabular-nums text-muted-foreground">{index + 1}.</span>
           <input
             type="text"
             aria-label={`Name of profile ${index + 1}`}
-            className={`${FIELD} w-64 text-sm font-semibold text-foreground`}
+            className={cn(FIELD, "h-8 w-56 shrink-0 text-base font-semibold")}
             disabled={disabled}
             value={profile.name}
-            onChange={(event) => onChange((p) => ({ ...p, name: event.target.value }))}
+            onChange={(event) => onRename(event.target.value)}
           />
           {profile.originalLanguages.length === 0 && (
-            <span className="rounded-pill bg-muted px-1.5 text-2xs font-medium">Fallback</span>
+            <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium">Fallback</span>
           )}
           <ChangedDot hidden={!changed} />
-        </span>
-      }
-      actions={
-        <span className="flex items-center gap-1">
+          {folded && (
+            <span className="min-w-0 truncate text-xs font-normal text-muted-foreground" title={summary}>
+              {summary}
+            </span>
+          )}
+        </h3>
+        <span className="flex shrink-0 items-center gap-1">
           {/* Always there, unseen while unchanged, so the header does not move (D26). */}
           <ResetButton
             name={`profile ${name}`}
@@ -148,8 +189,41 @@ function ProfileEditor({
             onRemove={onRemove}
           />
         </span>
-      }
-    >
+      </div>
+      {!folded && (
+        <div id={bodyId} className="divide-y divide-border px-4">
+          <ProfileRows
+            profile={profile}
+            name={name}
+            audioGroup={audioGroup}
+            subtitleGroup={subtitleGroup}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The rows of an open profile: its languages, audio slots and subtitle slots. */
+function ProfileRows({
+  profile,
+  name,
+  audioGroup,
+  subtitleGroup,
+  disabled,
+  onChange,
+}: {
+  profile: Profile_Serialize;
+  name: string;
+  audioGroup: string;
+  subtitleGroup: string;
+  disabled: boolean;
+  onChange: Update<Profile_Serialize>;
+}) {
+  return (
+    <>
       <SettingRow
         name="Original languages"
         hint="Files with one of these original languages use this profile. None: all other files, also those whose original language is unknown."
@@ -166,7 +240,7 @@ function ProfileEditor({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on a Default slot becomes the default track."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -188,7 +262,7 @@ function ProfileEditor({
                   label={label}
                   disabled={disabled}
                   onChange={(checked) =>
-                    onChange((p) => ({ ...p, audio: replaceAt(p.audio, slotIndex, { ...slot, default: checked }) }))
+                    onChange((p) => ({ ...p, audio: withDefaultSlot(p.audio, slotIndex, checked) }))
                   }
                 />
                 <span className="ml-auto">
@@ -219,7 +293,7 @@ function ProfileEditor({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on a Default slot becomes the default track."
+        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -259,10 +333,7 @@ function ProfileEditor({
                   label={label}
                   disabled={disabled}
                   onChange={(checked) =>
-                    onChange((p) => ({
-                      ...p,
-                      subtitles: replaceAt(p.subtitles, slotIndex, { ...slot, default: checked }),
-                    }))
+                    onChange((p) => ({ ...p, subtitles: withDefaultSlot(p.subtitles, slotIndex, checked) }))
                   }
                 />
                 <span className="ml-auto">
@@ -293,25 +364,46 @@ function ProfileEditor({
           Add subtitle slot
         </Button>
       </SettingRow>
-    </SettingsSection>
+    </>
   );
 }
 
-/** The language profiles (D12, D22) and the rule for tracks no slot takes. */
+/**
+ * The language profiles (D12, D22) and the rule for tracks no slot takes. Each profile folds; what
+ * is folded stays so across pages and starts (by name). A link to a folded profile opens it.
+ */
 export function ProfilesEditor({
   rules,
   defaults,
   disabled,
   onChange,
+  anchor = null,
 }: {
   rules: RuleSet_Serialize;
   /** For the resets of single parts; `null` until loaded. */
   defaults: RuleSet_Serialize | null;
   disabled: boolean;
   onChange: Update<RuleSet_Serialize>;
+  /** The section a link opens the page at; a folded profile it names opens. */
+  anchor?: string | null;
 }) {
+  const collapsed = useCollapsedProfiles();
+  const folded = collapsed.folded;
+  const fold = (name: string, on: boolean) => {
+    if (folded !== null) collapsed.set(foldedAfter(folded, rules.profiles, name, on));
+  };
+  const linked = rules.profiles.find((_, i) => profileAnchor(i) === anchor);
+  // Runs before the settings view scrolls to the profile (a child's effect runs first).
+  useEffect(() => {
+    if (linked !== undefined && folded !== null && isFolded(folded, linked.name)) {
+      collapsed.set(foldedAfter(folded, rules.profiles, linked.name, false));
+    }
+  });
   const changeProfile = (index: number): Update<Profile_Serialize> => (update) =>
     onChange((r) => ({ ...r, profiles: replaceAt(r.profiles, index, update(r.profiles[index])) }));
+  const anyOpen = folded !== null && rules.profiles.some((p) => !isFolded(folded, p.name));
+  // Until it is read, nothing shows, so no profile opens and then folds; unreadable, all are open.
+  const shownFolded = folded ?? (collapsed.error !== null ? [] : null);
   return (
     <div className="flex flex-col gap-6">
       <SettingsSection id="all-profiles" title="All profiles">
@@ -344,19 +436,51 @@ export function ProfilesEditor({
         </div>
       )}
 
-      {rules.profiles.map((profile, index) => (
-        <ProfileEditor
-          key={index}
-          profile={profile}
-          index={index}
-          defaults={defaults}
-          count={rules.profiles.length}
-          disabled={disabled}
-          onChange={changeProfile(index)}
-          onMove={(delta) => onChange((r) => ({ ...r, profiles: moveItem(r.profiles, index, delta) }))}
-          onRemove={() => onChange((r) => ({ ...r, profiles: removeAt(r.profiles, index) }))}
-        />
-      ))}
+      {shownFolded !== null && (
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            {collapsed.error && (
+              <p role="alert" className="flex min-w-0 items-center gap-1.5 text-xs text-destructive">
+                <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="select-text">{collapsed.error}</span>
+              </p>
+            )}
+            {folded !== null && rules.profiles.length > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto h-7 px-2 text-xs"
+                onClick={() => collapsed.set(anyOpen ? rules.profiles.map((p) => p.name.trim()).filter(Boolean) : [])}
+              >
+                {anyOpen ? <ChevronsDownUp aria-hidden /> : <ChevronsUpDown aria-hidden />}
+                {anyOpen ? "Collapse all" : "Expand all"}
+              </Button>
+            )}
+          </div>
+          {rules.profiles.map((profile, index) => (
+            <ProfileEditor
+              key={index}
+              profile={profile}
+              index={index}
+              defaults={defaults}
+              count={rules.profiles.length}
+              disabled={disabled}
+              folded={isFolded(shownFolded, profile.name)}
+              onFold={(on) => fold(profile.name, on)}
+              onChange={changeProfile(index)}
+              onRename={(name) => {
+                // A folded profile stays folded under its new name.
+                if (folded !== null && isFolded(folded, profile.name)) {
+                  collapsed.set(foldedRenamed(folded, profile.name, name));
+                }
+                changeProfile(index)((p) => ({ ...p, name }));
+              }}
+              onMove={(delta) => onChange((r) => ({ ...r, profiles: moveItem(r.profiles, index, delta) }))}
+              onRemove={() => onChange((r) => ({ ...r, profiles: removeAt(r.profiles, index) }))}
+            />
+          ))}
+        </div>
+      )}
 
       <Button
         size="sm"

@@ -37,6 +37,70 @@ export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
   return list.map((old, i) => (i === index ? item : old));
 }
 
+/** True if the profile is folded: its name is in `folded`, ignoring case and outer spaces. */
+export function isFolded(folded: readonly string[], name: string): boolean {
+  const key = name.trim().toLowerCase();
+  return key !== "" && folded.some((n) => n.toLowerCase() === key);
+}
+
+/**
+ * The folded names once `name` is folded (`fold`) or opened: only names of `profiles`, so the
+ * names of removed or renamed profiles drop out on the way.
+ */
+export function foldedAfter(
+  folded: readonly string[],
+  profiles: readonly { name: string }[],
+  name: string,
+  fold: boolean,
+): string[] {
+  const target = name.trim().toLowerCase();
+  return profiles
+    .map((p) => p.name.trim())
+    .filter((n) => n !== "" && (n.toLowerCase() === target ? fold : isFolded(folded, n)));
+}
+
+/** The folded names after a folded profile was renamed from `from` to `to`, so it stays folded. */
+export function foldedRenamed(folded: readonly string[], from: string, to: string): string[] {
+  if (!isFolded(folded, from)) return [...folded];
+  const key = from.trim().toLowerCase();
+  const rest = folded.filter((n) => n.toLowerCase() !== key);
+  return to.trim() === "" ? rest : [...rest, to.trim()];
+}
+
+function languageOf(language: LanguageRef): string {
+  return codeOf(language) || "Original";
+}
+
+/**
+ * One line for a folded profile: its languages, the audio slots and the subtitle slots, the
+ * default slot of each marked ("en · Audio: en (default), de · 7 subtitle slots, default en Forced").
+ */
+export function profileSummary(profile: Profile_Serialize): string {
+  const languages = profile.originalLanguages.length === 0 ? "All other languages" : profile.originalLanguages.join(", ");
+  const audio =
+    profile.audio.length === 0
+      ? "No audio slot"
+      : `Audio: ${profile.audio.map((s) => `${languageOf(s.language)}${s.default ? " (default)" : ""}`).join(", ")}`;
+  const count = profile.subtitles.length;
+  const subtitleDefault = profile.subtitles.find((s) => s.default);
+  const kind = SUBTITLE_KINDS.find((k) => k.value === subtitleDefault?.kind)?.label ?? "";
+  const subtitles =
+    `${count === 0 ? "No" : count} subtitle slot${count === 1 ? "" : "s"}` +
+    (subtitleDefault ? `, default ${languageOf(subtitleDefault.language)} ${kind}` : "");
+  return [languages, audio, subtitles].join(" · ");
+}
+
+/**
+ * The slots with the Default box of `index` set to `on`: one default slot per kind in a profile, so
+ * setting it clears the others (as the backend's check keeps only the first).
+ */
+export function withDefaultSlot<T extends { default: boolean }>(slots: readonly T[], index: number, on: boolean): T[] {
+  return slots.map((slot, i) => {
+    const next = i === index ? on : on ? false : slot.default;
+    return next === slot.default ? slot : { ...slot, default: next };
+  });
+}
+
 /**
  * The list with the entries of `input` added: split at commas, trimmed, empty parts skipped, and
  * entries already listed (ignoring case) skipped.

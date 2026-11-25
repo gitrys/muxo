@@ -1462,6 +1462,23 @@ fn set_folder_sidebar(
     lock_settings(&settings).set_folder_sidebar(sidebar)
 }
 
+/// The profiles folded in Settings › Profiles, by name.
+#[tauri::command]
+#[specta::specta]
+fn collapsed_profiles(settings: State<'_, SharedSettings>) -> Result<Vec<String>, AppError> {
+    Ok(lock_settings(&settings).collapsed_profiles().to_vec())
+}
+
+/// Saves them; returns them as kept (trimmed, each once).
+#[tauri::command]
+#[specta::specta]
+fn set_collapsed_profiles(
+    settings: State<'_, SharedSettings>,
+    names: Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    lock_settings(&settings).set_collapsed_profiles(names)
+}
+
 /// Runs `work` on a background thread: for anything that touches a disk that may hang.
 async fn run_blocking<T: Send + 'static>(
     what: &str,
@@ -2244,6 +2261,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             open_favorite_folder,
             folder_sidebar,
             set_folder_sidebar,
+            collapsed_profiles,
+            set_collapsed_profiles,
             reveal_file,
             tool_status,
             set_tool_folder,

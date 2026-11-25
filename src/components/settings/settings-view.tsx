@@ -203,8 +203,10 @@ export function SettingsView({
   const rulePage = otherPage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
   const heading = rulePage ?? otherPage ?? OTHER_PAGES[0];
   return (
+    // Navigation and page scroll each on their own, so the navigation stays while a long page
+    // scrolls; the save bar stays below the page.
     <div
-      className="flex min-h-full"
+      className="flex h-full"
       // The mouse's back button goes back to the track, as it goes back through folders in the
       // sidebar (D37); without a link followed it does nothing here.
       onMouseDown={(e) => {
@@ -214,7 +216,7 @@ export function SettingsView({
         if (back !== null && e.button === MOUSE_BACK) back.onBack();
       }}
     >
-      <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 border-r px-3 py-4">
+      <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r px-3 py-4">
         <h2 className="text-base font-bold">Settings</h2>
         <p className="text-xs text-muted-foreground">Saved rules apply to every file in the list.</p>
         <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Rules</h3>
@@ -248,7 +250,7 @@ export function SettingsView({
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex-1 px-6 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="flex max-w-[52rem] flex-col gap-5">
             {back !== null && (
               <Button
@@ -290,7 +292,7 @@ export function SettingsView({
                 </p>
               )
             ) : (
-              <PageEditor page={rulePage.id} rules={rules} />
+              <PageEditor page={rulePage.id} rules={rules} anchor={anchor} />
             )}
           </div>
         </div>
@@ -368,7 +370,7 @@ function ResetAllButton({ disabled, onReset }: { disabled: boolean; onReset: () 
 
 function SaveBar({ rules }: { rules: Rules }) {
   return (
-    <div className="sticky bottom-0 flex flex-col gap-2 border-t bg-card px-6 py-2.5">
+    <div className="flex shrink-0 flex-col gap-2 border-t bg-card px-6 py-2.5">
       {rules.error && (
         <div
           role="alert"
@@ -400,12 +402,13 @@ function SaveBar({ rules }: { rules: Rules }) {
   );
 }
 
-function PageEditor({ page, rules }: { page: RulePage; rules: Rules }) {
+function PageEditor({ page, rules, anchor }: { page: RulePage; rules: Rules; anchor: string | null }) {
   if (rules.draft === null) return null;
   const props = { rules: rules.draft, defaults: rules.defaults, disabled: rules.busy, onChange: rules.change };
   switch (page) {
     case "profiles":
-      return <ProfilesEditor {...props} />;
+      // A link to a folded profile opens it (D73).
+      return <ProfilesEditor {...props} anchor={anchor} />;
     case "subtitle-kinds":
       return <SubtitleKindsEditor {...props} />;
     case "language-correction":

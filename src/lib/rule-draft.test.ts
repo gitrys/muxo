@@ -6,17 +6,22 @@ import {
   defaultOf,
   differsFromDefault,
   digitsOf,
+  foldedAfter,
+  foldedRenamed,
   hasFallback,
   isChanged,
+  isFolded,
   moveItem,
   newProfile,
   newProfileName,
   nextChannelCount,
   pageChanged,
+  profileSummary,
   removeAt,
   replaceAt,
   sharedFormats,
   videoChoiceOf,
+  withDefaultSlot,
 } from "./rule-draft";
 
 function profile(name: string, originalLanguages: string[] = []): Profile_Serialize {
@@ -70,6 +75,15 @@ describe("list changes", () => {
     expect(replaceAt(list, 2, "x")).toEqual(["a", "b", "x"]);
     expect(list).toEqual(["a", "b", "c"]);
   });
+
+  it("keeps one default slot: setting one clears the others, clearing it leaves none", () => {
+    const slots = [{ default: true }, { default: false }, { default: false }];
+    const flags = (list: { default: boolean }[]) => list.map((s) => s.default);
+    expect(flags(withDefaultSlot(slots, 2, true))).toEqual([false, false, true]);
+    expect(flags(withDefaultSlot(slots, 0, false))).toEqual([false, false, false]);
+    expect(flags(withDefaultSlot(slots, 1, false))).toEqual([true, false, false]);
+    expect(flags(slots)).toEqual([true, false, false]);
+  });
 });
 
 describe("words and codes", () => {
@@ -107,6 +121,45 @@ describe("profiles", () => {
     expect(isChanged(rules([profile("Other")]), saved)).toBe(false);
     expect(isChanged({ ...saved, removeUnlisted: false }, saved)).toBe(true);
     expect(isChanged(rules([profile("Other", ["fr"])]), saved)).toBe(true);
+  });
+});
+
+describe("folded profiles", () => {
+  const listed = [profile("English original"), profile(" Anime "), profile("Other")];
+
+  it("finds a folded profile by its name, ignoring case and spaces, never an unnamed one", () => {
+    expect(isFolded(["english ORIGINAL"], " English original ")).toBe(true);
+    expect(isFolded(["Anime"], "Other")).toBe(false);
+    expect(isFolded([""], " ")).toBe(false);
+  });
+
+  it("folds and opens one profile and drops names no profile has any more", () => {
+    expect(foldedAfter(["Gone", "Other"], listed, "anime", true)).toEqual(["Anime", "Other"]);
+    expect(foldedAfter(["Anime", "Other"], listed, "Other", false)).toEqual(["Anime"]);
+  });
+
+  it("keeps a folded profile folded when it is renamed", () => {
+    expect(foldedRenamed(["Anime"], "Anime", "Anime 2")).toEqual(["Anime 2"]);
+    expect(foldedRenamed(["Anime"], "Other", "Others")).toEqual(["Anime"]);
+    expect(foldedRenamed(["Anime"], "Anime", " ")).toEqual([]);
+  });
+
+  it("sums a profile up in one line, its default slots marked", () => {
+    const english: Profile_Serialize = {
+      ...profile("English original", ["en"]),
+      audio: [
+        { language: { code: "en" }, default: true },
+        { language: "original", default: false },
+      ],
+      subtitles: [
+        { language: { code: "en" }, kind: "forced", default: true },
+        { language: { code: "de" }, kind: "full", default: false },
+      ],
+    };
+    expect(profileSummary(english)).toBe(
+      "en · Audio: en (default), Original · 2 subtitle slots, default en Forced",
+    );
+    expect(profileSummary(profile("Other"))).toBe("All other languages · No audio slot · No subtitle slots");
   });
 });
 
