@@ -3,6 +3,7 @@ import { Check, CircleAlert, Info, KeyRound, Loader2, RefreshCw, Search, Triangl
 import {
   commands,
   type LibraryFile_Serialize,
+  type SubdlAccount_Serialize as SubdlAccount,
   type SubdlFile_Serialize as SubdlFile,
   type SubdlQuery_Deserialize as SubdlQuery,
   type SubdlResult_Serialize as SubdlResult,
@@ -23,11 +24,14 @@ import {
   missingLabel,
   missingTitle,
   queryOf,
+  quotaText,
+  withRequests,
   type ResultFilter,
   type SearchForm,
 } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 import { SubtitleDetails } from "./subtitle-details";
+import { SubtitleDownload } from "./subtitle-download";
 import { SubtitleResults } from "./subtitle-results";
 
 type SearchState =
@@ -122,6 +126,19 @@ export function OnlineSubtitlesTab({
   const handled = useRef<number | null>(null);
   // While the status is read, a search is tried: without a key the backend says so.
   const canSearch = key.status?.state !== "none";
+  /** The account's daily quotas (D72); `null` until read or when SubDL does not give them. */
+  const [account, setAccount] = useState<SubdlAccount | null>(null);
+
+  const refreshAccount = useCallback(() => {
+    unwrap(() => commands.subdlAccount(), "The SubDL quota could not be read")
+      .then(setAccount)
+      .catch(() => setAccount(null));
+  }, []);
+
+  // Read when the tab is shown with a key; searches then count up here, downloads read it anew.
+  useEffect(() => {
+    if (active && hasKey) refreshAccount();
+  }, [active, hasKey, refreshAccount]);
 
   const run = useCallback(async (query: SubdlQuery, path: string | null, refresh: boolean) => {
     const n = ++counter.current;
@@ -130,6 +147,7 @@ export function OnlineSubtitlesTab({
     setLast({ query, path });
     try {
       const result = await unwrap(() => commands.subdlSearch(query, path, refresh), "The SubDL search failed");
+      setAccount((before) => before && withRequests(before, result.requestsUsed));
       if (n === counter.current) setSearch({ phase: "done", result });
     } catch (e: unknown) {
       if (n === counter.current) setSearch({ phase: "error", message: messageOf(e) });
@@ -399,6 +417,7 @@ export function OnlineSubtitlesTab({
             {selectedFile && (
               <span className="text-xs text-muted-foreground">From the rules for this file</span>
             )}
+            {account && <QuotaLine account={account} />}
           </div>
         </form>
 
@@ -472,10 +491,33 @@ export function OnlineSubtitlesTab({
           </div>
           <aside className="w-80 shrink-0 overflow-auto border-l" aria-label="Selected subtitle">
             <SubtitleDetails subtitle={selectedSubtitle} fileName={searchedFile?.name ?? null} />
+            {selectedSubtitle && (
+              <SubtitleDownload
+                key={selectedSubtitle.url}
+                subtitle={selectedSubtitle}
+                file={searchedFile}
+                hasKey={hasKey}
+                onDownloaded={refreshAccount}
+              />
+            )}
           </aside>
         </div>
       </section>
     </div>
+  );
+}
+
+/** SubDL's daily quota of the account (D72), in the warning colour from 90 % used. */
+function QuotaLine({ account }: { account: SubdlAccount }) {
+  const { text, warn } = quotaText(account);
+  return (
+    <span
+      className={cn("ml-auto flex items-center gap-1 text-xs tabular-nums", warn ? "text-warning" : "text-muted-foreground")}
+      title="SubDL’s daily quota of your account"
+    >
+      {warn && <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+      {text}
+    </span>
   );
 }
 

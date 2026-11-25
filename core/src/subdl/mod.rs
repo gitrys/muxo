@@ -6,9 +6,11 @@
 //! computer, never a path or a file name. The key goes as query parameter `api_key`, so no URL is
 //! ever logged and every error is checked for it.
 
+pub mod download;
 mod hints;
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
@@ -266,6 +268,9 @@ pub struct Fetched {
     /// From the cache: when it was fetched; `None` = fetched just now.
     #[serde(default)]
     pub cached_at_ms: Option<i64>,
+    /// Requests this search sent to SubDL (one per page tried); 0 from the cache (D72).
+    #[serde(skip)]
+    pub requests: u32,
 }
 
 /// The results of one language.
@@ -294,6 +299,8 @@ pub struct SubdlResult {
     pub cached_at_ms: Option<i64>,
     /// How the search went, e.g. that the id found nothing and the name was searched.
     pub note: Option<String>,
+    /// Requests it cost of the daily quota, for the counter in the tab (D72).
+    pub requests_used: u32,
 }
 
 /// A subtitle language a listed file has.
@@ -424,6 +431,7 @@ pub fn present(
         partial: fetched.partial,
         cached_at_ms: fetched.cached_at_ms,
         note,
+        requests_used: fetched.requests,
     }
 }
 
@@ -438,10 +446,17 @@ pub trait SubdlTransport: Send + Sync {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError>;
+
+    /// GET `path` (a checked result link, below [`download::DOWNLOAD_HOST`]), with the key as
+    /// `api_key` when given; returns HTTP status and at most [`download::MAX_DOWNLOAD_BYTES`]
+    /// bytes, else [`download::too_large`] (D72).
+    fn download(&self, path: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError>;
 }
 
 pub struct HttpTransport {
     agent: ureq::Agent,
+    /// For archives from dl.subdl.com: a longer time limit, at most 3 redirects (D72).
+    downloads: ureq::Agent,
 }
 
 impl Default for HttpTransport {
@@ -453,8 +468,15 @@ impl Default for HttpTransport {
             .timeout_per_read(Some(NETWORK_TIMEOUT))
             .user_agent(concat!("Muxo/", env!("CARGO_PKG_VERSION")))
             .build();
+        let downloads = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(3)
+            .timeout_global(Some(download::DOWNLOAD_TIMEOUT))
+            .user_agent(concat!("Muxo/", env!("CARGO_PKG_VERSION")))
+            .build();
         HttpTransport {
             agent: ureq::Agent::new_with_config(config),
+            downloads: ureq::Agent::new_with_config(downloads),
         }
     }
 }
@@ -482,6 +504,34 @@ impl SubdlTransport for HttpTransport {
             .read_to_string()
             .map_err(|e| unreachable(path, &e.to_string(), key))?;
         Ok((status, body))
+    }
+
+    fn download(&self, path: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError> {
+        let mut request = self
+            .downloads
+            .get(format!("{}{path}", download::DOWNLOAD_HOST));
+        if let Some(key) = key {
+            request = request.query("api_key", key.as_str());
+        }
+        // An error of ureq can hold the URL with the key: masked like every other answer.
+        let mask = |reason: String| match key {
+            Some(key) => unreachable(path, &reason, key),
+            None => AppError::ToolFailed(format!(
+                "SubDL is not reachable ({path}): {reason}. Check the internet connection and try again."
+            )),
+        };
+        let response = request.call().map_err(|e| mask(e.to_string()))?;
+        let status = response.status().as_u16();
+        let body = response
+            .into_body()
+            .with_config()
+            .limit(download::MAX_DOWNLOAD_BYTES)
+            .read_to_vec();
+        match body {
+            Ok(bytes) => Ok((status, bytes)),
+            Err(ureq::Error::BodyExceedsLimit(_)) => Err(download::too_large()),
+            Err(e) => Err(mask(e.to_string())),
+        }
     }
 }
 
@@ -702,11 +752,69 @@ pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
     }
 }
 
+/// One daily quota of the SubDL account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubdlQuota {
+    pub today: u32,
+    pub limit: u32,
+    pub remaining: u32,
+}
+
+/// The account's daily quotas (D72).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubdlAccount {
+    /// When the counters start again (ISO time as SubDL sends it), `None` when it sends none.
+    pub reset_at: Option<String>,
+    pub requests: SubdlQuota,
+    pub downloads: Option<SubdlQuota>,
+}
+
+fn quota(value: Option<&Value>) -> Option<SubdlQuota> {
+    let value = value?;
+    let today = number(value.get("today"))?;
+    let limit = number(value.get("limit"))?;
+    Some(SubdlQuota {
+        today,
+        limit,
+        remaining: number(value.get("remaining")).unwrap_or(limit.saturating_sub(today)),
+    })
+}
+
+/// Maps an answer of `/me` to the quotas.
+pub fn parse_account(status: u16, body: &str) -> Result<SubdlAccount, AppError> {
+    match status {
+        401 | 403 => return Err(rejected()),
+        429 => return Err(limit_reached()),
+        _ => {}
+    }
+    let json: Value = serde_json::from_str(body).map_err(|_| unreadable())?;
+    if json.get("status").and_then(Value::as_bool) == Some(false) {
+        let message = text(json.get("error")).unwrap_or_default();
+        return Err(if says_key(&message) {
+            rejected()
+        } else {
+            AppError::ToolFailed(format!("SubDL did not give the quota: {message}"))
+        });
+    }
+    let account = json.get("apiAccount").ok_or_else(unreadable)?;
+    Ok(SubdlAccount {
+        reset_at: text(account.get("resetAt")),
+        requests: quota(account.get("requests")).ok_or_else(unreadable)?,
+        downloads: quota(account.get("downloads")),
+    })
+}
+
 /// Searches SubDL with a cache in SQLite; holds the SubDL key.
 pub struct Subdl {
     transport: Arc<dyn SubdlTransport>,
     db: Option<Arc<Db>>,
     secrets: Secrets,
+    /// Where downloaded archives wait for a choice (D72); `None` without a data folder.
+    archives: Option<PathBuf>,
+    /// Subtitles saved from SubDL in this session, the only ones "Show in folder" shows (D72).
+    saved: Mutex<Vec<PathBuf>>,
 }
 
 impl Subdl {
@@ -715,7 +823,15 @@ impl Subdl {
             transport,
             db,
             secrets,
+            archives: None,
+            saved: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Keeps downloaded archives in `dir` (made when needed), e.g. `<data>/temp/subdl` (D72).
+    pub fn with_archives(mut self, dir: PathBuf) -> Subdl {
+        self.archives = Some(dir);
+        self
     }
 
     pub fn status(&self) -> KeyStatus {
@@ -759,6 +875,14 @@ impl Subdl {
         Ok(status)
     }
 
+    /// The daily quotas of the key's account (`/me`, D72). Only `apiAccount` is read; the user
+    /// and plan details SubDL sends along are neither kept nor logged.
+    pub fn account(&self) -> Result<SubdlAccount, AppError> {
+        let key = self.key()?;
+        let (status, body) = self.request("/me", &[], &key)?;
+        parse_account(status, &body)
+    }
+
     /// Forgets the key (keyring and session) and empties the cache.
     pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
         let status = self.secrets.remove_key()?;
@@ -794,9 +918,11 @@ impl Subdl {
             pages_loaded: 1,
             partial: None,
             cached_at_ms: None,
+            requests: 1,
         };
         // Languages are mixed across pages, so a wanted one may only come later.
         for page in 2..=first.total_pages.min(MAX_PAGES) {
+            fetched.requests += 1;
             match self.page(&parameters, page, &key) {
                 Ok(next) => {
                     fetched.subtitles.extend(next.subtitles);
@@ -855,7 +981,9 @@ impl Subdl {
                     ..reference.name_query.clone()
                 };
                 note = Some(format!("No results for TMDB {id}; searched by name."));
-                self.search(&by_name, refresh, now_ms)?
+                let mut second = self.search(&by_name, refresh, now_ms)?;
+                second.requests += fetched.requests;
+                second
             }
             _ => fetched,
         };

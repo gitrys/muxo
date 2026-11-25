@@ -107,16 +107,20 @@ pub fn srt_name(video: &Path, track: &Track, no_hi: bool) -> String {
     format!("{stem}.ID{}.{language}{hi}.srt", track.id)
 }
 
-/// A path for `name` in `folder` that no file has: `name`, else "Film.ID3.de.2.srt" and so on.
-/// Nothing the user has is overwritten.
+/// A path for `name` in `folder` that no file has: `name`, else "Film.ID3.de.2.srt" and so on;
+/// the number goes before the extension, whatever it is ("Film.de.2.ass", D72). Nothing the user
+/// has is overwritten.
 pub fn free_path(folder: &Path, name: &str) -> PathBuf {
     let first = folder.join(name);
     if !first.exists() {
         return first;
     }
-    let base = name.strip_suffix(".srt").unwrap_or(name);
+    let (base, extension) = match name.rsplit_once('.') {
+        Some((base, extension)) if !base.is_empty() => (base, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
     (2u32..)
-        .map(|n| folder.join(format!("{base}.{n}.srt")))
+        .map(|n| folder.join(format!("{base}.{n}{extension}")))
         .find(|path| !path.exists())
         .unwrap_or(first)
 }

@@ -1,6 +1,9 @@
 import type {
   HintSource,
   MissingLanguage,
+  Saved_Serialize as Saved,
+  SubdlAccount_Serialize as SubdlAccount,
+  SubdlQuota,
   SubdlFile_Serialize as SubdlFile,
   SubdlLanguageGroup_Serialize as SubdlGroup,
   SubdlQuery_Deserialize as SubdlQuery,
@@ -172,4 +175,61 @@ export function cachedText(cachedAtMs: number, now: Date = new Date()): string {
   const sameDay = at.toDateString() === now.toDateString();
   const time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   return `From the cache, fetched ${sameDay ? time : `${at.toLocaleDateString()} ${time}`}`;
+}
+
+// --- Download (D72) -----------------------------------------------------------------------
+
+/** Forced and HI to start the download with: what the hints suggest. */
+export function initialFlags(subtitle: SubdlSubtitle): { forced: boolean; hearingImpaired: boolean } {
+  return { forced: subtitle.hints.forced !== null, hearingImpaired: isHearingImpaired(subtitle) };
+}
+
+/** Why a download cannot start, or `null`. */
+export function downloadBlocked(file: SubdlFile | null, hasKey: boolean): string | null {
+  if (!hasKey) return "Add your SubDL API key in Settings first";
+  if (file === null) return "Choose the file on the left the subtitle is for";
+  return null;
+}
+
+/** "Added Film.de.srt to Film.mkv." / "Saved Film.de.srt.", with what the archive's name changed. */
+export function savedText(saved: Saved, added: boolean, videoName: string): string {
+  const what = added ? `Added ${saved.fileName} to ${videoName}.` : `Saved ${saved.fileName}.`;
+  if (!saved.byFileName) return what;
+  const flags = [saved.forced && "forced", saved.hearingImpaired && "HI"].filter(Boolean).join(" and ");
+  return flags
+    ? `${what} Taken as ${flags}, as its name in the archive says.`
+    : `${what} Taken without forced and HI, as its name in the archive says.`;
+}
+
+function quotaPart(label: string, quota: SubdlQuota): string {
+  return `${label} ${quota.today.toLocaleString("en-US")} / ${quota.limit.toLocaleString("en-US")}`;
+}
+
+/** "empty": nothing left; "low": 90 % or more used; else "ok". */
+export function quotaLevel(quota: SubdlQuota): "ok" | "low" | "empty" {
+  if (quota.remaining <= 0) return "empty";
+  if (quota.limit > 0 && quota.today >= quota.limit * 0.9) return "low";
+  return "ok";
+}
+
+/** "Requests 12 / 2,000 · Downloads 3 / 50 · resets 01:00", and whether to warn. */
+export function quotaText(account: SubdlAccount): { text: string; warn: boolean } {
+  const parts = [quotaPart("Requests", account.requests)];
+  if (account.downloads) parts.push(quotaPart("Downloads", account.downloads));
+  const reset = account.resetAt ? new Date(account.resetAt) : null;
+  if (reset && !Number.isNaN(reset.getTime())) {
+    parts.push(`resets ${reset.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
+  }
+  const levels = [account.requests, ...(account.downloads ? [account.downloads] : [])].map(quotaLevel);
+  return { text: parts.join(" · "), warn: levels.some((level) => level !== "ok") };
+}
+
+/** The account after a search that sent `requests` requests (no new `/me` needed for that). */
+export function withRequests(account: SubdlAccount, requests: number): SubdlAccount {
+  if (requests <= 0) return account;
+  const today = account.requests.today + requests;
+  return {
+    ...account,
+    requests: { ...account.requests, today, remaining: Math.max(0, account.requests.remaining - requests) },
+  };
 }

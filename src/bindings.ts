@@ -234,6 +234,24 @@ export const commands = {
 	 */
 	subdlSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subdl_search", { query, path, refresh }, options)),
 	/**
+	 *  Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in
+	 *  it, with the one to take without asking for the listed file `path` (D72).
+	 */
+	subdlDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("subdl_download", { url, path }, options)),
+	/**
+	 *  Saves a subtitle of a downloaded archive where "Save subtitles to" says (D66) and, with "Add to
+	 *  file", adds it to the listed file like "Add subtitle…" (D34, D72). Adding is refused while the
+	 *  file waits for or is in a remux.
+	 */
+	subdlTake: (request: TakeRequest_Deserialize, options?: InvokeOptions) => typedError<Saved_Serialize, AppError>(__TAURI_INVOKE("subdl_take", { request }, options)),
+	/**  The daily quotas of the SubDL account (D72). */
+	subdlAccount: (options?: InvokeOptions) => typedError<SubdlAccount_Serialize, AppError>(__TAURI_INVOKE("subdl_account", undefined, options)),
+	/**
+	 *  Shows a subtitle saved from SubDL in this session in the file manager (D72); only those, never
+	 *  a path the window names.
+	 */
+	revealDownloadedSubtitle: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_downloaded_subtitle", { path }, options)),
+	/**
 	 *  Shows the remuxed file of the listed file `path` in the file manager. The output path comes
 	 *  from the backend's record, not from the frontend.
 	 */
@@ -468,6 +486,13 @@ export type Appearance_Serialize = {
 	flagStyle: FlagStyle,
 };
 
+/**  A subtitle file in a downloaded archive. */
+export type ArchiveEntry = {
+	/**  "/"-separated path inside the archive. */
+	name: string,
+	size: number | null,
+};
+
 export type AudioSlot = {
 	language: LanguageRef,
 	/**  The first kept audio track on such a slot becomes the default track. */
@@ -504,6 +529,27 @@ export type Decision_Serialize = {
 	source: ReasonSource | null,
 	/**  Set by the user (D23), not by a rule. */
 	manual: boolean,
+};
+
+/**  What `download` found in the archive. */
+export type Downloaded = Downloaded_Serialize | Downloaded_Deserialize;
+
+/**  What `download` found in the archive. */
+export type Downloaded_Deserialize = {
+	entries: ArchiveEntry[],
+	/**  The one to take without asking: the only subtitle, or the one with the video's episode. */
+	suggested?: string | null,
+	/**  Fetched from SubDL just now (counts as a download); `false` when the archive was there. */
+	downloaded: boolean,
+};
+
+/**  What `download` found in the archive. */
+export type Downloaded_Serialize = {
+	entries: ArchiveEntry[],
+	/**  The one to take without asking: the only subtitle, or the one with the video's episode. */
+	suggested: string | null,
+	/**  Fetched from SubDL just now (counts as a download); `false` when the archive was there. */
+	downloaded: boolean,
 };
 
 /**  What applying changes to other files did (D62). */
@@ -1649,6 +1695,33 @@ export type RuleSet_Serialize = {
 	subtitleDuplicates: SubtitleDuplicates,
 };
 
+/**  The subtitle as it was saved. */
+export type Saved = Saved_Serialize | Saved_Deserialize;
+
+/**  The subtitle as it was saved. */
+export type Saved_Deserialize = {
+	path: string,
+	fileName: string,
+	/**  The language in the name; `None` when neither SubDL nor the entry's name gave one. */
+	language?: string | null,
+	forced: boolean,
+	hearingImpaired: boolean,
+	/**  The entry's own name changed the choice of forced or HI ("Film.en.sdh.srt"). */
+	byFileName: boolean,
+};
+
+/**  The subtitle as it was saved. */
+export type Saved_Serialize = {
+	path: string,
+	fileName: string,
+	/**  The language in the name; `None` when neither SubDL nor the entry's name gave one. */
+	language: string | null,
+	forced: boolean,
+	hearingImpaired: boolean,
+	/**  The entry's own name changed the choice of forced or HI ("Film.en.sdh.srt"). */
+	byFileName: boolean,
+};
+
 export type SeenKind = 
 /**  The channel count of an audio track, as text ("6"). */
 "channels" | 
@@ -1792,6 +1865,25 @@ export type SshSetUp = {
 	fingerprint: string,
 };
 
+/**  The account's daily quotas (D72). */
+export type SubdlAccount = SubdlAccount_Serialize | SubdlAccount_Deserialize;
+
+/**  The account's daily quotas (D72). */
+export type SubdlAccount_Deserialize = {
+	/**  When the counters start again (ISO time as SubDL sends it), `None` when it sends none. */
+	resetAt?: string | null,
+	requests: SubdlQuota,
+	downloads?: SubdlQuota | null,
+};
+
+/**  The account's daily quotas (D72). */
+export type SubdlAccount_Serialize = {
+	/**  When the counters start again (ISO time as SubDL sends it), `None` when it sends none. */
+	resetAt: string | null,
+	requests: SubdlQuota,
+	downloads: SubdlQuota | null,
+};
+
 /**  A listed file as the SubDL tab shows it (D71). */
 export type SubdlFile = SubdlFile_Serialize | SubdlFile_Deserialize;
 
@@ -1891,6 +1983,13 @@ export type SubdlQuery_Serialize = {
 	languages: string[],
 };
 
+/**  One daily quota of the SubDL account. */
+export type SubdlQuota = {
+	today: number,
+	limit: number,
+	remaining: number,
+};
+
 /**  A search for the window. */
 export type SubdlResult = SubdlResult_Serialize | SubdlResult_Deserialize;
 
@@ -1907,6 +2006,8 @@ export type SubdlResult_Deserialize = {
 	cachedAtMs?: number | null,
 	/**  How the search went, e.g. that the id found nothing and the name was searched. */
 	note?: string | null,
+	/**  Requests it cost of the daily quota, for the counter in the tab (D72). */
+	requestsUsed: number,
 };
 
 /**  A search for the window. */
@@ -1922,6 +2023,8 @@ export type SubdlResult_Serialize = {
 	cachedAtMs: number | null,
 	/**  How the search went, e.g. that the id found nothing and the name was searched. */
 	note: string | null,
+	/**  Requests it cost of the daily quota, for the counter in the tab (D72). */
+	requestsUsed: number,
 };
 
 /**  One subtitle of a search. */
@@ -2134,6 +2237,41 @@ export type SyncSettings_Serialize = {
 	options: { [key in string]: { [key in string]: OptionValue } },
 	/**  silero for ffsubsync; switching it on sets it up (`set_silero`). */
 	silero: boolean,
+};
+
+export type TakeMode = 
+/**  Save, then add as a subtitle track of the file (D34). */
+"addToFile" | "saveOnly";
+
+/**  Which subtitle of a downloaded archive to take, for which listed file, as what. */
+export type TakeRequest = TakeRequest_Serialize | TakeRequest_Deserialize;
+
+/**  Which subtitle of a downloaded archive to take, for which listed file, as what. */
+export type TakeRequest_Deserialize = {
+	/**  The listed video. */
+	path: string,
+	url: string,
+	/**  The entry of the archive, as `download` listed it. */
+	entry: string,
+	/**  SubDL's language code (`DE`); `None` or an unusable one: from the entry's name. */
+	language?: string | null,
+	forced: boolean,
+	hearingImpaired: boolean,
+	mode: TakeMode,
+};
+
+/**  Which subtitle of a downloaded archive to take, for which listed file, as what. */
+export type TakeRequest_Serialize = {
+	/**  The listed video. */
+	path: string,
+	url: string,
+	/**  The entry of the archive, as `download` listed it. */
+	entry: string,
+	/**  SubDL's language code (`DE`); `None` or an unusable one: from the entry's name. */
+	language: string | null,
+	forced: boolean,
+	hearingImpaired: boolean,
+	mode: TakeMode,
 };
 
 /**  A proposed text value (language, name) next to the one in the file, for the comparison. */

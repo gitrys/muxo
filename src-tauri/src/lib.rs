@@ -33,7 +33,10 @@ use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{self, Appearance, Settings, SubtitleFolder, Theme};
-use muxo_core::subdl::{Subdl, SubdlFile, SubdlQuery, SubdlResult};
+use muxo_core::subdl::download::{
+    self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
+};
+use muxo_core::subdl::{Subdl, SubdlAccount, SubdlFile, SubdlQuery, SubdlResult};
 use muxo_core::subtitles::hi::{self, HiRules};
 use muxo_core::tmdb::{
     self, ApiKey, Query, Tmdb, TmdbFound, TmdbLimits, TmdbLookupKind, TmdbOption, TmdbType,
@@ -1798,6 +1801,119 @@ async fn subdl_search(
     .map_err(|e| AppError::Internal(format!("The SubDL search failed: {e}.")))?
 }
 
+/// Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in
+/// it, with the one to take without asking for the listed file `path` (D72).
+#[tauri::command]
+#[specta::specta]
+async fn subdl_download(
+    library: State<'_, SharedLibrary>,
+    subdl: State<'_, SharedSubdl>,
+    url: String,
+    path: Option<String>,
+) -> Result<Downloaded, AppError> {
+    if let Some(path) = &path
+        && !library::lock(&library).contains(path)
+    {
+        return Err(AppError::InvalidState(format!(
+            "{path} is not in the file list."
+        )));
+    }
+    let client = Arc::clone(&subdl);
+    tauri::async_runtime::spawn_blocking(move || {
+        client.download(&url, path.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("The SubDL download failed: {e}.")))?
+}
+
+/// Saves a subtitle of a downloaded archive where "Save subtitles to" says (D66) and, with "Add to
+/// file", adds it to the listed file like "Add subtitle…" (D34, D72). Adding is refused while the
+/// file waits for or is in a remux.
+#[tauri::command]
+#[specta::specta]
+async fn subdl_take(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    tools: State<'_, SharedTools>,
+    subtitles: State<'_, Subtitles>,
+    subdl: State<'_, SharedSubdl>,
+    request: TakeRequest,
+) -> Result<Saved, AppError> {
+    if !library::lock(&library).contains(&request.path) {
+        return Err(AppError::InvalidState(format!(
+            "{} is not in the file list.",
+            request.path
+        )));
+    }
+    let add = request.mode == TakeMode::AddToFile;
+    let adding = if add {
+        jobs.ensure_not_remuxing(&request.path)?;
+        let store = subtitles.0.clone().ok_or_else(|| {
+            AppError::InvalidState(
+                "Subtitles cannot be added: the data folder is not available.".to_owned(),
+            )
+        })?;
+        Some((store, tools.find(&mkvmerge::TOOL)?))
+    } else {
+        None
+    };
+    let folder = lock_settings(&app.state::<SharedSettings>())
+        .subtitle_folder()
+        .for_video(Path::new(&request.path))
+        .ok_or_else(|| AppError::Io(format!("{} has no folder.", request.path)))?;
+    let (client, shared) = (Arc::clone(&subdl), Arc::clone(&library));
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let saved = client.take(&request, &folder)?;
+        if let Some((store, mkvmerge)) = adding {
+            subdl_download::add_saved(
+                &shared,
+                &mkvmerge,
+                store.root(),
+                &request.path,
+                Path::new(&saved.path),
+            )
+            .map_err(|e| {
+                AppError::InvalidState(format!(
+                    "{} was saved, but could not be added: {e}",
+                    saved.file_name
+                ))
+            })?;
+        }
+        Ok::<_, AppError>(saved)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Taking the subtitle failed: {e}.")))??;
+    if add {
+        send_library(&app);
+    }
+    Ok(saved)
+}
+
+/// The daily quotas of the SubDL account (D72).
+#[tauri::command]
+#[specta::specta]
+async fn subdl_account(subdl: State<'_, SharedSubdl>) -> Result<SubdlAccount, AppError> {
+    let client = Arc::clone(&subdl);
+    tauri::async_runtime::spawn_blocking(move || client.account())
+        .await
+        .map_err(|e| AppError::Internal(format!("Reading the SubDL quota failed: {e}.")))?
+}
+
+/// Shows a subtitle saved from SubDL in this session in the file manager (D72); only those, never
+/// a path the window names.
+#[tauri::command]
+#[specta::specta]
+fn reveal_downloaded_subtitle(subdl: State<'_, SharedSubdl>, path: String) -> Result<(), AppError> {
+    let path = PathBuf::from(path);
+    if !subdl.was_saved(&path) {
+        return Err(AppError::InvalidState(
+            "This subtitle was not saved from SubDL.".to_owned(),
+        ));
+    }
+    platform::reveal_in_file_manager(&path)
+}
+
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
 /// reports, with a hint for what is missing.
 #[tauri::command]
@@ -2345,6 +2461,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_subdl_key,
             subdl_files,
             subdl_search,
+            subdl_download,
+            subdl_take,
+            subdl_account,
+            reveal_downloaded_subtitle,
             reveal_remuxed,
             open_output_dir,
             favorite_folders,
@@ -2482,11 +2602,15 @@ pub fn run() {
             let mut subdl_client: Option<SharedSubdl> = None;
             let (jobs, library, sender, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
-                    subdl_client = Some(Arc::new(Subdl::new(
+                    let subdl = Subdl::new(
                         Arc::new(muxo_core::subdl::HttpTransport::default()),
                         Some(Arc::clone(&db)),
                         subdl_secrets(),
-                    )));
+                    )
+                    .with_archives(data_dir.join("temp").join("subdl"));
+                    // Archives waiting for a choice do not outlive a restart (D72).
+                    subdl.clean_archives(true);
+                    subdl_client = Some(Arc::new(subdl));
                     let (library, to_analyze) = Library::load(Arc::clone(&db))
                         .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
                     let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {

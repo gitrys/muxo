@@ -15,8 +15,10 @@ use muxo_core::db::Db;
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library};
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
+use muxo_core::subdl::download::{self, TakeMode, TakeRequest};
 use muxo_core::subdl::{
-    CACHE_MAX_AGE_MS, Reference, Subdl, SubdlQuery, SubdlTransport, SubdlType, parse_search,
+    CACHE_MAX_AGE_MS, Reference, Subdl, SubdlQuery, SubdlTransport, SubdlType, parse_account,
+    parse_search,
 };
 use muxo_core::tmdb::{ApiKey, Target, TmdbFound, TmdbMatch, TmdbType};
 use muxo_core::{AppError, mkvmerge, platform};
@@ -58,14 +60,31 @@ impl Call {
     }
 }
 
+/// What a download answers: HTTP status and bytes.
+type DownloadAnswer = Result<(u16, Vec<u8>), AppError>;
+
 /// Answers in order; records every call.
 #[derive(Default)]
 struct Fake {
     answers: Mutex<VecDeque<Result<(u16, String), AppError>>>,
     calls: Mutex<Vec<Call>>,
+    downloads: Mutex<VecDeque<DownloadAnswer>>,
+    /// Each download: the link and the key it went with.
+    download_calls: Mutex<Vec<(String, Option<String>)>>,
 }
 
 impl Fake {
+    fn archive(&self, status: u16, bytes: Vec<u8>) {
+        self.downloads
+            .lock()
+            .unwrap()
+            .push_back(Ok((status, bytes)));
+    }
+
+    fn download_calls(&self) -> Vec<(String, Option<String>)> {
+        self.download_calls.lock().unwrap().clone()
+    }
+
     fn answer(&self, status: u16, body: serde_json::Value) {
         self.answers
             .lock()
@@ -104,6 +123,18 @@ impl SubdlTransport for Fake {
             .pop_front()
             .unwrap_or_else(|| panic!("no answer left for {path}"))
     }
+
+    fn download(&self, path: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError> {
+        self.download_calls
+            .lock()
+            .unwrap()
+            .push((path.to_owned(), key.map(|k| k.as_str().to_owned())));
+        self.downloads
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| panic!("no download left for {path}"))
+    }
 }
 
 /// A keyring stand-in that holds one value.
@@ -131,7 +162,8 @@ fn client(dir: &TempDir, key: Option<&str>) -> (Subdl, Arc<Fake>) {
         Box::new(Keyring(Mutex::new(key.map(str::to_owned)))),
     );
     let transport: Arc<dyn SubdlTransport> = fake.clone();
-    (Subdl::new(transport, Some(db), secrets), fake)
+    let subdl = Subdl::new(transport, Some(db), secrets).with_archives(dir.0.join("archives"));
+    (subdl, fake)
 }
 
 fn query(title: &str, languages: &[&str]) -> SubdlQuery {
@@ -627,4 +659,318 @@ fn a_listed_file_starts_with_its_search_and_what_it_lacks() {
             .subdl_reference("not listed")
             .is_err()
     );
+}
+
+// --- Downloading (D72) -----------------------------------------------------------------------
+
+const LINK: &str = "/subtitle/3197651-3213944.zip";
+const SRT: &[u8] = b"1\r\n00:00:01,000 --> 00:00:02,500\r\nHallo Welt\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nZwei\r\n";
+
+/// A ZIP with these files, as SubDL sends one.
+fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+fn take(path: &str, entry: &str, mode: TakeMode) -> TakeRequest {
+    TakeRequest {
+        path: path.to_owned(),
+        url: LINK.to_owned(),
+        entry: entry.to_owned(),
+        language: Some("DE".to_owned()),
+        forced: false,
+        hearing_impaired: false,
+        mode,
+    }
+}
+
+fn archive_files(dir: &TempDir) -> Vec<String> {
+    fs::read_dir(dir.0.join("archives"))
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_download_tries_the_key_then_without_and_is_used_again_for_an_hour() {
+    let dir = TempDir::new("subdl-download");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    fake.archive(403, Vec::new());
+    fake.archive(200, zip_of(&[("Film.de.srt", SRT), ("readme.txt", b"hi")]));
+
+    let first = subdl.download(LINK, None).unwrap();
+    assert!(first.downloaded);
+    // Only subtitles are offered; the only one is taken without asking.
+    let names: Vec<&str> = first.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Film.de.srt"]);
+    assert_eq!(first.suggested.as_deref(), Some("Film.de.srt"));
+    assert_eq!(
+        fake.download_calls(),
+        [
+            (LINK.to_owned(), Some(KEY.to_owned())),
+            (LINK.to_owned(), None)
+        ]
+    );
+    // The archive lies under a hash of the link: no name of SubDL's, no key.
+    let kept = archive_files(&dir);
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].ends_with(".zip") && !kept[0].contains("3197651") && !kept[0].contains(KEY));
+
+    // Again within the hour: no download.
+    let again = subdl.download(LINK, None).unwrap();
+    assert!(!again.downloaded);
+    assert_eq!(fake.download_calls().len(), 2);
+
+    // An hour later it is fetched anew.
+    let path = dir.0.join("archives").join(&kept[0]);
+    let old =
+        std::time::SystemTime::now() - download::KEEP_ARCHIVE - std::time::Duration::from_secs(1);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    fake.archive(200, zip_of(&[("Film.de.srt", SRT)]));
+    assert!(subdl.download(LINK, None).unwrap().downloaded);
+    assert_eq!(fake.download_calls().len(), 3);
+
+    // On start nothing is kept.
+    subdl.clean_archives(true);
+    assert!(archive_files(&dir).is_empty());
+}
+
+#[test]
+fn a_failed_download_says_why_and_keeps_nothing() {
+    let dir = TempDir::new("subdl-download-errors");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    let message = |subdl: &Subdl| subdl.download(LINK, None).unwrap_err().to_string();
+
+    fake.archive(404, Vec::new());
+    assert!(message(&subdl).contains("no longer has this subtitle"));
+    fake.archive(429, Vec::new());
+    assert!(message(&subdl).contains("download limit"));
+    fake.archive(200, b"<html>not a zip</html>".to_vec());
+    assert!(message(&subdl).contains("no ZIP"));
+    fake.downloads
+        .lock()
+        .unwrap()
+        .push_back(Err(download::too_large()));
+    assert!(message(&subdl).contains("larger than 20 MB"));
+    // Refused with the key and without: no third try.
+    fake.archive(403, Vec::new());
+    fake.archive(403, Vec::new());
+    assert!(message(&subdl).contains("refused the download"));
+    // A ZIP without subtitles.
+    fake.archive(200, zip_of(&[("readme.txt", b"x"), ("Film.sub", b"x")]));
+    assert!(message(&subdl).contains("no subtitle Muxo can add"));
+    assert!(
+        archive_files(&dir).iter().all(|n| !n.ends_with(".part")),
+        "{:?}",
+        archive_files(&dir)
+    );
+    // A link that is not SubDL's is not fetched at all.
+    let calls = fake.download_calls().len();
+    assert!(subdl.download("/subtitle/../x.zip", None).is_err());
+    assert!(
+        subdl
+            .download("https://example.com/subtitle/1.zip", None)
+            .is_err()
+    );
+    assert_eq!(fake.download_calls().len(), calls);
+}
+
+#[test]
+fn a_season_pack_suggests_the_episode_and_lets_choose_otherwise() {
+    let dir = TempDir::new("subdl-download-pack");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    fake.archive(
+        200,
+        zip_of(&[
+            ("Season 1/Show.S01E01.srt", SRT),
+            ("Season 1/Show.S01E02.srt", SRT),
+            ("Season 1/Show.S01E03.ass", SRT),
+        ]),
+    );
+    let episode = Path::new("D:/Show/Season 01/Show - S01E02 - Title.mkv");
+    let downloaded = subdl.download(LINK, Some(episode)).unwrap();
+    assert_eq!(downloaded.entries.len(), 3);
+    assert_eq!(
+        downloaded.suggested.as_deref(),
+        Some("Season 1/Show.S01E02.srt")
+    );
+    // A film gets no suggestion from a pack: the user chooses.
+    let film = subdl
+        .download(LINK, Some(Path::new("D:/Film (2010).mkv")))
+        .unwrap();
+    assert_eq!(film.suggested, None);
+}
+
+#[test]
+fn saving_names_the_file_by_the_video_and_never_overwrites() {
+    let dir = TempDir::new("subdl-take");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    fake.archive(
+        200,
+        zip_of(&[
+            ("deu forced.srt", SRT),
+            ("Film.en.sdh.ass", SRT),
+            ("plain.srt", SRT),
+        ]),
+    );
+    subdl.download(LINK, None).unwrap();
+    let video = dir.0.join("media").join("Film (2010).mkv");
+    let video = video.to_string_lossy().into_owned();
+    let folder = dir.0.join("media");
+
+    let first = subdl
+        .take(&take(&video, "plain.srt", TakeMode::SaveOnly), &folder)
+        .unwrap();
+    assert_eq!(first.file_name, "Film (2010).de.srt");
+    assert_eq!(fs::read(&first.path).unwrap(), SRT);
+    assert!(!first.by_file_name);
+    // The same again: a new name, the first file untouched.
+    let second = subdl
+        .take(&take(&video, "plain.srt", TakeMode::SaveOnly), &folder)
+        .unwrap();
+    assert_eq!(second.file_name, "Film (2010).de.2.srt");
+    assert_eq!(fs::read(&first.path).unwrap(), SRT);
+    // The name in the archive wins over the choice.
+    let forced = subdl
+        .take(&take(&video, "deu forced.srt", TakeMode::SaveOnly), &folder)
+        .unwrap();
+    assert_eq!(forced.file_name, "Film (2010).de.forced.srt");
+    assert!(forced.forced && forced.by_file_name);
+    // SubDL's language wins over the one in the entry's name; the extension stays.
+    let sdh = subdl
+        .take(
+            &take(&video, "Film.en.sdh.ass", TakeMode::SaveOnly),
+            &folder,
+        )
+        .unwrap();
+    assert_eq!(sdh.file_name, "Film (2010).de.sdh.ass");
+    assert!(sdh.hearing_impaired);
+    // In "_subtitles" (D66): the folder is made.
+    let sub = folder.join("_subtitles");
+    let inside = subdl
+        .take(&take(&video, "plain.srt", TakeMode::SaveOnly), &sub)
+        .unwrap();
+    assert!(Path::new(&inside.path).starts_with(&sub));
+    // No temporary files; only these files can be shown in the folder.
+    let names: Vec<String> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.contains("muxo-part")), "{names:?}");
+    assert!(subdl.was_saved(Path::new(&first.path)));
+    assert!(!subdl.was_saved(&folder.join("other.srt")));
+    // An entry that is not in the archive is refused.
+    assert!(
+        subdl
+            .take(&take(&video, "../evil.srt", TakeMode::SaveOnly), &folder)
+            .is_err()
+    );
+}
+
+#[test]
+fn add_to_file_adds_the_saved_subtitle_as_a_track() {
+    let dir = TempDir::new("subdl-add");
+    let (library, film, _) = listed(&dir.0);
+    let (subdl, fake) = client(&dir, Some(KEY));
+    fake.archive(200, zip_of(&[("Film.forced.srt", SRT)]));
+    subdl.download(LINK, Some(Path::new(&film))).unwrap();
+    let folder = Path::new(&film).parent().unwrap().to_path_buf();
+    let saved = subdl
+        .take(
+            &take(&film, "Film.forced.srt", TakeMode::AddToFile),
+            &folder,
+        )
+        .unwrap();
+    assert_eq!(saved.file_name, "Inception (2010).de.forced.srt");
+
+    let store = dir.0.join("data").join("subtitles");
+    let mkvmerge = platform::find_tool(&mkvmerge::TOOL, &[repo_root()]).unwrap();
+    download::add_saved(&library, &mkvmerge, &store, &film, Path::new(&saved.path)).unwrap();
+    let (added, _) = library::lock(&library).externals_of(&film).unwrap();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].original, saved.path);
+    let track = added[0].current_track();
+    let language = track.language_ietf.clone().or(track.language.clone());
+    assert_eq!(
+        language.as_deref().map(|l| &l[..2]),
+        Some("de"),
+        "{track:?}"
+    );
+    assert!(track.flags.forced, "{track:?}");
+    // The same file again adds no second track.
+    download::add_saved(&library, &mkvmerge, &store, &film, Path::new(&saved.path)).unwrap();
+    assert_eq!(
+        library::lock(&library).externals_of(&film).unwrap().0.len(),
+        1
+    );
+}
+
+#[test]
+fn the_quota_comes_from_me_without_the_user_details() {
+    // The shape of a real /me answer (from the old app's tests), names replaced.
+    let me = json!({
+        "status": true,
+        "user": { "id": 1, "name": "fixture-user" },
+        "apiKey": { "usage": { "today": 3, "limit": 2000 } },
+        "apiAccount": {
+            "resetAt": "2026-11-19T00:00:00Z",
+            "requests": { "today": 3, "total": 9, "limit": 2000, "remaining": 1997 },
+            "downloads": { "today": "1", "limit": 50 }
+        }
+    });
+    let account = parse_account(200, &me.to_string()).unwrap();
+    assert_eq!(account.reset_at.as_deref(), Some("2026-11-19T00:00:00Z"));
+    assert_eq!(
+        (account.requests.today, account.requests.remaining),
+        (3, 1997)
+    );
+    let downloads = account.downloads.unwrap();
+    assert_eq!(
+        (downloads.today, downloads.limit, downloads.remaining),
+        (1, 50, 49)
+    );
+    assert!(!format!("{account:?}").contains("fixture-user"));
+    assert!(
+        parse_account(401, "{}")
+            .unwrap_err()
+            .to_string()
+            .contains("rejected")
+    );
+    assert!(parse_account(200, &json!({ "status": true }).to_string()).is_err());
+}
+
+#[test]
+fn a_search_says_how_many_requests_it_cost() {
+    let dir = TempDir::new("subdl-requests");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    fake.answer(200, page_of(&["/subtitle/1.zip"], 3));
+    fake.answer(200, page_of(&["/subtitle/2.zip"], 3));
+    fake.answer(200, page_of(&["/subtitle/3.zip"], 3));
+    let fetched = subdl
+        .search_for(&query("A", &[]), None, false, NOW)
+        .unwrap();
+    assert_eq!(fetched.requests_used, 3);
+    let cached = subdl
+        .search_for(&query("A", &[]), None, false, NOW + 1)
+        .unwrap();
+    assert_eq!(cached.requests_used, 0);
 }

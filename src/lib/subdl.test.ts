@@ -12,6 +12,12 @@ import {
   missingTitle,
   parseSearchText,
   queryOf,
+  downloadBlocked,
+  initialFlags,
+  quotaLevel,
+  quotaText,
+  savedText,
+  withRequests,
 } from "./subdl";
 
 function subtitle(over: Partial<SubdlSubtitle_Serialize> = {}): SubdlSubtitle_Serialize {
@@ -147,5 +153,58 @@ describe("results", () => {
     ];
     expect(missingLabel(missing)).toBe("Missing: EN · DE only forced");
     expect(missingTitle(missing)).toBe("English: no subtitle · German: only forced subtitles");
+  });
+});
+
+describe("download (D72)", () => {
+  const saved = {
+    path: "D:/Film.de.forced.srt",
+    fileName: "Film.de.forced.srt",
+    language: "de",
+    forced: true,
+    hearingImpaired: false,
+    byFileName: false,
+  };
+
+  it("starts forced and HI from the hints", () => {
+    expect(initialFlags(subtitle())).toEqual({ forced: false, hearingImpaired: false });
+    expect(
+      initialFlags(subtitle({ hearingImpaired: true, hints: { forced: "release", hearingImpaired: null, noHi: null } })),
+    ).toEqual({ forced: true, hearingImpaired: true });
+    // "HI removed" in the note wins over SubDL's flag.
+    expect(
+      initialFlags(subtitle({ hearingImpaired: true, hints: { forced: null, hearingImpaired: null, noHi: "note" } })),
+    ).toEqual({ forced: false, hearingImpaired: false });
+  });
+
+  it("says why it cannot start", () => {
+    expect(downloadBlocked(null, false)).toMatch(/API key/);
+    expect(downloadBlocked(null, true)).toMatch(/Choose the file/);
+  });
+
+  it("tells what was saved and what the archive's name changed", () => {
+    expect(savedText(saved, false, "Film.mkv")).toBe("Saved Film.de.forced.srt.");
+    expect(savedText(saved, true, "Film.mkv")).toBe("Added Film.de.forced.srt to Film.mkv.");
+    expect(savedText({ ...saved, byFileName: true }, true, "Film.mkv")).toBe(
+      "Added Film.de.forced.srt to Film.mkv. Taken as forced, as its name in the archive says.",
+    );
+    expect(savedText({ ...saved, forced: false, byFileName: true }, false, "Film.mkv")).toMatch(/without forced and HI/);
+  });
+
+  it("shows the quota and warns from 90 % used", () => {
+    const account = {
+      resetAt: null,
+      requests: { today: 12, limit: 2000, remaining: 1988 },
+      downloads: { today: 3, limit: 50, remaining: 47 },
+    };
+    expect(quotaText(account)).toEqual({ text: "Requests 12 / 2,000 · Downloads 3 / 50", warn: false });
+    expect(quotaLevel({ today: 1799, limit: 2000, remaining: 201 })).toBe("ok");
+    expect(quotaLevel({ today: 1800, limit: 2000, remaining: 200 })).toBe("low");
+    expect(quotaLevel({ today: 50, limit: 50, remaining: 0 })).toBe("empty");
+    expect(quotaText({ ...account, downloads: { today: 50, limit: 50, remaining: 0 } }).warn).toBe(true);
+    expect(quotaText({ ...account, resetAt: "2026-11-25T00:00:00Z" }).text).toMatch(/· resets /);
+    // A search counts up without asking SubDL again; from the cache nothing.
+    expect(withRequests(account, 3).requests).toEqual({ today: 15, limit: 2000, remaining: 1985 });
+    expect(withRequests(account, 0)).toBe(account);
   });
 });

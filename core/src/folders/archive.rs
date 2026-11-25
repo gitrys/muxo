@@ -136,6 +136,17 @@ fn read_index(
     }
 }
 
+/// The files of the ZIP `archive` that can be read (no folders, nothing encrypted), with their
+/// "/"-separated path inside it; at most [`MAX_ARCHIVE_ENTRIES`]. For a downloaded subtitle
+/// archive (D72).
+pub fn zip_files(archive: &Path) -> Result<Vec<IndexEntry>, AppError> {
+    let (entries, _) = read_zip_index(archive)?;
+    Ok(entries
+        .into_iter()
+        .filter(|e| !e.is_dir && !e.encrypted)
+        .collect())
+}
+
 fn read_zip_index(archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
     let mut zip = open(archive)?;
     let total = zip.len();

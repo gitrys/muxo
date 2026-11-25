@@ -105,7 +105,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 7.6 | Sync mit wählbarer Engine (alass, ffsubsync, autosubsync) und wählbarer Audiospur | `autosubsync-invoke-settings.tsx`, `subtitles-batch-table-row.tsx` | Später | Teilweise (D68, D69, D70): ein hinzugefügter SRT-Untertitel mit alass, ffsubsync (auch mit silero, zuschaltbar) oder autosubsync, Audiospur wählbar, Engines als Beschreibung mit Optionen in Settings › Subtitle files; Stapel mit dem Untertitel-Tab (7.5) |
 | 7.7 | HI-Entfernung mit Vorschau und Einstellungen (leere und reine Musik-Cues entfernen) | `remove-hi-preview-dialog.tsx`, `remove-hi-settings-panel.tsx` | Später | Umgesetzt (D66): Settings › Subtitle files mit den Regeln der alten App und Live-Vorschau an Beispiel-Cues; Vorschau mit echten Cues folgt mit dem Untertitel-Tab (#11 Teil 4) |
 | 7.8 | Untertitel-Vorschaufenster: Cue-Liste mit Filter, Doppelklick spielt ab dieser Stelle | `subtitle-preview-app.tsx` | Später | Braucht mpv (8.1) |
-| 7.9 | Online-Untertitel über SubDL: Suche, Treffer, Download, Kontingent, Cache, API-Key | `online-subtitles-tab/`, `subdl-handlers.ts` | Später | Teilweise (D71): Key, Suche, Cache in SQLite, Tab „Online subtitles“ mit Treffern, Filtern und Details; Download und Kontingent folgen in Teil 2 |
+| 7.9 | Online-Untertitel über SubDL: Suche, Treffer, Download, Kontingent, Cache, API-Key | `online-subtitles-tab/`, `subdl-handlers.ts` | Später | Umgesetzt (D71, D72): Key, Suche, Cache in SQLite, Tab „Online subtitles“ mit Treffern, Filtern und Details; Download mit „Add to file“ / „Save only“, Auswahl im Archiv, Kontingent. Nicht übernommen: das Ziel „Untertitel-Tab“ der alten App (Muxos Untertitel-Tab ist #11 Teil 4) |
 
 ## 8. Vorschau mit mpv
 
