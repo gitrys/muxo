@@ -303,24 +303,23 @@ export function OnlineSubtitlesTab({
                   )}
                 >
                   <span className="truncate text-sm font-semibold">{file.name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{file.label}</span>
-                  {(file.subtitleLanguages.length > 0 || missing) && (
-                    <span className="mt-1 flex flex-wrap items-center gap-1">
-                      {file.subtitleLanguages.map((l) => (
-                        <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
-                          <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
-                        </span>
-                      ))}
-                      {missing && (
-                        <span
-                          className="rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
-                          title={missingTitle(file.missing)}
-                        >
-                          {missing}
-                        </span>
-                      )}
-                    </span>
-                  )}
+                  {/* Label and languages share one line; what does not fit wraps instead of being cut. */}
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                    <span className="max-w-full truncate text-xs text-muted-foreground">{file.label}</span>
+                    {file.subtitleLanguages.map((l) => (
+                      <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
+                        <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
+                      </span>
+                    ))}
+                    {missing && (
+                      <span
+                        className="rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
+                        title={missingTitle(file.missing)}
+                      >
+                        {missing}
+                      </span>
+                    )}
+                  </span>
                 </button>
               </li>
             );
