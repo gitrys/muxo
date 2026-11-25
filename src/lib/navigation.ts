@@ -1,3 +1,4 @@
+import type { AppTab } from "@/components/app-tabs";
 import type { SettingsPage } from "@/components/settings/settings-view";
 
 /**
@@ -12,16 +13,35 @@ export type OpenDialog = { kind: "language"; paths: string[] } | { kind: "sync";
 
 /**
  * A place in the app. `anchor` is the section a link opens (framed for a moment); `trackId` the row
- * shown and framed again in the track table.
+ * shown and framed again in the track table. The Subtitles and Online subtitles tabs keep their
+ * own state, so the tab alone is the place (D80 addendum).
  */
 export type Place =
   | { tab: "main"; view: "files"; path: string | null; trackId: number | null; dialog: OpenDialog | null }
   | { tab: "main"; view: "tools"; anchor: string | null }
+  | { tab: "subtitles" }
+  | { tab: "online" }
   | { tab: "settings"; page: SettingsPage; anchor: string | null };
 
 export type NavHistory = { back: Place[]; forward: Place[] };
 
 export const EMPTY_HISTORY: NavHistory = { back: [], forward: [] };
+
+/**
+ * Where the user is now, as a place to come back to. The tab decides first: Main keeps its view
+ * (files or tools) while another tab is shown, and that view is not where the user is then.
+ */
+export function placeHere(
+  tab: AppTab,
+  view: "files" | "tools",
+  settingsPage: SettingsPage,
+  selectedPath: string | null,
+): Place {
+  if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
+  if (tab === "subtitles" || tab === "online") return { tab };
+  if (view === "tools") return { tab: "main", view: "tools", anchor: null };
+  return { tab: "main", view: "files", path: selectedPath, trackId: null, dialog: null };
+}
 
 /** At most this many places to go back to; the oldest goes first. */
 export const HISTORY_LIMIT = 20;
@@ -53,6 +73,8 @@ export function wentForward(history: NavHistory, current: Place): { history: Nav
 /** How "Back to …" names a place; `fileName` names a listed file (`null`: no longer listed). */
 export function placeName(place: Place, fileName: (path: string) => string | null): string {
   if (place.tab === "settings") return "Settings";
+  if (place.tab === "subtitles") return "Subtitles";
+  if (place.tab === "online") return "Online subtitles";
   if (place.view === "tools") return "Tools";
   return (place.path !== null ? fileName(place.path) : null) ?? "Main";
 }
@@ -65,6 +87,7 @@ export const TMDB_KEY = "tmdb-key";
 export const SERVER_LIST = "server-list";
 export const HI_RULES = "hi-rules";
 export const SYNC_SETTINGS = "sync-settings";
+export const SUBDL_KEY = "subdl-key";
 
 /** The anchor of a card in the Tools view (a package such as `mkvtoolnix`, or `mpv`, `7zip`). */
 export function toolCard(tool: string): string {

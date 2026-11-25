@@ -26,6 +26,7 @@ import {
   type Job_Serialize,
   type LibraryFile_Serialize,
 } from "@/bindings";
+import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -159,7 +160,12 @@ export type SubtitlesViewActions = {
   showInMain: (path: string, trackId: number) => void;
   remove: (path: string, trackId: number) => void;
   retry: (jobId: number) => void;
+  /** Settings › Subtitle files as a whole. */
   openSettings: () => void;
+  /** The HI rules in Settings › Subtitle files. */
+  openHiRules: () => void;
+  /** mpv in the Tools view, while it is missing. */
+  showMpv: () => void;
 };
 
 /**
@@ -175,6 +181,7 @@ export function SubtitlesView({
   isLocked,
   playBlocked,
   error,
+  back,
   actions,
 }: {
   files: LibraryFile_Serialize[];
@@ -186,6 +193,8 @@ export function SubtitlesView({
   playBlocked: string | null;
   /** A refused intent of the file list (e.g. removing), shown here too. */
   error: string | null;
+  /** After a link was followed to this tab: where "Back to …" leads (D80). */
+  back: BackTarget | null;
   actions: SubtitlesViewActions;
 }) {
   const rows = useMemo(() => batchRows(files), [files]);
@@ -341,6 +350,8 @@ export function SubtitlesView({
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
         {addButtons}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {/* First in the right-aligned group, so the buttons right of it stay where they are (D80). */}
+          {back !== null && <BackButton back={back} />}
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             Sync with
             <select
@@ -599,14 +610,22 @@ export function SubtitlesView({
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="min-w-52">
-                              <DropdownMenuItem
-                                disabled={playBlocked !== null || row.missing}
-                                title={playBlocked ?? undefined}
-                                onSelect={() => actions.play(row.path, row.trackId)}
-                              >
-                                <Tv aria-hidden />
-                                Play in mpv
-                              </DropdownMenuItem>
+                              {playBlocked !== null && !row.missing ? (
+                                // While mpv is missing the entry leads to it, as the play button of
+                                // the track table does (D80).
+                                <DropdownMenuItem title={playBlocked} onSelect={actions.showMpv}>
+                                  <Tv aria-hidden />
+                                  Show mpv in Tools
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuItem
+                                  disabled={row.missing}
+                                  onSelect={() => actions.play(row.path, row.trackId)}
+                                >
+                                  <Tv aria-hidden />
+                                  Play in mpv
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuItem
                                 disabled={!row.srt || row.missing}
                                 onSelect={() => showCues(row)}
@@ -719,7 +738,7 @@ export function SubtitlesView({
           }}
           onOpenRules={() => {
             setPreviewKey(null);
-            actions.openSettings();
+            actions.openHiRules();
           }}
           onClose={() => setPreviewKey(null)}
         />

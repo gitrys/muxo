@@ -4,6 +4,7 @@ import {
   HISTORY_LIMIT,
   jumped,
   lastPlace,
+  placeHere,
   placeName,
   wentBack,
   wentForward,
@@ -61,5 +62,29 @@ describe("names of places", () => {
   it("names the tools and the settings", () => {
     expect(placeName(tools, names)).toBe("Tools");
     expect(placeName(tmdb, names)).toBe("Settings");
+  });
+
+  it("names the Subtitles and Online subtitles tabs", () => {
+    expect(placeName({ tab: "subtitles" }, names)).toBe("Subtitles");
+    expect(placeName({ tab: "online" }, names)).toBe("Online subtitles");
+  });
+});
+
+describe("where the user is", () => {
+  it("is the tab, not the view Main keeps meanwhile", () => {
+    // Main showed the tools before the user went to another tab.
+    expect(placeHere("subtitles", "tools", "profiles", "/a.mkv")).toEqual({ tab: "subtitles" });
+    expect(placeHere("online", "tools", "profiles", "/a.mkv")).toEqual({ tab: "online" });
+    expect(placeHere("settings", "tools", "tmdb", "/a.mkv")).toEqual({ tab: "settings", page: "tmdb", anchor: null });
+  });
+
+  it("is the tools or the open file in Main", () => {
+    expect(placeHere("main", "tools", "profiles", "/a.mkv")).toEqual(tools);
+    expect(placeHere("main", "files", "profiles", "/a.mkv")).toEqual({ ...file, trackId: null });
+  });
+
+  it("leads back to a tab a link was followed from", () => {
+    const history = jumped(EMPTY_HISTORY, { tab: "subtitles" });
+    expect(wentBack(history, file)?.to).toEqual({ tab: "subtitles" });
   });
 });

@@ -49,11 +49,14 @@ import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
 import {
   EMPTY_HISTORY,
+  HI_RULES,
   jumped,
   lastPlace,
   PAGE_HEAD,
+  placeHere,
   placeName,
   SERVER_LIST,
+  SUBDL_KEY,
   SYNC_SETTINGS,
   TMDB_KEY,
   toolCard,
@@ -268,9 +271,10 @@ export default function App() {
     originalLanguage: setLanguageFor,
     reveal: fileActions.reveal,
     addSubtitle: fileActions.addSubtitles,
+    // A link, not a tab chosen by hand: back leads to the file list again (D80 addendum).
     searchOnline: (path) => {
       setOnlineRequest((before) => ({ path, seq: (before?.seq ?? 0) + 1 }));
-      showTab("online");
+      jump({ tab: "online" });
     },
     addSubtitlesToSeason: (seasonId) =>
       void library.pickSubtitleFiles().then((picked) => picked !== null && openSeasonAdd(seasonId, picked)),
@@ -295,9 +299,7 @@ export default function App() {
   // Jumps by a link and the way back and forward (D54 addendum, D80).
   /** Where the user is now, as a place to come back to. */
   function currentPlace(): Place {
-    if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
-    if (view === "tools") return { tab: "main", view: "tools", anchor: null };
-    return fromFile(selectedPath, null, null);
+    return placeHere(tab, view, settingsPage, selectedPath);
   }
 
   /** The file in Main (with a track to show again, a dialog to open again) as a place. */
@@ -311,6 +313,11 @@ export default function App() {
       setSettingsPage(place.page);
       setSettingsAnchor(place.anchor);
       setTab("settings");
+      return;
+    }
+    // These tabs keep their own state; showing them is enough.
+    if (place.tab === "subtitles" || place.tab === "online") {
+      setTab(place.tab);
       return;
     }
     setTab("main");
@@ -678,10 +685,8 @@ export default function App() {
           active={tab === "online"}
           files={files}
           request={onlineRequest}
-          onOpenSettings={() => {
-            setSettingsPage("subdl");
-            setTab("settings");
-          }}
+          onOpenSettings={() => jump({ tab: "settings", page: "subdl", anchor: SUBDL_KEY })}
+          back={tab === "online" ? back : null}
         />
         <main
           // `relative`: absolutely placed content (the `sr-only` texts of the track table) is placed
@@ -709,20 +714,17 @@ export default function App() {
                 tools.status === null || tools.status.mpv.state.kind === "found" ? null : "mpv was not found (Settings › Tools)"
               }
               error={library.error ?? jobs.actionError}
+              back={back}
+              // Links out of the tab lead back to it (D80 addendum).
               actions={{
                 assign: setAssigning,
                 play: (path, trackId) => void library.playWithSubtitle(path, trackId),
-                showInMain: (path, trackId) => {
-                  changeSelection(path, { ids: new Set(), anchor: path });
-                  setReveal({ path, trackId });
-                  showTab("main");
-                },
+                showInMain: (path, trackId) => jump(fromFile(path, trackId, null)),
                 remove: (path, trackId) => void library.removeSubtitle(path, trackId),
                 retry: (id) => void jobs.retryJob(id),
-                openSettings: () => {
-                  setSettingsPage("subtitle-files");
-                  setTab("settings");
-                },
+                openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
+                openHiRules: () => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES }),
+                showMpv: () => jump({ tab: "main", view: "tools", anchor: toolCard("mpv") }),
               }}
             />
           ) : tab === "settings" ? (

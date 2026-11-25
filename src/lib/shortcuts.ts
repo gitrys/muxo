@@ -125,7 +125,7 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
   },
   {
     area: "Tabs",
-    lines: [{ keys: [["←"], ["→"]], description: "Switch between Main and Settings (when a tab has the focus)" }],
+    lines: [{ keys: [["←"], ["→"]], description: "Switch between the tabs (when a tab has the focus)" }],
   },
   {
     // Across all files, also when the list has no focus; not in text fields, dialogs or menus.

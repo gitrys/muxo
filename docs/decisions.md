@@ -1209,3 +1209,9 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Settings › Keyboard nennt Maus Zurück/Vor unter „Whole app“.
   - Tests: `navigation.test.ts` (Zurück, Vor, mehrere Schritte, neuer Sprung nimmt Vor, Grenze, Namen); Rust (Standard an, alter Stand an, gespeichert aus). Maustasten, Dialoge und Rahmen sind nicht automatisch geprüft (kein DOM in den Tests).
   - Style-Guide: „Sprungziel und Rückweg“ neu.
+- **Nachtrag (2026-11-25, Merge der Branches für #11 Teil 4, #12 und #17):** Die Tabs „Subtitles“ (D74, D75) und „Online subtitles“ (D71–D73) entstanden parallel und kannten die Sprünge nicht; beim Zusammenführen angeglichen:
+  - **Tabs:** Main | Subtitles | Online subtitles | Settings, die Reihenfolge der alten App. Die Ordner-Seitenleiste fehlt auf Online subtitles (eigene Dateiliste), im Subtitles-Tab bleibt sie (Ziehen in den Tab, D74).
+  - **Orte:** `Place` kennt beide Tabs als Ort ohne weitere Angaben, sie behalten ihren Zustand selbst. `placeHere` bestimmt den aktuellen Ort nach dem Tab zuerst; vorher hätte die in Main offene Tools-Ansicht auch auf einem anderen Tab als Ort gegolten (Regressionstest in `navigation.test.ts`).
+  - **Links mit Rückweg:** Subtitles › „Settings…“ → Subtitle files (Seitenkopf); HI-Vorschau › „Rules“ → Remove text between, der Dialog öffnet sich beim Zurück nicht wieder (sein Zustand liegt im Tab); Zeilenmenü „Show in Main“ → die Spur; bei fehlendem mpv wird „Play in mpv“ zu „Show mpv in Tools“ (die Cue-Liste behält den Hinweis); Online subtitles › „Open Settings › SubDL“ → API key (neuer Anker); Dateimenü „Search subtitles online“ ist jetzt ein Sprung statt eines Tabwechsels von Hand, zurück führt zur Datei.
+  - **„Back to …“** im Subtitles-Tab vorn in der rechten Knopfgruppe, im Online-Tab rechts neben „Files“ (Zeile so hoch wie der Knopf); nichts verrückt, wenn er erscheint.
+  - Settings › Keyboard: „Switch between the tabs“ statt „Main and Settings“.

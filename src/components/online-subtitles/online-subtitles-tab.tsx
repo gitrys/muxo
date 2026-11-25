@@ -12,6 +12,7 @@ import {
   type SubdlType,
   type TakeMode,
 } from "@/bindings";
+import { BackButton, type BackTarget } from "@/components/back-button";
 import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
 import { useSubdlDownloads } from "@/hooks/use-subdl-downloads";
@@ -107,11 +108,14 @@ export function OnlineSubtitlesTab({
   files,
   request,
   onOpenSettings,
+  back,
 }: {
   active: boolean;
   files: readonly LibraryFile_Serialize[];
   request: { path: string; seq: number } | null;
   onOpenSettings: () => void;
+  /** After a link was followed to this tab: where "Back to …" leads (D80). */
+  back: BackTarget | null;
 }) {
   const key = useSubdlKey(active);
   const hasKey = key.status !== null && key.status.state !== "none";
@@ -267,7 +271,11 @@ export function OnlineSubtitlesTab({
     <div className={cn("flex min-h-0 min-w-0 flex-1", !active && "hidden")}>
       <aside className="flex w-72 shrink-0 flex-col border-r" aria-label="Files to search for">
         <div className="flex flex-col gap-1 border-b px-3 pt-3 pb-2.5">
-          <h2 className="text-base leading-tight font-bold">Files</h2>
+          {/* As high as the button, so nothing moves when "Back to …" comes (D80). */}
+          <div className="flex min-h-8 items-center gap-2">
+            <h2 className="mr-auto text-base leading-tight font-bold">Files</h2>
+            {back !== null && <BackButton back={back} />}
+          </div>
           <p className="text-xs text-muted-foreground">
             {subdlFiles.length === 0
               ? "No files in the list"

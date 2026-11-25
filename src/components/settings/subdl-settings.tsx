@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { CircleAlert, CircleCheck, Info, KeyRound, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
+import { SUBDL_KEY } from "@/lib/navigation";
 import { FIELD, SettingRow, SettingsSection } from "./settings-form";
 
 const STATE_TEXT = {
@@ -26,7 +27,8 @@ export function SubdlSettings() {
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection title="API key">
+      {/* A link from the Online subtitles tab opens here (D80 addendum). */}
+      <SettingsSection id={SUBDL_KEY} title="API key">
         <SettingRow name="Status" hint={status?.note ?? undefined}>
           {status === null ? (
             <span className="text-xs text-muted-foreground">Reading…</span>
