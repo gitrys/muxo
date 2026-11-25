@@ -1,5 +1,5 @@
 /**
- * Interface zoom (D72): limits, steps and what Ctrl + mouse wheel and Ctrl + plus / minus / 0 mean. The backend
+ * Interface zoom (D78): limits, steps and what Ctrl + mouse wheel and Ctrl + plus / minus / 0 mean. The backend
  * keeps and applies the value (`zoom` of the appearance); the limits are ZOOM_MIN / ZOOM_MAX in
  * core/src/settings.rs (zoom.test.ts checks they match).
  */
@@ -26,7 +26,7 @@ export function zoomLimit(zoom: number): "max" | "min" | null {
 }
 
 /**
- * Ctrl + plus / minus / 0 (D72, keys approved by the user). By `key`, so the main keys and the number pad act the
+ * Ctrl + plus / minus / 0 (D78, keys approved by the user). By `key`, so the main keys and the number pad act the
  * same, and Ctrl + "=" (plus without Shift on a US keyboard) zooms in too. Shift may be held (US plus is Shift + "=");
  * Alt not, so AltGr combinations (Ctrl + Alt on Windows) never zoom.
  */

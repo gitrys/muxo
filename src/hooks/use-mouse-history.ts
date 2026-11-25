@@ -12,7 +12,7 @@ function leftAlone(event: MouseEvent): boolean {
 
 /**
  * The mouse's back and forward buttons anywhere in the window go back and forward through the links
- * followed (D74), except in a part with its own history and while a dialog or menu is open.
+ * followed (D80), except in a part with its own history and while a dialog or menu is open.
  */
 export function useMouseHistory(onBack: () => void, onForward: () => void) {
   const latest = useRef({ onBack, onForward });

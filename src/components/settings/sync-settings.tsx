@@ -50,7 +50,7 @@ export function SyncSettings() {
     save({ ...current, options: { ...current.options, [engine]: { ...current.options[engine], [key]: value } } });
 
   return (
-    // The anchor only once read, so a link waits for the full section (D74).
+    // The anchor only once read, so a link waits for the full section (D80).
     <SettingsSection id={SYNC_SETTINGS} title="Sync">
       <SettingRow
         name="Engine"

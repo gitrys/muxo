@@ -10,7 +10,7 @@ export const LINKED_MS = 2000;
 export const LINKED_FRAME =
   "motion-safe:transition-shadow motion-safe:duration-700 data-[linked]:ring-2 data-[linked]:ring-primary";
 
-/** Whether link targets are framed (setting "Highlight link targets", D74); on until read. */
+/** Whether link targets are framed (setting "Highlight link targets", D80); on until read. */
 let framesOn = true;
 
 /** Switches the frame of link targets on or off, as the appearance setting says. */
@@ -55,7 +55,7 @@ export function keepAtTop(section: HTMLElement) {
 
 /**
  * Where a link at a track came from: the track of a file, to go back to (D54 addendum). Going back
- * shows it only while the file is still listed (`goTo` in App.tsx, D74).
+ * shows it only while the file is still listed (`goTo` in App.tsx, D80).
  */
 export type ReturnPoint = { path: string; name: string; trackId: number };
 

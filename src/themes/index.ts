@@ -1,5 +1,5 @@
 /**
- * Colour schemes (D70, docs/style-guide.md section 3), taken over from MKV Track Worker. Each scheme has a light
+ * Colour schemes (D76, docs/style-guide.md section 3), taken over from MKV Track Worker. Each scheme has a light
  * and a dark version: `src/themes/<id>.css` with the blocks `.theme-<id> { … }` and `.theme-<id>.dark { … }`.
  * The default scheme lives in src/index.css (`:where(:root), .theme-default` and `.dark`) and needs no class on
  * <html>. The ids come from the backend (`ColorScheme`); registry.test.ts checks that every scheme has its file
@@ -73,7 +73,7 @@ export function applySchemeClass(root: HTMLElement, scheme: ColorScheme): void {
   if (scheme !== DEFAULT_SCHEME) root.classList.add(schemeClassName(scheme));
 }
 
-// --- Custom look (D71) ----------------------------------------------------------------------------------------
+// --- Custom look (D77) ----------------------------------------------------------------------------------------
 
 /**
  * Choices of the Custom look, in the order Settings shows them; the first is the default and changes nothing.

@@ -54,14 +54,14 @@ type ToolsPanelProps = JobActions & {
   checkingUpdates: boolean;
   updateError: string | null;
   onCheckUpdates: () => void;
-  /** A card a link opens the view at (`toolCard`), framed for a moment (D74). */
+  /** A card a link opens the view at (`toolCard`), framed for a moment (D80). */
   anchor?: string | null;
   onAnchorShown?: () => void;
-  /** After a link was followed: where "Back to …" above the view leads (D74). */
+  /** After a link was followed: where "Back to …" above the view leads (D80). */
   back?: BackTarget | null;
 };
 
-/** Frame and scroll margin of a card a link can open (D74). */
+/** Frame and scroll margin of a card a link can open (D80). */
 const CARD_LINK = cn("scroll-mt-4 ring-offset-4 ring-offset-background", LINKED_FRAME);
 
 const SOURCE_LABELS: Record<ToolSource, string> = {
@@ -97,7 +97,7 @@ export function ToolsPanel({
   });
   return (
     <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
-      {/* "Back to …" in the row of the buttons, as high as they are, so nothing moves (D74). */}
+      {/* "Back to …" in the row of the buttons, as high as they are, so nothing moves (D80). */}
       <div className="flex items-center gap-3">
         <h2 id="tools-heading" className="mr-auto text-base font-bold">
           Tools

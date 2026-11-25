@@ -118,7 +118,7 @@ pub enum FlagStyle {
     Words,
 }
 
-/// The colours of the app (D70), each in a light and a dark version. The ids are kebab-case
+/// The colours of the app (D76), each in a light and a dark version. The ids are kebab-case
 /// because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "kebab-case")]
@@ -136,7 +136,7 @@ pub enum ColorScheme {
     TokyoNight,
 }
 
-/// The font of the "Custom" look (D71); the page sets it as `data-font` on `<html>`. Fonts that
+/// The font of the "Custom" look (D77); the page sets it as `data-font` on `<html>`. Fonts that
 /// come with Windows; where one is missing, the system font shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "kebab-case")]
@@ -154,7 +154,7 @@ pub enum CustomFont {
     Consolas,
 }
 
-/// The corners of the "Custom" look (D71), `data-radius`; `Scheme` keeps those of its base.
+/// The corners of the "Custom" look (D77), `data-radius`; `Scheme` keeps those of its base.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum CustomRadius {
@@ -166,7 +166,7 @@ pub enum CustomRadius {
     Round,
 }
 
-/// Chips, pills, progress bars and switches of the "Custom" look (D71), `data-pills`: fully
+/// Chips, pills, progress bars and switches of the "Custom" look (D77), `data-pills`: fully
 /// round, or with the corners.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "kebab-case")]
@@ -176,7 +176,7 @@ pub enum CustomPills {
     Corners,
 }
 
-/// The "Custom" look (D71): the colours of a scheme with an own font and corners. Its values
+/// The "Custom" look (D77): the colours of a scheme with an own font and corners. Its values
 /// stay while it is off, so switching back brings them again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -189,7 +189,7 @@ pub struct CustomLook {
     pub pills: CustomPills,
 }
 
-/// Interface zoom in percent (D72): the smallest and largest value and the default. Settings,
+/// Interface zoom in percent (D78): the smallest and largest value and the default. Settings,
 /// Ctrl + mouse wheel and Ctrl + plus / minus step by 5 inside these limits (`src/lib/zoom.ts`).
 pub const ZOOM_MIN: u16 = 70;
 pub const ZOOM_MAX: u16 = 130;
@@ -204,13 +204,13 @@ fn default_zoom() -> u16 {
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: Theme,
-    /// Missing in looks saved before D70, which then show the default colours.
+    /// Missing in looks saved before D76, which then show the default colours.
     #[serde(default)]
     pub scheme: ColorScheme,
-    /// Missing in looks saved before D71, which then have it off with default values.
+    /// Missing in looks saved before D77, which then have it off with default values.
     #[serde(default)]
     pub custom: CustomLook,
-    /// Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D72). Missing in looks saved
+    /// Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D78). Missing in looks saved
     /// before, which then show 100 %.
     #[serde(default = "default_zoom")]
     pub zoom: u16,
@@ -218,7 +218,7 @@ pub struct Appearance {
     /// Missing in looks saved before D42, which then show letters.
     #[serde(default)]
     pub flag_style: FlagStyle,
-    /// What a link opens is framed for a moment (D74). Missing in looks saved before, which then
+    /// What a link opens is framed for a moment (D80). Missing in looks saved before, which then
     /// have it on.
     #[serde(default = "default_highlight_links")]
     pub highlight_links: bool,
@@ -243,7 +243,7 @@ impl Default for Appearance {
 }
 
 impl Appearance {
-    /// The look as saved, or an error for a zoom outside the limits (D72).
+    /// The look as saved, or an error for a zoom outside the limits (D78).
     fn check(self) -> Result<Appearance, AppError> {
         if (ZOOM_MIN..=ZOOM_MAX).contains(&self.zoom) {
             Ok(self)

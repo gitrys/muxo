@@ -11,7 +11,7 @@ export interface ZoomIndicatorState {
 }
 
 /**
- * Ctrl + mouse wheel and Ctrl + plus / minus / 0 anywhere in the window change the interface zoom (D72) through
+ * Ctrl + mouse wheel and Ctrl + plus / minus / 0 anywhere in the window change the interface zoom (D78) through
  * `changeZoom` (useAppearance). Returns what the zoom indicator shows: the zoom after each step, also at a limit
  * (so it is clear why nothing changes), hidden INDICATOR_HIDE_MS after the last one.
  */

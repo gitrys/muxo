@@ -104,9 +104,9 @@ export type FileActions = {
   revealRemuxed: (path: string) => void;
   /** Opens Settings › TMDB; from the dialog "Original language", with its files, to open it again on the way back. */
   openTmdbSettings: (dialog?: string[]) => void;
-  /** Opens a settings page at a section, from a link at a track (D54, D74); `from` is the way back. */
+  /** Opens a settings page at a section, from a link at a track (D54, D80); `from` is the way back. */
   openSetting: (page: SettingsPage, anchor: string, from: ReturnPoint) => void;
-  /** Opens the Tools view at a tool's card (`mpv`, a package), from a link at a track (D74). */
+  /** Opens the Tools view at a tool's card (`mpv`, a package), from a link at a track (D80). */
   openTool: (tool: string, from: ReturnPoint) => void;
   setOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   setSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
@@ -300,7 +300,7 @@ export function FileDetails({
           quickLanguages,
           onSetFile: actions.setOriginal,
           onSetSeries: actions.setSeriesOriginal,
-          // Back from the settings opens the dialog again (D74).
+          // Back from the settings opens the dialog again (D80).
           onOpenTmdbSettings: () => actions.openTmdbSettings([file.path]),
         }}
       />

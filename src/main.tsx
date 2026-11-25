@@ -5,7 +5,7 @@ import { applyLook, applyTheme, cachedLook, cachedTheme } from "./lib/theme";
 import "./index.css";
 
 // The first paint in the theme and look of the last start. Following the system is left to
-// useAppearance, which takes over with the setting (D32, D70, D71), so this paint keeps no listener.
+// useAppearance, which takes over with the setting (D32, D76, D77), so this paint keeps no listener.
 const stopFollowing = applyTheme(cachedTheme());
 stopFollowing();
 applyLook(cachedLook());

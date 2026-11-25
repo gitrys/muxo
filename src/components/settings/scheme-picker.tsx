@@ -25,7 +25,7 @@ export interface Tile<T extends string> {
 }
 
 /**
- * Single choice as tiles with a preview (D70, D71), taken over from the old app. The tiles wrap, so the picker
+ * Single choice as tiles with a preview (D76, D77), taken over from the old app. The tiles wrap, so the picker
  * fits at any width. A radio group like SegmentedControl: arrow keys move the choice, only the chosen tile is a
  * tab stop. The chosen tile also shows a check mark, not only a colour.
  */
@@ -92,11 +92,11 @@ export function TilePicker<T extends string>({
   );
 }
 
-/** Value of the scheme picker's last tile, the Custom look (D71); not a scheme of its own. */
+/** Value of the scheme picker's last tile, the Custom look (D77); not a scheme of its own. */
 export const CUSTOM_TILE = "custom";
 
 /**
- * Choice of colour scheme (D70). With `customBase` it ends with a "Custom" tile (D71) that previews the colours
+ * Choice of colour scheme (D76). With `customBase` it ends with a "Custom" tile (D77) that previews the colours
  * of its base scheme.
  */
 export function SchemePicker<T extends ColorScheme | typeof CUSTOM_TILE>({

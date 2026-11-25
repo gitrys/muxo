@@ -437,7 +437,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
       aria-label="Folders"
       style={{ width }}
       className={cn("relative flex min-h-0 shrink-0 flex-col border-r bg-card", hidden && "hidden")}
-      // The side buttons go through its folders here, not through the app's links (D74).
+      // The side buttons go through its folders here, not through the app's links (D80).
       {...{ [OWN_MOUSE_HISTORY]: "" }}
       onMouseDown={(e) => {
         if (e.button === MOUSE_BACK || e.button === MOUSE_FORWARD) e.preventDefault();

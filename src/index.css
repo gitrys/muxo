@@ -4,7 +4,7 @@
  * Design tokens taken over from MKV Track Worker (../_dev_trackworker/src/index.css and tailwind.config.js),
  * converted to Tailwind 4. Rules for using them: docs/style-guide.md.
  *
- * The other colour schemes live in src/themes/ (D70). Left out for now (later features, see
+ * The other colour schemes live in src/themes/ (D76). Left out for now (later features, see
  * docs/feature-inventory.md): the "Custom" scheme (data-font / data-radius / data-pills) and the subtitle-tab
  * animation.
  */
@@ -62,7 +62,7 @@
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
   --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-  /* The system font; font-sans follows it, a font of the Custom look puts its name in front (D71). */
+  /* The system font; font-sans follows it, a font of the Custom look puts its name in front (D77). */
   --font-sans-system: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
     "Noto Color Emoji";
 }
@@ -163,7 +163,7 @@
 }
 
 /*
- * "Custom" look (D71, style guide 3.3): <html> carries the base scheme's class plus data-font / data-radius /
+ * "Custom" look (D77, style guide 3.3): <html> carries the base scheme's class plus data-font / data-radius /
  * data-pills; the ids are FONT_OPTIONS, RADIUS_OPTIONS and PILLS_OPTIONS in src/themes/index.ts, one rule each
  * (src/themes/registry.test.ts). Outside any layer and with specificity (0,2,0), so they win over the scheme
  * classes (0,1,0) on purpose; the attributes are only there while Custom is on.

@@ -1,5 +1,5 @@
 /**
- * Colour schemes (D70): the list in index.ts, the CSS files and their variables must match. A scheme block that
+ * Colour schemes (D76): the list in index.ts, the CSS files and their variables must match. A scheme block that
  * misses a variable would silently show the default colour there. Taken over from the old app.
  */
 import { describe, expect, it } from "vitest";
@@ -101,7 +101,7 @@ describe("colour scheme registry", () => {
    * the old app). The default may only target the root with zero specificity.
    */
   it("lets every scheme outrank the default whatever the load order (:root only inside :where())", () => {
-    // Exception: the Custom rules (D71) outrank the scheme on purpose, and only apply while Custom is on.
+    // Exception: the Custom rules (D77) outrank the scheme on purpose, and only apply while Custom is on.
     const custom = (index: number) => /^:root\[data-(font|radius|pills)="/.test(indexCss.slice(index, index + 20));
     const bare = [...indexCss.matchAll(/:root/g)].filter(
       (m) => indexCss.slice(m.index - 7, m.index) !== ":where(" && !custom(m.index),
@@ -110,7 +110,7 @@ describe("colour scheme registry", () => {
   });
 });
 
-describe("Custom look rules in src/index.css (D71)", () => {
+describe("Custom look rules in src/index.css (D77)", () => {
   const rules = [...indexCss.matchAll(/:root\[data-(font|radius|pills)="([\w-]+)"\]\s*\{([^}]*)\}/g)].map((m) => ({
     key: m[1],
     id: m[2],

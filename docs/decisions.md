@@ -1045,13 +1045,13 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nicht in diesem Schritt:** silero (als Schalter, lädt beim Einschalten PyTorch für CPU und das Modell), Untertitel-Tab und Stapel (#11 Teil 4).
 - **Tests:** Release-Liste (neueste 3.12 für das System, ohne Prüfsumme abgelehnt), Entpacken (Pfade und Links außerhalb, harte Links, Abbruch), Zeiger (Suchen, ungültiger Zeiger, Aufräumen), Engine-Aufrufe und Fortschritt; echte Läufe beider Engines über Muxos Sync (`core/tests/sync.rs`, brauchen Muxos Python). Die echte Installation über `python_env::install` lief einmal unter Windows (zweimal, auch als Ersetzen) und unter Linux (WSL), mit einem vorübergehenden Test, der nicht im Repository ist.
 
-## D70 – Farbschemas der alten App (Issue #17 Teil 1, Inventar 11.2)
+## D76 – Farbschemas der alten App (Issue #17 Teil 1, Inventar 11.2)
 
 *2026-11-24*
 
 - **Entscheidung:**
   - **Zehn Schemas** wie in der alten App: Default, Warm, Nord, Catppuccin, Graphite, High contrast, Everforest, Rosé Pine, Solarized, Tokyo Night, je hell und dunkel. Die CSS-Dateien kommen unverändert nach `src/themes/` (Ausnahme Nord, siehe unten), die Liste mit Name und Beschreibung steht in `src/themes/index.ts`. Hell/Dunkel bleibt getrennt davon wie in D32 (System, Light, Dark; die alte App kannte kein System).
-  - **Gespeichert** als Feld `scheme` der Darstellung (`Appearance`, Schlüssel `appearance`), ein Enum `ColorScheme` mit IDs in kebab-case, die die Seite direkt als Klasse `theme-<id>` nutzt. Kein neuer Command, `set_appearance` nimmt es mit. Ohne Feld (gespeichert vor D70) gilt Default. Eine unbekannte ID (von einer neueren Version) macht die gespeicherte Darstellung unlesbar und damit zum Standard, wie schon ein unbekanntes `theme`.
+  - **Gespeichert** als Feld `scheme` der Darstellung (`Appearance`, Schlüssel `appearance`), ein Enum `ColorScheme` mit IDs in kebab-case, die die Seite direkt als Klasse `theme-<id>` nutzt. Kein neuer Command, `set_appearance` nimmt es mit. Ohne Feld (gespeichert vor D76) gilt Default. Eine unbekannte ID (von einer neueren Version) macht die gespeicherte Darstellung unlesbar und damit zum Standard, wie schon ein unbekanntes `theme`.
   - **Anwenden:** `use-appearance.ts` setzt die Klasse am `<html>`; für den ersten Anstrich merkt sich die Seite das Schema in `localStorage` (`muxo-scheme`), wie das Theme (D32). Eine Startfarbe je Schema wie in der alten App (`STARTUP_BACKGROUNDS`) braucht Muxo nicht: das Fenster startet unsichtbar (D32).
   - **Auswahl:** Settings › Appearance › „Color scheme“ unter „Theme“, Kacheln mit drei Farbstreifen (Grund, Karte, Akzent) in der gerade sichtbaren Fassung, Häkchen an der gewählten, Beschreibung als Hinweis, „Reset“ auf Default. Radio-Gruppe wie der Segment-Umschalter, die Pfeiltasten wechseln.
   - **Standard-Schema** in `src/index.css` als `:where(:root), .theme-default`: ohne Spezifität gewinnt jede Schema-Klasse unabhängig von der Ladereihenfolge (in der alten App zeigte ein schlichtes `:root` sonst in jedem hellen Schema die Standardfarben); `.theme-default` lässt eine Vorschau das Standard-Schema in einem anderen zeigen.
@@ -1064,15 +1064,15 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Style-Guide Abschnitt 3 beschreibt jetzt Muxo (Pfade, Backend-Variante, Tests).
   - Noch offen in #17: „Custom“ (Farbbasis, Schrift, Ecken, Pillen; Teil 2), Zoom (Teil 3) und die Galerie „Preview“ der alten App, die alle Bausteine in jedem Schema zeigt.
 
-## D71 – Schema „Custom“: Farbbasis, Schrift, Ecken, Pillen (Issue #17 Teil 2, Inventar 11.2)
+## D77 – Schema „Custom“: Farbbasis, Schrift, Ecken, Pillen (Issue #17 Teil 2, Inventar 11.2)
 
 *2026-11-24*
 
 - **Entscheidung:**
-  - **Wie in der alten App:** die Farben eines der zehn Schemas (D70) mit eigener Schrift (System, Segoe UI Variable, Arial, Verdana, Tahoma, Trebuchet MS, Calibri, Bahnschrift, Cascadia Mono, Consolas), Ecken (As scheme, Square, Slight, Normal, Round) und Pillen (Round, Like corners). Letzte Kachel „Custom“ in „Color scheme“, mit den Streifen der Farbbasis; ist sie gewählt, folgen die Zeilen Base colours, Font (natives Auswahlfeld, jede Option in ihrer Schrift), Corners (Kacheln mit Eck-Vorschau) und Chips and pills, je mit Punkt und „Reset“.
-  - **Gespeichert** als Feld `custom: CustomLook { on, base, font, radius, pills }` der Darstellung, Enums mit kebab-case-IDs. `scheme` bleibt daneben die Wahl unter den zehn; mit `on` zeigt die App `custom.base`. Die Werte bleiben, wenn ein anderes Schema gewählt wird, wie in der alten App; zusätzlich bleibt auch das zuletzt gewählte Schema, wenn Custom an ist. Keine Variante „custom“ in `ColorScheme`, weil dessen IDs CSS-Klassen sind. Kein neuer Command. Ohne Feld (vor D71) ist Custom aus; ein unbekannter Wert macht die Darstellung zum Standard (wie D70).
+  - **Wie in der alten App:** die Farben eines der zehn Schemas (D76) mit eigener Schrift (System, Segoe UI Variable, Arial, Verdana, Tahoma, Trebuchet MS, Calibri, Bahnschrift, Cascadia Mono, Consolas), Ecken (As scheme, Square, Slight, Normal, Round) und Pillen (Round, Like corners). Letzte Kachel „Custom“ in „Color scheme“, mit den Streifen der Farbbasis; ist sie gewählt, folgen die Zeilen Base colours, Font (natives Auswahlfeld, jede Option in ihrer Schrift), Corners (Kacheln mit Eck-Vorschau) und Chips and pills, je mit Punkt und „Reset“.
+  - **Gespeichert** als Feld `custom: CustomLook { on, base, font, radius, pills }` der Darstellung, Enums mit kebab-case-IDs. `scheme` bleibt daneben die Wahl unter den zehn; mit `on` zeigt die App `custom.base`. Die Werte bleiben, wenn ein anderes Schema gewählt wird, wie in der alten App; zusätzlich bleibt auch das zuletzt gewählte Schema, wenn Custom an ist. Keine Variante „custom“ in `ColorScheme`, weil dessen IDs CSS-Klassen sind. Kein neuer Command. Ohne Feld (vor D77) ist Custom aus; ein unbekannter Wert macht die Darstellung zum Standard (wie D76).
   - **IDs der Ecken** nach den Bezeichnungen (`scheme`, `square`, `slight`, `normal`, `round`) statt `none/small/medium/large` der alten App; eine Rust-Variante `None` läse sich wie `Option::None`. Muxo übernimmt keine Einstellungen der alten App.
-  - **Anwenden:** `resolveLook` macht aus der Darstellung Schema plus `data-font`/`data-radius`/`data-pills` (nur für Wahl, die etwas ändert), `applyLookTo` setzt Klasse und Attribute und entfernt übrige. Der Zwischenspeicher für den ersten Anstrich heißt jetzt `muxo-look` (JSON) statt `muxo-scheme` (D70 war noch nicht gemergt), `parseLook` prüft ihn Feld für Feld.
+  - **Anwenden:** `resolveLook` macht aus der Darstellung Schema plus `data-font`/`data-radius`/`data-pills` (nur für Wahl, die etwas ändert), `applyLookTo` setzt Klasse und Attribute und entfernt übrige. Der Zwischenspeicher für den ersten Anstrich heißt jetzt `muxo-look` (JSON) statt `muxo-scheme` (D76 war noch nicht gemergt), `parseLook` prüft ihn Feld für Feld.
   - **Schrift als Token:** `--font-sans` im `@theme`-Block ist jetzt `var(--font-sans-system)`, ein neues Token im Standard-Block. `[VERIFIED]` im gebauten CSS: `.font-sans{font-family:var(--font-sans)}` und `--default-font-family:var(--font-sans)`, Tailwinds Wert steht in `@layer theme`; die Custom-Regeln und die Abschirmung der Vorschauen stehen außerhalb jedes Layers (geprüft mit einem Skript über das gebaute CSS).
   - **Schriften unter Linux:** dieselbe Liste; dort fehlen die Windows-Schriften meist, die App zeigt dann die Systemschrift (Hinweis an der Zeile). Die Option heißt „System“ statt „System (Segoe UI)“.
 - **Begründung:** Wunsch des Nutzers: dieselben Möglichkeiten wie in der alten App. `on` statt eines Schemas „custom“ hält `ColorScheme` frei von einem Wert, der keine Datei hat.
@@ -1082,12 +1082,12 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Style-Guide 3.3 beschreibt jetzt Muxo.
   - Noch offen in #17: Zoom (Teil 3) und die Galerie „Preview“.
 
-## D72 – Zoom der Oberfläche (Issue #17 Teil 3, Inventar 11.3)
+## D78 – Zoom der Oberfläche (Issue #17 Teil 3, Inventar 11.3)
 
 *2026-11-25*
 
 - **Entscheidung:**
-  - **70 bis 130 %** in Schritten von 5, Standard 100 (die alte App: 70–150; auf Wunsch des Nutzers bis 130, darüber wurde es zu groß). Gespeichert als `zoom` der Darstellung; ohne Feld (vor D72) 100. `set_appearance` lehnt Werte außerhalb mit Meldung ab und speichert nichts; ein Wert außerhalb in der Datenbank (von Hand, oder Grenzen später enger) zeigt beim Laden 100, der Rest der Darstellung bleibt (wie bei den TMDB-Grenzen, nur dieser Wert).
+  - **70 bis 130 %** in Schritten von 5, Standard 100 (die alte App: 70–150; auf Wunsch des Nutzers bis 130, darüber wurde es zu groß). Gespeichert als `zoom` der Darstellung; ohne Feld (vor D78) 100. `set_appearance` lehnt Werte außerhalb mit Meldung ab und speichert nichts; ein Wert außerhalb in der Datenbank (von Hand, oder Grenzen später enger) zeigt beim Laden 100, der Rest der Darstellung bleibt (wie bei den TMDB-Grenzen, nur dieser Wert).
   - **Das Backend wendet ihn an:** `WebviewWindow::set_zoom` beim Speichern und beim Start, bevor das Fenster sichtbar wird (es startet unsichtbar, D32), so öffnet es ohne Sprung im gespeicherten Zoom. Scheitert `set_zoom`, bleibt die Einstellung gespeichert, die Warnung steht im Log (wie beim Theme der Titelleiste).
   - **Bedienung:** Strg + Mausrad (ein Rastschritt eine Stufe, kleine Touchpad-Bewegungen summiert, Logik der alten App), **Strg + Plus / Minus / 0** (0 = 100 %; neue Tastenkürzel mit Zustimmung des Nutzers: in Desktop-Apps üblich, ohne Maus sonst nur über die Settings erreichbar) und in Settings › Appearance „− 110 % +“ mit „Reset“ (**Stufenschalter** statt des Reglers der alten App, auf Wunsch des Nutzers: 13 Stufen auf einem schmalen Regler sind fummelig, ein Klick ist eine Stufe wie am Mausrad). Die Tasten wirken überall, auch in Textfeldern (dort ohne andere Bedeutung), nach `event.key`, also Hauptfeld und Ziffernblock, `=` auch (Plus ohne Umschalt auf US-Tastatur), mit Alt nie (AltGr). Settings › Keyboard zeigt sie unter „Whole app“.
   - **Anzeige** bei Mausrad und Tasten: „Zoom 110 %“ mittig über dem Kopf der App, an der Grenze mit „(max)“/„(min)“, nach 1,5 s ausgeblendet, `role="status"` (Style-Guide „Kurzanzeige“).
@@ -1100,7 +1100,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Style-Guide: „Stufenschalter“ neu, „Kurzanzeige“ mit Muxo-Pfaden, Segment-Umschalter nennt 130 % als größten Zoom.
   - Damit ist #17 bis auf die Galerie „Preview“ der alten App umgesetzt.
 
-## D73 – Settings scrollen getrennt, Profile als Klappkarten, ein Default-Slot
+## D79 – Settings scrollen getrennt, Profile als Klappkarten, ein Default-Slot
 
 *2026-11-25*
 
@@ -1115,7 +1115,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Tests: Rust (`the_check_keeps_one_default_slot_per_kind`, auch über gespeichertes JSON; `folded_profiles_are_tidied_and_survive_a_restart`), `rule-draft.test.ts` (Default exklusiv, Klappen, Umbenennen, Zusammenfassung).
   - Style-Guide: „Klappkarte“ neu.
 
-## D74 – Sprünge mit Rückweg, Maus Zurück/Vor, Rahmen für jedes Ziel, neue Links
+## D80 – Sprünge mit Rückweg, Maus Zurück/Vor, Rahmen für jedes Ziel, neue Links
 
 *2026-11-25*
 
@@ -1123,7 +1123,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Ein Weg für alle Sprünge:** Jeder Link in einen anderen Teil der App geht über `jump` in `App.tsx` (vorher setzten neun Stellen Seite und Tab je für sich). Ein Ort (`Place`, `src/lib/navigation.ts`) ist eine Settings-Seite mit Abschnitt, die Tools-Ansicht mit Karte, oder die Datei in Main mit Spur und offenem Dialog. Der Verlauf hat Zurück und Vor wie ein Browser (ein neuer Sprung nimmt das Vor), höchstens 20 Orte.
   - **Zurück:** „Back to …“ in der Kopfzeile der Settings-Seite und der Tools-Ansicht, rechts neben dem Titel (Nachtrag auf Wunsch des Nutzers: zuerst stand er als eigene Zeile darüber und schob beim Erscheinen den Inhalt etwa 40 px nach unten; die Beschreibung der Settings-Seite steht jetzt in einer eigenen Zeile, damit sie neben dem Knopf nicht neu umbricht) und die Maustaste Zurück überall im Fenster; Vor mit der Maustaste Vor. Ausgenommen: die Ordnerleiste (ihr eigener Ordnerverlauf, D37) und solange ein Dialog oder Menü offen ist. Zurück zeigt die Datei wieder (falls noch in der Liste), rahmt die Spur, an der der Link stand, und öffnet den Dialog wieder, aus dem er kam („Original language“ → TMDB-Key, Sync-Dialog → Tools oder Optionen). Ein Tab von Hand gewählt beginnt neu, wie bisher. Die Settings-Ansicht hat keine eigene Behandlung der Maustaste mehr.
   - **Jedes Ziel wird gerahmt:** neue Anker für TMDB › API key, Servers, Subtitle files › Remove text between und › Sync, die Karten der Tools-Ansicht (je Paket, mpv, 7-Zip); ohne passenden Abschnitt der Seitenkopf. „Show tools“ öffnet bei der ersten fehlenden Komponente, „Show rules“ bei der Regelseite.
-  - **Einstellung „Highlight link targets“** unter Appearance › Links, Standard an; ohne Feld (vor D74) an. Aus: kein Rahmen, Scrollen und Rückweg bleiben.
+  - **Einstellung „Highlight link targets“** unter Appearance › Links, Standard an; ohne Feld (vor D80) an. Aus: kein Rahmen, Scrollen und Rückweg bleiben.
   - **Neue Links:** Play-Knopf bei fehlendem mpv → mpv in Tools (der Knopf bleibt bedienbar, halb durchsichtig); Spurmenü „Rules for “without HI”…“ → Subtitle files › Remove text between; Sync-Dialog „Engine options…“ → Subtitle files › Sync und, bei fehlender Engine, „Show in Tools“ → ihr Paket. Bewusst nicht verlinkt: Zoom-Anzeige, Theme-Knopf, Erfolgsmeldungen. „Show log“ an Fehlermeldungen folgt mit dem Live-Log.
 - **Begründung:** Wunsch des Nutzers: aus einem Dialog zu einer Einstellung geleitet, führte kein Weg zurück, und nur der Link aus dem „Why“ rahmte sein Ziel.
 - **Folgen:**

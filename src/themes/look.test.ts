@@ -1,4 +1,4 @@
-/** The Custom look (D71): what a setting shows, what the first-paint cache reads back, and what lands on <html>. */
+/** The Custom look (D77): what a setting shows, what the first-paint cache reads back, and what lands on <html>. */
 import { describe, expect, it } from "vitest";
 import type { CustomLook } from "@/bindings";
 import { FONT_OPTIONS, PILLS_OPTIONS, RADIUS_OPTIONS, applyLookTo, parseLook, resolveLook } from "./index";

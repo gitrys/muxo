@@ -3,7 +3,7 @@ import { zoomLimit } from "@/lib/zoom";
 import type { ZoomIndicatorState } from "@/hooks/use-zoom-input";
 
 /**
- * Short display of the interface zoom while zooming with Ctrl + wheel or keys (D72, style guide "Kurzanzeige"),
+ * Short display of the interface zoom while zooming with Ctrl + wheel or keys (D78, style guide "Kurzanzeige"),
  * taken over from the old app: floats centred over the header (which must be `relative`) and fades out on its own;
  * it never takes clicks and moves nothing. Stays mounted after the first zoom, so the fade and the screen reader
  * announcement (role="status") work.

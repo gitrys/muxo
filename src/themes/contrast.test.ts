@@ -1,5 +1,5 @@
 /**
- * Every colour scheme (D70) must stay readable for all pairs the style guide uses (docs/style-guide.md,
+ * Every colour scheme (D76) must stay readable for all pairs the style guide uses (docs/style-guide.md,
  * sections 2 and 3): WCAG AA 4.5:1 for text, 3:1 for the muted surface, focus ring and icons. Meaning colours
  * are used as text on cards and on their own 15 % tint (pills, banners), and as solid fills under their
  * -foreground. Values are read from the CSS, so a token change is checked directly. Taken over from the old app.

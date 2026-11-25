@@ -149,7 +149,7 @@ type TrackTableProps = {
   onRemoveExternal?: (trackId: number) => void;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
   onOpenSource?: (source: ReasonSource, trackId: number) => void;
-  /** Follows a link at a track to another part of the app (D74); without it no such links. */
+  /** Follows a link at a track to another part of the app (D80); without it no such links. */
   onLink?: (link: TrackLink, trackId: number) => void;
   /**
    * The track the user comes back to from a link (D54 addendum): its row starts open, is scrolled
@@ -160,7 +160,7 @@ type TrackTableProps = {
 };
 
 /**
- * Links at a track to another part of the app (D74): mpv in the Tools view (from the play button
+ * Links at a track to another part of the app (D80): mpv in the Tools view (from the play button
  * while mpv is missing), and the rules of "without HI" (from the subtitle menu).
  */
 export type TrackLink = "mpv" | "hiRules";
@@ -545,7 +545,7 @@ function TrackLegend() {
 /**
  * Plays the file with this subtitle track in mpv, in mpv's own window (D64). Blocked with the
  * reason in its tooltip while mpv is missing or the copy of an added subtitle is gone. While mpv
- * is missing it leads to mpv in the Tools view instead, if `onShowMpv` is given (D74).
+ * is missing it leads to mpv in the Tools view instead, if `onShowMpv` is given (D80).
  */
 function PlayButton({
   track,
@@ -601,7 +601,7 @@ function SubtitleMenu({
 }: {
   track: Track_Serialize;
   onExtract: (mode: ExtractMode) => void;
-  /** Opens the rules of "without HI" in the settings (D74). */
+  /** Opens the rules of "without HI" in the settings (D80). */
   onHiRules?: () => void;
 }) {
   const blocked = saveBlocked(track);

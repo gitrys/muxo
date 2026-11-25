@@ -13,7 +13,7 @@ const SELECT =
  * Syncs an added subtitle to an audio track of its file (D68): the audio track (the first kept one
  * to start with) and the engine (the one from the settings to start with; one that is not
  * installed shows why, with a link to it in the Tools view). The engine's options come from
- * Settings › Subtitle files, linked below the engine (D74).
+ * Settings › Subtitle files, linked below the engine (D80).
  */
 export function SyncDialog({
   file,

@@ -1,7 +1,7 @@
 import type { SettingsPage } from "@/components/settings/settings-view";
 
 /**
- * Jumps inside the app (D74): a link takes the user to another part (a settings page, the tools)
+ * Jumps inside the app (D80): a link takes the user to another part (a settings page, the tools)
  * and remembers where they came from, so the mouse's back button or "Back to …" leads there again,
  * and the forward button back to where the link went. Only jumps by a link count; a tab chosen by
  * hand starts anew (`EMPTY_HISTORY`).

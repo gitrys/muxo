@@ -158,7 +158,7 @@ export function SettingsView({
   /** A section to scroll to once it is shown (`SettingsSection` `id`), e.g. from a notice (D46). */
   anchor?: string | null;
   onAnchorShown?: () => void;
-  /** After a link was followed (D54 addendum, D74): where "Back to …" above the page leads. */
+  /** After a link was followed (D54 addendum, D80): where "Back to …" above the page leads. */
   back?: BackTarget | null;
 }) {
   // The section may come a render later (the rules load first); tried until it is there.
@@ -212,7 +212,7 @@ export function SettingsView({
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="flex max-w-[52rem] flex-col gap-5">
-            {/* Framed when a link opens the page as a whole (D74). "Back to …" sits right of the
+            {/* Framed when a link opens the page as a whole (D80). "Back to …" sits right of the
                 title, lower than group and title together, so nothing moves when it comes; the
                 description has its own row, so it does not wrap anew beside the buttons. */}
             <header
@@ -367,7 +367,7 @@ function PageEditor({ page, rules, anchor }: { page: RulePage; rules: Rules; anc
   const props = { rules: rules.draft, defaults: rules.defaults, disabled: rules.busy, onChange: rules.change };
   switch (page) {
     case "profiles":
-      // A link to a folded profile opens it (D73).
+      // A link to a folded profile opens it (D79).
       return <ProfilesEditor {...props} anchor={anchor} />;
     case "subtitle-kinds":
       return <SubtitleKindsEditor {...props} />;

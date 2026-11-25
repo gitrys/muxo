@@ -83,7 +83,7 @@ export default function App() {
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
-  // The links followed, to go back and forward through (D54 addendum, D74), and the track to show
+  // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
   // again once back.
   const [history, setHistory] = useState<NavHistory>(EMPTY_HISTORY);
   const [reveal, setReveal] = useState<{ path: string; trackId: number } | null>(null);
@@ -137,7 +137,7 @@ export default function App() {
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
   // A section of Settings to scroll to once shown, e.g. from a notice (D46); a card of the Tools
-  // view likewise (D74).
+  // view likewise (D80).
   const [settingsAnchor, setSettingsAnchor] = useState<string | null>(null);
   const [toolsAnchor, setToolsAnchor] = useState<string | null>(null);
 
@@ -204,7 +204,7 @@ export default function App() {
     cancelJob: (id) => void jobs.cancelJob(id),
     retryJob: (id) => void jobs.retryJob(id),
     revealRemuxed: (path) => void remux.revealRemuxed(path),
-    // From the dialog "Original language" (`dialog`: its files): back opens it again (D74).
+    // From the dialog "Original language" (`dialog`: its files): back opens it again (D80).
     openTmdbSettings: (dialog) =>
       jump(
         { tab: "settings", page: "tmdb", anchor: TMDB_KEY },
@@ -268,7 +268,7 @@ export default function App() {
   }
   useHistoryKeys(tab === "main", (action) => void stepHistory(action));
 
-  // Jumps by a link and the way back and forward (D54 addendum, D74).
+  // Jumps by a link and the way back and forward (D54 addendum, D80).
   /** Where the user is now, as a place to come back to. */
   function currentPlace(): Place {
     if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
@@ -378,7 +378,7 @@ export default function App() {
         }
       : null,
   );
-  // The card "Show tools" opens the Tools view at (D74).
+  // The card "Show tools" opens the Tools view at (D80).
   const firstMissing = tools.status?.packages.find((pkg) => !pkg.ready && !pkg.optional)?.package ?? null;
   const missingTools = tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ");
   useNotice(
@@ -409,7 +409,7 @@ export default function App() {
         </div>
       )}
 
-      {/* relative: the zoom indicator floats centred over the header (D72). */}
+      {/* relative: the zoom indicator floats centred over the header (D78). */}
       <header className="relative flex min-h-12 items-center gap-3 border-b bg-card px-4">
         <ZoomIndicator {...zoomIndicator} />
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
@@ -567,7 +567,7 @@ export default function App() {
               trackId={syncFor.trackId}
               subtitleName={syncTrack.external.fileName}
               onCancel={() => setSyncFor(null)}
-              // Back from the tools or the options opens the dialog again (D74).
+              // Back from the tools or the options opens the dialog again (D80).
               onShowTool={(tool) => {
                 const from = fromFile(syncFor.path, syncFor.trackId, { kind: "sync", ...syncFor });
                 setSyncFor(null);

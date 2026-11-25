@@ -253,7 +253,7 @@ fn appearance_and_window_survive_a_restart() {
     assert_eq!(settings.appearance().zoom, 100);
     assert!(
         settings.appearance().highlight_links,
-        "link targets framed by default (D74)"
+        "link targets framed by default (D80)"
     );
     assert_eq!(settings.window(), None);
 
@@ -274,7 +274,7 @@ fn appearance_and_window_survive_a_restart() {
     };
     settings.set_appearance(look).unwrap();
 
-    // A zoom outside 70 to 130 % is refused and nothing is saved (D72); the limits themselves go.
+    // A zoom outside 70 to 130 % is refused and nothing is saved (D78); the limits themselves go.
     for zoom in [69, 131, 0] {
         assert!(matches!(
             settings.set_appearance(Appearance { zoom, ..look }),
@@ -306,7 +306,7 @@ fn appearance_and_window_survive_a_restart() {
     assert_eq!(settings.appearance(), look);
     assert_eq!(settings.window(), Some(window));
 
-    // The ids are the ones the page uses as the class `theme-<id>` and in `data-font` (D71).
+    // The ids are the ones the page uses as the class `theme-<id>` and in `data-font` (D77).
     assert_eq!(
         serde_json::to_string(&ColorScheme::TokyoNight).unwrap(),
         r#""tokyo-night""#
@@ -316,8 +316,8 @@ fn appearance_and_window_survive_a_restart() {
         r#""cascadia-mono""#
     );
 
-    // A look saved before the flag style (D42), the colour scheme (D70), the custom look (D71),
-    // the zoom (D72) and the link frames (D74) keeps its values, shows letters and the default
+    // A look saved before the flag style (D42), the colour scheme (D76), the custom look (D77),
+    // the zoom (D78) and the link frames (D80) keeps its values, shows letters and the default
     // colours, custom off, 100 %, link targets framed.
     open(&dir.0)
         .write(|t| {
@@ -341,7 +341,7 @@ fn appearance_and_window_survive_a_restart() {
     );
 
     // A zoom out of range in the database (edited, or limits narrowed later) shows 100 %, the
-    // rest of the look stays (D72).
+    // rest of the look stays (D78).
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -353,8 +353,8 @@ fn appearance_and_window_survive_a_restart() {
     let loaded = Settings::load(open(&dir.0)).unwrap().appearance();
     assert_eq!((loaded.theme, loaded.zoom), (Theme::Dark, 100));
 
-    // A value from a newer or broken version counts as the default: a theme, a scheme (D70) or
-    // a value of the custom look (D71).
+    // A value from a newer or broken version counts as the default: a theme, a scheme (D76) or
+    // a value of the custom look (D77).
     for stored in [
         r#"{"theme":"sepia","removedTracks":"collapsed"}"#,
         r#"{"theme":"dark","scheme":"sepia","removedTracks":"collapsed"}"#,

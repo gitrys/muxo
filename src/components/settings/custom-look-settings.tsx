@@ -29,7 +29,7 @@ function CornerPreview({ value, base, dark }: { value?: string; base: ColorSchem
 }
 
 /**
- * The rows of Settings › Appearance while the Custom look is on (D71). Its values stay when another scheme is
+ * The rows of Settings › Appearance while the Custom look is on (D77). Its values stay when another scheme is
  * chosen. Each row saves at once and has its own "Reset".
  */
 export function CustomLookSettings({

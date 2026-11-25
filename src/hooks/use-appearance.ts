@@ -17,7 +17,7 @@ import { resolveLook } from "@/themes";
 import { useBackendValue } from "./use-backend-value";
 
 /**
- * The look of the app (D32, D70, D71, D72): theme, colour scheme or Custom look, interface zoom
+ * The look of the app (D32, D76, D77, D78): theme, colour scheme or Custom look, interface zoom
  * and how removed tracks show. Loaded from and saved to the backend; the page follows theme and
  * look at once, the backend applies the zoom.
  */
@@ -37,7 +37,7 @@ export function useAppearance() {
     cacheLook(look);
     applyLook(look);
   }, [scheme, font, radius, pills]);
-  // Whether link targets are framed (D74); on until the setting is read.
+  // Whether link targets are framed (D80); on until the setting is read.
   const highlightLinks = appearance.value?.highlightLinks ?? true;
   useEffect(() => setLinkFrames(highlightLinks), [highlightLinks]);
   // What shows now: for "system" it follows the system, also when it changes later.
@@ -46,7 +46,7 @@ export function useAppearance() {
   const save = (next: Appearance) => appearance.save(() => commands.setAppearance(next));
 
   // The zoom last asked for until the backend's answer shows it, so quick steps (wheel notches,
-  // held keys) each go one further instead of repeating the step of the value shown (D72).
+  // held keys) each go one further instead of repeating the step of the value shown (D78).
   const pendingZoom = useRef<number | null>(null);
   const shownZoom = appearance.value?.zoom;
   useEffect(() => {
