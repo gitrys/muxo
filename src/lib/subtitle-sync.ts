@@ -72,10 +72,14 @@ export function describeSilero(
     return { text, warning: false, retry: false };
   }
   if (!status.enabled) {
-    if (status.installed) return { text: "Off. PyTorch and silero stay in Muxo's Python.", warning: false, retry: false };
+    if (status.installed) {
+      return { text: "Off. PyTorch and silero stay in Muxo's Python; the space is not freed.", warning: false, retry: false };
+    }
     return { text: status.unavailable, warning: false, retry: false };
   }
-  if (status.installed) return { text: "Ready: choose “silero” under ffsubsync: Speech detection.", warning: false, retry: false };
+  if (status.installed) {
+    return { text: "Ready: “Speech detection” above now offers silero, alone or with WebRTC.", warning: false, retry: false };
+  }
   if (status.unavailable !== null) return { text: status.unavailable, warning: true, retry: false };
   if (job?.state === "failed") return { text: `Setting up failed: ${job.error ?? "unknown error"}`, warning: true, retry: true };
   if (job?.state === "cancelled" || job?.state === "interrupted") return { text: "Setting up was stopped.", warning: true, retry: true };

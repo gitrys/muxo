@@ -791,6 +791,8 @@ export type EngineInfo_Deserialize = {
 	license: string,
 	package: ToolPackage,
 	summary: string,
+	/**  Some of its choices need silero (D70), so the settings show silero's switch with its options. */
+	usesSilero: boolean,
 	notes: string[],
 	options: EngineOption_Deserialize[],
 	reportsProgress: boolean,
@@ -805,6 +807,8 @@ export type EngineInfo_Serialize = {
 	license: string,
 	package: ToolPackage,
 	summary: string,
+	/**  Some of its choices need silero (D70), so the settings show silero's switch with its options. */
+	usesSilero: boolean,
 	notes: string[],
 	options: EngineOption_Serialize[],
 	reportsProgress: boolean,

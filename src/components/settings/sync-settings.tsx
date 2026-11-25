@@ -20,9 +20,10 @@ function defaultOf(option: EngineOption_Serialize): OptionValue {
 }
 
 /**
- * Settings › Subtitle files › Sync (D68): the engine "Sync to audio…" starts with, with a sentence
- * on it and its options (only the chosen engine's; the others' stay saved), then the check.
- * Options are made from the engines' descriptions, so a new engine brings its own.
+ * Settings › Subtitle files › Sync (D68): first what holds for every engine (the engine "Sync to
+ * audio…" starts with, with a sentence on it, and the check), then under their own heading the
+ * options of the chosen engine only (the others' stay saved), with silero's switch for an engine
+ * that can use it. Options are made from the engines' descriptions, so a new engine brings its own.
  */
 export function SyncSettings() {
   const settings = useBackendValue(commands.syncSettings, "The sync settings");
@@ -32,6 +33,9 @@ export function SyncSettings() {
     void engineList.update(() => commands.syncEngines(), (data) => data, "The sync engines could not be read");
     void settings.save(() => commands.syncSettings());
   };
+  // Here, not in the silero row: that row is shown only with ffsubsync, and a setup that ends
+  // while another engine is chosen must still bring silero's choices.
+  useSileroSetupEnd(sileroChanged);
   const engines = engineList.value;
   // A failed read is said, not left as "Reading…" (audit rules 2–15, point 5).
   const error = settings.error ?? engineList.error;
@@ -59,8 +63,7 @@ export function SyncSettings() {
         name="Engine"
         hint={
           <>
-            The one “Sync to audio…” starts with; each sync can take another. Below are the options of the chosen
-            engine.
+            The one “Sync to audio…” starts with; each sync can take another.
             {chosen && <span className="mt-1 block text-foreground">{chosen.summary}</span>}
             {chosen?.missing && (
               <span className="mt-1 flex items-center gap-1.5 text-warning">
@@ -81,6 +84,25 @@ export function SyncSettings() {
           onChange={(engine) => save({ ...current, engine })}
         />
       </SettingRow>
+      {/* For every engine; the chosen engine's own options follow under their heading. */}
+      <SettingRow
+        name="Reject implausible sync"
+        hint="For every engine. Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
+        disabled={settings.busy}
+        onReset={current.rejectImplausible ? null : () => save({ ...current, rejectImplausible: true })}
+      >
+        <Switch
+          checked={current.rejectImplausible}
+          label="Reject implausible sync"
+          disabled={settings.busy}
+          onChange={(on) => save({ ...current, rejectImplausible: on })}
+        />
+      </SettingRow>
+      {chosen && (
+        <h4 className="pt-4 pb-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Options for {chosen.name}
+        </h4>
+      )}
       {chosen?.options.map((option) => {
         const value = current.options[chosen.id]?.[option.key] ?? defaultOf(option);
         const fallback = defaultOf(option);
@@ -103,20 +125,8 @@ export function SyncSettings() {
           </SettingRow>
         );
       })}
-      <SettingRow
-        name="Reject implausible sync"
-        hint="Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
-        disabled={settings.busy}
-        onReset={current.rejectImplausible ? null : () => save({ ...current, rejectImplausible: true })}
-      >
-        <Switch
-          checked={current.rejectImplausible}
-          label="Reject implausible sync"
-          disabled={settings.busy}
-          onChange={(on) => save({ ...current, rejectImplausible: on })}
-        />
-      </SettingRow>
-      <SileroRow onChanged={sileroChanged} />
+      {/* Only with an engine that can use silero (ffsubsync): it belongs to its options. */}
+      {chosen?.usesSilero && <SileroRow onChanged={sileroChanged} />}
       {error && (
         <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -128,29 +138,34 @@ export function SyncSettings() {
 }
 
 /**
+ * The latest silero setup job and whether it waits or runs; `onEnd` is called once each time a
+ * run ends. Only the end counts, so `onEnd` is taken from a ref instead of starting the effect anew.
+ */
+function useSileroSetupEnd(onEnd: () => void) {
+  const { jobs } = useJobs();
+  const job = latestSileroJob(jobs);
+  const running = job !== undefined && (job.state === "queued" || job.state === "running");
+  const callback = useRef(onEnd);
+  useEffect(() => {
+    callback.current = onEnd;
+  });
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) callback.current();
+    wasRunning.current = running;
+  }, [running]);
+  return { job, running };
+}
+
+/**
  * silero for ffsubsync (D70): on sets it up as a job (PyTorch for the CPU and silero into Muxo's
  * Python, shown here and in the bottom bar); off keeps the files. Without Muxo's Python it cannot
  * be switched on and says why.
  */
 function SileroRow({ onChanged }: { onChanged: () => void }) {
   const status = useBackendValue(commands.sileroStatus, "The silero state");
-  const { jobs } = useJobs();
-  const job = latestSileroJob(jobs);
-  const running = job !== undefined && (job.state === "queued" || job.state === "running");
-  // When a setup ends, the state and the engines are read again. Only the end of a run counts, so
-  // the callbacks are taken from a ref instead of starting the effect anew.
-  const reread = useRef(() => {});
-  useEffect(() => {
-    reread.current = () => {
-      void status.save(() => commands.sileroStatus());
-      onChanged();
-    };
-  });
-  const wasRunning = useRef(false);
-  useEffect(() => {
-    if (wasRunning.current && !running) reread.current();
-    wasRunning.current = running;
-  }, [running]);
+  // When a setup ends, the row reads its state again (the section reads the engines).
+  const { job, running } = useSileroSetupEnd(() => void status.save(() => commands.sileroStatus()));
 
   const value = status.value;
   const set = (on: boolean) =>
@@ -165,7 +180,8 @@ function SileroRow({ onChanged }: { onChanged: () => void }) {
       hint={
         <>
           More accurate speech detection for ffsubsync. Switching it on downloads PyTorch for the CPU
-          and silero into Muxo's Python (about 0.7 GB more on Windows, 0.9 GB on Linux); switching it off keeps them.
+          and silero into Muxo's Python (about 0.7 GB more on Windows, 0.9 GB on Linux). Switching it off does not
+          remove them: the space stays used, and switching on again needs no download.
           {line?.text && (
             <span
               role={line.warning ? "alert" : "status"}

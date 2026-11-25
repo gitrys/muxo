@@ -218,7 +218,10 @@ export function SettingsView({
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        {/* `relative`: absolutely placed content (the `sr-only` text of a changed-value dot) is
+            placed and clipped in here; else `main` was its box, and a changed value far down the
+            page made the whole window scroll and shift (observation after D68/D69 addenda). */}
+        <div className="relative min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="flex max-w-[52rem] flex-col gap-5">
             {/* Framed when a link opens the page as a whole (D80). "Back to …" sits right of the
                 title, lower than group and title together, so nothing moves when it comes; the

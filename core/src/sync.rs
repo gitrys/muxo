@@ -562,6 +562,8 @@ pub struct EngineInfo {
     pub license: String,
     pub package: ToolPackage,
     pub summary: String,
+    /// Some of its choices need silero (D70), so the settings show silero's switch with its options.
+    pub uses_silero: bool,
     pub notes: Vec<String>,
     pub options: Vec<EngineOption>,
     pub reports_progress: bool,
@@ -579,6 +581,11 @@ pub fn engine_infos(locator: &ToolLocator, silero: bool) -> Vec<EngineInfo> {
             license: engine.license.to_owned(),
             package: engine.package,
             summary: engine.summary.to_owned(),
+            // From its full options, before the choices that need silero are left out below.
+            uses_silero: (engine.options)().iter().any(|option| {
+                matches!(&option.kind, OptionKind::Choice { choices, .. }
+                    if choices.iter().any(|choice| needs_silero(&choice.value)))
+            }),
             notes: engine.notes.iter().map(|n| (*n).to_owned()).collect(),
             options: (engine.options)()
                 .into_iter()
@@ -1475,6 +1482,15 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
+        // Only ffsubsync shows silero's switch, whether silero is usable or not.
+        for silero in [false, true] {
+            let using: Vec<String> = engine_infos(&locator, silero)
+                .into_iter()
+                .filter(|e| e.uses_silero)
+                .map(|e| e.id)
+                .collect();
+            assert_eq!(using, ["ffsubsync"], "silero usable: {silero}");
+        }
         assert_eq!(vad_choices(false), ["webrtc", "auditok"]);
         assert_eq!(
             vad_choices(true),

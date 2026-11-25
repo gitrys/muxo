@@ -125,7 +125,8 @@ describe("silero (D70)", () => {
 
   it("tells ready, off with the files kept, and why it cannot be set up", () => {
     expect(describeSilero(status(true, true), silero("succeeded")).text).toMatch(/^Ready/);
-    expect(describeSilero(status(false, true), undefined).text).toMatch(/stay in Muxo's Python/);
+    // Switching off does not free the space; the line says so (observation after D70).
+    expect(describeSilero(status(false, true), undefined).text).toMatch(/stay in Muxo's Python; the space is not freed/);
     expect(describeSilero(status(false, false), undefined).text).toBeNull();
     const noPython = describeSilero(status(false, false, "silero needs Python"), undefined);
     expect(noPython).toEqual({ text: "silero needs Python", warning: false, retry: false });
