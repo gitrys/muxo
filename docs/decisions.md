@@ -1266,3 +1266,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Der Schnellfilter „Ready“ zeigt eine Datei im Remux weiter (wie vorher); nur „erledigt“ kommt jetzt aus dem Backend.
   - Tests: die Fälle aus `remux-jobs.test.ts` als Unit-Tests in `work.rs`; `remux_job.rs` prüft an drei Stellen, dass `WorkView.ready` gleich `ready_to_remux` ist.
   - Offen aus A3 (eigener Plan): Fähigkeiten im Kontextmenü (`fileMenu`), `needsReview`, Untertitel in der Seitenleiste, Aktivitäten außer Remux, Installationsstand, `pendingUpdate`, `languageSource`.
+
+## D84 – Fakten je Datei und der übrige Arbeitsstand aus dem Backend (Audit Frontend-Logik, A3 Rest)
+
+*2026-11-25*
+
+- **Anlass:** Audit `audit/2026-11-25_frontend-logik.md`, Rest von A3: Das Fenster entschied selbst, ob eine Datei einen Blick braucht (`needsReview`, `tmdbUncertain`), woher ihre Originalsprache kommt (`languageSource`, auch vor der Analyse), welche Untertitel schon hinzugefügt sind (Seitenleiste), was das Kontextmenü erlaubt (`fileMenu`), was unten läuft und was abgebrochen ist (`activities`, Hinweise), wie die Installation eines Tools steht und ob ein Update aussteht (`pendingUpdate`).
+- **Entscheidung:**
+  - **Fakten je Datei** (`core/src/library/facts.rs`): `LibraryFile.facts` mit `needs_review`, `tmdb_uncertain` und `original` (Code, Grund, unsicher). Sie entstehen an einer Stelle, in `Library::snapshot()`; im Backend gelten die Methoden (`needs_review()`, `original_source()`), nicht das Feld. `original` kommt bei analysierten Dateien aus dem Vorschlag, sonst aus `given_original` (von Hand, für die Serie, TMDB). `LibrarySnapshot.added_subtitles`: Untertitel-Dateiname ohne Groß-/Kleinschreibung → Dateien, zu denen er hinzugefügt wurde.
+  - **Arbeitsstand** (`work.rs`, D83) erweitert: `actions` je Datei (Remux, Re-analyse, Revert, Untertitel hinzufügen, Zeigen, Grund gegen Quick-Edit als `QuickEditRefusal`; ersetzt `quick_editable`), `activities` (Analyse, TMDB, Untertitel speichern, Sync, silero mit Anzahl, angezeigtem Job, Fortschritt und IDs für Cancel), `analysing`, `analysis_stopped` mit `pending`, `tmdb_stopped` und `tool_jobs` (neuester Installationsjob je Paket).
+  - **Updates:** Die App merkt sich das letzte Ergebnis von „Check for updates“; jeder Tools-Status trägt je Paket `pending_update` (`tool_install::pending_update`). `check_tool_updates` gibt Ergebnis und Status zusammen zurück.
+  - Das Fenster formuliert nur noch: Beschriftungen der Leiste, Hinweise, Texte im Menü und im Tools-Panel.
+- **Begründung:** D7. Die Commands prüfen beim Ausführen weiter selbst (Sperre); die Anzeige folgt jetzt denselben Fakten des Backends.
+- **Folgen:**
+  - Sichtbar: Die Herkunft der Originalsprache vor der Analyse nutzt die Texte des Backends („Set by you for this file“, „TMDB: Inception (2010)“ ohne „· Movie“), wie schon bei analysierten Dateien.
+  - Der Listen-Snapshot wird je Datei um einige Felder größer (nicht gemessen).
+  - Tests: die Fälle der früheren Frontend-Tests als Rust-Tests in `facts.rs`, `work.rs` und `core/tests/tool_install.rs`; die Frontend-Tests prüfen nur noch die Texte.
+  - Bleibt im Fenster: Nachschlagen des Untertitelnamens ohne Groß-/Kleinschreibung in der Seitenleiste (gegen die Liste des Backends); `tmdbOfFile` zum Anzeigen der TMDB-Antwort.

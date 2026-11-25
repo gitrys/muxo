@@ -620,6 +620,7 @@ fn package(
         installable,
         optional: false,
         folder: None,
+        pending_update: None,
     }
 }
 
@@ -676,4 +677,47 @@ fn updates_are_offered_for_newer_releases_of_installable_packages() {
         ..status
     };
     assert!(!tool_install::check_updates(&transport, &current)[0].newer);
+}
+
+/// The cases of the window's `tool-updates.test.ts` before D84: a newer release stays pending
+/// until the package has it, and only for what Muxo may update.
+#[test]
+fn an_update_is_pending_until_the_package_has_it() {
+    let update = tool_install::ToolUpdate {
+        package: ToolPackage::Alass,
+        latest: Some("2.0.0".to_owned()),
+        installed: Some("1.0.2".to_owned()),
+        newer: true,
+        error: None,
+    };
+    let updates = std::slice::from_ref(&update);
+    let alass = |version: &str, installable: bool| {
+        package(ToolPackage::Alass, installable, vec![found(version)])
+    };
+    assert_eq!(
+        tool_install::pending_update(&alass("1.0.2", true), updates).as_deref(),
+        Some("2.0.0")
+    );
+    // After the update the check is stale, the status is not.
+    assert_eq!(
+        tool_install::pending_update(&alass("2.0.0", true), updates),
+        None
+    );
+    assert_eq!(
+        tool_install::pending_update(&alass("1.0.2", true), &[]),
+        None
+    );
+    // Not Muxo's to update (a folder is chosen).
+    assert_eq!(
+        tool_install::pending_update(&alass("1.0.2", false), updates),
+        None
+    );
+
+    let mut status = tools::ToolsStatus {
+        packages: vec![alass("1.0.2", true)],
+        seven_zip: optional_missing(),
+        mpv: optional_missing(),
+    };
+    tool_install::apply_pending_updates(&mut status, updates);
+    assert_eq!(status.packages[0].pending_update.as_deref(), Some("2.0.0"));
 }

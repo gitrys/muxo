@@ -29,6 +29,8 @@ use crate::title;
 use crate::tmdb::{Query, Target, TmdbFound};
 
 mod done;
+mod facts;
+pub use facts::{AddedSubtitle, FileFacts, OriginalSource};
 mod edits;
 mod history;
 pub use edits::{EditsApplied, LayoutCheck};
@@ -186,6 +188,8 @@ pub struct LibraryFile {
     /// Subtitle files added to the video (D34); their tracks follow the file's own in `status`.
     #[serde(skip)]
     pub(crate) external: Vec<ExternalSubtitle>,
+    /// What follows from the list for the window (D84); filled in for each snapshot only.
+    pub facts: FileFacts,
 }
 
 /// A file name without its extension.
@@ -351,6 +355,8 @@ pub struct LibrarySnapshot {
     pub new_unnamed: Vec<SeenValue>,
     /// What undo and redo would change (D63).
     pub history: HistoryState,
+    /// The added subtitles by their name, for the folder sidebar (D44, D84).
+    pub added_subtitles: Vec<AddedSubtitle>,
 }
 
 /// Size and modification time of a file when it was analysed; a different value on start means
@@ -456,11 +462,20 @@ impl Library {
 
     pub fn snapshot(&self) -> LibrarySnapshot {
         LibrarySnapshot {
-            files: self.files.clone(),
+            // The facts are made here, the one place, so every snapshot has them current (D84).
+            files: self
+                .files
+                .iter()
+                .map(|file| LibraryFile {
+                    facts: file.facts(),
+                    ..file.clone()
+                })
+                .collect(),
             warning: self.warning.clone(),
             rules_notice: self.rules_notice.clone(),
             new_unnamed: self.new_unnamed.clone(),
             history: self.history.state(),
+            added_subtitles: facts::added_subtitles(&self.files),
         }
     }
 
@@ -596,6 +611,7 @@ impl Library {
                 series_tmdb,
                 size: None,
                 external: Vec::new(),
+                facts: FileFacts::default(),
             });
             new_rows.push((key, name));
             added.added += 1;

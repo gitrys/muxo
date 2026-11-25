@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
+import type { FileActions_Serialize, LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
 import { countSuffix, fileMenu, rowMenuTargets } from "./file-menu";
 import { EMPTY_WORK_VIEW, workFrom, type Work } from "./work";
 
@@ -17,6 +17,7 @@ function pending(path: string): LibraryFile_Serialize {
     seriesTmdb: null,
     title: { title: "", year: null },
     size: null,
+    facts: { needsReview: false, tmdbUncertain: false, original: null },
   };
 }
 
@@ -42,15 +43,19 @@ function ready(path: string, editCount: number, blocker: QuickEditBlocker | null
   };
 }
 
-/** The backend's view (D83): `running` files are in a remux, `quick` ones can be edited in place. */
-function work(running: string[] = [], quick: string[] = []): Work {
+/** What the backend allows each file (D84); `work.rs` tests decide which. */
+function work(actions: Record<string, Partial<FileActions_Serialize>>): Work {
+  const all: FileActions_Serialize = {
+    remux: false,
+    reanalyse: false,
+    revert: false,
+    addSubtitle: false,
+    reveal: false,
+    quickEdit: { reason: "notAnalysed" },
+  };
   return workFrom({
     ...EMPTY_WORK_VIEW,
-    files: running.map((path) => ({
-      path,
-      work: { state: "running", job: 1, kind: "remux", progress: 0.5, message: null },
-    })),
-    quickEditable: quick,
+    actions: Object.entries(actions).map(([path, allowed]) => ({ path, actions: { ...all, ...allowed } })),
   });
 }
 
@@ -68,9 +73,16 @@ describe("rowMenuTargets", () => {
 });
 
 describe("fileMenu", () => {
-  it("offers each entry for the files it can act on", () => {
+  it("lists each entry with the files the backend allows it for", () => {
     const files = [ready("/a", 2, null), ready("/b", 0, "removed"), pending("/c")];
-    const menu = fileMenu(files, work([], ["/a"]));
+    const menu = fileMenu(
+      files,
+      work({
+        "/a": { remux: true, reanalyse: true, revert: true, quickEdit: null },
+        "/b": { remux: true, reanalyse: true, quickEdit: { reason: "blocked", blocker: "removed" } },
+        "/c": { addSubtitle: true, reveal: true },
+      }),
+    );
     expect(menu.single).toBeNull();
     expect(menu.count).toBe(3);
     expect(menu.remux).toEqual(["/a", "/b"]);
@@ -78,20 +90,22 @@ describe("fileMenu", () => {
     expect(menu.quickEditWhy).toBeNull();
     expect(menu.reanalyze).toEqual(["/a", "/b"]);
     expect(menu.revert).toEqual(["/a"]);
+    // Only for a single file.
     expect(menu.addSubtitle).toBe(false);
     expect(menu.reveal).toBe(false);
   });
 
-  it("leaves out a file in a remux and says why it cannot be edited in place", () => {
-    const menu = fileMenu([ready("/a", 1, null)], work(["/a"]));
-    expect(menu.single?.path).toBe("/a");
-    expect(menu.remux).toEqual([]);
-    expect(menu.revert).toEqual([]);
-    expect(menu.addSubtitle).toBe(false);
-    expect(menu.reveal).toBe(true);
-    expect(menu.quickEditWhy).toBe("The file is being remuxed or edited.");
-    expect(fileMenu([ready("/b", 0, "moved")], work()).quickEditWhy).toBe(
-      "Tracks are reordered, which needs a remux.",
+  it("says why one file cannot be edited in place", () => {
+    const why = (quickEdit: FileActions_Serialize["quickEdit"]) =>
+      fileMenu([ready("/a", 0, null)], work({ "/a": { reveal: true, quickEdit } })).quickEditWhy;
+    expect(why({ reason: "busy" })).toBe("The file is being remuxed or edited.");
+    expect(why({ reason: "notAnalysed" })).toBe("The file is not analysed yet.");
+    expect(why({ reason: "blocked", blocker: "moved" })).toBe("Tracks are reordered, which needs a remux.");
+    const single = fileMenu([ready("/a", 0, null)], work({ "/a": { reveal: true, quickEdit: { reason: "busy" } } }));
+    expect(single.reveal).toBe(true);
+    expect(single.remux).toEqual([]);
+    expect(fileMenu([ready("/a", 0, null), ready("/b", 0, null)], work({})).quickEditWhy).toBe(
+      "None of these files can be edited in place.",
     );
   });
 });

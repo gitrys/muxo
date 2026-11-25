@@ -138,6 +138,7 @@ impl Library {
                         Vec::new()
                     }
                 },
+                facts: FileFacts::default(),
             };
             file.series_tmdb = file
                 .series

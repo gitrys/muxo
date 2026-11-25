@@ -23,6 +23,7 @@ const EMPTY: LibrarySnapshot_Serialize = {
   rulesNotice: null,
   newUnnamed: [],
   history: { undo: null, redo: null },
+  addedSubtitles: [],
 };
 
 function plural(n: number, one: string, many: string): string {
@@ -457,6 +458,7 @@ export function useLibrary() {
     rulesNotice: snapshot.rulesNotice,
     newUnnamed: snapshot.newUnnamed,
     history: snapshot.history,
+    addedSubtitles: snapshot.addedSubtitles,
     dismissNewUnnamed,
     error,
     addPaths,

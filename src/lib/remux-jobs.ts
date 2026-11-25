@@ -1,5 +1,4 @@
 import type { Job_Serialize, LibraryFile_Serialize, QuickEditBlocker, RemuxStarted } from "@/bindings";
-import { tmdbUncertain } from "./tmdb-match";
 
 /** What an ended remux batch did, for the message at its end (ta_01). */
 export type RemuxFinished = {
@@ -67,16 +66,6 @@ export function describeRemuxStarted(result: RemuxStarted): string {
     parts.push(`${result.skipped.length} skipped: ${list}.`);
   }
   return parts.length === 0 ? "No file is ready to remux." : parts.join(" ");
-}
-
-/**
- * True if the file is worth a look before the remux (ta_01): a kept audio or subtitle track has
- * no language (Inventar 6.6), or TMDB's match is uncertain (its original language decides the
- * proposal).
- */
-export function needsReview(file: LibraryFile_Serialize): boolean {
-  if (file.status.status !== "ready") return false;
-  return file.status.proposal.unknownLanguages.length > 0 || tmdbUncertain(file);
 }
 
 /** One sentence about what starting Quick-Edit did. */

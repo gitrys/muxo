@@ -16,6 +16,7 @@ function file(name: string, series: SeriesInfo_Serialize | null = null): Library
     seriesTmdb: null,
     title: { title: "", year: null },
     size: null,
+    facts: { needsReview: false, tmdbUncertain: false, original: null },
   };
 }
 

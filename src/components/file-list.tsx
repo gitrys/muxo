@@ -34,7 +34,6 @@ import type { Work } from "@/lib/work";
 import { rowMenuTargets } from "@/lib/file-menu";
 import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
 import { formatSize } from "@/lib/folder-sidebar";
-import { tmdbUncertain } from "@/lib/tmdb-match";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -567,7 +566,7 @@ function FileLine({
   analysing: boolean;
 }) {
   return file.status.status !== "ready" || work === undefined ? (
-    <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={tmdbUncertain(file)} />
+    <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={file.facts.tmdbUncertain} />
   ) : (
     <RemuxStateLine work={work} />
   );

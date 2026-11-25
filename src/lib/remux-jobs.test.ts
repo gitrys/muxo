@@ -5,7 +5,6 @@ import {
   describeQuickEditStarted,
   describeRemuxFinished,
   describeRemuxStarted,
-  needsReview,
 } from "./remux-jobs";
 
 function job(id: number, subject: string, state: JobState, extra: Partial<Job_Serialize> = {}): Job_Serialize {
@@ -41,6 +40,7 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
     seriesTmdb: null,
     title: { title: "", year: null },
     size: null,
+    facts: { needsReview: false, tmdbUncertain: false, original: null },
   };
 }
 
@@ -54,55 +54,6 @@ describe("remux start message", () => {
       "Remuxing 1 file. 1 skipped: b.mkv (not analysed yet).",
     );
     expect(describeRemuxStarted({ queued: 0, skipped: [] })).toBe("No file is ready to remux.");
-  });
-});
-
-function ready(
-  path: string,
-  unknownLanguages: number[],
-  blocker: "removed" | "moved" | "nothing" | null = "nothing",
-): LibraryFile_Serialize {
-  return {
-    ...file(path),
-    status: {
-      status: "ready",
-      tracks: [],
-      proposal: {
-        profile: null,
-        profileIndex: null,
-        profileReason: "",
-        originalLanguage: null,
-        originalLanguageReason: "",
-        editCount: 0,
-        warnings: [],
-        unknownLanguages,
-        quickEdit: { changed: blocker === null ? 1 : 0, blocker },
-        tracks: [],
-      },
-    },
-  };
-}
-
-describe("done and review", () => {
-  it("asks for a review when a kept track has no language", () => {
-    expect(needsReview(ready("a", [3]))).toBe(true);
-    expect(needsReview(ready("a", []))).toBe(false);
-    expect(needsReview(file("a"))).toBe(false);
-  });
-
-  it("asks for a review of an uncertain TMDB match, unless chosen by hand", () => {
-    const found = (uncertain: boolean, byHand: boolean) => ({
-      found: { id: 1, type: "movie" as const, title: "The Intern", year: 2015, originalLanguage: "en", uncertain },
-      atMs: 0,
-      byHand,
-    });
-    expect(needsReview({ ...ready("a", []), tmdb: found(true, false) })).toBe(true);
-    expect(needsReview({ ...ready("a", []), tmdb: found(false, false) })).toBe(false);
-    expect(needsReview({ ...ready("a", []), tmdb: found(true, true) })).toBe(false);
-    // An episode goes by its series' match.
-    const episode = { ...ready("e", []), series: { name: "Dark", key: "dark", season: 1, episode: 1, lastEpisode: null } };
-    expect(needsReview({ ...episode, tmdb: found(true, false) })).toBe(false);
-    expect(needsReview({ ...episode, seriesTmdb: found(true, false) })).toBe(true);
   });
 });
 

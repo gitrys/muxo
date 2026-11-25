@@ -1,4 +1,4 @@
-import type { LibraryFile_Serialize } from "@/bindings";
+import type { AddedSubtitle, LibraryFile_Serialize } from "@/bindings";
 import type { Work } from "./work";
 
 /**
@@ -16,31 +16,22 @@ export type SidebarStatus = {
 };
 
 /**
- * Videos in the list are "listed", or "done" once remuxed and not in a remux again (as the file
- * list counts them, Inventar 1.4). A file taken out of the list ("Clear done") stays "done" while
- * its last successful remux or Quick-Edit job is kept (the newest 200 jobs, D36). Added subtitles
- * are found by their file name, without case, as in the old app.
+ * Videos in the list are "listed", or "done" as the backend says (D83), also after they left the
+ * list. Added subtitles come from the backend by their name without case (D84).
  */
-export function sidebarStatus(files: readonly LibraryFile_Serialize[], work: Work): SidebarStatus {
+export function sidebarStatus(
+  added: readonly AddedSubtitle[],
+  work: Work,
+  files: readonly LibraryFile_Serialize[],
+): SidebarStatus {
   const videos = new Map<string, VideoStatus>();
-  const subtitles = new Map<string, string[]>();
-
-  // Done as the backend says (D83), also for files no longer listed.
   for (const { path, work: state } of work.view.files) {
     if (state.state === "done") videos.set(path, { kind: "done", inPlace: state.inPlace });
   }
   for (const file of files) {
     if (!videos.has(file.path)) videos.set(file.path, { kind: "listed" });
-    if (file.status.status !== "ready") continue;
-    const title = file.title.title || file.name;
-    for (const track of file.status.tracks) {
-      if (!track.external) continue;
-      const key = track.external.fileName.toLowerCase();
-      const titles = subtitles.get(key) ?? [];
-      if (!titles.includes(title)) titles.push(title);
-      subtitles.set(key, titles);
-    }
   }
+  const subtitles = new Map(added.map((entry) => [entry.nameKey, entry.titles]));
   return { videos, subtitles };
 }
 

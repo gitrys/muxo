@@ -3,6 +3,8 @@ import type { LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
 import { filterCounts, matchesFilter } from "./file-filter";
 import { EMPTY_WORK_VIEW, workFrom, type Work } from "./work";
 
+const ALLOWED = { remux: true, reanalyse: true, revert: false, addSubtitle: true, reveal: true, quickEdit: null };
+
 type Options = {
   ready?: boolean;
   unknownLanguages?: number;
@@ -38,6 +40,8 @@ function file(path: string, { ready = true, unknownLanguages = 0, blocker = "mov
     remuxed: done ? { output: `${path}.out`, atMs: 1, warnings: null, inPlace: false } : null,
     tmdb: null,
     seriesTmdb: null,
+    // As the backend says (D84): a kept track without a language needs a review.
+    facts: { needsReview: unknownLanguages > 0, tmdbUncertain: false, original: null },
   } as LibraryFile_Serialize;
 }
 
@@ -46,7 +50,7 @@ function work(done: string[] = [], quick: string[] = []): Work {
   return workFrom({
     ...EMPTY_WORK_VIEW,
     files: done.map((path) => ({ path, work: { state: "done", inPlace: false, record: null } })),
-    quickEditable: quick,
+    actions: quick.map((path) => ({ path, actions: ALLOWED })),
   });
 }
 

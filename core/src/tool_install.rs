@@ -935,6 +935,31 @@ pub struct ToolUpdate {
     pub error: Option<String>,
 }
 
+/// The version found of the package's first program, if any.
+fn installed_version(package: &tools::PackageStatus) -> Option<String> {
+    package.programs.first().and_then(|p| match &p.state {
+        tools::ProgramState::Found { version, .. } => version.clone(),
+        _ => None,
+    })
+}
+
+/// The version to update `package` to (D67, D84): the last check found a newer release, Muxo
+/// can install it, and the package does not have it yet (after an update the check's answer is
+/// stale, the status is not).
+pub fn pending_update(package: &tools::PackageStatus, updates: &[ToolUpdate]) -> Option<String> {
+    let update = updates.iter().find(|u| u.package == package.package)?;
+    let latest = update.latest.as_ref()?;
+    (update.newer && package.installable && installed_version(package).as_ref() != Some(latest))
+        .then(|| latest.clone())
+}
+
+/// Fills in `pending_update` of every package from the last check.
+pub fn apply_pending_updates(status: &mut tools::ToolsStatus, updates: &[ToolUpdate]) {
+    for package in &mut status.packages {
+        package.pending_update = pending_update(package, updates);
+    }
+}
+
 /// Looks up the newest release of every package in `status` Muxo can install (on demand only: it
 /// goes to the internet). A package that fails to answer does not stop the others.
 pub fn check_updates(transport: &dyn Transport, status: &tools::ToolsStatus) -> Vec<ToolUpdate> {
@@ -943,10 +968,7 @@ pub fn check_updates(transport: &dyn Transport, status: &tools::ToolsStatus) -> 
         .iter()
         .filter(|package| package.installable)
         .map(|package| {
-            let installed = package.programs.first().and_then(|p| match &p.state {
-                tools::ProgramState::Found { version, .. } => version.clone(),
-                _ => None,
-            });
+            let installed = installed_version(package);
             match latest_release(package.package, transport) {
                 Ok(release) => ToolUpdate {
                     package: package.package,

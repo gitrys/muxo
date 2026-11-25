@@ -12,12 +12,11 @@ import {
   X,
 } from "lucide-react";
 import {
-  JOB_KINDS,
-  type Job_Serialize,
   type OptionalToolStatus_Serialize,
   type PackageStatus_Serialize,
   type ProgramStatus_Serialize,
   type ToolPackage,
+  type ToolJob_Serialize,
   type ToolSource,
   type ToolsStatus_Serialize,
   type ToolUpdate_Serialize,
@@ -28,12 +27,13 @@ import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { keepAtTop, LINKED_FRAME } from "@/lib/linked";
 import { toolCard } from "@/lib/navigation";
-import { describeUpdateCheck, pendingUpdate } from "@/lib/tool-updates";
+import { describeUpdateCheck } from "@/lib/tool-updates";
 import { cn } from "@/lib/utils";
 
 type JobActions = {
   /** Newest first, as the backend sends them. */
-  jobs: Job_Serialize[];
+  /** The newest installation of each package, from the backend (D84). */
+  toolJobs: ToolJob_Serialize[];
   actionError: string | null;
   onInstall: (pkg: ToolPackage) => void;
   /** Updates a package to its newest release (D67). */
@@ -270,14 +270,13 @@ export function ProgramTable({ pkg }: { pkg: PackageStatus_Serialize }) {
  */
 function InstallArea({
   pkg,
-  jobs,
+  toolJobs,
   onInstall,
   onUpdate,
-  updates,
   onCancel,
   onRetry,
 }: { pkg: PackageStatus_Serialize } & JobActions) {
-  const job = jobs.find((j) => j.kind === JOB_KINDS.toolInstall && j.subject === pkg.package);
+  const job = toolJobs.find((j) => j.package === pkg.package);
   const active = job && (job.state === "queued" || job.state === "running");
 
   if (job && active) {
@@ -290,7 +289,7 @@ function InstallArea({
           <span className="text-muted-foreground">
             {job.state === "queued" ? "Waiting…" : (job.message ?? "Starting…")}
           </span>
-          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(job.id)}>
+          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(job.job)}>
             <X aria-hidden />
             Cancel
           </Button>
@@ -312,7 +311,7 @@ function InstallArea({
     );
   }
 
-  const update = pendingUpdate(pkg, updates);
+  const update = pkg.pendingUpdate;
   const failed =
     job && (job.state === "failed" || job.state === "cancelled" || job.state === "interrupted");
   if (pkg.ready && update === null) return null;
@@ -337,7 +336,7 @@ function InstallArea({
           )}
         </span>
         {pkg.installable && (
-          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onRetry(job.id)}>
+          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onRetry(job.job)}>
             <RotateCcw aria-hidden />
             Retry
           </Button>

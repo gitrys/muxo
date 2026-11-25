@@ -105,8 +105,11 @@ export function useTools() {
     setCheckingUpdates(true);
     try {
       const result = await commands.checkToolUpdates();
-      if (result.status === "ok") setUpdates(result.data);
-      else setUpdateError(result.error.message);
+      if (result.status === "ok") {
+        // The tools come back with the updates now pending (D84).
+        setUpdates(result.data.updates);
+        setStatus(result.data.status);
+      } else setUpdateError(result.error.message);
     } catch (e: unknown) {
       setUpdateError(`Looking for updates failed: ${String(e)}`);
     } finally {

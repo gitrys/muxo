@@ -3,7 +3,6 @@
  * All, Review, Ready, In place. They only change what the list shows, never what gets remuxed.
  */
 import type { LibraryFile_Serialize } from "@/bindings";
-import { needsReview } from "@/lib/remux-jobs";
 import type { Work } from "@/lib/work";
 
 export type FileFilter = "all" | "review" | "ready" | "inplace";
@@ -33,9 +32,9 @@ export function matchesFilter(
     case "all":
       return true;
     case "review":
-      return needsReview(file);
+      return file.facts.needsReview;
     case "ready":
-      return file.status.status === "ready" && !needsReview(file) && work.of(file.path)?.state !== "done";
+      return file.status.status === "ready" && !file.facts.needsReview && work.of(file.path)?.state !== "done";
     case "inplace":
       return work.quickEditable(file.path);
   }

@@ -34,6 +34,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
     seriesTmdb: null,
     title: { title: "", year: null },
     size: null,
+    facts: { needsReview: false, tmdbUncertain: false, original: null },
   };
 }
 
@@ -46,38 +47,21 @@ describe("sharedSetting", () => {
 });
 
 describe("languageSource", () => {
-  const ready = (code: string | null, reason: string): LibraryFile_Serialize => {
-    const f = file("a", []);
-    if (f.status.status !== "ready") throw new Error("not ready");
-    return { ...f, status: { ...f.status, proposal: { ...f.status.proposal, originalLanguage: code, originalLanguageReason: reason } } };
+  // Where the language comes from is the backend's (D84, `facts.rs` tests); here only how it reads.
+  const withOriginal = (original: LibraryFile_Serialize["facts"]["original"]): LibraryFile_Serialize => {
+    const f = file("a", null);
+    return { ...f, facts: { ...f.facts, original } };
   };
-  const tmdb = (uncertain: boolean, byHand = false) => ({
-    found: { id: 1, type: "movie" as const, title: "Inception", year: 2010, originalLanguage: "en", uncertain },
-    atMs: 0,
-    byHand,
-  });
 
-  it("takes what the proposal uses and why, once the file is analysed", () => {
-    expect(languageSource(ready("en", "TMDB: Inception (2010)"))).toEqual({
+  it("shows what the backend says", () => {
+    expect(languageSource(withOriginal({ code: "en", reason: "TMDB: Inception (2010)", uncertain: true }))).toEqual({
       code: "en",
       source: "TMDB: Inception (2010)",
-      uncertain: false,
+      uncertain: true,
     });
   });
 
-  it("marks an uncertain TMDB match that was not chosen by hand", () => {
-    expect(languageSource({ ...ready("en", "x"), tmdb: tmdb(true) }).uncertain).toBe(true);
-    expect(languageSource({ ...ready("en", "x"), tmdb: tmdb(true, true) }).uncertain).toBe(false);
-  });
-
-  it("before the analysis: by hand, then the series, then TMDB, else not known", () => {
-    expect(languageSource(file("a", null, "ja"))).toEqual({ code: "ja", source: "set by you", uncertain: false });
-    expect(languageSource({ ...file("a", null), seriesLanguage: "de" }).source).toBe("set by you for the series");
-    expect(languageSource({ ...file("a", null), tmdb: tmdb(false) })).toEqual({
-      code: "en",
-      source: "TMDB: Inception (2010) · Movie",
-      uncertain: false,
-    });
-    expect(languageSource(file("a", null))).toEqual({ code: null, source: "not known yet", uncertain: false });
+  it("says not known yet when nothing gives one", () => {
+    expect(languageSource(withOriginal(null))).toEqual({ code: null, source: "not known yet", uncertain: false });
   });
 });

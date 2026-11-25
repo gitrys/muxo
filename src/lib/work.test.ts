@@ -11,13 +11,18 @@ describe("work state (D83)", () => {
         { path: "/c", work: { state: "failed", job: 3, kind: "remux", interrupted: false, error: "disk full" } },
         { path: "/d", work: { state: "done", inPlace: false, record: null } },
       ],
-      quickEditable: ["/e"],
+      actions: [
+        { path: "/e", actions: { remux: true, reanalyse: true, revert: false, addSubtitle: true, reveal: true, quickEdit: null } },
+        { path: "/a", actions: { remux: false, reanalyse: false, revert: false, addSubtitle: false, reveal: true, quickEdit: { reason: "busy" } } },
+      ],
     });
     expect(work.of("/c")?.state).toBe("failed");
     expect(work.of("/x")).toBeUndefined();
     expect(["/a", "/b", "/c", "/d", "/x"].map(work.locked)).toEqual([true, true, false, false, false]);
     expect(work.quickEditable("/e")).toBe(true);
     expect(work.quickEditable("/a")).toBe(false);
+    expect(work.actions("/a")?.reveal).toBe(true);
+    expect(work.quickEditable("/x")).toBe(false);
     expect(isLocked(undefined)).toBe(false);
   });
 });

@@ -1,5 +1,4 @@
 import type { LibraryFile_Serialize } from "@/bindings";
-import { describeMatch, tmdbOfFile, tmdbUncertain } from "@/lib/tmdb-match";
 
 /**
  * The setting several files share: their common value (`null`: all automatic), or `undefined`
@@ -21,18 +20,9 @@ export type LanguageSource = {
   uncertain: boolean;
 };
 
+/** As the backend tells it (D84); before the analysis without anything given: not known yet. */
 export function languageSource(file: LibraryFile_Serialize): LanguageSource {
-  const uncertain = tmdbUncertain(file);
-  // Analysed: the proposal says what it uses and why, as the backend decided it.
-  if (file.status.status === "ready") {
-    const { proposal } = file.status;
-    return { code: proposal.originalLanguage, source: proposal.originalLanguageReason, uncertain };
-  }
-  if (file.originalLanguage !== null) return { code: file.originalLanguage, source: "set by you", uncertain: false };
-  if (file.seriesLanguage !== null) {
-    return { code: file.seriesLanguage, source: "set by you for the series", uncertain: false };
-  }
-  const found = tmdbOfFile(file).answer?.found ?? null;
-  if (found !== null) return { code: found.originalLanguage, source: `TMDB: ${describeMatch(found)}`, uncertain };
-  return { code: null, source: "not known yet", uncertain: false };
+  const original = file.facts.original;
+  if (original === null) return { code: null, source: "not known yet", uncertain: false };
+  return { code: original.code, source: original.reason, uncertain: original.uncertain };
 }

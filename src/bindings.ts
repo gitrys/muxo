@@ -400,7 +400,7 @@ export const commands = {
 	 *  Looks up the newest release of every package Muxo can install, against the one found (D67).
 	 *  Goes to the internet, so only when the user asks for it.
 	 */
-	checkToolUpdates: (options?: InvokeOptions) => typedError<ToolUpdate_Serialize[], AppError>(__TAURI_INVOKE("check_tool_updates", undefined, options)),
+	checkToolUpdates: (options?: InvokeOptions) => typedError<UpdateCheck_Serialize, AppError>(__TAURI_INVOKE("check_tool_updates", undefined, options)),
 	/**  The servers in the order they were added (D50). */
 	servers: (options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("servers", undefined, options)),
 	/**  Adds a server from the settings; returns all servers. It is checked at once. */
@@ -453,6 +453,48 @@ export const TEXT_SUBTITLE_CODECS = ["SubRip/SRT","SubStationAlpha","WebVTT","Ti
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
 
 /* Types */
+/**  One kind of work running now. */
+export type Activity = Activity_Serialize | Activity_Deserialize;
+
+/**  A kind of work shown running in the bottom bar (D38), besides the remux batch. */
+export type ActivityKind = "analysis" | "tmdb" | 
+/**  Subtitles saved as SRT (D65), all as one part. */
+"subtitles" | 
+/**  Subtitles synced to the audio (D68), all as one part. */
+"sync" | "silero";
+
+/**  One kind of work running now. */
+export type Activity_Deserialize = {
+	kind: ActivityKind,
+	/**  Jobs of it that wait or run. */
+	count: number,
+	/**  The job shown: the running one, else the newest waiting one. */
+	job: number,
+	queued: boolean,
+	title: string,
+	message?: string | null,
+	/**  0.0 to 1.0, when known and worth showing. */
+	progress?: number | null,
+	/**  The jobs "Cancel" stops; newest first. */
+	cancel: number[],
+};
+
+/**  One kind of work running now. */
+export type Activity_Serialize = {
+	kind: ActivityKind,
+	/**  Jobs of it that wait or run. */
+	count: number,
+	/**  The job shown: the running one, else the newest waiting one. */
+	job: number,
+	queued: boolean,
+	title: string,
+	message: string | null,
+	/**  0.0 to 1.0, when known and worth showing. */
+	progress: number | null,
+	/**  The jobs "Cancel" stops; newest first. */
+	cancel: number[],
+};
+
 /**  What adding files and folders did. */
 export type AddPathsResult = AddPathsResult_Serialize | AddPathsResult_Deserialize;
 
@@ -495,6 +537,17 @@ export type AddSubtitlesResult = {
 	added: number,
 	/**  Files that were not added, with the reason. */
 	failed: SkippedPath[],
+};
+
+/**  An added subtitle file by its name and the files it went to (D44, D55). */
+export type AddedSubtitle = {
+	/**
+	 *  The file name in lower case: the sidebar finds subtitles by their name without case, as
+	 *  the old app did.
+	 */
+	nameKey: string,
+	/**  The titles of the files it was added to, in list order, each once. */
+	titles: string[],
 };
 
 /**
@@ -863,6 +916,86 @@ export type FavoriteListing_Serialize = {
 	canTrash: boolean,
 	/**  A folder inside a ZIP archive (D59): read only, not watched, nothing marked new. */
 	inArchive: boolean,
+};
+
+/**
+ *  What a listed file allows now (D52, D84): the entries of its context menu and its buttons.
+ *  The commands check again when they run.
+ */
+export type FileActions = FileActions_Serialize | FileActions_Deserialize;
+
+/**
+ *  What a listed file allows now (D52, D84): the entries of its context menu and its buttons.
+ *  The commands check again when they run.
+ */
+export type FileActions_Deserialize = {
+	remux: boolean,
+	reanalyse: boolean,
+	/**  Has changes by hand to take back. */
+	revert: boolean,
+	addSubtitle: boolean,
+	reveal: boolean,
+	/**  `None`: Quick-Edit can write it now. */
+	quickEdit?: QuickEditRefusal | null,
+};
+
+/**
+ *  What a listed file allows now (D52, D84): the entries of its context menu and its buttons.
+ *  The commands check again when they run.
+ */
+export type FileActions_Serialize = {
+	remux: boolean,
+	reanalyse: boolean,
+	/**  Has changes by hand to take back. */
+	revert: boolean,
+	addSubtitle: boolean,
+	reveal: boolean,
+	/**  `None`: Quick-Edit can write it now. */
+	quickEdit: QuickEditRefusal | null,
+};
+
+/**
+ *  Filled in for each snapshot ([`super::Library::snapshot`]); in the list itself it is not kept
+ *  up to date, so the backend asks the methods below instead of reading it.
+ */
+export type FileFacts = FileFacts_Serialize | FileFacts_Deserialize;
+
+/**
+ *  Filled in for each snapshot ([`super::Library::snapshot`]); in the list itself it is not kept
+ *  up to date, so the backend asks the methods below instead of reading it.
+ */
+export type FileFacts_Deserialize = {
+	/**
+	 *  Worth a look before the remux (ta_01): a kept audio or subtitle track has no language
+	 *  (Inventar 6.6), or TMDB's match is uncertain.
+	 */
+	needsReview: boolean,
+	/**  TMDB's match (the series' for an episode) is uncertain and was not chosen by hand. */
+	tmdbUncertain: boolean,
+	/**
+	 *  The original language the file has now and where it comes from (D40); `None` before the
+	 *  analysis when nothing gives one.
+	 */
+	original?: OriginalSource_Deserialize | null,
+};
+
+/**
+ *  Filled in for each snapshot ([`super::Library::snapshot`]); in the list itself it is not kept
+ *  up to date, so the backend asks the methods below instead of reading it.
+ */
+export type FileFacts_Serialize = {
+	/**
+	 *  Worth a look before the remux (ta_01): a kept audio or subtitle track has no language
+	 *  (Inventar 6.6), or TMDB's match is uncertain.
+	 */
+	needsReview: boolean,
+	/**  TMDB's match (the series' for an episode) is uncertain and was not chosen by hand. */
+	tmdbUncertain: boolean,
+	/**
+	 *  The original language the file has now and where it comes from (D40); `None` before the
+	 *  analysis when nothing gives one.
+	 */
+	original: OriginalSource_Serialize | null,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -1421,6 +1554,8 @@ export type LibraryFile_Deserialize = {
 	 *  the list in its footer, so it is not read from the disk again.
 	 */
 	size?: number | null,
+	/**  What follows from the list for the window (D84); filled in for each snapshot only. */
+	facts: FileFacts_Deserialize,
 };
 
 export type LibraryFile_Serialize = {
@@ -1458,6 +1593,8 @@ export type LibraryFile_Serialize = {
 	 *  the list in its footer, so it is not read from the disk again.
 	 */
 	size: number | null,
+	/**  What follows from the list for the window (D84); filled in for each snapshot only. */
+	facts: FileFacts_Serialize,
 };
 
 export type LibrarySnapshot = LibrarySnapshot_Serialize | LibrarySnapshot_Deserialize;
@@ -1472,6 +1609,8 @@ export type LibrarySnapshot_Deserialize = {
 	newUnnamed: SeenValue[],
 	/**  What undo and redo would change (D63). */
 	history: HistoryState_Deserialize,
+	/**  The added subtitles by their name, for the folder sidebar (D44, D84). */
+	addedSubtitles: AddedSubtitle[],
 };
 
 export type LibrarySnapshot_Serialize = {
@@ -1484,6 +1623,8 @@ export type LibrarySnapshot_Serialize = {
 	newUnnamed: SeenValue[],
 	/**  What undo and redo would change (D63). */
 	history: HistoryState_Serialize,
+	/**  The added subtitles by their name, for the folder sidebar (D44, D84). */
+	addedSubtitles: AddedSubtitle[],
 };
 
 /**  From which level on messages are written (D33). */
@@ -1593,6 +1734,26 @@ export type OptionalToolStatus_Serialize = {
 	hint: string | null,
 };
 
+export type OriginalSource = OriginalSource_Serialize | OriginalSource_Deserialize;
+
+export type OriginalSource_Deserialize = {
+	/**  `None` when the analysed file has none. */
+	code?: LanguageTag | null,
+	/**  E.g. "TMDB: Inception (2010)" or "Set by you for this file". */
+	reason: string,
+	/**  Comes with an uncertain TMDB match. */
+	uncertain: boolean,
+};
+
+export type OriginalSource_Serialize = {
+	/**  `None` when the analysed file has none. */
+	code: LanguageTag | null,
+	/**  E.g. "TMDB: Inception (2010)" or "Set by you for this file". */
+	reason: string,
+	/**  Comes with an uncertain TMDB match. */
+	uncertain: boolean,
+};
+
 export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
 
 export type PackageStatus_Deserialize = {
@@ -1617,6 +1778,11 @@ export type PackageStatus_Deserialize = {
 	 *  search.
 	 */
 	folder?: string | null,
+	/**
+	 *  The version to update to, from the last update check (D67, D84); `None` without one.
+	 *  Filled in by `tool_install::apply_pending_updates`.
+	 */
+	pendingUpdate?: string | null,
 };
 
 export type PackageStatus_Serialize = {
@@ -1641,6 +1807,23 @@ export type PackageStatus_Serialize = {
 	 *  search.
 	 */
 	folder: string | null,
+	/**
+	 *  The version to update to, from the last update check (D67, D84); `None` without one.
+	 *  Filled in by `tool_install::apply_pending_updates`.
+	 */
+	pendingUpdate: string | null,
+};
+
+export type PathActions = PathActions_Serialize | PathActions_Deserialize;
+
+export type PathActions_Deserialize = {
+	path: string,
+	actions: FileActions_Deserialize,
+};
+
+export type PathActions_Serialize = {
+	path: string,
+	actions: FileActions_Serialize,
 };
 
 /**  What became of one request: its job, or why it was not queued. */
@@ -1858,6 +2041,13 @@ export type QuickEditBlocker =
 "moved" | 
 /**  No name, language or flag differs from the file. */
 "nothing";
+
+/**  Why Quick-Edit cannot write a file now (D28). */
+export type QuickEditRefusal = 
+/**  It waits for or is in a remux or Quick-Edit. */
+{ reason: "busy" } | { reason: "notAnalysed" } | 
+/**  The proposal needs a remux, or changes nothing. */
+{ reason: "blocked"; blocker: QuickEditBlocker };
 
 export type QuickEdit_Deserialize = {
 	/**  Tracks whose name, language or flags the proposal changes against the file. */
@@ -2182,6 +2372,23 @@ export type SortMode =
 export type SshSetUp = {
 	servers: Server[],
 	fingerprint: string,
+};
+
+/**  The newest analysis or TMDB lookup that stopped before its end. */
+export type StoppedWork = StoppedWork_Serialize | StoppedWork_Deserialize;
+
+/**  The newest analysis or TMDB lookup that stopped before its end. */
+export type StoppedWork_Deserialize = {
+	job: number,
+	state: JobState,
+	error?: string | null,
+};
+
+/**  The newest analysis or TMDB lookup that stopped before its end. */
+export type StoppedWork_Serialize = {
+	job: number,
+	state: JobState,
+	error: string | null,
 };
 
 /**  The account's daily quotas (D72). */
@@ -2773,6 +2980,31 @@ export type TmdbOption_Serialize = {
 /**  What TMDB knows a title as. */
 export type TmdbType = "movie" | "tv";
 
+/**  The newest installation or update of a tool package (D15, D67). */
+export type ToolJob = ToolJob_Serialize | ToolJob_Deserialize;
+
+/**  The newest installation or update of a tool package (D15, D67). */
+export type ToolJob_Deserialize = {
+	package: string,
+	job: number,
+	title: string,
+	state: JobState,
+	progress?: number | null,
+	message?: string | null,
+	error?: string | null,
+};
+
+/**  The newest installation or update of a tool package (D15, D67). */
+export type ToolJob_Serialize = {
+	package: string,
+	job: number,
+	title: string,
+	state: JobState,
+	progress: number | null,
+	message: string | null,
+	error: string | null,
+};
+
 /**  A package of programs that is installed as a whole. */
 export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass" | "python";
 
@@ -3011,6 +3243,21 @@ export type TrashResult = {
 	failed: TrashFailure[],
 };
 
+/**  What an update check found, and the tools with the updates pending from it (D67, D84). */
+export type UpdateCheck = UpdateCheck_Serialize | UpdateCheck_Deserialize;
+
+/**  What an update check found, and the tools with the updates pending from it (D67, D84). */
+export type UpdateCheck_Deserialize = {
+	updates: ToolUpdate_Deserialize[],
+	status: ToolsStatus_Deserialize,
+};
+
+/**  What an update check found, and the tools with the updates pending from it (D67, D84). */
+export type UpdateCheck_Serialize = {
+	updates: ToolUpdate_Serialize[],
+	status: ToolsStatus_Serialize,
+};
+
 /**  How a video track is named (D24). */
 export type VideoNaming = 
 /**  The file name without its extension. */
@@ -3044,31 +3291,57 @@ export type WorkFile_Serialize = {
 	work: FileWork_Serialize,
 };
 
-/**  Everything about writing files the window shows (D83). */
+/**  Everything about running work the window shows (D83, D84). */
 export type WorkView = WorkView_Serialize | WorkView_Deserialize;
 
-/**  Everything about writing files the window shows (D83). */
+/**  Everything about running work the window shows (D83, D84). */
 export type WorkView_Deserialize = {
 	files: WorkFile_Deserialize[],
+	/**  What each listed file allows now, in list order. */
+	actions: PathActions_Deserialize[],
 	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
 	ready: string[],
-	/**  The files Quick-Edit can write now, in list order. */
-	quickEditable: string[],
 	batch?: RemuxBatch_Deserialize | null,
 	/**  Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51). */
 	writing: number,
+	/**  The other work running now, in the order the bottom bar shows it. */
+	activities: Activity_Deserialize[],
+	/**  The newest analysis waits or runs: pending files are being analysed. */
+	analysing: boolean,
+	/**
+	 *  The newest analysis stopped (cancelled, failed, interrupted) while files are left
+	 *  unanalysed; `pending` says how many.
+	 */
+	analysisStopped?: StoppedWork_Deserialize | null,
+	pending: number,
+	/**  The newest TMDB lookup failed or was interrupted (D29). */
+	tmdbStopped?: StoppedWork_Deserialize | null,
+	toolJobs: ToolJob_Deserialize[],
 };
 
-/**  Everything about writing files the window shows (D83). */
+/**  Everything about running work the window shows (D83, D84). */
 export type WorkView_Serialize = {
 	files: WorkFile_Serialize[],
+	/**  What each listed file allows now, in list order. */
+	actions: PathActions_Serialize[],
 	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
 	ready: string[],
-	/**  The files Quick-Edit can write now, in list order. */
-	quickEditable: string[],
 	batch: RemuxBatch_Serialize | null,
 	/**  Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51). */
 	writing: number,
+	/**  The other work running now, in the order the bottom bar shows it. */
+	activities: Activity_Serialize[],
+	/**  The newest analysis waits or runs: pending files are being analysed. */
+	analysing: boolean,
+	/**
+	 *  The newest analysis stopped (cancelled, failed, interrupted) while files are left
+	 *  unanalysed; `pending` says how many.
+	 */
+	analysisStopped: StoppedWork_Serialize | null,
+	pending: number,
+	/**  The newest TMDB lookup failed or was interrupted (D29). */
+	tmdbStopped: StoppedWork_Serialize | null,
+	toolJobs: ToolJob_Serialize[],
 };
 
 /**  Which job writes a file. */

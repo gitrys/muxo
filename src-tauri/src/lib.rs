@@ -2319,14 +2319,37 @@ fn reveal_downloaded_subtitle(subdl: State<'_, SharedSubdl>, path: String) -> Re
 /// reports, with a hint for what is missing.
 #[tauri::command]
 #[specta::specta]
-async fn tool_status(tools: State<'_, SharedTools>) -> Result<ToolsStatus, AppError> {
-    check_tools(Arc::clone(&tools)).await
+async fn tool_status(
+    tools: State<'_, SharedTools>,
+    updates: State<'_, LastToolUpdates>,
+) -> Result<ToolsStatus, AppError> {
+    check_tools(Arc::clone(&tools), updates.get()).await
 }
 
-async fn check_tools(locator: SharedTools) -> Result<ToolsStatus, AppError> {
-    tauri::async_runtime::spawn_blocking(move || tools::check_tools(&locator))
-        .await
-        .map_err(|e| AppError::Internal(format!("Checking the tools failed: {e}.")))
+/// The answer of the last update check (D67), so every tools status says what is pending (D84).
+#[derive(Default)]
+struct LastToolUpdates(Mutex<Vec<tool_install::ToolUpdate>>);
+
+impl LastToolUpdates {
+    fn get(&self) -> Vec<tool_install::ToolUpdate> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+async fn check_tools(
+    locator: SharedTools,
+    updates: Vec<tool_install::ToolUpdate>,
+) -> Result<ToolsStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut status = tools::check_tools(&locator);
+        tool_install::apply_pending_updates(&mut status, &updates);
+        status
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Checking the tools failed: {e}.")))
 }
 
 /// Chooses the folder of a tool package, or the automatic search with `folder` null (D30). Files
@@ -2350,7 +2373,8 @@ async fn set_tool_folder(
         apply_tool_folders(settings, &tools);
     }
     analyse_tool_failures_again(&app, &jobs, Arc::clone(&library));
-    check_tools(Arc::clone(&tools)).await
+    let updates = app.state::<LastToolUpdates>().get();
+    check_tools(Arc::clone(&tools), updates).await
 }
 
 /// How long TMDB answers are cached and how fast Muxo asks (D30).
@@ -2586,14 +2610,27 @@ fn update_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppError
 #[specta::specta]
 async fn check_tool_updates(
     tools: State<'_, SharedTools>,
-) -> Result<Vec<tool_install::ToolUpdate>, AppError> {
+    last: State<'_, LastToolUpdates>,
+) -> Result<UpdateCheck, AppError> {
     let locator = Arc::clone(&tools);
-    tauri::async_runtime::spawn_blocking(move || {
-        let status = muxo_core::tools::check_tools(&locator);
-        tool_install::check_updates(&tool_install::HttpTransport::default(), &status)
+    let check = tauri::async_runtime::spawn_blocking(move || {
+        let mut status = muxo_core::tools::check_tools(&locator);
+        let updates = tool_install::check_updates(&tool_install::HttpTransport::default(), &status);
+        tool_install::apply_pending_updates(&mut status, &updates);
+        UpdateCheck { updates, status }
     })
     .await
-    .map_err(|e| AppError::Internal(format!("Looking for updates failed: {e}.")))
+    .map_err(|e| AppError::Internal(format!("Looking for updates failed: {e}.")))?;
+    *last.0.lock().unwrap_or_else(PoisonError::into_inner) = check.updates.clone();
+    Ok(check)
+}
+
+/// What an update check found, and the tools with the updates pending from it (D67, D84).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheck {
+    updates: Vec<tool_install::ToolUpdate>,
+    status: ToolsStatus,
 }
 
 /// Opens the database in the data folder; jobs and the file list share it.
@@ -3180,6 +3217,7 @@ pub fn run() {
             };
             app.manage(LibrarySender(sender));
             app.manage::<SharedWork>(work);
+            app.manage(LastToolUpdates::default());
             app.manage(Subtitles(subtitle_store));
             // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.

@@ -1,6 +1,7 @@
-//! Where the files stand with being written, made once from the jobs and the file list (D83): the
-//! remux or Quick-Edit of each file, the files "Remux N ready" and Quick-Edit take, the remux
-//! batch running now and how many jobs write files. The window shows this and decides none of it.
+//! What runs and where the files stand, made once from the jobs and the file list (D83, D84): the
+//! remux or Quick-Edit of each file, what each file allows now, the files "Remux N ready" takes,
+//! the remux batch, the other work running or stopped, and the tool installations. The window
+//! shows this and decides none of it.
 
 use std::collections::HashMap;
 
@@ -9,7 +10,8 @@ use specta::Type;
 
 use crate::jobs::{Job, JobState};
 use crate::library::{FileStatus, LibraryFile, Remuxed};
-use crate::{quick_edit, remux};
+use crate::proposal::QuickEditBlocker;
+use crate::{analysis, extract, python_env, quick_edit, remux, sync, tmdb, tool_install};
 
 /// Which job writes a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -97,18 +99,117 @@ pub struct RemuxBatch {
     pub ids: Vec<u32>,
 }
 
-/// Everything about writing files the window shows (D83).
+/// Why Quick-Edit cannot write a file now (D28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "reason", rename_all = "camelCase")]
+pub enum QuickEditRefusal {
+    /// It waits for or is in a remux or Quick-Edit.
+    Busy,
+    NotAnalysed,
+    /// The proposal needs a remux, or changes nothing.
+    Blocked {
+        blocker: QuickEditBlocker,
+    },
+}
+
+/// What a listed file allows now (D52, D84): the entries of its context menu and its buttons.
+/// The commands check again when they run.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileActions {
+    pub remux: bool,
+    pub reanalyse: bool,
+    /// Has changes by hand to take back.
+    pub revert: bool,
+    pub add_subtitle: bool,
+    pub reveal: bool,
+    /// `None`: Quick-Edit can write it now.
+    pub quick_edit: Option<QuickEditRefusal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PathActions {
+    pub path: String,
+    pub actions: FileActions,
+}
+
+/// A kind of work shown running in the bottom bar (D38), besides the remux batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityKind {
+    Analysis,
+    Tmdb,
+    /// Subtitles saved as SRT (D65), all as one part.
+    Subtitles,
+    /// Subtitles synced to the audio (D68), all as one part.
+    Sync,
+    Silero,
+}
+
+/// One kind of work running now.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub kind: ActivityKind,
+    /// Jobs of it that wait or run.
+    pub count: u32,
+    /// The job shown: the running one, else the newest waiting one.
+    pub job: u32,
+    pub queued: bool,
+    pub title: String,
+    pub message: Option<String>,
+    /// 0.0 to 1.0, when known and worth showing.
+    pub progress: Option<f64>,
+    /// The jobs "Cancel" stops; newest first.
+    pub cancel: Vec<u32>,
+}
+
+/// The newest analysis or TMDB lookup that stopped before its end.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StoppedWork {
+    pub job: u32,
+    pub state: JobState,
+    pub error: Option<String>,
+}
+
+/// The newest installation or update of a tool package (D15, D67).
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolJob {
+    pub package: String,
+    pub job: u32,
+    pub title: String,
+    pub state: JobState,
+    pub progress: Option<f64>,
+    pub message: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Everything about running work the window shows (D83, D84).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkView {
     pub files: Vec<WorkFile>,
+    /// What each listed file allows now, in list order.
+    pub actions: Vec<PathActions>,
     /// The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]).
     pub ready: Vec<String>,
-    /// The files Quick-Edit can write now, in list order.
-    pub quick_editable: Vec<String>,
     pub batch: Option<RemuxBatch>,
     /// Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51).
     pub writing: u32,
+    /// The other work running now, in the order the bottom bar shows it.
+    pub activities: Vec<Activity>,
+    /// The newest analysis waits or runs: pending files are being analysed.
+    pub analysing: bool,
+    /// The newest analysis stopped (cancelled, failed, interrupted) while files are left
+    /// unanalysed; `pending` says how many.
+    pub analysis_stopped: Option<StoppedWork>,
+    pub pending: u32,
+    /// The newest TMDB lookup failed or was interrupted (D29).
+    pub tmdb_stopped: Option<StoppedWork>,
+    pub tool_jobs: Vec<ToolJob>,
 }
 
 fn is_active(job: &Job) -> bool {
@@ -152,9 +253,10 @@ pub fn work_view(jobs: &[Job], files: &[LibraryFile]) -> WorkView {
         if remux::ready_for_remux(file, busy) {
             view.ready.push(file.path.clone());
         }
-        if quick_editable(file, busy) {
-            view.quick_editable.push(file.path.clone());
-        }
+        view.actions.push(PathActions {
+            path: file.path.clone(),
+            actions: file_actions(file, busy),
+        });
     }
     // Files taken out of the list ("Clear done") stay done while their last job is kept.
     let listed: std::collections::HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
@@ -181,7 +283,128 @@ pub fn work_view(jobs: &[Job], files: &[LibraryFile]) -> WorkView {
             .count(),
     )
     .unwrap_or(u32::MAX);
+    add_other_work(&mut view, jobs, files);
     view
+}
+
+/// The newest job of `kind`, if any.
+fn newest<'a>(jobs: &'a [Job], kind: &str) -> Option<&'a Job> {
+    jobs.iter()
+        .filter(|job| job.kind == kind)
+        .max_by_key(|job| job.id)
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// One activity for the single newest job of `kind`, while it waits or runs.
+fn single(jobs: &[Job], kind: &str, activity: ActivityKind) -> Option<Activity> {
+    let job = newest(jobs, kind).filter(|job| is_active(job))?;
+    Some(Activity {
+        kind: activity,
+        count: 1,
+        job: job.id,
+        queued: job.state == JobState::Queued,
+        title: job.title.clone(),
+        message: job.message.clone(),
+        progress: job.progress,
+        cancel: vec![job.id],
+    })
+}
+
+/// One activity for every waiting or running job of `kind`, shown by the running one.
+fn grouped(jobs: &[Job], kind: &str, activity: ActivityKind, progress: bool) -> Option<Activity> {
+    let mut active: Vec<&Job> = jobs
+        .iter()
+        .filter(|job| job.kind == kind && is_active(job))
+        .collect();
+    active.sort_by_key(|job| std::cmp::Reverse(job.id));
+    let shown = active
+        .iter()
+        .find(|job| job.state == JobState::Running)
+        .or_else(|| active.first())?;
+    Some(Activity {
+        kind: activity,
+        count: count(active.len()),
+        job: shown.id,
+        queued: shown.state == JobState::Queued,
+        title: shown.title.clone(),
+        message: shown.message.clone(),
+        progress: if progress { shown.progress } else { None },
+        cancel: active.iter().map(|job| job.id).collect(),
+    })
+}
+
+fn stopped(job: &Job) -> StoppedWork {
+    StoppedWork {
+        job: job.id,
+        state: job.state,
+        error: job.error.clone(),
+    }
+}
+
+/// The work besides writing files: what runs (D38), what stopped, the tool installations.
+fn add_other_work(view: &mut WorkView, jobs: &[Job], files: &[LibraryFile]) {
+    view.activities = [
+        single(jobs, analysis::JOB_KIND, ActivityKind::Analysis),
+        single(jobs, tmdb::JOB_KIND, ActivityKind::Tmdb),
+        // Saving has no progress of its own worth showing (D65).
+        grouped(jobs, extract::JOB_KIND, ActivityKind::Subtitles, false),
+        grouped(jobs, sync::JOB_KIND, ActivityKind::Sync, true),
+        single(jobs, python_env::SILERO_JOB_KIND, ActivityKind::Silero),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let analysis = newest(jobs, analysis::JOB_KIND);
+    view.analysing = analysis.is_some_and(is_active);
+    view.pending = count(
+        files
+            .iter()
+            .filter(|f| matches!(f.status, FileStatus::Pending))
+            .count(),
+    );
+    view.analysis_stopped = analysis
+        .filter(|job| {
+            matches!(
+                job.state,
+                JobState::Cancelled | JobState::Failed | JobState::Interrupted
+            )
+        })
+        .filter(|_| view.pending > 0)
+        .map(stopped);
+    view.tmdb_stopped = newest(jobs, tmdb::JOB_KIND)
+        .filter(|job| matches!(job.state, JobState::Failed | JobState::Interrupted))
+        .map(stopped);
+
+    let mut tools: HashMap<&str, &Job> = HashMap::new();
+    for job in jobs.iter().filter(|job| job.kind == tool_install::JOB_KIND) {
+        let Some(package) = job.subject.as_deref() else {
+            continue;
+        };
+        match tools.get(package) {
+            Some(newer) if newer.id > job.id => {}
+            _ => {
+                tools.insert(package, job);
+            }
+        }
+    }
+    let mut tool_jobs: Vec<ToolJob> = tools
+        .into_iter()
+        .map(|(package, job)| ToolJob {
+            package: package.to_owned(),
+            job: job.id,
+            title: job.title.clone(),
+            state: job.state,
+            progress: job.progress,
+            message: job.message.clone(),
+            error: job.error.clone(),
+        })
+        .collect();
+    tool_jobs.sort_by(|a, b| a.package.cmp(&b.package));
+    view.tool_jobs = tool_jobs;
 }
 
 /// A queued or running job wins; then the record of a finished remux; then a failed or
@@ -217,10 +440,29 @@ fn file_work(latest: Option<(&Job, WriteKind)>, record: Option<&Remuxed>) -> Opt
     })
 }
 
-/// Quick-Edit can write the file now: analysed, the proposal allows it (D28), not busy.
-fn quick_editable(file: &LibraryFile, busy: bool) -> bool {
-    !busy
-        && matches!(&file.status, FileStatus::Ready { proposal, .. } if proposal.quick_edit.blocker.is_none())
+/// What `file` allows now (D52): nothing that changes it while it is `busy` with a remux or
+/// Quick-Edit; remux and revert need the analysis, re-analysis a finished one, a missing file
+/// neither takes subtitles nor shows in its folder.
+fn file_actions(file: &LibraryFile, busy: bool) -> FileActions {
+    let ready = matches!(file.status, FileStatus::Ready { .. });
+    let missing = matches!(file.status, FileStatus::Missing);
+    let quick_edit = match &file.status {
+        _ if busy => Some(QuickEditRefusal::Busy),
+        FileStatus::Ready { proposal, .. } => proposal
+            .quick_edit
+            .blocker
+            .map(|blocker| QuickEditRefusal::Blocked { blocker }),
+        _ => Some(QuickEditRefusal::NotAnalysed),
+    };
+    FileActions {
+        remux: ready && !busy,
+        reanalyse: !matches!(file.status, FileStatus::Pending) && !busy,
+        revert: !busy
+            && matches!(&file.status, FileStatus::Ready { proposal, .. } if proposal.edit_count > 0),
+        add_subtitle: !missing && !busy,
+        reveal: !missing,
+        quick_edit,
+    }
 }
 
 /// The remux batch running now; `None` when no remux waits or runs.
@@ -306,6 +548,7 @@ mod tests {
             },
             size: None,
             external: Vec::new(),
+            facts: crate::library::FileFacts::default(),
         }
     }
 
@@ -510,7 +753,175 @@ mod tests {
         // Not "c" (busy), "d" (not analysed) or "e" (done).
         assert_eq!(view.ready, vec!["a", "b"]);
         // Not "b" (the proposal removes tracks) or "c"; a done file can still be edited in place.
-        assert_eq!(view.quick_editable, vec!["a", "e"]);
+        let refusal = |path: &str| {
+            view.actions
+                .iter()
+                .find(|a| a.path == path)
+                .unwrap()
+                .actions
+                .quick_edit
+        };
+        assert_eq!(refusal("a"), None);
+        assert_eq!(refusal("e"), None);
+        assert_eq!(
+            refusal("b"),
+            Some(QuickEditRefusal::Blocked {
+                blocker: QuickEditBlocker::Removed
+            })
+        );
+        assert_eq!(refusal("c"), Some(QuickEditRefusal::Busy));
+        assert_eq!(refusal("d"), Some(QuickEditRefusal::NotAnalysed));
+    }
+
+    /// The cases of the window's `file-menu.test.ts` before D84.
+    #[test]
+    fn each_action_needs_its_state_and_no_remux() {
+        let mut edited = ready("a", None);
+        if let FileStatus::Ready { proposal, .. } = &mut edited.status {
+            proposal.edit_count = 2;
+        }
+        let missing = LibraryFile {
+            status: FileStatus::Missing,
+            ..file("m", None)
+        };
+        let files = [
+            edited.clone(),
+            ready("b", Some(QuickEditBlocker::Removed)),
+            file("c", None),
+            missing,
+        ];
+        let view = work_view(&[], &files);
+        let of = |path: &str| {
+            view.actions
+                .iter()
+                .find(|a| a.path == path)
+                .unwrap()
+                .actions
+                .clone()
+        };
+        let a = of("a");
+        assert!(a.remux && a.reanalyse && a.revert && a.add_subtitle && a.reveal);
+        let b = of("b");
+        assert!(b.remux && b.reanalyse && !b.revert);
+        let c = of("c");
+        // Not analysed yet: no remux, no re-analysis, but a subtitle can wait for the analysis.
+        assert!(!c.remux && !c.reanalyse && !c.revert && c.add_subtitle && c.reveal);
+        let m = of("m");
+        assert!(!m.add_subtitle && !m.reveal && m.reanalyse);
+
+        // While it is remuxed, nothing changes the file; it can still be shown in its folder.
+        let busy = work_view(&[job(1, "a", JobState::Running)], &[edited]);
+        let a = &busy.actions[0].actions;
+        assert!(!a.remux && !a.reanalyse && !a.revert && !a.add_subtitle && a.reveal);
+        assert_eq!(a.quick_edit, Some(QuickEditRefusal::Busy));
+    }
+
+    fn of_kind(id: u32, kind: &str, state: JobState) -> Job {
+        Job {
+            kind: kind.to_owned(),
+            subject: None,
+            title: kind.to_owned(),
+            ..job(id, "", state)
+        }
+    }
+
+    /// The cases of the window's `activity.test.ts` before D84.
+    #[test]
+    fn activities_list_what_runs_in_the_bars_order() {
+        assert!(work_view(&[], &[]).activities.is_empty());
+        let mut analysis = of_kind(8, crate::analysis::JOB_KIND, JobState::Running);
+        analysis.progress = Some(0.25);
+        analysis.message = Some("Analysed 1 of 4 files".to_owned());
+        let jobs = [
+            of_kind(9, tmdb::JOB_KIND, JobState::Queued),
+            analysis,
+            of_kind(5, extract::JOB_KIND, JobState::Queued),
+            of_kind(4, extract::JOB_KIND, JobState::Running),
+            of_kind(3, extract::JOB_KIND, JobState::Succeeded),
+        ];
+        let view = work_view(&jobs, &[]);
+        let kinds: Vec<ActivityKind> = view.activities.iter().map(|a| a.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ActivityKind::Analysis,
+                ActivityKind::Tmdb,
+                ActivityKind::Subtitles
+            ]
+        );
+        assert_eq!(view.activities[0].progress, Some(0.25));
+        assert_eq!(view.activities[0].cancel, vec![8]);
+        assert!(view.activities[1].queued);
+        let saving = &view.activities[2];
+        assert_eq!((saving.count, saving.job, saving.progress), (2, 4, None));
+        assert_eq!(saving.cancel, vec![5, 4]);
+        assert!(view.analysing);
+
+        // Only the newest analysis counts.
+        let jobs = [
+            of_kind(5, crate::analysis::JOB_KIND, JobState::Succeeded),
+            of_kind(4, crate::analysis::JOB_KIND, JobState::Running),
+        ];
+        let view = work_view(&jobs, &[]);
+        assert!(view.activities.is_empty() && !view.analysing);
+        // silero while it waits; nothing once done.
+        let silero = work_view(
+            &[of_kind(6, python_env::SILERO_JOB_KIND, JobState::Queued)],
+            &[],
+        );
+        assert_eq!(silero.activities[0].kind, ActivityKind::Silero);
+        assert!(
+            work_view(
+                &[of_kind(7, python_env::SILERO_JOB_KIND, JobState::Succeeded)],
+                &[]
+            )
+            .activities
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_stopped_analysis_counts_only_while_files_are_left() {
+        let mut failed = of_kind(3, crate::analysis::JOB_KIND, JobState::Failed);
+        failed.error = Some("mkvmerge is missing.".to_owned());
+        let left = work_view(std::slice::from_ref(&failed), &[file("p", None)]);
+        let stopped = left.analysis_stopped.unwrap();
+        assert_eq!((stopped.job, stopped.state), (3, JobState::Failed));
+        assert_eq!(stopped.error.as_deref(), Some("mkvmerge is missing."));
+        assert_eq!(left.pending, 1);
+        // Nothing left to analyse: nothing to tell.
+        assert_eq!(
+            work_view(&[failed], &[ready("a", None)]).analysis_stopped,
+            None
+        );
+        // A TMDB lookup counts when it failed or was interrupted, not when cancelled.
+        let tmdb_failed = work_view(&[of_kind(4, tmdb::JOB_KIND, JobState::Interrupted)], &[]);
+        assert_eq!(tmdb_failed.tmdb_stopped.unwrap().job, 4);
+        let cancelled = work_view(&[of_kind(5, tmdb::JOB_KIND, JobState::Cancelled)], &[]);
+        assert_eq!(cancelled.tmdb_stopped, None);
+    }
+
+    #[test]
+    fn the_newest_installation_of_each_package_is_reported() {
+        let install = |id: u32, package: &str, state: JobState| Job {
+            subject: Some(package.to_owned()),
+            title: format!("Install {package}"),
+            ..of_kind(id, tool_install::JOB_KIND, state)
+        };
+        let view = work_view(
+            &[
+                install(3, "mkvtoolnix", JobState::Failed),
+                install(2, "ffmpeg", JobState::Running),
+                install(1, "mkvtoolnix", JobState::Succeeded),
+            ],
+            &[],
+        );
+        let packages: Vec<(&str, u32)> = view
+            .tool_jobs
+            .iter()
+            .map(|t| (t.package.as_str(), t.job))
+            .collect();
+        assert_eq!(packages, vec![("ffmpeg", 2), ("mkvtoolnix", 3)]);
     }
 
     #[test]

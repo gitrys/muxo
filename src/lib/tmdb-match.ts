@@ -13,12 +13,6 @@ export function tmdbOfFile(file: LibraryFile_Serialize): FileTmdb {
     : { answer: file.seriesTmdb, series: file.series.name };
 }
 
-/** TMDB's match for the file is uncertain and was not chosen by hand: worth a look (ta_01). */
-export function tmdbUncertain(file: LibraryFile_Serialize): boolean {
-  const { answer } = tmdbOfFile(file);
-  return answer !== null && !answer.byHand && answer.found !== null && answer.found.uncertain;
-}
-
 const TYPE_LABEL: Record<TmdbType, string> = { movie: "Movie", tv: "Series" };
 
 /** "Movie" or "Series". */

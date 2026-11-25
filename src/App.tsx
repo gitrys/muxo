@@ -70,7 +70,7 @@ import {
 import { useMouseHistory } from "@/hooks/use-mouse-history";
 import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
-import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
+import { activities, analysisStoppedNotice, tmdbStoppedNotice } from "@/lib/activity";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
@@ -166,10 +166,8 @@ export default function App() {
   const [toolsAnchor, setToolsAnchor] = useState<string | null>(null);
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
-  const analysisJob = latestAnalysis(jobs.jobs);
   // Without the job system (jobs.error) the analysis runs on a thread and cannot be watched.
-  const analysing = isActive(analysisJob) || jobs.error !== null;
-  const pendingCount = files.filter((f) => f.status.status === "pending").length;
+  const analysing = work.view.analysing || jobs.error !== null;
   const remux = useRemux();
   const { openOutputDir } = remux;
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
@@ -189,7 +187,7 @@ export default function App() {
   // The quick filter of the file list (D41).
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
   // Marks in the folder sidebar: in the list, done, already added (D55).
-  const entryStatuses = useMemo(() => sidebarStatus(files, work), [files, work]);
+  const entryStatuses = useMemo(() => sidebarStatus(library.addedSubtitles, work, files), [library.addedSubtitles, work, files]);
   const isLocked = (file: LibraryFile_Serialize) => work.locked(file.path);
   // What the remux button takes: the selected files, else every file the backend calls ready.
   const remuxSelected = selection.ids.size > 1;
@@ -395,8 +393,8 @@ export default function App() {
           },
         },
   );
-  useNotice(analysisStoppedNotice(jobs.jobs, pendingCount, retryJob));
-  useNotice(tmdbStoppedNotice(jobs.jobs, retryJob));
+  useNotice(analysisStoppedNotice(work.view, retryJob));
+  useNotice(tmdbStoppedNotice(work.view, retryJob));
   useNotice(
     tmdb.status?.state === "none" && files.length > 0
       ? {
@@ -745,7 +743,7 @@ export default function App() {
               anchor={toolsAnchor}
               onAnchorShown={() => setToolsAnchor(null)}
               back={back}
-              jobs={jobs.jobs}
+              toolJobs={work.view.toolJobs}
               actionError={jobs.actionError}
               onInstall={(pkg) => void jobs.installTool(pkg)}
               onUpdate={(pkg) => void jobs.updateTool(pkg)}
@@ -762,7 +760,7 @@ export default function App() {
               quickLanguages={quickLanguages}
               onSetOriginal={(language) => library.setOriginalLanguage([...selection.ids], language)}
               onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
-              quickEditCount={work.view.quickEditable.filter((path) => selection.ids.has(path)).length}
+              quickEditCount={[...selection.ids].filter(work.quickEditable).length}
               onQuickEdit={() => void remux.quickEdit([...selection.ids])}
               onRemove={() => void library.removeFiles([...selection.ids])}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
@@ -799,7 +797,7 @@ export default function App() {
           onChooseOutputDir={() => void remux.chooseOutputDir(selected?.path ?? null)}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
-          activities={activities(jobs.jobs, work.view.batch)}
+          activities={activities(work.view)}
           onCancel={(id) => void jobs.cancelJob(id)}
         />
       )}

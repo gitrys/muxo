@@ -35,6 +35,7 @@ function file(
     seriesTmdb: null,
     title: { title: extra.title ?? "", year: null },
     size: null,
+    facts: { needsReview: false, tmdbUncertain: false, original: null },
   };
 }
 
@@ -50,14 +51,14 @@ describe("sidebarStatus", () => {
   });
 
   it("marks listed videos and the done ones", () => {
-    const status = sidebarStatus([file("D:/a.mkv"), file("D:/b.mkv", { remuxed })], view([done("D:/b.mkv")]));
+    const status = sidebarStatus([], view([done("D:/b.mkv")]), [file("D:/a.mkv"), file("D:/b.mkv", { remuxed })]);
     expect(statusText(status, video("D:/a.mkv"))).toBe("In the file list");
     expect(statusText(status, video("D:/b.mkv"))).toBe("Remuxed");
     expect(statusText(status, video("D:/c.mkv"))).toBeNull();
   });
 
   it("keeps a file the backend calls done done after it left the list", () => {
-    const status = sidebarStatus([], view([done("D:/gone.mkv"), done("D:/edited.mkv", true)]));
+    const status = sidebarStatus([], view([done("D:/gone.mkv"), done("D:/edited.mkv", true)]), []);
     expect(statusText(status, video("D:/gone.mkv"))).toBe("Remuxed");
     expect(statusText(status, video("D:/edited.mkv"))).toBe("Edited in place");
   });
@@ -67,18 +68,13 @@ describe("sidebarStatus", () => {
       path: "D:/b.mkv",
       work: { state: "running", job: 5, kind: "remux", progress: null, message: null },
     };
-    const status = sidebarStatus([file("D:/b.mkv", { remuxed })], view([running]));
+    const status = sidebarStatus([], view([running]), [file("D:/b.mkv", { remuxed })]);
     expect(statusText(status, video("D:/b.mkv"))).toBe("In the file list");
   });
 
   it("names every file an added subtitle went to, by its name without case", () => {
-    const status = sidebarStatus(
-      [
-        file("D:/a.mkv", { title: "Film A", added: ["Film.de.srt"] }),
-        file("D:/b.mkv", { added: ["film.DE.srt"] }),
-      ],
-      view([]),
-    );
+    // The backend matched the names (D84, `facts.rs` tests); the sidebar looks the entry up without case.
+    const status = sidebarStatus([{ nameKey: "film.de.srt", titles: ["Film A", "D:/b.mkv"] }], view([]), []);
     expect(statusText(status, { kind: "subtitle", path: "D:/x/FILM.de.srt", name: "FILM.de.srt" })).toBe(
       "Already added to Film A, D:/b.mkv",
     );

@@ -309,6 +309,9 @@ pub struct PackageStatus {
     /// The folder chosen for the package under Settings › Tools (D30); `None` for the automatic
     /// search.
     pub folder: Option<String>,
+    /// The version to update to, from the last update check (D67, D84); `None` without one.
+    /// Filled in by `tool_install::apply_pending_updates`.
+    pub pending_update: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -606,6 +609,7 @@ fn check_package(
         optional: info.optional,
         programs,
         folder: chosen.map(str::to_owned),
+        pending_update: None,
     }
 }
 

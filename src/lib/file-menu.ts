@@ -1,4 +1,4 @@
-import type { LibraryFile_Serialize } from "@/bindings";
+import type { FileActions_Serialize, LibraryFile_Serialize, QuickEditRefusal } from "@/bindings";
 import { QUICK_EDIT_BLOCKER_TEXT } from "./remux-jobs";
 import type { Work } from "./work";
 import type { MultiSelection } from "./selection";
@@ -29,31 +29,38 @@ export type FileMenu = {
   reveal: boolean;
 };
 
+/** The entries, as the backend allows them for each file (D84); only the texts are made here. */
 export function fileMenu(files: LibraryFile_Serialize[], work: Work): FileMenu {
-  const locked = (f: LibraryFile_Serialize) => work.locked(f.path);
+  const allowed = (key: Exclude<keyof FileActions_Serialize, "quickEdit">) =>
+    files.filter((f) => work.actions(f.path)?.[key] === true).map((f) => f.path);
   const single = files.length === 1 ? (files[0] ?? null) : null;
   const quickEdit = files.filter((f) => work.quickEditable(f.path)).map((f) => f.path);
+  const singleActions = single === null ? undefined : work.actions(single.path);
   return {
     single,
     count: files.length,
-    remux: files.filter((f) => f.status.status === "ready" && !locked(f)).map((f) => f.path),
+    remux: allowed("remux"),
     quickEdit,
-    quickEditWhy: quickEdit.length > 0 ? null : quickEditWhy(single, single !== null && locked(single)),
-    reanalyze: files.filter((f) => f.status.status !== "pending" && !locked(f)).map((f) => f.path),
-    revert: files
-      .filter((f) => f.status.status === "ready" && f.status.proposal.editCount > 0 && !locked(f))
-      .map((f) => f.path),
-    addSubtitle: single !== null && single.status.status !== "missing" && !locked(single),
-    reveal: single !== null && single.status.status !== "missing",
+    quickEditWhy: quickEdit.length > 0 ? null : quickEditWhy(single !== null, singleActions?.quickEdit ?? null),
+    reanalyze: allowed("reanalyse"),
+    revert: allowed("revert"),
+    addSubtitle: singleActions?.addSubtitle === true,
+    reveal: singleActions?.reveal === true,
   };
 }
 
-function quickEditWhy(single: LibraryFile_Serialize | null, locked: boolean): string {
-  if (single === null) return "None of these files can be edited in place.";
-  if (locked) return "The file is being remuxed or edited.";
-  if (single.status.status !== "ready") return "The file is not analysed yet.";
-  const blocker = single.status.proposal.quickEdit.blocker;
-  return blocker === null ? "Not possible for this file." : QUICK_EDIT_BLOCKER_TEXT[blocker];
+function quickEditWhy(single: boolean, refusal: QuickEditRefusal | null): string {
+  if (!single) return "None of these files can be edited in place.";
+  switch (refusal?.reason) {
+    case "busy":
+      return "The file is being remuxed or edited.";
+    case "notAnalysed":
+      return "The file is not analysed yet.";
+    case "blocked":
+      return QUICK_EDIT_BLOCKER_TEXT[refusal.blocker];
+    default:
+      return "Not possible for this file.";
+  }
 }
 
 /** " (3)" after an entry that acts on several files; nothing for one. */
