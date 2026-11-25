@@ -1,0 +1,70 @@
+/*
+ * "Nord" colour scheme, after the Nord palette (nordtheme.com, MIT): Polar Night greys, Snow Storm whites,
+ * Frost blues as accent, Aurora colours for meanings and categories. Aurora and Frost are darkened in the
+ * light version and partly lightened in the dark version so they reach the contrast rules
+ * (src/themes/contrast.test.ts); the original values are noted where they differ.
+ * Form: flat (no shadows), slightly rounder corners.
+ */
+.theme-nord {
+  --background: 218 27% 94%;          /* nord6 */
+  --foreground: 220 16% 22%;          /* nord0 */
+  --card: 218 27% 98%;
+  --card-foreground: 220 16% 22%;
+  --popover: 218 27% 98%;
+  --popover-foreground: 220 16% 22%;
+  --primary: 213 40% 40%;             /* nord10 #5E81AC darkened */
+  --primary-foreground: 218 27% 98%;
+  --secondary: 218 27% 90%;           /* nord5 */
+  --secondary-foreground: 220 16% 22%;
+  --muted: 219 28% 88%;               /* nord4 */
+  --muted-foreground: 220 16% 36%;    /* nord3 */
+  --accent: 218 27% 90%;
+  --accent-foreground: 220 16% 22%;
+  --destructive: 354 45% 42%;         /* nord11 darkened */
+  --destructive-foreground: 218 27% 98%;
+  --success: 92 35% 28%;              /* nord14 darkened */
+  --success-foreground: 218 27% 98%;
+  --warning: 32 70% 30%;              /* nord13/nord12 darkened to amber */
+  --warning-foreground: 218 27% 98%;
+  --border: 219 28% 86%;
+  --input: 219 25% 80%;
+  --ring: 213 40% 40%;
+  --radius: 0.6rem;
+  --category-video: 311 25% 45%;      /* nord15 darkened */
+  --category-audio: 179 35% 32%;      /* nord7 darkened */
+  --category-subtitle: 14 55% 44%;    /* nord12 darkened */
+  --shadow-sm: 0 0 #0000;            /* flat; not `none`, see src/index.css */
+  --shadow: 0 0 #0000;
+  --shadow-md: 0 0 0 1px hsl(219 28% 86%);
+  --shadow-lg: 0 0 0 1px hsl(219 28% 86%);
+  --shadow-xl: 0 0 0 1px hsl(219 28% 86%);
+}
+
+.theme-nord.dark {
+  --background: 220 17% 17%;          /* darker than nord0, so cards in nord0 stand out */
+  --foreground: 218 27% 94%;          /* nord6 */
+  --card: 220 16% 22%;                /* nord0 */
+  --card-foreground: 218 27% 94%;
+  --popover: 222 16% 26%;             /* between nord0 and nord1 */
+  --popover-foreground: 218 27% 94%;
+  --primary: 193 45% 69%;             /* nord8, slightly lighter */
+  --primary-foreground: 220 17% 17%;
+  --secondary: 222 16% 28%;           /* nord1 */
+  --secondary-foreground: 218 27% 94%;
+  --muted: 222 16% 28%;               /* nord1 */
+  --muted-foreground: 219 22% 74%;
+  --accent: 220 17% 32%;              /* nord2 */
+  --accent-foreground: 218 27% 94%;
+  --destructive: 354 65% 79%;         /* nord11 lightened */
+  --destructive-foreground: 220 17% 17%;
+  --success: 92 32% 70%;              /* nord14 lightened */
+  --success-foreground: 220 17% 17%;
+  --warning: 40 71% 73%;              /* nord13 */
+  --warning-foreground: 220 17% 17%;
+  --border: 220 17% 28%;
+  --input: 220 16% 34%;
+  --ring: 193 45% 69%;
+  --category-video: 311 25% 70%;      /* nord15 lightened */
+  --category-audio: 179 25% 65%;      /* nord7 */
+  --category-subtitle: 14 51% 68%;    /* nord12 lightened */
+}

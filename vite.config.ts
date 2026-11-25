@@ -29,5 +29,8 @@ export default defineConfig({
 
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
+    // Vitest replaces CSS with an empty string, `?raw` too. The colour scheme tests (src/themes/*.test.ts, D76)
+    // read the scheme files and src/index.css as text, so these pass through.
+    css: { include: [/src[\\/]themes[\\/][\w-]+\.css/, /src[\\/]index\.css/] },
   },
 });

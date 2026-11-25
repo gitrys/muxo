@@ -138,8 +138,8 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
 | 11.1 | Dark und Light | `theme`, `night_mode` | MVP | In 7c: System, Light oder Dark, Standard System; auch die Titelleiste (D32) |
-| 11.2 | Theme-Galerie und eigenes Farbschema | `theme-gallery.tsx`, `custom-theme-settings.tsx`, `scheme-picker.tsx` | Später | |
-| 11.3 | UI-Zoom mit Strg+Mausrad und Zoom-Anzeige | `use-ctrl-wheel-zoom.ts`, `zoom-indicator.tsx` | Später | |
+| 11.2 | Theme-Galerie und eigenes Farbschema | `theme-gallery.tsx`, `custom-theme-settings.tsx`, `scheme-picker.tsx` | Später | Vorgezogen, teils umgesetzt: die zehn Schemas mit Auswahl in Settings › Appearance (D76) und „Custom“ (D77); die Galerie „Preview“ fehlt noch |
+| 11.3 | UI-Zoom mit Strg+Mausrad und Zoom-Anzeige | `use-ctrl-wheel-zoom.ts`, `zoom-indicator.tsx` | Später | Vorgezogen (D78): 70–130 %, Strg + Mausrad, Strg + Plus/Minus/0, „− Wert +“ in Settings › Appearance, Anzeige über dem Kopf |
 | 11.4 | Fenstergröße und -position merken, Mindestgröße | `ui-window-card.tsx`, `window`-Config | MVP | Mindestgröße 800×600 seit dem Grundgerüst; in 7c Größe, Position und „maximiert“ beim Schließen gespeichert, wiederhergestellt nur auf einem vorhandenen Bildschirm (D32) |
 | 11.5 | Übersicht der Tastenkürzel in den Einstellungen | `keyboard-shortcuts-card.tsx` | MVP | Eine Liste für Anzeige und Verhalten, wie in der alten App; in 7c `src/lib/shortcuts.ts`, Seite Settings › Keyboard (D32) |
 | 11.6 | Meldungen in der App (Toasts) mit Fehlertext zum Kopieren | `toast-viewer.tsx`, `toast-copy-text.ts` | MVP | In 7d: Erfolgsmeldungen als Toasts unten rechts (Info verschwindet nach 6 s, Warnung bleibt mit „Copy“), Fehler bleiben an ihrer Stelle mit „Copy“ (D33) |

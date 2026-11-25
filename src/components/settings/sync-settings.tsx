@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { useJobs } from "@/hooks/use-jobs";
 import { describeSilero, latestSileroJob } from "@/lib/subtitle-sync";
+import { SYNC_SETTINGS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
@@ -58,7 +59,8 @@ export function SyncSettings() {
     save({ ...current, options: { ...current.options, [engine]: { ...current.options[engine], [key]: value } } });
 
   return (
-    <SettingsSection title="Sync">
+    // The anchor only once read, so a link waits for the full section (D80).
+    <SettingsSection id={SYNC_SETTINGS} title="Sync">
       <SettingRow
         name="Engine"
         hint="The one “Sync to audio…” starts with; each sync can take another."

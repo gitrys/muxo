@@ -1871,6 +1871,23 @@ fn set_folder_sidebar(
     lock_settings(&settings).set_folder_sidebar(sidebar)
 }
 
+/// The profiles folded in Settings › Profiles, by name.
+#[tauri::command]
+#[specta::specta]
+fn collapsed_profiles(settings: State<'_, SharedSettings>) -> Result<Vec<String>, AppError> {
+    Ok(lock_settings(&settings).collapsed_profiles().to_vec())
+}
+
+/// Saves them; returns them as kept (trimmed, each once).
+#[tauri::command]
+#[specta::specta]
+fn set_collapsed_profiles(
+    settings: State<'_, SharedSettings>,
+    names: Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    lock_settings(&settings).set_collapsed_profiles(names)
+}
+
 /// Runs `work` on a background thread: for anything that touches a disk that may hang.
 async fn run_blocking<T: Send + 'static>(
     what: &str,
@@ -2328,7 +2345,8 @@ fn appearance(settings: State<'_, SharedSettings>) -> Result<Appearance, AppErro
     Ok(lock_settings(&settings).appearance())
 }
 
-/// Saves the look; the theme also goes to the window frame. The page itself switches its colours.
+/// Saves the look; the theme also goes to the window frame, the zoom to the webview (D78). The
+/// page itself switches its colours.
 #[tauri::command]
 #[specta::specta]
 fn set_appearance(
@@ -2338,7 +2356,19 @@ fn set_appearance(
 ) -> Result<Appearance, AppError> {
     let appearance = lock_settings(&settings).set_appearance(appearance)?;
     apply_theme(&app, appearance.theme);
+    apply_zoom(&app, appearance.zoom);
     Ok(appearance)
+}
+
+/// Zooms the whole page to `percent` (D78). Like the theme, a failure leaves the setting saved and
+/// is logged; the page then keeps its size.
+fn apply_zoom(app: &AppHandle, percent: u16) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    if let Err(e) = window.set_zoom(f64::from(percent) / 100.0) {
+        log::warn!("The interface zoom could not be set: {e}");
+    }
 }
 
 /// The label of the one window, as in tauri.conf.json.
@@ -2838,6 +2868,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             open_favorite_folder,
             folder_sidebar,
             set_folder_sidebar,
+            collapsed_profiles,
+            set_collapsed_profiles,
             reveal_file,
             tool_status,
             set_tool_folder,
@@ -3053,6 +3085,8 @@ pub fn run() {
             app.manage::<SharedSshKeys>(Arc::new(SshKeys::new(Arc::new(Keyring))));
             // The window starts hidden (tauri.conf.json): shown here, where it was last (D32).
             apply_theme(handle, settings.appearance().theme);
+            // Before it shows, so it opens at the saved zoom without a jump (D78).
+            apply_zoom(handle, settings.appearance().zoom);
             restore_window(handle, settings.window());
             app.manage::<SharedSettings>(Mutex::new(settings));
             // After the window was put back; move events of that, if they still arrive, only save

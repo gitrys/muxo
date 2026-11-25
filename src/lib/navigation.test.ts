@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import {
+  EMPTY_HISTORY,
+  HISTORY_LIMIT,
+  jumped,
+  lastPlace,
+  placeName,
+  wentBack,
+  wentForward,
+  type Place,
+} from "./navigation";
+
+const file: Place = { tab: "main", view: "files", path: "/a.mkv", trackId: 3, dialog: null };
+const tools: Place = { tab: "main", view: "tools", anchor: null };
+const tmdb: Place = { tab: "settings", page: "tmdb", anchor: "tmdb-key" };
+
+describe("jumps", () => {
+  it("goes back to where a link was followed, and forward to where it went", () => {
+    const history = jumped(EMPTY_HISTORY, file);
+    const back = wentBack(history, tmdb);
+    expect(back?.to).toEqual(file);
+    const forward = back && wentForward(back.history, file);
+    expect(forward?.to).toEqual(tmdb);
+    expect(forward && wentBack(forward.history, tmdb)?.to).toEqual(file);
+  });
+
+  it("goes back step by step through several links", () => {
+    const history = jumped(jumped(EMPTY_HISTORY, file), tools);
+    const first = wentBack(history, tmdb);
+    expect(first?.to).toEqual(tools);
+    expect(first && wentBack(first.history, tools)?.to).toEqual(file);
+  });
+
+  it("drops the way forward when a new link is followed after going back", () => {
+    const back = wentBack(jumped(EMPTY_HISTORY, file), tmdb);
+    expect(back && jumped(back.history, file).forward).toEqual([]);
+  });
+
+  it("has nowhere to go without links followed", () => {
+    expect(wentBack(EMPTY_HISTORY, file)).toBeNull();
+    expect(wentForward(EMPTY_HISTORY, file)).toBeNull();
+  });
+
+  it("keeps only the newest places", () => {
+    let history = EMPTY_HISTORY;
+    for (let i = 0; i < HISTORY_LIMIT + 5; i++) history = jumped(history, { ...file, trackId: i });
+    expect(history.back).toHaveLength(HISTORY_LIMIT);
+    expect(lastPlace(history.back)).toEqual({ ...file, trackId: HISTORY_LIMIT + 4 });
+  });
+});
+
+describe("names of places", () => {
+  const names = (path: string) => (path === "/a.mkv" ? "Alien" : null);
+
+  it("names a file by its title, Main when it is gone or none was open", () => {
+    expect(placeName(file, names)).toBe("Alien");
+    expect(placeName({ ...file, path: "/gone.mkv" }, names)).toBe("Main");
+    expect(placeName({ ...file, path: null }, names)).toBe("Main");
+  });
+
+  it("names the tools and the settings", () => {
+    expect(placeName(tools, names)).toBe("Tools");
+    expect(placeName(tmdb, names)).toBe("Settings");
+  });
+});

@@ -39,13 +39,32 @@ import { useRemuxFinished } from "@/hooks/use-remux-finished";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useServers } from "@/hooks/use-servers";
+import { useZoomInput } from "@/hooks/use-zoom-input";
+import { ZoomIndicator } from "@/components/zoom-indicator";
 import { useTmdb } from "@/hooks/use-tmdb";
 import { useTools } from "@/hooks/use-tools";
 import type { HistoryAction } from "@/lib/history";
 import type { DropPlan } from "@/lib/drop-plan";
 import type { FileFilter } from "@/lib/file-filter";
 import { profileLanguages } from "@/lib/language-dialog";
-import { returnPath, type ReturnPoint } from "@/lib/linked";
+import {
+  EMPTY_HISTORY,
+  jumped,
+  lastPlace,
+  PAGE_HEAD,
+  placeName,
+  SERVER_LIST,
+  SYNC_SETTINGS,
+  TMDB_KEY,
+  toolCard,
+  wentBack,
+  wentForward,
+  type NavHistory,
+  type OpenDialog,
+  type Place,
+} from "@/lib/navigation";
+import { useMouseHistory } from "@/hooks/use-mouse-history";
+import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, isActive, latestAnalysis, tmdbStoppedNotice } from "@/lib/activity";
 import { isRemuxing, latestRemuxJobs, quickEditable, remuxOf, writingJobs } from "@/lib/remux-jobs";
@@ -70,14 +89,14 @@ export default function App() {
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
-  // After a link from a track's reason into the settings: the way back, and the track to show
-  // again once back (D54 addendum).
-  const [returnTo, setReturnTo] = useState<ReturnPoint | null>(null);
+  // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
+  // again once back.
+  const [history, setHistory] = useState<NavHistory>(EMPTY_HISTORY);
   const [reveal, setReveal] = useState<{ path: string; trackId: number } | null>(null);
   const clearReveal = useCallback(() => setReveal(null), []);
   /** A tab chosen by the user (or a drop): the way back of a link no longer applies. */
   const showTab = useCallback((next: AppTab) => {
-    setReturnTo(null);
+    setHistory(EMPTY_HISTORY);
     setTab(next);
   }, []);
   // Files that left the list leave the current file and the selection, in the state itself, not
@@ -132,11 +151,14 @@ export default function App() {
   // The quick choices of the original-language dialog: the saved profiles' languages (D48).
   const quickLanguages = useMemo(() => profileLanguages(rules.saved), [rules.saved]);
   const appearance = useAppearance();
+  const zoomIndicator = useZoomInput(appearance.changeZoom);
   const servers = useServers();
   // Kept here, so the chosen settings page stays when the tab changes.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("profiles");
-  // A section of Settings to scroll to once shown, e.g. from a notice (D46).
+  // A section of Settings to scroll to once shown, e.g. from a notice (D46); a card of the Tools
+  // view likewise (D80).
   const [settingsAnchor, setSettingsAnchor] = useState<string | null>(null);
+  const [toolsAnchor, setToolsAnchor] = useState<string | null>(null);
 
   const selected = files.find((file) => file.path === selectedPath) ?? null;
   const analysisJob = latestAnalysis(jobs.jobs);
@@ -202,16 +224,16 @@ export default function App() {
     cancelJob: (id) => void jobs.cancelJob(id),
     retryJob: (id) => void jobs.retryJob(id),
     revealRemuxed: (path) => void remux.revealRemuxed(path),
-    openTmdbSettings: () => {
-      setSettingsPage("tmdb");
-      setTab("settings");
-    },
-    openSetting: (page, anchor, from) => {
-      setSettingsPage(page);
-      setSettingsAnchor(anchor);
-      setReturnTo(from);
-      setTab("settings");
-    },
+    // From the dialog "Original language" (`dialog`: its files): back opens it again (D80).
+    openTmdbSettings: (dialog) =>
+      jump(
+        { tab: "settings", page: "tmdb", anchor: TMDB_KEY },
+        dialog === undefined ? undefined : fromFile(dialog[0] ?? null, null, { kind: "language", paths: dialog }),
+      ),
+    openSetting: (page, anchor, from) =>
+      jump({ tab: "settings", page, anchor }, fromFile(from.path, from.trackId, null)),
+    openTool: (tool, from) =>
+      jump({ tab: "main", view: "tools", anchor: toolCard(tool) }, fromFile(from.path, from.trackId, null)),
     setOriginal: library.setOriginalLanguage,
     setSeriesOriginal: library.setSeriesOriginalLanguage,
     editTrack: library.editTrack,
@@ -270,19 +292,76 @@ export default function App() {
   }
   useHistoryKeys(tab === "main", (action) => void stepHistory(action));
 
-  /** Back from the settings to the track a link came from, if its file is still listed. */
-  function goBack() {
-    const path = returnPath(
-      returnTo,
-      files.map((file) => file.path),
-    );
-    if (path !== null && returnTo !== null) {
-      changeSelection(path, { ids: new Set(), anchor: path });
-      setReveal({ path, trackId: returnTo.trackId });
-    }
-    setReturnTo(null);
-    setTab("main");
+  // Jumps by a link and the way back and forward (D54 addendum, D80).
+  /** Where the user is now, as a place to come back to. */
+  function currentPlace(): Place {
+    if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
+    if (view === "tools") return { tab: "main", view: "tools", anchor: null };
+    return fromFile(selectedPath, null, null);
   }
+
+  /** The file in Main (with a track to show again, a dialog to open again) as a place. */
+  function fromFile(path: string | null, trackId: number | null, dialog: OpenDialog | null): Place {
+    return { tab: "main", view: "files", path, trackId, dialog };
+  }
+
+  /** Shows a place; a file no longer listed leaves Main as it is, a dialog of it stays closed. */
+  function goTo(place: Place) {
+    if (place.tab === "settings") {
+      setSettingsPage(place.page);
+      setSettingsAnchor(place.anchor);
+      setTab("settings");
+      return;
+    }
+    setTab("main");
+    if (place.view === "tools") {
+      setView("tools");
+      setToolsAnchor(place.anchor);
+      return;
+    }
+    setView("files");
+    const listed = (path: string) => files.some((f) => f.path === path);
+    if (place.path !== null && listed(place.path)) {
+      changeSelection(place.path, { ids: new Set(), anchor: place.path });
+      if (place.trackId !== null) setReveal({ path: place.path, trackId: place.trackId });
+    }
+    const dialog = place.dialog;
+    if (dialog?.kind === "language" && dialog.paths.some(listed)) setLanguageFor(dialog.paths.filter(listed));
+    if (dialog?.kind === "sync" && listed(dialog.path)) setSyncFor({ path: dialog.path, trackId: dialog.trackId });
+  }
+
+  /** Follows a link to `target`; back leads to `from` (by default where the user is now). */
+  function jump(target: Place, from: Place = currentPlace()) {
+    setHistory((h) => jumped(h, from));
+    goTo(target);
+  }
+
+  function goBack() {
+    const step = wentBack(history, currentPlace());
+    if (step === null) return;
+    setHistory(step.history);
+    goTo(step.to);
+  }
+
+  function goForward() {
+    const step = wentForward(history, currentPlace());
+    if (step === null) return;
+    setHistory(step.history);
+    goTo(step.to);
+  }
+
+  useMouseHistory(goBack, goForward);
+  const backTo = lastPlace(history.back);
+  const back =
+    backTo === undefined
+      ? null
+      : {
+          name: placeName(backTo, (path) => {
+            const file = files.find((f) => f.path === path);
+            return file ? file.title.title || file.name : null;
+          }),
+          onBack: goBack,
+        };
 
   // Notices instead of banners, so nothing above the list moves (D38). Each goes by itself once
   // its reason is gone; closed by hand, it comes back only with a new occurrence.
@@ -301,9 +380,11 @@ export default function App() {
           action: {
             label: "Add names",
             run: () => {
-              setSettingsPage(unnamedChannelsFirst ? "track-names" : "duplicates");
-              setSettingsAnchor(unnamedChannelsFirst ? "channel-names" : "subtitle-formats");
-              setTab("settings");
+              jump({
+                tab: "settings",
+                page: unnamedChannelsFirst ? "track-names" : "duplicates",
+                anchor: unnamedChannelsFirst ? "channel-names" : "subtitle-formats",
+              });
               library.dismissNewUnnamed();
             },
           },
@@ -317,10 +398,12 @@ export default function App() {
           key: "tmdb-key",
           text: "Muxo can look up the original language of films and series on TMDB. It needs your own free API key.",
           tone: "info",
-          action: { label: "Add a key", run: fileActions.openTmdbSettings },
+          action: { label: "Add a key", run: () => fileActions.openTmdbSettings() },
         }
       : null,
   );
+  // The card "Show tools" opens the Tools view at (D80).
+  const firstMissing = tools.status?.packages.find((pkg) => !pkg.ready && !pkg.optional)?.package ?? null;
   const missingTools = tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ");
   useNotice(
     missingTools !== ""
@@ -328,7 +411,10 @@ export default function App() {
           key: `tools-${missingTools}`,
           text: `Missing tools: ${missingTools}. Files cannot be analysed or changed completely without them.`,
           tone: "warning",
-          action: { label: "Show tools", run: () => setView("tools") },
+          action: {
+            label: "Show tools",
+            run: () => jump({ tab: "main", view: "tools", anchor: firstMissing ? toolCard(firstMissing) : null }),
+          },
         }
       : null,
   );
@@ -347,7 +433,9 @@ export default function App() {
         </div>
       )}
 
-      <header className="flex min-h-12 items-center gap-3 border-b bg-card px-4">
+      {/* relative: the zoom indicator floats centred over the header (D78). */}
+      <header className="relative flex min-h-12 items-center gap-3 border-b bg-card px-4">
+        <ZoomIndicator {...zoomIndicator} />
         <h1 className="text-base font-bold leading-tight">Muxo</h1>
         {/* From the bindings, so it is there at the first paint and nothing shifts. */}
         <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>
@@ -372,10 +460,7 @@ export default function App() {
           <ServerMenu
             servers={servers}
             writing={writingJobs(jobs.jobs)}
-            onOpenSettings={() => {
-              setSettingsPage("servers");
-              setTab("settings");
-            }}
+            onOpenSettings={() => jump({ tab: "settings", page: "servers", anchor: SERVER_LIST })}
           />
           <ThemeToggle appearance={appearance} />
         </div>
@@ -400,7 +485,18 @@ export default function App() {
           <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
           <span className="select-text">{library.rulesNotice}</span>
           {tab !== "settings" && (
-            <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => setTab("settings")}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto shrink-0"
+              onClick={() =>
+                jump({
+                  tab: "settings",
+                  page: RULE_PAGES.some((p) => p.id === settingsPage) ? settingsPage : RULE_PAGES[0].id,
+                  anchor: PAGE_HEAD,
+                })
+              }
+            >
               Show rules
             </Button>
           )}
@@ -498,6 +594,17 @@ export default function App() {
               trackId={syncFor.trackId}
               subtitleName={syncTrack.external.fileName}
               onCancel={() => setSyncFor(null)}
+              // Back from the tools or the options opens the dialog again (D80).
+              onShowTool={(tool) => {
+                const from = fromFile(syncFor.path, syncFor.trackId, { kind: "sync", ...syncFor });
+                setSyncFor(null);
+                jump({ tab: "main", view: "tools", anchor: toolCard(tool) }, from);
+              }}
+              onOpenOptions={() => {
+                const from = fromFile(syncFor.path, syncFor.trackId, { kind: "sync", ...syncFor });
+                setSyncFor(null);
+                jump({ tab: "settings", page: "subtitle-files", anchor: SYNC_SETTINGS }, from);
+              }}
               onStart={(audioTrackId, engine) => {
                 const target = syncFor;
                 setSyncFor(null);
@@ -554,7 +661,7 @@ export default function App() {
                       quickLanguages,
                       onSetFile: fileActions.setOriginal,
                       onSetSeries: fileActions.setSeriesOriginal,
-                      onOpenTmdbSettings: fileActions.openTmdbSettings,
+                      onOpenTmdbSettings: () => fileActions.openTmdbSettings(languageFor ?? []),
                     }
                   : {
                       kind: "files",
@@ -629,7 +736,7 @@ export default function App() {
               onPage={setSettingsPage}
               anchor={settingsAnchor}
               onAnchorShown={() => setSettingsAnchor(null)}
-              back={returnTo === null ? null : { name: returnTo.name, onBack: goBack }}
+              back={back}
             />
           ) : view === "tools" ? (
             <ToolsPanel
@@ -637,10 +744,10 @@ export default function App() {
               checking={tools.checking}
               error={tools.error}
               onCheck={() => void tools.check()}
-              onOpenSettings={() => {
-                setSettingsPage("tools");
-                setTab("settings");
-              }}
+              onOpenSettings={() => jump({ tab: "settings", page: "tools", anchor: PAGE_HEAD })}
+              anchor={toolsAnchor}
+              onAnchorShown={() => setToolsAnchor(null)}
+              back={back}
               jobs={jobs.jobs}
               actionError={jobs.actionError}
               onInstall={(pkg) => void jobs.installTool(pkg)}
@@ -677,7 +784,7 @@ export default function App() {
               playBlocked={
                 tools.status === null || tools.status.mpv.state.kind === "found"
                   ? null
-                  : "mpv was not found (Settings › Tools)"
+                  : "mpv was not found"
               }
               reveal={reveal !== null && reveal.path === selected?.path ? reveal.trackId : null}
               onRevealed={clearReveal}

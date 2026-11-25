@@ -1,0 +1,62 @@
+/*
+ * "Everforest" colour scheme, after the Everforest palette (github.com/sainnhe/everforest, MIT): warm greenish
+ * greys, green accent, muted aurora-like colours. "OK" uses aqua (blue-green) so it never reads as the accent.
+ * Colours moved in lightness for contrast are marked "original → used".
+ */
+.theme-everforest {
+  --background: 43.8 86.7% 94.1%; /* bg0 */
+  --foreground: 201.2 11.3% 29.6%; /* fg #5c6a72, darker for a clear step to the secondary text */
+  --card: 45 100% 96.9%; /* lighter than bg0 */
+  --card-foreground: 201.2 11.3% 29.6%; /* #434e54 */
+  --popover: 45 100% 96.9%; /* #fffbef */
+  --popover-foreground: 201.2 11.3% 29.6%; /* #434e54 */
+  --primary: 67.5 98.8% 21.3%; /* green, #8da101 → #5e6c01 */
+  --primary-foreground: 45 100% 96.9%; /* #fffbef */
+  --secondary: 51.1 45.8% 88.4%; /* bg2 */
+  --secondary-foreground: 201.2 11.3% 29.6%; /* #434e54 */
+  --muted: 51.1 45.8% 88.4%; /* bg2 */
+  --muted-foreground: 116.3 6.8% 42.7%; /* grey2, #829181 → #667466 */
+  --accent: 50.8 34.2% 85.1%; /* bg3 */
+  --accent-foreground: 201.2 11.3% 29.6%; /* #434e54 */
+  --destructive: 1.1 92.2% 39.7%; /* red, #f85552 → #c30b08 */
+  --destructive-foreground: 45 100% 96.9%; /* #fffbef */
+  --success: 157.4 51.8% 29.1%; /* aqua, #35a77c → #247154 */
+  --success-foreground: 45 100% 96.9%; /* #fffbef */
+  --warning: 43 100% 25.7%; /* yellow, #dfa000 → #835e00 */
+  --warning-foreground: 45 100% 96.9%; /* #fffbef */
+  --border: 50.4 28.7% 82.9%; /* bg4 */
+  --input: 49.7 25.7% 77.8%; /* darker than bg4 */
+  --ring: 67.5 98.8% 21.3%; /* #8da101 */
+  --category-video: 318.8 64.8% 57.3%; /* purple, #df69ba → #d94cac */
+  --category-audio: 201.2 54.5% 47.5%; /* blue, #3a94c5 → #378dbb */
+  --category-subtitle: 25.2 91.2% 44%; /* orange, #f57d26 → #d6600a */
+}
+
+.theme-everforest.dark {
+  --background: 201.8 13.6% 15.9%; /* bg_dim */
+  --foreground: 41 31.8% 74.7%; /* fg */
+  --card: 205.7 13.5% 20.4%; /* bg0 */
+  --card-foreground: 41 31.8% 74.7%; /* #d3c6aa */
+  --popover: 198.8 13.3% 23.5%; /* bg1 */
+  --popover-foreground: 41 31.8% 74.7%; /* #d3c6aa */
+  --primary: 83.4 33.7% 62.7%; /* green */
+  --primary-foreground: 201.8 13.6% 15.9%; /* #232a2e */
+  --secondary: 198.8 11.6% 27.1%; /* bg2 */
+  --secondary-foreground: 41 31.8% 74.7%; /* #d3c6aa */
+  --muted: 198.8 11.6% 27.1%; /* bg2 */
+  --muted-foreground: 135 6.5% 64.9%; /* grey2, #9da9a0 → #a0aba3 */
+  --accent: 201.2 10.7% 31.2%; /* bg3 */
+  --accent-foreground: 41 31.8% 74.7%; /* #d3c6aa */
+  --destructive: 358.8 67.5% 78.3%; /* red, #e67e80 → #eda2a4 */
+  --destructive-foreground: 201.8 13.6% 15.9%; /* #232a2e */
+  --success: 134.8 32.6% 65.3%; /* aqua, #83c092 → #8ac398 */
+  --success-foreground: 201.8 13.6% 15.9%; /* #232a2e */
+  --warning: 39.8 56.1% 67.8%; /* yellow */
+  --warning-foreground: 201.8 13.6% 15.9%; /* #232a2e */
+  --border: 198.8 11.6% 27.1%; /* bg2 */
+  --input: 201.2 10.7% 31.2%; /* bg3 */
+  --ring: 83.4 33.7% 62.7%; /* #a7c080 */
+  --category-video: 331.5 42.7% 72%; /* purple */
+  --category-audio: 172 30.6% 61.6%; /* blue */
+  --category-subtitle: 18.6 69.3% 68%; /* orange */
+}

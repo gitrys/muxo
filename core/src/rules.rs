@@ -43,7 +43,8 @@ impl SubtitleKind {
 #[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
     pub language: LanguageRef,
-    /// The first kept audio track on such a slot becomes the default track.
+    /// The first kept audio track on this slot becomes the default track. At most one audio slot
+    /// of a profile is the default slot (`RuleSet::checked` keeps the first).
     pub default: bool,
 }
 
@@ -52,7 +53,8 @@ pub struct AudioSlot {
 pub struct SubtitleSlot {
     pub language: LanguageRef,
     pub kind: SubtitleKind,
-    /// The first kept subtitle track on such a slot becomes the default track.
+    /// The first kept subtitle track on this slot becomes the default track. At most one
+    /// subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
     pub default: bool,
 }
 
@@ -269,7 +271,9 @@ impl RuleSet {
     /// The rules as the editor sends them or the database holds them, checked: profile names
     /// trimmed, not empty and unique; every language a code `LanguageTag::from_input` accepts, in
     /// canonical form (`ger` becomes `de`). Read JSON bypasses that form, hence the check. A
-    /// profile's `preset` must name a default profile, each at most once.
+    /// profile's `preset` must name a default profile, each at most once. Of several default
+    /// slots of one kind in a profile only the first stays one, as the editor allows (one default
+    /// track per kind, as in the old app).
     pub fn checked(mut self) -> Result<RuleSet, AppError> {
         let known: Vec<String> = RuleSet::default()
             .profiles
@@ -320,6 +324,8 @@ impl RuleSet {
                 }
             }
             profile.original_languages = languages;
+            keep_first_default(profile.audio.iter_mut().map(|s| &mut s.default));
+            keep_first_default(profile.subtitles.iter_mut().map(|s| &mut s.default));
             let slots = profile
                 .audio
                 .iter_mut()
@@ -464,6 +470,17 @@ fn checked_codec_pairs(
         codecs.push(lower);
     }
     Ok(())
+}
+
+/// Leaves only the first set flag set: one default slot per kind in a profile.
+fn keep_first_default<'a>(flags: impl Iterator<Item = &'a mut bool>) {
+    let mut seen = false;
+    for flag in flags {
+        if *flag && seen {
+            *flag = false;
+        }
+        seen |= *flag;
+    }
 }
 
 /// A list of words from the editor: trimmed, duplicates (ignoring case) dropped, the first kept.
@@ -829,6 +846,28 @@ mod tests {
         assert_eq!(rules.language_corrections[0].keywords, ["English", "eng"]);
         // The defaults have nothing to tidy.
         assert_eq!(RuleSet::default().checked().unwrap(), RuleSet::default());
+    }
+
+    #[test]
+    fn the_check_keeps_one_default_slot_per_kind() {
+        let mut rules = RuleSet::default();
+        // English original: audio en (default), de; subtitles en Forced (default), de Forced, …
+        rules.profiles[0].audio[1].default = true;
+        rules.profiles[0].subtitles[2].default = true;
+        rules.profiles[0].subtitles[6].default = true;
+        // German original: no default subtitle slot at all.
+        rules.profiles[1].subtitles[0].default = false;
+        // Stored rules go through the same check when they are read.
+        let stored: RuleSet =
+            serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+        let subtitle_defaults = |p: &Profile| p.subtitles.iter().filter(|s| s.default).count();
+        for rules in [rules.checked().unwrap(), stored.checked().unwrap()] {
+            let english = &rules.profiles[0];
+            assert!(english.audio[0].default && !english.audio[1].default);
+            assert!(english.subtitles[0].default);
+            assert_eq!(subtitle_defaults(english), 1);
+            assert_eq!(subtitle_defaults(&rules.profiles[1]), 0);
+        }
     }
 
     #[test]

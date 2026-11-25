@@ -45,6 +45,7 @@ const SUBTITLE_FOLDER: &str = "subtitle_folder";
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
 const CUE_PANEL_OPEN: &str = "cue_panel_open";
+const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 
 /// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
 /// or a subfolder `_subtitles` next to it.
@@ -118,15 +119,155 @@ pub enum FlagStyle {
     Words,
 }
 
-/// The look of the app (D32).
+/// The colours of the app (D76), each in a light and a dark version. The ids are kebab-case
+/// because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorScheme {
+    #[default]
+    Default,
+    Warm,
+    Nord,
+    Catppuccin,
+    Graphite,
+    HighContrast,
+    Everforest,
+    RosePine,
+    Solarized,
+    TokyoNight,
+}
+
+/// The font of the "Custom" look (D77); the page sets it as `data-font` on `<html>`. Fonts that
+/// come with Windows; where one is missing, the system font shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomFont {
+    #[default]
+    System,
+    SegoeVariable,
+    Arial,
+    Verdana,
+    Tahoma,
+    Trebuchet,
+    Calibri,
+    Bahnschrift,
+    CascadiaMono,
+    Consolas,
+}
+
+/// The corners of the "Custom" look (D77), `data-radius`; `Scheme` keeps those of its base.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomRadius {
+    #[default]
+    Scheme,
+    Square,
+    Slight,
+    Normal,
+    Round,
+}
+
+/// Chips, pills, progress bars and switches of the "Custom" look (D77), `data-pills`: fully
+/// round, or with the corners.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomPills {
+    #[default]
+    Round,
+    Corners,
+}
+
+/// The "Custom" look (D77): the colours of a scheme with an own font and corners. Its values
+/// stay while it is off, so switching back brings them again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomLook {
+    /// Shown instead of `Appearance::scheme`.
+    pub on: bool,
+    pub base: ColorScheme,
+    pub font: CustomFont,
+    pub radius: CustomRadius,
+    pub pills: CustomPills,
+}
+
+/// Interface zoom in percent (D78): the smallest and largest value and the default. Settings,
+/// Ctrl + mouse wheel and Ctrl + plus / minus step by 5 inside these limits (`src/lib/zoom.ts`).
+pub const ZOOM_MIN: u16 = 70;
+pub const ZOOM_MAX: u16 = 130;
+pub const ZOOM_DEFAULT: u16 = 100;
+
+fn default_zoom() -> u16 {
+    ZOOM_DEFAULT
+}
+
+/// The look of the app (D32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: Theme,
+    /// Missing in looks saved before D76, which then show the default colours.
+    #[serde(default)]
+    pub scheme: ColorScheme,
+    /// Missing in looks saved before D77, which then have it off with default values.
+    #[serde(default)]
+    pub custom: CustomLook,
+    /// Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D78). Missing in looks saved
+    /// before, which then show 100 %.
+    #[serde(default = "default_zoom")]
+    pub zoom: u16,
     pub removed_tracks: RemovedTracks,
     /// Missing in looks saved before D42, which then show letters.
     #[serde(default)]
     pub flag_style: FlagStyle,
+    /// What a link opens is framed for a moment (D80). Missing in looks saved before, which then
+    /// have it on.
+    #[serde(default = "default_highlight_links")]
+    pub highlight_links: bool,
+}
+
+fn default_highlight_links() -> bool {
+    true
+}
+
+impl Default for Appearance {
+    fn default() -> Appearance {
+        Appearance {
+            theme: Theme::default(),
+            scheme: ColorScheme::default(),
+            custom: CustomLook::default(),
+            zoom: ZOOM_DEFAULT,
+            removed_tracks: RemovedTracks::default(),
+            flag_style: FlagStyle::default(),
+            highlight_links: default_highlight_links(),
+        }
+    }
+}
+
+impl Appearance {
+    /// The look as saved, or an error for a zoom outside the limits (D78).
+    fn check(self) -> Result<Appearance, AppError> {
+        if (ZOOM_MIN..=ZOOM_MAX).contains(&self.zoom) {
+            Ok(self)
+        } else {
+            Err(AppError::InvalidInput(format!(
+                "The interface zoom is {ZOOM_MIN} to {ZOOM_MAX} %, not {} %.",
+                self.zoom
+            )))
+        }
+    }
+
+    /// A look read back from the database: a zoom outside the limits shows 100 %, the rest
+    /// stays (like TMDB limits out of range, only this value).
+    fn checked_on_load(self) -> Appearance {
+        if self.check().is_ok() {
+            self
+        } else {
+            Appearance {
+                zoom: ZOOM_DEFAULT,
+                ..self
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -150,6 +291,8 @@ pub struct Settings {
     sync: SyncSettings,
     /// The cue list at the right of the Subtitles tab is open (D75); open unless folded in.
     cue_panel_open: bool,
+    /// The profiles folded in Settings › Profiles, by name (profile names are unique).
+    collapsed_profiles: Vec<String>,
 }
 
 impl Settings {
@@ -174,7 +317,9 @@ impl Settings {
         let exclusions = read::<Exclusions>(&db, EXCLUSIONS)?
             .and_then(|lists| lists.checked().ok())
             .unwrap_or_default();
-        let appearance = read::<Appearance>(&db, APPEARANCE)?.unwrap_or_default();
+        let appearance = read::<Appearance>(&db, APPEARANCE)?
+            .map(Appearance::checked_on_load)
+            .unwrap_or_default();
         let window = read::<WindowState>(&db, WINDOW)?;
         let log_level = read::<LogLevel>(&db, LOG_LEVEL)?.unwrap_or_default();
         let sidecar_subtitles = read::<bool>(&db, SIDECAR_SUBTITLES)?.unwrap_or(true);
@@ -191,6 +336,9 @@ impl Settings {
             .unwrap_or_default()
             .checked();
         let cue_panel_open = read::<bool>(&db, CUE_PANEL_OPEN)?.unwrap_or(true);
+        let collapsed_profiles = checked_profile_names(
+            read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
+        );
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -207,6 +355,7 @@ impl Settings {
             hi_rules,
             sync,
             cue_panel_open,
+            collapsed_profiles,
         })
     }
 
@@ -287,6 +436,7 @@ impl Settings {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance) -> Result<Appearance, AppError> {
+        let appearance = appearance.check()?;
         self.write(APPEARANCE, &appearance)?;
         self.appearance = appearance;
         Ok(appearance)
@@ -414,6 +564,19 @@ impl Settings {
         Ok(sidebar)
     }
 
+    /// The profiles folded in Settings › Profiles, by name.
+    pub fn collapsed_profiles(&self) -> &[String] {
+        &self.collapsed_profiles
+    }
+
+    /// Saves them as kept: trimmed, without empty names and doubles (ignoring case).
+    pub fn set_collapsed_profiles(&mut self, names: Vec<String>) -> Result<Vec<String>, AppError> {
+        let names = checked_profile_names(names);
+        self.write(COLLAPSED_PROFILES, &names)?;
+        self.collapsed_profiles = names.clone();
+        Ok(names)
+    }
+
     /// Saves one setting; without a database only the memory changes.
     fn write(&self, key: &str, value: &impl Serialize) -> Result<(), AppError> {
         let Some(db) = &self.db else {
@@ -434,6 +597,18 @@ impl Settings {
 }
 
 /// One saved setting; `None` when it is not there or cannot be read.
+/// Profile names as `RuleSet::checked` keeps them: trimmed, not empty, each once (ignoring case).
+fn checked_profile_names(names: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.trim();
+        if !name.is_empty() && !kept.iter().any(|k| k.to_lowercase() == name.to_lowercase()) {
+            kept.push(name.to_owned());
+        }
+    }
+    kept
+}
+
 fn read<T: DeserializeOwned>(db: &Db, key: &str) -> Result<Option<T>, AppError> {
     let stored: Option<String> = db.read(|c| {
         c.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {

@@ -1,0 +1,62 @@
+/*
+ * "Tokyo Night" colour scheme, after Tokyo Night (github.com/folke/tokyonight.nvim, MIT): Night (dark) and Day
+ * (light), blue accent on deep indigo. Darker and more saturated than Nord. Neutral dark text in the light
+ * version instead of Day's blue text. Colours moved for contrast: "original → used".
+ */
+.theme-tokyo-night {
+  --background: 230 11.1% 89.4%; /* day bg */
+  --foreground: 228.3 25.7% 27.5%; /* neutral dark text */
+  --card: 228 17.2% 94.3%; /* lighter than day bg */
+  --card-foreground: 228.3 25.7% 27.5%; /* #343b58 */
+  --popover: 228 17.2% 94.3%; /* #eeeff3 */
+  --popover-foreground: 228.3 25.7% 27.5%; /* #343b58 */
+  --primary: 214.7 81% 40.7%; /* day blue, #2e7de9 → #145bbc */
+  --primary-foreground: 228 17.2% 94.3%; /* #eeeff3 */
+  --secondary: 230 7.7% 84.7%; /* darker than day bg */
+  --secondary-foreground: 228.3 25.7% 27.5%; /* #343b58 */
+  --muted: 230 7.7% 84.7%; /* darker than day bg */
+  --muted-foreground: 229.7 16.3% 42.2%; /* own */
+  --accent: 233.3 9.9% 82.2%; /* darker than day bg */
+  --accent-foreground: 228.3 25.7% 27.5%; /* #343b58 */
+  --destructive: 342.6 91% 37.3%; /* day red, #f52a65 → #b6093b */
+  --destructive-foreground: 228 17.2% 94.3%; /* #eeeff3 */
+  --success: 89 34.5% 29.6%; /* day green, #587539 → #4c6631 */
+  --success-foreground: 228 17.2% 94.3%; /* #eeeff3 */
+  --warning: 39.8 83.3% 26.6%; /* day yellow #8c6c3e was too brown to read as a warning; more saturated amber, #b07a10 → #7d560b */
+  --warning-foreground: 228 17.2% 94.3%; /* #eeeff3 */
+  --border: 229.1 11.1% 80.6%; /* own */
+  --input: 228.8 12.7% 75.3%; /* own */
+  --ring: 214.7 81% 40.7%; /* #2e7de9 */
+  --category-video: 266 84.9% 63.7%; /* day magenta */
+  --category-audio: 168.3 78.3% 30.8%; /* day teal */
+  --category-subtitle: 31.2 100% 34.7%; /* day orange */
+}
+
+.theme-tokyo-night.dark {
+  --background: 235 18.8% 12.5%; /* night bg */
+  --foreground: 228.7 72.6% 85.7%; /* fg */
+  --card: 229.1 26.2% 16.5%; /* bg_dark */
+  --card-foreground: 228.7 72.6% 85.7%; /* #c0caf5 */
+  --popover: 229.6 24.2% 18.6%; /* storm bg */
+  --popover-foreground: 228.7 72.6% 85.7%; /* #c0caf5 */
+  --primary: 220.8 88.7% 72.4%; /* blue */
+  --primary-foreground: 235 18.8% 12.5%; /* #1a1b26 */
+  --secondary: 228 23.4% 21%; /* bg_highlight */
+  --secondary-foreground: 228.7 72.6% 85.7%; /* #c0caf5 */
+  --muted: 228 23.4% 21%; /* bg_highlight */
+  --muted-foreground: 231.1 20.2% 61.3%; /* dark5, #737aa2 → #888eb0 */
+  --accent: 228.9 24.4% 30.6%; /* fg_gutter */
+  --accent-foreground: 228.7 72.6% 85.7%; /* #c0caf5 */
+  --destructive: 348.8 89% 71.6%; /* red */
+  --destructive-foreground: 235 18.8% 12.5%; /* #1a1b26 */
+  --success: 88.8 50.5% 61.2%; /* green */
+  --success-foreground: 235 18.8% 12.5%; /* #1a1b26 */
+  --warning: 35.5 65.9% 64.3%; /* yellow */
+  --warning-foreground: 235 18.8% 12.5%; /* #1a1b26 */
+  --border: 228 23.4% 21%; /* bg_highlight */
+  --input: 228.9 24.4% 30.6%; /* fg_gutter */
+  --ring: 220.8 88.7% 72.4%; /* #7aa2f7 */
+  --category-video: 261.3 85.3% 78.6%; /* magenta */
+  --category-audio: 170.7 58.2% 65.3%; /* green1 */
+  --category-subtitle: 22.5 100% 69.6%; /* orange */
+}

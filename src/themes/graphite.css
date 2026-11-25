@@ -1,0 +1,67 @@
+/*
+ * "Graphite" colour scheme (own design): near-monochrome greys, one strong orange accent, square corners,
+ * short hard shadows - a sober tool look. Warnings stay yellow so they never read as the accent.
+ */
+.theme-graphite {
+  --background: 0 0% 95%;
+  --foreground: 0 0% 9%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 9%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 9%;
+  --primary: 20 100% 35%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 0 0% 91%;
+  --secondary-foreground: 0 0% 9%;
+  --muted: 0 0% 91%;
+  --muted-foreground: 0 0% 36%;
+  --accent: 0 0% 89%;
+  --accent-foreground: 0 0% 9%;
+  --destructive: 355 75% 42%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 145 60% 27%;
+  --success-foreground: 0 0% 100%;
+  --warning: 45 100% 25%;
+  --warning-foreground: 0 0% 100%;
+  --border: 0 0% 84%;
+  --input: 0 0% 74%;
+  --ring: 20 100% 35%;
+  --radius: 0.25rem;
+  --category-video: 265 50% 50%;
+  --category-audio: 190 70% 30%;
+  --category-subtitle: 335 60% 44%;
+  --shadow-sm: 0 1px 0 0 rgb(0 0 0 / 0.1);
+  --shadow: 0 1px 2px 0 rgb(0 0 0 / 0.16);
+  --shadow-md: 0 2px 4px 0 rgb(0 0 0 / 0.18);
+  --shadow-lg: 0 4px 8px 0 rgb(0 0 0 / 0.22);
+  --shadow-xl: 0 8px 16px 0 rgb(0 0 0 / 0.26);
+}
+
+.theme-graphite.dark {
+  --background: 0 0% 7%;
+  --foreground: 0 0% 93%;
+  --card: 0 0% 10%;
+  --card-foreground: 0 0% 93%;
+  --popover: 0 0% 13%;
+  --popover-foreground: 0 0% 93%;
+  --primary: 25 100% 58%;
+  --primary-foreground: 0 0% 7%;
+  --secondary: 0 0% 16%;
+  --secondary-foreground: 0 0% 93%;
+  --muted: 0 0% 16%;
+  --muted-foreground: 0 0% 66%;
+  --accent: 0 0% 20%;
+  --accent-foreground: 0 0% 93%;
+  --destructive: 0 85% 68%;
+  --destructive-foreground: 0 0% 7%;
+  --success: 140 50% 55%;
+  --success-foreground: 0 0% 7%;
+  --warning: 50 95% 58%;
+  --warning-foreground: 0 0% 7%;
+  --border: 0 0% 19%;
+  --input: 0 0% 26%;
+  --ring: 25 100% 58%;
+  --category-video: 265 70% 76%;
+  --category-audio: 190 60% 55%;
+  --category-subtitle: 335 75% 72%;
+}

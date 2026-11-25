@@ -1,0 +1,62 @@
+/*
+ * "High contrast" colour scheme (own design): pure black/white, strong borders, saturated colours. Text and
+ * meaning colours aim for 7:1 (WCAG AAA) where possible; the test minimum is 4.5:1.
+ */
+.theme-high-contrast {
+  --background: 0 0% 100%;
+  --foreground: 0 0% 0%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 0%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 0%;
+  --primary: 230 100% 33%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 0 0% 90%;
+  --secondary-foreground: 0 0% 0%;
+  --muted: 0 0% 92%;
+  --muted-foreground: 0 0% 22%;
+  --accent: 0 0% 86%;
+  --accent-foreground: 0 0% 0%;
+  --destructive: 0 100% 31%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 130 100% 19%;
+  --success-foreground: 0 0% 100%;
+  --warning: 32 100% 23%;
+  --warning-foreground: 0 0% 100%;
+  --border: 0 0% 35%;
+  --input: 0 0% 25%;
+  --ring: 230 100% 33%;
+  --radius: 0.375rem;
+  --category-video: 275 80% 38%;
+  --category-audio: 185 100% 21%;
+  --category-subtitle: 18 100% 32%;
+}
+
+.theme-high-contrast.dark {
+  --background: 0 0% 0%;
+  --foreground: 0 0% 100%;
+  --card: 0 0% 4%;
+  --card-foreground: 0 0% 100%;
+  --popover: 0 0% 7%;
+  --popover-foreground: 0 0% 100%;
+  --primary: 195 100% 62%;
+  --primary-foreground: 0 0% 0%;
+  --secondary: 0 0% 15%;
+  --secondary-foreground: 0 0% 100%;
+  --muted: 0 0% 14%;
+  --muted-foreground: 0 0% 82%;
+  --accent: 0 0% 22%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 100% 72%;
+  --destructive-foreground: 0 0% 0%;
+  --success: 120 75% 58%;
+  --success-foreground: 0 0% 0%;
+  --warning: 52 100% 58%;
+  --warning-foreground: 0 0% 0%;
+  --border: 0 0% 55%;
+  --input: 0 0% 70%;
+  --ring: 195 100% 62%;
+  --category-video: 285 100% 80%;
+  --category-audio: 170 100% 50%;
+  --category-subtitle: 28 100% 64%;
+}

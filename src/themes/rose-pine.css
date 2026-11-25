@@ -1,0 +1,64 @@
+/*
+ * "Rosé Pine" colour scheme, after the Rosé Pine palette (rosepinetheme.com, MIT): Dawn (light) and main (dark),
+ * rose accent in dark, pine in light (darkened rose would look like the error colour), love/gold for
+ * error/warning. The palette has no green: "OK" uses an own muted green that fits it.
+ * Gold also marks subtitles (categories carry no meaning). Colours moved for contrast: "original → used".
+ */
+.theme-rose-pine {
+  --background: 32.3 56.5% 95.5%; /* dawn base */
+  --foreground: 247.7 19.2% 39.8%; /* dawn text */
+  --card: 35 100% 97.6%; /* dawn surface */
+  --card-foreground: 247.7 19.2% 39.8%; /* #575279 */
+  --popover: 35 100% 97.6%; /* #fffaf3 */
+  --popover-foreground: 247.7 19.2% 39.8%; /* #575279 */
+  --primary: 197.1 53.2% 33.5%; /* dawn pine (rose would be too close to love once darkened) */
+  --primary-foreground: 35 100% 97.6%; /* #fffaf3 */
+  --secondary: 28.2 39.5% 91.6%; /* dawn overlay */
+  --secondary-foreground: 247.7 19.2% 39.8%; /* #575279 */
+  --muted: 28.2 39.5% 91.6%; /* dawn overlay */
+  --muted-foreground: 248 12.2% 48.3%; /* dawn subtle, #797593 → #706c8a */
+  --accent: 10 8.6% 86.3%; /* dawn highlight med */
+  --accent-foreground: 247.7 19.2% 39.8%; /* #575279 */
+  --destructive: 343 35.1% 45.2%; /* dawn love, #b4637a → #9c4b62 */
+  --destructive-foreground: 35 100% 97.6%; /* #fffaf3 */
+  --success: 138.8 26.2% 34.3%; /* own green, #5a9a6e → #416f4f */
+  --success-foreground: 35 100% 97.6%; /* #fffaf3 */
+  --warning: 34.6 81.2% 31.1%; /* dawn gold, #ea9d34 → #90590f */
+  --warning-foreground: 35 100% 97.6%; /* #fffaf3 */
+  --border: 10 8.6% 86.3%; /* dawn highlight med */
+  --input: 315 3.9% 80%; /* dawn highlight high */
+  --ring: 197.1 53.2% 33.5%; /* #286983 */
+  --category-video: 268.1 21.5% 57.1%; /* dawn iris */
+  --category-audio: 189 29.8% 46%; /* dawn foam, #56949f → #528e98 */
+  --category-subtitle: 34.6 81.2% 40.1%; /* dawn gold, #ea9d34 → #b97313 */
+  --radius: 0.625rem;
+}
+
+.theme-rose-pine.dark {
+  --background: 249.2 22% 11.6%; /* base */
+  --foreground: 245.5 50% 91.4%; /* text */
+  --card: 247.1 22.7% 14.7%; /* surface */
+  --card-foreground: 245.5 50% 91.4%; /* #e0def4 */
+  --popover: 247.8 24.7% 18.2%; /* overlay */
+  --popover-foreground: 245.5 50% 91.4%; /* #e0def4 */
+  --primary: 2.4 55.1% 82.5%; /* rose */
+  --primary-foreground: 249.2 22% 11.6%; /* #191724 */
+  --secondary: 247.8 24.7% 18.2%; /* overlay */
+  --secondary-foreground: 245.5 50% 91.4%; /* #e0def4 */
+  --muted: 247.8 24.7% 18.2%; /* overlay */
+  --muted-foreground: 248 15% 60.8%; /* subtle */
+  --accent: 248.6 14.7% 28%; /* highlight med */
+  --accent-foreground: 245.5 50% 91.4%; /* #e0def4 */
+  --destructive: 343.1 75.6% 67.8%; /* love */
+  --destructive-foreground: 249.2 22% 11.6%; /* #191724 */
+  --success: 132.9 31.7% 68.4%; /* own green */
+  --success-foreground: 249.2 22% 11.6%; /* #191724 */
+  --warning: 35 87.6% 71.6%; /* gold */
+  --warning-foreground: 249.2 22% 11.6%; /* #191724 */
+  --border: 247.8 21.1% 21.4%; /* between overlay and highlight med */
+  --input: 248.6 14.7% 28%; /* highlight med */
+  --ring: 2.4 55.1% 82.5%; /* #ebbcba */
+  --category-video: 267.2 57.1% 78%; /* iris */
+  --category-audio: 189 43.5% 72.9%; /* foam */
+  --category-subtitle: 35 87.6% 71.6%; /* gold */
+}

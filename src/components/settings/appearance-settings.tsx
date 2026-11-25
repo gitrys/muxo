@@ -1,7 +1,12 @@
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert, LoaderCircle, Minus, Plus } from "lucide-react";
 import type { FlagStyle, RemovedTracks, Theme } from "@/bindings";
+import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
-import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+import { ZOOM, zoomLimit, type ZoomDirection } from "@/lib/zoom";
+import { DEFAULT_SCHEME, SCHEMES } from "@/themes";
+import { CustomLookSettings } from "./custom-look-settings";
+import { CUSTOM_TILE, SchemePicker } from "./scheme-picker";
+import { SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
@@ -19,7 +24,46 @@ const FLAG_STYLES: { value: FlagStyle; label: string }[] = [
   { value: "words", label: "Words" },
 ];
 
-/** Settings › Appearance (D32): theme, how removed tracks and the flags show, saved on each change. */
+/**
+ * "− 110 % +" (D78, style guide "Stufenschalter"): one step per click, like a wheel notch. At a limit the button
+ * stays focusable (aria-disabled), so the keyboard focus does not drop out when the limit is reached. Clicks while
+ * a step is being saved count on from it (useAppearance.changeZoom).
+ */
+function ZoomStepper({ zoom, onStep }: { zoom: number; onStep: (direction: ZoomDirection) => void }) {
+  const limit = zoomLimit(zoom);
+  const button = (direction: ZoomDirection) => {
+    const blocked = limit === (direction === "in" ? "max" : "min");
+    return (
+      <Button
+        size="icon"
+        variant="ghost"
+        className="size-7 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+        aria-label={direction === "in" ? "Zoom in" : "Zoom out"}
+        title={direction === "in" ? "Zoom in" : "Zoom out"}
+        aria-disabled={blocked}
+        onClick={() => {
+          if (!blocked) onStep(direction);
+        }}
+      >
+        {direction === "in" ? <Plus aria-hidden /> : <Minus aria-hidden />}
+      </Button>
+    );
+  };
+  return (
+    <span role="group" aria-label="Interface zoom" className="inline-flex items-center rounded-lg bg-muted p-0.5">
+      {button("out")}
+      <output aria-live="polite" className="w-14 text-center text-xs font-semibold tabular-nums">
+        {zoom} %
+      </output>
+      {button("in")}
+    </span>
+  );
+}
+
+/**
+ * Settings › Appearance (D32, D76, D77, D78): theme, colour scheme or Custom look, interface zoom, how removed
+ * tracks and the flags show, saved on each change.
+ */
 export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
   const current = appearance.appearance;
   if (current === null) {
@@ -60,6 +104,57 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
           />
         </SettingRow>
         <SettingRow
+          name="Color scheme"
+          hint={
+            current.custom.on
+              ? "Colours of a scheme with your own font and corners."
+              : SCHEMES.find((s) => s.id === current.scheme)?.description
+          }
+          stacked
+          disabled={busy}
+          onReset={
+            current.scheme === DEFAULT_SCHEME && !current.custom.on
+              ? null
+              : () =>
+                  void appearance.save({
+                    ...current,
+                    scheme: DEFAULT_SCHEME,
+                    custom: { ...current.custom, on: false },
+                  })
+          }
+        >
+          {/* Custom keeps its choices while another scheme is chosen (D77). */}
+          <SchemePicker
+            value={current.custom.on ? CUSTOM_TILE : current.scheme}
+            label="Color scheme"
+            dark={appearance.dark}
+            customBase={current.custom.base}
+            disabled={busy}
+            onChange={(choice) =>
+              void appearance.save(
+                choice === CUSTOM_TILE
+                  ? { ...current, custom: { ...current.custom, on: true } }
+                  : { ...current, scheme: choice, custom: { ...current.custom, on: false } },
+              )
+            }
+          />
+        </SettingRow>
+        {current.custom.on && (
+          <CustomLookSettings
+            appearance={current}
+            dark={appearance.dark}
+            busy={busy}
+            save={(next) => void appearance.save(next)}
+          />
+        )}
+        <SettingRow
+          name="Interface zoom"
+          hint={`${ZOOM.min}–${ZOOM.max} %; also Ctrl + mouse wheel, Ctrl + plus / minus, Ctrl + 0 for ${ZOOM.default} %.`}
+          onReset={current.zoom === ZOOM.default ? null : () => void appearance.changeZoom("reset")}
+        >
+          <ZoomStepper zoom={current.zoom} onStep={(direction) => void appearance.changeZoom(direction)} />
+        </SettingRow>
+        <SettingRow
           name="Removed tracks"
           hint="How the track table shows the tracks a remux leaves out; a click on their group shows or hides them."
           disabled={busy}
@@ -93,6 +188,21 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
             label="Flags"
             disabled={busy}
             onChange={(flagStyle) => void appearance.save({ ...current, flagStyle })}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection title="Links">
+        <SettingRow
+          name="Highlight link targets"
+          hint="A link that opens another part of Muxo, such as the “Why” of a track or “Add a key”, frames what it opened for a moment, and the track again on the way back."
+          disabled={busy}
+          onReset={current.highlightLinks ? null : () => void appearance.save({ ...current, highlightLinks: true })}
+        >
+          <Switch
+            checked={current.highlightLinks}
+            label="Highlight link targets"
+            disabled={busy}
+            onChange={(highlightLinks) => void appearance.save({ ...current, highlightLinks })}
           />
         </SettingRow>
       </SettingsSection>

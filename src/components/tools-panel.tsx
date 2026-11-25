@@ -22,8 +22,12 @@ import {
   type ToolsStatus_Serialize,
   type ToolUpdate_Serialize,
 } from "@/bindings";
+import { useEffect } from "react";
+import { BackButton, type BackTarget } from "@/components/back-button";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
+import { keepAtTop, LINKED_FRAME } from "@/lib/linked";
+import { toolCard } from "@/lib/navigation";
 import { describeUpdateCheck, pendingUpdate } from "@/lib/tool-updates";
 import { cn } from "@/lib/utils";
 
@@ -50,7 +54,15 @@ type ToolsPanelProps = JobActions & {
   checkingUpdates: boolean;
   updateError: string | null;
   onCheckUpdates: () => void;
+  /** A card a link opens the view at (`toolCard`), framed for a moment (D80). */
+  anchor?: string | null;
+  onAnchorShown?: () => void;
+  /** After a link was followed: where "Back to …" above the view leads (D80). */
+  back?: BackTarget | null;
 };
+
+/** Frame and scroll margin of a card a link can open (D80). */
+const CARD_LINK = cn("scroll-mt-4 ring-offset-4 ring-offset-background", LINKED_FRAME);
 
 const SOURCE_LABELS: Record<ToolSource, string> = {
   setting: "chosen folder",
@@ -70,15 +82,28 @@ export function ToolsPanel({
   checkingUpdates,
   updateError,
   onCheckUpdates,
+  anchor = null,
+  onAnchorShown,
+  back = null,
   ...jobActions
 }: ToolsPanelProps) {
+  // The card comes once the tools are checked; tried until it is there.
+  useEffect(() => {
+    if (anchor === null) return;
+    const card = document.getElementById(anchor);
+    if (!card) return;
+    keepAtTop(card);
+    onAnchorShown?.();
+  });
   return (
     <section className="flex flex-col gap-4 p-4" aria-labelledby="tools-heading">
+      {/* "Back to …" in the row of the buttons, as high as they are, so nothing moves (D80). */}
       <div className="flex items-center gap-3">
-        <h2 id="tools-heading" className="text-base font-bold">
+        <h2 id="tools-heading" className="mr-auto text-base font-bold">
           Tools
         </h2>
-        <Button size="sm" variant="outline" className="ml-auto" onClick={onCheck} disabled={checking}>
+        {back !== null && <BackButton back={back} />}
+        <Button size="sm" variant="outline" onClick={onCheck} disabled={checking}>
           <RefreshCw className={cn(checking && "animate-spin")} aria-hidden />
           {checking ? "Checking…" : "Check again"}
         </Button>
@@ -137,8 +162,18 @@ export function ToolsPanel({
         <PackageCard key={pkg.package} pkg={pkg} {...jobActions} />
       ))}
       {status &&
-        [status.sevenZip, status.mpv].map((tool) => (
-          <section key={tool.displayName} aria-label={tool.displayName} className="flex flex-col gap-2 rounded-lg border bg-card p-4">
+        (
+          [
+            ["7zip", status.sevenZip],
+            ["mpv", status.mpv],
+          ] as const
+        ).map(([id, tool]) => (
+          <section
+            key={id}
+            id={toolCard(id)}
+            aria-label={tool.displayName}
+            className={cn("flex flex-col gap-2 rounded-lg border bg-card p-4", CARD_LINK)}
+          >
             <h3 className="text-sm font-semibold">{tool.displayName}</h3>
             <OptionalToolCard tool={tool} />
           </section>
@@ -150,7 +185,11 @@ export function ToolsPanel({
 function PackageCard({ pkg, ...jobActions }: { pkg: PackageStatus_Serialize } & JobActions) {
   const headingId = `tools-${pkg.package}`;
   return (
-    <section className="flex flex-col gap-3 rounded-lg border bg-card p-3" aria-labelledby={headingId}>
+    <section
+      id={toolCard(pkg.package)}
+      className={cn("flex flex-col gap-3 rounded-lg border bg-card p-3", CARD_LINK)}
+      aria-labelledby={headingId}
+    >
       <div className="flex items-center gap-2">
         <h3 id={headingId} className="text-sm font-semibold">
           {pkg.displayName}

@@ -4,6 +4,7 @@ import type { TmdbLimits } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import { useTmdbLimits } from "@/hooks/use-tmdb-limits";
+import { TMDB_KEY } from "@/lib/navigation";
 import { FIELD, NumberField, SettingRow, SettingsSection } from "./settings-form";
 
 type Tmdb = ReturnType<typeof useTmdb>;
@@ -29,7 +30,7 @@ export function TmdbSettings({ tmdb }: { tmdb: Tmdb }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection title="API key">
+      <SettingsSection id={TMDB_KEY} title="API key">
         <SettingRow
           name="Status"
           hint={status?.note ?? undefined}

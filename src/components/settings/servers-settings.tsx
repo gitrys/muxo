@@ -3,6 +3,7 @@ import { CircleAlert, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Server, ServerInput, SuspendVia } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useServers } from "@/hooks/use-servers";
+import { SERVER_LIST } from "@/lib/navigation";
 import { dotClass, NEW_SERVER, STATE_LABEL } from "@/lib/servers";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ export function ServersSettings({ servers }: { servers: Servers }) {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <SettingsSection
+        id={SERVER_LIST}
         title="Servers"
         actions={
           <Button size="sm" variant="ghost" disabled={editing !== null} onClick={() => edit("new")}>

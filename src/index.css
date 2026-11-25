@@ -4,15 +4,18 @@
  * Design tokens taken over from MKV Track Worker (../_dev_trackworker/src/index.css and tailwind.config.js),
  * converted to Tailwind 4. Rules for using them: docs/style-guide.md.
  *
- * Left out for now (later features, see docs/feature-inventory.md): further colour schemes and the "Custom"
- * scheme (data-font / data-radius / data-pills), scheme previews and the subtitle-tab animation.
+ * The other colour schemes live in src/themes/ (D76). Left out for now (later features, see
+ * docs/feature-inventory.md): the "Custom" scheme (data-font / data-radius / data-pills) and the subtitle-tab
+ * animation.
  */
 
 /* `dark:` applies below an element with the class `dark`. */
 @custom-variant dark (&:is(.dark *));
 
-/* Colour values as HSL without hsl(), so Tailwind classes can add opacity (bg-primary/15). */
-:root {
+/* Colour values as HSL without hsl(), so Tailwind classes can add opacity (bg-primary/15).
+   Default scheme. `:where(:root)` has no specificity, so `.theme-<id>` on <html> wins whatever the load order;
+   `.theme-default` lets a preview show the default inside another scheme (src/themes/index.ts). */
+:where(:root), .theme-default {
   --background: 0 0% 100%;
   --foreground: 222.2 84% 4.9%;
   --card: 0 0% 100%;
@@ -51,6 +54,17 @@
   --radius: 0.5rem;
   /* Chips, pills, progress bars and switches (rounded-pill). Fully round by default (style guide 5). */
   --radius-pill: 9999px;
+  /* Shadows (style guide 3, form tokens): the Tailwind 3 values. A scheme may set them in its light block only,
+     which applies to both versions. Never `none`: Tailwind puts the shadow in one box-shadow list with the focus
+     ring, and `none` in a list drops the whole list, ring included; `0 0 #0000` shows nothing instead. */
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  /* The system font; font-sans follows it, a font of the Custom look puts its name in front (D77). */
+  --font-sans-system: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
+    "Noto Color Emoji";
 }
 
 .dark {
@@ -130,20 +144,59 @@
   --radius-md: max(0px, calc(var(--radius) - 2px));
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.5);
+
+  /* Shadows follow the scheme like the radius (tokens above). */
+  --shadow-sm: var(--shadow-sm);
+  --shadow: var(--shadow);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-xl: var(--shadow-xl);
 }
 
 /* Fixed values that keep the Tailwind 3 look of the old app. */
 @theme {
   /* Smallest size of the type scale (style guide 4). Font size only; the line height is inherited. */
   --text-2xs: 11px;
-  --font-sans: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
-    "Noto Color Emoji";
+  /* Not inline: font-sans reads var(--font-sans) at run time, so the Custom rules below can change it. */
+  --font-sans: var(--font-sans-system);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  /* Tailwind 4 made shadow-sm larger; this is the Tailwind 3 value. md, lg and xl are unchanged. */
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
 }
 
-/* Its own utility instead of a theme value: the token --radius-pill lives in :root (see above). */
+/*
+ * "Custom" look (D77, style guide 3.3): <html> carries the base scheme's class plus data-font / data-radius /
+ * data-pills; the ids are FONT_OPTIONS, RADIUS_OPTIONS and PILLS_OPTIONS in src/themes/index.ts, one rule each
+ * (src/themes/registry.test.ts). Outside any layer and with specificity (0,2,0), so they win over the scheme
+ * classes (0,1,0) on purpose; the attributes are only there while Custom is on.
+ */
+:root[data-font="segoe-variable"] { --font-sans: "Segoe UI Variable Text", "Segoe UI", var(--font-sans-system); }
+:root[data-font="arial"] { --font-sans: Arial, var(--font-sans-system); }
+:root[data-font="verdana"] { --font-sans: Verdana, var(--font-sans-system); }
+:root[data-font="tahoma"] { --font-sans: Tahoma, var(--font-sans-system); }
+:root[data-font="trebuchet"] { --font-sans: "Trebuchet MS", var(--font-sans-system); }
+:root[data-font="calibri"] { --font-sans: Calibri, var(--font-sans-system); }
+:root[data-font="bahnschrift"] { --font-sans: Bahnschrift, var(--font-sans-system); }
+/* Without Cascadia Mono (Windows 10 without Windows Terminal) Consolas keeps it monospace. */
+:root[data-font="cascadia-mono"] { --font-sans: "Cascadia Mono", Consolas, var(--font-sans-system); }
+:root[data-font="consolas"] { --font-sans: Consolas, var(--font-sans-system); }
+:root[data-radius="square"] { --radius: 0rem; }
+:root[data-radius="slight"] { --radius: 0.25rem; }
+:root[data-radius="normal"] { --radius: 0.5rem; }
+:root[data-radius="round"] { --radius: 0.75rem; }
+:root[data-pills="corners"] { --radius-pill: var(--radius); }
+
+/*
+ * Scheme previews (the tiles in Settings › Appearance) carry their own theme-<id> class and must show that
+ * scheme, not the Custom choices inherited from <html>. No specificity: a scheme that sets one of these tokens
+ * itself still wins. <html> is not inside body, so the app itself is not affected. Hence no other class with
+ * "theme-" in its name.
+ */
+:where(body [class*="theme-"]) {
+  --font-sans: var(--font-sans-system);
+  --radius: 0.5rem;
+  --radius-pill: 9999px;
+}
+
+/* Its own utility instead of a theme value: the token --radius-pill lives in the scheme block (see above). */
 @utility rounded-pill {
   border-radius: var(--radius-pill);
 }

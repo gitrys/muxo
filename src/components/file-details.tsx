@@ -18,7 +18,7 @@ import {
   OriginalLanguageSource,
   SelectionLanguageChip,
 } from "@/components/original-language-dialog";
-import { FileRemuxNotice, QuickEditButton, QuickEditHint, RemuxStateLine } from "@/components/remux-status";
+import { FileRemuxNotice, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
@@ -30,7 +30,9 @@ import { sourceTarget } from "@/lib/reason-source";
 import { isRemuxing, type FileRemux } from "@/lib/remux-jobs";
 import type { HistoryAction } from "@/lib/history";
 import type { ReturnPoint } from "@/lib/linked";
-import type { RulePage } from "@/lib/rule-draft";
+import { HI_RULES } from "@/lib/navigation";
+import type { SettingsPage } from "@/components/settings/settings-view";
+import type { TrackLink } from "@/components/track-table";
 import { cn } from "@/lib/utils";
 
 /** Several files selected: what can be done with all of them. */
@@ -100,9 +102,12 @@ export type FileActions = {
   cancelJob: (id: number) => void;
   retryJob: (id: number) => void;
   revealRemuxed: (path: string) => void;
-  openTmdbSettings: () => void;
-  /** Opens a settings page at a section, from the link behind a reason (D54); `from` is the way back. */
-  openSetting: (page: RulePage, anchor: string, from: ReturnPoint) => void;
+  /** Opens Settings › TMDB; from the dialog "Original language", with its files, to open it again on the way back. */
+  openTmdbSettings: (dialog?: string[]) => void;
+  /** Opens a settings page at a section, from a link at a track (D54, D80); `from` is the way back. */
+  openSetting: (page: SettingsPage, anchor: string, from: ReturnPoint) => void;
+  /** Opens the Tools view at a tool's card (`mpv`, a package), from a link at a track (D80). */
+  openTool: (tool: string, from: ReturnPoint) => void;
   setOriginal: (paths: string[], language: string | null) => Promise<string | null>;
   setSeriesOriginal: (seriesKey: string, language: string | null) => Promise<string | null>;
   editTrack: (path: string, trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
@@ -181,6 +186,12 @@ export function FileDetails({
   const locked = isRemuxing(remux);
   const kept = keptTracks(file);
   const size = formatSize(file.size);
+  /** This file and a track, as the way back from a link at the track. */
+  const returnPoint = (trackId: number): ReturnPoint => ({
+    path: file.path,
+    name: file.title.title || file.name,
+    trackId,
+  });
   // Subtitles go to the open file; videos and folders dropped here go into the list.
   const target = { kind: "file", path: file.path, locked } as const;
   const dropZone = appDropZoneRef({
@@ -272,9 +283,6 @@ export function FileDetails({
           {kept && <span className={INFO_CHIP}>{countsLabel(kept)}</span>}
           {size !== "" && <span className={INFO_CHIP}>{size}</span>}
           <OriginalLanguageSource file={file} />
-          {file.status.status === "ready" && !locked && (
-            <QuickEditHint quickEdit={file.status.proposal.quickEdit} className="ml-auto" />
-          )}
         </div>
         <p className="truncate font-mono text-2xs text-muted-foreground select-text" title={file.path}>
           {file.path}
@@ -292,7 +300,8 @@ export function FileDetails({
           quickLanguages,
           onSetFile: actions.setOriginal,
           onSetSeries: actions.setSeriesOriginal,
-          onOpenTmdbSettings: actions.openTmdbSettings,
+          // Back from the settings opens the dialog again (D80).
+          onOpenTmdbSettings: () => actions.openTmdbSettings([file.path]),
         }}
       />
       {file.notice && (
@@ -330,12 +339,11 @@ export function FileDetails({
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
           if (target.kind === "originalLanguage") setLanguageOpen(true);
-          else
-            actions.openSetting(target.page, target.anchor, {
-              path: file.path,
-              name: file.title.title || file.name,
-              trackId,
-            });
+          else actions.openSetting(target.page, target.anchor, returnPoint(trackId));
+        }}
+        onLink={(link, trackId) => {
+          if (link === "mpv") actions.openTool("mpv", returnPoint(trackId));
+          else actions.openSetting("subtitle-files", HI_RULES, returnPoint(trackId));
         }}
         reveal={reveal}
         onRevealed={onRevealed}
@@ -364,6 +372,7 @@ type FileContentProps = {
   onSync: (trackId: number) => void;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
+  onLink: (link: TrackLink, trackId: number) => void;
   reveal: number | null;
   onRevealed: () => void;
 };
@@ -386,6 +395,7 @@ function FileContent({
   onSync,
   onRemoveExternal,
   onOpenSource,
+  onLink,
   reveal,
   onRevealed,
 }: FileContentProps) {
@@ -448,6 +458,7 @@ function FileContent({
           playBlocked={playBlocked}
           onExtract={onExtract}
           onSync={onSync}
+          onLink={onLink}
           locked={locked}
           removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}

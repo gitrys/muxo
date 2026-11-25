@@ -1,13 +1,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import { applyTheme, cachedTheme } from "./lib/theme";
+import { applyLook, applyTheme, cachedLook, cachedTheme } from "./lib/theme";
 import "./index.css";
 
-// The first paint in the theme of the last start. Following the system is left to useAppearance,
-// which takes over with the setting (D32), so this paint keeps no listener.
+// The first paint in the theme and look of the last start. Following the system is left to
+// useAppearance, which takes over with the setting (D32, D76, D77), so this paint keeps no listener.
 const stopFollowing = applyTheme(cachedTheme());
 stopFollowing();
+applyLook(cachedLook());
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element in index.html");

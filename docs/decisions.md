@@ -483,6 +483,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die gespeicherten Änderungen des Nutzers bleiben nach dem Schreiben stehen; die Datei hat dann dieselben Werte, Quick-Edit meldet „nothing to change“.
   - Getestet an Fixture-Kopien: geschriebene Werte mit `mkvmerge -J` zurückgelesen, abweichende und blockierte Dateien bleiben Byte für Byte gleich, eine schreibgeschützte Datei meldet den Fehler von mkvpropedit, Job mit Neuanalyse und Markierung, gegenseitiger Ausschluss mit dem Remux.
 - **Nachtrag 2026-11-24 (#8, ta_01 Punkt 6):** Ist Quick-Edit gesperrt, steht der Grund nicht nur im `title` des Knopfs, sondern sichtbar in der Chip-Zeile der Details rechts unter den Knöpfen („Edit in place: Tracks are removed, which needs a remux.“, `QuickEditHint`). Die Knopfzeile bleibt, wie sie ist (D38); im Remux entfällt der Hinweis, dort sagt der Remux-Hinweis, warum alles gesperrt ist. Die alte App blendete den Knopf aus, ohne Grund.
+- **Nachtrag 2026-11-25 (löst den vorigen ab, Wunsch des Nutzers):** Die Zeile unter den Knöpfen entfällt; der ausgegraute Knopf sagt genug, der Grund steht im Tooltip. Damit der Tooltip erscheint, ist der Knopf bei einem Grund aus dem Vorschlag nur `aria-disabled` (halb durchsichtig, kein Hover-Hintergrund, Klick ohne Wirkung, per Tastatur erreichbar, Screenreader: „not possible“ und der Grund) statt `disabled`: `Button` hat `disabled:pointer-events-none`, ein gesperrter Knopf bekam also nie den Zeiger und zeigte seinen `title` nie, darum gab es die Zeile überhaupt. Während eines Remux bleibt er echt gesperrt, wie alle Knöpfe der Datei.
 
 ## D29 – Originalsprache von TMDB (MVP 6a)
 
@@ -1121,3 +1122,90 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Gesteuertes mpv** (Wahl des Nutzers, wie die alte App): mpv mit `--input-ipc-server` (D64 bleibt für den Play-Knopf der Spurtabelle unverändert). `platform::mpv_command` schickt einen JSON-Befehl und liest die Antwort mit derselben `request_id` (Zeitlimit 3 s über einen Lese-Thread, weil eine Named Pipe ohne `unsafe` kein Lese-Zeitlimit hat); „niemand hört zu“ ist `Ok(None)`. Kanal: Windows Named Pipe `\\.\pipe\muxo-mpv-<pid>` (`[VERIFIED]` mit `std::fs::OpenOptions`, ohne `unsafe`, mpv 0.42), sonst ein Socket im Temp-Ordner des Systems (Abweichung vom Plan: nicht im Datenordner, weil Socket-Pfade auf etwa 108 Zeichen begrenzt sind; unter Linux noch nicht geprüft). `preview::play_at`: Zeigt Muxos mpv noch dieselbe Datei mit derselben Spur, springt es (`seek … absolute`, `pause` aus); sonst wird es beendet (`quit`) und ein neues startet mit `--start`. mpv meldet seinen Pfad normalisiert (`[VERIFIED]`: `..` aufgelöst, `\`), deshalb vergleicht Muxo beide Pfade über `canonicalize`. Was gerade läuft, merkt sich die App-Schicht (`CueMpv`).
 - **Commands:** `subtitle_cues`, `hi_preview_of`, `hi_change_counts`, `play_subtitle_at`.
 - **Tests:** `core/tests/mpv_ipc.rs` mit echtem mpv ohne Fenster (`--vo=null --ao=null`): Antwort, Sprung, abgelehnter Befehl, `play_at` springt im laufenden mpv statt neu zu starten, nach `quit` „niemand hört zu“ (braucht mpv und mkvmerge); `preview.rs`: Argumente mit `--start` und `--input-ipc-server`; `subtitles::cues`: Zeilen, Vorschau = Entfernen; Frontend: Markierung, Filter. Der Neustart-Zweig öffnet ein Fenster und bleibt dem Handtest.
+
+## D76 – Farbschemas der alten App (Issue #17 Teil 1, Inventar 11.2)
+
+*2026-11-24*
+
+- **Entscheidung:**
+  - **Zehn Schemas** wie in der alten App: Default, Warm, Nord, Catppuccin, Graphite, High contrast, Everforest, Rosé Pine, Solarized, Tokyo Night, je hell und dunkel. Die CSS-Dateien kommen unverändert nach `src/themes/` (Ausnahme Nord, siehe unten), die Liste mit Name und Beschreibung steht in `src/themes/index.ts`. Hell/Dunkel bleibt getrennt davon wie in D32 (System, Light, Dark; die alte App kannte kein System).
+  - **Gespeichert** als Feld `scheme` der Darstellung (`Appearance`, Schlüssel `appearance`), ein Enum `ColorScheme` mit IDs in kebab-case, die die Seite direkt als Klasse `theme-<id>` nutzt. Kein neuer Command, `set_appearance` nimmt es mit. Ohne Feld (gespeichert vor D76) gilt Default. Eine unbekannte ID (von einer neueren Version) macht die gespeicherte Darstellung unlesbar und damit zum Standard, wie schon ein unbekanntes `theme`.
+  - **Anwenden:** `use-appearance.ts` setzt die Klasse am `<html>`; für den ersten Anstrich merkt sich die Seite das Schema in `localStorage` (`muxo-scheme`), wie das Theme (D32). Eine Startfarbe je Schema wie in der alten App (`STARTUP_BACKGROUNDS`) braucht Muxo nicht: das Fenster startet unsichtbar (D32).
+  - **Auswahl:** Settings › Appearance › „Color scheme“ unter „Theme“, Kacheln mit drei Farbstreifen (Grund, Karte, Akzent) in der gerade sichtbaren Fassung, Häkchen an der gewählten, Beschreibung als Hinweis, „Reset“ auf Default. Radio-Gruppe wie der Segment-Umschalter, die Pfeiltasten wechseln.
+  - **Standard-Schema** in `src/index.css` als `:where(:root), .theme-default`: ohne Spezifität gewinnt jede Schema-Klasse unabhängig von der Ladereihenfolge (in der alten App zeigte ein schlichtes `:root` sonst in jedem hellen Schema die Standardfarben); `.theme-default` lässt eine Vorschau das Standard-Schema in einem anderen zeigen.
+  - **Schatten als Token** wie `--radius`: `--shadow-sm` … `--shadow-xl` stehen im Schema-Block, `@theme inline` verweist darauf. Vorher standen sie fest im `@theme`-Block (D11); Graphite, Catppuccin und Nord haben eigene. Die Standardwerte sind die bisherigen.
+  - **Nord ohne `none`:** `[VERIFIED]` im gebauten CSS stehen Schatten und Fokusring in derselben `box-shadow`-Liste (`.shadow-sm{--tw-shadow:var(--shadow-sm);box-shadow:…var(--tw-ring-shadow), var(--tw-shadow)}`). `none` in einer Liste macht sie ungültig, mit Nords `--shadow-sm: none` verschwände der Fokusring z. B. am gewählten Segment. Nord nimmt `0 0 #0000` (sieht gleich aus).
+- **Begründung:** Wunsch des Nutzers: dieselbe Auswahl wie in der alten App. Ein Enum statt freiem Text hält die IDs im Backend, in `bindings.ts` und in `src/themes/index.ts` gleich (`Record<ColorScheme, …>`, ein fehlender Eintrag scheitert am Typecheck). `#[serde(other)]` für unbekannte IDs wurde verworfen: `tauri-specta` macht daraus getrennte Typen für Lesen und Schreiben, der Lesetyp wird zu `string`.
+- **Folgen:**
+  - Tests: `src/themes/registry.test.ts` (jede Datei vollständig, Form-Tokens nur im hellen Block, kein Schatten `none`, `:root` nur in `:where()`), `src/themes/contrast.test.ts` (alle Paare des Style-Guides für jedes Schema, hell und dunkel), Rust: Speichern und Laden, alte Darstellung ohne Feld, unbekannte ID.
+  - Die Tests lesen das CSS über Vite (`import.meta.glob` mit `?raw`), weil `src/` keine Node-Typen hat. `[VERIFIED]` Vitest ersetzt CSS sonst auch mit `?raw` durch einen leeren String; `test.css.include` in `vite.config.ts` lässt die Schema-Dateien und `src/index.css` durch.
+  - Style-Guide Abschnitt 3 beschreibt jetzt Muxo (Pfade, Backend-Variante, Tests).
+  - Noch offen in #17: „Custom“ (Farbbasis, Schrift, Ecken, Pillen; Teil 2), Zoom (Teil 3) und die Galerie „Preview“ der alten App, die alle Bausteine in jedem Schema zeigt.
+
+## D77 – Schema „Custom“: Farbbasis, Schrift, Ecken, Pillen (Issue #17 Teil 2, Inventar 11.2)
+
+*2026-11-24*
+
+- **Entscheidung:**
+  - **Wie in der alten App:** die Farben eines der zehn Schemas (D76) mit eigener Schrift (System, Segoe UI Variable, Arial, Verdana, Tahoma, Trebuchet MS, Calibri, Bahnschrift, Cascadia Mono, Consolas), Ecken (As scheme, Square, Slight, Normal, Round) und Pillen (Round, Like corners). Letzte Kachel „Custom“ in „Color scheme“, mit den Streifen der Farbbasis; ist sie gewählt, folgen die Zeilen Base colours, Font (natives Auswahlfeld, jede Option in ihrer Schrift), Corners (Kacheln mit Eck-Vorschau) und Chips and pills, je mit Punkt und „Reset“.
+  - **Gespeichert** als Feld `custom: CustomLook { on, base, font, radius, pills }` der Darstellung, Enums mit kebab-case-IDs. `scheme` bleibt daneben die Wahl unter den zehn; mit `on` zeigt die App `custom.base`. Die Werte bleiben, wenn ein anderes Schema gewählt wird, wie in der alten App; zusätzlich bleibt auch das zuletzt gewählte Schema, wenn Custom an ist. Keine Variante „custom“ in `ColorScheme`, weil dessen IDs CSS-Klassen sind. Kein neuer Command. Ohne Feld (vor D77) ist Custom aus; ein unbekannter Wert macht die Darstellung zum Standard (wie D76).
+  - **IDs der Ecken** nach den Bezeichnungen (`scheme`, `square`, `slight`, `normal`, `round`) statt `none/small/medium/large` der alten App; eine Rust-Variante `None` läse sich wie `Option::None`. Muxo übernimmt keine Einstellungen der alten App.
+  - **Anwenden:** `resolveLook` macht aus der Darstellung Schema plus `data-font`/`data-radius`/`data-pills` (nur für Wahl, die etwas ändert), `applyLookTo` setzt Klasse und Attribute und entfernt übrige. Der Zwischenspeicher für den ersten Anstrich heißt jetzt `muxo-look` (JSON) statt `muxo-scheme` (D76 war noch nicht gemergt), `parseLook` prüft ihn Feld für Feld.
+  - **Schrift als Token:** `--font-sans` im `@theme`-Block ist jetzt `var(--font-sans-system)`, ein neues Token im Standard-Block. `[VERIFIED]` im gebauten CSS: `.font-sans{font-family:var(--font-sans)}` und `--default-font-family:var(--font-sans)`, Tailwinds Wert steht in `@layer theme`; die Custom-Regeln und die Abschirmung der Vorschauen stehen außerhalb jedes Layers (geprüft mit einem Skript über das gebaute CSS).
+  - **Schriften unter Linux:** dieselbe Liste; dort fehlen die Windows-Schriften meist, die App zeigt dann die Systemschrift (Hinweis an der Zeile). Die Option heißt „System“ statt „System (Segoe UI)“.
+- **Begründung:** Wunsch des Nutzers: dieselben Möglichkeiten wie in der alten App. `on` statt eines Schemas „custom“ hält `ColorScheme` frei von einem Wert, der keine Datei hat.
+- **Folgen:**
+  - Tests: `src/themes/look.test.ts` (Auflösung, Zwischenspeicher, Attribute setzen und entfernen, ohne DOM mit kleinem Ersatzobjekt), `registry.test.ts` (eine Regel je ID und keine sonst, gleiche Werte wie die Vorschau, `:root[data-…]` als einzige Ausnahme von `:where(:root)`), Rust: Speichern und Laden, alter Stand, unbekannte Schrift.
+  - `TilePicker` (Kacheln mit Vorschau) dient für Schemas und Ecken; `SchemePicker` baut darauf auf.
+  - Style-Guide 3.3 beschreibt jetzt Muxo.
+  - Noch offen in #17: Zoom (Teil 3) und die Galerie „Preview“.
+
+## D78 – Zoom der Oberfläche (Issue #17 Teil 3, Inventar 11.3)
+
+*2026-11-25*
+
+- **Entscheidung:**
+  - **70 bis 130 %** in Schritten von 5, Standard 100 (die alte App: 70–150; auf Wunsch des Nutzers bis 130, darüber wurde es zu groß). Gespeichert als `zoom` der Darstellung; ohne Feld (vor D78) 100. `set_appearance` lehnt Werte außerhalb mit Meldung ab und speichert nichts; ein Wert außerhalb in der Datenbank (von Hand, oder Grenzen später enger) zeigt beim Laden 100, der Rest der Darstellung bleibt (wie bei den TMDB-Grenzen, nur dieser Wert).
+  - **Das Backend wendet ihn an:** `WebviewWindow::set_zoom` beim Speichern und beim Start, bevor das Fenster sichtbar wird (es startet unsichtbar, D32), so öffnet es ohne Sprung im gespeicherten Zoom. Scheitert `set_zoom`, bleibt die Einstellung gespeichert, die Warnung steht im Log (wie beim Theme der Titelleiste).
+  - **Bedienung:** Strg + Mausrad (ein Rastschritt eine Stufe, kleine Touchpad-Bewegungen summiert, Logik der alten App), **Strg + Plus / Minus / 0** (0 = 100 %; neue Tastenkürzel mit Zustimmung des Nutzers: in Desktop-Apps üblich, ohne Maus sonst nur über die Settings erreichbar) und in Settings › Appearance „− 110 % +“ mit „Reset“ (**Stufenschalter** statt des Reglers der alten App, auf Wunsch des Nutzers: 13 Stufen auf einem schmalen Regler sind fummelig, ein Klick ist eine Stufe wie am Mausrad). Die Tasten wirken überall, auch in Textfeldern (dort ohne andere Bedeutung), nach `event.key`, also Hauptfeld und Ziffernblock, `=` auch (Plus ohne Umschalt auf US-Tastatur), mit Alt nie (AltGr). Settings › Keyboard zeigt sie unter „Whole app“.
+  - **Anzeige** bei Mausrad und Tasten: „Zoom 110 %“ mittig über dem Kopf der App, an der Grenze mit „(max)“/„(min)“, nach 1,5 s ausgeblendet, `role="status"` (Style-Guide „Kurzanzeige“).
+  - **Schnelle Schritte:** `changeZoom` in `use-appearance.ts` merkt sich den zuletzt angeforderten Wert, bis die Antwort des Backends ihn zeigt; so gehen zwei schnelle Rastschritte zwei Stufen weiter statt zweimal dieselbe. Lehnt das Backend ab, gilt wieder der gezeigte Wert.
+  - `[VERIFIED]` In wry 0.57.3 ist `zoom_hotkeys_enabled` standardmäßig aus, WebView2 zoomt also nicht selbst (`SetIsZoomControlEnabled(false)`); Muxo behandelt Rad und Tasten allein.
+- **Begründung:** Inventar 11.3 und Wunsch des Nutzers.
+- **Folgen:**
+  - Die Grenzen stehen in Rust (`ZOOM_MIN`/`ZOOM_MAX`/`ZOOM_DEFAULT`) und in `src/lib/zoom.ts`; `zoom.test.ts` liest `core/src/settings.rs` und vergleicht, `tauri-specta` exportiert keine Konstanten.
+  - Tests: Rust (speichern und laden, Grenzen beim Speichern, Wert außerhalb beim Laden, alter Stand), `zoom.test.ts` (Stufen und Raster, Grenzen, Tasten, Mausrad mit Pause und Richtungswechsel). Ob `set_zoom` unter WSLg wirkt, ist noch nicht geprüft.
+  - Style-Guide: „Stufenschalter“ neu, „Kurzanzeige“ mit Muxo-Pfaden, Segment-Umschalter nennt 130 % als größten Zoom.
+  - Damit ist #17 bis auf die Galerie „Preview“ der alten App umgesetzt.
+
+## D79 – Settings scrollen getrennt, Profile als Klappkarten, ein Default-Slot
+
+*2026-11-25*
+
+- **Entscheidung:**
+  - **Getrenntes Scrollen:** In Settings scrollen die Navigation links und die Seite rechts je für sich (`settings-view.tsx`); die Speicherleiste der Regelseiten steht fest unter der Seite statt `sticky`. Vorher scrollten beide als ein Block in `<main>`, die Navigation lief beim Scrollen einer langen Seite mit weg.
+  - **Profil als Klappkarte:** Jedes Profil ist eine eigene Karte mit dem Kopf in der Karte: Klappknopf, Nummer, Name in Überschriftgröße (`text-base font-semibold`), „Fallback“, Änderungspunkt, Reset und Verschieben/Entfernen. Vorher stand der Name als kleines Feld in der grauen Abschnittszeile über der Karte und wirkte wie eine Unterschrift. Zugeklappt fasst der Kopf das Profil in einer Zeile zusammen (Sprachen · Audio mit Default · Zahl der Untertitel-Slots mit Default, `profileSummary`). Über der Liste „Collapse all“ / „Expand all“.
+  - **Klappzustand bleibt:** gespeichert im Backend unter `collapsed_profiles`, als Liste der Profilnamen (Namen sind eindeutig, D22), über Seiten- und Tabwechsel und Neustarts. Ein umbenanntes, zugeklapptes Profil bleibt zugeklappt; Namen gelöschter Profile fallen beim nächsten Umklappen heraus. Ein Link aus dem „Why“ einer Spur (D54) auf ein zugeklapptes Profil klappt es auf. Der Klappzustand ist Ansicht, kein Teil der Regeln: er macht keine Vorschläge neu und zählt nicht als ungespeicherte Änderung.
+  - **Ein Default-Slot pro Art:** Ein Häkchen „Default“ nimmt es den anderen Audio- bzw. Untertitel-Slots desselben Profils (`withDefaultSlot`); keins bleibt möglich (dann setzt das Profil keinen Default dieser Art). `RuleSet::checked` behält beim Laden und Speichern nur den ersten Default-Slot je Art.
+- **Begründung:** Wunsch des Nutzers; die alte App erlaubte ebenso genau einen Default je Art (`ensureExclusiveDefaults`). Mehrere Default-Slots ergaben schon vorher nur einen Default-Track (der erste behaltene auf irgendeinem Default-Slot), die Häkchen versprachen aber mehr.
+- **Folgen:**
+  - Gespeicherte Regeln mit mehreren Default-Slots einer Art behalten nur den ersten. Fand dieser Slot keinen Track, wurde bisher ein Track des nächsten Default-Slots Default, jetzt keiner. Die Standardregeln haben je Art genau einen Default-Slot und ändern sich nicht.
+  - Tests: Rust (`the_check_keeps_one_default_slot_per_kind`, auch über gespeichertes JSON; `folded_profiles_are_tidied_and_survive_a_restart`), `rule-draft.test.ts` (Default exklusiv, Klappen, Umbenennen, Zusammenfassung).
+  - Style-Guide: „Klappkarte“ neu.
+
+## D80 – Sprünge mit Rückweg, Maus Zurück/Vor, Rahmen für jedes Ziel, neue Links
+
+*2026-11-25*
+
+- **Entscheidung:**
+  - **Ein Weg für alle Sprünge:** Jeder Link in einen anderen Teil der App geht über `jump` in `App.tsx` (vorher setzten neun Stellen Seite und Tab je für sich). Ein Ort (`Place`, `src/lib/navigation.ts`) ist eine Settings-Seite mit Abschnitt, die Tools-Ansicht mit Karte, oder die Datei in Main mit Spur und offenem Dialog. Der Verlauf hat Zurück und Vor wie ein Browser (ein neuer Sprung nimmt das Vor), höchstens 20 Orte.
+  - **Zurück:** „Back to …“ in der Kopfzeile der Settings-Seite und der Tools-Ansicht, rechts neben dem Titel (Nachtrag auf Wunsch des Nutzers: zuerst stand er als eigene Zeile darüber und schob beim Erscheinen den Inhalt etwa 40 px nach unten; die Beschreibung der Settings-Seite steht jetzt in einer eigenen Zeile, damit sie neben dem Knopf nicht neu umbricht) und die Maustaste Zurück überall im Fenster; Vor mit der Maustaste Vor. Ausgenommen: die Ordnerleiste (ihr eigener Ordnerverlauf, D37) und solange ein Dialog oder Menü offen ist. Zurück zeigt die Datei wieder (falls noch in der Liste), rahmt die Spur, an der der Link stand, und öffnet den Dialog wieder, aus dem er kam („Original language“ → TMDB-Key, Sync-Dialog → Tools oder Optionen). Ein Tab von Hand gewählt beginnt neu, wie bisher. Die Settings-Ansicht hat keine eigene Behandlung der Maustaste mehr.
+  - **Jedes Ziel wird gerahmt:** neue Anker für TMDB › API key, Servers, Subtitle files › Remove text between und › Sync, die Karten der Tools-Ansicht (je Paket, mpv, 7-Zip); ohne passenden Abschnitt der Seitenkopf. „Show tools“ öffnet bei der ersten fehlenden Komponente, „Show rules“ bei der Regelseite.
+  - **Einstellung „Highlight link targets“** unter Appearance › Links, Standard an; ohne Feld (vor D80) an. Aus: kein Rahmen, Scrollen und Rückweg bleiben.
+  - **Neue Links:** Play-Knopf bei fehlendem mpv → mpv in Tools (der Knopf bleibt bedienbar, halb durchsichtig); Spurmenü „Rules for “without HI”…“ → Subtitle files › Remove text between; Sync-Dialog „Engine options…“ → Subtitle files › Sync und, bei fehlender Engine, „Show in Tools“ → ihr Paket. Bewusst nicht verlinkt: Zoom-Anzeige, Theme-Knopf, Erfolgsmeldungen. „Show log“ an Fehlermeldungen folgt mit dem Live-Log.
+- **Begründung:** Wunsch des Nutzers: aus einem Dialog zu einer Einstellung geleitet, führte kein Weg zurück, und nur der Link aus dem „Why“ rahmte sein Ziel.
+- **Folgen:**
+  - `keepAtTop` liegt jetzt in `linked.ts` (Settings und Tools-Ansicht); `returnPath` entfällt, `goTo` prüft die Liste selbst.
+  - Settings › Keyboard nennt Maus Zurück/Vor unter „Whole app“.
+  - Tests: `navigation.test.ts` (Zurück, Vor, mehrere Schritte, neuer Sprung nimmt Vor, Grenze, Namen); Rust (Standard an, alter Stand an, gespeichert aus). Maustasten, Dialoge und Rahmen sind nicht automatisch geprüft (kein DOM in den Tests).
+  - Style-Guide: „Sprungziel und Rückweg“ neu.

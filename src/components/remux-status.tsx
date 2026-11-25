@@ -308,24 +308,11 @@ export function FileRemuxNotice({
 
 /**
  * "Edit in place" (Quick-Edit, D28): asks first in the same row, since it writes into the
- * original file. When the proposal cannot be written in place, the button is off and says why.
+ * original file. When the proposal cannot be written in place, the button looks off and its
+ * tooltip says why (D28 addendum 2026-11-25): `aria-disabled`, not `disabled`, since a disabled button takes no
+ * pointer (`disabled:pointer-events-none`) and so would never show its tooltip. While a remux
+ * runs it is disabled for real; the remux notice says why.
  */
-/**
- * Why "Edit in place" is not possible, shown small under the buttons of the details (ta_01 point 6,
- * #8), so it is seen without hovering; nothing when it is possible. The buttons do not move (D38).
- */
-export function QuickEditHint({ quickEdit, className }: { quickEdit: QuickEdit_Serialize; className?: string }) {
-  if (quickEdit.blocker === null) return null;
-  return (
-    <span className={cn("flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground", className)}>
-      <PencilLine className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span className="truncate" title={QUICK_EDIT_BLOCKER_TEXT[quickEdit.blocker]}>
-        Edit in place: {QUICK_EDIT_BLOCKER_TEXT[quickEdit.blocker]}
-      </span>
-    </span>
-  );
-}
-
 export function QuickEditButton({
   quickEdit,
   count = 1,
@@ -343,15 +330,23 @@ export function QuickEditButton({
   const why = blocker === null ? null : QUICK_EDIT_BLOCKER_TEXT[blocker];
   const label = quickEdit === null ? `Edit ${count} in place` : "Edit in place";
   if (!asking) {
+    // Blocked by the proposal: looks off, keeps the pointer for the tooltip and the focus.
+    const blocked = why !== null && !disabled;
     return (
       <Button
         size="sm"
         variant="outline"
-        className="shrink-0"
-        disabled={disabled || why !== null || count === 0}
+        className={cn(
+          "shrink-0",
+          blocked && "cursor-default opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input/30",
+        )}
+        disabled={disabled || count === 0}
+        aria-disabled={blocked || undefined}
         title={why ?? "Write the names, languages and flags into the original file (mkvpropedit)"}
         aria-label={why === null ? label : `${label}: not possible. ${why}`}
-        onClick={() => setAsking(true)}
+        onClick={() => {
+          if (!blocked) setAsking(true);
+        }}
       >
         <PencilLine aria-hidden />
         {label}

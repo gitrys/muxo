@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Info, LoaderCircle } from "lucide-react";
-import { commands, type EngineInfo_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { CircleAlert, Info, LoaderCircle, SlidersHorizontal, Wrench } from "lucide-react";
+import { commands, type EngineInfo_Serialize, type LibraryFile_Serialize, type ToolPackage } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { audioChoices, defaultAudio } from "@/lib/subtitle-sync";
@@ -12,7 +12,8 @@ const SELECT =
 /**
  * Syncs an added subtitle to an audio track of its file (D68): the audio track (the first kept one
  * to start with) and the engine (the one from the settings to start with; one that is not
- * installed shows why). The engine's options come from Settings › Subtitle files.
+ * installed shows why, with a link to it in the Tools view). The engine's options come from
+ * Settings › Subtitle files, linked below the engine (D80).
  */
 export function SyncDialog({
   file,
@@ -20,12 +21,18 @@ export function SyncDialog({
   subtitleName,
   onStart,
   onCancel,
+  onShowTool,
+  onOpenOptions,
 }: {
   file: LibraryFile_Serialize;
   trackId: number;
   subtitleName: string;
   onStart: (audioTrackId: number, engine: string) => void;
   onCancel: () => void;
+  /** Closes the dialog and shows the engine's package in the Tools view. */
+  onShowTool: (tool: ToolPackage) => void;
+  /** Closes the dialog and opens the engine options in the settings. */
+  onOpenOptions: () => void;
 }) {
   const choices = audioChoices(file);
   const [audio, setAudio] = useState<number | null>(() => defaultAudio(choices));
@@ -109,11 +116,26 @@ export function SyncDialog({
             {note}
           </p>
         ))}
+        <Button size="sm" variant="link" className="-mt-2 h-auto self-start px-0 text-xs" onClick={onOpenOptions}>
+          <SlidersHorizontal aria-hidden />
+          Engine options…
+        </Button>
         {(error ?? blocked) && (
-          <p role="alert" className={cn("flex items-start gap-1.5 text-xs", error ? "text-destructive" : "text-warning")}>
+          <div role="alert" className={cn("flex items-start gap-1.5 text-xs", error ? "text-destructive" : "text-warning")}>
             <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            {error ?? blocked}
-          </p>
+            <span className="min-w-0 flex-1">{error ?? blocked}</span>
+            {error === null && chosen?.missing && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="-my-1 h-7 shrink-0 px-2 text-xs"
+                onClick={() => onShowTool(chosen.package)}
+              >
+                <Wrench aria-hidden />
+                Show in Tools
+              </Button>
+            )}
+          </div>
         )}
         <div className="mt-1 flex items-center justify-end gap-2">
           <Button size="sm" variant="outline" onClick={onCancel}>

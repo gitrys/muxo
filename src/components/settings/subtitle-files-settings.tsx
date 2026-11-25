@@ -3,6 +3,7 @@ import { CircleAlert } from "lucide-react";
 import { commands, type HiRules_Serialize, type SubtitleFolder } from "@/bindings";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
+import { HI_RULES } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 import { SyncSettings } from "./sync-settings";
@@ -68,7 +69,7 @@ export function SubtitleFilesSettings() {
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Remove text between">
+      <SettingsSection id={HI_RULES} title="Remove text between">
         {flag("betweenSquare", "Brackets [ ]")}
         {flag("betweenRound", "Parentheses ( )")}
         {flag("betweenCurly", "Curly brackets { }")}

@@ -225,24 +225,72 @@ fn exclusions_start_with_the_defaults_and_survive_a_restart() {
 
 #[test]
 fn appearance_and_window_survive_a_restart() {
-    use muxo_core::settings::{Appearance, FlagStyle, RemovedTracks, Theme};
+    use muxo_core::settings::{
+        Appearance, ColorScheme, CustomFont, CustomLook, CustomPills, CustomRadius, FlagStyle,
+        RemovedTracks, Theme,
+    };
     use muxo_core::window_state::WindowState;
     let dir = TempDir::new("settings-appearance");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
     assert_eq!(settings.appearance(), Appearance::default());
     assert_eq!(settings.appearance().theme, Theme::System);
+    assert_eq!(settings.appearance().scheme, ColorScheme::Default);
+    assert_eq!(
+        settings.appearance().custom,
+        CustomLook {
+            on: false,
+            base: ColorScheme::Default,
+            font: CustomFont::System,
+            radius: CustomRadius::Scheme,
+            pills: CustomPills::Round,
+        }
+    );
     assert_eq!(
         settings.appearance().removed_tracks,
         RemovedTracks::Expanded
     );
     assert_eq!(settings.appearance().flag_style, FlagStyle::Letters);
+    assert_eq!(settings.appearance().zoom, 100);
+    assert!(
+        settings.appearance().highlight_links,
+        "link targets framed by default (D80)"
+    );
     assert_eq!(settings.window(), None);
 
     let look = Appearance {
         theme: Theme::Dark,
+        scheme: ColorScheme::TokyoNight,
+        custom: CustomLook {
+            on: true,
+            base: ColorScheme::Nord,
+            font: CustomFont::CascadiaMono,
+            radius: CustomRadius::Square,
+            pills: CustomPills::Corners,
+        },
+        zoom: 115,
         removed_tracks: RemovedTracks::Collapsed,
         flag_style: FlagStyle::Words,
+        highlight_links: false,
     };
+    settings.set_appearance(look).unwrap();
+
+    // A zoom outside 70 to 130 % is refused and nothing is saved (D78); the limits themselves go.
+    for zoom in [69, 131, 0] {
+        assert!(matches!(
+            settings.set_appearance(Appearance { zoom, ..look }),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert_eq!(settings.appearance(), look);
+    }
+    for zoom in [70, 130] {
+        assert_eq!(
+            settings
+                .set_appearance(Appearance { zoom, ..look })
+                .unwrap()
+                .zoom,
+            zoom
+        );
+    }
     settings.set_appearance(look).unwrap();
     let window = WindowState {
         x: -1200,
@@ -258,7 +306,19 @@ fn appearance_and_window_survive_a_restart() {
     assert_eq!(settings.appearance(), look);
     assert_eq!(settings.window(), Some(window));
 
-    // A look saved before the flag style (D42) keeps its values and shows letters.
+    // The ids are the ones the page uses as the class `theme-<id>` and in `data-font` (D77).
+    assert_eq!(
+        serde_json::to_string(&ColorScheme::TokyoNight).unwrap(),
+        r#""tokyo-night""#
+    );
+    assert_eq!(
+        serde_json::to_string(&CustomFont::CascadiaMono).unwrap(),
+        r#""cascadia-mono""#
+    );
+
+    // A look saved before the flag style (D42), the colour scheme (D76), the custom look (D77),
+    // the zoom (D78) and the link frames (D80) keeps its values, shows letters and the default
+    // colours, custom off, 100 %, link targets framed.
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -271,24 +331,49 @@ fn appearance_and_window_survive_a_restart() {
         Settings::load(open(&dir.0)).unwrap().appearance(),
         Appearance {
             theme: Theme::Dark,
+            scheme: ColorScheme::Default,
+            custom: CustomLook::default(),
+            zoom: 100,
             removed_tracks: RemovedTracks::Collapsed,
             flag_style: FlagStyle::Letters,
+            highlight_links: true,
         }
     );
 
-    // A value from a newer or broken version counts as the default.
+    // A zoom out of range in the database (edited, or limits narrowed later) shows 100 %, the
+    // rest of the look stays (D78).
     open(&dir.0)
         .write(|t| {
             t.execute(
                 "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
-                [r#"{"theme":"sepia","removedTracks":"collapsed"}"#],
+                [r#"{"theme":"dark","zoom":150,"removedTracks":"collapsed"}"#],
             )
         })
         .unwrap();
-    assert_eq!(
-        Settings::load(open(&dir.0)).unwrap().appearance(),
-        Appearance::default()
-    );
+    let loaded = Settings::load(open(&dir.0)).unwrap().appearance();
+    assert_eq!((loaded.theme, loaded.zoom), (Theme::Dark, 100));
+
+    // A value from a newer or broken version counts as the default: a theme, a scheme (D76) or
+    // a value of the custom look (D77).
+    for stored in [
+        r#"{"theme":"sepia","removedTracks":"collapsed"}"#,
+        r#"{"theme":"dark","scheme":"sepia","removedTracks":"collapsed"}"#,
+        r#"{"theme":"dark","custom":{"on":true,"base":"nord","font":"comic-sans","radius":"square","pills":"round"},"removedTracks":"collapsed"}"#,
+    ] {
+        open(&dir.0)
+            .write(|t| {
+                t.execute(
+                    "UPDATE settings SET value = ?1 WHERE key = 'appearance'",
+                    [stored],
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            Settings::load(open(&dir.0)).unwrap().appearance(),
+            Appearance::default(),
+            "{stored}"
+        );
+    }
 }
 
 #[test]
@@ -305,6 +390,32 @@ fn the_log_level_survives_a_restart() {
     assert_eq!(
         Settings::load(open(&dir.0)).unwrap().log_level(),
         LogLevel::Debug
+    );
+}
+
+#[test]
+fn folded_profiles_are_tidied_and_survive_a_restart() {
+    let dir = TempDir::new("settings-collapsed-profiles");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(
+        settings.collapsed_profiles().is_empty(),
+        "all open until folded"
+    );
+    let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let kept = settings
+        .set_collapsed_profiles(names(&[
+            " English original ",
+            "",
+            "ENGLISH ORIGINAL",
+            "Anime",
+        ]))
+        .unwrap();
+    assert_eq!(kept, names(&["English original", "Anime"]));
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        settings.collapsed_profiles(),
+        names(&["English original", "Anime"])
     );
 }
 

@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
 import type { useServers } from "@/hooks/use-servers";
 import type { useRules } from "@/hooks/use-rules";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import type { useTools } from "@/hooks/use-tools";
-import { markLinked } from "@/lib/linked";
-import { MOUSE_BACK } from "@/lib/mouse";
+import { keepAtTop, LINKED_FRAME } from "@/lib/linked";
+import { PAGE_HEAD } from "@/lib/navigation";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 import { AppearanceSettings } from "./appearance-settings";
@@ -86,7 +87,7 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     id: "appearance",
     group: "App",
     title: "Appearance",
-    description: "Theme, the removed tracks in the track table, and the window.",
+    description: "Theme, colour scheme, zoom, how the track table shows tracks, links, and the window.",
   },
   {
     id: "keyboard",
@@ -137,34 +138,6 @@ function NavEntry({
   );
 }
 
-/** How long a section opened by a link stays at the top while its page still builds (D54). */
-const SETTLE_MS = 1000;
-
-/** What the user does to take over the scrolling; any of them ends `keepAtTop`. */
-const USER_INPUT = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
-
-/**
- * Scrolls `section` to the top and keeps it there for a moment: a part of the page above it that
- * loads later (e.g. a preview) would push it down otherwise. Ends after `SETTLE_MS` or as soon as
- * the user scrolls, types or clicks.
- */
-function keepAtTop(section: HTMLElement) {
-  const scroll = () => section.scrollIntoView({ block: "start" });
-  scroll();
-  markLinked(section);
-  const page = section.parentElement;
-  if (!page || typeof ResizeObserver === "undefined") return;
-  const observer = new ResizeObserver(scroll);
-  observer.observe(page);
-  const stop = () => {
-    observer.disconnect();
-    clearTimeout(timer);
-    for (const type of USER_INPUT) window.removeEventListener(type, stop, true);
-  };
-  const timer = setTimeout(stop, SETTLE_MS);
-  for (const type of USER_INPUT) window.addEventListener(type, stop, { capture: true, passive: true });
-}
-
 /**
  * The settings: navigation on the left, the chosen page on the right. Rule pages share one draft
  * and a bar to save it (D26: saved on purpose, since a change makes every proposal again); a dot
@@ -193,11 +166,8 @@ export function SettingsView({
   /** A section to scroll to once it is shown (`SettingsSection` `id`), e.g. from a notice (D46). */
   anchor?: string | null;
   onAnchorShown?: () => void;
-  /**
-   * After a link from a track's reason (D54 addendum): the file to go back to, by the button above
-   * the page or the mouse's back button.
-   */
-  back?: { name: string; onBack: () => void } | null;
+  /** After a link was followed (D54 addendum, D80): where "Back to …" above the page leads. */
+  back?: BackTarget | null;
 }) {
   // The section may come a render later (the rules load first); tried until it is there.
   useEffect(() => {
@@ -211,18 +181,10 @@ export function SettingsView({
   const rulePage = otherPage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
   const heading = rulePage ?? otherPage ?? OTHER_PAGES[0];
   return (
-    <div
-      className="flex min-h-full"
-      // The mouse's back button goes back to the track, as it goes back through folders in the
-      // sidebar (D37); without a link followed it does nothing here.
-      onMouseDown={(e) => {
-        if (back !== null && e.button === MOUSE_BACK) e.preventDefault();
-      }}
-      onMouseUp={(e) => {
-        if (back !== null && e.button === MOUSE_BACK) back.onBack();
-      }}
-    >
-      <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 border-r px-3 py-4">
+    // Navigation and page scroll each on their own, so the navigation stays while a long page
+    // scrolls; the save bar stays below the page.
+    <div className="flex h-full">
+      <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r px-3 py-4">
         <h2 className="text-base font-bold">Settings</h2>
         <p className="text-xs text-muted-foreground">Saved rules apply to every file in the list.</p>
         <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Rules</h3>
@@ -256,31 +218,31 @@ export function SettingsView({
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex-1 px-6 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="flex max-w-[52rem] flex-col gap-5">
-            {back !== null && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="-mb-3 -ml-2 self-start"
-                title="Back to the track this link came from (also the mouse's back button)"
-                onClick={back.onBack}
-              >
-                <ArrowLeft aria-hidden />
-                Back to {back.name}
-              </Button>
-            )}
-            <header className="flex items-start gap-3">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-xs text-muted-foreground">
-                  {rulePage === null ? (otherPage ?? OTHER_PAGES[0]).group : "Rules"}
-                </span>
-                <h2 className="text-xl font-bold">{heading.title}</h2>
-                <p className="text-sm text-muted-foreground">{heading.description}</p>
-              </div>
-              {rulePage !== null && (
-                <ResetAllButton disabled={rules.busy || rules.draft === null} onReset={() => void rules.reset()} />
+            {/* Framed when a link opens the page as a whole (D80). "Back to …" sits right of the
+                title, lower than group and title together, so nothing moves when it comes; the
+                description has its own row, so it does not wrap anew beside the buttons. */}
+            <header
+              id={PAGE_HEAD}
+              className={cn(
+                "flex scroll-mt-4 flex-col gap-1 rounded-lg ring-offset-4 ring-offset-background",
+                LINKED_FRAME,
               )}
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="text-xs text-muted-foreground">
+                    {rulePage === null ? (otherPage ?? OTHER_PAGES[0]).group : "Rules"}
+                  </span>
+                  <h2 className="truncate text-xl font-bold">{heading.title}</h2>
+                </div>
+                {back !== null && <BackButton back={back} />}
+                {rulePage !== null && (
+                  <ResetAllButton disabled={rules.busy || rules.draft === null} onReset={() => void rules.reset()} />
+                )}
+              </div>
+              <p className="text-sm text-muted-foreground">{heading.description}</p>
             </header>
             {rulePage === null ? (
               <OtherPageContent
@@ -298,7 +260,7 @@ export function SettingsView({
                 </p>
               )
             ) : (
-              <PageEditor page={rulePage.id} rules={rules} />
+              <PageEditor page={rulePage.id} rules={rules} anchor={anchor} />
             )}
           </div>
         </div>
@@ -378,7 +340,7 @@ function ResetAllButton({ disabled, onReset }: { disabled: boolean; onReset: () 
 
 function SaveBar({ rules }: { rules: Rules }) {
   return (
-    <div className="sticky bottom-0 flex flex-col gap-2 border-t bg-card px-6 py-2.5">
+    <div className="flex shrink-0 flex-col gap-2 border-t bg-card px-6 py-2.5">
       {rules.error && (
         <div
           role="alert"
@@ -410,12 +372,13 @@ function SaveBar({ rules }: { rules: Rules }) {
   );
 }
 
-function PageEditor({ page, rules }: { page: RulePage; rules: Rules }) {
+function PageEditor({ page, rules, anchor }: { page: RulePage; rules: Rules; anchor: string | null }) {
   if (rules.draft === null) return null;
   const props = { rules: rules.draft, defaults: rules.defaults, disabled: rules.busy, onChange: rules.change };
   switch (page) {
     case "profiles":
-      return <ProfilesEditor {...props} />;
+      // A link to a folded profile opens it (D79).
+      return <ProfilesEditor {...props} anchor={anchor} />;
     case "subtitle-kinds":
       return <SubtitleKindsEditor {...props} />;
     case "language-correction":

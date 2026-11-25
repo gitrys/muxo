@@ -341,6 +341,10 @@ export const commands = {
 	folderSidebar: (options?: InvokeOptions) => typedError<FolderSidebar_Serialize, AppError>(__TAURI_INVOKE("folder_sidebar", undefined, options)),
 	/**  Saves it; returns it as kept (width within bounds, valid kinds). */
 	setFolderSidebar: (sidebar: FolderSidebar_Deserialize, options?: InvokeOptions) => typedError<FolderSidebar_Serialize, AppError>(__TAURI_INVOKE("set_folder_sidebar", { sidebar }, options)),
+	/**  The profiles folded in Settings › Profiles, by name. */
+	collapsedProfiles: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_profiles", undefined, options)),
+	/**  Saves them; returns them as kept (trimmed, each once). */
+	setCollapsedProfiles: (names: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_profiles", { names }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -361,7 +365,10 @@ export const commands = {
 	setTmdbLimits: (limits: TmdbLimits, options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("set_tmdb_limits", { limits }, options)),
 	/**  The look of the app: theme and how removed tracks show (D32). */
 	appearance: (options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("appearance", undefined, options)),
-	/**  Saves the look; the theme also goes to the window frame. The page itself switches its colours. */
+	/**
+	 *  Saves the look; the theme also goes to the window frame, the zoom to the webview (D78). The
+	 *  page itself switches its colours.
+	 */
 	setAppearance: (appearance: Appearance_Deserialize, options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
 	logSettings: (options?: InvokeOptions) => typedError<LogSettings_Serialize, AppError>(__TAURI_INVOKE("log_settings", undefined, options)),
 	/**  Saves the level; it applies from the next message on. */
@@ -516,17 +523,45 @@ export type Appearance = Appearance_Serialize | Appearance_Deserialize;
 /**  The look of the app (D32). */
 export type Appearance_Deserialize = {
 	theme: Theme,
+	/**  Missing in looks saved before D76, which then show the default colours. */
+	scheme?: ColorScheme,
+	/**  Missing in looks saved before D77, which then have it off with default values. */
+	custom?: CustomLook,
+	/**
+	 *  Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D78). Missing in looks saved
+	 *  before, which then show 100 %.
+	 */
+	zoom?: number,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle?: FlagStyle,
+	/**
+	 *  What a link opens is framed for a moment (D80). Missing in looks saved before, which then
+	 *  have it on.
+	 */
+	highlightLinks?: boolean,
 };
 
 /**  The look of the app (D32). */
 export type Appearance_Serialize = {
 	theme: Theme,
+	/**  Missing in looks saved before D76, which then show the default colours. */
+	scheme: ColorScheme,
+	/**  Missing in looks saved before D77, which then have it off with default values. */
+	custom: CustomLook,
+	/**
+	 *  Interface zoom in percent, `ZOOM_MIN` to `ZOOM_MAX` (D78). Missing in looks saved
+	 *  before, which then show 100 %.
+	 */
+	zoom: number,
 	removedTracks: RemovedTracks,
 	/**  Missing in looks saved before D42, which then show letters. */
 	flagStyle: FlagStyle,
+	/**
+	 *  What a link opens is framed for a moment (D80). Missing in looks saved before, which then
+	 *  have it on.
+	 */
+	highlightLinks: boolean,
 };
 
 /**  A subtitle file in a downloaded archive. */
@@ -538,9 +573,18 @@ export type ArchiveEntry = {
 
 export type AudioSlot = {
 	language: LanguageRef,
-	/**  The first kept audio track on such a slot becomes the default track. */
+	/**
+	 *  The first kept audio track on this slot becomes the default track. At most one audio slot
+	 *  of a profile is the default slot (`RuleSet::checked` keeps the first).
+	 */
 	default: boolean,
 };
+
+/**
+ *  The colours of the app (D76), each in a light and a dark version. The ids are kebab-case
+ *  because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
+ */
+export type ColorScheme = "default" | "warm" | "nord" | "catppuccin" | "graphite" | "high-contrast" | "everforest" | "rose-pine" | "solarized" | "tokyo-night";
 
 /**  One cue of the list. */
 export type CueRow = {
@@ -551,6 +595,34 @@ export type CueRow = {
 	startMs: number,
 	text: string,
 };
+
+/**
+ *  The font of the "Custom" look (D77); the page sets it as `data-font` on `<html>`. Fonts that
+ *  come with Windows; where one is missing, the system font shows.
+ */
+export type CustomFont = "system" | "segoe-variable" | "arial" | "verdana" | "tahoma" | "trebuchet" | "calibri" | "bahnschrift" | "cascadia-mono" | "consolas";
+
+/**
+ *  The "Custom" look (D77): the colours of a scheme with an own font and corners. Its values
+ *  stay while it is off, so switching back brings them again.
+ */
+export type CustomLook = {
+	/**  Shown instead of `Appearance::scheme`. */
+	on: boolean,
+	base: ColorScheme,
+	font: CustomFont,
+	radius: CustomRadius,
+	pills: CustomPills,
+};
+
+/**
+ *  Chips, pills, progress bars and switches of the "Custom" look (D77), `data-pills`: fully
+ *  round, or with the corners.
+ */
+export type CustomPills = "round" | "corners";
+
+/**  The corners of the "Custom" look (D77), `data-radius`; `Scheme` keeps those of its base. */
+export type CustomRadius = "scheme" | "square" | "slight" | "normal" | "round";
 
 /**
  *  A proposed flag value; `reason` says which rule set it, `None` when it stays as in the file
@@ -2307,7 +2379,10 @@ export type SubtitleLanguage = {
 export type SubtitleSlot = {
 	language: LanguageRef,
 	kind: SubtitleKind,
-	/**  The first kept subtitle track on such a slot becomes the default track. */
+	/**
+	 *  The first kept subtitle track on this slot becomes the default track. At most one
+	 *  subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
+	 */
 	default: boolean,
 };
 
