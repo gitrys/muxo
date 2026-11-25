@@ -6,7 +6,7 @@ import { showToast } from "@/lib/toasts";
 import { useBackendValue } from "./use-backend-value";
 
 /**
- * The Subtitles tab's state in the window (D70): what is ticked per row, which rows are selected
+ * The Subtitles tab's state in the window (D74): what is ticked per row, which rows are selected
  * and which one is current, kept here so it survives switching tabs (not a restart); whether the
  * cue list is open (saved); and the intents it sends.
  * The subtitles themselves and their results are the backend's (file list, jobs).
@@ -41,7 +41,7 @@ export function useSubtitleBatch() {
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
   // The subtitle whose cues the cue list shows (a click on its row), apart from the ticked
-  // selection; and whether the cue list is open, which the backend keeps (D71).
+  // selection; and whether the cue list is open, which the backend keeps (D75).
   const [current, setCurrent] = useState<string | null>(null);
   const cuePanel = useBackendValue(commands.cuePanelOpen, "The cue list's state");
   const setCuesOpen = (open: boolean) => void cuePanel.save(() => commands.setCuePanelOpen(open));
@@ -157,7 +157,7 @@ export function useSubtitleBatch() {
 export type SubtitleBatch = ReturnType<typeof useSubtitleBatch>;
 
 /**
- * One message when the processing jobs seen running have all ended (D70), as the old app's
+ * One message when the processing jobs seen running have all ended (D74), as the old app's
  * "Subtitles batch finished"; works on whatever tab is open.
  */
 export function useSubtitlesProcessed(jobs: Job_Serialize[]) {

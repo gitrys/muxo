@@ -142,7 +142,7 @@ fn mpv_gets_its_window_the_subtitle_the_speed_and_the_file_last() {
     assert_eq!(args.last(), Some(&video.into_os_string()));
 }
 
-/// The cue list's mpv (D71): it starts at the cue and listens on Muxo's channel; the file stays last.
+/// The cue list's mpv (D75): it starts at the cue and listens on Muxo's channel; the file stays last.
 #[test]
 fn the_controlled_mpv_starts_at_the_cue_and_listens() {
     let video = fixture("movies/test-subtitle-types.mkv");

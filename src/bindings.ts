@@ -98,7 +98,7 @@ export const commands = {
 	playbackSpeed: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("playback_speed", undefined, options)),
 	/**  Sets mpv's playback speed (0.25 to 4). */
 	setPlaybackSpeed: (speed: number | null, options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("set_playback_speed", { speed }, options)),
-	/**  Whether the cue list of the Subtitles tab is open (D71). */
+	/**  Whether the cue list of the Subtitles tab is open (D75). */
 	cuePanelOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("cue_panel_open", undefined, options)),
 	/**  Opens or folds in the cue list; kept for the next start. */
 	setCuePanelOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_cue_panel_open", { open }, options)),
@@ -142,41 +142,41 @@ export const commands = {
 	 */
 	syncSubtitle: (request: SyncRequest, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("sync_subtitle", { request }, options)),
 	/**
-	 *  Queues the rows of the Subtitles tab (D70): per added subtitle one job that removes HI and/or
+	 *  Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
 	 *  syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
 	 *  queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
 	 *  comes back with the reason; the others are queued anyway.
 	 */
 	processSubtitles: (requests: ProcessRequest_Deserialize[], options?: InvokeOptions) => typedError<ProcessQueued_Serialize[], AppError>(__TAURI_INVOKE("process_subtitles", { requests }, options)),
 	/**
-	 *  "Stop" of the Subtitles tab (D70): cancels the waiting processing jobs and the running one;
+	 *  "Stop" of the Subtitles tab (D74): cancels the waiting processing jobs and the running one;
 	 *  returns how many. A step that already replaced the copy stays done.
 	 */
 	stopSubtitleProcessing: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("stop_subtitle_processing", undefined, options)),
 	/**
-	 *  For each subtitle file, the listed video it surely belongs to (D70, by `sidecar::sure_videos`:
+	 *  For each subtitle file, the listed video it surely belongs to (D74, by `sidecar::sure_videos`:
 	 *  season and episode, else the name), else null. Names only; the disk is not touched.
 	 */
 	matchSubtitles: (subtitles: string[], options?: InvokeOptions) => typedError<(string | null)[], AppError>(__TAURI_INVOKE("match_subtitles", { subtitles }, options)),
 	/**
 	 *  The subtitle files among `paths`: subtitles as they are, folders searched with their
-	 *  subfolders (D70).
+	 *  subfolders (D74).
 	 */
 	subtitleFiles: (paths: string[], options?: InvokeOptions) => typedError<SubtitleFiles, AppError>(__TAURI_INVOKE("subtitle_files", { paths }, options)),
-	/**  The cues of the added subtitle `trackId` of `path`, for the cue list (D71). */
+	/**  The cues of the added subtitle `trackId` of `path`, for the cue list (D75). */
 	subtitleCues: (path: string, trackId: number, options?: InvokeOptions) => typedError<CueRow[], AppError>(__TAURI_INVOKE("subtitle_cues", { path, trackId }, options)),
 	/**
 	 *  What the HI removal with the current rules would change in the added subtitle `trackId` of
-	 *  `path` (D71).
+	 *  `path` (D75).
 	 */
 	hiPreviewOf: (path: string, trackId: number, options?: InvokeOptions) => typedError<HiPreview_Serialize, AppError>(__TAURI_INVOKE("hi_preview_of", { path, trackId }, options)),
 	/**
 	 *  For each added subtitle, how many cues the HI removal with the current rules would change;
-	 *  null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D71).
+	 *  null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D75).
 	 */
 	hiChangeCounts: (items: TrackRef[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("hi_change_counts", { items }, options)),
 	/**
-	 *  Plays `path` with its subtitle track `trackId` from `startMs` on (D71, the cue list): in the
+	 *  Plays `path` with its subtitle track `trackId` from `startMs` on (D75, the cue list): in the
 	 *  mpv Muxo started for it if that still shows it, else in a new one.
 	 */
 	playSubtitleAt: (path: string, trackId: number, startMs: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_subtitle_at", { path, trackId, startMs }, options)),
@@ -998,7 +998,7 @@ export type Job_Deserialize = {
 	title: string,
 	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
 	subject?: string | null,
-	/**  The track of the subject, for jobs on one track (a subtitle's processing, D70). */
+	/**  The track of the subject, for jobs on one track (a subtitle's processing, D74). */
 	track?: number | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
@@ -1022,7 +1022,7 @@ export type Job_Serialize = {
 	title: string,
 	/**  What the job works on, e.g. `mkvtoolnix` for a tool installation. */
 	subject: string | null,
-	/**  The track of the subject, for jobs on one track (a subtitle's processing, D70). */
+	/**  The track of the subject, for jobs on one track (a subtitle's processing, D74). */
 	track: number | null,
 	state: JobState,
 	/**  0.0 to 1.0 while running, when the kind knows it. */
@@ -1857,7 +1857,7 @@ export type SubtitleDuplicates = {
 	formats: ([string, string])[],
 };
 
-/**  The subtitle files among dropped or chosen paths (D70). */
+/**  The subtitle files among dropped or chosen paths (D74). */
 export type SubtitleFiles = {
 	files: string[],
 	/**  Given files that are no subtitles. */

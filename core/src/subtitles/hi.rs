@@ -119,7 +119,7 @@ pub enum Dropped {
 }
 
 /// One cue's text after the HI removal, and whether the cue is left out. The one place that
-/// decides it, for the removal and its preview (D71).
+/// decides it, for the removal and its preview (D75).
 pub fn cue_outcome(text: &str, rules: &HiRules) -> (String, Option<Dropped>) {
     let after = remove_from_text(text, rules);
     let dropped = if rules.drop_empty_cues && srt::is_empty_text(&after) {
@@ -132,7 +132,7 @@ pub fn cue_outcome(text: &str, rules: &HiRules) -> (String, Option<Dropped>) {
     (after, dropped)
 }
 
-/// [`remove_from_srt`], also telling how many cues it changed (the Subtitles tab, D70).
+/// [`remove_from_srt`], also telling how many cues it changed (the Subtitles tab, D74).
 pub fn remove_counted(content: &str, rules: &HiRules) -> HiRemoved {
     let before = srt::parse(content);
     let cues_before = before.len();

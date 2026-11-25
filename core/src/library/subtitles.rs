@@ -60,7 +60,7 @@ impl Library {
         Ok(removed)
     }
 
-    /// After a sync (D68) or the HI removal of the Subtitles tab (D70) replaced Muxo's copy of the
+    /// After a sync (D68) or the HI removal of the Subtitles tab (D74) replaced Muxo's copy of the
     /// added subtitle `id` of `path`: its cues as they are now, UTF-8 (both write that), no longer
     /// remuxed; saved.
     pub fn external_synced(&mut self, path: &str, id: u32, cues: usize) -> Result<(), AppError> {

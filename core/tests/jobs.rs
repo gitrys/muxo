@@ -266,7 +266,7 @@ fn a_job_on_a_track_keeps_its_track() {
     jobs.manager.shutdown();
 }
 
-/// "Stop" of the Subtitles tab (D70): the running job of the kind and all its waiting ones end;
+/// "Stop" of the Subtitles tab (D74): the running job of the kind and all its waiting ones end;
 /// a waiting job of another kind still runs.
 #[test]
 fn cancel_kind_stops_only_jobs_of_that_kind() {

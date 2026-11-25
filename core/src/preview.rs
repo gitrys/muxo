@@ -1,6 +1,6 @@
 //! Plays a file with a chosen subtitle track in mpv (D64, inventory 8.1 and 8.3), in mpv's own
 //! window (D6), as the old app did. The track table's "Play" starts mpv and leaves it; the cue
-//! list of the Subtitles tab (D71) keeps one mpv it controls over mpv's IPC channel.
+//! list of the Subtitles tab (D75) keeps one mpv it controls over mpv's IPC channel.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ fn checked_choice(video: &Path, tracks: &[Track], id: u32) -> Result<SubtitleCho
     Ok(subtitle)
 }
 
-// --- The controlled mpv of the cue list (D71) ---------------------------------------------------
+// --- The controlled mpv of the cue list (D75) ---------------------------------------------------
 
 /// What Muxo's controlled mpv was started with: the file and its subtitle track.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +177,7 @@ pub struct PlayAt<'a> {
     pub start_ms: u64,
 }
 
-/// Plays `video` with its subtitle track `id` from `start_ms` on (D71, the cue list): if the mpv
+/// Plays `video` with its subtitle track `id` from `start_ms` on (D75, the cue list): if the mpv
 /// Muxo started (`shown`, listening at `ipc`) still shows this file and track, it jumps there and
 /// plays; else that mpv is closed, so one window stays, and a new one starts at the cue. Returns
 /// what mpv shows now.

@@ -1,4 +1,4 @@
-//! The Subtitles tab's job (D70) for real, through the job system: remove HI from Muxo's copy of
+//! The Subtitles tab's job (D74) for real, through the job system: remove HI from Muxo's copy of
 //! an added subtitle, then sync it with alass. The film hums exactly during the cues (as in
 //! `sync.rs`), every third cue starts with "[HUMMING]". Needs mkvmerge, ffmpeg and alass (Tools
 //! view, tools/ or the MUXO_* variables).
@@ -357,7 +357,7 @@ fn a_stop_leaves_no_half_written_copy() {
     s.jobs.shutdown();
 }
 
-/// "Add folder…" and dropping on the tab (D70): subtitles from folders and their subfolders, in
+/// "Add folder…" and dropping on the tab (D74): subtitles from folders and their subfolders, in
 /// name order; given files that are no subtitles are counted, files in folders are not.
 #[test]
 fn subtitle_files_are_found_in_folders_and_others_counted() {

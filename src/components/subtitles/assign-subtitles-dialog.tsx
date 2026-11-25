@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 export type AssignTarget = { path: string; name: string; locked: boolean };
 
 /**
- * Assigns subtitle files to videos of the file list before they are added (D70), like the season
+ * Assigns subtitle files to videos of the file list before they are added (D74), like the season
  * dialog (D60) but over all files: each subtitle starts at the one video its name surely names
  * (season and episode, else the title; matched by the backend), the user can change that or
  * leave it out. Language and flags come from the file name as for every added subtitle (D34).

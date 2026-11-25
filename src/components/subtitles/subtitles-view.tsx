@@ -132,7 +132,7 @@ function StatusCell({ status }: { status: RowStatus }) {
 }
 
 /**
- * Opens the HI preview of a row (D71); a dot in the warning colour when the current rules would
+ * Opens the HI preview of a row (D75); a dot in the warning colour when the current rules would
  * change cues there, with the number in the label (not by colour alone).
  */
 function HiPreviewButton({ count, name, onOpen }: { count: number | null | undefined; name: string; onOpen: () => void }) {
@@ -163,7 +163,7 @@ export type SubtitlesViewActions = {
 };
 
 /**
- * The Subtitles tab (D70, issue #11 part 4a, inventory 7.5): every added subtitle of the file list
+ * The Subtitles tab (D74, issue #11 part 4a, inventory 7.5): every added subtitle of the file list
  * as a row; tick "Remove HI" and/or "Sync", choose the audio track, then "Process". Each row runs
  * as one job (HI first, then the sync); its status comes from that job. Subtitle files dropped
  * here or added with the buttons are assigned to videos in a dialog first.
@@ -288,7 +288,7 @@ export function SubtitlesView({
   const [removing, setRemoving] = useState<BatchRow | null>(null);
   const shownError = batch.error ?? error ?? engineError ?? batch.cuesError;
 
-  // The HI preview (D71): its dialog, and per row how many cues the current rules would change,
+  // The HI preview (D75): its dialog, and per row how many cues the current rules would change,
   // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [hiCounts, setHiCounts] = useState<ReadonlyMap<string, number | null>>(new Map());
@@ -687,7 +687,7 @@ export function SubtitlesView({
         </>
       )}
       </div>
-      {/* The cue list of the current row (D71), always there once there are rows; folded in to a
+      {/* The cue list of the current row (D75), always there once there are rows; folded in to a
           narrow rail like the folder sidebar, which is kept. */}
       {rows.length > 0 &&
         (batch.cuesOpen ? (

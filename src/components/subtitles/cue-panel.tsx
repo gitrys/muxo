@@ -21,7 +21,7 @@ function noCues(row: BatchRow | null): string | null {
   return null;
 }
 
-/** The cue list folded in (D71): a narrow rail at the right, as the folder sidebar's at the left. */
+/** The cue list folded in (D75): a narrow rail at the right, as the folder sidebar's at the left. */
 export function CueRail({ onShow }: { onShow: () => void }) {
   return (
     <nav aria-label="Cues (folded in)" className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2">
@@ -33,7 +33,7 @@ export function CueRail({ onShow }: { onShow: () => void }) {
 }
 
 /**
- * The cues of the current added subtitle (D71, inventory 7.8, as the old app's cue window), at the
+ * The cues of the current added subtitle (D75, inventory 7.8, as the old app's cue window), at the
  * right of the Subtitles tab: it follows the row clicked last and stays open until folded in.
  * Filter by text, time or number; double-click or Enter plays the film in mpv from that cue, in
  * the one mpv Muxo keeps for it. Read again when the copy changed (`version`, e.g. after HI

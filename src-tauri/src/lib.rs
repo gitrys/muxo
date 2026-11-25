@@ -765,7 +765,7 @@ fn step_history(
     Ok(stepped)
 }
 
-/// Whether the cue list of the Subtitles tab is open (D71).
+/// Whether the cue list of the Subtitles tab is open (D75).
 #[tauri::command]
 #[specta::specta]
 fn cue_panel_open(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
@@ -826,7 +826,7 @@ fn play_with_subtitle(
     preview::play(&mpv, Path::new(&path), &tracks, track_id, speed)
 }
 
-/// The mpv the cue list controls (D71): its channel and what it was started with.
+/// The mpv the cue list controls (D75): its channel and what it was started with.
 struct CueMpv {
     ipc: PathBuf,
     shown: Mutex<Option<preview::Shown>>,
@@ -855,7 +855,7 @@ fn added_copy(
     Ok((PathBuf::from(&external.path), external.charset.clone()))
 }
 
-/// The cues of the added subtitle `trackId` of `path`, for the cue list (D71).
+/// The cues of the added subtitle `trackId` of `path`, for the cue list (D75).
 #[tauri::command]
 #[specta::specta]
 async fn subtitle_cues(
@@ -871,7 +871,7 @@ async fn subtitle_cues(
 }
 
 /// What the HI removal with the current rules would change in the added subtitle `trackId` of
-/// `path` (D71).
+/// `path` (D75).
 #[tauri::command]
 #[specta::specta]
 async fn hi_preview_of(
@@ -900,7 +900,7 @@ struct TrackRef {
 }
 
 /// For each added subtitle, how many cues the HI removal with the current rules would change;
-/// null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D71).
+/// null when it cannot be told (no SRT, copy missing). For the mark at the preview button (D75).
 #[tauri::command]
 #[specta::specta]
 async fn hi_change_counts(
@@ -926,7 +926,7 @@ async fn hi_change_counts(
     .await
 }
 
-/// Plays `path` with its subtitle track `trackId` from `startMs` on (D71, the cue list): in the
+/// Plays `path` with its subtitle track `trackId` from `startMs` on (D75, the cue list): in the
 /// mpv Muxo started for it if that still shows it, else in a new one.
 #[tauri::command]
 #[specta::specta]
@@ -1169,7 +1169,7 @@ fn sync_subtitle(
     )
 }
 
-/// Queues the rows of the Subtitles tab (D70): per added subtitle one job that removes HI and/or
+/// Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
 /// syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
 /// queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
 /// comes back with the reason; the others are queued anyway.
@@ -1267,7 +1267,7 @@ fn process_subtitles(
         .collect())
 }
 
-/// "Stop" of the Subtitles tab (D70): cancels the waiting processing jobs and the running one;
+/// "Stop" of the Subtitles tab (D74): cancels the waiting processing jobs and the running one;
 /// returns how many. A step that already replaced the copy stays done.
 #[tauri::command]
 #[specta::specta]
@@ -1276,7 +1276,7 @@ fn stop_subtitle_processing(jobs: State<'_, Jobs>) -> Result<u32, AppError> {
     Ok(u32::try_from(stopped).unwrap_or(u32::MAX))
 }
 
-/// For each subtitle file, the listed video it surely belongs to (D70, by `sidecar::sure_videos`:
+/// For each subtitle file, the listed video it surely belongs to (D74, by `sidecar::sure_videos`:
 /// season and episode, else the name), else null. Names only; the disk is not touched.
 #[tauri::command]
 #[specta::specta]
@@ -1309,7 +1309,7 @@ fn match_subtitles(
         .collect())
 }
 
-/// The subtitle files among dropped or chosen paths (D70).
+/// The subtitle files among dropped or chosen paths (D74).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleFiles {
@@ -1319,7 +1319,7 @@ pub struct SubtitleFiles {
 }
 
 /// The subtitle files among `paths`: subtitles as they are, folders searched with their
-/// subfolders (D70).
+/// subfolders (D74).
 #[tauri::command]
 #[specta::specta]
 async fn subtitle_files(paths: Vec<String>) -> Result<SubtitleFiles, AppError> {
@@ -2762,7 +2762,7 @@ pub fn run() {
             };
             app.manage(LibrarySender(sender));
             app.manage(Subtitles(subtitle_store));
-            // The cue list's mpv (D71): a named pipe on Windows; elsewhere a socket in the system's
+            // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.
             app.manage(CueMpv {
                 ipc: preview::ipc_path(&std::env::temp_dir()),

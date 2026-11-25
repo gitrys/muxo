@@ -148,7 +148,7 @@ pub struct Settings {
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
-    /// The cue list at the right of the Subtitles tab is open (D71); open unless folded in.
+    /// The cue list at the right of the Subtitles tab is open (D75); open unless folded in.
     cue_panel_open: bool,
 }
 
@@ -338,7 +338,7 @@ impl Settings {
         Ok(speed)
     }
 
-    /// Whether the cue list of the Subtitles tab is open (D71).
+    /// Whether the cue list of the Subtitles tab is open (D75).
     pub fn cue_panel_open(&self) -> bool {
         self.cue_panel_open
     }

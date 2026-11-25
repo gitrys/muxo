@@ -99,7 +99,7 @@ export default function App() {
     setSelectedPath(first);
     setSelection({ ids: new Set(), anchor: first });
   }, []);
-  // The Subtitles tab (D70): what is ticked there, and the subtitle files waiting to be assigned.
+  // The Subtitles tab (D74): what is ticked there, and the subtitle files waiting to be assigned.
   const subtitleBatch = useSubtitleBatch();
   const [assigning, setAssigning] = useState<string[] | null>(null);
   const { subtitleFilesIn } = subtitleBatch;
@@ -455,7 +455,7 @@ export default function App() {
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
         {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in
-            Settings. On the Subtitles tab its subtitles and folders are dragged into the tab (D70). */}
+            Settings. On the Subtitles tab its subtitles and folders are dragged into the tab (D74). */}
         {folders.sidebar.open ? (
           <FolderSidebar state={folders} targets={sidebarTargets} hidden={tab === "settings"} />
         ) : (

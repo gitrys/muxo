@@ -1,4 +1,4 @@
-//! Processing an added subtitle from the Subtitles tab (D70, issue #11 part 4a, inventory 7.5):
+//! Processing an added subtitle from the Subtitles tab (D74, issue #11 part 4a, inventory 7.5):
 //! remove the text for the hearing impaired from Muxo's copy (D66 rules), then sync the copy to
 //! an audio track (D68), as one job per subtitle. One job, not two, so a failed HI step does not
 //! go on to the sync, and a refused sync keeps the HI step: each step replaces the copy on its

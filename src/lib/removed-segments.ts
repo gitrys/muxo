@@ -1,5 +1,5 @@
 /**
- * Which parts of a cue the HI removal takes out, for the "Before" column of its preview (D71).
+ * Which parts of a cue the HI removal takes out, for the "Before" column of its preview (D75).
  * Taken over from the old app (`utils/removed-text-segments.ts`): compares word by word
  * (whitespace kept as its own tokens) with a longest common subsequence; cues are a few lines
  * long, so the quadratic table is small.

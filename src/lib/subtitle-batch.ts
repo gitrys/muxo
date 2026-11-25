@@ -2,7 +2,7 @@ import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bin
 import { audioChoices, defaultAudio } from "@/lib/subtitle-sync";
 
 /**
- * The Subtitles tab (D70, issue #11 part 4a): one row per added subtitle of the file list (D34),
+ * The Subtitles tab (D74, issue #11 part 4a): one row per added subtitle of the file list (D34),
  * so the row is the track itself and nothing has to be kept in step with Main. What the user
  * ticks (remove HI, sync, the audio track, the selection) lives in the window; the subtitles and
  * what happened to them live in the backend (the file list and the jobs).

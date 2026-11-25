@@ -1,4 +1,4 @@
-//! The cues of an added subtitle for the Subtitles tab (D71): the cue list with the time each
+//! The cues of an added subtitle for the Subtitles tab (D75): the cue list with the time each
 //! starts (inventory 7.8), and what the HI removal would change in them (inventory 7.7), decided
 //! by the same [`hi::cue_outcome`] the removal uses.
 

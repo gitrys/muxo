@@ -10,7 +10,7 @@ import type { BatchRow } from "@/lib/subtitle-batch";
 const HEAD = "sticky top-0 border-b bg-card px-2 py-2 text-left text-2xs font-semibold uppercase tracking-wider text-muted-foreground";
 
 /**
- * What the HI removal with the current rules would change in one added subtitle (D71, as the old
+ * What the HI removal with the current rules would change in one added subtitle (D75, as the old
  * app's preview): only the changed cues, the removed parts struck through, the text after, and
  * whether the cue is left out. "Remove HI now" queues the row with HI only.
  */

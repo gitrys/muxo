@@ -245,7 +245,7 @@ where
 /// How long [`mpv_command`] waits for mpv's answer.
 const MPV_ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Where an mpv started by Muxo listens for commands (`--input-ipc-server`, D71): a named pipe on
+/// Where an mpv started by Muxo listens for commands (`--input-ipc-server`, D75): a named pipe on
 /// Windows, a socket in `temp_dir` elsewhere. `name` tells Muxo's channels apart.
 pub fn mpv_ipc_path(name: &str, temp_dir: &Path) -> PathBuf {
     if cfg!(windows) {

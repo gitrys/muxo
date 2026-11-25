@@ -76,7 +76,7 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
     );",
         // What the job works on, e.g. the tool package; lets the UI and duplicate checks find it.
         "ALTER TABLE jobs ADD COLUMN subject TEXT;",
-        // The track of the subject a job works on, e.g. an added subtitle (D70).
+        // The track of the subject a job works on, e.g. an added subtitle (D74).
         "ALTER TABLE jobs ADD COLUMN track INTEGER;",
     ],
 };
@@ -129,7 +129,7 @@ pub struct Job {
     pub title: String,
     /// What the job works on, e.g. `mkvtoolnix` for a tool installation.
     pub subject: Option<String>,
-    /// The track of the subject, for jobs on one track (a subtitle's processing, D70).
+    /// The track of the subject, for jobs on one track (a subtitle's processing, D74).
     pub track: Option<u32>,
     pub state: JobState,
     /// 0.0 to 1.0 while running, when the kind knows it.
@@ -305,7 +305,7 @@ impl JobManager {
         self.enqueue_for_track(kind, title, subject, None, params)
     }
 
-    /// As [`JobManager::enqueue`], for a job on one track of `subject` (D70).
+    /// As [`JobManager::enqueue`], for a job on one track of `subject` (D74).
     pub fn enqueue_for_track(
         &self,
         kind: &str,
@@ -381,7 +381,7 @@ impl JobManager {
     }
 
     /// Cancels every queued job of `kind` and asks the running one of it to stop ("Stop" of the
-    /// Subtitles tab, D70); returns how many. Jobs of other kinds go on.
+    /// Subtitles tab, D74); returns how many. Jobs of other kinds go on.
     pub fn cancel_kind(&self, kind: &str) -> Result<usize, AppError> {
         // Same lock order as `cancel`.
         let worker = self.inner.lock_worker();
@@ -464,7 +464,7 @@ impl JobManager {
     }
 
     /// The id of a queued or running job of one of `kinds` on `track` of `subject`, if there is
-    /// one (D70: a subtitle is not processed twice at the same time).
+    /// one (D74: a subtitle is not processed twice at the same time).
     pub fn find_active_on_track(
         &self,
         kinds: &[&str],

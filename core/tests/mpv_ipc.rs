@@ -1,4 +1,4 @@
-//! Talking to a running mpv over its IPC channel (D71) for real: mpv without a window or sound
+//! Talking to a running mpv over its IPC channel (D75) for real: mpv without a window or sound
 //! (`--vo=null --ao=null`) on a 5 s fixture. Needs mpv and mkvmerge (tools/ or MUXO_MPV, MUXO_MKVMERGE).
 
 // Helpers outside #[test] functions fail the test by panicking too (D20).
@@ -79,7 +79,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
     let refused = platform::mpv_command(&ipc, &[json!("no-such-command")]);
     assert!(refused.is_err(), "{refused:?}");
 
-    // The cue list (D71): mpv shows this file and track, so play_at jumps in it and plays; no
+    // The cue list (D75): mpv shows this file and track, so play_at jumps in it and plays; no
     // second mpv (which would open a window) starts.
     let tracks = tracks_of(&film);
     let subtitle = tracks

@@ -144,7 +144,7 @@ pub struct FoundSubtitles {
     pub skipped: usize,
 }
 
-/// The subtitle files among `paths` for the Subtitles tab (D70): a subtitle as it is (also one
+/// The subtitle files among `paths` for the Subtitles tab (D74): a subtitle as it is (also one
 /// inside an archive, D59), the subtitles of a folder and its subfolders (links not followed, at
 /// most [`MAX_DEPTH`] deep), each folder sorted by name. Folders that cannot be read are left
 /// out with a log line.
