@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import {
   commands,
+  type EngineInfo_Serialize,
   type EngineOption_Serialize,
   type OptionValue,
   type SyncSettings_Serialize,
@@ -12,6 +13,12 @@ import { useJobs } from "@/hooks/use-jobs";
 import { describeSilero, latestSileroJob } from "@/lib/subtitle-sync";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
+
+/** An engine as the choice shows it: "alass (default)", "ffsubsync (not installed)". */
+function engineLabel(engine: EngineInfo_Serialize, isDefault: boolean): string {
+  const notes = [isDefault && "default", engine.missing !== null && "not installed"].filter(Boolean);
+  return notes.length === 0 ? engine.name : `${engine.name} (${notes.join(", ")})`;
+}
 
 /** An option's default, from its description. */
 function defaultOf(option: EngineOption_Serialize): OptionValue {
@@ -91,12 +98,13 @@ export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: strin
             </>
           }
           disabled={settings.busy}
-          onReset={current.engine === engines[0]?.id ? null : () => save({ ...current, engine: engines[0]?.id ?? "alass" })}
+          // No "Reset" or changed-value dot here: the engine that is the default says so in its
+          // label (D93 addendum). The backend lists it first.
         >
           <SegmentedControl
             label="Engine"
             value={current.engine}
-            options={engines.map((e) => ({ value: e.id, label: e.missing === null ? e.name : `${e.name} (not installed)` }))}
+            options={engines.map((e, i) => ({ value: e.id, label: engineLabel(e, i === 0) }))}
             disabled={settings.busy}
             onChange={(engine) => save({ ...current, engine })}
           />
