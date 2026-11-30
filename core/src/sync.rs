@@ -783,6 +783,8 @@ pub struct SyncOutcome {
     pub cues: usize,
     /// The engine's own check found no good fit (autosubsync).
     pub engine_doubted: bool,
+    /// The cues were stretched from one frame rate to another: (the subtitle's, the video's) (D102).
+    pub frame_rate: Option<(f64, f64)>,
 }
 
 /// What a sync works on.
@@ -918,6 +920,7 @@ fn sync_in(
             spread_ms: verdict.spread_ms,
             cues: after.len(),
             engine_doubted: doubted,
+            frame_rate: verdict.frame_rate,
         });
     }
     // Replaced in one step: a crash leaves the old copy or the new one, not half of either.
@@ -933,6 +936,7 @@ fn sync_in(
         spread_ms: verdict.spread_ms,
         cues: after.len(),
         engine_doubted: doubted,
+        frame_rate: verdict.frame_rate,
     })
 }
 
@@ -1053,16 +1057,25 @@ pub fn outcome_message(
     file_name: &str,
 ) -> String {
     if outcome.applied {
-        match outcome.offset_ms {
-            Some(ms) => format!(
-                "Synced {subtitle_name} of {file_name} with {}: shifted by {}.",
-                engine.name,
-                shift_words(ms)
-            ),
-            None => format!(
+        // "from 24 to 23.976 fps": the subtitle's frame rate, then the video's (D102).
+        let stretched = outcome
+            .frame_rate
+            .map(|(from, to)| format!("frame rate adjusted from {from} to {to} fps"));
+        let shifted = outcome
+            .offset_ms
+            .map(|ms| format!("shifted by {}", shift_words(ms)));
+        let what: Vec<String> = [shifted, stretched].into_iter().flatten().collect();
+        if what.is_empty() {
+            format!(
                 "Synced {subtitle_name} of {file_name} with {}.",
                 engine.name
-            ),
+            )
+        } else {
+            format!(
+                "Synced {subtitle_name} of {file_name} with {}: {}.",
+                engine.name,
+                what.join(", ")
+            )
         }
     } else if outcome.engine_doubted {
         format!(
@@ -1358,6 +1371,31 @@ mod tests {
         );
         assert_eq!(decode(&[0xFF, 0xFE, b'H', 0, b'i', 0], None), "Hi");
         assert_eq!(decode(&[0xFE, 0xFF, 0, b'H', 0, b'i'], None), "Hi");
+    }
+
+    #[test]
+    fn the_message_names_a_frame_rate_adjustment() {
+        let engine = engine("ffsubsync").unwrap();
+        let outcome = SyncOutcome {
+            applied: true,
+            offset_ms: Some(3068),
+            spread_ms: None,
+            cues: 1137,
+            engine_doubted: false,
+            frame_rate: Some((24.0, 23.976)),
+        };
+        assert_eq!(
+            outcome_message(engine, &outcome, "Film.en.srt", "Film.mkv"),
+            "Synced Film.en.srt of Film.mkv with ffsubsync: shifted by +3.1 s, frame rate adjusted from 24 to 23.976 fps."
+        );
+        let even = SyncOutcome {
+            frame_rate: None,
+            ..outcome
+        };
+        assert_eq!(
+            outcome_message(engine, &even, "Film.en.srt", "Film.mkv"),
+            "Synced Film.en.srt of Film.mkv with ffsubsync: shifted by +3.1 s."
+        );
     }
 
     #[test]

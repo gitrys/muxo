@@ -1544,3 +1544,15 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Beide Aufträge nutzen ihn: Sync aus dem Main-Tab und „Process“ im Untertitel-Tab.
 - **Nicht gewählt:** Grenze nach Größe (aufwendiger, nicht verlangt); Behalten über einen Neustart (der Ordner wüchse unbemerkt).
 - **Folgen:** Tests `the_cut_out_audio_is_kept_for_the_next_sync` und `only_the_last_three_cut_out_audio_tracks_are_kept` (`core/tests/sync.rs`, beide schlagen ohne ihren Teil fehl), der Abbruchtest prüft, dass kein Teil liegen bleibt.
+
+## D102 – Die Sync-Prüfung erkennt Bildratenkorrekturen (Beobachtung des Nutzers)
+
+*2026-11-30*
+
+- **Anlass:** Bei einem Film verwarf „Reject implausible sync“ die Ergebnisse aller drei Engines („moved the cues unevenly, by up to 5.8–8.9 s apart“). Nachgeprüft mit ffsubsync auf einer Kopie: Versatz 3,02 s, Bildraten-Faktor 1,001 (24/23,976); die Verschiebung wächst von 3,07 s auf 8,83 s auf einer Geraden, Abweichung ≤ 0,5 ms. Eine richtige Korrektur, die die Prüfung aus D68 nicht kannte: sie verlangte einen festen Versatz (Streuung ≤ 3 s, Abweichung vom Median ≤ 1,5 s), obwohl „Guess FPS“ bei allen Engines an ist.
+- **Entscheidung:**
+  - `drift::timing_drift` legt eine Gerade durch die Verschiebungen (kleinste Quadrate). Liegt ihr Faktor innerhalb von 0,0002 bei einem Verhältnis zweier Bildraten aus 23,976, 24 und 25 (ffsubsyncs Verhältnisse), wird die Streckung um genau dieses Verhältnis herausgerechnet; was bleibt, misst dieselbe Prüfung mit denselben Grenzen wie bisher.
+  - Ein anderer Faktor (z. B. 1,02) oder ein Sprung unter einer echten Streckung wird weiter verworfen.
+  - Die Meldung nennt die Korrektur: „shifted by +3.1 s, frame rate adjusted from 24 to 23.976 fps“ (die Bildrate des Untertitels, dann die des Videos), auch wenn die Prüfung aus ist.
+- **Nicht gewählt:** jede Steigung zulassen (ein verschmiertes Ergebnis ginge durch); die Grenzen anheben (ließe auch falsche Schnitte durch); weitere Bildraten wie 29,97 oder 30 (bieten die Engines hier nicht an).
+- **Folgen:** Tests in `drift.rs` (Streckung mit den Zahlen des Films übernommen, auch 23,976 → 25; Faktor 1,02 und Sprung verworfen) und `sync.rs` (Meldung); die Gegenprobe ohne Erkennung schlägt fehl.

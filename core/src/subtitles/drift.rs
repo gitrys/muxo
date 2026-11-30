@@ -4,6 +4,11 @@
 //!
 //! Unlike the old app, the cues compared are those the engine got (empty cues already removed), so
 //! removing them does not shift the pairs.
+//!
+//! A subtitle made for another frame rate (24 instead of 23.976 fps, say) is stretched by the
+//! engines ("guess FPS"): every cue moves by the same factor, so the shift grows evenly along the
+//! film. When the shifts lie on such a line, the check measures them against it instead of against
+//! one fixed shift (D102).
 
 use super::srt::Cue;
 
@@ -17,6 +22,11 @@ const MAX_DEVIATION_MS: i64 = 1500;
 const MAX_LOST: f64 = 0.05;
 /// Where the shifts are sampled for the spread.
 const SAMPLES: [f64; 7] = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0];
+/// The frame rates the engines convert between (ffsubsync's ratios; alass guesses among them too).
+const FRAME_RATES: [f64; 3] = [23.976, 24.0, 25.0];
+/// How close the stretch has to be to a ratio of two frame rates: the nearest two ratios
+/// (25/24 and 25/23.976) are 0.001 apart.
+const RATIO_TOLERANCE: f64 = 0.0002;
 
 /// How the cues moved.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +37,8 @@ pub struct Drift {
     pub spread_ms: Option<i64>,
     pub max_deviation_ms: Option<i64>,
     pub uniform: bool,
+    /// The cues were stretched from one frame rate to another: (the subtitle's, the video's).
+    pub frame_rate: Option<(f64, f64)>,
 }
 
 /// What a sync's result means.
@@ -38,6 +50,8 @@ pub struct Verdict {
     pub offset_ms: Option<i64>,
     /// Set when the result is refused: the spread of the shifts, if known.
     pub spread_ms: Option<i64>,
+    /// The cues were stretched from one frame rate to another: (the subtitle's, the video's).
+    pub frame_rate: Option<(f64, f64)>,
 }
 
 /// `HH:MM:SS,mmm` (or `.`) in ms; 0 when unreadable, as in the old app.
@@ -82,13 +96,28 @@ pub fn timing_drift(before: &[Cue], after: &[Cue]) -> Option<Drift> {
             spread_ms: None,
             max_deviation_ms: None,
             uniform: false,
+            frame_rate: None,
         });
     }
-    let deltas: Vec<i64> = before
+    let times: Vec<i64> = before.iter().map(|b| timestamp_ms(&b.start)).collect();
+    let shifts: Vec<i64> = times
         .iter()
         .zip(after)
-        .map(|(b, a)| timestamp_ms(&a.start) - timestamp_ms(&b.start))
+        .map(|(b, a)| timestamp_ms(&a.start) - b)
         .collect();
+    // Stretched for another frame rate: what is left beyond the stretch must be one even shift.
+    let frame_rate = frame_rate(&times, &shifts);
+    let deltas: Vec<i64> = match frame_rate {
+        Some((from, to)) => {
+            let stretch = from / to - 1.0;
+            times
+                .iter()
+                .zip(&shifts)
+                .map(|(t, d)| d - (*t as f64 * stretch).round() as i64)
+                .collect()
+        }
+        None => shifts,
+    };
     let median_ms = median(&deltas);
     let sampled: Vec<i64> = SAMPLES
         .iter()
@@ -107,7 +136,32 @@ pub fn timing_drift(before: &[Cue], after: &[Cue]) -> Option<Drift> {
         spread_ms: Some(spread),
         max_deviation_ms: Some(deviation),
         uniform: spread <= MAX_SPREAD_MS && deviation <= MAX_DEVIATION_MS,
+        frame_rate,
     })
+}
+
+/// The frame rates (the subtitle's, the video's) whose ratio the shifts grow by along the film,
+/// if they grow by one: the slope of the line through the shifts (least squares) is compared with
+/// each ratio of two of [`FRAME_RATES`].
+fn frame_rate(times: &[i64], shifts: &[i64]) -> Option<(f64, f64)> {
+    let n = times.len() as f64;
+    let mean_t = times.iter().sum::<i64>() as f64 / n;
+    let mean_d = shifts.iter().sum::<i64>() as f64 / n;
+    let (mut covariance, mut variance) = (0.0, 0.0);
+    for (t, d) in times.iter().zip(shifts) {
+        let t = *t as f64 - mean_t;
+        covariance += t * (*d as f64 - mean_d);
+        variance += t * t;
+    }
+    if variance <= 0.0 {
+        return None;
+    }
+    let ratio = 1.0 + covariance / variance;
+    FRAME_RATES
+        .iter()
+        .flat_map(|from| FRAME_RATES.iter().map(move |to| (*from, *to)))
+        .filter(|(from, to)| from != to)
+        .find(|(from, to)| (from / to - ratio).abs() <= RATIO_TOLERANCE)
 }
 
 /// Whether to take a sync's result: always without the check, else unless the shift is uneven.
@@ -116,28 +170,34 @@ pub fn evaluate(before: &[Cue], after: &[Cue], reject_implausible: bool) -> Verd
         (Some(b), Some(a)) => Some(timestamp_ms(&a.start) - timestamp_ms(&b.start)),
         _ => None,
     };
+    let drift = timing_drift(before, after);
+    let frame_rate = drift.as_ref().and_then(|d| d.frame_rate);
     if !reject_implausible {
         return Verdict {
             applied: true,
             offset_ms,
             spread_ms: None,
+            frame_rate,
         };
     }
-    match timing_drift(before, after) {
+    match drift {
         None => Verdict {
             applied: true,
             offset_ms,
             spread_ms: None,
+            frame_rate,
         },
         Some(drift) if !drift.uniform => Verdict {
             applied: false,
             offset_ms,
             spread_ms: drift.spread_ms,
+            frame_rate,
         },
         Some(drift) => Verdict {
             applied: true,
             offset_ms: offset_ms.or(Some(drift.median_ms)),
             spread_ms: drift.spread_ms,
+            frame_rate,
         },
     }
 }
@@ -207,6 +267,67 @@ mod tests {
         assert!(!verdict.applied);
         assert!(verdict.spread_ms.is_some_and(|s| s > MAX_SPREAD_MS));
         assert!(evaluate(&before, &after, false).applied);
+    }
+
+    /// Starts as in the film of the observation (D102): 1137 cues from 0:48 to 1:36:48.
+    fn film_starts() -> Vec<i64> {
+        (0..1137_i64).map(|i| 48_796 + i * 5_064).collect()
+    }
+
+    /// `starts` stretched by `ratio` and moved by `offset_ms`, as an engine stretches them.
+    fn stretched(starts: &[i64], ratio: f64, offset_ms: i64) -> Vec<i64> {
+        starts
+            .iter()
+            .map(|s| (*s as f64 * ratio).round() as i64 + offset_ms)
+            .collect()
+    }
+
+    #[test]
+    fn a_subtitle_stretched_for_another_frame_rate_is_plausible() {
+        // ffsubsync on the film: offset 3.02 s, frame rate scale 1.001 (24 / 23.976); the shift
+        // grows from 3.07 s to 8.83 s, far beyond one even shift.
+        let starts = film_starts();
+        let before = cues(&starts);
+        let after = cues(&stretched(&starts, 24.0 / 23.976, 3020));
+        let drift = timing_drift(&before, &after).unwrap();
+        assert_eq!(drift.frame_rate, Some((24.0, 23.976)));
+        assert!(drift.uniform, "{drift:?}");
+        let verdict = evaluate(&before, &after, true);
+        assert!(verdict.applied, "{verdict:?}");
+        assert_eq!(verdict.frame_rate, Some((24.0, 23.976)));
+        // The other way and between 25 and 24 fps as well.
+        let slower = cues(&stretched(&starts, 23.976 / 25.0, -1500));
+        assert_eq!(
+            evaluate(&before, &slower, true).frame_rate,
+            Some((23.976, 25.0))
+        );
+        assert!(evaluate(&before, &slower, true).applied);
+        // An even shift is no stretch.
+        let even = cues(&starts.iter().map(|s| s + 2000).collect::<Vec<_>>());
+        assert_eq!(evaluate(&before, &even, true).frame_rate, None);
+    }
+
+    #[test]
+    fn a_stretch_by_no_ratio_of_frame_rates_is_refused() {
+        let starts = film_starts();
+        let before = cues(&starts);
+        let after = cues(&stretched(&starts, 1.02, 3000));
+        let verdict = evaluate(&before, &after, true);
+        assert!(!verdict.applied, "{verdict:?}");
+        assert_eq!(verdict.frame_rate, None);
+    }
+
+    #[test]
+    fn a_jump_under_a_frame_rate_stretch_is_still_refused() {
+        // Stretched from 24 to 23.976 fps, and the second half moved 5 s further: a wrong split.
+        let starts = film_starts();
+        let before = cues(&starts);
+        let mut moved = stretched(&starts, 24.0 / 23.976, 3000);
+        for start in moved.iter_mut().skip(starts.len() / 2) {
+            *start += 5000;
+        }
+        let verdict = evaluate(&before, &cues(&moved), true);
+        assert!(!verdict.applied, "{verdict:?}");
     }
 
     #[test]
