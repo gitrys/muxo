@@ -147,6 +147,8 @@ type FileDetailsProps = {
   removedCollapsed: boolean;
   /** Letters or words for the flags (setting, D42). */
   flagStyle: FlagStyle;
+  /** Changes in the track table glide and fade in (setting "Animate changes", D99). */
+  animate: boolean;
   /** The original languages of the profiles, the quick choices of the dialog (D48). */
   quickLanguages: string[];
   analysing: boolean;
@@ -171,6 +173,7 @@ export function FileDetails({
   tmdb,
   removedCollapsed,
   flagStyle,
+  animate,
   quickLanguages,
   analysing,
   actions,
@@ -342,6 +345,7 @@ export function FileDetails({
         locked={locked}
         removedCollapsed={removedCollapsed}
           flagStyle={flagStyle}
+          animate={animate}
         analysing={analysing}
         onEdit={(trackId, change) => actions.editTrack(file.path, trackId, change)}
         onMove={(trackId, direction) => actions.moveTrack(file.path, trackId, direction)}
@@ -378,6 +382,8 @@ type FileContentProps = {
   removedCollapsed: boolean;
   /** Letters or words for the flags (setting, D42). */
   flagStyle: FlagStyle;
+  /** Changes in the track table glide and fade in (setting "Animate changes", D99). */
+  animate: boolean;
   analysing: boolean;
   onEdit: (trackId: number, change: TrackChange_Deserialize) => Promise<string | null>;
   onMove: (trackId: number, direction: MoveDirection) => void;
@@ -402,6 +408,7 @@ function FileContent({
   locked,
   removedCollapsed,
   flagStyle,
+  animate,
   analysing,
   onEdit,
   onRevert,
@@ -490,6 +497,7 @@ function FileContent({
             locked={locked}
             removedCollapsed={removedCollapsed}
             flagStyle={flagStyle}
+            animate={animate}
             onRemoveExternal={onRemoveExternal}
             onOpenSource={onOpenSource}
             reveal={reveal}

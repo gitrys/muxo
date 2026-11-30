@@ -1506,3 +1506,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Bekannt:** Forced wird auch aus der Cue-Zahl geschätzt, vor dem SDH-Flag der Datei. Eine echte SDH-Spur mit auffällig wenigen Cues verliert damit ihr SDH-Flag; der Grund steht in „Changes“, ein Klick auf SDH korrigiert es. Ältere gespeicherte Änderungen mit zwei von Hand gesetzten Flags bleiben, bis der Nutzer eines anklickt.
 - **Nicht gewählt:** Nur die Klicks ausschließen und Dateiflags lassen (die Kombination käme weiter aus den Dateien); Reihenfolge Dateiflag vor Stichwort und Cue-Schätzung (eigene Änderung, nicht verlangt).
 - **Folgen:** Dateien mit zwei dieser Flags zeigen nach dem Update eine Änderung, die Remux bzw. „Edit in place“ schreibt. Tests: `a_track_is_one_of_forced_sdh_and_commentary` (`proposal.rs`), `switching_on_forced_sdh_or_commentary_switches_the_others_off` (`core/tests/library.rs`); beide schlagen ohne ihren Teil fehl.
+
+## D99 – Bewegung in der Spurtabelle (Wunsch des Nutzers)
+
+*2026-11-30*
+
+- **Anlass:** Ändert der Nutzer eine Spur (verschieben, behalten/entfernen, Flags, Undo/Redo), steht sie sofort am neuen Platz. Welche Zeile wohin gegangen ist, war kaum zu erkennen.
+- **Entscheidung:**
+  - **Was sich bewegt:** Zeilen der Spurtabelle mit `data-motion` (`track-<id>`, die aufgeklappte „Changes“-Zeile `why-<id>`, die Kopfzeile `removed-group`) gleiten nach einer Änderung in 200 ms an den neuen Platz (`cubic-bezier(0.2, 0, 0, 1)`); neue Zeilen (aufgeklappte „Changes“, aufgeklappte Gruppe „Removed“, hinzugefügte Spur) blenden in 150 ms ein, bis zu ihrer eigenen Deckkraft (eine entfernte Spur bleibt gedimmt).
+  - **Wie (FLIP):** `RowMotion` (`src/components/row-motion.tsx`) liest die Positionen direkt vor der Änderung des DOM (`getSnapshotBeforeUpdate`, deshalb eine Klasse: ein Effekt käme erst danach) und direkt danach, `rowShifts` (`src/lib/row-motion.ts`) rechnet aus, wie weit jede Zeile versetzt starten muss; animiert wird mit der Web Animations API. Eine Zeile wird über ihren Schlüssel wiedergefunden, nicht über ihr Element: wechselt eine Spur zwischen Kept und Removed, baut React sie in der anderen Gruppe neu.
+  - **Schnelle Folgeänderungen:** Gemessen wird die Position auf dem Bildschirm samt laufender Animation; die alten Animationen werden abgebrochen und die neuen starten von dort. Gemessen wird nur im Moment einer Änderung, Scrollen, Zoom und Fenstergröße bewegen nichts. Beim Wechsel der Datei baut sich die Tabelle neu (`key={file.path}`) und erscheint ohne Bewegung.
+  - **Einstellung:** Settings › Appearance › Motion „Animate changes“, Standard an (`Appearance.animations`, ohne Feld gespeichert: an). Meldet das System „weniger Bewegung“ (`prefers-reduced-motion`, unter Windows „Animationseffekte“ aus), bewegt sich auch bei eingeschaltetem Schalter nichts.
+- **Nicht gewählt:** `framer-motion` (große Abhängigkeit; der Wechsel zwischen den Gruppen bräuchte dort ohnehin `layoutId`); Ausblenden verschwindender Zeilen (sie müssten eine Weile weiterleben, wenig Nutzen); die Dateiliste (sortiert nach Name und Gruppe, springt bei Änderungen nicht).
+- **Folgen:** `rowShifts` hat Vitest-Tests (`src/lib/row-motion.test.ts`); ob die Bewegung in der App flüssig aussieht, prüft nur der Test in der laufenden App (`docs/e2e-pending.md`).

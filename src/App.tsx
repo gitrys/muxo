@@ -795,6 +795,7 @@ export default function App() {
               tmdb={tmdb}
               removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
               flagStyle={appearance.appearance?.flagStyle ?? "letters"}
+              animate={appearance.appearance?.animations ?? true}
               quickLanguages={quickLanguages}
               analysing={analysing}
               actions={fileActions}

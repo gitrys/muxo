@@ -654,6 +654,11 @@ export type Appearance_Deserialize = {
 	 *  have it on.
 	 */
 	highlightLinks?: boolean,
+	/**
+	 *  Tracks that change place glide there, new rows fade in (D99). Missing in looks saved
+	 *  before, which then have it on.
+	 */
+	animations?: boolean,
 };
 
 /**  The look of the app (D32). */
@@ -676,6 +681,11 @@ export type Appearance_Serialize = {
 	 *  have it on.
 	 */
 	highlightLinks: boolean,
+	/**
+	 *  Tracks that change place glide there, new rows fade in (D99). Missing in looks saved
+	 *  before, which then have it on.
+	 */
+	animations: boolean,
 };
 
 /**  A subtitle file in a downloaded archive. */

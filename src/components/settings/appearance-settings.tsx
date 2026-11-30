@@ -191,6 +191,21 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
           />
         </SettingRow>
       </SettingsSection>
+      <SettingsSection title="Motion">
+        <SettingRow
+          name="Animate changes"
+          hint="A track that changes place in the track table glides there instead of jumping, also between kept and removed; rows that open fade in. Off when the system asks for less motion (Windows: Animation effects off)."
+          disabled={busy}
+          onReset={current.animations ? null : () => void appearance.save({ ...current, animations: true })}
+        >
+          <Switch
+            checked={current.animations}
+            label="Animate changes"
+            disabled={busy}
+            onChange={(animations) => void appearance.save({ ...current, animations })}
+          />
+        </SettingRow>
+      </SettingsSection>
       <SettingsSection title="Links">
         <SettingRow
           name="Highlight link targets"

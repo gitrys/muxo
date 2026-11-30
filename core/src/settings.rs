@@ -252,9 +252,17 @@ pub struct Appearance {
     /// have it on.
     #[serde(default = "default_highlight_links")]
     pub highlight_links: bool,
+    /// Tracks that change place glide there, new rows fade in (D99). Missing in looks saved
+    /// before, which then have it on.
+    #[serde(default = "default_animations")]
+    pub animations: bool,
 }
 
 fn default_highlight_links() -> bool {
+    true
+}
+
+fn default_animations() -> bool {
     true
 }
 
@@ -268,6 +276,7 @@ impl Default for Appearance {
             removed_tracks: RemovedTracks::default(),
             flag_style: FlagStyle::default(),
             highlight_links: default_highlight_links(),
+            animations: default_animations(),
         }
     }
 }

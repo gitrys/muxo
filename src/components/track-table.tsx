@@ -45,6 +45,7 @@ import type {
   SubtitleCheck_Serialize,
   Track_Serialize,
 } from "@/bindings";
+import { RowMotion } from "@/components/row-motion";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
@@ -149,6 +150,8 @@ type TrackTableProps = {
   removedCollapsed?: boolean;
   /** The flags as letters in six columns or as words in one (setting, D42). */
   flagStyle?: FlagStyle;
+  /** Rows glide to their new place and new rows fade in (setting "Animate changes", D99). */
+  animate?: boolean;
   /** Takes an added subtitle file away (D34). */
   onRemoveExternal?: (trackId: number) => void;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
@@ -197,6 +200,7 @@ export function TrackTable({
   locked = false,
   removedCollapsed = false,
   flagStyle = "letters",
+  animate = false,
   onRemoveExternal,
   onOpenSource,
   onLink,
@@ -289,6 +293,7 @@ export function TrackTable({
         history={history}
         onHistory={onHistory}
       />
+      <RowMotion animate={animate}>
       <div
         role="table"
         aria-label={`Tracks of ${fileName}`}
@@ -297,7 +302,7 @@ export function TrackTable({
         <TableHeader />
         {kept.map(row)}
         {removed.length > 0 && (
-          <div role="row" className="border-b bg-muted/40 px-2 py-0.5">
+          <div role="row" data-motion="removed-group" className="border-b bg-muted/40 px-2 py-0.5">
             <span role="cell">
               <button
                 type="button"
@@ -321,6 +326,7 @@ export function TrackTable({
           {!hideRemoved && removed.map(row)}
         </div>
       </div>
+      </RowMotion>
     </div>
     </FlagStyleContext.Provider>
   );
@@ -794,6 +800,8 @@ function TrackRow({
           role="row"
           // Found again by a link back from the settings (D54 addendum).
           data-track-row={track.id}
+          // Glides to its new place after a change (D99).
+          data-motion={`track-${track.id}`}
           className={cn(
             // One height for every row (issue #1): no cell takes more than two lines.
             "group grid h-12 items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
@@ -924,7 +932,7 @@ function TrackRow({
         </div>
       </ContextMenuArea>
       {expanded && (
-        <div role="row" id={reasonsId} className="flex items-start gap-6 border-b bg-muted/40 px-4 py-2 text-xs">
+        <div role="row" id={reasonsId} data-motion={`why-${track.id}`} className="flex items-start gap-6 border-b bg-muted/40 px-4 py-2 text-xs">
           {/* One line per value: on the left what the remux writes (changes in medium weight,
               values that stay muted), on the right why, so each reason sits beside its value. */}
           <div

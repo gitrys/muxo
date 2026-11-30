@@ -1,0 +1,67 @@
+import { Component, type ReactNode } from "react";
+import { EASING, FADE_MS, MOVE_MS, motionRows, rowShifts, rowTops, systemReducesMotion, type RowTops } from "@/lib/row-motion";
+
+interface RowMotionProps {
+  /** The setting "Animate changes" (D99); the system's "reduce motion" switches it off as well. */
+  animate: boolean;
+  children: ReactNode;
+}
+
+/**
+ * Lets the rows inside (elements with `data-motion`) glide to their new place after a change and
+ * fades new rows in (D99), the FLIP way: where each row was is read just before React changes the
+ * page, where it is just after; each row starts where it was and glides to where it is.
+ *
+ * A class because only `getSnapshotBeforeUpdate` reads the page before the change; an effect
+ * comes after it. Reading where a row is on the screen includes a glide still running, so a quick
+ * next change goes on from there instead of jumping. Scrolling or zooming between two changes
+ * moves nothing: only the moment of a change is measured.
+ */
+export class RowMotion extends Component<RowMotionProps> {
+  private area: HTMLDivElement | null = null;
+  private running: Animation[] = [];
+
+  private active(): boolean {
+    return this.props.animate && this.area !== null && !systemReducesMotion();
+  }
+
+  getSnapshotBeforeUpdate(): RowTops | null {
+    return this.active() && this.area ? rowTops(motionRows(this.area)) : null;
+  }
+
+  componentDidUpdate(_props: RowMotionProps, _state: unknown, before: RowTops | null) {
+    if (!before || !this.area) return;
+    // Where the rows are now without the glides of the last change: the place they go to.
+    for (const animation of this.running) animation.cancel();
+    this.running = [];
+    const rows = motionRows(this.area);
+    const { moved, added } = rowShifts(before, rowTops(rows));
+    for (const [key, shift] of moved) {
+      const row = rows.get(key);
+      if (!row) continue;
+      this.running.push(
+        row.animate([{ transform: `translateY(${shift}px)` }, { transform: "translateY(0)" }], {
+          duration: MOVE_MS,
+          easing: EASING,
+        }),
+      );
+    }
+    for (const key of added) {
+      // Only the start: the end is the row's own opacity (a removed track stays dimmed).
+      const animation = rows.get(key)?.animate([{ opacity: 0, offset: 0 }], { duration: FADE_MS, easing: EASING });
+      if (animation) this.running.push(animation);
+    }
+  }
+
+  componentWillUnmount() {
+    for (const animation of this.running) animation.cancel();
+  }
+
+  render() {
+    return (
+      <div ref={(element) => void (this.area = element)} className="contents">
+        {this.props.children}
+      </div>
+    );
+  }
+}

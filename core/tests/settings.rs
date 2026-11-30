@@ -255,6 +255,10 @@ fn appearance_and_window_survive_a_restart() {
         settings.appearance().highlight_links,
         "link targets framed by default (D80)"
     );
+    assert!(
+        settings.appearance().animations,
+        "changes animated by default (D99)"
+    );
     assert_eq!(settings.window(), None);
 
     let look = Appearance {
@@ -271,6 +275,7 @@ fn appearance_and_window_survive_a_restart() {
         removed_tracks: RemovedTracks::Collapsed,
         flag_style: FlagStyle::Words,
         highlight_links: false,
+        animations: false,
     };
     settings.set_appearance(look).unwrap();
 
@@ -317,8 +322,8 @@ fn appearance_and_window_survive_a_restart() {
     );
 
     // A look saved before the flag style (D42), the colour scheme (D76), the custom look (D77),
-    // the zoom (D78) and the link frames (D80) keeps its values, shows letters and the default
-    // colours, custom off, 100 %, link targets framed.
+    // the zoom (D78), the link frames (D80) and the animations (D99) keeps its values, shows
+    // letters and the default colours, custom off, 100 %, link targets framed, changes animated.
     open(&dir.0)
         .write(|t| {
             t.execute(
@@ -337,6 +342,7 @@ fn appearance_and_window_survive_a_restart() {
             removed_tracks: RemovedTracks::Collapsed,
             flag_style: FlagStyle::Letters,
             highlight_links: true,
+            animations: true,
         }
     );
 
