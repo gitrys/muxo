@@ -11,6 +11,7 @@ mod error;
 pub mod external;
 pub mod extract;
 pub mod ffprobe;
+pub mod file_cache;
 pub mod folders;
 pub mod jobs;
 pub mod language;

@@ -1530,3 +1530,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Untertitel-Tab:** Die Spalte heißt „Audio“ (Tooltip „Used for the sync and for playing in mpv“); „Play in mpv“ und die Cue-Liste spielen mit der Audiospur der Zeile (Wahl des Nutzers, sonst `facts.syncAudio`, `rowAudio`).
   - **Main-Tab:** „Play“ in der Meldung nach einem Sync spielt mit der Audiospur, gegen die gesynct wurde. Der Play-Knopf der Spurtabelle bleibt ohne Audiospur (dort gibt es keine Wahl): mpv nimmt die Standardspur der Datei.
 - **Folgen:** Test `the_chosen_audio_track_gets_its_place_among_the_audio_tracks` (`core/tests/preview.rs`, `test-en-movie.mkv` mit EN/DE/FR) schlägt ohne `--aid` fehl. Ob mpv die Spur wirklich spielt, prüft der Test in der App (`docs/e2e-pending.md`).
+
+## D101 – Ausgeschnittene Audiospur für weitere Sync-Versuche behalten (Wunsch des Nutzers)
+
+*2026-11-30*
+
+- **Anlass:** Schlug ein Sync fehl oder wurde er nicht übernommen, schnitt jeder weitere Versuch (andere Engine, andere Optionen) die Audiospur neu aus: `sync::sync` leerte seinen Arbeitsordner vorher und nachher, die WAV war immer weg.
+- **Entscheidung:**
+  - Die WAV (Mono, 16 kHz, 16 Bit; alle Engines lesen dieselbe) liegt in `temp/subtitle-audio/<Schlüssel>.wav` (`sync::cut_out_audio`). Der Schlüssel ist der der Cues (D97): Pfad, Audiospur, Größe und Änderungszeit des Videos (`file_cache::key`, aus `track_cues` herausgezogen); ein geändertes Video (z. B. nach einem Remux) wird neu ausgeschnitten.
+  - Liegt sie schon da, kein ffmpeg; der Fortschritt sagt „Using the audio cut out before…“, die Datei gilt als gerade benutzt.
+  - ffmpeg schreibt in `<Schlüssel>.wav.muxo-part` (mit `-f wav`) und benennt erst die fertige Datei um; Abbruch oder Fehler entfernen den Teil. Eine halbe Spur wird nie genommen.
+  - Es bleiben die **3 zuletzt benutzten** (etwa 115 MB je Stunde Film, gemessen: 199 MB für 104 min), ältere gehen; die gerade benutzte nie. Beim Start leert Muxo den Ordner (wie die Cues), auch übrig gebliebene Teile nach einem Absturz; eine eigene Wiederherstellung je Auftrag braucht es dafür nicht.
+  - Beide Aufträge nutzen ihn: Sync aus dem Main-Tab und „Process“ im Untertitel-Tab.
+- **Nicht gewählt:** Grenze nach Größe (aufwendiger, nicht verlangt); Behalten über einen Neustart (der Ordner wüchse unbemerkt).
+- **Folgen:** Tests `the_cut_out_audio_is_kept_for_the_next_sync` und `only_the_last_three_cut_out_audio_tracks_are_kept` (`core/tests/sync.rs`, beide schlagen ohne ihren Teil fehl), der Abbruchtest prüft, dass kein Teil liegen bleibt.

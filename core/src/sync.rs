@@ -12,12 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
+use crate::file_cache;
 use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{Track, TrackKind};
@@ -31,6 +32,10 @@ pub const JOB_KIND: &str = "subtitle-sync";
 
 /// Cutting the audio out reads the whole file, also over a network.
 const AUDIO_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+/// The folder of Muxo's temp folder where cut-out audio is kept for the next sync (D101).
+pub const AUDIO_CACHE: &str = "subtitle-audio";
+/// How many cut-out audio tracks are kept, the last used ones: about 115 MB per hour of film.
+const AUDIO_KEPT: usize = 3;
 
 // --- Engines ---------------------------------------------------------------------------------------
 
@@ -790,6 +795,13 @@ pub struct SyncInput<'a> {
     pub charset: Option<&'a str>,
     /// Emptied before and removed after.
     pub work_dir: &'a Path,
+    /// Where the cut-out audio is kept for the next sync of the same track (D101).
+    pub audio_cache: &'a Path,
+}
+
+/// The folder of cut-out audio in Muxo's temp folder `temp_dir` (D101).
+pub fn audio_cache_dir(temp_dir: &Path) -> PathBuf {
+    temp_dir.join(AUDIO_CACHE)
 }
 
 /// Syncs `input.subtitle` to the audio with `engine` and replaces the copy if the result is
@@ -851,40 +863,7 @@ fn sync_in(
     let subtitle = input.work_dir.join("input.srt");
     fs::write(&subtitle, srt::serialize(&cues)).map_err(|e| io(&subtitle, e))?;
 
-    progress(Some(0.0), "Cutting out the audio…");
-    let ffmpeg = locator.find(&tools::FFMPEG)?;
-    let wav = input.work_dir.join("audio.wav");
-    let map = format!("0:{}", input.audio_id);
-    let output = platform::run_cancellable(
-        &ffmpeg,
-        [
-            "-nostdin".as_ref(),
-            "-v".as_ref(),
-            "error".as_ref(),
-            "-y".as_ref(),
-            "-i".as_ref(),
-            input.video.as_os_str(),
-            "-map".as_ref(),
-            map.as_ref(),
-            "-vn".as_ref(),
-            "-ac".as_ref(),
-            "1".as_ref(),
-            "-ar".as_ref(),
-            "16000".as_ref(),
-            "-c:a".as_ref(),
-            "pcm_s16le".as_ref(),
-            wav.as_os_str(),
-        ],
-        AUDIO_TIMEOUT,
-        cancel,
-    )?;
-    if output.exit_code != Some(0) || !wav.is_file() {
-        return Err(AppError::ToolFailed(format!(
-            "ffmpeg could not cut out audio track {}: {}",
-            input.audio_id,
-            output.messages()
-        )));
-    }
+    let wav = cut_out_audio(input, locator, cancel, progress)?;
 
     let synced = input.work_dir.join("output.srt");
     let command = (engine.command)(
@@ -955,6 +934,114 @@ fn sync_in(
         cues: after.len(),
         engine_doubted: doubted,
     })
+}
+
+/// The audio track of `input` as mono 16 kHz WAV, which every engine reads: the one cut out by an
+/// earlier sync of the same track if the video has not changed since (D101), else cut out now with
+/// ffmpeg. Written under another name and renamed when whole, so a cancel or a crash never leaves
+/// half a track that a later sync would take; the oldest beyond [`AUDIO_KEPT`] go.
+fn cut_out_audio(
+    input: &SyncInput<'_>,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    progress: &dyn Fn(Option<f64>, &str),
+) -> Result<PathBuf, AppError> {
+    let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
+    let key = file_cache::key(input.video, input.audio_id)?;
+    let wav = input.audio_cache.join(format!("{key}.wav"));
+    if wav.is_file() {
+        progress(Some(0.0), "Using the audio cut out before…");
+        mark_used(&wav);
+        return Ok(wav);
+    }
+    progress(Some(0.0), "Cutting out the audio…");
+    let ffmpeg = locator.find(&tools::FFMPEG)?;
+    fs::create_dir_all(input.audio_cache).map_err(|e| io(input.audio_cache, e))?;
+    let part = input.audio_cache.join(format!("{key}.wav.muxo-part"));
+    let map = format!("0:{}", input.audio_id);
+    let output = platform::run_cancellable(
+        &ffmpeg,
+        [
+            "-nostdin".as_ref(),
+            "-v".as_ref(),
+            "error".as_ref(),
+            "-y".as_ref(),
+            "-i".as_ref(),
+            input.video.as_os_str(),
+            "-map".as_ref(),
+            map.as_ref(),
+            "-vn".as_ref(),
+            "-ac".as_ref(),
+            "1".as_ref(),
+            "-ar".as_ref(),
+            "16000".as_ref(),
+            "-c:a".as_ref(),
+            "pcm_s16le".as_ref(),
+            // The name does not end in .wav while it is written.
+            "-f".as_ref(),
+            "wav".as_ref(),
+            part.as_os_str(),
+        ],
+        AUDIO_TIMEOUT,
+        cancel,
+    );
+    let output = match output {
+        Ok(output) => output,
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            return Err(e);
+        }
+    };
+    if output.exit_code != Some(0) || !part.is_file() {
+        let _ = fs::remove_file(&part);
+        return Err(AppError::ToolFailed(format!(
+            "ffmpeg could not cut out audio track {}: {}",
+            input.audio_id,
+            output.messages()
+        )));
+    }
+    fs::rename(&part, &wav).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        io(&wav, e)
+    })?;
+    keep_last_audio(input.audio_cache, &wav);
+    Ok(wav)
+}
+
+/// Marks cut-out audio as just used, so it is among the last ones kept.
+fn mark_used(wav: &Path) {
+    let touched = fs::OpenOptions::new()
+        .write(true)
+        .open(wav)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(e) = touched {
+        log::warn!("{} could not be marked as used: {e}", wav.display());
+    }
+}
+
+/// Removes cut-out audio in `dir` beyond the [`AUDIO_KEPT`] last used ones; `current`, which the
+/// sync uses now, always stays.
+fn keep_last_audio(dir: &Path, current: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut others: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path != current && path.extension().is_some_and(|e| e == "wav"))
+        .map(|path| {
+            let used = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            (used, path)
+        })
+        .collect();
+    others.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
+    for (_, old) in others.into_iter().skip(AUDIO_KEPT.saturating_sub(1)) {
+        if let Err(e) = fs::remove_file(&old) {
+            log::warn!("{} could not be removed: {e}", old.display());
+        }
+    }
 }
 
 /// What the window says after a sync: the shift, or why the result was not taken ("Not applied:
@@ -1160,6 +1247,7 @@ impl JobKind for SyncKind {
                 subtitle: &copy,
                 charset: charset.as_deref(),
                 work_dir: &self.work_dir(),
+                audio_cache: &audio_cache_dir(&self.temp_dir),
             },
             &self.tools,
             params.reject_implausible,

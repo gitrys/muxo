@@ -47,8 +47,8 @@ use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
 use muxo_core::work::{self, WorkView};
 use muxo_core::{
-    AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, subtitle_process,
-    sync, track_cues,
+    AppError, crash_log, extract, file_cache, mkvmerge, platform, preview, scan, sidecar,
+    subtitle_process, sync, track_cues,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -2982,6 +2982,11 @@ fn start_jobs(
     // Cues read in an earlier run are not kept across starts (D97).
     let cue_cache = data_dir.join("temp").join(CUE_CACHE);
     track_cues::clear(&cue_cache);
+    // Nor the audio a sync cut out (D101): about 115 MB per hour of film.
+    file_cache::clear(
+        &sync::audio_cache_dir(&data_dir.join("temp")),
+        "cut-out audio",
+    );
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ToolInstallKind::new(
             Arc::new(HttpTransport::default()),

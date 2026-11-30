@@ -6,13 +6,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::AppError;
 use crate::extract::{self, ExtractTools};
+use crate::file_cache;
 use crate::jobs::{JobContext, JobKind};
 use crate::library::Library;
 use crate::mkvmerge::Track;
@@ -43,21 +42,7 @@ pub fn cues_blocked(tracks: &[Track], id: u32) -> Option<String> {
 /// Where the cues of track `id` of `video` are kept: named by the path, the track, and the file's
 /// size and time of change, so a changed file is read again.
 pub fn cache_path(cache_dir: &Path, video: &Path, id: u32) -> Result<PathBuf, AppError> {
-    let meta = fs::metadata(video)
-        .map_err(|e| AppError::Io(format!("{} cannot be read: {e}.", video.display())))?;
-    let changed = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis());
-    let key = format!(
-        "{}\n{id}\n{}\n{changed}",
-        video.to_string_lossy(),
-        meta.len()
-    );
-    let hash = Sha256::digest(key.as_bytes());
-    let name: String = hash.iter().take(12).map(|b| format!("{b:02x}")).collect();
-    Ok(cache_dir.join(format!("{name}.srt")))
+    Ok(cache_dir.join(format!("{}.srt", file_cache::key(video, id)?)))
 }
 
 /// The cues of track `id` of `video` if they were read since the file last changed.
@@ -73,11 +58,7 @@ pub fn cached(cache_dir: &Path, video: &Path, id: u32) -> Result<Option<Vec<CueR
 
 /// Empties the cache; on start, so it does not grow across runs.
 pub fn clear(cache_dir: &Path) {
-    if let Err(e) = fs::remove_dir_all(cache_dir)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("The cache of cues could not be emptied: {e}");
-    }
+    file_cache::clear(cache_dir, "cues");
 }
 
 /// What one job reads: track `track_id` of the listed file `path`.

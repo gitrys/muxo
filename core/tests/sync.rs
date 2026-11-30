@@ -202,12 +202,53 @@ fn run_with(
             subtitle: copy,
             charset,
             work_dir: work,
+            audio_cache: &work.with_file_name("audio-cache"),
         },
         &locator(),
         reject,
         Some(&AtomicBool::new(cancel)),
         &|_, _| {},
     )
+}
+
+/// A sync with alass that notes what it said, its audio kept in `dir/audio-cache` (D101).
+fn run_noted(
+    film: &Path,
+    copy: &Path,
+    dir: &Path,
+) -> (Result<sync::SyncOutcome, AppError>, Vec<String>) {
+    let said = Mutex::new(Vec::new());
+    let engine = sync::engine("alass").unwrap();
+    let result = sync::sync(
+        engine,
+        &sync::resolved_values(engine, None),
+        &SyncInput {
+            video: film,
+            audio_id: 0,
+            subtitle: copy,
+            charset: None,
+            work_dir: &dir.join("work"),
+            audio_cache: &dir.join("audio-cache"),
+        },
+        &locator(),
+        false,
+        None,
+        &|_, message| said.lock().unwrap().push(message.to_owned()),
+    );
+    (result, said.into_inner().unwrap())
+}
+
+/// The files in the audio cache, by name.
+fn cached_audio(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir.join("audio-cache"))
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
 }
 
 /// How far each cue of `copy` is from where the audio hums.
@@ -350,6 +391,95 @@ fn a_cancelled_sync_changes_nothing() {
     assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
     assert_eq!(fs::read(&copy).unwrap(), before);
     assert!(!dir.0.join("work").exists());
+    // No half-cut audio is left for the next sync to take (D101).
+    assert_eq!(cached_audio(&dir.0), Vec::<String>::new());
+}
+
+/// A second try with the same track takes the audio cut out before (D101): with another engine
+/// or other options it is the same WAV.
+#[test]
+fn the_cut_out_audio_is_kept_for_the_next_sync() {
+    let dir = TempDir::new("sync-audio-kept");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, _) = copy_of(&tracks);
+
+    let (first, said) = run_noted(&film, &copy, &dir.0);
+    first.unwrap();
+    assert!(
+        said.iter().any(|m| m == "Cutting out the audio…"),
+        "{said:?}"
+    );
+    let kept = cached_audio(&dir.0);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].ends_with(".wav"), "{kept:?}");
+
+    let (second, said) = run_noted(&film, &copy, &dir.0);
+    second.unwrap();
+    assert!(
+        said.iter().any(|m| m == "Using the audio cut out before…"),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|m| m == "Cutting out the audio…"),
+        "{said:?}"
+    );
+    assert_eq!(cached_audio(&dir.0), kept);
+
+    // A changed video (a remux, say) is cut out again.
+    let later =
+        fs::metadata(&film).unwrap().modified().unwrap() + std::time::Duration::from_secs(60);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&film)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let (third, said) = run_noted(&film, &copy, &dir.0);
+    third.unwrap();
+    assert!(
+        said.iter().any(|m| m == "Cutting out the audio…"),
+        "{said:?}"
+    );
+    assert_eq!(cached_audio(&dir.0).len(), 2);
+
+    // Another audio track of the same video has its own name.
+    assert_ne!(
+        muxo_core::file_cache::key(&film, 0).unwrap(),
+        muxo_core::file_cache::key(&film, 1).unwrap()
+    );
+}
+
+/// The cache keeps the three audio tracks used last; older ones go (D101).
+#[test]
+fn only_the_last_three_cut_out_audio_tracks_are_kept() {
+    let dir = TempDir::new("sync-audio-three");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, _) = copy_of(&tracks);
+    let cache = dir.0.join("audio-cache");
+    fs::create_dir_all(&cache).unwrap();
+    let now = std::time::SystemTime::now();
+    for (name, hours_ago) in [("a.wav", 4), ("b.wav", 3), ("c.wav", 2), ("d.wav", 1)] {
+        let path = cache.join(name);
+        fs::write(&path, b"RIFF").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(now - std::time::Duration::from_secs(hours_ago * 3600))
+            .unwrap();
+    }
+    let (result, _) = run_noted(&film, &copy, &dir.0);
+    result.unwrap();
+    let kept = cached_audio(&dir.0);
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert!(
+        kept.contains(&"c.wav".to_owned()) && kept.contains(&"d.wav".to_owned()),
+        "{kept:?}"
+    );
+    assert!(
+        !kept.contains(&"a.wav".to_owned()) && !kept.contains(&"b.wav".to_owned()),
+        "{kept:?}"
+    );
 }
 
 #[test]

@@ -294,6 +294,7 @@ impl JobKind for ProcessKind {
                     subtitle: &copy,
                     charset: charset.as_deref(),
                     work_dir: &self.work_dir(),
+                    audio_cache: &sync::audio_cache_dir(&self.temp_dir),
                 },
                 &self.tools,
                 step.reject_implausible,
