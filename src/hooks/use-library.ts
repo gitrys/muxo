@@ -457,6 +457,17 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Opens the folder of Muxo's working copies of a file's added subtitles (D96). */
+  const openWorkingFolder = useCallback(async (path: string) => {
+    setError(null);
+    try {
+      const result = await commands.openWorkingFolder(path);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`The file manager could not be opened: ${String(e)}`);
+    }
+  }, []);
+
   /** The user acted on the notice of new channel counts and subtitle codecs without a name (D46). */
   const dismissNewUnnamed = useCallback(() => {
     void commands
@@ -494,6 +505,7 @@ export function useLibrary() {
     syncSubtitle,
     stepHistory,
     revealFile,
+    openWorkingFolder,
     addSubtitles,
     addSubtitleFiles,
     pickSubtitleFiles,

@@ -16,6 +16,7 @@ import {
   FilePlus2,
   FileQuestion,
   Film,
+  FolderOpen,
   Info,
   Link2,
   Pencil,
@@ -134,6 +135,8 @@ type TrackTableProps = {
   onExtract?: (trackId: number, mode: ExtractMode) => void;
   /** Syncs an added subtitle to the audio (D68), in a dialog. */
   onSync?: (trackId: number) => void;
+  /** Opens the folder of Muxo's working copies of the added subtitles (D96). */
+  onOpenWorkingFolder?: () => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -184,6 +187,7 @@ export function TrackTable({
   playBlocked = null,
   onExtract,
   onSync,
+  onOpenWorkingFolder,
   history,
   onHistory,
   locked = false,
@@ -259,6 +263,7 @@ export function TrackTable({
         playBlocked={playBlocked}
         onExtract={onExtract && ((mode) => onExtract(p.id, mode))}
         onSync={onSync && (() => onSync(p.id))}
+        onOpenWorkingFolder={onOpenWorkingFolder}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -610,13 +615,30 @@ function subtitleMenu(
 }
 
 /**
- * What can be done with an added subtitle (D68): sync it to the audio. Blocked with the backend's
- * reason (D85) while Muxo's copy is missing or it is no SRT.
+ * What can be done with an added subtitle (D68): sync it to the audio, blocked with the backend's
+ * reason (D85) while Muxo's copy is missing or it is no SRT; and show where Muxo keeps its copy
+ * (D96).
  */
-function addedSubtitleMenu(blocked: string | null, onSync: () => void): MenuEntry[] {
+function addedSubtitleMenu(
+  blocked: string | null,
+  onSync: () => void,
+  onOpenWorkingFolder?: () => void,
+): MenuEntry[] {
   return [
     { kind: "item", key: "sync", label: "Sync to audio…", icon: AudioWaveform, blocked, onSelect: onSync },
     ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: `${blocked}.` }] : []),
+    ...(onOpenWorkingFolder
+      ? [
+          { kind: "separator" as const, key: "folder-line" },
+          {
+            kind: "item" as const,
+            key: "folder",
+            label: "Open working folder",
+            icon: FolderOpen,
+            onSelect: onOpenWorkingFolder,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -681,6 +703,8 @@ type TrackRowProps = {
   onExtract?: (mode: ExtractMode) => void;
   /** Syncs this added subtitle to the audio (D68). */
   onSync?: () => void;
+  /** Opens the folder of Muxo's working copies (D96). */
+  onOpenWorkingFolder?: () => void;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -707,6 +731,7 @@ function TrackRow({
   playBlocked,
   onExtract,
   onSync,
+  onOpenWorkingFolder,
   profileName,
   onOpenSource,
   onLink,
@@ -724,7 +749,7 @@ function TrackRow({
       : !track.external && onExtract
         ? subtitleMenu(check?.saveBlocked ?? null, onExtract, onLink && (() => onLink("hiRules")))
         : track.external && onSync
-          ? addedSubtitleMenu(check?.processBlocked ?? null, onSync)
+          ? addedSubtitleMenu(check?.processBlocked ?? null, onSync, onOpenWorkingFolder)
           : null;
 
   return (

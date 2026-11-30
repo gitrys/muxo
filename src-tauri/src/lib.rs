@@ -32,7 +32,7 @@ use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
-use muxo_core::settings::{self, Appearance, Settings, SubtitleFolder, Theme};
+use muxo_core::settings::{self, Appearance, Settings, Theme};
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
 };
@@ -326,6 +326,33 @@ fn dismiss_new_unnamed(app: AppHandle, library: State<'_, SharedLibrary>) -> Res
     library::lock(&library).dismiss_new_unnamed();
     send_library(&app);
     Ok(())
+}
+
+/// Opens the folder of Muxo's working copies of the subtitles added to the listed file `path`
+/// (D34, D96) in the file manager; refused while it has none.
+#[tauri::command]
+#[specta::specta]
+fn open_working_folder(
+    library: State<'_, SharedLibrary>,
+    subtitles: State<'_, Subtitles>,
+    path: String,
+) -> Result<(), AppError> {
+    let name = library::lock(&library)
+        .file(&path)
+        .map(|f| f.name.clone())
+        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+    let store = subtitles.0.as_ref().ok_or_else(|| {
+        AppError::InvalidState(
+            "There are no working copies: the data folder is not available.".to_owned(),
+        )
+    })?;
+    let folder = external::folder_for(store.root(), Path::new(&path));
+    if !folder.is_dir() {
+        return Err(AppError::InvalidState(format!(
+            "No subtitle is added to {name}, so there is no working folder yet."
+        )));
+    }
+    platform::open_folder(&folder)
 }
 
 /// Removes files from the list (not from the disk). Returns how many were listed.
@@ -1195,22 +1222,6 @@ fn extract_subtitle(
             rules,
         },
     )
-}
-
-/// Where subtitles saved from a track go (D66).
-#[tauri::command]
-#[specta::specta]
-fn subtitle_folder(settings: State<'_, SharedSettings>) -> Result<SubtitleFolder, AppError> {
-    Ok(lock_settings(&settings).subtitle_folder())
-}
-
-#[tauri::command]
-#[specta::specta]
-fn set_subtitle_folder(
-    settings: State<'_, SharedSettings>,
-    folder: SubtitleFolder,
-) -> Result<SubtitleFolder, AppError> {
-    lock_settings(&settings).set_subtitle_folder(folder)
 }
 
 /// What the HI removal removes (D66).
@@ -3136,6 +3147,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             default_exclusions,
             set_exclusions,
             remove_files,
+            open_working_folder,
             seen_track_values,
             forget_seen_track_values,
             dismiss_new_unnamed,
@@ -3167,8 +3179,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             subtitle_export_path,
             extract_subtitle,
             reveal_saved_subtitle,
-            subtitle_folder,
-            set_subtitle_folder,
             hi_rules,
             default_hi_rules,
             set_hi_rules,
@@ -3381,8 +3391,15 @@ pub fn run() {
                     // Archives waiting for a choice do not outlive a restart (D72).
                     subdl.clean_archives(true);
                     subdl_client = Some(Arc::new(subdl));
-                    let (library, to_analyze) = Library::load(Arc::clone(&db))
-                        .unwrap_or_else(|e| (Library::unsaved(&e), Vec::new()));
+                    // The listed paths only when the list was read: with one that could not be,
+                    // every folder of copies would look orphaned (D96).
+                    let (library, to_analyze, listed) = match Library::load(Arc::clone(&db)) {
+                        Ok((library, to_analyze)) => {
+                            let listed = library.paths();
+                            (library, to_analyze, Some(listed))
+                        }
+                        Err(e) => (Library::unsaved(&e), Vec::new(), None),
+                    };
                     let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {
                         log::error!("The settings could not be read: {e}");
                         Settings::in_memory()
@@ -3408,6 +3425,14 @@ pub fn run() {
                     // Sidecars off until the setting is applied, like every runtime setting.
                     let store = Arc::new(SubtitleStore::new(data_dir.join("subtitles"), false));
                     apply_sidecar_subtitles(&settings, &store);
+                    // Copies of files no longer listed go (D96): one working place that tidies
+                    // itself, also after a failed delete or a crash.
+                    if let Some(listed) = &listed {
+                        let removed = external::remove_orphans(store.root(), listed);
+                        if removed > 0 {
+                            log::info!("Removed {removed} folders of copies no file uses");
+                        }
+                    }
                     subtitle_store = Some(Arc::clone(&store));
                     let jobs = start_jobs(
                         handle,

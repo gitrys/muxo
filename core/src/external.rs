@@ -306,6 +306,34 @@ pub fn remove_folder(root: &Path, video: &Path) {
     }
 }
 
+/// Deletes the folders of copies in `root` that belong to none of `listed` (D96): left when
+/// deleting a folder failed once, or by a crash. Only folders right in `root` go; files there and
+/// the user's files elsewhere stay. Returns how many went; a failure is logged and the folder
+/// tried again on the next start. Call it only with the whole list as loaded, never with one that
+/// could not be read: then every folder would look like an orphan.
+pub fn remove_orphans(root: &Path, listed: &[PathBuf]) -> usize {
+    let keep: std::collections::HashSet<PathBuf> =
+        listed.iter().map(|video| folder_for(root, video)).collect();
+    let Ok(entries) = fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) || keep.contains(&path) {
+            continue;
+        }
+        match fs::remove_dir_all(&path) {
+            Ok(()) => removed += 1,
+            Err(e) => log::warn!(
+                "The orphaned copies in {} could not be deleted: {e}",
+                path.display()
+            ),
+        }
+    }
+    removed
+}
+
 fn remove_if_empty(folder: &Path) {
     // Fails while files are in it, which is the point.
     let _ = fs::remove_dir(folder);

@@ -41,13 +41,14 @@ const LOG_LEVEL: &str = "log_level";
 const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
 const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
-const SUBTITLE_FOLDER: &str = "subtitle_folder";
+// "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
 const CUE_PANEL_OPEN: &str = "cue_panel_open";
 const SERVER_GUIDE_OPEN: &str = "server_guide_open";
 const SUBTITLE_TOOLS: &str = "subtitle_tools";
 const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
+const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 
 /// The tab of the tools panel in the Subtitles tab (D93).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -65,28 +66,6 @@ pub enum SubtitleToolsTab {
 pub struct SubtitleTools {
     pub open: bool,
     pub tab: SubtitleToolsTab,
-}
-const COLLAPSED_PROFILES: &str = "collapsed_profiles";
-
-/// Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
-/// or a subfolder `_subtitles` next to it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum SubtitleFolder {
-    #[default]
-    NextToVideo,
-    Subfolder,
-}
-
-impl SubtitleFolder {
-    /// The folder for subtitles saved from `video`.
-    pub fn for_video(self, video: &Path) -> Option<PathBuf> {
-        let folder = video.parent()?;
-        Some(match self {
-            SubtitleFolder::NextToVideo => folder.to_path_buf(),
-            SubtitleFolder::Subfolder => folder.join("_subtitles"),
-        })
-    }
 }
 
 /// Longest custom delimiter and fragment list of the HI rules; more is a typing slip.
@@ -335,7 +314,6 @@ pub struct Settings {
     folder_sidebar: FolderSidebar,
     /// mpv's speed for "Play with this subtitle" (D64); `None` is normal speed.
     playback_speed: Option<f64>,
-    subtitle_folder: SubtitleFolder,
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
@@ -384,7 +362,6 @@ impl Settings {
             .checked();
         let playback_speed = read::<f64>(&db, PLAYBACK_SPEED)?
             .filter(|speed| preview::checked_speed(*speed).is_ok());
-        let subtitle_folder = read::<SubtitleFolder>(&db, SUBTITLE_FOLDER)?.unwrap_or_default();
         let hi_rules = read::<HiRules>(&db, HI_RULES)?
             .and_then(|rules| checked_hi_rules(rules).ok())
             .unwrap_or_default();
@@ -410,7 +387,6 @@ impl Settings {
             sidecar_subtitles,
             folder_sidebar,
             playback_speed,
-            subtitle_folder,
             hi_rules,
             sync,
             cue_panel_open,
@@ -592,20 +568,6 @@ impl Settings {
         self.write(LOG_AUTO_REFRESH, &on)?;
         self.log_auto_refresh = on;
         Ok(on)
-    }
-
-    /// Where subtitles saved from a track go (D66).
-    pub fn subtitle_folder(&self) -> SubtitleFolder {
-        self.subtitle_folder
-    }
-
-    pub fn set_subtitle_folder(
-        &mut self,
-        folder: SubtitleFolder,
-    ) -> Result<SubtitleFolder, AppError> {
-        self.write(SUBTITLE_FOLDER, &folder)?;
-        self.subtitle_folder = folder;
-        Ok(folder)
     }
 
     /// What the HI removal removes (D66).

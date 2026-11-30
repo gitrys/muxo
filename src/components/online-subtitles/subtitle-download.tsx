@@ -47,7 +47,7 @@ function Flag({
 
 /**
  * Downloading the chosen result (D72): forced and HI (suggested by the hints), "Add to file" or
- * "Save only". The state lives in the tab (D73), so the row buttons share it. With several
+ * "Export…" (D96). The state lives in the tab (D73), so the row buttons share it. With several
  * subtitles in the archive and none fitting the file's episode the user picks one here.
  * `file`: the listed file the search was for.
  */

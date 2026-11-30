@@ -180,6 +180,8 @@ export type SubtitlesViewActions = {
   play: (path: string, trackId: number) => void;
   /** Main tab, the file, the track. */
   showInMain: (path: string, trackId: number) => void;
+  /** The folder of Muxo's working copies of the video's added subtitles (D96). */
+  openWorkingFolder: (path: string) => void;
   remove: (path: string, trackId: number) => void;
   retry: (jobId: number) => void;
   /** Settings › Subtitle files as a whole. */
@@ -387,6 +389,14 @@ export function SubtitlesView({
         icon: ListVideo,
         onSelect: () => actions.showInMain(row.path, row.trackId),
       },
+      {
+        // Where Muxo keeps this video's working copies (D96).
+        kind: "item",
+        key: "working",
+        label: "Open working folder",
+        icon: FolderOpen,
+        onSelect: () => actions.openWorkingFolder(row.path),
+      },
       ...(retryable && job !== null
         ? [{ kind: "item" as const, key: "retry", label: "Retry", icon: RotateCcw, onSelect: () => actions.retry(job.id) }]
         : []),
@@ -449,7 +459,7 @@ export function SubtitlesView({
             size="sm"
             variant="ghost"
             onClick={actions.openSettings}
-            title="Where saved subtitles go, and the HI preview with sample cues: Settings › Subtitle files"
+            title="The HI preview with sample cues and all subtitle settings: Settings › Subtitle files"
           >
             <Settings aria-hidden />
             Settings…

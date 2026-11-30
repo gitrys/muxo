@@ -477,3 +477,41 @@ fn a_subtitle_inside_a_zip_is_added_without_unpacking_it() {
     // Nothing was unpacked next to the archive.
     assert!(!media.join("German").exists());
 }
+
+#[test]
+fn folders_of_copies_no_listed_file_uses_go_on_start() {
+    let setup = setup("external-orphans");
+    let root = setup.store.root().to_path_buf();
+    let listed = external::folder_for(&root, &setup.film);
+    let orphan = external::folder_for(&root, &setup.film.with_file_name("Gone (2001).mkv"));
+    for folder in [&listed, &orphan] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("Film.de.srt"), SRT_DE).unwrap();
+    }
+    // A loose file in the root is no folder of copies and stays.
+    fs::write(root.join("note.txt"), "x").unwrap();
+
+    assert_eq!(
+        external::remove_orphans(&root, std::slice::from_ref(&setup.film)),
+        1
+    );
+    assert!(
+        listed.join("Film.de.srt").is_file(),
+        "the listed file keeps its copies"
+    );
+    assert!(!orphan.exists(), "the orphan went");
+    assert!(root.join("note.txt").is_file());
+    assert!(
+        setup
+            .film
+            .with_file_name("Film (2020).de.forced.srt")
+            .is_file(),
+        "the user's files stay"
+    );
+    // Nothing left to do, and no folder at all is no error.
+    assert_eq!(
+        external::remove_orphans(&root, std::slice::from_ref(&setup.film)),
+        0
+    );
+    assert_eq!(external::remove_orphans(&root.join("missing"), &[]), 0);
+}

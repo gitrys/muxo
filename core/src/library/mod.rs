@@ -449,6 +449,11 @@ impl Library {
         self.files.iter().any(|f| f.path == path)
     }
 
+    /// The paths of all listed files, in list order.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.files.iter().map(|f| PathBuf::from(&f.path)).collect()
+    }
+
     /// True if the file is listed and waits for an analysis (`analysis::analyze` skips the rest).
     pub fn needs_analysis(&self, path: &Path) -> bool {
         let key = path_key(path);

@@ -55,7 +55,7 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     id: "subtitle-files",
     group: "Files",
     title: "Subtitle files",
-    description: "Where subtitles saved from a track go, and what “without HI” removes.",
+    description: "What “without HI” removes, with a preview, and how subtitles are synced.",
   },
   {
     id: "tmdb",

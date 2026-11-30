@@ -24,6 +24,11 @@ export const commands = {
 	setExclusions: (exclusions: Exclusions, options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("set_exclusions", { exclusions }, options)),
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
+	/**
+	 *  Opens the folder of Muxo's working copies of the subtitles added to the listed file `path`
+	 *  (D34, D96) in the file manager; refused while it has none.
+	 */
+	openWorkingFolder: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_working_folder", { path }, options)),
 	/**  Every channel count and codec seen in analysed files, with the number of files (D46). */
 	seenTrackValues: (options?: InvokeOptions) => typedError<SeenValue[], AppError>(__TAURI_INVOKE("seen_track_values", undefined, options)),
 	/**  Forgets the values seen; later analyses fill the list again. */
@@ -133,9 +138,6 @@ export const commands = {
 	 *  such a job wrote are shown, never one the window names.
 	 */
 	revealSavedSubtitle: (jobId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_saved_subtitle", { jobId }, options)),
-	/**  Where subtitles saved from a track go (D66). */
-	subtitleFolder: (options?: InvokeOptions) => typedError<SubtitleFolder, AppError>(__TAURI_INVOKE("subtitle_folder", undefined, options)),
-	setSubtitleFolder: (folder: SubtitleFolder, options?: InvokeOptions) => typedError<SubtitleFolder, AppError>(__TAURI_INVOKE("set_subtitle_folder", { folder }, options)),
 	/**  What the HI removal removes (D66). */
 	hiRules: (options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("hi_rules", undefined, options)),
 	/**  The default HI rules, for "Reset". */
@@ -2911,12 +2913,6 @@ export type SubtitleFiles = {
 	/**  Given files that are no subtitles. */
 	skipped: number,
 };
-
-/**
- *  Where subtitles saved from a track go (D65, D66): next to the video, where players find them,
- *  or a subfolder `_subtitles` next to it.
- */
-export type SubtitleFolder = "nextToVideo" | "subfolder";
 
 export type SubtitleKind = "forced" | "full" | "sdh" | "commentary";
 

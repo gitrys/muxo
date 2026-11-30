@@ -102,6 +102,8 @@ export type FileActions = {
   showRemuxCommand: (path: string) => void;
   /** Writes the proposal into the file itself (Quick-Edit, D28). */
   quickEdit: (path: string) => void;
+  /** The folder of Muxo's working copies of the file's added subtitles (D96). */
+  openWorkingFolder: (path: string) => void;
   cancelJob: (id: number) => void;
   retryJob: (id: number) => void;
   revealRemuxed: (path: string) => void;
@@ -349,6 +351,7 @@ export function FileDetails({
         onPlay={(trackId) => actions.play(file.path, trackId)}
         onExtract={(trackId, mode) => actions.extract(file.path, trackId, mode)}
         onSync={(trackId) => actions.sync(file.path, trackId)}
+        onOpenWorkingFolder={() => actions.openWorkingFolder(file.path)}
         playBlocked={playBlocked}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
@@ -385,6 +388,7 @@ type FileContentProps = {
   playBlocked: string | null;
   onExtract: (trackId: number, mode: ExtractMode) => void;
   onSync: (trackId: number) => void;
+  onOpenWorkingFolder: () => void;
   onRemoveExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   onLink: (link: TrackLink, trackId: number) => void;
@@ -408,6 +412,7 @@ function FileContent({
   playBlocked,
   onExtract,
   onSync,
+  onOpenWorkingFolder,
   onRemoveExternal,
   onOpenSource,
   onLink,
@@ -474,6 +479,7 @@ function FileContent({
           playBlocked={playBlocked}
           onExtract={onExtract}
           onSync={onSync}
+          onOpenWorkingFolder={onOpenWorkingFolder}
           onLink={onLink}
           locked={locked}
           removedCollapsed={removedCollapsed}

@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CircleAlert } from "lucide-react";
-import { commands, type HiRules_Serialize, type SubtitleFolder } from "@/bindings";
+import { commands, type HiRules_Serialize } from "@/bindings";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
 import { HI_RULES, SYNC_SETTINGS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
-import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
+import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
 import { SyncSettings, useSyncSettings } from "./sync-settings";
 
 type SubtitleFiles = ReturnType<typeof useSubtitleFiles>;
@@ -14,19 +14,15 @@ type Rules = HiRules_Serialize;
 type Flag = { [K in keyof Rules]: Rules[K] extends boolean ? K : never }[keyof Rules];
 type Text = { [K in keyof Rules]: Rules[K] extends string ? K : never }[keyof Rules];
 
-const FOLDERS: { value: SubtitleFolder; label: string }[] = [
-  { value: "nextToVideo", label: "Next to the video" },
-  { value: "subfolder", label: "Subfolder _subtitles" },
-];
-
 /**
- * Settings › Files › Subtitle files (D66): where "Save as SRT" puts its files, and what "without
- * HI" removes, with a live preview of sample cues (and the user's own). Saved on each change.
+ * Settings › Files › Subtitle files (D66): what "without HI" removes, with a live preview of
+ * sample cues (and the user's own), and the sync settings. Saved on each change. Where exported
+ * subtitles go, the save dialog asks each time (D96).
  */
 export function SubtitleFilesSettings() {
   const s = useSubtitleFiles();
   const sync = useSyncSettings();
-  if (s.folder === null || s.rules === null) {
+  if (s.rules === null) {
     return (
       <div className="flex flex-col gap-2">
         {s.error ? <ErrorLine text={s.error} /> : <p className="text-sm text-muted-foreground">Reading…</p>}
@@ -37,17 +33,6 @@ export function SubtitleFilesSettings() {
   return (
     <div className="flex flex-col gap-6">
       {s.error && <ErrorLine text={s.error} />}
-      <SettingsSection title="Saving">
-        <SettingRow
-          name="Save subtitles to"
-          hint="Where “Save as SRT” puts its files. Next to the video, players such as mpv, Jellyfin and Kodi find them by themselves."
-          disabled={s.busy}
-          onReset={s.folder === "nextToVideo" ? null : () => void s.setFolder("nextToVideo")}
-        >
-          <SegmentedControl label="Save subtitles to" value={s.folder} options={FOLDERS} disabled={s.busy} onChange={(f) => void s.setFolder(f)} />
-        </SettingRow>
-      </SettingsSection>
-
       <HiRulesSections files={s} anchor={HI_RULES} />
 
       <HiPreview rules={s.rules} />

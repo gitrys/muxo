@@ -255,6 +255,7 @@ export default function App() {
     play: (path, trackId) => void library.playWithSubtitle(path, trackId),
     extract: (path, trackId, mode) => void library.extractSubtitle(path, trackId, mode),
     sync: (path, trackId) => setSyncFor({ path, trackId }),
+    openWorkingFolder: (path) => void library.openWorkingFolder(path),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
     remove: (path) => void library.removeFiles([path]),
@@ -734,6 +735,7 @@ export default function App() {
                 play: (path, trackId) => void library.playWithSubtitle(path, trackId),
                 // Only shows the track; its row stays closed (unlike the way back from a link).
                 showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
+                openWorkingFolder: (path) => void library.openWorkingFolder(path),
                 remove: (path, trackId) => void library.removeSubtitle(path, trackId),
                 retry: (id) => void jobs.retryJob(id),
                 openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),

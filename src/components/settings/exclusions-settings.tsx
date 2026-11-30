@@ -29,7 +29,7 @@ function SidecarSection() {
     <SettingsSection title="Subtitles">
       <SettingRow
         name="Add subtitles next to the video"
-        hint="When a video is analysed, subtitle files beside it that carry its name (Film.de.srt for Film.mkv) are copied into Muxo's data folder and added as tracks. Language, forced and SDH come from the file name."
+        hint="When a video is added to the list, subtitle files beside it that carry its name (Film.de.srt for Film.mkv) are copied into Muxo's data folder and added as tracks; later analyses take no new ones (add those by dragging them in). Language, forced and SDH come from the file name."
         disabled={sidecars.busy}
         onReset={sidecars.on === false ? () => void sidecars.set(true) : null}
       >
