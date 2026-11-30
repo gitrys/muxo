@@ -642,10 +642,13 @@ function TrackMenuButton({ track, entries }: { track: Track_Serialize; entries: 
   );
 }
 
-/** The menu's ways to save a subtitle track (D65, D66). */
+/**
+ * The menu's ways to take a subtitle track out (D65, D66): exported to a place the user chooses,
+ * or added as a track, which leaves only Muxo's copy (D96).
+ */
 const EXTRACT_ITEMS: { mode: ExtractMode; label: string; Icon: typeof FileDown }[] = [
-  { mode: "srt", label: "Save as SRT", Icon: FileDown },
-  { mode: "noHi", label: "Save as SRT without HI", Icon: Eraser },
+  { mode: "srt", label: "Export as SRT…", Icon: FileDown },
+  { mode: "noHi", label: "Export as SRT without HI…", Icon: Eraser },
   { mode: "addNoHi", label: "Add as track without HI", Icon: FilePlus2 },
 ];
 

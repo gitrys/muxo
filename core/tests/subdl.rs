@@ -694,6 +694,7 @@ fn take(path: &str, entry: &str, mode: TakeMode) -> TakeRequest {
         forced: false,
         hearing_impaired: false,
         mode,
+        target: None,
     }
 }
 
@@ -823,7 +824,7 @@ fn a_season_pack_suggests_the_episode_and_lets_choose_otherwise() {
 }
 
 #[test]
-fn saving_names_the_file_by_the_video_and_never_overwrites() {
+fn an_export_is_named_by_the_video_and_goes_to_the_chosen_place() {
     let dir = TempDir::new("subdl-take");
     let (subdl, fake) = client(&dir, Some(KEY));
     fake.archive(
@@ -835,81 +836,96 @@ fn saving_names_the_file_by_the_video_and_never_overwrites() {
         ]),
     );
     subdl.download(LINK, None).unwrap();
-    let video = dir.0.join("media").join("Film (2010).mkv");
-    let video = video.to_string_lossy().into_owned();
     let folder = dir.0.join("media");
+    fs::create_dir_all(&folder).unwrap();
+    let video = folder
+        .join("Film (2010).mkv")
+        .to_string_lossy()
+        .into_owned();
+    // What the save dialog offers, then exports there (D96).
+    let export = |entry: &str| {
+        let request = take(&video, entry, TakeMode::SaveOnly);
+        let place = subdl.export_place(&request).unwrap();
+        subdl.export(&request, Path::new(&place.path)).unwrap()
+    };
 
-    let first = subdl
-        .take(&take(&video, "plain.srt", TakeMode::SaveOnly), &folder)
-        .unwrap();
+    let first = export("plain.srt");
     assert_eq!(first.file_name, "Film (2010).de.srt");
-    assert_eq!(fs::read(&first.path).unwrap(), SRT);
+    let first_path = first.path.clone().unwrap();
+    assert_eq!(Path::new(&first_path), folder.join("Film (2010).de.srt"));
+    assert_eq!(fs::read(&first_path).unwrap(), SRT);
     assert!(!first.by_file_name);
-    // The same again: a new name, the first file untouched.
-    let second = subdl
-        .take(&take(&video, "plain.srt", TakeMode::SaveOnly), &folder)
-        .unwrap();
+    // Offered again: a free name, the first file untouched.
+    let second = export("plain.srt");
     assert_eq!(second.file_name, "Film (2010).de.2.srt");
-    assert_eq!(fs::read(&first.path).unwrap(), SRT);
+    assert_eq!(fs::read(&first_path).unwrap(), SRT);
     // The name in the archive wins over the choice.
-    let forced = subdl
-        .take(&take(&video, "deu forced.srt", TakeMode::SaveOnly), &folder)
-        .unwrap();
+    let forced = export("deu forced.srt");
     assert_eq!(forced.file_name, "Film (2010).de.forced.srt");
     assert!(forced.forced && forced.by_file_name);
     // SubDL's language wins over the one in the entry's name; the extension stays.
-    let sdh = subdl
-        .take(
-            &take(&video, "Film.en.sdh.ass", TakeMode::SaveOnly),
-            &folder,
-        )
-        .unwrap();
+    let request = take(&video, "Film.en.sdh.ass", TakeMode::SaveOnly);
+    let place = subdl.export_place(&request).unwrap();
+    assert_eq!(place.extension, "ass");
+    let sdh = subdl.export(&request, Path::new(&place.path)).unwrap();
     assert_eq!(sdh.file_name, "Film (2010).de.sdh.ass");
     assert!(sdh.hearing_impaired);
-    // In "_subtitles" (D66): the folder is made.
-    let sub = folder.join("_subtitles");
-    let inside = subdl
-        .take(&take(&video, "plain.srt", TakeMode::SaveOnly), &sub)
-        .unwrap();
-    assert!(Path::new(&inside.path).starts_with(&sub));
-    // No temporary files; only these files can be shown in the folder.
+    // Another place the user chose: exactly there, a file there replaced (the dialog asked).
+    let chosen = dir.0.join("elsewhere").join("mine.ass");
+    fs::create_dir_all(chosen.parent().unwrap()).unwrap();
+    fs::write(&chosen, "old").unwrap();
+    let mine = subdl.export(&request, &chosen).unwrap();
+    assert_eq!(mine.path.as_deref().map(Path::new), Some(chosen.as_path()));
+    assert_eq!(fs::read(&chosen).unwrap(), SRT);
+    // The extension must stay; a folder that is not there is no place.
+    assert!(subdl.export(&request, &folder.join("x.srt")).is_err());
+    assert!(
+        subdl
+            .export(&request, &dir.0.join("missing/x.ass"))
+            .is_err()
+    );
+    // No temporary files; only exports can be shown in the folder.
     let names: Vec<String> = fs::read_dir(&folder)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(names.iter().all(|n| !n.contains("muxo-part")), "{names:?}");
-    assert!(subdl.was_saved(Path::new(&first.path)));
+    assert!(subdl.was_saved(Path::new(&first_path)));
     assert!(!subdl.was_saved(&folder.join("other.srt")));
     // An entry that is not in the archive is refused.
     assert!(
         subdl
-            .take(&take(&video, "../evil.srt", TakeMode::SaveOnly), &folder)
+            .export_place(&take(&video, "../evil.srt", TakeMode::SaveOnly))
             .is_err()
     );
 }
 
 #[test]
-fn add_to_file_adds_the_saved_subtitle_as_a_track() {
+fn add_to_file_adds_the_subtitle_as_a_track_and_leaves_no_file() {
     let dir = TempDir::new("subdl-add");
     let (library, film, _) = listed(&dir.0);
     let (subdl, fake) = client(&dir, Some(KEY));
     fake.archive(200, zip_of(&[("Film.forced.srt", SRT)]));
     subdl.download(LINK, Some(Path::new(&film))).unwrap();
-    let folder = Path::new(&film).parent().unwrap().to_path_buf();
-    let saved = subdl
-        .take(
-            &take(&film, "Film.forced.srt", TakeMode::AddToFile),
-            &folder,
-        )
+    let film_folder = Path::new(&film).parent().unwrap().to_path_buf();
+    let before: Vec<_> = fs::read_dir(&film_folder).unwrap().collect();
+    let (saved, file) = subdl
+        .take_for_adding(&take(&film, "Film.forced.srt", TakeMode::AddToFile))
         .unwrap();
     assert_eq!(saved.file_name, "Inception (2010).de.forced.srt");
+    assert_eq!(saved.path, None, "nothing of the user's to show");
+    assert!(
+        !file.starts_with(&film_folder),
+        "written in the work folder: {file:?}"
+    );
+    assert!(!subdl.was_saved(&file));
 
     let store = dir.0.join("data").join("subtitles");
     let mkvmerge = platform::find_tool(&mkvmerge::TOOL, &[repo_root()]).unwrap();
-    download::add_saved(&library, &mkvmerge, &store, &film, Path::new(&saved.path)).unwrap();
+    download::add_saved(&library, &mkvmerge, &store, &film, &file).unwrap();
     let (added, _) = library::lock(&library).externals_of(&film).unwrap();
     assert_eq!(added.len(), 1);
-    assert_eq!(added[0].original, saved.path);
+    assert_eq!(added[0].original, file.to_string_lossy());
     let track = added[0].current_track();
     let language = track.language_ietf.clone().or(track.language.clone());
     assert_eq!(
@@ -919,11 +935,16 @@ fn add_to_file_adds_the_saved_subtitle_as_a_track() {
     );
     assert!(track.flags.forced, "{track:?}");
     // The same file again adds no second track.
-    download::add_saved(&library, &mkvmerge, &store, &film, Path::new(&saved.path)).unwrap();
+    download::add_saved(&library, &mkvmerge, &store, &film, &file).unwrap();
     assert_eq!(
         library::lock(&library).externals_of(&film).unwrap().0.len(),
         1
     );
+    // Nothing new next to the film; a work folder left (as after a crash) goes on the next start.
+    assert_eq!(fs::read_dir(&film_folder).unwrap().count(), before.len());
+    assert!(file.is_file());
+    subdl.clean_archives(true);
+    assert!(!file.exists(), "the work folder is gone");
 }
 
 #[test]

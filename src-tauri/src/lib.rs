@@ -1097,8 +1097,34 @@ fn play_subtitle_at(
     Ok(())
 }
 
-/// Saves the subtitle track `trackId` of the listed file `path` as SRT next to it (D65), as a
-/// job; returns its id. Refused at once for a track that cannot become SRT.
+/// Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
+/// picks another place: next to the video, under a free name (D96). The save dialog starts there.
+#[tauri::command]
+#[specta::specta]
+fn subtitle_export_path(
+    library: State<'_, SharedLibrary>,
+    path: String,
+    track_id: u32,
+    mode: extract::ExtractMode,
+) -> Result<String, AppError> {
+    let library = library::lock(&library);
+    let file = library
+        .file(&path)
+        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+    let library::FileStatus::Ready { tracks, .. } = &file.status else {
+        return Err(AppError::InvalidState(format!(
+            "{} is not analysed yet.",
+            file.name
+        )));
+    };
+    let track = extract::extractable(tracks, track_id)?;
+    let target = extract::export_path(Path::new(&path), track, mode != extract::ExtractMode::Srt)?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Exports the subtitle track `trackId` of the listed file `path` as SRT to `target`, the place
+/// the user chose (D65, D96), or adds it without HI as a track (`AddNoHi`, no target), as a job;
+/// returns its id. Refused at once for a track that cannot become SRT or a place that is none.
 #[tauri::command]
 #[specta::specta]
 fn extract_subtitle(
@@ -1108,16 +1134,28 @@ fn extract_subtitle(
     path: String,
     track_id: u32,
     mode: extract::ExtractMode,
+    target: Option<String>,
 ) -> Result<u32, AppError> {
     // Adding a track changes the file's proposal: not while it is in a remux.
     if mode == extract::ExtractMode::AddNoHi {
         jobs.ensure_not_remuxing(&path)?;
     }
-    let jobs = jobs.manager()?;
-    let (folder, rules) = {
-        let settings = lock_settings(&settings);
-        (settings.subtitle_folder(), settings.hi_rules().clone())
+    // An export needs the place the user chose; adding needs none (D96).
+    let target = match (mode, target) {
+        (extract::ExtractMode::AddNoHi, _) => None,
+        (_, Some(target)) => Some(
+            extract::checked_target(Path::new(&target), "srt")?
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        (_, None) => {
+            return Err(AppError::InvalidInput(
+                "Choose where to export the subtitle.".to_owned(),
+            ));
+        }
     };
+    let jobs = jobs.manager()?;
+    let rules = lock_settings(&settings).hi_rules().clone();
     let title = {
         let library = library::lock(&library);
         let file = library
@@ -1132,10 +1170,13 @@ fn extract_subtitle(
         extract::extractable(tracks, track_id)?;
         match mode {
             extract::ExtractMode::Srt => {
-                format!("Save subtitle track {track_id} of {}", file.name)
+                format!("Export subtitle track {track_id} of {}", file.name)
             }
             extract::ExtractMode::NoHi => {
-                format!("Save subtitle track {track_id} of {} without HI", file.name)
+                format!(
+                    "Export subtitle track {track_id} of {} without HI",
+                    file.name
+                )
             }
             extract::ExtractMode::AddNoHi => {
                 format!("Add subtitle track {track_id} of {} without HI", file.name)
@@ -1150,7 +1191,7 @@ fn extract_subtitle(
             path: path.clone(),
             track_id,
             mode,
-            folder,
+            target,
             rules,
         },
     )
@@ -1554,10 +1595,11 @@ fn reveal_saved_subtitle(jobs: State<'_, Jobs>, job_id: u32) -> Result<(), AppEr
         .iter()
         .find(|job| job.id == job_id && job.state == jobs::JobState::Succeeded)
         .and_then(|job| match &job.outcome {
-            Some(jobs::JobOutcome::SubtitleSaved { path, .. }) => Some(path.clone()),
+            // Added as a track, it is only Muxo's copy (D96): there is no file of the user's.
+            Some(jobs::JobOutcome::SubtitleSaved { path, added: false }) => Some(path.clone()),
             _ => None,
         })
-        .ok_or_else(|| AppError::InvalidState("This subtitle was not saved.".to_owned()))?;
+        .ok_or_else(|| AppError::InvalidState("This subtitle was not exported.".to_owned()))?;
     platform::reveal_in_file_manager(Path::new(&saved))
 }
 
@@ -2356,9 +2398,23 @@ async fn subdl_download(
     .map_err(|e| AppError::Internal(format!("The SubDL download failed: {e}.")))?
 }
 
-/// Saves a subtitle of a downloaded archive where "Save subtitles to" says (D66) and, with "Add to
-/// file", adds it to the listed file like "Add subtitle…" (D34, D72). Adding is refused while the
-/// file waits for or is in a remux.
+/// Where the save dialog of an export of a downloaded subtitle starts, and the extension it keeps
+/// (D96): next to the listed video, under a free name.
+#[tauri::command]
+#[specta::specta]
+async fn subdl_export_place(
+    subdl: State<'_, SharedSubdl>,
+    request: TakeRequest,
+) -> Result<subdl_download::ExportPlace, AppError> {
+    let client = Arc::clone(&subdl);
+    tauri::async_runtime::spawn_blocking(move || client.export_place(&request))
+        .await
+        .map_err(|e| AppError::Internal(format!("Reading the download failed: {e}.")))?
+}
+
+/// Takes a subtitle of a downloaded archive (D72): "Save only" exports it to `request.target`, the
+/// place the user chose; "Add to file" adds it to the listed file like "Add subtitle…" (D34),
+/// leaving only Muxo's copy (D96). Adding is refused while the file waits for or is in a remux.
 #[tauri::command]
 #[specta::specta]
 async fn subdl_take(
@@ -2376,47 +2432,41 @@ async fn subdl_take(
             request.path
         )));
     }
-    let add = request.mode == TakeMode::AddToFile;
-    let adding = if add {
-        jobs.ensure_not_remuxing(&request.path)?;
-        let store = subtitles.0.clone().ok_or_else(|| {
-            AppError::InvalidState(
-                "Subtitles cannot be added: the data folder is not available.".to_owned(),
-            )
+    let client = Arc::clone(&subdl);
+    if request.mode == TakeMode::SaveOnly {
+        let target = request.target.clone().ok_or_else(|| {
+            AppError::InvalidInput("Choose where to export the subtitle.".to_owned())
         })?;
-        Some((store, tools.find(&mkvmerge::TOOL)?))
-    } else {
-        None
-    };
-    let folder = lock_settings(&app.state::<SharedSettings>())
-        .subtitle_folder()
-        .for_video(Path::new(&request.path))
-        .ok_or_else(|| AppError::Io(format!("{} has no folder.", request.path)))?;
-    let (client, shared) = (Arc::clone(&subdl), Arc::clone(&library));
+        return tauri::async_runtime::spawn_blocking(move || {
+            client.export(&request, Path::new(&target))
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("Exporting the subtitle failed: {e}.")))?;
+    }
+    jobs.ensure_not_remuxing(&request.path)?;
+    let store = subtitles.0.clone().ok_or_else(|| {
+        AppError::InvalidState(
+            "Subtitles cannot be added: the data folder is not available.".to_owned(),
+        )
+    })?;
+    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+    let shared = Arc::clone(&library);
     let saved = tauri::async_runtime::spawn_blocking(move || {
-        let saved = client.take(&request, &folder)?;
-        if let Some((store, mkvmerge)) = adding {
-            subdl_download::add_saved(
-                &shared,
-                &mkvmerge,
-                store.root(),
-                &request.path,
-                Path::new(&saved.path),
-            )
-            .map_err(|e| {
-                AppError::InvalidState(format!(
-                    "{} was saved, but could not be added: {e}",
-                    saved.file_name
-                ))
-            })?;
+        let (saved, file) = client.take_for_adding(&request)?;
+        let added =
+            subdl_download::add_saved(&shared, &mkvmerge, store.root(), &request.path, &file);
+        // Only Muxo's copy stays (D96), whether it was added or not.
+        if let Some(work) = file.parent() {
+            let _ = std::fs::remove_dir_all(work);
         }
+        added.map_err(|e| {
+            AppError::InvalidState(format!("{} could not be added: {e}", saved.file_name))
+        })?;
         Ok::<_, AppError>(saved)
     })
     .await
     .map_err(|e| AppError::Internal(format!("Taking the subtitle failed: {e}.")))??;
-    if add {
-        send_library(&app);
-    }
+    send_library(&app);
     Ok(saved)
 }
 
@@ -2845,6 +2895,7 @@ fn start_jobs(
             Arc::clone(&library),
             tools,
             subtitle_root,
+            Some(data_dir.join("temp")),
             library_notifier(&library_sender),
         )),
         Arc::new(TmdbLookupKind::new(
@@ -3113,6 +3164,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_subtitle_tools,
             hi_rule_count,
             play_with_subtitle,
+            subtitle_export_path,
             extract_subtitle,
             reveal_saved_subtitle,
             subtitle_folder,
@@ -3161,6 +3213,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             subdl_files,
             subdl_search,
             subdl_download,
+            subdl_export_place,
             subdl_take,
             subdl_account,
             reveal_downloaded_subtitle,

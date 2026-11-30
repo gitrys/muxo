@@ -118,10 +118,16 @@ export const commands = {
 	 */
 	playWithSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_with_subtitle", { path, trackId }, options)),
 	/**
-	 *  Saves the subtitle track `trackId` of the listed file `path` as SRT next to it (D65), as a
-	 *  job; returns its id. Refused at once for a track that cannot become SRT.
+	 *  Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
+	 *  picks another place: next to the video, under a free name (D96). The save dialog starts there.
 	 */
-	extractSubtitle: (path: string, trackId: number, mode: ExtractMode, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("extract_subtitle", { path, trackId, mode }, options)),
+	subtitleExportPath: (path: string, trackId: number, mode: ExtractMode, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("subtitle_export_path", { path, trackId, mode }, options)),
+	/**
+	 *  Exports the subtitle track `trackId` of the listed file `path` as SRT to `target`, the place
+	 *  the user chose (D65, D96), or adds it without HI as a track (`AddNoHi`, no target), as a job;
+	 *  returns its id. Refused at once for a track that cannot become SRT or a place that is none.
+	 */
+	extractSubtitle: (path: string, trackId: number, mode: ExtractMode, target: string | null, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("extract_subtitle", { path, trackId, mode, target }, options)),
 	/**
 	 *  Shows the SRT a finished `subtitle-extract` job saved (D65) in the file manager. Only paths
 	 *  such a job wrote are shown, never one the window names.
@@ -298,9 +304,14 @@ export const commands = {
 	 */
 	subdlDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("subdl_download", { url, path }, options)),
 	/**
-	 *  Saves a subtitle of a downloaded archive where "Save subtitles to" says (D66) and, with "Add to
-	 *  file", adds it to the listed file like "Add subtitle…" (D34, D72). Adding is refused while the
-	 *  file waits for or is in a remux.
+	 *  Where the save dialog of an export of a downloaded subtitle starts, and the extension it keeps
+	 *  (D96): next to the listed video, under a free name.
+	 */
+	subdlExportPlace: (request: TakeRequest_Deserialize, options?: InvokeOptions) => typedError<ExportPlace, AppError>(__TAURI_INVOKE("subdl_export_place", { request }, options)),
+	/**
+	 *  Takes a subtitle of a downloaded archive (D72): "Save only" exports it to `request.target`, the
+	 *  place the user chose; "Add to file" adds it to the listed file like "Add subtitle…" (D34),
+	 *  leaving only Muxo's copy (D96). Adding is refused while the file waits for or is in a remux.
 	 */
 	subdlTake: (request: TakeRequest_Deserialize, options?: InvokeOptions) => typedError<Saved_Serialize, AppError>(__TAURI_INVOKE("subdl_take", { request }, options)),
 	/**  The daily quotas of the SubDL account (D72). */
@@ -882,6 +893,12 @@ export type EpisodeMatch_Serialize = {
 export type Exclusions = {
 	folders: string[],
 	files: string[],
+};
+
+/**  Where the save dialog of an export starts, and the extension the file must keep (D96). */
+export type ExportPlace = {
+	path: string,
+	extension: string,
 };
 
 /**  Where an added subtitle track comes from (D34). */
@@ -2391,12 +2408,13 @@ export type RuleSet_Serialize = {
 	subtitleDuplicates: SubtitleDuplicates,
 };
 
-/**  The subtitle as it was saved. */
+/**  The subtitle as it was taken. */
 export type Saved = Saved_Serialize | Saved_Deserialize;
 
-/**  The subtitle as it was saved. */
+/**  The subtitle as it was taken. */
 export type Saved_Deserialize = {
-	path: string,
+	/**  Where it was exported; `None` when it was only added, as Muxo's copy (D96). */
+	path?: string | null,
 	fileName: string,
 	/**  The language in the name; `None` when neither SubDL nor the entry's name gave one. */
 	language?: string | null,
@@ -2406,9 +2424,10 @@ export type Saved_Deserialize = {
 	byFileName: boolean,
 };
 
-/**  The subtitle as it was saved. */
+/**  The subtitle as it was taken. */
 export type Saved_Serialize = {
-	path: string,
+	/**  Where it was exported; `None` when it was only added, as Muxo's copy (D96). */
+	path: string | null,
 	fileName: string,
 	/**  The language in the name; `None` when neither SubDL nor the entry's name gave one. */
 	language: string | null,
@@ -3081,6 +3100,8 @@ export type TakeRequest_Deserialize = {
 	forced: boolean,
 	hearingImpaired: boolean,
 	mode: TakeMode,
+	/**  Where "Save only" exports it, the place the user chose (D96); "Add to file" needs none. */
+	target?: string | null,
 };
 
 /**  Which subtitle of a downloaded archive to take, for which listed file, as what. */
@@ -3095,6 +3116,8 @@ export type TakeRequest_Serialize = {
 	forced: boolean,
 	hearingImpaired: boolean,
 	mode: TakeMode,
+	/**  Where "Save only" exports it, the place the user chose (D96); "Add to file" needs none. */
+	target: string | null,
 };
 
 /**  A proposed text value (language, name) next to the one in the file, for the comparison. */

@@ -1,20 +1,12 @@
 import { Check, CircleAlert, Download, Loader2, Plus } from "lucide-react";
 import {
-  commands,
   type SubdlFile_Serialize as SubdlFile,
   type SubdlSubtitle_Serialize as SubdlSubtitle,
-  type SubtitleFolder,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { useBackendValue } from "@/hooks/use-backend-value";
 import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
 import { downloadBlocked, hintSourceText, savedText } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
-
-const FOLDER_TEXT: Record<SubtitleFolder, string> = {
-  nextToVideo: "Saved next to the video, as set under Settings › Subtitle files.",
-  subfolder: "Saved in “_subtitles” beside the video, as set under Settings › Subtitle files.",
-};
 
 const SECTION_LABEL = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 
@@ -70,9 +62,6 @@ export function SubtitleDownload({
   hasKey: boolean;
   downloads: SubdlDownloads;
 }) {
-  // Where "Save only" writes; a failed read is said (audit rules 2–15, point 5).
-  const folder = useBackendValue(commands.subtitleFolder, "Where subtitles are saved");
-
   const phase = downloads.phaseOf(subtitle.url);
   const flags = downloads.flagsOf(subtitle);
   const blocked = downloadBlocked(file, hasKey);
@@ -106,22 +95,16 @@ export function SubtitleDownload({
           onChange={(hearingImpaired) => downloads.setFlags(subtitle, { ...flags, hearingImpaired })}
         />
         <p className="text-xs text-muted-foreground">
-          The name of the file in the archive wins where it says forced or HI.
-          {folder.value !== null && ` ${FOLDER_TEXT[folder.value]}`}
+          The name of the file in the archive wins where it says forced or HI. “Add to file” keeps only Muxo’s
+          working copy; “Export…” asks where to save the file.
         </p>
-        {folder.error && (
-          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {folder.error}
-          </p>
-        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           disabled={blocked !== null || working}
-          title={blocked ?? (file ? `Save it and add it as a subtitle track of ${file.name}` : undefined)}
+          title={blocked ?? (file ? `Add it as a subtitle track of ${file.name}` : undefined)}
           onClick={() => void downloads.run(subtitle, "addToFile")}
         >
           {working && phase.mode === "addToFile" ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
@@ -131,11 +114,11 @@ export function SubtitleDownload({
           size="sm"
           variant="outline"
           disabled={blocked !== null || working}
-          title={blocked ?? "Only save the subtitle file"}
+          title={blocked ?? "Save the subtitle file where you choose"}
           onClick={() => void downloads.run(subtitle, "saveOnly")}
         >
           {working && phase.mode === "saveOnly" ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
-          Save only
+          Export…
         </Button>
       </div>
       {blocked && <p className="text-xs text-muted-foreground">{blocked}.</p>}

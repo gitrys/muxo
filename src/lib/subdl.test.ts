@@ -217,7 +217,7 @@ describe("download (D72)", () => {
   });
 
   it("tells what was saved and what the archive's name changed", () => {
-    expect(savedText(saved, false, "Film.mkv")).toBe("Saved Film.de.forced.srt.");
+    expect(savedText(saved, false, "Film.mkv")).toBe("Exported Film.de.forced.srt.");
     expect(savedText(saved, true, "Film.mkv")).toBe("Added Film.de.forced.srt to Film.mkv.");
     expect(savedText({ ...saved, byFileName: true }, true, "Film.mkv")).toBe(
       "Added Film.de.forced.srt to Film.mkv. Taken as forced, as its name in the archive says.",

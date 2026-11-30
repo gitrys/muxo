@@ -188,7 +188,7 @@ export function downloadBlocked(file: SubdlFile | null, hasKey: boolean): string
 
 /** "Added Film.de.srt to Film.mkv." / "Saved Film.de.srt.", with what the archive's name changed. */
 export function savedText(saved: Saved, added: boolean, videoName: string): string {
-  const what = added ? `Added ${saved.fileName} to ${videoName}.` : `Saved ${saved.fileName}.`;
+  const what = added ? `Added ${saved.fileName} to ${videoName}.` : `Exported ${saved.fileName}.`;
   if (!saved.byFileName) return what;
   const flags = [saved.forced && "forced", saved.hearingImpaired && "HI"].filter(Boolean).join(" and ");
   return flags

@@ -412,9 +412,24 @@ pub struct Library {
     new_unnamed: Vec<SeenValue>,
     /// The user's changes to take back and make again (D63); in memory only.
     history: history::History,
+    /// Files added and not analysed since (D96): only these take the subtitle files next to them,
+    /// so a file exported there later does not become a track on the next analysis. In memory
+    /// only; on loading, a file never analysed counts as new again.
+    unanalysed_new: HashSet<String>,
 }
 
 impl Library {
+    /// Whether the analysis of `path` takes the subtitle files next to it (D96): only while the
+    /// file is new, i.e. added and not analysed since.
+    pub fn takes_sidecars(&self, path: &Path) -> bool {
+        self.unanalysed_new.contains(&path_key(path))
+    }
+
+    /// `path` was analysed: from now on it is no longer new (D96).
+    pub fn analysed_once(&mut self, path: &Path) {
+        self.unanalysed_new.remove(&path_key(path));
+    }
+
     /// A list that is not saved (no database available).
     pub fn in_memory() -> Library {
         Library::default()
@@ -580,6 +595,8 @@ impl Library {
                 added.already_listed += 1;
                 if file.status == FileStatus::Missing && path.exists() {
                     file.status = FileStatus::Pending;
+                    // Added again: it takes the subtitles next to it again (D96).
+                    self.unanalysed_new.insert(key.clone());
                     reappeared.push(key);
                     added.to_analyze.push(path);
                 }
@@ -613,6 +630,7 @@ impl Library {
                 external: Vec::new(),
                 facts: FileFacts::default(),
             });
+            self.unanalysed_new.insert(key.clone());
             new_rows.push((key, name));
             added.added += 1;
             added.to_analyze.push(path);

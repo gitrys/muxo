@@ -81,6 +81,7 @@ impl Library {
         let mut files = Vec::with_capacity(rows.len());
         let mut to_analyze = Vec::new();
         let mut changed = Vec::new();
+        let mut unanalysed_new = HashSet::new();
         let mut dropped_edits = Vec::new();
         let mut unreadable_remuxed = Vec::new();
         let mut unreadable_external = Vec::new();
@@ -161,6 +162,10 @@ impl Library {
                     }
                 },
             };
+            // Never analysed (still pending when Muxo closed): new, it takes its subtitles (D96).
+            if row.status == FileStatus::Pending.key() && file.status == FileStatus::Pending {
+                unanalysed_new.insert(row.path.clone());
+            }
             if file.status.key() != row.status {
                 changed.push((row.path, file.status.clone()));
             }
@@ -225,6 +230,7 @@ impl Library {
                 new_unnamed: Vec::new(),
                 // The steps end with the app (D63).
                 history: history::History::default(),
+                unanalysed_new,
             },
             to_analyze,
         ))

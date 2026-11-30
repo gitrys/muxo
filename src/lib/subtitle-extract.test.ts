@@ -29,26 +29,29 @@ describe("extraction jobs", () => {
     expect(
       describeExtractEnded(job("succeeded", { message: "D:\\Film.ID3.de.srt", outcome: saved("D:\\Film.ID3.de.srt", false) })),
     ).toEqual({
-      text: "Saved Film.ID3.de.srt",
+      text: "Exported Film.ID3.de.srt",
       saved: true,
+      reveal: true,
     });
     expect(describeExtractEnded(job("failed", { error: "ffmpeg could not save the subtitle" }))?.text).toBe(
       "Save subtitle track 3 of Film.mkv failed: ffmpeg could not save the subtitle",
     );
     expect(describeExtractEnded(job("running"))).toBeNull();
+    // Added as a track: only Muxo's copy, no folder to show (D96).
     expect(
       describeExtractEnded(
         job("succeeded", {
           title: "Add subtitle track 3 of Film.mkv without HI",
-          message: "D:\\Film.ID3.en.no-hi.srt",
-          outcome: saved("D:\\Film.ID3.en.no-hi.srt", true),
+          message: "Added Film.ID3.en.no-hi.srt",
+          outcome: saved("Film.ID3.en.no-hi.srt", true),
         }),
-      )?.text,
-    ).toBe("Added Film.ID3.en.no-hi.srt as a track");
+      ),
+    ).toEqual({ text: "Added Film.ID3.en.no-hi.srt as a track", saved: true, reveal: false });
+    expect(describeExtractEnded(job("failed", { error: "x" }))?.reveal).toBe(false);
     // D82: what was done comes from the outcome, not from the title or the message.
     expect(
       describeExtractEnded(job("succeeded", { title: "Add …", message: "D:\\x.srt", outcome: saved("D:\\y.no-hi.srt", false) }))
         ?.text,
-    ).toBe("Saved y.no-hi.srt");
+    ).toBe("Exported y.no-hi.srt");
   });
 });

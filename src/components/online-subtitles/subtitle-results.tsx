@@ -92,8 +92,11 @@ function RowDownloadState({ phase }: { phase: DownloadPhase }) {
       return <Loader2 className="mr-1 h-4 w-4 animate-spin text-primary" aria-label="Downloading" />;
     case "done":
       return (
-        <span className="mr-1 rounded-pill bg-success/15 px-1.5 text-2xs font-medium text-success" title={phase.saved.path}>
-          {phase.mode === "addToFile" ? "Added" : "Saved"}
+        <span
+          className="mr-1 rounded-pill bg-success/15 px-1.5 text-2xs font-medium text-success"
+          title={phase.saved.path ?? phase.saved.fileName}
+        >
+          {phase.mode === "addToFile" ? "Added" : "Exported"}
         </span>
       );
     case "choose":
@@ -205,8 +208,8 @@ function SubtitleRow({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Save only"
-                title={blocked ?? "Download and only save the subtitle file"}
+                aria-label="Export…"
+                title={blocked ?? "Download and save the subtitle file where you choose"}
                 disabled={blocked !== null}
                 onClick={download("saveOnly")}
                 className="text-muted-foreground"

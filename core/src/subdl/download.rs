@@ -2,8 +2,8 @@
 //! (`electron/subdl/download.ts`): only `https://dl.subdl.com/subtitle/<id>.zip`, at most 20 MB,
 //! with the key first and once without it when SubDL refuses it. The archive waits in the data
 //! folder for an hour, so choosing another subtitle in it is no second download. One subtitle of
-//! it is then saved next to the video (or in `_subtitles`, D66) under a name Muxo reads again
-//! (D34), never over a file, and with "Add to file" added like "Add subtitle…".
+//! it is then exported to the place the user chose, or with "Add to file" added like "Add
+//! subtitle…" under a name Muxo reads again (D34), leaving only Muxo's copy (D96).
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use specta::Type;
 
 use super::{Subdl, flag_hints};
 use crate::AppError;
-use crate::extract::free_path;
+use crate::extract::{checked_target, free_path};
 use crate::folders::archive;
 use crate::library::{self, Library};
 use crate::{external, series, sidecar};
@@ -98,13 +98,17 @@ pub struct TakeRequest {
     pub forced: bool,
     pub hearing_impaired: bool,
     pub mode: TakeMode,
+    /// Where "Save only" exports it, the place the user chose (D96); "Add to file" needs none.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
-/// The subtitle as it was saved.
+/// The subtitle as it was taken.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Saved {
-    pub path: String,
+    /// Where it was exported; `None` when it was only added, as Muxo's copy (D96).
+    pub path: Option<String>,
     pub file_name: String,
     /// The language in the name; `None` when neither SubDL nor the entry's name gave one.
     pub language: Option<String>,
@@ -254,6 +258,66 @@ fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, AppErro
     Ok(target)
 }
 
+/// Writes `bytes` to `target`, replacing a file there: first to a temporary file next to it, so
+/// a failure leaves the old file as it was.
+fn write_replacing(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(AppError::InvalidInput(format!(
+            "{} is no place for a file.",
+            target.display()
+        )));
+    };
+    let part = folder.join(format!(".{}.muxo-part", name.to_string_lossy()));
+    let written = fs::write(&part, bytes).and_then(|()| fs::rename(&part, target));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&part);
+        return Err(AppError::Io(format!(
+            "{} could not be written: {e}.",
+            target.display()
+        )));
+    }
+    Ok(())
+}
+
+/// The folder in the archive folder where "Add to file" writes before Muxo's copy is made (D96).
+const TAKE_DIR: &str = "take";
+
+/// The chosen subtitle of an archive and what Muxo makes of it.
+struct Planned {
+    archive: PathBuf,
+    entry: String,
+    /// The name Muxo gives it ("Film.de.forced.srt", D34).
+    name: String,
+    extension: String,
+    language: Option<String>,
+    forced: bool,
+    hearing_impaired: bool,
+    by_file_name: bool,
+}
+
+impl Planned {
+    fn saved(self, exported: Option<&Path>) -> Saved {
+        Saved {
+            path: exported.map(|p| p.to_string_lossy().into_owned()),
+            file_name: exported
+                .and_then(Path::file_name)
+                .map_or(self.name, |n| n.to_string_lossy().into_owned()),
+            language: self.language,
+            forced: self.forced,
+            hearing_impaired: self.hearing_impaired,
+            by_file_name: self.by_file_name,
+        }
+    }
+}
+
+/// Where the save dialog of an export starts, and the extension the file must keep (D96).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPlace {
+    pub path: String,
+    pub extension: String,
+}
+
 /// Adds the saved subtitle to the listed file `video` as "Add subtitle…" does (D34).
 pub fn add_saved(
     library: &Mutex<Library>,
@@ -293,6 +357,14 @@ impl Subdl {
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            // The work folders of "Add to file" (D96): normally gone at once; left by a crash,
+            // they go on the next start.
+            if path.is_dir() {
+                if everything && let Err(e) = fs::remove_dir_all(&path) {
+                    log::warn!("A work folder of SubDL could not be removed: {e}");
+                }
+                continue;
+            }
             let old = everything
                 || path.extension().is_some_and(|e| e == "part")
                 || entry
@@ -397,9 +469,8 @@ impl Subdl {
         Ok(bytes)
     }
 
-    /// Saves the chosen subtitle of a downloaded archive in `folder` (from "Save subtitles to",
-    /// D66). Adding it to the file is [`add_saved`].
-    pub fn take(&self, request: &TakeRequest, folder: &Path) -> Result<Saved, AppError> {
+    /// The chosen subtitle of a downloaded archive, and the name and flags Muxo gives it.
+    fn plan(&self, request: &TakeRequest) -> Result<Planned, AppError> {
         let link = checked_link(&request.url)?;
         let archive = self.archive_path(link)?;
         if !archive.is_file() {
@@ -414,7 +485,6 @@ impl Subdl {
             .ok_or_else(|| {
                 AppError::InvalidInput(format!("\"{}\" is not in the archive.", request.entry))
             })?;
-        let bytes = archive::read_entry(&archive, &entry.name, None)?;
         let (forced, hearing_impaired, by_file_name) =
             flags_for(&entry.name, request.forced, request.hearing_impaired);
         let language = language_for(request.language.as_deref(), &entry.name);
@@ -428,23 +498,62 @@ impl Subdl {
             hearing_impaired,
             &extension,
         );
-        let saved = write_new(folder, &name, &bytes)?;
-        log::info!("SubDL subtitle saved: {}", saved.display());
-        self.saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(saved.clone());
-        Ok(Saved {
-            file_name: saved
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            path: saved.to_string_lossy().into_owned(),
+        Ok(Planned {
+            archive,
+            entry: entry.name.clone(),
+            name,
+            extension,
             language,
             forced,
             hearing_impaired,
             by_file_name,
         })
+    }
+
+    /// Where an export of the chosen subtitle goes unless the user picks another place: next to
+    /// the video, under a name no file there has yet (D96).
+    pub fn export_place(&self, request: &TakeRequest) -> Result<ExportPlace, AppError> {
+        let planned = self.plan(request)?;
+        let video = Path::new(&request.path);
+        let folder = video
+            .parent()
+            .ok_or_else(|| AppError::InvalidInput(format!("{} has no folder.", video.display())))?;
+        Ok(ExportPlace {
+            path: free_path(folder, &planned.name)
+                .to_string_lossy()
+                .into_owned(),
+            extension: planned.extension,
+        })
+    }
+
+    /// Exports the chosen subtitle to `target`, the place the user chose (D96); a file there is
+    /// replaced, the save dialog asked. Only exports can be shown in their folder.
+    pub fn export(&self, request: &TakeRequest, target: &Path) -> Result<Saved, AppError> {
+        let planned = self.plan(request)?;
+        let target = checked_target(target, &planned.extension)?;
+        let bytes = archive::read_entry(&planned.archive, &planned.entry, None)?;
+        write_replacing(&target, &bytes)?;
+        log::info!("SubDL subtitle exported: {}", target.display());
+        self.saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(target.clone());
+        Ok(planned.saved(Some(&target)))
+    }
+
+    /// Writes the chosen subtitle into a work folder of its own, under the name Muxo reads again
+    /// (D34), for "Add to file": the caller adds it ([`add_saved`]) and removes the folder, so
+    /// only Muxo's copy stays (D96). Returns what was taken and the file in the work folder.
+    pub fn take_for_adding(&self, request: &TakeRequest) -> Result<(Saved, PathBuf), AppError> {
+        let planned = self.plan(request)?;
+        let bytes = archive::read_entry(&planned.archive, &planned.entry, None)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let work = self.archive_dir()?.join(TAKE_DIR).join(stamp.to_string());
+        let file = write_new(&work, &planned.name, &bytes)?;
+        Ok((planned.saved(None), file))
     }
 
     /// True if `path` was saved from SubDL in this session (only those are shown in the folder).

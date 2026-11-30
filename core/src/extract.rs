@@ -17,7 +17,6 @@ use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
-use crate::settings::SubtitleFolder;
 use crate::subtitles::hi::{self, HiRules};
 use crate::tools::{self, ToolLocator};
 
@@ -158,23 +157,60 @@ fn part_path(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!(".{name}.muxo-part"))
 }
 
-/// Saves track `id` of `video` as SRT in `folder` (made if missing) and returns the new file;
-/// with `no_hi`, without the text for the hearing impaired by those rules. ffmpeg writes to a
-/// temporary file first, which only gets its name once complete; a cancel or a failure leaves
-/// nothing behind.
+/// Where an export of track `track` of `video` goes unless the user picks another place (D96):
+/// next to the video, under a name no file there has yet.
+pub fn export_path(video: &Path, track: &Track, no_hi: bool) -> Result<PathBuf, AppError> {
+    let folder = video
+        .parent()
+        .ok_or_else(|| AppError::InvalidInput(format!("{} has no folder.", video.display())))?;
+    Ok(free_path(folder, &srt_name(video, track, no_hi)))
+}
+
+/// A place the user chose to export a subtitle to (D96): a full path, ending in `.extension`, in
+/// a folder that exists, not a folder itself. The save dialog asked about an existing file
+/// already, so one may be replaced.
+pub fn checked_target(target: &Path, extension: &str) -> Result<PathBuf, AppError> {
+    if !target.is_absolute() {
+        return Err(AppError::InvalidInput(format!(
+            "{} is not a full path.",
+            target.display()
+        )));
+    }
+    let fits = target
+        .extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(extension));
+    if !fits {
+        return Err(AppError::InvalidInput(format!(
+            "{} does not end in .{extension}.",
+            target.display()
+        )));
+    }
+    if target.is_dir() || !target.parent().is_some_and(Path::is_dir) {
+        return Err(AppError::InvalidInput(format!(
+            "{} is no place for a file.",
+            target.display()
+        )));
+    }
+    Ok(target.to_path_buf())
+}
+
+/// Saves track `id` of `video` as SRT to `target` (its folder must exist; a file there is
+/// replaced) and returns it; with `no_hi`, without the text for the hearing impaired by those
+/// rules. ffmpeg writes to a temporary file next to it first, which only gets the name once
+/// complete; a cancel or a failure leaves nothing behind.
 pub fn extract(
     tools: &ExtractTools,
     video: &Path,
     tracks: &[Track],
     id: u32,
-    folder: &Path,
+    target: &Path,
     no_hi: Option<&HiRules>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<PathBuf, AppError> {
     if !video.is_file() {
         return Err(AppError::Io(format!("{} does not exist.", video.display())));
     }
-    let track = extractable(tracks, id)?;
+    extractable(tracks, id)?;
     if !is_subtitle_stream(&tools.ffprobe, video, id)? {
         return Err(AppError::ToolFailed(format!(
             "ffmpeg numbers the streams of {} differently; track {id} is not a subtitle there, \
@@ -182,9 +218,13 @@ pub fn extract(
             video.display()
         )));
     }
-    fs::create_dir_all(folder)
-        .map_err(|e| AppError::Io(format!("{} could not be made: {e}.", folder.display())))?;
-    let name = srt_name(video, track, no_hi.is_some());
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(AppError::InvalidInput(format!(
+            "{} is no place for a file.",
+            target.display()
+        )));
+    };
+    let name = name.to_string_lossy();
     let part = part_path(folder, &name);
     let map = format!("0:{id}");
     let args = [
@@ -227,12 +267,11 @@ pub fn extract(
         let _ = fs::remove_file(&part);
         return Err(e);
     }
-    let target = free_path(folder, &name);
-    fs::rename(&part, &target).map_err(|e| {
+    fs::rename(&part, target).map_err(|e| {
         let _ = fs::remove_file(&part);
         AppError::Io(format!("{} could not be written: {e}.", target.display()))
     })?;
-    Ok(target)
+    Ok(target.to_path_buf())
 }
 
 /// ffmpeg and ffprobe, found.
@@ -243,8 +282,9 @@ pub struct ExtractTools {
 
 // --- The job --------------------------------------------------------------------------------
 
-/// What one job does; the folder and the rules are those set when it was asked for, so a retry
-/// does the same.
+/// What one job does; the place and the rules are those set when it was asked for, so a retry
+/// does the same. An export goes to `target`, the place the user chose (D96); "Add as track
+/// without HI" needs none (a field `folder` of older jobs is ignored).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractParams {
@@ -253,17 +293,9 @@ pub struct ExtractParams {
     #[serde(default)]
     pub mode: ExtractMode,
     #[serde(default)]
-    pub folder: SubtitleFolder,
+    pub target: Option<String>,
     #[serde(default)]
     pub rules: HiRules,
-}
-
-impl ExtractParams {
-    fn folder(&self) -> Result<PathBuf, AppError> {
-        self.folder
-            .for_video(Path::new(&self.path))
-            .ok_or_else(|| AppError::Io(format!("{} has no folder.", self.path)))
-    }
 }
 
 /// The `subtitle-extract` job kind: one track per job. On success the job's message is the path
@@ -273,6 +305,9 @@ pub struct ExtractKind {
     tools: Arc<ToolLocator>,
     /// Where added subtitles are kept (D34); `None` without a data folder.
     store: Option<PathBuf>,
+    /// Muxo's temporary folder: "Add as track without HI" writes under `subtitle-extract/` there
+    /// and leaves nothing (D96); `None` without a data folder.
+    temp_dir: Option<PathBuf>,
     notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
 }
 
@@ -281,14 +316,21 @@ impl ExtractKind {
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
         store: Option<PathBuf>,
+        temp_dir: Option<PathBuf>,
         notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
     ) -> Self {
         ExtractKind {
             library,
             tools,
             store,
+            temp_dir,
             notify,
         }
+    }
+
+    /// Where "Add as track without HI" works; `None` without a data folder.
+    fn work_root(&self) -> Option<PathBuf> {
+        self.temp_dir.as_ref().map(|t| t.join("subtitle-extract"))
     }
 
     /// Adds `saved` to the file `path` as a subtitle track, as "Add subtitle…" does (D34).
@@ -326,49 +368,90 @@ impl JobKind for ExtractKind {
             ffmpeg: self.tools.find(&tools::FFMPEG)?,
             ffprobe: self.tools.find(&tools::FFPROBE)?,
         };
-        if params.mode == ExtractMode::AddNoHi && self.store.is_none() {
-            return Err(AppError::InvalidState(
-                "Subtitles cannot be added: the data folder is not available.".to_owned(),
-            ));
-        }
         if let Err(e) = context.progress(None, "Saving the subtitle…") {
             log::warn!("Storing the progress of job {} failed: {e}", context.id());
         }
+        let video = Path::new(&params.path);
+        let no_hi = params.mode.removes_hi().then_some(&params.rules);
+        if params.mode == ExtractMode::AddNoHi {
+            // Only Muxo's copy stays (D96): written in a work folder, added, and the folder goes,
+            // whatever happened.
+            let (Some(_), Some(root)) = (&self.store, self.work_root()) else {
+                return Err(AppError::InvalidState(
+                    "Subtitles cannot be added: the data folder is not available.".to_owned(),
+                ));
+            };
+            let work = root.join(context.id().to_string());
+            let track = extractable(&tracks, params.track_id)?;
+            let target = work.join(srt_name(video, track, true));
+            let added = fs::create_dir_all(&work)
+                .map_err(|e| AppError::Io(format!("{} could not be made: {e}.", work.display())))
+                .and_then(|()| {
+                    extract(
+                        &tools,
+                        video,
+                        &tracks,
+                        params.track_id,
+                        &target,
+                        no_hi,
+                        Some(context.cancel_flag()),
+                    )
+                })
+                .and_then(|saved| self.add(&params.path, &saved));
+            let _ = fs::remove_dir_all(&work);
+            added?;
+            let name = target
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            return context.finish(
+                &format!("Added {name}"),
+                Some(JobOutcome::SubtitleSaved {
+                    path: name,
+                    added: true,
+                }),
+            );
+        }
+        let target = params.target.as_deref().ok_or_else(|| {
+            AppError::InvalidInput("Export it again and choose where to save it.".to_owned())
+        })?;
+        let target = checked_target(Path::new(target), "srt")?;
         let saved = extract(
             &tools,
-            Path::new(&params.path),
+            video,
             &tracks,
             params.track_id,
-            &params.folder()?,
-            params.mode.removes_hi().then_some(&params.rules),
+            &target,
+            no_hi,
             Some(context.cancel_flag()),
         )?;
-        if params.mode == ExtractMode::AddNoHi {
-            self.add(&params.path, &saved)?;
-        }
         let path = saved.to_string_lossy();
         context.finish(
             &path,
             Some(JobOutcome::SubtitleSaved {
                 path: path.clone().into_owned(),
-                added: params.mode == ExtractMode::AddNoHi,
+                added: false,
             }),
         )
     }
 
-    /// A temporary file left by a crash goes; the next run starts afresh.
+    /// A temporary file left by a crash goes; the next run starts afresh. For "Add …" that is the
+    /// whole work folder: only one job runs at a time, so what is there belongs to none.
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         let Ok(params) = serde_json::from_value::<ExtractParams>(params.clone()) else {
             return Ok(());
         };
-        let video = Path::new(&params.path);
-        let (Ok(folder), Ok(tracks)) = (params.folder(), ready_tracks(&self.library, &params.path))
-        else {
+        if params.mode == ExtractMode::AddNoHi {
+            if let Some(root) = self.work_root() {
+                let _ = fs::remove_dir_all(root);
+            }
+            return Ok(());
+        }
+        let Some(target) = params.target.as_deref().map(Path::new) else {
             return Ok(());
         };
-        if let Some(track) = tracks.iter().find(|t| t.id == params.track_id) {
-            let name = srt_name(video, track, params.mode.removes_hi());
-            let _ = fs::remove_file(part_path(&folder, &name));
+        if let (Some(folder), Some(name)) = (target.parent(), target.file_name()) {
+            let _ = fs::remove_file(part_path(folder, &name.to_string_lossy()));
         }
         Ok(())
     }

@@ -185,7 +185,9 @@ fn subtitles_next_to_the_video_are_copied_and_join_the_tracks() {
         "the user's file stays"
     );
 
-    // Analysed again: nothing is added twice.
+    // Analysed again: nothing is added twice, and a file put next to the video since (an export,
+    // say) does not join either: only a new video takes the files next to it (D96).
+    fs::write(setup.film.with_file_name("Film (2020).it.srt"), SRT_DE).unwrap();
     let again = library::lock(&library).reanalyze(std::slice::from_ref(&setup.key));
     analyse(&library, &setup, &again);
     assert_eq!(
@@ -198,6 +200,24 @@ fn subtitles_next_to_the_video_are_copied_and_join_the_tracks() {
     let (library, to_analyze) = Library::load(open(&setup.data)).unwrap();
     assert!(to_analyze.is_empty());
     assert_eq!(external(&ready(&library, &setup.key).0).len(), 3);
+}
+
+#[test]
+fn a_video_added_but_not_analysed_before_a_restart_still_takes_its_subtitles() {
+    let setup = setup("external-restart");
+    let (mut library, _) = Library::load(open(&setup.data)).unwrap();
+    library.add_pending(vec![setup.film.clone()]);
+    drop(library);
+    // Muxo closed before the analysis: the row is stored as pending.
+    let (library, to_analyze) = Library::load(open(&setup.data)).unwrap();
+    assert_eq!(to_analyze, std::slice::from_ref(&setup.film));
+    let library = Mutex::new(library);
+    analyse(&library, &setup, &to_analyze);
+    assert_eq!(
+        external(&ready(&library::lock(&library), &setup.key).0).len(),
+        3,
+        "still new after the restart"
+    );
 }
 
 #[test]

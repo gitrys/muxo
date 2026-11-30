@@ -18,7 +18,6 @@ use muxo_core::extract::{self, ExtractKind, ExtractMode, ExtractParams, ExtractT
 use muxo_core::jobs::{Job, JobKind, JobManager, JobOutcome, JobState};
 use muxo_core::library::{self, FileStatus, Library, LibrarySnapshot};
 use muxo_core::mkvmerge::{ExternalSource, Track, TrackKind};
-use muxo_core::settings::SubtitleFolder;
 use muxo_core::subtitles::hi::HiRules;
 use muxo_core::tools::ToolLocator;
 use muxo_core::{AppError, platform, tools};
@@ -68,17 +67,11 @@ fn copy_of(dir: &Path, relative: &str) -> (PathBuf, Vec<Track>) {
     (video, tracks)
 }
 
-/// Saved next to the video, as SRT.
+/// Exported as SRT to the place the save dialog offers: next to the video, a free name (D96).
 fn save(video: &Path, tracks: &[Track], id: u32) -> Result<PathBuf, AppError> {
-    extract::extract(
-        &tools(),
-        video,
-        tracks,
-        id,
-        video.parent().unwrap(),
-        None,
-        None,
-    )
+    let track = tracks.iter().find(|t| t.id == id).unwrap();
+    let target = extract::export_path(video, track, false)?;
+    extract::extract(&tools(), video, tracks, id, &target, None, None)
 }
 
 fn cues(srt: &Path) -> usize {
@@ -175,7 +168,7 @@ fn a_cancelled_save_leaves_nothing() {
         &video,
         &tracks,
         track.id,
-        &dir.0,
+        &dir.0.join("cancelled.srt"),
         None,
         Some(&cancelled),
     );
@@ -290,7 +283,7 @@ fn without_hi_the_sounds_go_and_the_name_says_so() {
         &video,
         &tracks,
         track.id,
-        &dir.0,
+        &extract::export_path(&video, &track, true).unwrap(),
         Some(&HiRules::default()),
         None,
     )
@@ -312,29 +305,45 @@ fn without_hi_the_sounds_go_and_the_name_says_so() {
 }
 
 #[test]
-fn the_subfolder_is_made_when_chosen() {
-    let dir = TempDir::new("extract-subfolder");
+fn an_export_goes_exactly_to_the_chosen_place_and_replaces_a_file_there() {
+    let dir = TempDir::new("extract-target");
     let (video, tracks) = copy_of(&dir.0, "movies/test-subtitle-types.mkv");
     let track = first(&tracks, "SubRip/SRT");
-    let folder = SubtitleFolder::Subfolder.for_video(&video).unwrap();
-    assert_eq!(folder, dir.0.join("_subtitles"));
+    let chosen = dir.0.join("chosen");
+    fs::create_dir_all(&chosen).unwrap();
+    let target = chosen.join("My name.srt");
+    // The save dialog asked before replacing a file that is there.
+    fs::write(&target, "old").unwrap();
+    let target = extract::checked_target(&target, "srt").unwrap();
+    let saved = extract::extract(&tools(), &video, &tracks, track.id, &target, None, None).unwrap();
+    assert_eq!(saved, target);
+    assert_eq!(Some(cues(&saved) as u32), track.cues);
     assert_eq!(
-        SubtitleFolder::NextToVideo.for_video(&video).unwrap(),
-        dir.0
+        others(&dir.0, &video),
+        ["chosen/My name.srt"],
+        "nothing else, no temporary file, nothing next to the video"
     );
-    let saved = extract::extract(&tools(), &video, &tracks, track.id, &folder, None, None).unwrap();
-    assert_eq!(saved.parent(), Some(folder.as_path()));
-    assert_eq!(
-        others(&dir.0, &video).len(),
-        1,
-        "{:?}",
-        others(&dir.0, &video)
+
+    // Places that are none are refused before a job starts.
+    let refused = |path: &Path, extension: &str| extract::checked_target(path, extension).is_err();
+    assert!(refused(Path::new("relative.srt"), "srt"), "not a full path");
+    assert!(refused(&chosen.join("x.ass"), "srt"), "another extension");
+    assert!(
+        refused(&dir.0.join("missing").join("x.srt"), "srt"),
+        "no such folder"
+    );
+    let folder_named_srt = dir.0.join("folder.srt");
+    fs::create_dir_all(&folder_named_srt).unwrap();
+    assert!(refused(&folder_named_srt, "srt"), "a folder");
+    assert!(
+        !refused(&chosen.join("x.SRT"), "srt"),
+        "any case of the extension"
     );
 }
 
 #[test]
 fn a_subtitle_without_hi_added_as_a_track_is_no_hi_track() {
-    // What the job does for "Add as track without HI": save, then add as "Add subtitle…" does.
+    // What the job does for "Add as track without HI": write it, then add as "Add subtitle…" does.
     let dir = TempDir::new("extract-add");
     let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
     let track = sdh(&tracks);
@@ -343,7 +352,7 @@ fn a_subtitle_without_hi_added_as_a_track_is_no_hi_track() {
         &video,
         &tracks,
         track.id,
-        &dir.0,
+        &extract::export_path(&video, &track, true).unwrap(),
         Some(&HiRules::default()),
         None,
     )
@@ -366,8 +375,15 @@ fn a_subtitle_without_hi_added_as_a_track_is_no_hi_track() {
     assert_eq!(track.language_ietf.as_deref(), Some("en"));
 }
 
-/// Runs one `subtitle-extract` job on `video` (listed and analysed) and returns it once it ended.
-fn run_job(dir: &Path, video: &Path, track_id: u32, mode: ExtractMode) -> Job {
+/// Runs one `subtitle-extract` job on `video` (listed and analysed) and returns it once it ended;
+/// an export goes to `target`.
+fn run_job(
+    dir: &Path,
+    video: &Path,
+    track_id: u32,
+    mode: ExtractMode,
+    target: Option<&Path>,
+) -> Job {
     let db = Arc::new(Db::open_in(&dir.join("data")).unwrap());
     let (library, _) = Library::load(Arc::clone(&db)).unwrap();
     let library = Arc::new(Mutex::new(library));
@@ -397,6 +413,7 @@ fn run_job(dir: &Path, video: &Path, track_id: u32, mode: ExtractMode) -> Job {
         Arc::clone(&library),
         Arc::new(ToolLocator::new(vec![repo_root()])),
         Some(store),
+        Some(dir.join("data/temp")),
         notify,
     ))];
     let (sender, snapshots) = mpsc::channel();
@@ -408,7 +425,7 @@ fn run_job(dir: &Path, video: &Path, track_id: u32, mode: ExtractMode) -> Job {
         path: video.to_string_lossy().into_owned(),
         track_id,
         mode,
-        folder: SubtitleFolder::NextToVideo,
+        target: target.map(|t| t.to_string_lossy().into_owned()),
         rules: HiRules::default(),
     };
     let id = jobs
@@ -436,27 +453,63 @@ fn run_job(dir: &Path, video: &Path, track_id: u32, mode: ExtractMode) -> Job {
 fn the_job_reports_what_it_saved() {
     let dir = TempDir::new("extract-job-saved");
     let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
+    let target = dir.0.join("export.srt");
     let job = run_job(
         &dir.0,
         &video,
         first(&tracks, "SubRip/SRT").id,
         ExtractMode::Srt,
+        Some(&target),
     );
     assert_eq!(job.state, JobState::Succeeded, "{job:?}");
     let Some(JobOutcome::SubtitleSaved { path, added }) = job.outcome else {
         panic!("no outcome: {job:?}");
     };
     assert!(!added);
-    assert!(Path::new(&path).is_file(), "{path}");
+    assert_eq!(Path::new(&path), target);
+    assert!(target.is_file(), "{path}");
     assert_eq!(job.message.as_deref(), Some(path.as_str()));
 
+    // An export without a place (a job of an older Muxo) asks to export again.
+    let dir = TempDir::new("extract-job-no-target");
+    let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
+    let job = run_job(
+        &dir.0,
+        &video,
+        first(&tracks, "SubRip/SRT").id,
+        ExtractMode::Srt,
+        None,
+    );
+    assert_eq!(job.state, JobState::Failed, "{job:?}");
+    assert!(
+        job.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Export it again"),
+        "{job:?}"
+    );
+
+    // Added as a track, only Muxo's copy stays (D96): no file next to the video, and the work
+    // folder is gone.
     let dir = TempDir::new("extract-job-added");
     let (video, tracks) = copy_of(&dir.0, "edge/real-world-titles.mkv");
-    let job = run_job(&dir.0, &video, sdh(&tracks).id, ExtractMode::AddNoHi);
+    let job = run_job(&dir.0, &video, sdh(&tracks).id, ExtractMode::AddNoHi, None);
     assert_eq!(job.state, JobState::Succeeded, "{job:?}");
     let Some(JobOutcome::SubtitleSaved { path, added }) = job.outcome else {
         panic!("no outcome: {job:?}");
     };
     assert!(added);
     assert!(path.ends_with(".no-hi.srt"), "{path}");
+    let beside: Vec<String> = others(&dir.0, &video)
+        .into_iter()
+        .filter(|name| !name.starts_with("data/"))
+        .collect();
+    assert!(beside.is_empty(), "nothing next to the video: {beside:?}");
+    let work = dir.0.join("data/temp/subtitle-extract");
+    assert!(
+        !work.exists() || fs::read_dir(&work).unwrap().next().is_none(),
+        "the work folder is gone"
+    );
+    let copies = others(&dir.0.join("data/subtitles"), &video);
+    assert_eq!(copies.len(), 1, "Muxo's copy: {copies:?}");
 }

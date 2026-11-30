@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   commands,
   events,
@@ -287,14 +287,29 @@ export function useLibrary() {
     }
   }, []);
 
-  /** Saves a subtitle track as SRT next to the video (D65); the job reports when it is done. */
+  /**
+   * Exports a subtitle track as SRT where the user chooses in a save dialog, which starts next to
+   * the video with a free name from the backend; or adds it without HI as a track, which needs
+   * no place (D65, D96). The job reports when it is done; a cancelled dialog does nothing.
+   */
   const extractSubtitle = useCallback(async (path: string, trackId: number, mode: ExtractMode) => {
     setError(null);
     try {
-      const result = await commands.extractSubtitle(path, trackId, mode);
+      let target: string | null = null;
+      if (mode !== "addNoHi") {
+        const suggested = await commands.subtitleExportPath(path, trackId, mode);
+        if (suggested.status === "error") return setError(suggested.error.message);
+        target = await save({
+          title: "Export subtitle",
+          defaultPath: suggested.data,
+          filters: [{ name: "SubRip subtitle", extensions: ["srt"] }],
+        });
+        if (target === null) return;
+      }
+      const result = await commands.extractSubtitle(path, trackId, mode, target);
       if (result.status === "error") setError(result.error.message);
     } catch (e: unknown) {
-      setError(`Saving the subtitle failed: ${String(e)}`);
+      setError(`Exporting the subtitle failed: ${String(e)}`);
     }
   }, []);
 

@@ -81,8 +81,9 @@ pub fn analyze(
     analyze_with_subtitles(library, files, tools, None, workers, cancel, on_done)
 }
 
-/// Like [`analyze`]; with `subtitles` set to add them, the subtitle files next to each video
-/// come with it (D34): copied, read and added, unless added before.
+/// Like [`analyze`]; with `subtitles` set to add them, the subtitle files next to each new video
+/// come with it (D34, D96: only one added and not analysed since): copied, read and added,
+/// unless added before.
 pub fn analyze_with_subtitles(
     library: &Mutex<Library>,
     files: &[PathBuf],
@@ -116,14 +117,21 @@ pub fn analyze_with_subtitles(
                     if matches!(result, Err(AppError::Cancelled(_))) {
                         return;
                     }
+                    // Only a file added and not analysed since takes the subtitles next to it
+                    // (D96): one exported there later is no new track on "Re-analyse".
+                    let new = library::lock(library).takes_sidecars(file);
                     let sidecars = match (&result, subtitles, &tools.mkvmerge) {
-                        (Ok(_), Some(store), Ok(mkvmerge)) if store.sidecars() => {
+                        (Ok(_), Some(store), Ok(mkvmerge)) if new && store.sidecars() => {
                             import_sidecars(library, store, mkvmerge, file)
                         }
                         _ => None,
                     };
                     let snapshot = {
                         let mut library = library::lock(library);
+                        // A failed analysis (a tool missing, say) keeps it new for the next try.
+                        if result.is_ok() {
+                            library.analysed_once(file);
+                        }
                         // False when the file was removed meanwhile; it still counts as done.
                         library.set_result(file, result, stamp);
                         if let Some((added, failed)) = sidecars {

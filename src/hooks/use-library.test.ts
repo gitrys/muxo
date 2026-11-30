@@ -3,7 +3,7 @@ import type { AddPathsResult } from "@/bindings";
 
 // The hook module imports the Tauri bindings; describeAdded itself needs none of them.
 vi.mock("@/bindings", () => ({ commands: {}, events: {}, VIDEO_EXTENSIONS: [] }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
 const { describeAdded, describeReanalysed } = await import("./use-library");
 

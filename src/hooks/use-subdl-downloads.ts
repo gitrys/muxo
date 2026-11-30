@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   commands,
   type ArchiveEntry,
@@ -64,36 +65,59 @@ export function useSubdlDownloads(scope: string, file: SubdlFile | null, onDownl
 
   const setPhase = (at: string, url: string, phase: DownloadPhase) => update(at, url, (entry) => ({ ...entry, phase }));
 
-  /** Takes `entry` of the archive already fetched for `subtitle`. */
+  /**
+   * Takes `entry` of the archive already fetched for `subtitle`: "Export…" asks where in a save
+   * dialog that starts next to the video (D96), a cancelled dialog takes nothing; "Add to file"
+   * needs no place, only Muxo's copy stays.
+   */
   const take = async (subtitle: SubdlSubtitle, mode: TakeMode, entry: string): Promise<DownloadPhase["kind"]> => {
     if (file === null) return "idle";
     const target = file;
     const at = scope;
     const flags = flagsOf(subtitle);
+    const request = {
+      path: target.path,
+      url: subtitle.url,
+      entry,
+      language: subtitle.language,
+      forced: flags.forced,
+      hearingImpaired: flags.hearingImpaired,
+      mode,
+      target: null as string | null,
+    };
     setPhase(at, subtitle.url, { kind: "working", mode });
     try {
-      const saved = await unwrap(
-        () =>
-          commands.subdlTake({
-            path: target.path,
-            url: subtitle.url,
-            entry,
-            language: subtitle.language,
-            forced: flags.forced,
-            hearingImpaired: flags.hearingImpaired,
-            mode,
-          }),
-        "The subtitle could not be taken",
-      );
+      let place: string | null = null;
+      if (mode === "saveOnly") {
+        const offered = await unwrap(() => commands.subdlExportPlace(request), "The subtitle could not be exported");
+        place = await save({
+          title: "Export subtitle",
+          defaultPath: offered.path,
+          filters: [{ name: "Subtitle", extensions: [offered.extension] }],
+        });
+        if (place === null) {
+          setPhase(at, subtitle.url, IDLE);
+          return "idle";
+        }
+      }
+      const taking = { ...request, target: place };
+      const saved = await unwrap(() => commands.subdlTake(taking), "The subtitle could not be taken");
       setPhase(at, subtitle.url, { kind: "done", mode, saved });
-      showToast(savedText(saved, mode === "addToFile", target.name), "info", {
-        label: "Show in folder",
-        run: () => {
-          void commands.revealDownloadedSubtitle(saved.path).then((result) => {
-            if (result.status === "error") showToast(result.error.message, "warning");
-          });
-        },
-      });
+      const exported = saved.path;
+      showToast(
+        savedText(saved, mode === "addToFile", target.name),
+        "info",
+        exported === null
+          ? undefined
+          : {
+              label: "Show in folder",
+              run: () => {
+                void commands.revealDownloadedSubtitle(exported).then((result) => {
+                  if (result.status === "error") showToast(result.error.message, "warning");
+                });
+              },
+            },
+      );
       return "done";
     } catch (e: unknown) {
       setPhase(at, subtitle.url, { kind: "error", mode, message: messageOf(e) });
