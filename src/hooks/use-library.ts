@@ -450,6 +450,18 @@ export function useLibrary() {
     }
   }, []);
 
+  /** Puts the added subtitle back as it was added (D103), after HI removal or a sync that did not fit. */
+  const restoreSubtitle = useCallback(async (path: string, trackId: number) => {
+    setError(null);
+    try {
+      const result = await commands.restoreSubtitle(path, trackId);
+      if (result.status === "error") setError(result.error.message);
+      else showToast("Restored the subtitle as it was added.", "info");
+    } catch (e: unknown) {
+      setError(`Restoring the subtitle failed: ${String(e)}`);
+    }
+  }, []);
+
   const revealFile = useCallback(async (path: string) => {
     setError(null);
     try {
@@ -514,6 +526,7 @@ export function useLibrary() {
     pickSubtitleFiles,
     addSubtitlesToEpisodes,
     removeSubtitle,
+    restoreSubtitle,
   };
 }
 

@@ -45,6 +45,12 @@ export const commands = {
 	 *  user's file stays.
 	 */
 	removeSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_subtitle", { path, trackId }, options)),
+	/**
+	 *  Puts the added subtitle `track_id` of the listed file `path` back as it was added (D103):
+	 *  after HI removal or a sync that did not fit. Not while the file is in a remux or a sync or
+	 *  processing of this subtitle waits or runs.
+	 */
+	restoreSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_subtitle", { path, trackId }, options)),
 	/**  Whether subtitle files next to a video come with it (D34). */
 	sidecarSubtitles: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("sidecar_subtitles", undefined, options)),
 	/**  Switches it; applies from the next analysis on, files already listed keep what they have. */
@@ -2928,6 +2934,8 @@ export type SubtitleCheck_Deserialize = {
 	saveBlocked?: string | null,
 	/**  Why "View cues…" cannot show it (D97); `None` when it can. */
 	cuesBlocked?: string | null,
+	/**  Why "Restore original" cannot put it back as added (D103); `None` when it can. */
+	restoreBlocked?: string | null,
 };
 
 /**  What one subtitle track allows (D65, D66, D68). */
@@ -2941,6 +2949,8 @@ export type SubtitleCheck_Serialize = {
 	saveBlocked: string | null,
 	/**  Why "View cues…" cannot show it (D97); `None` when it can. */
 	cuesBlocked: string | null,
+	/**  Why "Restore original" cannot put it back as added (D103); `None` when it can. */
+	restoreBlocked: string | null,
 };
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */

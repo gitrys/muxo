@@ -1556,3 +1556,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Meldung nennt die Korrektur: „shifted by +3.1 s, frame rate adjusted from 24 to 23.976 fps“ (die Bildrate des Untertitels, dann die des Videos), auch wenn die Prüfung aus ist.
 - **Nicht gewählt:** jede Steigung zulassen (ein verschmiertes Ergebnis ginge durch); die Grenzen anheben (ließe auch falsche Schnitte durch); weitere Bildraten wie 29,97 oder 30 (bieten die Engines hier nicht an).
 - **Folgen:** Tests in `drift.rs` (Streckung mit den Zahlen des Films übernommen, auch 23,976 → 25; Faktor 1,02 und Sprung verworfen) und `sync.rs` (Meldung); die Gegenprobe ohne Erkennung schlägt fehl.
+
+## D103 – „Restore original“ für hinzugefügte Untertitel (Wunsch des Nutzers)
+
+*2026-11-30*
+
+- **Anlass:** Nach einem Sync, der laut Muxo passte, in mpv aber nicht stimmte (oder nach einer HI-Entfernung), gab es keinen Weg zurück: HI-Entfernung und Sync überschreiben Muxos Kopie. Der Pfad des Originals reicht nicht, es kann weg sein (SubDL-Downloads liegen in einem temporären Ordner, Dateien werden verschoben).
+- **Entscheidung:**
+  - **Sicherung beim Hinzufügen:** `external::import` legt neben der Kopie `<Name>.muxo-original` mit dem Inhalt ab, wie er hinzugefügt wurde (alle Wege: Datei, SubDL, „Add as track without HI“). Schlägt das fehl, wird nichts hinzugefügt. `remove_copy` löscht sie mit; das Aufräumen beim Start (D96) betrifft nur ganze Ordner.
+  - **`ExternalSubtitle.changed`:** `external_synced` (Sync und HI-Entfernung) setzt es, `external_restored` löscht es. Gespeicherte Untertitel ohne das Feld gelten als geändert (sie können es sein).
+  - **Wiederherstellen** (`external::restore`, Command `restore_subtitle`): die Sicherung über die Kopie, als Teildatei geschrieben und umbenannt; Cue-Zahl und Zeichensatz neu gelesen. Ohne Sicherung (vor D103 hinzugefügt) aus der Datei des Nutzers (auch aus einem Archiv), die dann gesichert wird. Abgelehnt, solange die Datei im Remux ist oder auf der Spur ein Sync bzw. „Process“ wartet oder läuft.
+  - **Sperrgrund** `SubtitleCheck.restore_blocked`: Kopie fehlt; „Unchanged since it was added.“; „Muxo kept no original of it, and … is gone.“
+  - **Oberfläche:** „Restore original“ (`Undo2`) im Menü der hinzugefügten Spur im Main-Tab (unter „Sync to audio…“) und im Zeilenmenü des Untertitel-Tabs (unter „Preview HI removal…“), gesperrt mit Grund im Tooltip; danach Meldung „Restored the subtitle as it was added.“. Die Cue-Liste liest neu: ihre Version enthält den Sperrgrund, weil Cue-Zahl und Auftrag gleich bleiben können.
+- **Nicht gewählt:** Nur aus dem Original wiederherstellen (oft weg); Sicherung erst vor der ersten Änderung (zwei Aufträge müssten daran denken).
+- **Folgen:** Tests `restoring_puts_the_subtitle_back_as_it_was_added` und `a_subtitle_added_before_is_restored_from_the_users_file_while_it_is_there` (`core/tests/external.rs`); ohne Sicherung, ohne Markierung oder ohne Mitlöschen schlagen sie fehl. Die Sicherung erscheint im Arbeitsordner („Open working folder“).

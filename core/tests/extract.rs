@@ -510,6 +510,13 @@ fn the_job_reports_what_it_saved() {
         !work.exists() || fs::read_dir(&work).unwrap().next().is_none(),
         "the work folder is gone"
     );
-    let copies = others(&dir.0.join("data/subtitles"), &video);
-    assert_eq!(copies.len(), 1, "Muxo's copy: {copies:?}");
+    // Muxo's copy, and next to it the subtitle as added for "Restore original" (D103).
+    let mut copies = others(&dir.0.join("data/subtitles"), &video);
+    copies.sort();
+    assert_eq!(copies.len(), 2, "Muxo's copy and what it keeps: {copies:?}");
+    assert_eq!(
+        copies[1],
+        format!("{}.muxo-original", copies[0]),
+        "{copies:?}"
+    );
 }

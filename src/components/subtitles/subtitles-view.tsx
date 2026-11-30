@@ -17,6 +17,7 @@ import {
   Trash2,
   TriangleAlert,
   Tv,
+  Undo2,
 } from "lucide-react";
 import {
   commands,
@@ -184,6 +185,8 @@ export type SubtitlesViewActions = {
   /** The folder of Muxo's working copies of the video's added subtitles (D96). */
   openWorkingFolder: (path: string) => void;
   remove: (path: string, trackId: number) => void;
+  /** Puts the subtitle back as it was added (D103). */
+  restore: (path: string, trackId: number) => void;
   retry: (jobId: number) => void;
   /** Settings › Subtitle files as a whole. */
   openSettings: () => void;
@@ -318,7 +321,8 @@ export function SubtitlesView({
   const [hiCountError, setHiCountError] = useState<string | null>(null);
   const versionOf = (row: BatchRow) => {
     const job = latest.get(row.key);
-    return `${row.cues ?? "?"}:${job?.id ?? 0}:${job?.state ?? ""}`;
+    // A restore can keep the count and the job: that it is changed or not tells (D103).
+    return `${row.cues ?? "?"}:${job?.id ?? 0}:${job?.state ?? ""}:${row.restoreBlocked ?? ""}`;
   };
   const previewable = rows.filter((r) => r.srt && !r.missing);
   // The rules count too: changed in the tools panel, the counts must follow (D93).
@@ -382,6 +386,19 @@ export function SubtitlesView({
         icon: Eye,
         disabled: !row.srt || row.missing,
         onSelect: () => setPreviewKey(row.key),
+      },
+      {
+        // After HI removal or a sync that did not fit (D103).
+        kind: "item",
+        key: "restore",
+        label: "Restore original",
+        icon: Undo2,
+        blocked: busyRow
+          ? "Wait for the running sync or processing, or cancel it."
+          : isLocked(row.path)
+            ? "The video waits for or is in a remux."
+            : row.restoreBlocked,
+        onSelect: () => actions.restore(row.path, row.trackId),
       },
       {
         kind: "item",

@@ -464,6 +464,52 @@ fn remove_subtitle(
     Ok(())
 }
 
+/// Puts the added subtitle `track_id` of the listed file `path` back as it was added (D103):
+/// after HI removal or a sync that did not fit. Not while the file is in a remux or a sync or
+/// processing of this subtitle waits or runs.
+#[tauri::command]
+#[specta::specta]
+async fn restore_subtitle(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    tools: State<'_, SharedTools>,
+    path: String,
+    track_id: u32,
+) -> Result<(), AppError> {
+    jobs.ensure_not_remuxing(&path)?;
+    if let Ok(manager) = jobs.manager()
+        && manager
+            .find_active_on_track(
+                &[sync::JOB_KIND, subtitle_process::JOB_KIND],
+                &path,
+                track_id,
+            )?
+            .is_some()
+    {
+        return Err(AppError::InvalidState(
+            "This subtitle is being synced or processed; wait for it or cancel it first."
+                .to_owned(),
+        ));
+    }
+    let (known, _) = library::lock(&library).externals_of(&path)?;
+    let subtitle = known
+        .into_iter()
+        .find(|e| e.id == track_id)
+        .ok_or_else(|| AppError::InvalidState(format!("Track {track_id} is no added subtitle.")))?;
+    let locator = Arc::clone(&tools);
+    let restored = tauri::async_runtime::spawn_blocking(move || {
+        // A subtitle added from a RAR or 7z archive is read with 7-Zip (D61).
+        let seven_zip = locator.seven_zip().map(|(path, _)| path);
+        external::restore(&subtitle, seven_zip.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Restoring the subtitle failed: {e}.")))??;
+    library::lock(&library).external_restored(&path, track_id, restored)?;
+    send_library(&app);
+    Ok(())
+}
+
 /// Whether subtitle files next to a video come with it (D34).
 #[tauri::command]
 #[specta::specta]
@@ -3274,6 +3320,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             dismiss_new_unnamed,
             add_subtitles,
             remove_subtitle,
+            restore_subtitle,
             sidecar_subtitles,
             set_sidecar_subtitles,
             reanalyze_files,

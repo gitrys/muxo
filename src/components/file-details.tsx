@@ -135,6 +135,8 @@ export type FileActions = {
   /** Subtitle files added to the video (D34). */
   addSubtitles: (path: string) => void;
   removeSubtitle: (path: string, trackId: number) => void;
+  /** Puts an added subtitle back as it was added (D103). */
+  restoreSubtitle: (path: string, trackId: number) => void;
 };
 
 type FileDetailsProps = {
@@ -359,6 +361,7 @@ export function FileDetails({
         onOpenWorkingFolder={() => actions.openWorkingFolder(file.path)}
         playBlocked={playBlocked}
         onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
+        onRestoreExternal={(trackId) => actions.restoreSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
           if (target.kind === "originalLanguage") setLanguageOpen(true);
@@ -397,6 +400,7 @@ type FileContentProps = {
   onSync: (trackId: number) => void;
   onOpenWorkingFolder: () => void;
   onRemoveExternal: (trackId: number) => void;
+  onRestoreExternal: (trackId: number) => void;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   onLink: (link: TrackLink, trackId: number) => void;
   reveal: TrackReveal | null;
@@ -422,6 +426,7 @@ function FileContent({
   onSync,
   onOpenWorkingFolder,
   onRemoveExternal,
+  onRestoreExternal,
   onOpenSource,
   onLink,
   reveal,
@@ -499,6 +504,7 @@ function FileContent({
             flagStyle={flagStyle}
             animate={animate}
             onRemoveExternal={onRemoveExternal}
+            onRestoreExternal={onRestoreExternal}
             onOpenSource={onOpenSource}
             reveal={reveal}
             onRevealed={onRevealed}

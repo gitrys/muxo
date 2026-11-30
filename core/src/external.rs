@@ -31,6 +31,29 @@ pub struct ExternalSubtitle {
     pub original: String,
     /// The track as mkvmerge reads the copy, with language and flags from the file name.
     pub track: Track,
+    /// HI removal or a sync changed the copy since it was added or restored (D103). Missing in
+    /// subtitles added before, which may have been changed: then they count as changed.
+    #[serde(default = "changed_before")]
+    pub changed: bool,
+}
+
+fn changed_before() -> bool {
+    true
+}
+
+/// What restoring an added subtitle gave: its cues and character set as added (D103).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    pub cues: u32,
+    pub charset: Option<String>,
+}
+
+/// Where the subtitle as it was added is kept, next to Muxo's copy (D103): HI removal and sync
+/// change the copy, "Restore original" takes this back.
+pub fn backup_of(copy: &Path) -> PathBuf {
+    let mut name = copy.as_os_str().to_owned();
+    name.push(".muxo-original");
+    PathBuf::from(name)
 }
 
 impl ExternalSubtitle {
@@ -39,6 +62,26 @@ impl ExternalSubtitle {
             .external
             .as_ref()
             .map(|e| Path::new(e.path.as_str()))
+    }
+
+    /// Why "Restore original" cannot work (D103); `None` when it can.
+    pub fn restore_blocked(&self) -> Option<String> {
+        let Some(copy) = self.copy() else {
+            return Some("Muxo has no copy of this subtitle.".to_owned());
+        };
+        if !copy.is_file() {
+            return Some("Muxo's copy is missing; add the subtitle again.".to_owned());
+        }
+        if !self.changed {
+            return Some("Unchanged since it was added.".to_owned());
+        }
+        if !backup_of(copy).is_file() && !original_there(Path::new(&self.original)) {
+            return Some(format!(
+                "Muxo kept no original of it, and {} is gone.",
+                self.original
+            ));
+        }
+        None
     }
 
     /// The track for the proposal, marked missing when the copy is gone.
@@ -196,18 +239,77 @@ pub fn import(
     fs::write(&copy, &content)
         .map_err(|e| AppError::Io(format!("{} could not be copied: {e}.", original.display())))?;
 
-    match read_copy(mkvmerge, &copy, &file_name, &content, id) {
+    // The subtitle as added stays next to the copy, for "Restore original" (D103).
+    let read = fs::write(backup_of(&copy), &content)
+        .map_err(|e| {
+            AppError::Io(format!(
+                "{} could not be kept as added: {e}.",
+                original.display()
+            ))
+        })
+        .and_then(|()| read_copy(mkvmerge, &copy, &file_name, &content, id));
+    match read {
         Ok(track) => Ok(ExternalSubtitle {
             id,
             original: original.to_string_lossy().into_owned(),
             track,
+            changed: false,
         }),
         Err(error) => {
             let _ = fs::remove_file(&copy);
+            let _ = fs::remove_file(backup_of(&copy));
             remove_if_empty(&folder);
             Err(error)
         }
     }
+}
+
+/// Whether the user's file `original` can still be read: a file, or a subtitle in an archive.
+fn original_there(original: &Path) -> bool {
+    original.is_file()
+        || folders::archive::locate(original).is_some_and(|(_, inner)| !inner.is_empty())
+}
+
+/// Puts the subtitle back as it was added (D103): Muxo's copy gets the content kept next to it,
+/// or, for a subtitle added before Muxo kept one, the user's file again (which is then kept too).
+/// Written under another name and renamed, so a failure leaves the copy as it was.
+pub fn restore(
+    subtitle: &ExternalSubtitle,
+    seven_zip: Option<&Path>,
+) -> Result<Restored, AppError> {
+    if let Some(reason) = subtitle.restore_blocked() {
+        return Err(AppError::InvalidState(reason));
+    }
+    let (Some(copy), Some(external)) = (subtitle.copy(), subtitle.track.external.as_ref()) else {
+        return Err(AppError::Internal(
+            "The added subtitle has no copy.".to_owned(),
+        ));
+    };
+    let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
+    let backup = backup_of(copy);
+    let content = if backup.is_file() {
+        fs::read(&backup).map_err(|e| io(&backup, e))?
+    } else {
+        let content = read_original(Path::new(&subtitle.original), seven_zip)?;
+        fs::write(&backup, &content).map_err(|e| io(&backup, e))?;
+        content
+    };
+    let mut part = copy.as_os_str().to_owned();
+    part.push(".muxo-part");
+    let part = PathBuf::from(part);
+    fs::write(&part, &content).map_err(|e| io(&part, e))?;
+    fs::rename(&part, copy).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        io(copy, e)
+    })?;
+    let extension = Path::new(&external.file_name)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Restored {
+        cues: sidecar::count_cues(&content, &extension),
+        charset: sidecar::charset_of(&content).map(str::to_owned),
+    })
 }
 
 /// The bytes of `original`: a file, or a subtitle inside an archive the sidebar shows (D59; RAR
@@ -283,10 +385,12 @@ pub fn remove_copy(subtitle: &ExternalSubtitle) {
     let Some(copy) = subtitle.copy() else {
         return;
     };
-    if let Err(e) = fs::remove_file(copy)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("The copy {} could not be deleted: {e}", copy.display());
+    for file in [copy.to_path_buf(), backup_of(copy)] {
+        if let Err(e) = fs::remove_file(&file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("The copy {} could not be deleted: {e}", file.display());
+        }
     }
     if let Some(folder) = copy.parent() {
         remove_if_empty(folder);

@@ -264,6 +264,7 @@ export default function App() {
     remove: (path) => void library.removeFiles([path]),
     addSubtitles: (path) => void library.addSubtitles(path),
     removeSubtitle: (path, trackId) => void library.removeSubtitle(path, trackId),
+    restoreSubtitle: (path, trackId) => void library.restoreSubtitle(path, trackId),
   };
 
   // The files the context menu's "Original language…" is for (D52); null while its dialog is closed.
@@ -740,6 +741,7 @@ export default function App() {
                 showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
                 openWorkingFolder: (path) => void library.openWorkingFolder(path),
                 remove: (path, trackId) => void library.removeSubtitle(path, trackId),
+                restore: (path, trackId) => void library.restoreSubtitle(path, trackId),
                 retry: (id) => void jobs.retryJob(id),
                 openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
                 openHiRules: () => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES }),

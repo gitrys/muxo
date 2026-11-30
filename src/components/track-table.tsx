@@ -154,6 +154,8 @@ type TrackTableProps = {
   animate?: boolean;
   /** Takes an added subtitle file away (D34). */
   onRemoveExternal?: (trackId: number) => void;
+  /** Puts an added subtitle back as it was added (D103). */
+  onRestoreExternal?: (trackId: number) => void;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
   onOpenSource?: (source: ReasonSource, trackId: number) => void;
   /** Follows a link at a track to another part of the app (D80); without it no such links. */
@@ -202,6 +204,7 @@ export function TrackTable({
   flagStyle = "letters",
   animate = false,
   onRemoveExternal,
+  onRestoreExternal,
   onOpenSource,
   onLink,
   reveal = null,
@@ -277,6 +280,7 @@ export function TrackTable({
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
         onRemoveExternal={onRemoveExternal && (() => onRemoveExternal(p.id))}
+        onRestoreExternal={onRestoreExternal && (() => onRestoreExternal(p.id))}
       />
     );
   };
@@ -641,10 +645,12 @@ function addedSubtitleMenu(
   onSync: () => void,
   onOpenWorkingFolder?: () => void,
   cues?: CuesEntry,
+  restore?: RestoreEntry,
 ): MenuEntry[] {
   return [
     { kind: "item", key: "sync", label: "Sync to audio…", icon: AudioWaveform, blocked, onSelect: onSync },
     ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: blocked }] : []),
+    ...(restore ? [restoreItem(restore)] : []),
     ...cuesEntries(cues, blocked),
     ...(onOpenWorkingFolder
       ? [
@@ -659,6 +665,21 @@ function addedSubtitleMenu(
         ]
       : []),
   ];
+}
+
+/** "Restore original" of an added subtitle (D103), blocked with the backend's reason. */
+type RestoreEntry = { blocked: string | null; onSelect: () => void };
+
+/** Puts the subtitle back as it was added; the reason it cannot is its tooltip (D103). */
+function restoreItem(restore: RestoreEntry): MenuEntry {
+  return {
+    kind: "item",
+    key: "restore",
+    label: "Restore original",
+    icon: Undo2,
+    blocked: restore.blocked,
+    onSelect: restore.onSelect,
+  };
 }
 
 /** "View cues…" of a subtitle track (D97), blocked with the backend's reason. */
@@ -733,6 +754,8 @@ type TrackRowProps = {
   onRevert: () => void;
   /** Takes an added subtitle file away (D34); only for such tracks. */
   onRemoveExternal?: () => void;
+  /** Puts an added subtitle back as it was added (D103); only for such tracks. */
+  onRestoreExternal?: () => void;
   /** Plays the file with this subtitle track in mpv (D64). */
   onPlay?: () => void;
   playBlocked: string | null;
@@ -766,6 +789,7 @@ function TrackRow({
   onChange,
   onRevert,
   onRemoveExternal,
+  onRestoreExternal,
   onPlay,
   playBlocked,
   onExtract,
@@ -790,7 +814,13 @@ function TrackRow({
       : !track.external && onExtract
         ? subtitleMenu(check?.saveBlocked ?? null, onExtract, onLink && (() => onLink("hiRules")), cues)
         : track.external && onSync
-          ? addedSubtitleMenu(check?.processBlocked ?? null, onSync, onOpenWorkingFolder, cues)
+          ? addedSubtitleMenu(
+              check?.processBlocked ?? null,
+              onSync,
+              onOpenWorkingFolder,
+              cues,
+              onRestoreExternal && { blocked: check?.restoreBlocked ?? null, onSelect: onRestoreExternal },
+            )
           : null;
 
   return (

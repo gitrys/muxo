@@ -25,6 +25,8 @@ export type BatchRow = {
   missing: boolean;
   /** Why HI removal and sync cannot work on it, as the backend says (D85); null when they can. */
   processBlocked: string | null;
+  /** Why "Restore original" cannot put it back as added (D103); null when it can. */
+  restoreBlocked: string | null;
 };
 
 export function rowKey(path: string, trackId: number): string {
@@ -52,6 +54,7 @@ export function batchRows(files: LibraryFile_Serialize[]): BatchRow[] {
         srt: check?.srt ?? false,
         missing: external.missing,
         processBlocked: check?.processBlocked ?? null,
+        restoreBlocked: check?.restoreBlocked ?? null,
       });
     }
   }

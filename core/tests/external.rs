@@ -515,3 +515,152 @@ fn folders_of_copies_no_listed_file_uses_go_on_start() {
     );
     assert_eq!(external::remove_orphans(&root.join("missing"), &[]), 0);
 }
+
+/// The added subtitle `id` of the film, as stored with the file list.
+fn added_subtitle(library: &Mutex<Library>, setup: &Setup, id: u32) -> external::ExternalSubtitle {
+    library::lock(library)
+        .externals_of(&setup.key)
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|e| e.id == id)
+        .unwrap()
+}
+
+/// Why "Restore original" cannot work on the added subtitle `id`, as the window gets it (D103).
+fn restore_reason(library: &Mutex<Library>, setup: &Setup, id: u32) -> Option<String> {
+    let file = library::lock(library)
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == setup.key)
+        .unwrap();
+    file.facts
+        .subtitles
+        .into_iter()
+        .find(|c| c.track == id)
+        .unwrap()
+        .restore_blocked
+}
+
+fn copy_path(subtitle: &external::ExternalSubtitle) -> PathBuf {
+    PathBuf::from(&subtitle.track.external.as_ref().unwrap().path)
+}
+
+/// The French subtitle (Windows-1252) of the setup, added to the film.
+fn french(library: &Mutex<Library>, setup: &Setup) -> external::ExternalSubtitle {
+    library::lock(library)
+        .externals_of(&setup.key)
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|e| e.track.external.as_ref().unwrap().file_name == "Film (2020).fr.srt")
+        .unwrap()
+}
+
+/// "Restore original" (D103): after HI removal or a sync rewrote Muxo's copy, it is put back as
+/// it was added, with its character set and cue count, and counts as unchanged again.
+#[test]
+fn restoring_puts_the_subtitle_back_as_it_was_added() {
+    let setup = setup("external-restore");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+
+    let first = french(&library, &setup);
+    let id = first.id;
+    let copy = copy_path(&first);
+    assert_eq!(fs::read(external::backup_of(&copy)).unwrap(), SRT_FR_1252);
+    assert!(!first.changed);
+    assert_eq!(
+        first.track.external.as_ref().unwrap().charset.as_deref(),
+        Some("windows-1252")
+    );
+    assert_eq!(
+        restore_reason(&library, &setup, id).as_deref(),
+        Some("Unchanged since it was added.")
+    );
+
+    // A sync rewrote it as UTF-8 with a cue more.
+    fs::write(
+        &copy,
+        "1\n00:00:02,000 --> 00:00:03,000\nGrüße aus Köln\n\n2\n00:00:05,000 --> 00:00:06,000\nNoch was\n",
+    )
+    .unwrap();
+    library::lock(&library)
+        .external_synced(&setup.key, id, 2)
+        .unwrap();
+    assert_eq!(restore_reason(&library, &setup, id), None);
+    let synced = added_subtitle(&library, &setup, id);
+    assert!(synced.changed);
+    assert_eq!(synced.track.cues, Some(2));
+
+    let restored = external::restore(&synced, None).unwrap();
+    assert_eq!(
+        restored,
+        external::Restored {
+            cues: 1,
+            charset: Some("windows-1252".to_owned())
+        }
+    );
+    library::lock(&library)
+        .external_restored(&setup.key, id, restored)
+        .unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), SRT_FR_1252);
+    assert_eq!(added_subtitle(&library, &setup, id), first);
+    assert_eq!(
+        restore_reason(&library, &setup, id).as_deref(),
+        Some("Unchanged since it was added.")
+    );
+
+    // So it stays across a restart.
+    drop(library);
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    assert_eq!(added_subtitle(&library, &setup, id), first);
+}
+
+/// A subtitle added before Muxo kept one (no `changed`, no backup) comes back from the user's
+/// file, which is then kept; with neither there is nothing to restore, and the copy stays.
+#[test]
+fn a_subtitle_added_before_is_restored_from_the_users_file_while_it_is_there() {
+    let setup = setup("external-restore-before");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+
+    let mut stored = serde_json::to_value(french(&library, &setup)).unwrap();
+    stored.as_object_mut().unwrap().remove("changed");
+    let before: external::ExternalSubtitle = serde_json::from_value(stored).unwrap();
+    assert!(before.changed, "may have been changed");
+    let copy = copy_path(&before);
+    let backup = external::backup_of(&copy);
+    fs::remove_file(&backup).unwrap();
+    fs::write(&copy, b"changed").unwrap();
+    assert_eq!(before.restore_blocked(), None);
+    external::restore(&before, None).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), SRT_FR_1252);
+    assert_eq!(fs::read(&backup).unwrap(), SRT_FR_1252, "kept from now on");
+
+    // Neither kept nor there: blocked with the reason, the copy stays as it is.
+    fs::remove_file(&backup).unwrap();
+    fs::remove_file(setup.film.with_file_name("Film (2020).fr.srt")).unwrap();
+    fs::write(&copy, b"changed again").unwrap();
+    let reason = before.restore_blocked().unwrap();
+    assert!(
+        reason.starts_with("Muxo kept no original of it"),
+        "{reason}"
+    );
+    assert!(matches!(
+        external::restore(&before, None),
+        Err(muxo_core::AppError::InvalidState(_))
+    ));
+    assert_eq!(fs::read(&copy).unwrap(), b"changed again");
+
+    // Removing the subtitle takes what was kept along.
+    fs::write(&backup, SRT_FR_1252).unwrap();
+    external::remove_copy(&before);
+    assert!(!copy.exists() && !backup.exists());
+}

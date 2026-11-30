@@ -7,6 +7,7 @@ use serde::Serialize;
 use specta::Type;
 
 use super::{FileStatus, LibraryFile};
+use crate::external::ExternalSubtitle;
 use crate::language::LanguageTag;
 use crate::mkvmerge::TrackKind;
 use crate::{extract, subtitle_process, sync};
@@ -44,6 +45,8 @@ pub struct SubtitleCheck {
     pub save_blocked: Option<String>,
     /// Why "View cues…" cannot show it (D97); `None` when it can.
     pub cues_blocked: Option<String>,
+    /// Why "Restore original" cannot put it back as added (D103); `None` when it can.
+    pub restore_blocked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -128,6 +131,10 @@ impl LibraryFile {
                             .err()
                             .map(|e| e.to_string()),
                         cues_blocked: crate::track_cues::cues_blocked(tracks, t.id),
+                        restore_blocked: self.external.iter().find(|e| e.id == t.id).map_or_else(
+                            || Some("Only an added subtitle can be restored.".to_owned()),
+                            ExternalSubtitle::restore_blocked,
+                        ),
                     })
                     .collect(),
             ),

@@ -74,6 +74,31 @@ impl Library {
         if let Some(external) = &mut subtitle.track.external {
             external.charset = Some("UTF-8".to_owned());
         }
+        subtitle.changed = true;
+        file.notice = None;
+        self.after_external_change(path);
+        Ok(())
+    }
+
+    /// After "Restore original" put the added subtitle `id` of `path` back as it was added
+    /// (D103): its cues and character set as then, no longer changed.
+    pub fn external_restored(
+        &mut self,
+        path: &str,
+        id: u32,
+        restored: external::Restored,
+    ) -> Result<(), AppError> {
+        let file = self.listed_mut(path)?;
+        let subtitle = file
+            .external
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| AppError::InvalidState(format!("Track {id} is no added subtitle.")))?;
+        subtitle.track.cues = Some(restored.cues);
+        if let Some(external) = &mut subtitle.track.external {
+            external.charset = restored.charset;
+        }
+        subtitle.changed = false;
         file.notice = None;
         self.after_external_change(path);
         Ok(())
