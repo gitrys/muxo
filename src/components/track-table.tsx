@@ -1386,7 +1386,7 @@ function flagTitle(title: string, on: boolean, kept: boolean, decision: Decision
   const state = `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`;
   return kept
     ? state
-    : `${state}. The track is removed: a flag you set applies once it is kept; Forced, SDH and Commentary can give it a slot.`;
+    : `${state}. The track is removed: switching on Default, Original or Enabled keeps it; Forced, SDH and Commentary let the rules place it again.`;
 }
 
 /**

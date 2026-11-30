@@ -18,7 +18,7 @@ impl Library {
         let before = self.before_file_change(path, "Change", Some(id));
         let rules = Arc::clone(&self.rules);
         let file = self.listed_mut(path)?;
-        let FileStatus::Ready { tracks, .. } = &file.status else {
+        let FileStatus::Ready { tracks, proposal } = &file.status else {
             return Err(AppError::InvalidState(format!(
                 "{} is not analysed yet; its tracks can be changed once they are known.",
                 file.name
@@ -30,6 +30,11 @@ impl Library {
                 file.name
             )));
         }
+        // Default, Original or Enabled only count in the remuxed file: switched on at a removed
+        // track, they ask for the track (D97 addendum). Forced, SDH and Commentary say what the
+        // track is, so the rules place it again.
+        let removed = proposal.tracks.iter().any(|t| t.id == id && !t.keep);
+        let keeps = removed && change.asks_for_the_track();
         file.edits.change(tracks, id, change.clone());
         // A value the rules set there anyway (or the file has) is no change of the user's:
         // switching or typing back to it returns to the proposal instead of fixing the value.
@@ -47,6 +52,9 @@ impl Library {
             if by_rules.is_some_and(|t| t.shows(&change)) {
                 file.edits = without;
             }
+        }
+        if keeps {
+            file.edits.change(tracks, id, TrackChange::Keep(Some(true)));
         }
         self.after_edit(path);
         self.record(before);

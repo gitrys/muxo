@@ -44,6 +44,18 @@ impl TrackChange {
         }
     }
 
+    /// True if it switches on a flag that only counts in the remuxed file (Default, Original,
+    /// Enabled): set at a removed track, the user wants the track (D97 addendum). Forced, SDH and
+    /// Commentary say what the track is instead.
+    pub fn asks_for_the_track(&self) -> bool {
+        matches!(
+            self,
+            TrackChange::Default(Some(true))
+                | TrackChange::Original(Some(true))
+                | TrackChange::Enabled(Some(true))
+        )
+    }
+
     /// The same field, back to the proposal.
     pub fn cleared(&self) -> TrackChange {
         match self {

@@ -720,6 +720,67 @@ fn unreadable_stored_changes_are_dropped_and_reported() {
     );
 }
 
+/// D97 addendum: Default, Original or Enabled switched on at a removed track keep it, in one step
+/// that undo takes back whole; switching off keeps nothing.
+#[test]
+fn default_on_a_removed_track_keeps_it() {
+    let dir = TempDir::new("library-edits-default-keeps");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let track = |library: &Library, id: u32| {
+        proposal_of(library, &files[0])
+            .tracks
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+    };
+    // Track 2, the English audio track, is removed by the rules.
+    assert!(!track(&library, 2).keep);
+
+    // Off at a removed track: only the flag.
+    library
+        .edit_track(&a, 2, TrackChange::Original(Some(false)))
+        .unwrap();
+    assert!(!track(&library, 2).keep);
+    library.revert_edits(&a, None).unwrap();
+
+    library
+        .edit_track(&a, 2, TrackChange::Default(Some(true)))
+        .unwrap();
+    let kept = track(&library, 2);
+    assert!(kept.keep && kept.keep_manual, "{kept:?}");
+    assert!(kept.default.value && kept.default.manual, "{kept:?}");
+    assert_eq!(edit_count(&library, &files[0]), 2);
+
+    // One undo takes back the flag and the keep.
+    library.step_history(library::Direction::Undo).unwrap();
+    assert!(!track(&library, 2).keep);
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    // Original switched on keeps it too.
+    library
+        .edit_track(&a, 2, TrackChange::Original(Some(true)))
+        .unwrap();
+    assert!(track(&library, 2).keep_manual);
+
+    // SDH says what a subtitle is: the rules place it again, nothing is kept by hand.
+    let subtitle = proposal_of(&library, &files[0])
+        .tracks
+        .into_iter()
+        .find(|t| !t.keep && t.subtitle_kind.is_some())
+        .expect("a.mkv has a removed subtitle");
+    library
+        .edit_track(&a, subtitle.id, TrackChange::HearingImpaired(Some(true)))
+        .unwrap();
+    let after = track(&library, subtitle.id);
+    assert!(
+        after.hearing_impaired.manual && !after.keep_manual,
+        "{after:?}"
+    );
+}
+
 #[test]
 fn switching_back_to_the_rules_value_drops_the_change() {
     // a.mkv: no Original flag, so "Other original" applies: the rules give no audio track the
