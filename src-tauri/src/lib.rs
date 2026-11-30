@@ -2080,6 +2080,19 @@ fn set_log_level(
     Ok(level)
 }
 
+/// The newest lines of the log for Settings › Logging (D95), read from the end of the files.
+#[tauri::command]
+#[specta::specta]
+async fn recent_log(log_dir: State<'_, LogDir>) -> Result<logging::RecentLog, AppError> {
+    let dir = log_dir.0.clone().ok_or_else(|| {
+        AppError::InvalidState("There is no log: the data folder is not available.".to_owned())
+    })?;
+    run_blocking("Reading the log", move || {
+        logging::recent_lines(&dir, logging::RECENT_LINES, logging::RECENT_BYTES)
+    })
+    .await
+}
+
 /// Opens the folder of the log files in the file manager.
 #[tauri::command]
 #[specta::specta]
@@ -3165,6 +3178,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_appearance,
             log_settings,
             set_log_level,
+            recent_log,
             open_log_folder,
             jobs_snapshot,
             work_view,
@@ -3206,6 +3220,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SIDEBAR_WIDTHS", folders::SIDEBAR_WIDTHS)
         .constant("FILTERABLE_KINDS", folders::FILTERABLE_KINDS)
         .constant("NEW_SERVER", servers::ServerInput::new_server())
+        // How many lines Settings › Logging shows at most (D95).
+        .constant("RECENT_LOG_LINES", logging::RECENT_LINES)
         // Which flags each kind of track carries, the same list the remux writes (D89).
         .constant("TRACK_FLAGS", proposal::track_flags_by_kind())
         // Known at the first paint, so the header does not shift when it arrives.

@@ -210,6 +210,96 @@ pub fn set_level(level: LogLevel) {
     log::set_max_level(level.filter());
 }
 
+/// How many lines Settings › Logging shows at most (D95).
+pub const RECENT_LINES: usize = 2000;
+/// How much of each file is read for them at most, from its end.
+pub const RECENT_BYTES: u64 = 1024 * 1024;
+
+/// One line of the log as Settings › Logging shows it; `level` when the line has one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LogLine {
+    pub text: String,
+    pub level: Option<LogLevel>,
+}
+
+/// The newest lines of the log (D95), oldest first, and whether a `crash.log` is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentLog {
+    pub lines: Vec<LogLine>,
+    pub crash_log: bool,
+}
+
+/// The newest `max_lines` lines of `dir/muxo.log`, topped up from `muxo.log.1` when the current
+/// file has fewer; each file read from its end, at most `max_bytes` of it. A file that is not
+/// there counts as empty (no message yet); one that cannot be read is an error.
+pub fn recent_lines(dir: &Path, max_lines: usize, max_bytes: u64) -> Result<RecentLog, AppError> {
+    let mut lines = tail_lines(&dir.join(FILE_NAME), max_lines, max_bytes)?;
+    if lines.len() < max_lines {
+        let mut older = tail_lines(&dir.join(OLD_FILE_NAME), max_lines - lines.len(), max_bytes)?;
+        older.append(&mut lines);
+        lines = older;
+    }
+    Ok(RecentLog {
+        lines: lines
+            .into_iter()
+            .map(|text| LogLine {
+                level: level_of(&text),
+                text,
+            })
+            .collect(),
+        crash_log: dir.join(crate::crash_log::FILE_NAME).is_file(),
+    })
+}
+
+/// The last `max_lines` whole lines of `path`, read from at most its last `max_bytes`; a line cut
+/// by that limit is left out. Bytes that are not UTF-8 are replaced, not refused.
+fn tail_lines(path: &Path, max_lines: usize, max_bytes: u64) -> Result<Vec<String>, AppError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let unreadable = |e: std::io::Error| {
+        AppError::Internal(format!(
+            "The log file {} could not be read: {e}.",
+            path.display()
+        ))
+    };
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(unreadable(e)),
+    };
+    let size = file.metadata().map_err(unreadable)?.len();
+    let start = size.saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start)).map_err(unreadable)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(unreadable)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    // The piece after the final line break is empty; a line still being written stays.
+    if lines.last().is_some_and(|last| last.is_empty()) {
+        lines.pop();
+    }
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    let skip = lines.len().saturating_sub(max_lines);
+    Ok(lines[skip..]
+        .iter()
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect())
+}
+
+/// The level of a line as `format_line` writes it (date, time, level, …); `None` for another.
+fn level_of(line: &str) -> Option<LogLevel> {
+    match line.split_whitespace().nth(2)? {
+        "ERROR" => Some(LogLevel::Error),
+        "WARN" => Some(LogLevel::Warn),
+        "INFO" => Some(LogLevel::Info),
+        "DEBUG" | "TRACE" => Some(LogLevel::Debug),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -259,6 +349,80 @@ mod tests {
         log.write_line("third").unwrap_or_else(|e| panic!("{e}"));
         let new = fs::read_to_string(dir.join(FILE_NAME)).unwrap_or_default();
         assert_eq!(new, "second line\nthird\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A fresh folder for one test.
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("muxo-log-recent-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        dir
+    }
+
+    fn texts(log: &RecentLog) -> Vec<&str> {
+        log.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn recent_lines_are_the_newest_whole_lines_with_their_level() {
+        let dir = folder("newest");
+        // Nothing logged yet: no lines, no error.
+        let empty = recent_lines(&dir, 10, RECENT_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        assert!(empty.lines.is_empty() && !empty.crash_log);
+
+        let at = UNIX_EPOCH + Duration::from_secs(1_795_372_280);
+        let lines = [
+            format_line(at, Level::Info, "muxo_core::jobs", "one"),
+            format_line(at, Level::Warn, "muxo_core::jobs", "two"),
+            format_line(at, Level::Error, "muxo", "three"),
+        ];
+        // A Windows line end and a line still being written at the end.
+        fs::write(
+            dir.join(FILE_NAME),
+            format!("{}\r\n{}\n{}\npartial", lines[0], lines[1], lines[2]),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let log = recent_lines(&dir, 2, RECENT_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(texts(&log), [lines[2].as_str(), "partial"]);
+        assert_eq!(log.lines[0].level, Some(LogLevel::Error));
+        assert_eq!(log.lines[1].level, None, "not a line of the log's form");
+        let all = recent_lines(&dir, 10, RECENT_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(all.lines[0].text, lines[0], "no \\r left");
+        assert_eq!(all.lines[1].level, Some(LogLevel::Warn));
+
+        // From the end of a long file: the line cut by the byte limit is left out.
+        fs::write(dir.join(FILE_NAME), "aaaaaaaaaa\nbbbb\ncccc\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let tail = recent_lines(&dir, 10, 8).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(texts(&tail), ["cccc"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_lines_go_on_in_the_older_file_and_name_a_crash_log() {
+        let dir = folder("older");
+        fs::write(dir.join(OLD_FILE_NAME), "old 1\nold 2\nold 3\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        fs::write(dir.join(FILE_NAME), "new 1\nnew 2\n").unwrap_or_else(|e| panic!("{e}"));
+        let log = recent_lines(&dir, 4, RECENT_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(texts(&log), ["old 2", "old 3", "new 1", "new 2"]);
+        // Enough in the current file: the older one is not read.
+        let log = recent_lines(&dir, 2, RECENT_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(texts(&log), ["new 1", "new 2"]);
+
+        fs::write(dir.join(crate::crash_log::FILE_NAME), "[1] panic")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            recent_lines(&dir, 1, RECENT_BYTES)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .crash_log
+        );
+        // Bytes that are not UTF-8 are replaced, the line stays.
+        fs::write(dir.join(FILE_NAME), b"caf\xE9\n").unwrap_or_else(|e| panic!("{e}"));
+        let log = recent_lines(&dir, 1, RECENT_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(texts(&log), ["caf\u{FFFD}"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

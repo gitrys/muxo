@@ -1440,3 +1440,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Test: `keepsBrowserMenu` (`src/lib/browser-menu.test.ts`).
   - Nicht automatisch testbar (Menüs der laufenden App, kein Renderer für Komponenten): Prüfschritte in `docs/e2e-pending.md`.
   - Unter Linux (WebKitGTK) ist `contextmenu` ebenso abschaltbar `[INFERRED]` (Web-Standard), unter WSL nicht geprüft.
+
+## D95 – Letzte Logzeilen in Settings › Logging (Beobachtung 9)
+
+*2026-11-30*
+
+- **Anlass:** Wunsch des Nutzers: in den Einstellungen die letzten Logzeilen sehen, statt erst den Ordner zu öffnen. Die alte App hatte das nicht (nur Pfad und „Open log folder“), also ein neuer Wunsch.
+- **Entscheidung:**
+  - **Backend** (`logging::recent_lines`, Command `recent_log`, auf einem Hintergrund-Thread): liest von `muxo.log` höchstens das letzte 1 MB (`RECENT_BYTES`) und gibt die letzten 2000 ganzen Zeilen (`RECENT_LINES`, als `RECENT_LOG_LINES` in den Bindings), eine vom Byte-Limit angeschnittene erste Zeile fällt weg; reicht das nicht, kommt der Rest vom Ende von `muxo.log.1`. Die ganze Datei (bis 5 MB) wird nie gelesen. Fehlt eine Datei, ist das kein Fehler (noch nichts geloggt); ist sie nicht lesbar, kommt eine Meldung. Bytes, die kein UTF-8 sind, werden ersetzt. Die Stufe jeder Zeile bestimmt das Backend aus dem Format von `format_line`, damit die Oberfläche das Format nicht kennen muss. Dazu, ob eine `crash.log` da ist.
+  - **Oberfläche:** Abschnitt „Recent log lines“ unter „Log file“: fester Bereich (24rem hoch), neueste Zeile unten und beim Öffnen sichtbar, „Refresh“, „Copy“ (die gezeigten Zeilen), Warnungen und Fehler eingefärbt (die Stufe steht auch im Text), Hinweis auf eine vorhandene `crash.log`.
+  - **Gewählt (Empfehlungen des Plans):** Aktualisieren nur auf Knopfdruck, nicht laufend, damit die Zeilen beim Lesen stillstehen; kein Filter nach Stufe; `crash.log` nicht mitlesen, nur der Hinweis mit „Open log folder“.
+  - **Datenschutz:** Das Log enthält Pfade (D33); angezeigt wird es nur lokal, der Hinweis sagt, dass sie beim Kopieren mitgehen.
+- **Folgen:**
+  - Tests (`logging.rs`): neueste ganze Zeilen mit Stufe, `\r`, unfertige letzte Zeile, angeschnittene erste Zeile beim Byte-Limit, keine Datei = keine Zeilen, Nachfüllen aus `muxo.log.1`, `crash.log`, ungültiges UTF-8.
+  - Nicht automatisch testbar: der Bereich in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.

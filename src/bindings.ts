@@ -391,6 +391,8 @@ export const commands = {
 	logSettings: (options?: InvokeOptions) => typedError<LogSettings_Serialize, AppError>(__TAURI_INVOKE("log_settings", undefined, options)),
 	/**  Saves the level; it applies from the next message on. */
 	setLogLevel: (level: LogLevel, options?: InvokeOptions) => typedError<LogLevel, AppError>(__TAURI_INVOKE("set_log_level", { level }, options)),
+	/**  The newest lines of the log for Settings › Logging (D95), read from the end of the files. */
+	recentLog: (options?: InvokeOptions) => typedError<RecentLog_Serialize, AppError>(__TAURI_INVOKE("recent_log", undefined, options)),
 	/**  Opens the folder of the log files in the file manager. */
 	openLogFolder: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_log_folder", undefined, options)),
 	/**
@@ -467,6 +469,8 @@ export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
 export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const NEW_SERVER = {"address":"","broadcast":"255.255.255.255","checkPort":22,"mac":"","name":"","sshPort":22,"sshUser":"","suspendVia":"polkit","wolPort":9} as const;
+
+export const RECENT_LOG_LINES = 2000 as const;
 
 export const SIDEBAR_WIDTHS = {"default":280,"max":560,"min":220} as const;
 
@@ -1740,6 +1744,21 @@ export type LibrarySnapshot_Serialize = {
 /**  From which level on messages are written (D33). */
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
+/**  One line of the log as Settings › Logging shows it; `level` when the line has one. */
+export type LogLine = LogLine_Serialize | LogLine_Deserialize;
+
+/**  One line of the log as Settings › Logging shows it; `level` when the line has one. */
+export type LogLine_Deserialize = {
+	text: string,
+	level?: LogLevel | null,
+};
+
+/**  One line of the log as Settings › Logging shows it; `level` when the line has one. */
+export type LogLine_Serialize = {
+	text: string,
+	level: LogLevel | null,
+};
+
 /**  The log as the settings show it (D33). */
 export type LogSettings = LogSettings_Serialize | LogSettings_Deserialize;
 
@@ -2223,6 +2242,21 @@ export type ReasonSource =
 { kind: "videoName" } | { kind: "audioNames" } | { kind: "subtitleNames" } | 
 /**  The file's original language, not a setting: the file's own dialog sets it (D29). */
 { kind: "originalLanguage" };
+
+/**  The newest lines of the log (D95), oldest first, and whether a `crash.log` is there. */
+export type RecentLog = RecentLog_Serialize | RecentLog_Deserialize;
+
+/**  The newest lines of the log (D95), oldest first, and whether a `crash.log` is there. */
+export type RecentLog_Deserialize = {
+	lines: LogLine_Deserialize[],
+	crashLog: boolean,
+};
+
+/**  The newest lines of the log (D95), oldest first, and whether a `crash.log` is there. */
+export type RecentLog_Serialize = {
+	lines: LogLine_Serialize[],
+	crashLog: boolean,
+};
 
 /**  How the track table shows the removed tracks at first (Inventar 3.4, D32). */
 export type RemovedTracks = "expanded" | "collapsed";
