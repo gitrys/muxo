@@ -47,6 +47,7 @@ const SYNC: &str = "sync";
 const CUE_PANEL_OPEN: &str = "cue_panel_open";
 const SERVER_GUIDE_OPEN: &str = "server_guide_open";
 const SUBTITLE_TOOLS: &str = "subtitle_tools";
+const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 
 /// The tab of the tools panel in the Subtitles tab (D93).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -343,6 +344,8 @@ pub struct Settings {
     /// The SSH setup guide in Settings › Servers is open (D51); open unless folded in.
     server_guide_open: bool,
     subtitle_tools: SubtitleTools,
+    /// Settings › Logging reads the recent log lines again by itself (D95); off until switched on.
+    log_auto_refresh: bool,
     /// The profiles folded in Settings › Profiles, by name (profile names are unique).
     collapsed_profiles: Vec<String>,
 }
@@ -391,6 +394,7 @@ impl Settings {
         let cue_panel_open = read::<bool>(&db, CUE_PANEL_OPEN)?.unwrap_or(true);
         let server_guide_open = read::<bool>(&db, SERVER_GUIDE_OPEN)?.unwrap_or(true);
         let subtitle_tools = read::<SubtitleTools>(&db, SUBTITLE_TOOLS)?.unwrap_or_default();
+        let log_auto_refresh = read::<bool>(&db, LOG_AUTO_REFRESH)?.unwrap_or(false);
         let collapsed_profiles = checked_profile_names(
             read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
         );
@@ -412,6 +416,7 @@ impl Settings {
             cue_panel_open,
             server_guide_open,
             subtitle_tools,
+            log_auto_refresh,
             collapsed_profiles,
         })
     }
@@ -576,6 +581,17 @@ impl Settings {
         self.write(SUBTITLE_TOOLS, &tools)?;
         self.subtitle_tools = tools;
         Ok(tools)
+    }
+
+    /// Whether Settings › Logging reads the recent log lines again by itself (D95).
+    pub fn log_auto_refresh(&self) -> bool {
+        self.log_auto_refresh
+    }
+
+    pub fn set_log_auto_refresh(&mut self, on: bool) -> Result<bool, AppError> {
+        self.write(LOG_AUTO_REFRESH, &on)?;
+        self.log_auto_refresh = on;
+        Ok(on)
     }
 
     /// Where subtitles saved from a track go (D66).

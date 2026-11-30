@@ -534,3 +534,18 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
     );
     assert_eq!(Settings::in_memory().subtitle_tools(), closed);
 }
+
+#[test]
+fn log_auto_refresh_is_off_until_switched_on_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-log-auto-refresh");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(!settings.log_auto_refresh(), "off until switched on");
+    assert!(settings.set_log_auto_refresh(true).unwrap());
+    drop(settings);
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.log_auto_refresh(), "on after a restart");
+    assert!(!settings.set_log_auto_refresh(false).unwrap());
+    drop(settings);
+    assert!(!Settings::load(open(&dir.0)).unwrap().log_auto_refresh());
+    assert!(!Settings::in_memory().log_auto_refresh());
+}

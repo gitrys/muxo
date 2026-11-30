@@ -393,6 +393,10 @@ export const commands = {
 	setLogLevel: (level: LogLevel, options?: InvokeOptions) => typedError<LogLevel, AppError>(__TAURI_INVOKE("set_log_level", { level }, options)),
 	/**  The newest lines of the log for Settings › Logging (D95), read from the end of the files. */
 	recentLog: (options?: InvokeOptions) => typedError<RecentLog_Serialize, AppError>(__TAURI_INVOKE("recent_log", undefined, options)),
+	/**  Whether Settings › Logging reads the recent log lines again by itself (D95). */
+	logAutoRefresh: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("log_auto_refresh", undefined, options)),
+	/**  Switches it on or off; kept for the next start. */
+	setLogAutoRefresh: (on: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_log_auto_refresh", { on }, options)),
 	/**  Opens the folder of the log files in the file manager. */
 	openLogFolder: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_log_folder", undefined, options)),
 	/**

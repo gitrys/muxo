@@ -2093,6 +2093,20 @@ async fn recent_log(log_dir: State<'_, LogDir>) -> Result<logging::RecentLog, Ap
     .await
 }
 
+/// Whether Settings › Logging reads the recent log lines again by itself (D95).
+#[tauri::command]
+#[specta::specta]
+fn log_auto_refresh(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).log_auto_refresh())
+}
+
+/// Switches it on or off; kept for the next start.
+#[tauri::command]
+#[specta::specta]
+fn set_log_auto_refresh(settings: State<'_, SharedSettings>, on: bool) -> Result<bool, AppError> {
+    lock_settings(&settings).set_log_auto_refresh(on)
+}
+
 /// Opens the folder of the log files in the file manager.
 #[tauri::command]
 #[specta::specta]
@@ -3179,6 +3193,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             log_settings,
             set_log_level,
             recent_log,
+            log_auto_refresh,
+            set_log_auto_refresh,
             open_log_folder,
             jobs_snapshot,
             work_view,
