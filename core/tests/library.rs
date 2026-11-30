@@ -856,6 +856,76 @@ fn a_keep_from_a_flag_goes_with_the_flag() {
     assert!(!track(&library, first).keep);
 }
 
+/// D98: switching on Forced, SDH or Commentary switches the others off, so a track is one of
+/// them; an off the rules give anyway is no change of its own, and one click is one undo.
+#[test]
+fn switching_on_forced_sdh_or_commentary_switches_the_others_off() {
+    let dir = TempDir::new("library-edits-one-kind");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let track = |library: &Library, id: u32| {
+        proposal_of(library, &files[0])
+            .tracks
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+    };
+    let on = |library: &Library, id: u32| {
+        let t = track(library, id);
+        [t.forced.value, t.hearing_impaired.value, t.commentary.value]
+    };
+    // The German full subtitle (5), kept by the rules.
+    assert!(track(&library, 5).keep);
+
+    library
+        .edit_track(&a, 5, TrackChange::Forced(Some(true)))
+        .unwrap();
+    assert_eq!(on(&library, 5), [true, false, false]);
+    library
+        .edit_track(&a, 5, TrackChange::HearingImpaired(Some(true)))
+        .unwrap();
+    assert_eq!(on(&library, 5), [false, true, false]);
+    assert_eq!(
+        edit_count(&library, &files[0]),
+        1,
+        "the offs come from the rules"
+    );
+    library
+        .edit_track(&a, 5, TrackChange::Commentary(Some(true)))
+        .unwrap();
+    assert_eq!(on(&library, 5), [false, false, true]);
+    assert_eq!(
+        track(&library, 5).subtitle_kind,
+        Some(muxo_core::rules::SubtitleKind::Commentary)
+    );
+
+    // One undo: SDH again, as before the click.
+    library.step_history(library::Direction::Undo).unwrap();
+    assert_eq!(on(&library, 5), [false, true, false]);
+
+    // Audio: SDH or Commentary (track 1, the German audio).
+    library
+        .edit_track(&a, 1, TrackChange::HearingImpaired(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&a, 1, TrackChange::Commentary(Some(true)))
+        .unwrap();
+    let audio = track(&library, 1);
+    assert!(
+        audio.commentary.value && !audio.hearing_impaired.value,
+        "{audio:?}"
+    );
+
+    // Switching off leaves the others alone.
+    library
+        .edit_track(&a, 1, TrackChange::Commentary(Some(false)))
+        .unwrap();
+    let audio = track(&library, 1);
+    assert!(!audio.commentary.value && !audio.hearing_impaired.value);
+}
+
 #[test]
 fn switching_back_to_the_rules_value_drops_the_change() {
     // a.mkv: no Original flag, so "Other original" applies: the rules give no audio track the

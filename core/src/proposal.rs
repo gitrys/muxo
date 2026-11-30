@@ -709,10 +709,9 @@ struct Info<'a> {
     language: Option<LanguageTag>,
     /// Subtitles: kind and why.
     subtitle_kind: Option<(SubtitleKind, Why)>,
-    /// Keyword or flag that marks the track as hearing impaired or commentary (the rules' view,
-    /// before the user's changes).
-    sdh_hint: Option<Why>,
-    commentary_hint: Option<Why>,
+    /// Audio: SDH, Commentary or Full (the main sound) and why (D98): one of them, as for
+    /// subtitles.
+    audio_kind: Option<(SubtitleKind, Option<Why>)>,
     /// Index of the profile slot the track matches, and whether that slot may become default.
     slot: Option<(usize, bool, String)>,
     /// The name the rules give the track (`None` inside: no title) and why; `None` when the
@@ -752,6 +751,8 @@ impl<'a> Info<'a> {
         };
         let subtitle_kind = (track.kind == TrackKind::Subtitles)
             .then(|| subtitle_kind(track, keywords, cue_hints.get(&track.id), manual));
+        let audio_kind = (track.kind == TrackKind::Audio)
+            .then(|| audio_kind(track, sdh_hint.as_ref(), commentary_hint.as_ref(), manual));
         Info {
             track,
             index,
@@ -760,17 +761,15 @@ impl<'a> Info<'a> {
             corrected,
             language,
             subtitle_kind,
-            sdh_hint,
-            commentary_hint,
+            audio_kind,
             slot: None,
             rule_name: None,
         }
     }
 
+    /// An audio commentary (D98: not when it is taken for SDH).
     fn is_commentary(&self) -> bool {
-        self.manual
-            .commentary
-            .unwrap_or(self.commentary_hint.is_some())
+        matches!(self.audio_kind, Some((SubtitleKind::Commentary, _)))
     }
 
     /// Video, audio, subtitles, other: the blocks of the proposed order.
@@ -923,40 +922,29 @@ impl<'a> Info<'a> {
         let media = automatic && matches!(kind, TrackKind::Audio | TrackKind::Subtitles);
         let (subtitle_kind, subtitle_kind_why) = self.subtitle_kind_parts();
 
+        // Audio and subtitles are one kind at most: SDH or Commentary, for subtitles also Forced
+        // (D98). The kind's flag is on, the others are off, also when the file has them.
+        let (media_kind, media_why) = match (&self.subtitle_kind, &self.audio_kind) {
+            (Some((kind, why)), _) => (Some(*kind), Some(why.clone())),
+            (None, Some((kind, why))) => (Some(*kind), why.clone()),
+            (None, None) => (None, None),
+        };
+        let kind_flag = |in_file: bool, flag_kind: SubtitleKind| match media_kind {
+            Some(taken) if media => one_kind_flag(in_file, taken, flag_kind, media_why.as_ref()),
+            _ => keep_flag(in_file),
+        };
         let forced = by_you(manual.forced).unwrap_or_else(|| match kind {
             _ if !automatic => keep_flag(flags.forced),
-            TrackKind::Subtitles => add_flag(
-                flags.forced,
-                subtitle_kind == Some(SubtitleKind::Forced),
-                subtitle_kind_why.as_ref(),
-            ),
+            TrackKind::Subtitles => kind_flag(flags.forced, SubtitleKind::Forced),
             TrackKind::Audio | TrackKind::Video if flags.forced => {
                 Decision::by_rule(false, Some(&Why::fixed("Forced applies to subtitles only")))
             }
             _ => keep_flag(flags.forced),
         });
-        let hearing_impaired = by_you(manual.hearing_impaired).unwrap_or_else(|| {
-            if media {
-                add_flag(
-                    flags.hearing_impaired,
-                    self.sdh_hint.is_some(),
-                    self.sdh_hint.as_ref(),
-                )
-            } else {
-                keep_flag(flags.hearing_impaired)
-            }
-        });
-        let commentary = by_you(manual.commentary).unwrap_or_else(|| {
-            if media {
-                add_flag(
-                    flags.commentary,
-                    self.commentary_hint.is_some(),
-                    self.commentary_hint.as_ref(),
-                )
-            } else {
-                keep_flag(flags.commentary)
-            }
-        });
+        let hearing_impaired = by_you(manual.hearing_impaired)
+            .unwrap_or_else(|| kind_flag(flags.hearing_impaired, SubtitleKind::Sdh));
+        let commentary = by_you(manual.commentary)
+            .unwrap_or_else(|| kind_flag(flags.commentary, SubtitleKind::Commentary));
         let original = by_you(manual.original).unwrap_or_else(|| {
             if !automatic {
                 return keep_flag(flags.original);
@@ -1015,6 +1003,28 @@ fn by_you(value: Option<bool>) -> Option<Decision> {
         source: None,
         manual: true,
     })
+}
+
+/// The flag of `flag_kind` (Forced, SDH, Commentary) for a track taken for `taken` (D98): on
+/// for its own kind, off for the others even when the file has them, since a track is one of
+/// them at most.
+fn one_kind_flag(
+    in_file: bool,
+    taken: SubtitleKind,
+    flag_kind: SubtitleKind,
+    why: Option<&Why>,
+) -> Decision {
+    if taken == flag_kind {
+        add_flag(in_file, true, why)
+    } else if in_file {
+        let why = Why::fixed(format!(
+            "Taken for {}: a track is only one of Forced, SDH and Commentary",
+            taken.label()
+        ));
+        Decision::by_rule(false, Some(&why))
+    } else {
+        keep_flag(false)
+    }
 }
 
 /// A flag the rules may set but never take away: a flag set in the file stays.
@@ -1090,18 +1100,12 @@ fn name_by_rules(
             VideoNaming::Keep => None,
         },
         TrackKind::Audio => {
-            let hearing_impaired = info
-                .manual
-                .hearing_impaired
-                .unwrap_or(track.flags.hearing_impaired || info.sdh_hint.is_some());
-            let kind = [
-                hearing_impaired.then_some("SDH"),
-                info.is_commentary().then_some("Commentary"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
+            // One kind at most (D98).
+            let kind = match &info.audio_kind {
+                Some((SubtitleKind::Sdh, _)) => "SDH",
+                Some((SubtitleKind::Commentary, _)) => "Commentary",
+                _ => "",
+            };
             // `{codec}` in the audio template: the audio list (D92).
             let codec = naming.codec_label(TrackKind::Audio, &track.codec);
             let channels = track
@@ -1112,7 +1116,7 @@ fn name_by_rules(
                 &naming.audio,
                 &[
                     ("{language}", &language),
-                    ("{type}", &kind),
+                    ("{type}", kind),
                     ("{codec}", &codec),
                     ("{channels}", &channels),
                 ],
@@ -1270,6 +1274,34 @@ fn subtitle_kind(
             ReasonSource::SubtitleKeywords,
         ),
     )
+}
+
+/// The kind of an audio track (D98): SDH, else Commentary, else Full (the main sound), in the
+/// order of the subtitle kinds. A flag the user set decides; one they cleared rules that kind out.
+fn audio_kind(
+    track: &Track,
+    sdh_hint: Option<&Why>,
+    commentary_hint: Option<&Why>,
+    manual: &TrackEdits,
+) -> (SubtitleKind, Option<Why>) {
+    let sdh = match manual.hearing_impaired {
+        Some(set) => set.then(|| Why::fixed(BY_YOU)),
+        None if track.flags.hearing_impaired => {
+            Some(Why::fixed("Hearing-impaired flag set in the file"))
+        }
+        None => sdh_hint.cloned(),
+    };
+    if let Some(why) = sdh {
+        return (SubtitleKind::Sdh, Some(why));
+    }
+    let commentary = match manual.commentary {
+        Some(set) => set.then(|| Why::fixed(BY_YOU)),
+        None => commentary_hint.cloned(),
+    };
+    match commentary {
+        Some(why) => (SubtitleKind::Commentary, Some(why)),
+        None => (SubtitleKind::Full, None),
+    }
 }
 
 /// What the rules make of a subtitle title alone: kind and reason (MVP 3d-2, the test field of
@@ -2132,6 +2164,66 @@ mod tests {
         let t = get(&p, 2);
         assert!(t.commentary.value);
         assert!(t.original.value);
+    }
+
+    /// D98: a track is one of Forced, SDH and Commentary at most; the flag of its kind stays, the
+    /// others go, also when the file has them. Audio: SDH or Commentary.
+    #[test]
+    fn a_track_is_one_of_forced_sdh_and_commentary() {
+        let mut forced_sdh = sub(2, "en", "English");
+        forced_sdh.flags.forced = true;
+        forced_sdh.flags.hearing_impaired = true;
+        let mut sdh_commentary = sub(3, "de", "Deutsch");
+        sdh_commentary.flags.hearing_impaired = true;
+        sdh_commentary.flags.commentary = true;
+        let mut audio_both = audio(4, "en");
+        audio_both.flags.hearing_impaired = true;
+        audio_both.flags.commentary = true;
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            forced_sdh,
+            sdh_commentary,
+            audio_both,
+        ];
+        // Kept by hand, so the kept proposal speaks for each of them.
+        let kept = [2, 3, 4].map(|id| (id, TrackChange::Keep(Some(true))));
+        let p = propose_edited(&tracks, &kept);
+        let only = |id: u32, kind: SubtitleKind| {
+            let t = get(&p, id);
+            let on = [
+                (SubtitleKind::Forced, t.forced.value),
+                (SubtitleKind::Sdh, t.hearing_impaired.value),
+                (SubtitleKind::Commentary, t.commentary.value),
+            ];
+            let set: Vec<_> = on.iter().filter(|(_, v)| *v).map(|(k, _)| *k).collect();
+            assert_eq!(set, [kind], "track {id}: {t:?}");
+        };
+        only(2, SubtitleKind::Forced);
+        only(3, SubtitleKind::Sdh);
+        only(4, SubtitleKind::Sdh);
+        let reason = get(&p, 2)
+            .hearing_impaired
+            .reason
+            .clone()
+            .unwrap_or_default();
+        assert!(reason.contains("only one of"), "{reason}");
+
+        // A flag the user set decides the kind; the file's Forced, cleared by the user, no longer
+        // counts.
+        let p = propose_edited(
+            &tracks,
+            &[
+                (2, TrackChange::Forced(Some(false))),
+                (2, TrackChange::Keep(Some(true))),
+                (4, TrackChange::HearingImpaired(Some(false))),
+                (4, TrackChange::Keep(Some(true))),
+            ],
+        );
+        assert_eq!(get(&p, 2).subtitle_kind, Some(SubtitleKind::Sdh));
+        assert!(get(&p, 2).hearing_impaired.value && !get(&p, 2).forced.value);
+        let a = get(&p, 4);
+        assert!(a.commentary.value && !a.hearing_impaired.value, "{a:?}");
     }
 
     #[test]

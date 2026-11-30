@@ -56,6 +56,34 @@ impl TrackChange {
         )
     }
 
+    /// What switching on Forced, SDH or Commentary at a track of `kind` switches off (D98): a
+    /// track is one of them at most; audio has no Forced.
+    pub fn other_kinds(&self, kind: TrackKind) -> Vec<TrackChange> {
+        let off = |make: SetFlag| make(Some(false));
+        let subtitles = kind == TrackKind::Subtitles;
+        match self {
+            TrackChange::Forced(Some(true)) if subtitles => {
+                vec![
+                    off(TrackChange::HearingImpaired),
+                    off(TrackChange::Commentary),
+                ]
+            }
+            TrackChange::HearingImpaired(Some(true)) if subtitles => {
+                vec![off(TrackChange::Forced), off(TrackChange::Commentary)]
+            }
+            TrackChange::Commentary(Some(true)) if subtitles => {
+                vec![off(TrackChange::Forced), off(TrackChange::HearingImpaired)]
+            }
+            TrackChange::HearingImpaired(Some(true)) if kind == TrackKind::Audio => {
+                vec![off(TrackChange::Commentary)]
+            }
+            TrackChange::Commentary(Some(true)) if kind == TrackKind::Audio => {
+                vec![off(TrackChange::HearingImpaired)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The same field, back to the proposal.
     pub fn cleared(&self) -> TrackChange {
         match self {

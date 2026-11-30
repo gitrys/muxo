@@ -35,28 +35,26 @@ impl Library {
         // track is, so the rules place it again.
         let removed = proposal.tracks.iter().any(|t| t.id == id && !t.keep);
         let keeps = removed && change.asks_for_the_track();
+        // Switching on Forced, SDH or Commentary switches the others off: a track is one of them
+        // at most (D98).
+        let kind = tracks.iter().find(|t| t.id == id).map(|t| t.kind);
+        let others = kind.map(|k| change.other_kinds(k)).unwrap_or_default();
         file.edits.change(tracks, id, change.clone());
+        if keeps {
+            file.edits.keep_for_flag(tracks, id);
+        }
+        for other in &others {
+            file.edits.change(tracks, id, other.clone());
+        }
         // A value the rules set there anyway (or the file has) is no change of the user's:
         // switching or typing back to it returns to the proposal instead of fixing the value. Not
         // for a flag that keeps the track: the rules' value of a removed track says nothing there,
         // and the keep lasts only as long as the flag (D97 addendum 2).
         if change.is_set() && !keeps {
-            let mut without = file.edits.clone();
-            without.change(tracks, id, change.cleared());
-            let proposal = proposal::propose_with(
-                tracks,
-                &rules,
-                file.given_original(),
-                &without,
-                &file.title_stem(),
-            );
-            let by_rules = proposal.tracks.iter().find(|t| t.id == id);
-            if by_rules.is_some_and(|t| t.shows(&change)) {
-                file.edits = without;
-            }
+            file.drop_if_rules_give(&rules, id, &change);
         }
-        if keeps {
-            file.edits.keep_for_flag(tracks, id);
+        for other in &others {
+            file.drop_if_rules_give(&rules, id, other);
         }
         // A flag switched off (here, or a default taken by another track) lets its keep go.
         file.edits.release_flag_keeps();
@@ -333,20 +331,30 @@ impl LibraryFile {
     /// Drops the values the rules (or the file) give anyway, as `edit_track` does for each value
     /// typed by hand: changes copied from another file (D62) count only where they change this one.
     fn drop_edits_the_rules_give(&mut self, rules: &RuleSet) {
+        for (id, change) in self.edits.changes() {
+            self.drop_if_rules_give(rules, id, &change);
+        }
+        self.edits.release_flag_keeps();
+    }
+
+    /// Drops the user's `change` to track `id` when the rules (or the file) give that value
+    /// anyway: it is no change of the user's then.
+    fn drop_if_rules_give(&mut self, rules: &RuleSet, id: u32, change: &TrackChange) {
         let FileStatus::Ready { tracks, .. } = &self.status else {
             return;
         };
-        let given = self.given_original();
-        let title = self.title_stem();
-        for (id, change) in self.edits.changes() {
-            let mut without = self.edits.clone();
-            without.change(tracks, id, change.cleared());
-            let proposal = proposal::propose_with(tracks, rules, given.clone(), &without, &title);
-            let by_rules = proposal.tracks.iter().find(|t| t.id == id);
-            if by_rules.is_some_and(|t| t.shows(&change)) {
-                self.edits = without;
-            }
+        let mut without = self.edits.clone();
+        without.change(tracks, id, change.cleared());
+        let proposal = proposal::propose_with(
+            tracks,
+            rules,
+            self.given_original(),
+            &without,
+            &self.title_stem(),
+        );
+        let by_rules = proposal.tracks.iter().find(|t| t.id == id);
+        if by_rules.is_some_and(|t| t.shows(change)) {
+            self.edits = without;
         }
-        self.edits.release_flag_keeps();
     }
 }
