@@ -781,6 +781,81 @@ fn default_on_a_removed_track_keeps_it() {
     );
 }
 
+/// D97 addendum 2: the keep that came with a flag goes when the flag goes, as in the window
+/// (a second click sends the opposite value), also when another track takes the default.
+#[test]
+fn a_keep_from_a_flag_goes_with_the_flag() {
+    let dir = TempDir::new("library-edits-flag-keep-goes");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let a = key(&files[0]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    let track = |library: &Library, id: u32| {
+        proposal_of(library, &files[0])
+            .tracks
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+    };
+
+    // On, then off again: back to the proposal.
+    library
+        .edit_track(&a, 2, TrackChange::Default(Some(true)))
+        .unwrap();
+    assert!(track(&library, 2).keep);
+    library
+        .edit_track(&a, 2, TrackChange::Default(Some(false)))
+        .unwrap();
+    assert!(!track(&library, 2).keep);
+    assert_eq!(edit_count(&library, &files[0]), 0);
+
+    // Kept by hand first: the keep stays when the flag goes.
+    library
+        .edit_track(&a, 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&a, 2, TrackChange::Default(Some(true)))
+        .unwrap();
+    library
+        .edit_track(&a, 2, TrackChange::Default(Some(false)))
+        .unwrap();
+    let kept = track(&library, 2);
+    assert!(kept.keep && kept.keep_manual, "{kept:?}");
+    library.revert_edits(&a, None).unwrap();
+
+    // The default moves to another subtitle (the kept German full one, 5): the removed one that
+    // had it is removed again.
+    let first = proposal_of(&library, &files[0])
+        .tracks
+        .into_iter()
+        .find(|t| !t.keep && t.subtitle_kind.is_some())
+        .expect("a.mkv has a removed subtitle")
+        .id;
+    let second = 5;
+    assert!(track(&library, second).keep);
+    library
+        .edit_track(&a, first, TrackChange::Default(Some(true)))
+        .unwrap();
+    assert!(track(&library, first).keep);
+    library
+        .edit_track(&a, second, TrackChange::Default(Some(true)))
+        .unwrap();
+    assert!(track(&library, second).keep);
+    assert!(!track(&library, first).keep);
+
+    // After a restart the keep still goes with its flag.
+    library
+        .edit_track(&a, first, TrackChange::Default(Some(true)))
+        .unwrap();
+    drop(library);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert!(track(&library, first).keep);
+    library
+        .edit_track(&a, first, TrackChange::Default(Some(false)))
+        .unwrap();
+    assert!(!track(&library, first).keep);
+}
+
 #[test]
 fn switching_back_to_the_rules_value_drops_the_change() {
     // a.mkv: no Original flag, so "Other original" applies: the rules give no audio track the

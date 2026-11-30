@@ -37,8 +37,10 @@ impl Library {
         let keeps = removed && change.asks_for_the_track();
         file.edits.change(tracks, id, change.clone());
         // A value the rules set there anyway (or the file has) is no change of the user's:
-        // switching or typing back to it returns to the proposal instead of fixing the value.
-        if change.is_set() {
+        // switching or typing back to it returns to the proposal instead of fixing the value. Not
+        // for a flag that keeps the track: the rules' value of a removed track says nothing there,
+        // and the keep lasts only as long as the flag (D97 addendum 2).
+        if change.is_set() && !keeps {
             let mut without = file.edits.clone();
             without.change(tracks, id, change.cleared());
             let proposal = proposal::propose_with(
@@ -54,8 +56,10 @@ impl Library {
             }
         }
         if keeps {
-            file.edits.change(tracks, id, TrackChange::Keep(Some(true)));
+            file.edits.keep_for_flag(tracks, id);
         }
+        // A flag switched off (here, or a default taken by another track) lets its keep go.
+        file.edits.release_flag_keeps();
         self.after_edit(path);
         self.record(before);
         Ok(())
@@ -343,5 +347,6 @@ impl LibraryFile {
                 self.edits = without;
             }
         }
+        self.edits.release_flag_keeps();
     }
 }

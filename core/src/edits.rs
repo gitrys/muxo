@@ -96,12 +96,20 @@ pub struct TrackEdits {
     pub enabled: Option<bool>,
     pub language: Option<LanguageTag>,
     pub name: Option<String>,
+    /// `keep` came with a Default, Original or Enabled switched on at a removed track (D97
+    /// addendum 2): it goes again once none of them is on by the user. Setting the keep by hand
+    /// clears it. Not a change of its own, stored only when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_by_flag: bool,
 }
 
 impl TrackEdits {
     fn apply(&mut self, change: TrackChange) {
         let (slot, value) = match change {
-            TrackChange::Keep(v) => (&mut self.keep, v),
+            TrackChange::Keep(v) => {
+                self.keep_by_flag = false;
+                (&mut self.keep, v)
+            }
             TrackChange::Default(v) => (&mut self.default, v),
             TrackChange::Forced(v) => (&mut self.forced, v),
             TrackChange::HearingImpaired(v) => (&mut self.hearing_impaired, v),
@@ -300,6 +308,32 @@ impl FileEdits {
             }
         }
         self.set(id, change);
+        self.forget_if_empty();
+    }
+
+    /// Keeps track `id` for a flag the user switched on there (D97 addendum): see
+    /// [`TrackEdits::keep_by_flag`].
+    pub fn keep_for_flag(&mut self, tracks: &[Track], id: u32) {
+        self.change(tracks, id, TrackChange::Keep(Some(true)));
+        if let Some(edits) = self.tracks.get_mut(&id) {
+            edits.keep_by_flag = true;
+        }
+    }
+
+    /// Drops each keep that came with a flag when the user no longer has Default, Original or
+    /// Enabled on there: the rules place the track again (D97 addendum 2).
+    pub fn release_flag_keeps(&mut self) {
+        let released: Vec<u32> = self
+            .tracks
+            .iter()
+            .filter(|(_, e)| {
+                e.keep_by_flag && ![e.default, e.original, e.enabled].contains(&Some(true))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in released {
+            self.set(id, TrackChange::Keep(None));
+        }
         self.forget_if_empty();
     }
 
@@ -574,6 +608,39 @@ mod tests {
         let mut german = tracks();
         german[1].language = Some("ger".to_owned());
         assert!(edits.copy_to(&source, &german).is_err());
+    }
+
+    /// D97 addendum 2: a keep that came with a flag goes with it, is stored only when set and
+    /// becomes the user's own once they set the keep by hand.
+    #[test]
+    fn a_keep_for_a_flag_goes_with_the_flag() {
+        let tracks = tracks();
+        let mut edits = FileEdits::default();
+        edits.change(&tracks, 1, TrackChange::Default(Some(true)));
+        edits.keep_for_flag(&tracks, 1);
+        assert_eq!(edits.count(), 2, "the marker is no change of its own");
+        let json = edits.to_json().unwrap();
+        assert!(json.contains("keepByFlag"), "{json}");
+        assert_eq!(FileEdits::from_json(&json).unwrap(), edits);
+        edits.release_flag_keeps();
+        assert_eq!(edits.count(), 2, "Default is still on");
+
+        edits.change(&tracks, 1, TrackChange::Default(None));
+        edits.release_flag_keeps();
+        assert!(edits.is_empty(), "{edits:?}");
+
+        // Set by hand: stays when the flag goes.
+        edits.change(&tracks, 1, TrackChange::Default(Some(true)));
+        edits.keep_for_flag(&tracks, 1);
+        edits.change(&tracks, 1, TrackChange::Keep(Some(true)));
+        edits.change(&tracks, 1, TrackChange::Default(None));
+        edits.release_flag_keeps();
+        assert_eq!(edits.track(1).and_then(|t| t.keep), Some(true));
+        assert!(!edits.to_json().unwrap().contains("keepByFlag"));
+
+        // Stored before the marker: a keep of the user's.
+        let old = FileEdits::from_json(r#"{"tracks":{"1":{"keep":true}},"fingerprint":[]}"#);
+        assert!(old.unwrap().track(1).is_some_and(|t| !t.keep_by_flag));
     }
 
     #[test]
