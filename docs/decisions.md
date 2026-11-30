@@ -1423,3 +1423,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nachtrag 2026-11-25 (dritter Test):** Im Sync-Reiter des Panels blieb die rechte Hälfte leer. Die Sync-Einstellungen sind jetzt zwei Abschnitte: „Sync“ (Engine, „Reject implausible sync“) und „Options for ‹Engine›“ (deren Optionen, bei ffsubsync auch silero). Das Panel stellt sie nebeneinander, solange jede Spalte mindestens 30rem breit sein kann, sonst untereinander. Settings › Subtitle files zeigt dieselben zwei Abschnitte untereinander; die Zwischenüberschrift aus Plan 3a wird so zum Abschnittstitel.
 - **Nachtrag 2026-11-25 (vierter Test, Video des Nutzers):** Beim Engine-Wechsel sprang die Oberfläche. Drei Ursachen `[VERIFIED]`: Die Scrollleiste des Panels erschien nur bei langen Engines und machte die Spalten schmaler; das Panel wuchs mit seinem Inhalt und schob die Tabelle (dazu die nachgeladene Statuszeile von silero); der Satz zur Engine war eine oder zwei Zeilen hoch. Jetzt ist das offene Panel immer 45 % des Fensters hoch (Leerraum bei wenig Inhalt in Kauf genommen, Wahl des Nutzers), Panel und Settings-Seite halten den Platz der Scrollleiste frei (`scrollbar-gutter: stable`, wie die alte App), und der Satz zur Engine hat immer Platz für zwei Zeilen.
 - **Nachtrag 2026-11-25 (fünfter Test):** Die Zeile „Engine“ hat kein „Reset“ und keinen Änderungspunkt mehr, auf Wunsch des Nutzers; die Standard-Engine (die erste der Liste aus dem Backend) trägt im Umschalter „(default)“, eine fehlende zusätzlich „not installed“. Die übrigen Einstellungen behalten „Reset“ und Punkt.
+
+## D94 – Rechtsklick: kein Browser-Menü, Zeilenmenüs wie „⋯“ (Beobachtung 5)
+
+*2026-11-30*
+
+- **Anlass:** Wo Muxo kein eigenes Menü hatte, kam beim Rechtsklick das Menü des Browsers (Back, Refresh, Save as, Print, More tools, Inspect); auf einer Zeile des Untertitel-Tabs fehlten die Einträge aus „⋯“.
+- **Entscheidung:**
+  - **Browser-Menü nur, wo es hilft:** `useNoBrowserMenu` (in `App`) verhindert es am Dokument, außer in Textfeldern (Ausschneiden, Kopieren, Einfügen) und auf markierbarem Text (`select-text`, z. B. Fehlermeldungen: Kopieren). Die Regel steht in `lib/browser-menu.ts` (`keepsBrowserMenu`). Ein eigenes kleines Menü „Copy“ statt des Browser-Menüs: nicht gewählt, mehr Code für dasselbe.
+  - **Eine Liste für „⋯“ und Rechtsklick** (wie D52 in der Dateiliste): Einträge sind Daten (`MenuEntry`: Text, Symbol, gesperrt mit Grund, Tooltip, gefährlich, Trenner, Hinweiszeile) und werden von `DropdownMenuEntries` und `ContextMenuEntries` gezeichnet; sie können nicht auseinanderlaufen.
+  - **Untertitel-Tab:** Ein Rechtsklick auf eine Zeile macht sie aktuell (wie ein Klick, die Cue-Liste folgt) und öffnet dieselben Einträge wie „⋯“; außerhalb der Zeilen öffnet sich nichts.
+  - **Spurtabelle:** Ein Rechtsklick auf eine Untertitelspur der Datei (Save as SRT …) oder eine hinzugefügte (Sync to audio…) öffnet deren Menü (`ContextMenuArea` um die Zeile); andere Spuren haben keins.
+  - **Textstellen in Menü-Zeilen:** Ein Textfeld (Name, Sprache) oder markierbarer Text in einer solchen Zeile behält das Browser-Menü (`skipInTextPlaces` hält das Ereignis vor dem Zeilenmenü an).
+  - **Nicht in diesem Schritt:** Menüs für Bereiche ohne „⋯“ (Cue-Liste, Online-Untertitel, Kopf der Details) und das Öffnen mit Menütaste oder Umschalt+F10 in diesen Zeilen (wären neue Tasten, AGENTS §11: nur nach Rückfrage). Dateiliste und Seitenleiste behalten ihre Tasten.
+- **Folgen:**
+  - Test: `keepsBrowserMenu` (`src/lib/browser-menu.test.ts`).
+  - Nicht automatisch testbar (Menüs der laufenden App, kein Renderer für Komponenten): Prüfschritte in `docs/e2e-pending.md`.
+  - Unter Linux (WebKitGTK) ist `contextmenu` ebenso abschaltbar `[INFERRED]` (Web-Standard), unter WSL nicht geprüft.

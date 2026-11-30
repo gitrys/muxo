@@ -70,6 +70,7 @@ import {
   type Place,
 } from "@/lib/navigation";
 import { useMouseHistory } from "@/hooks/use-mouse-history";
+import { useNoBrowserMenu } from "@/hooks/use-no-browser-menu";
 import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
 import { activities, analysisStoppedNotice, tmdbStoppedNotice } from "@/lib/activity";
@@ -365,6 +366,7 @@ export default function App() {
   }
 
   useMouseHistory(goBack, goForward);
+  useNoBrowserMenu();
   const backTo = lastPlace(history.back);
   const back =
     backTo === undefined

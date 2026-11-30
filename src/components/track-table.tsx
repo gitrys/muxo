@@ -44,13 +44,8 @@ import type {
   Track_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import { LINKED_FRAME, markLinked, revealedStart, type TrackReveal } from "@/lib/linked";
@@ -587,73 +582,46 @@ function PlayButton({
 
 /**
  * What else can be done with a subtitle track of the file: save it as SRT (D65), also without the
- * text for the hearing impaired, or add that as a track (D66); blocked with the reason for an image
- * subtitle.
+ * text for the hearing impaired, or add that as a track (D66); blocked with the backend's reason
+ * (D85) for an image subtitle. `onHiRules` opens the rules of "without HI" in the settings (D80).
  */
-function SubtitleMenu({
-  track,
-  blocked,
-  onExtract,
-  onHiRules,
-}: {
-  track: Track_Serialize;
-  /** Why it cannot be saved as SRT, from the backend (D85); null when it can. */
-  blocked: string | null;
-  onExtract: (mode: ExtractMode) => void;
-  /** Opens the rules of "without HI" in the settings (D80). */
-  onHiRules?: () => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-foreground"
-          aria-label={`More for subtitle track ${track.id}`}
-          title="More for this subtitle"
-        >
-          <Ellipsis className="size-3.5" aria-hidden />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        {EXTRACT_ITEMS.map(({ mode, label, Icon }) => (
-          <DropdownMenuItem key={mode} disabled={blocked !== null} onSelect={() => onExtract(mode)} title={blocked ?? undefined}>
-            <Icon aria-hidden />
-            {label}
-            {blocked !== null && <span className="sr-only">: {blocked}</span>}
-          </DropdownMenuItem>
-        ))}
-        {blocked !== null && (
-          <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">{blocked}.</p>
-        )}
-        {onHiRules && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onHiRules}>
-              <Settings2 aria-hidden />
-              Rules for “without HI”…
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+function subtitleMenu(
+  blocked: string | null,
+  onExtract: (mode: ExtractMode) => void,
+  onHiRules?: () => void,
+): MenuEntry[] {
+  return [
+    ...EXTRACT_ITEMS.map(({ mode, label, Icon }): MenuEntry => ({
+      kind: "item",
+      key: mode,
+      label,
+      icon: Icon,
+      blocked,
+      onSelect: () => onExtract(mode),
+    })),
+    ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: `${blocked}.` }] : []),
+    ...(onHiRules
+      ? [
+          { kind: "separator" as const, key: "rules-line" },
+          { kind: "item" as const, key: "rules", label: "Rules for “without HI”…", icon: Settings2, onSelect: onHiRules },
+        ]
+      : []),
+  ];
 }
 
 /**
  * What can be done with an added subtitle (D68): sync it to the audio. Blocked with the backend's
  * reason (D85) while Muxo's copy is missing or it is no SRT.
  */
-function AddedSubtitleMenu({
-  track,
-  blocked,
-  onSync,
-}: {
-  track: Track_Serialize;
-  blocked: string | null;
-  onSync: () => void;
-}) {
+function addedSubtitleMenu(blocked: string | null, onSync: () => void): MenuEntry[] {
+  return [
+    { kind: "item", key: "sync", label: "Sync to audio…", icon: AudioWaveform, blocked, onSelect: onSync },
+    ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: `${blocked}.` }] : []),
+  ];
+}
+
+/** "⋯" at a subtitle track: the same entries as a right-click on its row (D94). */
+function TrackMenuButton({ track, entries }: { track: Track_Serialize; entries: readonly MenuEntry[] }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -668,12 +636,7 @@ function AddedSubtitleMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem disabled={blocked !== null} onSelect={onSync} title={blocked ?? undefined}>
-          <AudioWaveform aria-hidden />
-          Sync to audio…
-          {blocked !== null && <span className="sr-only">: {blocked}</span>}
-        </DropdownMenuItem>
-        {blocked !== null && <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">{blocked}.</p>}
+        <DropdownMenuEntries entries={entries} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -751,153 +714,154 @@ function TrackRow({
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
   const changes = rows.filter((line) => line.changed).map((line) => line.label);
+  // The subtitle's menu, for "⋯" and a right-click on the row (D94); other tracks have none.
+  const menu =
+    track.kind !== "subtitles"
+      ? null
+      : !track.external && onExtract
+        ? subtitleMenu(check?.saveBlocked ?? null, onExtract, onLink && (() => onLink("hiRules")))
+        : track.external && onSync
+          ? addedSubtitleMenu(check?.processBlocked ?? null, onSync)
+          : null;
 
   return (
     <>
-      <div
-        role="row"
-        // Found again by a link back from the settings (D54 addendum).
-        data-track-row={track.id}
-        className={cn(
-          // One height for every row (issue #1): no cell takes more than two lines.
-          "group grid h-12 items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
-          LINKED_FRAME,
-          "data-[linked]:ring-inset",
-          COLUMN_GAP,
-          !proposal.keep && "opacity-70",
-          columns,
-        )}
-      >
-        <span role="cell" className="flex items-center gap-1 tabular-nums">
-          {position ?? <span className="text-muted-foreground">–</span>}
-          {proposal.positionManual && <ManualDot />}
-          {proposal.keep && (
-            <span className="ml-auto flex flex-col opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-              <MoveButton direction="up" trackId={track.id} disabled={!canMoveUp} onMove={onMove} />
-              <MoveButton direction="down" trackId={track.id} disabled={!canMoveDown} onMove={onMove} />
-            </span>
+      <ContextMenuArea entries={menu}>
+        <div
+          role="row"
+          // Found again by a link back from the settings (D54 addendum).
+          data-track-row={track.id}
+          className={cn(
+            // One height for every row (issue #1): no cell takes more than two lines.
+            "group grid h-12 items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+            LINKED_FRAME,
+            "data-[linked]:ring-inset",
+            COLUMN_GAP,
+            !proposal.keep && "opacity-70",
+            columns,
           )}
-        </span>
-        <span role="cell">
-          {track.external ? (
-            <AddedMark source={track.external} onRemove={onRemoveExternal} />
-          ) : (
-            <KeepSwitch
+        >
+          <span role="cell" className="flex items-center gap-1 tabular-nums">
+            {position ?? <span className="text-muted-foreground">–</span>}
+            {proposal.positionManual && <ManualDot />}
+            {proposal.keep && (
+              <span className="ml-auto flex flex-col opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+                <MoveButton direction="up" trackId={track.id} disabled={!canMoveUp} onMove={onMove} />
+                <MoveButton direction="down" trackId={track.id} disabled={!canMoveDown} onMove={onMove} />
+              </span>
+            )}
+          </span>
+          <span role="cell">
+            {track.external ? (
+              <AddedMark source={track.external} onRemove={onRemoveExternal} />
+            ) : (
+              <KeepSwitch
+                track={track}
+                proposal={proposal}
+                onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
+              />
+            )}
+          </span>
+          <span role="cell" className="tabular-nums text-muted-foreground">
+            {track.id}
+          </span>
+          <span role="cell" className="flex min-w-0 flex-col">
+            <span className="flex items-center gap-1.5">
+              <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
+              {kind.label}
+              {track.kind === "subtitles" && onPlay && (
+                <PlayButton
+                  track={track}
+                  blocked={playBlocked}
+                  onPlay={onPlay}
+                  onShowMpv={onLink && (() => onLink("mpv"))}
+                />
+              )}
+              {menu !== null && <TrackMenuButton track={track} entries={menu} />}
+            </span>
+            {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of
+                their own (issue #1). */}
+            <span className="truncate text-2xs text-muted-foreground" title={typeDetail(track, proposal)}>
+              {proposal.codec}
+              {proposal.channels !== null && ` · ${proposal.channels}`}
+              {track.kind === "subtitles" && (
+                <>
+                  {" · "}
+                  <CueCount track={track} /> {track.cues === 1 ? "cue" : "cues"}
+                </>
+              )}
+            </span>
+          </span>
+          <span role="cell" className="min-w-0">
+            <LanguageCell
               track={track}
               proposal={proposal}
-              onSwitch={() => void onChange({ flag: "keep", value: !proposal.keep })}
+              editing={editing === "language"}
+              onEdit={(open, refocus) => onEdit(open ? "language" : null, refocus)}
+              onChange={onChange}
             />
-          )}
-        </span>
-        <span role="cell" className="tabular-nums text-muted-foreground">
-          {track.id}
-        </span>
-        <span role="cell" className="flex min-w-0 flex-col">
-          <span className="flex items-center gap-1.5">
-            <Icon className={cn("h-4 w-4 shrink-0", kind.className)} aria-hidden />
-            {kind.label}
-            {track.kind === "subtitles" && onPlay && (
-              <PlayButton
-                track={track}
-                blocked={playBlocked}
-                onPlay={onPlay}
-                onShowMpv={onLink && (() => onLink("mpv"))}
-              />
-            )}
-            {track.kind === "subtitles" && !track.external && onExtract && (
-              <SubtitleMenu
-                track={track}
-                blocked={check?.saveBlocked ?? null}
-                onExtract={onExtract}
-                onHiRules={onLink && (() => onLink("hiRules"))}
-              />
-            )}
-            {track.kind === "subtitles" && track.external && onSync && (
-              <AddedSubtitleMenu track={track} blocked={check?.processBlocked ?? null} onSync={onSync} />
-            )}
           </span>
-          {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of
-              their own (issue #1). */}
-          <span className="truncate text-2xs text-muted-foreground" title={typeDetail(track, proposal)}>
-            {proposal.codec}
-            {proposal.channels !== null && ` · ${proposal.channels}`}
-            {track.kind === "subtitles" && (
-              <>
-                {" · "}
-                <CueCount track={track} /> {track.cues === 1 ? "cue" : "cues"}
-              </>
-            )}
+          <span role="cell" className="min-w-0">
+            <NameCell
+              track={track}
+              proposal={proposal}
+              editing={editing === "name"}
+              onEdit={(open, refocus) => onEdit(open ? "name" : null, refocus)}
+              onChange={onChange}
+            />
           </span>
-        </span>
-        <span role="cell" className="min-w-0">
-          <LanguageCell
-            track={track}
-            proposal={proposal}
-            editing={editing === "language"}
-            onEdit={(open, refocus) => onEdit(open ? "language" : null, refocus)}
-            onChange={onChange}
-          />
-        </span>
-        <span role="cell" className="min-w-0">
-          <NameCell
-            track={track}
-            proposal={proposal}
-            editing={editing === "name"}
-            onEdit={(open, refocus) => onEdit(open ? "name" : null, refocus)}
-            onChange={onChange}
-          />
-        </span>
-        {words ? (
-          // One fixed place per flag, the same in every row, so a word always sits in the same place.
-          <span role="cell" className={cn("grid", FLAG_WORD_COLUMNS)}>
-            {FLAG_KEYS.map((key) =>
-              carries(track.kind, key) ? (
-                <FlagWord
+          {words ? (
+            // One fixed place per flag, the same in every row, so a word always sits in the same place.
+            <span role="cell" className={cn("grid", FLAG_WORD_COLUMNS)}>
+              {FLAG_KEYS.map((key) =>
+                carries(track.kind, key) ? (
+                  <FlagWord
+                    key={key}
+                    flag={key}
+                    trackId={track.id}
+                    kept={proposal.keep}
+                    inFile={track.flags[key]}
+                    decision={proposal[key]}
+                    onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
+                  />
+                ) : (
+                  <span key={key} aria-hidden />
+                ),
+              )}
+            </span>
+          ) : (
+            <span role="cell" className={cn("grid items-center", FLAG_LETTER_COLUMNS)}>
+              {FLAG_KEYS.map((key) => (
+                <FlagCell
                   key={key}
                   flag={key}
                   trackId={track.id}
+                  applicable={carries(track.kind, key)}
                   kept={proposal.keep}
                   inFile={track.flags[key]}
                   decision={proposal[key]}
                   onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
                 />
-              ) : (
-                <span key={key} aria-hidden />
-              ),
-            )}
+              ))}
+            </span>
+          )}
+          <span role="cell">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-xs"
+              aria-expanded={expanded}
+              aria-controls={reasonsId}
+              aria-label={`Why: reasons and changes for track ${track.id}`}
+              // The changes without opening the row; the open row lists them beside the reasons.
+              title={changes.length > 0 ? changes.join("\n") : "No changes"}
+              onClick={onToggle}
+            >
+              Why
+            </Button>
           </span>
-        ) : (
-          <span role="cell" className={cn("grid items-center", FLAG_LETTER_COLUMNS)}>
-            {FLAG_KEYS.map((key) => (
-              <FlagCell
-                key={key}
-                flag={key}
-                trackId={track.id}
-                applicable={carries(track.kind, key)}
-                kept={proposal.keep}
-                inFile={track.flags[key]}
-                decision={proposal[key]}
-                onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
-              />
-            ))}
-          </span>
-        )}
-        <span role="cell">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 px-2 text-xs"
-            aria-expanded={expanded}
-            aria-controls={reasonsId}
-            aria-label={`Why: reasons and changes for track ${track.id}`}
-            // The changes without opening the row; the open row lists them beside the reasons.
-            title={changes.length > 0 ? changes.join("\n") : "No changes"}
-            onClick={onToggle}
-          >
-            Why
-          </Button>
-        </span>
-      </div>
+        </div>
+      </ContextMenuArea>
       {expanded && (
         <div role="row" id={reasonsId} className="flex items-start gap-6 border-b bg-muted/40 px-4 py-2 text-xs">
           {/* One line per value: on the left what the remux writes (changes in medium weight,

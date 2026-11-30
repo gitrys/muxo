@@ -28,14 +28,15 @@ import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CuePanel, CueRail } from "@/components/subtitles/cue-panel";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  ContextMenuEntries,
+  DropdownMenuEntries,
+  skipInTextPlaces,
+  type MenuEntry,
+} from "@/components/ui/menu-entries";
 import {
   SubtitleToolsChips,
   SubtitleToolsPanel,
@@ -353,6 +354,70 @@ export function SubtitlesView({
   const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
   const cuesRow = rows.find((r) => r.key === current) ?? null;
 
+  /** What "⋯" and a right-click on a row offer, from one list (D94). */
+  const rowMenu = (row: BatchRow): MenuEntry[] => {
+    const status = statusOf(row.key);
+    const job = status.job;
+    const busyRow = job !== null && isActiveJob(job);
+    const retryable = job !== null && ["failed", "cancelled", "interrupted"].includes(job.state);
+    return [
+      playBlocked !== null && !row.missing
+        ? // While mpv is missing the entry leads to it, as the play button of the track table does (D80).
+          { kind: "item", key: "mpv", label: "Show mpv in Tools", icon: Tv, hint: playBlocked, onSelect: actions.showMpv }
+        : {
+            kind: "item",
+            key: "play",
+            label: "Play in mpv",
+            icon: Tv,
+            disabled: row.missing,
+            onSelect: () => actions.play(row.path, row.trackId),
+          },
+      {
+        kind: "item",
+        key: "preview",
+        label: "Preview HI removal…",
+        icon: Eye,
+        disabled: !row.srt || row.missing,
+        onSelect: () => setPreviewKey(row.key),
+      },
+      {
+        kind: "item",
+        key: "main",
+        label: "Show in Main",
+        icon: ListVideo,
+        onSelect: () => actions.showInMain(row.path, row.trackId),
+      },
+      ...(retryable && job !== null
+        ? [{ kind: "item" as const, key: "retry", label: "Retry", icon: RotateCcw, onSelect: () => actions.retry(job.id) }]
+        : []),
+      { kind: "separator", key: "end" },
+      {
+        kind: "item",
+        key: "remove",
+        label: "Remove from the video…",
+        icon: Trash2,
+        destructive: true,
+        disabled: busyRow || isLocked(row.path),
+        onSelect: () => setRemoving(row),
+      },
+    ];
+  };
+
+  // A right-click on a row makes it current, as a click does, and opens the row's menu; elsewhere
+  // in the table no menu opens (D94).
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const menuRow = rows.find((r) => r.key === menuKey) ?? null;
+  function onRowMenu(event: MouseEvent) {
+    const key = (event.target as Element).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+    if (key === undefined) {
+      // preventDefault also keeps Radix from opening the menu.
+      event.preventDefault();
+      return;
+    }
+    setCurrent(key);
+    setMenuKey(key);
+  }
+
   const addButtons = (
     <>
       <Button size="sm" variant="outline" onClick={() => add(false)}>
@@ -433,259 +498,228 @@ export function SubtitlesView({
         </div>
       ) : (
         <>
-          <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[60rem] table-fixed text-xs">
-              <colgroup>
-                <col className="w-9" />
-                <col />
-                <col />
-                <col className="w-44" />
-                <col className="w-20" />
-                <col className="w-16" />
-                <col className="w-72" />
-                <col className="w-28" />
-              </colgroup>
-              <thead className="sticky top-0 z-10 border-b bg-card">
-                <tr>
-                  <th className={HEAD}>
-                    <TriBox
-                      state={columnState(rows, ticked("selected"))}
-                      label="Select all"
-                      onChange={(on) => setSelectedKeys(rows.map((r) => r.key), on)}
-                    />
-                  </th>
-                  <th className={HEAD}>Subtitle</th>
-                  <th className={HEAD}>Video</th>
-                  <th className={HEAD}>Audio for sync</th>
-                  <th className={HEAD}>
-                    <span className="flex items-center gap-1.5">
-                      <TriBox
-                        state={columnState(workable, ticked("hi"))}
-                        label="Remove HI for all"
-                        disabled={workable.length === 0}
-                        onChange={(on) => setIntent(workable.map((r) => r.key), { hi: on })}
-                      />
-                      HI
-                    </span>
-                  </th>
-                  <th className={HEAD}>
-                    <span className="flex items-center gap-1.5">
-                      <TriBox
-                        state={columnState(workable, ticked("sync"))}
-                        label="Sync all"
-                        disabled={workable.length === 0}
-                        onChange={(on) => setIntent(workable.map((r) => r.key), { sync: on })}
-                      />
-                      Sync
-                    </span>
-                  </th>
-                  <th className={HEAD}>Status</th>
-                  <th className={HEAD}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
-                  const intent = intentOf(row.key);
-                  const file = fileOf.get(row.path);
-                  const choices = file === undefined ? [] : audioChoices(file);
-                  const audio = rowAudio(file, intent);
-                  const status = statusOf(row.key);
-                  const active = status.job !== null && isActiveJob(status.job);
-                  const locked = isLocked(row.path);
-                  const blocked = locked ? "The video waits for or is in a remux." : blockedReason(row, intent, audio);
-                  const rowDisabled = active || !row.srt || row.missing;
-                  const engineMissing = intent.sync ? (chosenEngine?.missing ?? (chosenEngine === null ? "No sync engine is available." : null)) : null;
-                  const processWhy = active
-                    ? "Waiting or running"
-                    : !(intent.hi || intent.sync)
-                      ? "Tick Remove HI or Sync first"
-                      : (blocked ?? engineMissing);
-                  const canProcess = processWhy === null;
-                  const retryable = status.job !== null && ["failed", "cancelled", "interrupted"].includes(status.job.state);
-                  return (
-                    <tr
-                      key={row.key}
-                      aria-current={row.key === current ? "true" : undefined}
-                      // A click on the row, not on one of its controls, makes it current: the cue list shows it.
-                      onClick={(e) => {
-                        if (!(e.target instanceof Element) || e.target.closest("button, input, a, [role='menuitem']") === null) {
-                          setCurrent(row.key);
-                        }
-                      }}
-                      className={cn(
-                        "border-b hover:bg-muted/50",
-                        selected.has(row.key) && "bg-primary/10",
-                        row.key === current && "outline-1 -outline-offset-1 outline-primary/50",
-                      )}
-                    >
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="checkbox"
-                          className={CHECKBOX}
-                          aria-label={`Select ${row.fileName}`}
-                          checked={selected.has(row.key)}
-                          onClick={(e) => tick("selected", row, e.currentTarget.checked, e)}
-                          onChange={() => {}}
+          <ContextMenu onOpenChange={(open) => !open && setMenuKey(null)}>
+            <ContextMenuTrigger asChild>
+              <div className="min-h-0 flex-1 overflow-auto" onContextMenuCapture={skipInTextPlaces} onContextMenu={onRowMenu}>
+                <table className="w-full min-w-[60rem] table-fixed text-xs">
+                  <colgroup>
+                    <col className="w-9" />
+                    <col />
+                    <col />
+                    <col className="w-44" />
+                    <col className="w-20" />
+                    <col className="w-16" />
+                    <col className="w-72" />
+                    <col className="w-28" />
+                  </colgroup>
+                  <thead className="sticky top-0 z-10 border-b bg-card">
+                    <tr>
+                      <th className={HEAD}>
+                        <TriBox
+                          state={columnState(rows, ticked("selected"))}
+                          label="Select all"
+                          onChange={(on) => setSelectedKeys(rows.map((r) => r.key), on)}
                         />
-                      </td>
-                      <td className="min-w-0 px-2 py-1.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className="truncate font-mono text-2xs"
-                            title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
-                            onDoubleClick={() => row.srt && !row.missing && showCues(row)}
-                          >
-                            {row.fileName}
-                          </span>
-                          {row.language && (
-                            <span className="shrink-0 rounded-sm border px-1 text-2xs uppercase leading-4 text-muted-foreground">
-                              {row.language}
-                            </span>
-                          )}
-                        </div>
-                        {(row.missing || !row.srt) && (
-                          <span className="flex items-center gap-1 text-2xs text-warning">
-                            <TriangleAlert className="h-3 w-3" aria-hidden />
-                            {row.missing ? "Muxo's copy is missing" : "Not SRT: play and remove only"}
-                          </span>
-                        )}
-                      </td>
-                      <td className="min-w-0 px-2 py-1.5">
-                        <span className="block truncate" title={row.videoName}>
-                          {row.videoName}
-                        </span>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        {choices.length > 0 ? (
-                          <select
-                            aria-label={`Audio track for ${row.fileName}`}
-                            className="h-7 w-full rounded-md border bg-background px-1.5 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                            value={audio === null ? "" : String(audio)}
-                            disabled={rowDisabled}
-                            onChange={(e) => setIntent([row.key], { audio: Number(e.target.value) })}
-                          >
-                            {choices.map((c) => (
-                              <option key={c.id} value={String(c.id)}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-muted-foreground" title="The video has no audio track">
-                            —
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-2 py-1.5">
+                      </th>
+                      <th className={HEAD}>Subtitle</th>
+                      <th className={HEAD}>Video</th>
+                      <th className={HEAD}>Audio for sync</th>
+                      <th className={HEAD}>
                         <span className="flex items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            className={CHECKBOX}
-                            aria-label={`Remove HI from ${row.fileName}`}
-                            title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
-                            checked={intent.hi}
-                            disabled={rowDisabled}
-                            onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
-                            onChange={() => {}}
+                          <TriBox
+                            state={columnState(workable, ticked("hi"))}
+                            label="Remove HI for all"
+                            disabled={workable.length === 0}
+                            onChange={(on) => setIntent(workable.map((r) => r.key), { hi: on })}
                           />
-                          {row.srt && !row.missing && (
-                            <HiPreviewButton
-                              count={hiCounts.get(row.key)}
-                              countError={hiCountError}
-                              name={row.fileName}
-                              onOpen={() => setPreviewKey(row.key)}
-                            />
-                          )}
+                          HI
                         </span>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="checkbox"
-                          className={CHECKBOX}
-                          aria-label={`Sync ${row.fileName}`}
-                          title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
-                          checked={intent.sync}
-                          disabled={rowDisabled}
-                          onClick={(e) => tick("sync", row, e.currentTarget.checked, e)}
-                          onChange={() => {}}
-                        />
-                      </td>
-                      <td className="min-w-0 px-2 py-1.5">
-                        <StatusCell status={status} />
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-xs"
-                            disabled={!canProcess}
-                            title={processWhy ?? "Process this subtitle"}
-                            onClick={() => processRows([row])}
-                          >
-                            Process
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label={`More for ${row.fileName}`}>
-                                <Ellipsis className="size-3.5" aria-hidden />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="min-w-52">
-                              {playBlocked !== null && !row.missing ? (
-                                // While mpv is missing the entry leads to it, as the play button of
-                                // the track table does (D80).
-                                <DropdownMenuItem title={playBlocked} onSelect={actions.showMpv}>
-                                  <Tv aria-hidden />
-                                  Show mpv in Tools
-                                </DropdownMenuItem>
-                              ) : (
-                                <DropdownMenuItem
-                                  disabled={row.missing}
-                                  onSelect={() => actions.play(row.path, row.trackId)}
-                                >
-                                  <Tv aria-hidden />
-                                  Play in mpv
-                                </DropdownMenuItem>
-                              )}
-                              <DropdownMenuItem
-                                disabled={!row.srt || row.missing}
-                                onSelect={() => setPreviewKey(row.key)}
-                              >
-                                <Eye aria-hidden />
-                                Preview HI removal…
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => actions.showInMain(row.path, row.trackId)}>
-                                <ListVideo aria-hidden />
-                                Show in Main
-                              </DropdownMenuItem>
-                              {retryable && status.job !== null && (
-                                <DropdownMenuItem onSelect={() => status.job && actions.retry(status.job.id)}>
-                                  <RotateCcw aria-hidden />
-                                  Retry
-                                </DropdownMenuItem>
-                              )}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className="text-destructive focus:text-destructive"
-                                disabled={active || locked}
-                                onSelect={() => setRemoving(row)}
-                              >
-                                <Trash2 aria-hidden />
-                                Remove from the video…
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </td>
+                      </th>
+                      <th className={HEAD}>
+                        <span className="flex items-center gap-1.5">
+                          <TriBox
+                            state={columnState(workable, ticked("sync"))}
+                            label="Sync all"
+                            disabled={workable.length === 0}
+                            onChange={(on) => setIntent(workable.map((r) => r.key), { sync: on })}
+                          />
+                          Sync
+                        </span>
+                      </th>
+                      <th className={HEAD}>Status</th>
+                      <th className={HEAD}>
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody>
+                    {rows.map((row) => {
+                      const intent = intentOf(row.key);
+                      const file = fileOf.get(row.path);
+                      const choices = file === undefined ? [] : audioChoices(file);
+                      const audio = rowAudio(file, intent);
+                      const status = statusOf(row.key);
+                      const active = status.job !== null && isActiveJob(status.job);
+                      const locked = isLocked(row.path);
+                      const blocked = locked ? "The video waits for or is in a remux." : blockedReason(row, intent, audio);
+                      const rowDisabled = active || !row.srt || row.missing;
+                      const engineMissing = intent.sync ? (chosenEngine?.missing ?? (chosenEngine === null ? "No sync engine is available." : null)) : null;
+                      const processWhy = active
+                        ? "Waiting or running"
+                        : !(intent.hi || intent.sync)
+                          ? "Tick Remove HI or Sync first"
+                          : (blocked ?? engineMissing);
+                      const canProcess = processWhy === null;
+                      return (
+                        <tr
+                          key={row.key}
+                          data-row-key={row.key}
+                          aria-current={row.key === current ? "true" : undefined}
+                          // A click on the row, not on one of its controls, makes it current: the cue list shows it.
+                          onClick={(e) => {
+                            if (!(e.target instanceof Element) || e.target.closest("button, input, a, [role='menuitem']") === null) {
+                              setCurrent(row.key);
+                            }
+                          }}
+                          className={cn(
+                            "border-b hover:bg-muted/50",
+                            selected.has(row.key) && "bg-primary/10",
+                            row.key === current && "outline-1 -outline-offset-1 outline-primary/50",
+                          )}
+                        >
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="checkbox"
+                              className={CHECKBOX}
+                              aria-label={`Select ${row.fileName}`}
+                              checked={selected.has(row.key)}
+                              onClick={(e) => tick("selected", row, e.currentTarget.checked, e)}
+                              onChange={() => {}}
+                            />
+                          </td>
+                          <td className="min-w-0 px-2 py-1.5">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                className="truncate font-mono text-2xs"
+                                title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
+                                onDoubleClick={() => row.srt && !row.missing && showCues(row)}
+                              >
+                                {row.fileName}
+                              </span>
+                              {row.language && (
+                                <span className="shrink-0 rounded-sm border px-1 text-2xs uppercase leading-4 text-muted-foreground">
+                                  {row.language}
+                                </span>
+                              )}
+                            </div>
+                            {(row.missing || !row.srt) && (
+                              <span className="flex items-center gap-1 text-2xs text-warning">
+                                <TriangleAlert className="h-3 w-3" aria-hidden />
+                                {row.missing ? "Muxo's copy is missing" : "Not SRT: play and remove only"}
+                              </span>
+                            )}
+                          </td>
+                          <td className="min-w-0 px-2 py-1.5">
+                            <span className="block truncate" title={row.videoName}>
+                              {row.videoName}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            {choices.length > 0 ? (
+                              <select
+                                aria-label={`Audio track for ${row.fileName}`}
+                                className="h-7 w-full rounded-md border bg-background px-1.5 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                                value={audio === null ? "" : String(audio)}
+                                disabled={rowDisabled}
+                                onChange={(e) => setIntent([row.key], { audio: Number(e.target.value) })}
+                              >
+                                {choices.map((c) => (
+                                  <option key={c.id} value={String(c.id)}>
+                                    {c.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="text-muted-foreground" title="The video has no audio track">
+                                —
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <span className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                className={CHECKBOX}
+                                aria-label={`Remove HI from ${row.fileName}`}
+                                title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+                                checked={intent.hi}
+                                disabled={rowDisabled}
+                                onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
+                                onChange={() => {}}
+                              />
+                              {row.srt && !row.missing && (
+                                <HiPreviewButton
+                                  count={hiCounts.get(row.key)}
+                                  countError={hiCountError}
+                                  name={row.fileName}
+                                  onOpen={() => setPreviewKey(row.key)}
+                                />
+                              )}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="checkbox"
+                              className={CHECKBOX}
+                              aria-label={`Sync ${row.fileName}`}
+                              title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+                              checked={intent.sync}
+                              disabled={rowDisabled}
+                              onClick={(e) => tick("sync", row, e.currentTarget.checked, e)}
+                              onChange={() => {}}
+                            />
+                          </td>
+                          <td className="min-w-0 px-2 py-1.5">
+                            <StatusCell status={status} />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-xs"
+                                disabled={!canProcess}
+                                title={processWhy ?? "Process this subtitle"}
+                                onClick={() => processRows([row])}
+                              >
+                                Process
+                              </Button>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label={`More for ${row.fileName}`}>
+                                    <Ellipsis className="size-3.5" aria-hidden />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="min-w-52">
+                                  <DropdownMenuEntries entries={rowMenu(row)} />
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </ContextMenuTrigger>
+            {/* A row that left the list while the menu was open gets no actions. */}
+            {menuRow !== null && (
+              <ContextMenuContent className="min-w-52">
+                <ContextMenuEntries entries={rowMenu(menuRow)} />
+              </ContextMenuContent>
+            )}
+          </ContextMenu>
           <div className="flex h-11 shrink-0 items-center gap-x-4 border-t px-3 text-xs text-muted-foreground">
             <span className="tabular-nums">
               <b className="font-semibold text-foreground">{counts.subtitles}</b> subtitles
