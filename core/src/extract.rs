@@ -458,7 +458,7 @@ impl JobKind for ExtractKind {
 }
 
 /// The tracks of the listed, analysed file `path`.
-fn ready_tracks(library: &Mutex<Library>, path: &str) -> Result<Vec<Track>, AppError> {
+pub(crate) fn ready_tracks(library: &Mutex<Library>, path: &str) -> Result<Vec<Track>, AppError> {
     let library = library::lock(library);
     let file = library
         .file(path)

@@ -42,6 +42,8 @@ pub struct SubtitleCheck {
     pub process_blocked: Option<String>,
     /// Why "Save as SRT" cannot take it; `None` when it can.
     pub save_blocked: Option<String>,
+    /// Why "View cues…" cannot show it (D97); `None` when it can.
+    pub cues_blocked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -125,6 +127,7 @@ impl LibraryFile {
                         save_blocked: extract::extractable(tracks, t.id)
                             .err()
                             .map(|e| e.to_string()),
+                        cues_blocked: crate::track_cues::cues_blocked(tracks, t.id),
                     })
                     .collect(),
             ),
@@ -397,6 +400,9 @@ mod tests {
             of(4).save_blocked.as_deref(),
             Some("HDMV PGS is an image subtitle; it cannot become text.")
         );
+        // "View cues…" (D97) takes own text tracks only, as the export does.
+        assert_eq!(of(3).cues_blocked, None);
+        assert_eq!(of(4).cues_blocked, of(4).save_blocked);
         assert_eq!(
             of(1000).process_blocked.as_deref(),
             Some("Remove HI and sync work on SRT subtitles only.")

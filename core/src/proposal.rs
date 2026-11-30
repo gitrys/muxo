@@ -809,8 +809,14 @@ impl<'a> Info<'a> {
     }
 
     /// A removed track: its flags as they are in the file (they do not reach the new file).
+    /// A removed track: what the file has, but a flag the user set shows as theirs (D97), so the
+    /// table can show it; it applies once the track is kept, and Forced, SDH and Commentary place
+    /// the track among the slots already.
     fn unchanged(&self, keep: &Keep) -> TrackProposal {
         let flags = &self.track.flags;
+        let manual = &self.manual;
+        let flag =
+            |set: Option<bool>, in_file: bool| by_you(set).unwrap_or_else(|| keep_flag(in_file));
         let (subtitle_kind, subtitle_kind_why) = self.subtitle_kind_parts();
         TrackProposal {
             id: self.track.id,
@@ -822,12 +828,12 @@ impl<'a> Info<'a> {
             subtitle_kind,
             subtitle_kind_reason: subtitle_kind_why.as_ref().map(|w| w.text.clone()),
             subtitle_kind_source: subtitle_kind_why.and_then(|w| w.source),
-            default: keep_flag(flags.default),
-            forced: keep_flag(flags.forced),
-            hearing_impaired: keep_flag(flags.hearing_impaired),
-            commentary: keep_flag(flags.commentary),
-            original: keep_flag(flags.original),
-            enabled: keep_flag(flags.enabled),
+            default: flag(manual.default, flags.default),
+            forced: flag(manual.forced, flags.forced),
+            hearing_impaired: flag(manual.hearing_impaired, flags.hearing_impaired),
+            commentary: flag(manual.commentary, flags.commentary),
+            original: flag(manual.original, flags.original),
+            enabled: flag(manual.enabled, flags.enabled),
             language: self.language_decision(),
             name: self.name_decision(),
             // Set with the rules by `propose_with`.
@@ -2503,6 +2509,53 @@ mod tests {
         assert_eq!(t.subtitle_kind, Some(SubtitleKind::Full));
         assert!(t.keep);
         assert!(!t.forced.value && t.forced.manual);
+    }
+
+    #[test]
+    fn a_flag_set_on_a_removed_subtitle_places_it_again_and_shows_as_yours() {
+        // English original: one English full slot, so the second English subtitle goes.
+        let english = [
+            video(),
+            original_audio(1, "en"),
+            sub(2, "en", "English"),
+            sub(3, "en", "English 2"),
+        ];
+        assert_eq!(removed_ids(&propose_default(&english)), [3]);
+        // Forced by hand: the free English forced slot takes it, so it is kept (no Keep forced).
+        let p = propose_edited(&english, &[(3, TrackChange::Forced(Some(true)))]);
+        let t = get(&p, 3);
+        assert_eq!(t.subtitle_kind, Some(SubtitleKind::Forced));
+        assert!(t.keep && !t.keep_manual, "kept by the slot, not by hand");
+
+        // Other original has no forced slot: forced by hand, it stays removed, and the table
+        // shows the user's value on the removed track (D97).
+        let other = [
+            video(),
+            original_audio(1, "fr"),
+            sub(2, "de", "Deutsch"),
+            sub(3, "de", "Deutsch 2"),
+        ];
+        assert_eq!(removed_ids(&propose_default(&other)), [3]);
+        let p = propose_edited(&other, &[(3, TrackChange::Forced(Some(true)))]);
+        let t = get(&p, 3);
+        assert!(!t.keep);
+        assert!(t.forced.value && t.forced.manual);
+
+        // Default, Original and Enabled do not place a track: it stays removed, the value is kept
+        // for when it is kept, and shows as the user's.
+        for change in [
+            TrackChange::Default(Some(true)),
+            TrackChange::Original(Some(true)),
+            TrackChange::Enabled(Some(false)),
+        ] {
+            let p = propose_edited(&english, &[(3, change.clone())]);
+            assert_eq!(removed_ids(&p), [3], "{change:?}");
+        }
+        let p = propose_edited(&english, &[(3, TrackChange::Default(Some(true)))]);
+        assert!(get(&p, 3).default.value && get(&p, 3).default.manual);
+        // Without a change of the user's, a removed track shows the file's values, as before.
+        let p = propose_default(&english);
+        assert!(!get(&p, 3).default.manual && !get(&p, 3).forced.manual);
     }
 
     #[test]

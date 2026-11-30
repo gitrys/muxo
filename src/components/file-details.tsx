@@ -20,6 +20,7 @@ import {
   SelectionLanguageChip,
 } from "@/components/original-language-dialog";
 import { FileRemuxNotice, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
+import { CuesDialog } from "@/components/cues-dialog";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
@@ -419,6 +420,8 @@ function FileContent({
   reveal,
   onRevealed,
 }: FileContentProps) {
+  // The track whose cues are shown (D97), if any.
+  const [cuesOf, setCuesOf] = useState<{ path: string; trackId: number } | null>(null);
   switch (file.status.status) {
     case "missing":
       return (
@@ -460,35 +463,50 @@ function FileContent({
           <CopyButton text={file.status.error.message} className="ml-auto" />
         </div>
       );
-    case "ready":
+    case "ready": {
+      const cuesTrack = cuesOf?.path === file.path ? file.status.tracks.find((t) => t.id === cuesOf.trackId) : undefined;
       return (
-        <TrackTable
-          // A new file starts with all reasons collapsed.
-          key={file.path}
-          fileName={file.name}
-          tracks={file.status.tracks}
-          proposal={file.status.proposal}
-          subtitleChecks={file.facts.subtitles}
-          onChange={onEdit}
-          onRevert={onRevert}
-          onMove={onMove}
-          onApplyToOthers={onApplyToOthers}
-          history={history}
-          onHistory={onHistory}
-          onPlay={onPlay}
-          playBlocked={playBlocked}
-          onExtract={onExtract}
-          onSync={onSync}
-          onOpenWorkingFolder={onOpenWorkingFolder}
-          onLink={onLink}
-          locked={locked}
-          removedCollapsed={removedCollapsed}
-          flagStyle={flagStyle}
-          onRemoveExternal={onRemoveExternal}
-          onOpenSource={onOpenSource}
-          reveal={reveal}
-          onRevealed={onRevealed}
-        />
+        <>
+          <TrackTable
+            // A new file starts with all reasons collapsed.
+            key={file.path}
+            fileName={file.name}
+            tracks={file.status.tracks}
+            proposal={file.status.proposal}
+            subtitleChecks={file.facts.subtitles}
+            onChange={onEdit}
+            onRevert={onRevert}
+            onMove={onMove}
+            onApplyToOthers={onApplyToOthers}
+            history={history}
+            onHistory={onHistory}
+            onPlay={onPlay}
+            playBlocked={playBlocked}
+            onExtract={onExtract}
+            onSync={onSync}
+            onOpenWorkingFolder={onOpenWorkingFolder}
+            onViewCues={(trackId) => setCuesOf({ path: file.path, trackId })}
+            onLink={onLink}
+            locked={locked}
+            removedCollapsed={removedCollapsed}
+            flagStyle={flagStyle}
+            onRemoveExternal={onRemoveExternal}
+            onOpenSource={onOpenSource}
+            reveal={reveal}
+            onRevealed={onRevealed}
+          />
+          {cuesTrack && (
+            <CuesDialog
+              // Each track starts with its own state and an empty filter.
+              key={`${file.path}:${cuesTrack.id}`}
+              path={file.path}
+              fileName={file.name}
+              track={cuesTrack}
+              onClose={() => setCuesOf(null)}
+            />
+          )}
+        </>
       );
+    }
   }
 }

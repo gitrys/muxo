@@ -48,7 +48,7 @@ use muxo_core::window_state::{Screen, WindowState};
 use muxo_core::work::{self, WorkView};
 use muxo_core::{
     AppError, crash_log, extract, mkvmerge, platform, preview, scan, sidecar, subtitle_process,
-    sync,
+    sync, track_cues,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -1035,6 +1035,96 @@ async fn hi_preview_of(
         ))
     })
     .await
+}
+
+/// The cache of cues read out of files, under Muxo's temporary folder (D97).
+const CUE_CACHE: &str = "subtitle-cues";
+
+/// Where cues read out of files are kept; `None` without a data folder.
+struct CueCache(Option<PathBuf>);
+
+/// The cues of a subtitle track for "View cues…" (D97): there, or being read by a job.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum TrackCues {
+    Ready {
+        cues: Vec<cues::CueRow>,
+    },
+    /// A track of the file is read out by job `job` (the whole file); ask again once it ended.
+    Reading {
+        job: u32,
+    },
+}
+
+/// The cues of subtitle track `trackId` of the listed file `path` (D97): an added subtitle from
+/// Muxo's copy at once; a track of the file from the cache, or else read out by a job, which this
+/// starts unless one runs already. Refused with the reason for a track that has no cues to show.
+#[tauri::command]
+#[specta::specta]
+async fn read_track_cues(
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    cache: State<'_, CueCache>,
+    path: String,
+    track_id: u32,
+) -> Result<TrackCues, AppError> {
+    let (name, external) = {
+        let library = library::lock(&library);
+        let file = library
+            .file(&path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+        let library::FileStatus::Ready { tracks, .. } = &file.status else {
+            return Err(AppError::InvalidState(format!(
+                "{} is not analysed yet.",
+                file.name
+            )));
+        };
+        if let Some(reason) = track_cues::cues_blocked(tracks, track_id) {
+            return Err(AppError::InvalidInput(reason));
+        }
+        let external = tracks
+            .iter()
+            .find(|t| t.id == track_id)
+            .and_then(|t| t.external.clone());
+        (file.name.clone(), external)
+    };
+    if let Some(external) = external {
+        let (copy, charset) = (PathBuf::from(&external.path), external.charset);
+        return run_blocking("Reading the cues", move || {
+            let rows = cues::cue_rows(&cues::read_copy(&copy, charset.as_deref())?);
+            Ok(TrackCues::Ready { cues: rows })
+        })
+        .await;
+    }
+    let dir = cache.0.clone().ok_or_else(|| {
+        AppError::InvalidState(
+            "Cues of the file cannot be read: the data folder is not available.".to_owned(),
+        )
+    })?;
+    let video = PathBuf::from(&path);
+    if let Some(rows) = run_blocking("Reading the cues", {
+        let (dir, video) = (dir.clone(), video.clone());
+        move || track_cues::cached(&dir, &video, track_id)
+    })
+    .await?
+    {
+        return Ok(TrackCues::Ready { cues: rows });
+    }
+    let manager = jobs.manager()?;
+    if let Some(job) = manager.find_active_on_track(&[track_cues::JOB_KIND], &path, track_id)? {
+        return Ok(TrackCues::Reading { job });
+    }
+    let job = manager.enqueue_for_track(
+        track_cues::JOB_KIND,
+        &format!("Read the cues of subtitle track {track_id} of {name}"),
+        Some(&path),
+        Some(track_id),
+        &track_cues::CuesParams {
+            path: path.clone(),
+            track_id,
+        },
+    )?;
+    Ok(TrackCues::Reading { job })
 }
 
 /// An added subtitle: the listed file and the track.
@@ -2871,6 +2961,9 @@ fn start_jobs(
     if let Some(store) = subtitles {
         analyze = analyze.with_subtitles(store);
     }
+    // Cues read in an earlier run are not kept across starts (D97).
+    let cue_cache = data_dir.join("temp").join(CUE_CACHE);
+    track_cues::clear(&cue_cache);
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ToolInstallKind::new(
             Arc::new(HttpTransport::default()),
@@ -2901,6 +2994,11 @@ fn start_jobs(
             Arc::clone(&tools),
             data_dir.join("temp"),
             library_notifier(&library_sender),
+        )),
+        Arc::new(track_cues::CuesKind::new(
+            Arc::clone(&library),
+            Arc::clone(&tools),
+            cue_cache.clone(),
         )),
         Arc::new(extract::ExtractKind::new(
             Arc::clone(&library),
@@ -3194,6 +3292,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             match_subtitles,
             subtitle_files,
             subtitle_cues,
+            read_track_cues,
             hi_preview_of,
             hi_change_counts,
             play_subtitle_at,
@@ -3371,6 +3470,7 @@ pub fn run() {
             let tools: SharedTools = Arc::new(ToolLocator::new(platform::default_tool_roots()));
             // The copies of added subtitles go to the data folder (D34); none without one.
             let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
+            let mut cue_cache: Option<PathBuf> = None;
             // The favorite folders of the sidebar (D37); in memory only without a database.
             let mut favorites = Favorites::in_memory();
             // The servers (D50); in memory only without a database.
@@ -3434,6 +3534,7 @@ pub fn run() {
                         }
                     }
                     subtitle_store = Some(Arc::clone(&store));
+                    cue_cache = Some(data_dir.join("temp").join(CUE_CACHE));
                     let jobs = start_jobs(
                         handle,
                         db,
@@ -3477,6 +3578,7 @@ pub fn run() {
             app.manage::<SharedWork>(work);
             app.manage(LastToolUpdates::default());
             app.manage(Subtitles(subtitle_store));
+            app.manage(CueCache(cue_cache));
             // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.
             app.manage(CueMpv {

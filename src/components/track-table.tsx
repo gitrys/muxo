@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Info,
   Link2,
+  ListOrdered,
   Pencil,
   Play,
   Redo2,
@@ -137,6 +138,8 @@ type TrackTableProps = {
   onSync?: (trackId: number) => void;
   /** Opens the folder of Muxo's working copies of the added subtitles (D96). */
   onOpenWorkingFolder?: () => void;
+  /** Shows the cues of a subtitle track in a dialog (D97). */
+  onViewCues?: (trackId: number) => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -188,6 +191,7 @@ export function TrackTable({
   onExtract,
   onSync,
   onOpenWorkingFolder,
+  onViewCues,
   history,
   onHistory,
   locked = false,
@@ -264,6 +268,7 @@ export function TrackTable({
         onExtract={onExtract && ((mode) => onExtract(p.id, mode))}
         onSync={onSync && (() => onSync(p.id))}
         onOpenWorkingFolder={onOpenWorkingFolder}
+        onViewCues={onViewCues && (() => onViewCues(p.id))}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -594,17 +599,23 @@ function subtitleMenu(
   blocked: string | null,
   onExtract: (mode: ExtractMode) => void,
   onHiRules?: () => void,
+  cues?: CuesEntry,
 ): MenuEntry[] {
+  const item = ({ mode, label, Icon }: (typeof EXTRACT_ITEMS)[number]): MenuEntry => ({
+    kind: "item",
+    key: mode,
+    label,
+    icon: Icon,
+    blocked,
+    onSelect: () => onExtract(mode),
+  });
+  // Adding first, the exports below it (wish of the user, D97).
+  const [add, ...exports] = EXTRACT_ITEMS;
   return [
-    ...EXTRACT_ITEMS.map(({ mode, label, Icon }): MenuEntry => ({
-      kind: "item",
-      key: mode,
-      label,
-      icon: Icon,
-      blocked,
-      onSelect: () => onExtract(mode),
-    })),
-    ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: `${blocked}.` }] : []),
+    ...(add ? [item(add), { kind: "separator" as const, key: "export-line" }] : []),
+    ...exports.map(item),
+    ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: blocked }] : []),
+    ...cuesEntries(cues, blocked),
     ...(onHiRules
       ? [
           { kind: "separator" as const, key: "rules-line" },
@@ -623,10 +634,12 @@ function addedSubtitleMenu(
   blocked: string | null,
   onSync: () => void,
   onOpenWorkingFolder?: () => void,
+  cues?: CuesEntry,
 ): MenuEntry[] {
   return [
     { kind: "item", key: "sync", label: "Sync to audio…", icon: AudioWaveform, blocked, onSelect: onSync },
-    ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: `${blocked}.` }] : []),
+    ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: blocked }] : []),
+    ...cuesEntries(cues, blocked),
     ...(onOpenWorkingFolder
       ? [
           { kind: "separator" as const, key: "folder-line" },
@@ -638,6 +651,24 @@ function addedSubtitleMenu(
             onSelect: onOpenWorkingFolder,
           },
         ]
+      : []),
+  ];
+}
+
+/** "View cues…" of a subtitle track (D97), blocked with the backend's reason. */
+type CuesEntry = { blocked: string | null; onSelect: () => void };
+
+/**
+ * "View cues…" below a line, to check whether Muxo took a track for forced, SDH or commentary
+ * rightly (D97). Its reason is a note only when the menu does not say it already (`shown`).
+ */
+function cuesEntries(cues: CuesEntry | undefined, shown: string | null): MenuEntry[] {
+  if (!cues) return [];
+  return [
+    { kind: "separator", key: "cues-line" },
+    { kind: "item", key: "cues", label: "View cues…", icon: ListOrdered, blocked: cues.blocked, onSelect: cues.onSelect },
+    ...(cues.blocked !== null && cues.blocked !== shown
+      ? [{ kind: "note" as const, key: "cues-why", text: cues.blocked }]
       : []),
   ];
 }
@@ -669,9 +700,9 @@ function TrackMenuButton({ track, entries }: { track: Track_Serialize; entries: 
  * or added as a track, which leaves only Muxo's copy (D96).
  */
 const EXTRACT_ITEMS: { mode: ExtractMode; label: string; Icon: typeof FileDown }[] = [
+  { mode: "addNoHi", label: "Add as track without HI", Icon: FilePlus2 },
   { mode: "srt", label: "Export as SRT…", Icon: FileDown },
   { mode: "noHi", label: "Export as SRT without HI…", Icon: Eraser },
-  { mode: "addNoHi", label: "Add as track without HI", Icon: FilePlus2 },
 ];
 
 type TrackRowProps = {
@@ -705,6 +736,8 @@ type TrackRowProps = {
   onSync?: () => void;
   /** Opens the folder of Muxo's working copies (D96). */
   onOpenWorkingFolder?: () => void;
+  /** Shows the cues of this subtitle track (D97). */
+  onViewCues?: () => void;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -732,6 +765,7 @@ function TrackRow({
   onExtract,
   onSync,
   onOpenWorkingFolder,
+  onViewCues,
   profileName,
   onOpenSource,
   onLink,
@@ -742,14 +776,15 @@ function TrackRow({
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
   const changes = rows.filter((line) => line.changed).map((line) => line.label);
+  const cues: CuesEntry | undefined = onViewCues && { blocked: check?.cuesBlocked ?? null, onSelect: onViewCues };
   // The subtitle's menu, for "⋯" and a right-click on the row (D94); other tracks have none.
   const menu =
     track.kind !== "subtitles"
       ? null
       : !track.external && onExtract
-        ? subtitleMenu(check?.saveBlocked ?? null, onExtract, onLink && (() => onLink("hiRules")))
+        ? subtitleMenu(check?.saveBlocked ?? null, onExtract, onLink && (() => onLink("hiRules")), cues)
         : track.external && onSync
-          ? addedSubtitleMenu(check?.processBlocked ?? null, onSync, onOpenWorkingFolder)
+          ? addedSubtitleMenu(check?.processBlocked ?? null, onSync, onOpenWorkingFolder, cues)
           : null;
 
   return (
@@ -848,7 +883,6 @@ function TrackRow({
                     flag={key}
                     trackId={track.id}
                     kept={proposal.keep}
-                    inFile={track.flags[key]}
                     decision={proposal[key]}
                     onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
                   />
@@ -866,7 +900,6 @@ function TrackRow({
                   trackId={track.id}
                   applicable={carries(track.kind, key)}
                   kept={proposal.keep}
-                  inFile={track.flags[key]}
                   decision={proposal[key]}
                   onSwitch={() => void onChange({ flag: key, value: !proposal[key].value })}
                 />
@@ -1283,9 +1316,8 @@ type FlagCellProps = {
   trackId: number;
   /** False for flags the kind of track cannot carry (e.g. Forced on audio). */
   applicable: boolean;
-  /** A removed track shows its flags as they are in the file, not to be changed. */
+  /** A removed track can be changed too; its tooltip says what that does (D97). */
   kept: boolean;
-  inFile: boolean;
   decision: Decision_Serialize;
   onSwitch: () => void;
 };
@@ -1295,7 +1327,7 @@ type FlagCellProps = {
  * round choice, since a player takes one default track per kind. A dot on its corner if the user
  * set the value (style guide "Flag-Spalten").
  */
-function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch }: FlagCellProps) {
+function FlagCell({ flag, trackId, applicable, kept, decision, onSwitch }: FlagCellProps) {
   if (!applicable) {
     return (
       <span className="text-muted-foreground">
@@ -1305,7 +1337,8 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch 
     );
   }
   const { title } = FLAGS[flag];
-  const on = kept ? decision.value : inFile;
+  // On a removed track the backend gives the file's value or the user's (D97).
+  const on = decision.value;
   const choice = flag === "default";
   return (
     <span className="flex items-center">
@@ -1316,13 +1349,8 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch 
           // Default is chosen per kind but can also be cleared, so a pressed button, not a radio.
           {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
           aria-label={`${title}, track ${trackId}`}
-          disabled={!kept}
           onClick={onSwitch}
-          title={
-            kept
-              ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
-              : `${title} in the file. Keep the track to change its flags.`
-          }
+          title={flagTitle(title, on, kept, decision)}
           className={cn(
             "inline-flex h-4 w-4 shrink-0 items-center justify-center border disabled:opacity-50",
             choice ? "rounded-full" : "rounded-sm",
@@ -1335,7 +1363,7 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch 
           {on && !choice && <Check className="h-3 w-3" aria-hidden />}
           {on && choice && <span className="h-2 w-2 rounded-full bg-primary" aria-hidden />}
         </button>
-        {kept && decision.manual && (
+        {decision.manual && (
           <>
             <span
               className="pointer-events-none absolute -top-1 -right-1 h-2 w-2 rounded-full border-2 border-card bg-primary"
@@ -1350,25 +1378,32 @@ function FlagCell({ flag, trackId, applicable, kept, inFile, decision, onSwitch 
 }
 
 /**
+ * The tooltip of a flag. On a removed track it says what a click does (D97): the flag is kept
+ * for when the track is kept, and Forced, SDH or Commentary may place it in a slot, so it may be
+ * kept by the rules; nothing keeps it by force.
+ */
+function flagTitle(title: string, on: boolean, kept: boolean, decision: Decision_Serialize): string {
+  const state = `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`;
+  return kept
+    ? state
+    : `${state}. The track is removed: a flag you set applies once it is kept; Forced, SDH and Commentary can give it a slot.`;
+}
+
+/**
  * One flag as a word on a button (setting "Words", D42), as in the old app: tinted when on, the dot
  * "set by you" in its corner. Same meaning, title and keys as `FlagCell`.
  */
-function FlagWord({ flag, trackId, kept, inFile, decision, onSwitch }: Omit<FlagCellProps, "applicable">) {
+function FlagWord({ flag, trackId, kept, decision, onSwitch }: Omit<FlagCellProps, "applicable">) {
   const { title, word } = FLAGS[flag];
-  const on = kept ? decision.value : inFile;
+  const on = decision.value;
   const choice = flag === "default";
   return (
     <button
       type="button"
       {...(choice ? { "aria-pressed": on } : { role: "checkbox", "aria-checked": on })}
       aria-label={`${title}, track ${trackId}`}
-      disabled={!kept}
       onClick={onSwitch}
-      title={
-        kept
-          ? `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`
-          : `${title} in the file. Keep the track to change its flags.`
-      }
+      title={flagTitle(title, on, kept, decision)}
       className={cn(
         "relative inline-flex h-6 w-full items-center justify-center rounded-md border px-1 text-2xs font-medium transition-colors disabled:opacity-50",
         FOCUS,
@@ -1378,7 +1413,7 @@ function FlagWord({ flag, trackId, kept, inFile, decision, onSwitch }: Omit<Flag
       )}
     >
       {word}
-      {kept && decision.manual && (
+      {decision.manual && (
         <>
           <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full border-2 border-card bg-primary" aria-hidden />
           <span className="sr-only"> (set by you)</span>

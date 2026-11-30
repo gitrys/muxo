@@ -193,6 +193,12 @@ export const commands = {
 	/**  The cues of the added subtitle `trackId` of `path`, for the cue list (D75). */
 	subtitleCues: (path: string, trackId: number, options?: InvokeOptions) => typedError<CueRow[], AppError>(__TAURI_INVOKE("subtitle_cues", { path, trackId }, options)),
 	/**
+	 *  The cues of subtitle track `trackId` of the listed file `path` (D97): an added subtitle from
+	 *  Muxo's copy at once; a track of the file from the cache, or else read out by a job, which this
+	 *  starts unless one runs already. Refused with the reason for a track that has no cues to show.
+	 */
+	readTrackCues: (path: string, trackId: number, options?: InvokeOptions) => typedError<TrackCues, AppError>(__TAURI_INVOKE("read_track_cues", { path, trackId }, options)),
+	/**
 	 *  What the HI removal with the current rules would change in the added subtitle `trackId` of
 	 *  `path` (D75).
 	 */
@@ -2880,6 +2886,8 @@ export type SubtitleCheck_Deserialize = {
 	processBlocked?: string | null,
 	/**  Why "Save as SRT" cannot take it; `None` when it can. */
 	saveBlocked?: string | null,
+	/**  Why "View cues…" cannot show it (D97); `None` when it can. */
+	cuesBlocked?: string | null,
 };
 
 /**  What one subtitle track allows (D65, D66, D68). */
@@ -2891,6 +2899,8 @@ export type SubtitleCheck_Serialize = {
 	processBlocked: string | null,
 	/**  Why "Save as SRT" cannot take it; `None` when it can. */
 	saveBlocked: string | null,
+	/**  Why "View cues…" cannot show it (D97); `None` when it can. */
+	cuesBlocked: string | null,
 };
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */
@@ -3426,6 +3436,11 @@ export type TrackChanges_Serialize = {
 	/**  The flags of its kind whose value differs, in table order. */
 	flags: TrackFlag[],
 };
+
+/**  The cues of a subtitle track for "View cues…" (D97): there, or being read by a job. */
+export type TrackCues = { kind: "ready"; cues: CueRow[] } | 
+/**  A track of the file is read out by job `job` (the whole file); ask again once it ended. */
+{ kind: "reading"; job: number };
 
 /**
  *  A flag of a track (D39, D89): the one list of which flags a track carries, for the window,

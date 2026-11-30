@@ -1472,3 +1472,23 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Tests: Übernahme nur für neue Filme, auch über einen Neustart (`core/tests/external.rs`); verwaiste Ordner (ebenda); Export genau ans Ziel, ersetzt eine Datei, falsche Ziele abgelehnt, alter Auftrag ohne Ziel, „Add as track“ ohne Datei beim Film und mit leerem Arbeitsordner (`core/tests/extract.rs`); Online-Export und „Add to file“ ohne Datei, Arbeitsordner beim Start weg (`core/tests/subdl.rs`); Meldung je Art (`subtitle-extract.test.ts`).
   - Nicht automatisch testbar: Speichern-Dialog, Menüs und „Open working folder“ in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.
+
+## D97 – Untertitelmenü, Flags an entfernten Spuren, „View cues…“ (Wunsch des Nutzers)
+
+*2026-11-30*
+
+- **Anlass:** Der Nutzer wollte im Menü einer Untertitelspur „Add as track without HI“ oben und die Exporte darunter. An entfernten Spuren ließen sich Sprache und Name ändern, aber kein Flag (Default, Forced, SDH, Commentary, Original). Und er wollte die Cues einer Spur ansehen, auch einer entfernten, um zu prüfen, ob Muxo sie richtig als Forced, SDH oder Commentary eingeordnet hat.
+- **Entscheidung (mit dem Nutzer):**
+  - **Menü:** „Add as track without HI“ zuerst, nach einer Linie „Export as SRT…“ und „Export as SRT without HI…“, dann „View cues…“, zuletzt die Regeln für „without HI“. Bei einer hinzugefügten Spur „Sync to audio…“, „View cues…“, „Open working folder“.
+  - **Flags an entfernten Spuren:** klickbar wie an behaltenen. Ein Klick speichert nur das Flag, **kein automatisches Keep**; danach rechnen die Regeln neu. Forced, SDH und Commentary entscheiden bei Untertiteln die Art (vor Datei-Flag und Stichwörtern) und können der Spur so einen Platz im Profil geben, dann bleibt sie; Default, Original und Enabled ändern die Einordnung nicht. Entfernte Spuren zeigen die Entscheidungswerte samt Punkt „set by you“ (`TrackProposal::unchanged` zeigt die von Hand gesetzten Flags statt nur die der Datei); der Tooltip sagt, dass ein Flag erst mit dem Behalten wirkt.
+  - **„View cues…“** für jede Untertitelspur, auch entfernte, über den Command `read_track_cues`:
+    - Hinzugefügte Spur: sofort aus Muxos Arbeitskopie gelesen.
+    - Spur der Datei: ffmpeg muss die ganze Datei lesen, deshalb als Auftrag `subtitle-cues` (`core/src/track_cues.rs`) mit Stand und „Cancel“, wie „Export as SRT“ über `extract::extract`. Das SRT landet im Zwischenspeicher `temp/subtitle-cues/`, benannt nach Pfad, Spur, Größe und Änderungszeit der Datei; eine geänderte Datei wird also neu gelesen. Der Start leert den Ordner. Läuft für die Spur schon ein Auftrag, wird er nicht doppelt angelegt.
+    - Gesperrt mit Grund (`SubtitleCheck.cuesBlocked`): Bild-Untertitel, hinzugefügte Nicht-SRT, fehlende Kopie.
+    - Anzeige: Dialog mit Nummer, Zeit, Text und Filter (`cues-dialog.tsx`); er beobachtet den Auftrag über die Jobliste und liest nach dem Ende aus dem Zwischenspeicher.
+  - Nebenbei: Die Notiz unter einem gesperrten Menüeintrag hängte an den Grund einen zweiten Punkt an („…text..“, seit D94); jetzt steht der Grund unverändert.
+- **Bekanntes Verhalten:** Ein von Hand gesetzter Default bleibt je Art exklusiv (`edits.change`). Default an einer entfernten Spur nimmt also einen von Hand gesetzten Default einer anderen Spur derselben Art weg, wie an behaltenen Spuren.
+- **Nicht gewählt:** Keep beim Klick auf ein Flag automatisch setzen (der Nutzer will die Einordnung der Regeln sehen); die Cues einer Spur der Datei ohne Auftrag lesen (blockiert bei großen Dateien minutenlang ohne Abbruch); den Zwischenspeicher über Neustarts behalten (wächst unbemerkt).
+- **Folgen:**
+  - Tests: Flag an entfernter Spur gibt Platz bzw. bleibt entfernt, Anzeige „set by you“ (`proposal.rs`); Auftrag liest wie der Export, Zwischenspeicher, Leeren, geänderte Datei, Sperrgründe, `recover` (`core/tests/track_cues.rs`); `cuesBlocked` in den Spur-Angaben (`library/facts.rs`).
+  - Nicht automatisch testbar: Menüs, Flag-Klicks und der Dialog in der laufenden App; Prüfschritte in `docs/e2e-pending.md`.
