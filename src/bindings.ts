@@ -118,10 +118,11 @@ export const commands = {
 	/**  How many of the main HI rules `rules` has on (the chip in the Subtitles tab, D93). */
 	hiRuleCount: (rules: HiRules_Deserialize, options?: InvokeOptions) => typedError<HiRuleCount, AppError>(__TAURI_INVOKE("hi_rule_count", { rules }, options)),
 	/**
-	 *  Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
-	 *  window; Muxo does not wait for it.
+	 *  Plays the listed file `path` of the request in mpv with its subtitle track `trackId` (D64)
+	 *  and the audio track `audioTrackId` (D100; none: the file's default), in mpv's own window; Muxo
+	 *  does not wait for it.
 	 */
-	playWithSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_with_subtitle", { path, trackId }, options)),
+	playWithSubtitle: (request: PlayRequest_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_with_subtitle", { request }, options)),
 	/**
 	 *  Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
 	 *  picks another place: next to the video, under a free name (D96). The save dialog starts there.
@@ -209,10 +210,11 @@ export const commands = {
 	 */
 	hiChangeCounts: (items: TrackRef[], options?: InvokeOptions) => typedError<(number | null)[], AppError>(__TAURI_INVOKE("hi_change_counts", { items }, options)),
 	/**
-	 *  Plays `path` with its subtitle track `trackId` from `startMs` on (D75, the cue list): in the
-	 *  mpv Muxo started for it if that still shows it, else in a new one.
+	 *  Plays the request's `path` with its subtitle track `trackId` and the audio track
+	 *  `audioTrackId` (D100; none: the file's default) from `startMs` on (D75, the cue list): in the mpv Muxo started for it if
+	 *  that still shows them, else in a new one.
 	 */
-	playSubtitleAt: (path: string, trackId: number, startMs: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_subtitle_at", { path, trackId, startMs }, options)),
+	playSubtitleAt: (request: PlayRequest_Deserialize, startMs: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_subtitle_at", { request, startMs }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -2009,6 +2011,34 @@ export type PathActions_Deserialize = {
 export type PathActions_Serialize = {
 	path: string,
 	actions: FileActions_Serialize,
+};
+
+/**
+ *  What the window asks to play (D64, D75, D100): the listed file, its subtitle track and the
+ *  audio track.
+ */
+export type PlayRequest = PlayRequest_Serialize | PlayRequest_Deserialize;
+
+/**
+ *  What the window asks to play (D64, D75, D100): the listed file, its subtitle track and the
+ *  audio track.
+ */
+export type PlayRequest_Deserialize = {
+	path: string,
+	trackId: number,
+	/**  `None`: mpv's own choice, the file's default audio track. */
+	audioTrackId?: number | null,
+};
+
+/**
+ *  What the window asks to play (D64, D75, D100): the listed file, its subtitle track and the
+ *  audio track.
+ */
+export type PlayRequest_Serialize = {
+	path: string,
+	trackId: number,
+	/**  `None`: mpv's own choice, the file's default audio track. */
+	audioTrackId: number | null,
 };
 
 /**  What became of one request: its job, or why it was not queued. */

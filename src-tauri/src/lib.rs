@@ -939,17 +939,22 @@ fn set_playback_speed(settings: State<'_, SharedSettings>, speed: f64) -> Result
     lock_settings(&settings).set_playback_speed(speed)
 }
 
-/// Plays the listed file `path` in mpv with its subtitle track `trackId` (D64), in mpv's own
-/// window; Muxo does not wait for it.
+/// Plays the listed file `path` of the request in mpv with its subtitle track `trackId` (D64)
+/// and the audio track `audioTrackId` (D100; none: the file's default), in mpv's own window; Muxo
+/// does not wait for it.
 #[tauri::command]
 #[specta::specta]
 fn play_with_subtitle(
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
     tools: State<'_, SharedTools>,
-    path: String,
-    track_id: u32,
+    request: preview::PlayRequest,
 ) -> Result<(), AppError> {
+    let preview::PlayRequest {
+        path,
+        track_id,
+        audio_track_id,
+    } = request;
     let (mpv, _) = tools.mpv().ok_or_else(|| {
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
@@ -969,7 +974,14 @@ fn play_with_subtitle(
         }
     };
     let speed = lock_settings(&settings).playback_speed();
-    preview::play(&mpv, Path::new(&path), &tracks, track_id, speed)
+    preview::play(
+        &mpv,
+        Path::new(&path),
+        &tracks,
+        track_id,
+        audio_track_id,
+        speed,
+    )
 }
 
 /// The mpv the cue list controls (D75): its channel and what it was started with.
@@ -1162,8 +1174,9 @@ async fn hi_change_counts(
     .await
 }
 
-/// Plays `path` with its subtitle track `trackId` from `startMs` on (D75, the cue list): in the
-/// mpv Muxo started for it if that still shows it, else in a new one.
+/// Plays the request's `path` with its subtitle track `trackId` and the audio track
+/// `audioTrackId` (D100; none: the file's default) from `startMs` on (D75, the cue list): in the mpv Muxo started for it if
+/// that still shows them, else in a new one.
 #[tauri::command]
 #[specta::specta]
 fn play_subtitle_at(
@@ -1171,10 +1184,14 @@ fn play_subtitle_at(
     settings: State<'_, SharedSettings>,
     tools: State<'_, SharedTools>,
     cue_mpv: State<'_, CueMpv>,
-    path: String,
-    track_id: u32,
+    request: preview::PlayRequest,
     start_ms: u32,
 ) -> Result<(), AppError> {
+    let preview::PlayRequest {
+        path,
+        track_id,
+        audio_track_id,
+    } = request;
     let (mpv, _) = tools.mpv().ok_or_else(|| {
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
@@ -1204,6 +1221,7 @@ fn play_subtitle_at(
             video: Path::new(&path),
             tracks: &tracks,
             track_id,
+            audio_id: audio_track_id,
             speed,
             start_ms: u64::from(start_ms),
         },

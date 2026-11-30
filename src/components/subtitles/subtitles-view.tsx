@@ -177,7 +177,8 @@ function HiPreviewButton({
 export type SubtitlesViewActions = {
   /** Opens the dialog that assigns subtitle files to videos. */
   assign: (subtitles: string[]) => void;
-  play: (path: string, trackId: number) => void;
+  /** mpv with the subtitle and the audio track of the row (column "Audio", D100). */
+  play: (path: string, trackId: number, audioTrackId: number | null) => void;
   /** Main tab, the file, the track. */
   showInMain: (path: string, trackId: number) => void;
   /** The folder of Muxo's working copies of the video's added subtitles (D96). */
@@ -372,7 +373,7 @@ export function SubtitlesView({
             label: "Play in mpv",
             icon: Tv,
             disabled: row.missing,
-            onSelect: () => actions.play(row.path, row.trackId),
+            onSelect: () => actions.play(row.path, row.trackId, rowAudio(fileOf.get(row.path), intentOf(row.key))),
           },
       {
         kind: "item",
@@ -533,7 +534,9 @@ export function SubtitlesView({
                       </th>
                       <th className={HEAD}>Subtitle</th>
                       <th className={HEAD}>Video</th>
-                      <th className={HEAD}>Audio for sync</th>
+                      <th className={HEAD} title="Used for the sync and for playing in mpv">
+                        Audio
+                      </th>
                       <th className={HEAD}>
                         <span className="flex items-center gap-1.5">
                           <TriBox
@@ -774,6 +777,7 @@ export function SubtitlesView({
           <CuePanel
             key={cuesRow?.key ?? ""}
             row={cuesRow}
+            audio={cuesRow === null ? null : rowAudio(fileOf.get(cuesRow.path), intentOf(cuesRow.key))}
             version={cuesRow === null ? "" : versionOf(cuesRow)}
             playBlocked={playBlocked}
             onHide={() => batch.setCuesOpen(false)}

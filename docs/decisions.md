@@ -1519,3 +1519,14 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Einstellung:** Settings › Appearance › Motion „Animate changes“, Standard an (`Appearance.animations`, ohne Feld gespeichert: an). Meldet das System „weniger Bewegung“ (`prefers-reduced-motion`, unter Windows „Animationseffekte“ aus), bewegt sich auch bei eingeschaltetem Schalter nichts.
 - **Nicht gewählt:** `framer-motion` (große Abhängigkeit; der Wechsel zwischen den Gruppen bräuchte dort ohnehin `layoutId`); Ausblenden verschwindender Zeilen (sie müssten eine Weile weiterleben, wenig Nutzen); die Dateiliste (sortiert nach Name und Gruppe, springt bei Änderungen nicht).
 - **Folgen:** `rowShifts` hat Vitest-Tests (`src/lib/row-motion.test.ts`); ob die Bewegung in der App flüssig aussieht, prüft nur der Test in der laufenden App (`docs/e2e-pending.md`).
+
+## D100 – Eine Audiospur für Sync und Abspielen im Untertitel-Tab (Beobachtung des Nutzers)
+
+*2026-11-30*
+
+- **Anlass:** Im Untertitel-Tab spielte „Play in mpv“ (Rechtsklick) und der Play-Knopf der Cue-Liste immer die deutsche Audiospur, egal welche in „Audio for sync“ gewählt war. Ursache: Muxo gab mpv nur `--sid`, nie `--aid`; mpv nahm die Standardspur der Datei.
+- **Entscheidung:**
+  - **Backend:** `preview::play` und `play_at` nehmen eine optionale Audiospur; `audio_choice` gibt mpvs `--aid` (Platz unter den eigenen Audiospuren der Datei in Dateireihenfolge, wie `--sid` bei den Untertiteln; dieselbe Zählung wie „Audio track N“ in der Auswahl). Ohne Wahl kein `--aid`, mpv nimmt die Standardspur wie bisher. Eine ID, die keine Audiospur der Datei ist, startet nichts (`InvalidInput`). Die Commands `play_with_subtitle` und `play_subtitle_at` nehmen dafür ein `PlayRequest` (Datei, Untertitel, Audiospur; wie `SyncRequest`, sonst hätte `play_subtitle_at` mehr Parameter, als Clippy erlaubt). Der Cue-Player merkt sich die Audiospur (`Shown.audio_id`): eine andere Spur startet ihn an der Cue neu, statt im alten Fenster nur zu springen.
+  - **Untertitel-Tab:** Die Spalte heißt „Audio“ (Tooltip „Used for the sync and for playing in mpv“); „Play in mpv“ und die Cue-Liste spielen mit der Audiospur der Zeile (Wahl des Nutzers, sonst `facts.syncAudio`, `rowAudio`).
+  - **Main-Tab:** „Play“ in der Meldung nach einem Sync spielt mit der Audiospur, gegen die gesynct wurde. Der Play-Knopf der Spurtabelle bleibt ohne Audiospur (dort gibt es keine Wahl): mpv nimmt die Standardspur der Datei.
+- **Folgen:** Test `the_chosen_audio_track_gets_its_place_among_the_audio_tracks` (`core/tests/preview.rs`, `test-en-movie.mkv` mit EN/DE/FR) schlägt ohne `--aid` fehl. Ob mpv die Spur wirklich spielt, prüft der Test in der App (`docs/e2e-pending.md`).

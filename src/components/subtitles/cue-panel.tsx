@@ -41,11 +41,14 @@ export function CueRail({ onShow }: { onShow: () => void }) {
  */
 export function CuePanel({
   row,
+  audio,
   version,
   playBlocked,
   onHide,
 }: {
   row: BatchRow | null;
+  /** The audio track of the row (column "Audio", D100); null: the file's default. */
+  audio: number | null;
   version: string;
   /** Why playing does not work (mpv missing), else null. */
   playBlocked: string | null;
@@ -87,7 +90,7 @@ export function CuePanel({
     if (row === null || playBlocked !== null) return;
     setError(null);
     void commands
-      .playSubtitleAt(row.path, row.trackId, cue.startMs)
+      .playSubtitleAt({ path: row.path, trackId: row.trackId, audioTrackId: audio }, cue.startMs)
       .then((result) => result.status === "error" && setError(result.error.message))
       .catch((e: unknown) => setError(`mpv could not be started: ${String(e)}`));
   }

@@ -89,6 +89,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
     let shown = preview::Shown {
         video: film.clone(),
         track_id: subtitle.id,
+        audio_id: None,
     };
     let now = preview::play_at(
         &PathBuf::from("no-mpv-must-start"),
@@ -96,6 +97,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
             video: &film,
             tracks: &tracks,
             track_id: subtitle.id,
+            audio_id: None,
             speed: 1.0,
             start_ms: 1200,
         },

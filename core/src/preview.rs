@@ -6,7 +6,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
+use specta::Type;
 
 use crate::AppError;
 use crate::mkvmerge::{Track, TrackKind};
@@ -17,6 +19,17 @@ pub const MIN_SPEED: f64 = 0.25;
 pub const MAX_SPEED: f64 = 4.0;
 /// mpv's window, as in the old app.
 const GEOMETRY: &str = "960x540";
+
+/// What the window asks to play (D64, D75, D100): the listed file, its subtitle track and the
+/// audio track.
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayRequest {
+    pub path: String,
+    pub track_id: u32,
+    /// `None`: mpv's own choice, the file's default audio track.
+    pub audio_track_id: Option<u32>,
+}
 
 /// Which subtitle mpv shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +76,30 @@ pub fn subtitle_choice(tracks: &[Track], id: u32) -> Result<SubtitleChoice, AppE
     }
 }
 
+/// mpv's `--aid` for the audio track `id` of `tracks`: its 1-based place among the file's own
+/// audio tracks in file order, as mpv counts them (D100).
+pub fn audio_choice(tracks: &[Track], id: u32) -> Result<usize, AppError> {
+    let track = tracks
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| AppError::InvalidState(format!("The file has no track {id}.")))?;
+    if track.kind != TrackKind::Audio || !track.is_own() {
+        return Err(AppError::InvalidInput(format!(
+            "Track {id} is no audio track of the file."
+        )));
+    }
+    let mut own: Vec<u32> = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio && t.is_own())
+        .map(|t| t.id)
+        .collect();
+    own.sort_unstable();
+    own.iter()
+        .position(|other| *other == id)
+        .map(|place| place + 1)
+        .ok_or_else(|| AppError::Internal(format!("Track {id} is not among the audio tracks.")))
+}
+
 /// The speed for mpv: the setting within [`MIN_SPEED`] and [`MAX_SPEED`], else normal speed.
 pub fn checked_speed(speed: f64) -> Result<f64, AppError> {
     if speed.is_finite() && (MIN_SPEED..=MAX_SPEED).contains(&speed) {
@@ -74,9 +111,15 @@ pub fn checked_speed(speed: f64) -> Result<f64, AppError> {
     }
 }
 
-/// mpv's arguments: its own window at once and kept open at the end, the subtitle, the speed
+/// mpv's arguments: its own window at once and kept open at the end, the subtitle, the audio
+/// track if one is chosen (`--aid`, D100; else mpv's own choice, the file's default), the speed
 /// unless normal, and the file after `--`, so no file name is read as an option.
-pub fn mpv_args(video: &Path, subtitle: &SubtitleChoice, speed: f64) -> Vec<OsString> {
+pub fn mpv_args(
+    video: &Path,
+    subtitle: &SubtitleChoice,
+    aid: Option<usize>,
+    speed: f64,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "--force-window=immediate".into(),
         "--keep-open=yes".into(),
@@ -94,21 +137,27 @@ pub fn mpv_args(video: &Path, subtitle: &SubtitleChoice, speed: f64) -> Vec<OsSt
             args.push(format!("--sid={sid}").into());
         }
     }
+    if let Some(aid) = aid {
+        args.push(format!("--aid={aid}").into());
+    }
     args.push("--".into());
     args.push(video.as_os_str().to_owned());
     args
 }
 
-/// Starts mpv with `video` and its subtitle track `id` (D64).
+/// Starts mpv with `video`, its subtitle track `id` (D64) and the audio track `audio_id`, if
+/// one is chosen (D100).
 pub fn play(
     mpv: &Path,
     video: &Path,
     tracks: &[Track],
     id: u32,
+    audio_id: Option<u32>,
     speed: f64,
 ) -> Result<(), AppError> {
     let subtitle = checked_choice(video, tracks, id)?;
-    platform::spawn_detached(mpv, mpv_args(video, &subtitle, checked_speed(speed)?))
+    let aid = audio_id.map(|a| audio_choice(tracks, a)).transpose()?;
+    platform::spawn_detached(mpv, mpv_args(video, &subtitle, aid, checked_speed(speed)?))
 }
 
 /// The subtitle for mpv, once the video and the copy of an added subtitle are there.
@@ -130,11 +179,13 @@ fn checked_choice(video: &Path, tracks: &[Track], id: u32) -> Result<SubtitleCho
 
 // --- The controlled mpv of the cue list (D75) ---------------------------------------------------
 
-/// What Muxo's controlled mpv was started with: the file and its subtitle track.
+/// What Muxo's controlled mpv was started with: the file, its subtitle track and the audio track
+/// (none: mpv's own choice).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub video: PathBuf,
     pub track_id: u32,
+    pub audio_id: Option<u32>,
 }
 
 /// The channel of Muxo's controlled mpv: one per running Muxo.
@@ -147,11 +198,12 @@ pub fn ipc_path(temp_dir: &Path) -> PathBuf {
 pub fn mpv_args_at(
     video: &Path,
     subtitle: &SubtitleChoice,
+    aid: Option<usize>,
     speed: f64,
     start_ms: u64,
     ipc: &Path,
 ) -> Vec<OsString> {
-    let mut args = mpv_args(video, subtitle, speed);
+    let mut args = mpv_args(video, subtitle, aid, speed);
     // The last two are "--" and the file.
     let at = args.len().saturating_sub(2);
     let mut server = OsString::from("--input-ipc-server=");
@@ -167,20 +219,22 @@ fn seconds(ms: u64) -> f64 {
     ms as f64 / 1000.0
 }
 
-/// What [`play_at`] plays: the file with its tracks, the subtitle track, the speed and where.
+/// What [`play_at`] plays: the file with its tracks, the subtitle and the audio track (none:
+/// mpv's own choice), the speed and where.
 #[derive(Debug, Clone, Copy)]
 pub struct PlayAt<'a> {
     pub video: &'a Path,
     pub tracks: &'a [Track],
     pub track_id: u32,
+    pub audio_id: Option<u32>,
     pub speed: f64,
     pub start_ms: u64,
 }
 
 /// Plays `video` with its subtitle track `id` from `start_ms` on (D75, the cue list): if the mpv
-/// Muxo started (`shown`, listening at `ipc`) still shows this file and track, it jumps there and
-/// plays; else that mpv is closed, so one window stays, and a new one starts at the cue. Returns
-/// what mpv shows now.
+/// Muxo started (`shown`, listening at `ipc`) still shows this file, track and audio track, it
+/// jumps there and plays; else that mpv is closed, so one window stays, and a new one starts at
+/// the cue. Returns what mpv shows now.
 pub fn play_at(
     mpv: &Path,
     request: &PlayAt<'_>,
@@ -191,14 +245,17 @@ pub fn play_at(
         video,
         tracks,
         track_id: id,
+        audio_id,
         speed,
         start_ms,
     } = *request;
     let subtitle = checked_choice(video, tracks, id)?;
+    let aid = audio_id.map(|a| audio_choice(tracks, a)).transpose()?;
     let speed = checked_speed(speed)?;
     let now = Shown {
         video: video.to_path_buf(),
         track_id: id,
+        audio_id,
     };
     let listening = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]);
     let same_file =
@@ -214,7 +271,10 @@ pub fn play_at(
     if matches!(listening, Ok(Some(_)) | Err(_)) {
         close(ipc);
     }
-    platform::spawn_detached(mpv, mpv_args_at(video, &subtitle, speed, start_ms, ipc))?;
+    platform::spawn_detached(
+        mpv,
+        mpv_args_at(video, &subtitle, aid, speed, start_ms, ipc),
+    )?;
     Ok(now)
 }
 

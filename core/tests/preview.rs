@@ -110,7 +110,7 @@ fn an_added_subtitle_is_given_as_file_after_the_own_ones() {
 #[test]
 fn mpv_gets_its_window_the_subtitle_the_speed_and_the_file_last() {
     let video = fixture("movies/test-subtitle-types.mkv");
-    let args = preview::mpv_args(&video, &SubtitleChoice::Embedded { sid: 3 }, 1.0);
+    let args = preview::mpv_args(&video, &SubtitleChoice::Embedded { sid: 3 }, None, 1.0);
     let expected: Vec<OsString> = [
         "--force-window=immediate",
         "--keep-open=yes",
@@ -131,6 +131,7 @@ fn mpv_gets_its_window_the_subtitle_the_speed_and_the_file_last() {
             path: copy.clone(),
             sid: 11,
         },
+        None,
         1.5,
     );
     let mut sub_file = OsString::from("--sub-file=");
@@ -150,6 +151,7 @@ fn the_controlled_mpv_starts_at_the_cue_and_listens() {
     let args = preview::mpv_args_at(
         &video,
         &SubtitleChoice::Embedded { sid: 2 },
+        None,
         1.0,
         83_250,
         &ipc,
@@ -162,6 +164,68 @@ fn the_controlled_mpv_starts_at_the_cue_and_listens() {
     assert_eq!(args[n - 3], server);
     assert_eq!(args[n - 2], OsString::from("--"));
     assert_eq!(args[n - 1], video.into_os_string());
+}
+
+#[test]
+fn the_chosen_audio_track_gets_its_place_among_the_audio_tracks() {
+    // As mpv lists them: --aid counts the audio tracks from 1 in file order (D100). The fixture
+    // has English, German and French audio; the German one is the second.
+    let tracks = tracks_of("movies/test-en-movie.mkv");
+    let audio: Vec<&Track> = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
+        .collect();
+    assert_eq!(
+        audio
+            .iter()
+            .map(|t| t.language.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("eng"), Some("ger"), Some("fre")]
+    );
+    assert!(audio[0].id > 0, "the video track comes before them");
+    for (place, track) in audio.iter().enumerate() {
+        assert_eq!(preview::audio_choice(&tracks, track.id).unwrap(), place + 1);
+    }
+    let subtitle = tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitles)
+        .unwrap();
+    assert!(matches!(
+        preview::audio_choice(&tracks, subtitle.id),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        preview::audio_choice(&tracks, 999),
+        Err(AppError::InvalidState(_))
+    ));
+
+    // mpv gets it before the file; without a choice it picks the file's default itself.
+    let video = fixture("movies/test-en-movie.mkv");
+    let subtitle = SubtitleChoice::Embedded { sid: 1 };
+    let args = preview::mpv_args(&video, &subtitle, Some(2), 1.0);
+    assert!(args.contains(&OsString::from("--aid=2")));
+    assert_eq!(args[args.len() - 2], OsString::from("--"));
+    let args = preview::mpv_args(&video, &subtitle, None, 1.0);
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.to_string_lossy().starts_with("--aid"))
+    );
+    let ipc = PathBuf::from("muxo-mpv-test");
+    let args = preview::mpv_args_at(&video, &subtitle, Some(3), 1.0, 0, &ipc);
+    assert!(args.contains(&OsString::from("--aid=3")));
+
+    // A wrong audio track starts nothing.
+    let no_mpv = repo_root().join("no-such-mpv");
+    let subtitle = tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitles)
+        .unwrap()
+        .id;
+    assert!(matches!(
+        preview::play(&no_mpv, &video, &tracks, subtitle, Some(subtitle), 1.0),
+        Err(AppError::InvalidInput(_))
+    ));
 }
 
 #[test]
@@ -187,7 +251,14 @@ fn nothing_starts_for_a_missing_file_or_a_wrong_track() {
     // The program is never reached: the checks come first.
     let no_mpv = repo_root().join("no-such-mpv");
     assert!(matches!(
-        preview::play(&no_mpv, &fixture("movies/gone.mkv"), &tracks, subtitle, 1.0),
+        preview::play(
+            &no_mpv,
+            &fixture("movies/gone.mkv"),
+            &tracks,
+            subtitle,
+            None,
+            1.0
+        ),
         Err(AppError::Io(_))
     ));
     let video = fixture("movies/test-subtitle-types.mkv");
@@ -197,21 +268,21 @@ fn nothing_starts_for_a_missing_file_or_a_wrong_track() {
         .unwrap()
         .id;
     assert!(matches!(
-        preview::play(&no_mpv, &video, &tracks, audio, 1.0),
+        preview::play(&no_mpv, &video, &tracks, audio, None, 1.0),
         Err(AppError::InvalidInput(_))
     ));
     let added = with_added(tracks.clone(), &repo_root().join("gone.srt"), false);
     assert!(matches!(
-        preview::play(&no_mpv, &video, &added, 1000, 1.0),
+        preview::play(&no_mpv, &video, &added, 1000, None, 1.0),
         Err(AppError::InvalidState(_))
     ));
     assert!(matches!(
-        preview::play(&no_mpv, &video, &tracks, subtitle, 9.0),
+        preview::play(&no_mpv, &video, &tracks, subtitle, None, 9.0),
         Err(AppError::InvalidInput(_))
     ));
     // A program that cannot be started is reported, not ignored.
     assert!(matches!(
-        preview::play(&no_mpv, &video, &tracks, subtitle, 1.0),
+        preview::play(&no_mpv, &video, &tracks, subtitle, None, 1.0),
         Err(AppError::ToolFailed(_))
     ));
 }

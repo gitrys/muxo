@@ -276,11 +276,14 @@ export function useLibrary() {
     }
   }, []);
 
-  /** Plays `path` with its subtitle track `trackId` in mpv (D64); a failure goes to the error line. */
-  const playWithSubtitle = useCallback(async (path: string, trackId: number) => {
+  /**
+   * Plays `path` with its subtitle track `trackId` in mpv (D64) and the audio track
+   * `audioTrackId` (D100; null: the file's default); a failure goes to the error line.
+   */
+  const playWithSubtitle = useCallback(async (path: string, trackId: number, audioTrackId: number | null = null) => {
     setError(null);
     try {
-      const result = await commands.playWithSubtitle(path, trackId);
+      const result = await commands.playWithSubtitle({ path, trackId, audioTrackId });
       if (result.status === "error") setError(result.error.message);
     } catch (e: unknown) {
       setError(`mpv could not be started: ${String(e)}`);

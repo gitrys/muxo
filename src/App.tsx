@@ -181,7 +181,10 @@ export default function App() {
   const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
   // The file whose mkvmerge command is shown (dry run, D90).
   const [commandFor, setCommandFor] = useState<string | null>(null);
-  const rememberSync = useSubtitleSynced(jobs.jobs, (path, trackId) => void library.playWithSubtitle(path, trackId));
+  const rememberSync = useSubtitleSynced(
+    jobs.jobs,
+    (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
+  );
   const syncFile = syncFor === null ? null : (files.find((f) => f.path === syncFor.path) ?? null);
   const syncTrack =
     syncFile?.status.status === "ready" && syncFor !== null
@@ -626,7 +629,7 @@ export default function App() {
                 const target = syncFor;
                 setSyncFor(null);
                 void library.syncSubtitle(target.path, target.trackId, audioTrackId, engine).then((id) => {
-                  if (id !== null) rememberSync(id, target.path, target.trackId);
+                  if (id !== null) rememberSync(id, target.path, target.trackId, audioTrackId);
                 });
               }}
             />
@@ -732,7 +735,7 @@ export default function App() {
               // Links out of the tab lead back to it (D80 addendum).
               actions={{
                 assign: setAssigning,
-                play: (path, trackId) => void library.playWithSubtitle(path, trackId),
+                play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
                 // Only shows the track; its row stays closed (unlike the way back from a link).
                 showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
                 openWorkingFolder: (path) => void library.openWorkingFolder(path),
