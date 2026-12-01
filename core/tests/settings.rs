@@ -533,6 +533,19 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
         "open on Sync after a restart"
     );
     assert_eq!(Settings::in_memory().subtitle_tools(), closed);
+
+    // "Manual sync" (D104) is kept the same way.
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let on_manual = SubtitleTools {
+        open: true,
+        tab: SubtitleToolsTab::Manual,
+    };
+    assert_eq!(settings.set_subtitle_tools(on_manual).unwrap(), on_manual);
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().subtitle_tools(),
+        on_manual
+    );
 }
 
 #[test]

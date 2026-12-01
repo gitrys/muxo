@@ -664,3 +664,52 @@ fn a_subtitle_added_before_is_restored_from_the_users_file_while_it_is_there() {
     external::remove_copy(&before);
     assert!(!copy.exists() && !backup.exists());
 }
+
+/// "Shift" by hand (D104): the copy moves, as UTF-8, counts as changed, and "Restore original"
+/// brings it back; a preview for mpv goes to its own file and leaves the copy alone.
+#[test]
+fn a_shift_by_hand_changes_the_copy_and_restore_undoes_it() {
+    use muxo_core::retime::{self, Retime};
+    let setup = setup("external-retime");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+    let first = french(&library, &setup);
+    let copy = copy_path(&first);
+    let charset = first.track.external.as_ref().unwrap().charset.clone();
+
+    // The preview: its own file, moved; the copy as it was.
+    let preview = setup.data.join("temp/subtitle-preview/film.srt");
+    retime::write_preview(
+        &copy,
+        charset.as_deref(),
+        Retime::Shift { ms: 1500 },
+        &preview,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&preview).unwrap(),
+        "1\n00:00:02,500 --> 00:00:03,500\nGrüße aus Köln\n"
+    );
+    assert_eq!(fs::read(&copy).unwrap(), SRT_FR_1252);
+
+    // Applied: the copy moves (earlier, stopping at 0), is UTF-8 and counts as changed.
+    let cues = retime::retime_copy(&copy, charset.as_deref(), Retime::Shift { ms: -1500 }).unwrap();
+    assert_eq!(cues, 1);
+    library::lock(&library)
+        .external_synced(&setup.key, first.id, cues)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&copy).unwrap(),
+        "1\n00:00:00,000 --> 00:00:00,500\nGrüße aus Köln\n"
+    );
+    assert_eq!(restore_reason(&library, &setup, first.id), None);
+
+    let restored = external::restore(&added_subtitle(&library, &setup, first.id), None).unwrap();
+    library::lock(&library)
+        .external_restored(&setup.key, first.id, restored)
+        .unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), SRT_FR_1252);
+    assert_eq!(added_subtitle(&library, &setup, first.id), first);
+}

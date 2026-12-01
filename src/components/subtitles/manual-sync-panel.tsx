@@ -1,0 +1,271 @@
+import { useEffect, useState, type KeyboardEvent } from "react";
+import { CircleAlert, RotateCcw, Tv } from "lucide-react";
+import { commands, type CueRow } from "@/bindings";
+import { Button } from "@/components/ui/button";
+import { messageOf, unwrap } from "@/lib/backend";
+import { parseShift, shiftSamples, shiftText } from "@/lib/manual-sync";
+import type { BatchRow } from "@/lib/subtitle-batch";
+import { showToast } from "@/lib/toasts";
+import { cn } from "@/lib/utils";
+
+/** How long the shift has to stay still before mpv's preview follows it. */
+const PREVIEW_DELAY_MS = 300;
+/** "Show in mpv" starts this long before the line it shows, to hear it come. */
+const LEAD_IN_MS = 2000;
+const HEADING = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
+const STEPS = [
+  { label: "−1 s", ms: -1000 },
+  { label: "−0.1 s", ms: -100 },
+  { label: "+0.1 s", ms: 100 },
+  { label: "+1 s", ms: 1000 },
+] as const;
+
+/**
+ * "Manual sync" in the tools panel of the Subtitles tab (D104), mode "Shift": every line of the
+ * current row's subtitle earlier or later by the same time. mpv shows a preview of it live, Muxo's
+ * copy changes only on "Apply shift", and "Restore original" (D103) undoes that. Mounted per row
+ * (`key`), so a shift never carries over to another subtitle.
+ */
+export function ManualSyncPanel({
+  row,
+  audio,
+  audioLabel,
+  blocked,
+  playBlocked,
+  onShowMpvTools,
+}: {
+  row: BatchRow | null;
+  /** The audio track of the row (column "Audio", D100). */
+  audio: number | null;
+  audioLabel: string | null;
+  /** Why the row's subtitle cannot be moved now (no SRT, busy, in a remux); null when it can. */
+  blocked: string | null;
+  /** Why mpv cannot play (missing); null when it can. */
+  playBlocked: string | null;
+  onShowMpvTools: () => void;
+}) {
+  const [offset, setOffset] = useState(0);
+  // The field's text while it is typed in; null shows the shift.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [cues, setCues] = useState<CueRow[] | null>(null);
+  // Read again after "Apply shift": the copy changed.
+  const [version, setVersion] = useState(0);
+  const [mpvShowing, setMpvShowing] = useState(false);
+  const [mpvNote, setMpvNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const path = row?.path ?? null;
+  const trackId = row?.trackId ?? null;
+
+  useEffect(() => {
+    if (path === null || trackId === null) return;
+    let active = true;
+    void unwrap(() => commands.readTrackCues(path, trackId), "The cues could not be read")
+      .then((read) => {
+        if (active) setCues(read.kind === "ready" ? read.cues : []);
+      })
+      .catch((e: unknown) => {
+        if (active) setError(messageOf(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [path, trackId, version]);
+
+  // mpv's preview follows the shift once it stays still for a moment.
+  useEffect(() => {
+    if (!mpvShowing || path === null || trackId === null) return;
+    const timer = window.setTimeout(() => {
+      void unwrap(() => commands.mpvPreview(path, trackId, { kind: "shift", ms: offset }), "The preview failed")
+        .then((shown) => {
+          if (!shown) {
+            setMpvShowing(false);
+            setMpvNote("mpv shows something else or was closed; “Show in mpv” opens the preview again.");
+          }
+        })
+        .catch((e: unknown) => setError(messageOf(e)));
+    }, PREVIEW_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [offset, mpvShowing, path, trackId]);
+
+  if (row === null) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Choose a subtitle in the table: Manual sync works on the current row.
+      </p>
+    );
+  }
+
+  const disabled = blocked !== null || applying;
+  const samples = shiftSamples(cues ?? [], offset);
+  const typedShift = typed === null ? offset : parseShift(typed);
+  const shiftBy = (ms: number) => {
+    setTyped(null);
+    setOffset((now) => now + ms);
+  };
+  const takeTyped = () => {
+    if (typed === null) return;
+    const ms = parseShift(typed);
+    if (ms === null) return;
+    setOffset(ms);
+    setTyped(null);
+  };
+  const onFieldKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") takeTyped();
+    if (event.key === "Escape") setTyped(null);
+  };
+
+  function showInMpv() {
+    if (row === null || cues === null || cues.length === 0) return;
+    const middle = cues[Math.floor((cues.length - 1) / 2)];
+    setError(null);
+    setMpvNote(null);
+    void unwrap(
+      () =>
+        commands.mpvShowAt({
+          path: row.path,
+          trackId: row.trackId,
+          audioTrackId: audio,
+          atMs: Math.max(0, middle.startMs + offset - LEAD_IN_MS),
+          paused: false,
+          retime: { kind: "shift", ms: offset },
+        }),
+      "mpv could not be started",
+    )
+      .then(() => setMpvShowing(true))
+      .catch((e: unknown) => setError(messageOf(e)));
+  }
+
+  function apply() {
+    if (row === null || offset === 0) return;
+    const ms = offset;
+    const name = row.fileName;
+    setApplying(true);
+    setError(null);
+    void unwrap(() => commands.retimeSubtitle(row.path, row.trackId, { kind: "shift", ms }), "Moving the lines failed")
+      .then(() => {
+        setOffset(0);
+        setTyped(null);
+        setVersion((v) => v + 1);
+        showToast(`Moved every line of ${name} by ${shiftText(ms)}. “Restore original” undoes it.`, "info");
+      })
+      .catch((e: unknown) => setError(messageOf(e)))
+      .finally(() => setApplying(false));
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="min-w-0 truncate text-sm">
+        <span className="text-muted-foreground">Works on the current row: </span>
+        <span className="font-medium">{row.fileName}</span>
+        {audioLabel !== null && <span className="text-muted-foreground"> · {audioLabel}</span>}
+      </p>
+      {blocked !== null && (
+        <p role="status" className="flex items-center gap-1.5 text-xs text-warning">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {blocked}
+        </p>
+      )}
+
+      <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(22rem,1fr))]">
+        <section aria-label="Shift" className="flex flex-col gap-3 rounded-md border bg-card p-3">
+          <h3 className={HEADING}>Shift every line</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {STEPS.slice(0, 2).map((step) => (
+              <Button key={step.label} variant="outline" size="sm" disabled={disabled} onClick={() => shiftBy(step.ms)}>
+                {step.label}
+              </Button>
+            ))}
+            <label className="sr-only" htmlFor="manual-shift">
+              Shift in seconds
+            </label>
+            <input
+              id="manual-shift"
+              inputMode="decimal"
+              className={cn(
+                "h-8 w-28 rounded-md border bg-background px-2 text-center font-mono text-sm tabular-nums",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                typedShift === null && "border-destructive",
+              )}
+              aria-invalid={typedShift === null}
+              aria-describedby="manual-shift-hint"
+              disabled={disabled}
+              value={typed ?? (offset / 1000).toFixed(3)}
+              onChange={(e) => setTyped(e.target.value)}
+              onBlur={takeTyped}
+              onKeyDown={onFieldKey}
+            />
+            {STEPS.slice(2).map((step) => (
+              <Button key={step.label} variant="outline" size="sm" disabled={disabled} onClick={() => shiftBy(step.ms)}>
+                {step.label}
+              </Button>
+            ))}
+            <Button variant="ghost" size="sm" disabled={disabled || (offset === 0 && typed === null)} onClick={() => shiftBy(-offset)}>
+              <RotateCcw aria-hidden />
+              Reset
+            </Button>
+          </div>
+          <p id="manual-shift-hint" className={cn("text-xs", typedShift === null ? "text-destructive" : "text-muted-foreground")}>
+            {typedShift === null
+              ? "Enter seconds, e.g. 1.5 or -0.25."
+              : offset === 0
+                ? "Seconds; a negative shift shows the lines earlier. Enter takes a typed value."
+                : `Every line shows ${offset > 0 ? "later" : "earlier"} by ${shiftText(offset)}.`}
+          </p>
+        </section>
+
+        <section aria-label="Before and after" className="flex flex-col gap-2 rounded-md border bg-card p-3">
+          <h3 className={HEADING}>Before → after</h3>
+          {cues === null ? (
+            <p className="text-xs text-muted-foreground">Reading the lines…</p>
+          ) : (
+            <ul className="flex flex-col gap-1 font-mono text-xs tabular-nums">
+              {samples.map((s) => (
+                <li key={s.index} className="flex gap-3">
+                  <span className="w-12 text-muted-foreground">#{s.index}</span>
+                  <span className="text-muted-foreground">{s.before}</span>
+                  <span aria-hidden>→</span>
+                  <span className={cn(offset !== 0 && "font-medium")}>{s.after}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-xs text-muted-foreground">Times below zero become 00:00:00,000.</p>
+        </section>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2">
+        <p className="min-w-0 flex-1 text-sm font-medium">
+          {offset === 0 ? "Nothing to apply yet" : `Shift all ${cues?.length ?? "…"} lines by ${shiftText(offset)}`}
+        </p>
+        {playBlocked === null ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={blocked !== null || cues === null || cues.length === 0}
+            title="Plays from shortly before a line in the middle, with the lines shifted; mpv follows every change"
+            onClick={showInMpv}
+          >
+            <Tv aria-hidden />
+            {mpvShowing ? "Showing in mpv" : "Show in mpv"}
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" title={playBlocked} onClick={onShowMpvTools}>
+            <Tv aria-hidden />
+            Show mpv in Tools
+          </Button>
+        )}
+        <Button size="sm" disabled={disabled || offset === 0} onClick={apply}>
+          Apply shift
+        </Button>
+      </div>
+      {mpvNote !== null && <p className="text-xs text-muted-foreground">{mpvNote}</p>}
+      {error !== null && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

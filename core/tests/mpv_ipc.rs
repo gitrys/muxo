@@ -17,6 +17,19 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+/// An mpv started by a test, ended when the test ends, also when it fails: a failed check must not
+/// leave an mpv running that keeps the test run open.
+struct Started(std::process::Child);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 fn tracks_of(film: &Path) -> Vec<Track> {
     let tools = AnalysisTools {
         mkvmerge: platform::find_tool(&mkvmerge::TOOL, &[repo_root()]),
@@ -90,6 +103,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
         video: film.clone(),
         track_id: subtitle.id,
         audio_id: None,
+        subtitle: None,
     };
     let now = preview::play_at(
         &PathBuf::from("no-mpv-must-start"),
@@ -98,6 +112,8 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
             tracks: &tracks,
             track_id: subtitle.id,
             audio_id: None,
+            paused: false,
+            subtitle: None,
             speed: 1.0,
             start_ms: 1200,
         },
@@ -133,4 +149,102 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
         None,
         "nobody listens once mpv is closed"
     );
+}
+
+/// The mpv Muxo controls for a sync by hand (D104): it stands still where asked, tells where it
+/// is, steps by frames and by time, and reads a changed preview subtitle again.
+#[test]
+fn the_controlled_mpv_stands_still_steps_and_reloads_its_subtitle() {
+    let mpv = platform::find_tool(&tools::MPV, &[repo_root()]).unwrap_or_else(|e| {
+        panic!("{e} This test needs mpv: put it into tools/mpv/ or set MUXO_MPV.")
+    });
+    let temp = std::env::temp_dir().join(format!("muxo-test-mpv-step-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let ipc = platform::mpv_ipc_path(&format!("muxo-test-mpv-step-{}", std::process::id()), &temp);
+    let film = repo_root().join("tests/fixtures/movies/test-subtitle-types.mkv");
+    let preview_file = temp.join("preview.srt");
+    std::fs::write(&preview_file, "1\n00:00:00,000 --> 00:00:04,000\nOne\n").unwrap();
+    let tracks = tracks_of(&film);
+    let own = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Subtitles)
+        .count();
+    let subtitle = preview::SubtitleChoice::External {
+        path: preview_file.clone(),
+        sid: own + 1,
+    };
+    let mut args = preview::mpv_args_paused_at(&film, &subtitle, None, 1.0, 1000, &ipc);
+    // No window or sound in a test; the rest as Muxo starts it.
+    args.insert(0, "--ao=null".into());
+    args.insert(0, "--vo=null".into());
+    args.insert(0, "--no-config".into());
+    let mut child = Started(
+        Command::new(&mpv)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let wait_for = |what: &str, check: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !check() {
+            assert!(Instant::now() < deadline, "mpv never got there: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let sub_text = || {
+        platform::mpv_command(&ipc, &[json!("get_property"), json!("sub-text")])
+            .ok()
+            .flatten()
+    };
+
+    // Paused at 1 s, showing the preview.
+    wait_for("1 s, paused", &|| {
+        preview::position(&ipc)
+            .ok()
+            .flatten()
+            .is_some_and(|ms| (900..1100).contains(&ms))
+    });
+    assert_eq!(
+        platform::mpv_command(&ipc, &[json!("get_property"), json!("pause")]).unwrap(),
+        Some(json!(true))
+    );
+    wait_for("the preview's text", &|| sub_text() == Some(json!("One")));
+
+    // Steps: half a second later, then one frame (25 fps) on and back.
+    let later = preview::step(&ipc, preview::MpvStep::By { ms: 500 })
+        .unwrap()
+        .unwrap();
+    assert!((1400..1600).contains(&later), "{later}");
+    let on = preview::step(&ipc, preview::MpvStep::FrameForward)
+        .unwrap()
+        .unwrap();
+    assert!(on > later && on - later <= 80, "{later} → {on}");
+    let back = preview::step(&ipc, preview::MpvStep::FrameBack)
+        .unwrap()
+        .unwrap();
+    assert!(back < on, "{on} → {back}");
+
+    // The preview changes on disk; mpv shows the new text after a reload.
+    std::fs::write(&preview_file, "1\n00:00:00,000 --> 00:00:04,000\nTwo\n").unwrap();
+    assert!(preview::reload_subtitle(&ipc).unwrap());
+    wait_for("the changed preview", &|| sub_text() == Some(json!("Two")));
+
+    let _ = platform::mpv_command(&ipc, &[json!("quit")]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "mpv did not quit");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Nobody listens any more: no position, no step, no reload.
+    assert_eq!(preview::position(&ipc).unwrap(), None);
+    assert_eq!(
+        preview::step(&ipc, preview::MpvStep::FrameForward).unwrap(),
+        None
+    );
+    assert!(!preview::reload_subtitle(&ipc).unwrap());
+    let _ = std::fs::remove_dir_all(&temp);
 }

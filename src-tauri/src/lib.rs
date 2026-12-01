@@ -47,7 +47,7 @@ use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
 use muxo_core::work::{self, WorkView};
 use muxo_core::{
-    AppError, crash_log, extract, file_cache, mkvmerge, platform, preview, scan, sidecar,
+    AppError, crash_log, extract, file_cache, mkvmerge, platform, preview, retime, scan, sidecar,
     subtitle_process, sync, track_cues,
 };
 use serde::{Deserialize, Serialize};
@@ -464,6 +464,87 @@ fn remove_subtitle(
     Ok(())
 }
 
+/// Refuses a change to the added subtitle `track_id` of `path` while a sync or processing of it
+/// waits or runs (D103, D104): it would write the same copy.
+fn ensure_no_subtitle_job(jobs: &Jobs, path: &str, track_id: u32) -> Result<(), AppError> {
+    if let Ok(manager) = jobs.manager()
+        && manager
+            .find_active_on_track(
+                &[sync::JOB_KIND, subtitle_process::JOB_KIND],
+                path,
+                track_id,
+            )?
+            .is_some()
+    {
+        return Err(AppError::InvalidState(
+            "This subtitle is being synced or processed; wait for it or cancel it first."
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The analysed tracks of the listed file `path`, and the copy and character set of its added
+/// SRT subtitle `track_id`: what a sync by hand works on (D104), or why it cannot.
+fn movable_subtitle(
+    library: &SharedLibrary,
+    path: &str,
+    track_id: u32,
+) -> Result<(Vec<muxo_core::mkvmerge::Track>, PathBuf, Option<String>), AppError> {
+    let library = library::lock(library);
+    let file = library
+        .file(path)
+        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+    let library::FileStatus::Ready { tracks, .. } = &file.status else {
+        return Err(AppError::InvalidState(format!(
+            "{} is not analysed yet.",
+            file.name
+        )));
+    };
+    let track = tracks
+        .iter()
+        .find(|t| t.id == track_id)
+        .ok_or_else(|| AppError::InvalidState(format!("The file has no track {track_id}.")))?;
+    if let Some(reason) = subtitle_process::process_blocked(track) {
+        return Err(AppError::InvalidState(reason));
+    }
+    let external = track
+        .external
+        .as_ref()
+        .ok_or_else(|| AppError::Internal("The added subtitle has no copy.".to_owned()))?;
+    Ok((
+        tracks.clone(),
+        PathBuf::from(&external.path),
+        external.charset.clone(),
+    ))
+}
+
+/// Moves the cues of the added SRT subtitle `trackId` of the listed file `path` by hand (D104)
+/// and writes Muxo's copy; "Restore original" undoes it (D103). Returns how many cues it has. Not
+/// while the file is in a remux or a sync or processing of the subtitle waits or runs.
+#[tauri::command]
+#[specta::specta]
+async fn retime_subtitle(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    path: String,
+    track_id: u32,
+    retime: retime::Retime,
+) -> Result<u32, AppError> {
+    jobs.ensure_not_remuxing(&path)?;
+    ensure_no_subtitle_job(&jobs, &path, track_id)?;
+    let (_, copy, charset) = movable_subtitle(&library, &path, track_id)?;
+    let cues = tauri::async_runtime::spawn_blocking(move || {
+        retime::retime_copy(&copy, charset.as_deref(), retime)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Moving the cues failed: {e}.")))??;
+    library::lock(&library).external_synced(&path, track_id, cues)?;
+    send_library(&app);
+    Ok(u32::try_from(cues).unwrap_or(u32::MAX))
+}
+
 /// Puts the added subtitle `track_id` of the listed file `path` back as it was added (D103):
 /// after HI removal or a sync that did not fit. Not while the file is in a remux or a sync or
 /// processing of this subtitle waits or runs.
@@ -478,20 +559,7 @@ async fn restore_subtitle(
     track_id: u32,
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
-    if let Ok(manager) = jobs.manager()
-        && manager
-            .find_active_on_track(
-                &[sync::JOB_KIND, subtitle_process::JOB_KIND],
-                &path,
-                track_id,
-            )?
-            .is_some()
-    {
-        return Err(AppError::InvalidState(
-            "This subtitle is being synced or processed; wait for it or cancel it first."
-                .to_owned(),
-        ));
-    }
+    ensure_no_subtitle_job(&jobs, &path, track_id)?;
     let (known, _) = library::lock(&library).externals_of(&path)?;
     let subtitle = known
         .into_iter()
@@ -1030,10 +1098,142 @@ fn play_with_subtitle(
     )
 }
 
-/// The mpv the cue list controls (D75): its channel and what it was started with.
+/// The mpv the cue list and a sync by hand control (D75, D104): its channel, what it was started
+/// with, and the folder of previews of moved cues (`None` without a data folder).
 struct CueMpv {
     ipc: PathBuf,
     shown: Mutex<Option<preview::Shown>>,
+    previews: Option<PathBuf>,
+}
+
+impl CueMpv {
+    fn shown(&self) -> Option<preview::Shown> {
+        self.shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_shown(&self, now: preview::Shown) {
+        *self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now);
+    }
+
+    /// Where the preview of track `track_id` of `path` goes (D104).
+    fn preview_of(&self, path: &str, track_id: u32) -> Result<PathBuf, AppError> {
+        let dir = self.previews.as_ref().ok_or_else(|| {
+            AppError::InvalidState(
+                "Previews need Muxo's data folder, which is not available.".to_owned(),
+            )
+        })?;
+        retime::preview_path(dir, Path::new(path), track_id)
+    }
+}
+
+/// Shows the listed file in the mpv Muxo controls for a sync by hand (D104): its added subtitle,
+/// moved as `retime` says if given (a preview; Muxo's copy stays), the audio track, standing still
+/// at or playing from `atMs`. Jumps in the mpv that shows the same, else starts it anew. mpv is
+/// talked to off the window's thread, so the window never waits for it.
+#[tauri::command]
+#[specta::specta]
+async fn mpv_show_at(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    cue_mpv: State<'_, CueMpv>,
+    show: preview::MpvShow,
+) -> Result<(), AppError> {
+    let (mpv, _) = tools.mpv().ok_or_else(|| {
+        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
+    })?;
+    let (tracks, copy, charset) = movable_subtitle(&library, &show.path, show.track_id)?;
+    let speed = lock_settings(&settings).playback_speed();
+    let preview_file = match show.retime {
+        Some(_) => Some(cue_mpv.preview_of(&show.path, show.track_id)?),
+        None => None,
+    };
+    let ipc = cue_mpv.ipc.clone();
+    let before = cue_mpv.shown();
+    let now = tauri::async_runtime::spawn_blocking(move || {
+        if let (Some(retime), Some(file)) = (show.retime, &preview_file) {
+            retime::write_preview(&copy, charset.as_deref(), retime, file)?;
+        }
+        preview::play_at(
+            &mpv,
+            &preview::PlayAt {
+                video: Path::new(&show.path),
+                tracks: &tracks,
+                track_id: show.track_id,
+                audio_id: show.audio_track_id,
+                speed,
+                start_ms: u64::from(show.at_ms),
+                paused: show.paused,
+                subtitle: preview_file.as_deref(),
+            },
+            &ipc,
+            before.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
+    cue_mpv.set_shown(now);
+    Ok(())
+}
+
+/// Moves the preview of the added subtitle `trackId` of `path` as `retime` says (D104); Muxo's
+/// copy stays. Returns whether the mpv Muxo controls shows that preview and read it again;
+/// `false`: it shows something else or is closed ("Show in mpv" starts it).
+#[tauri::command]
+#[specta::specta]
+async fn mpv_preview(
+    library: State<'_, SharedLibrary>,
+    cue_mpv: State<'_, CueMpv>,
+    path: String,
+    track_id: u32,
+    retime: retime::Retime,
+) -> Result<bool, AppError> {
+    let (_, copy, charset) = movable_subtitle(&library, &path, track_id)?;
+    let file = cue_mpv.preview_of(&path, track_id)?;
+    let showing = cue_mpv
+        .shown()
+        .is_some_and(|s| s.subtitle.as_deref() == Some(file.as_path()));
+    let ipc = cue_mpv.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        retime::write_preview(&copy, charset.as_deref(), retime, &file)?;
+        if showing {
+            preview::reload_subtitle(&ipc)
+        } else {
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("The preview failed: {e}.")))?
+}
+
+/// Where the mpv Muxo controls is, in ms (D104); `None` when it is closed.
+#[tauri::command]
+#[specta::specta]
+async fn mpv_position(cue_mpv: State<'_, CueMpv>) -> Result<Option<u32>, AppError> {
+    let ipc = cue_mpv.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || preview::position(&ipc))
+        .await
+        .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
+}
+
+/// Steps the mpv Muxo controls by a frame or a time (D104) and returns where it is then; `None`
+/// when it is closed.
+#[tauri::command]
+#[specta::specta]
+async fn mpv_step(
+    cue_mpv: State<'_, CueMpv>,
+    step: preview::MpvStep,
+) -> Result<Option<u32>, AppError> {
+    let ipc = cue_mpv.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || preview::step(&ipc, step))
+        .await
+        .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
 }
 
 /// Muxo's copy of the added subtitle `track_id` of the listed file `path` and its character set.
@@ -1097,6 +1297,8 @@ async fn hi_preview_of(
 
 /// The cache of cues read out of files, under Muxo's temporary folder (D97).
 const CUE_CACHE: &str = "subtitle-cues";
+/// Previews of moved cues for mpv (D104), below the temp folder.
+const SUBTITLE_PREVIEWS: &str = "subtitle-preview";
 
 /// Where cues read out of files are kept; `None` without a data folder.
 struct CueCache(Option<PathBuf>);
@@ -1268,6 +1470,8 @@ fn play_subtitle_at(
             tracks: &tracks,
             track_id,
             audio_id: audio_track_id,
+            paused: false,
+            subtitle: None,
             speed,
             start_ms: u64::from(start_ms),
         },
@@ -3321,6 +3525,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             add_subtitles,
             remove_subtitle,
             restore_subtitle,
+            retime_subtitle,
             sidecar_subtitles,
             set_sidecar_subtitles,
             reanalyze_files,
@@ -3366,6 +3571,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             hi_preview_of,
             hi_change_counts,
             play_subtitle_at,
+            mpv_show_at,
+            mpv_preview,
+            mpv_position,
+            mpv_step,
             rules,
             set_rules,
             reset_rules,
@@ -3541,6 +3750,7 @@ pub fn run() {
             // The copies of added subtitles go to the data folder (D34); none without one.
             let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
             let mut cue_cache: Option<PathBuf> = None;
+            let mut subtitle_previews: Option<PathBuf> = None;
             // The favorite folders of the sidebar (D37); in memory only without a database.
             let mut favorites = Favorites::in_memory();
             // The servers (D50); in memory only without a database.
@@ -3605,6 +3815,10 @@ pub fn run() {
                     }
                     subtitle_store = Some(Arc::clone(&store));
                     cue_cache = Some(data_dir.join("temp").join(CUE_CACHE));
+                    // Previews of moved cues are not kept across starts (D104).
+                    let previews = data_dir.join("temp").join(SUBTITLE_PREVIEWS);
+                    file_cache::clear(&previews, "subtitle previews");
+                    subtitle_previews = Some(previews);
                     let jobs = start_jobs(
                         handle,
                         db,
@@ -3654,6 +3868,7 @@ pub fn run() {
             app.manage(CueMpv {
                 ipc: preview::ipc_path(&std::env::temp_dir()),
                 shown: Mutex::new(None),
+                previews: subtitle_previews,
             });
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));

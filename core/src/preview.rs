@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use specta::Type;
 
@@ -29,6 +29,20 @@ pub struct PlayRequest {
     pub track_id: u32,
     /// `None`: mpv's own choice, the file's default audio track.
     pub audio_track_id: Option<u32>,
+}
+
+/// What the window asks the controlled mpv to show for a sync by hand (D104): the listed file, its
+/// added subtitle and audio track, where to stand (or play from), and the cues moved so (a
+/// preview; `None`: the subtitle as it is).
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MpvShow {
+    pub path: String,
+    pub track_id: u32,
+    pub audio_track_id: Option<u32>,
+    pub at_ms: u32,
+    pub paused: bool,
+    pub retime: Option<crate::retime::Retime>,
 }
 
 /// Which subtitle mpv shows.
@@ -186,6 +200,8 @@ pub struct Shown {
     pub video: PathBuf,
     pub track_id: u32,
     pub audio_id: Option<u32>,
+    /// Another file shown for the track, e.g. a preview of moved cues (D104); `None`: the track.
+    pub subtitle: Option<PathBuf>,
 }
 
 /// The channel of Muxo's controlled mpv: one per running Muxo.
@@ -215,6 +231,21 @@ pub fn mpv_args_at(
     args
 }
 
+/// [`mpv_args_at`] for an mpv that starts paused there (D104: a scene to sync stands still).
+pub fn mpv_args_paused_at(
+    video: &Path,
+    subtitle: &SubtitleChoice,
+    aid: Option<usize>,
+    speed: f64,
+    start_ms: u64,
+    ipc: &Path,
+) -> Vec<OsString> {
+    let mut args = mpv_args_at(video, subtitle, aid, speed, start_ms, ipc);
+    let at = args.len().saturating_sub(2);
+    args.insert(at, "--pause".into());
+    args
+}
+
 fn seconds(ms: u64) -> f64 {
     ms as f64 / 1000.0
 }
@@ -229,6 +260,10 @@ pub struct PlayAt<'a> {
     pub audio_id: Option<u32>,
     pub speed: f64,
     pub start_ms: u64,
+    /// Stand still there instead of playing (D104).
+    pub paused: bool,
+    /// Show this file for the added subtitle instead of Muxo's copy, e.g. a preview (D104).
+    pub subtitle: Option<&'a Path>,
 }
 
 /// Plays `video` with its subtitle track `id` from `start_ms` on (D75, the cue list): if the mpv
@@ -248,34 +283,115 @@ pub fn play_at(
         audio_id,
         speed,
         start_ms,
+        paused,
+        subtitle: other,
     } = *request;
-    let subtitle = checked_choice(video, tracks, id)?;
+    let mut subtitle = checked_choice(video, tracks, id)?;
+    if let Some(other) = other {
+        let SubtitleChoice::External { sid, .. } = subtitle else {
+            return Err(AppError::InvalidInput(
+                "Only an added subtitle can be shown with other times.".to_owned(),
+            ));
+        };
+        subtitle = SubtitleChoice::External {
+            path: other.to_path_buf(),
+            sid,
+        };
+    }
     let aid = audio_id.map(|a| audio_choice(tracks, a)).transpose()?;
     let speed = checked_speed(speed)?;
     let now = Shown {
         video: video.to_path_buf(),
         track_id: id,
         audio_id,
+        subtitle: other.map(Path::to_path_buf),
     };
     let listening = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]);
     let same_file =
         matches!(&listening, Ok(Some(Value::String(path))) if same_path(Path::new(path), video));
     if same_file && shown == Some(&now) {
+        // Exact: a scene to sync is set to the frame, not to the keyframe before it (D104).
         platform::mpv_command(
             ipc,
-            &[json!("seek"), json!(seconds(start_ms)), json!("absolute")],
+            &[
+                json!("seek"),
+                json!(seconds(start_ms)),
+                json!("absolute+exact"),
+            ],
         )?;
-        platform::mpv_command(ipc, &[json!("set_property"), json!("pause"), json!(false)])?;
+        platform::mpv_command(ipc, &[json!("set_property"), json!("pause"), json!(paused)])?;
         return Ok(now);
     }
     if matches!(listening, Ok(Some(_)) | Err(_)) {
         close(ipc);
     }
-    platform::spawn_detached(
-        mpv,
-        mpv_args_at(video, &subtitle, aid, speed, start_ms, ipc),
-    )?;
+    let args = if paused {
+        mpv_args_paused_at(video, &subtitle, aid, speed, start_ms, ipc)
+    } else {
+        mpv_args_at(video, &subtitle, aid, speed, start_ms, ipc)
+    };
+    platform::spawn_detached(mpv, args)?;
     Ok(now)
+}
+
+/// One step of the mpv Muxo controls (D104).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MpvStep {
+    FrameBack,
+    FrameForward,
+    /// Later by `ms` (negative: earlier), to the frame.
+    By {
+        ms: i32,
+    },
+}
+
+/// Where the mpv listening at `ipc` is, in ms; `None` when no mpv listens or it shows no file.
+pub fn position(ipc: &Path) -> Result<Option<u32>, AppError> {
+    let at = platform::mpv_command(ipc, &[json!("get_property"), json!("time-pos")]);
+    Ok(match at {
+        Ok(Some(Value::Number(seconds))) => seconds
+            .as_f64()
+            .map(|s| (s.max(0.0) * 1000.0).round() as u32),
+        Ok(_) => None,
+        // No file open yet: mpv answers "property unavailable".
+        Err(AppError::ToolFailed(_)) => None,
+        Err(e) => return Err(e),
+    })
+}
+
+/// Steps the mpv at `ipc` and returns where it is then; `None` when no mpv listens. A frame step
+/// takes a moment, so the position is read until it changed (at most half a second).
+pub fn step(ipc: &Path, step: MpvStep) -> Result<Option<u32>, AppError> {
+    let Some(before) = position(ipc)? else {
+        return Ok(None);
+    };
+    let command = match step {
+        MpvStep::FrameBack => vec![json!("frame-back-step")],
+        MpvStep::FrameForward => vec![json!("frame-step")],
+        MpvStep::By { ms } => vec![
+            json!("seek"),
+            json!(f64::from(ms) / 1000.0),
+            json!("relative+exact"),
+        ],
+    };
+    if platform::mpv_command(ipc, &command)?.is_none() {
+        return Ok(None);
+    }
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        let now = position(ipc)?;
+        if now != Some(before) || Instant::now() >= deadline {
+            return Ok(now);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Makes the mpv at `ipc` read its subtitle file again (D104: the preview changed); `false`
+/// when no mpv listens.
+pub fn reload_subtitle(ipc: &Path) -> Result<bool, AppError> {
+    Ok(platform::mpv_command(ipc, &[json!("sub-reload")])?.is_some())
 }
 
 /// Whether two paths name the same file: mpv reports its file normalized (`..` resolved, `\` on

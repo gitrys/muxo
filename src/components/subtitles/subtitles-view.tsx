@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Info,
   ListVideo,
+  SlidersHorizontal,
   LoaderCircle,
   Play,
   RotateCcw,
@@ -67,6 +68,7 @@ import {
   type RowStatus,
 } from "@/lib/subtitle-batch";
 import { audioChoices } from "@/lib/subtitle-sync";
+import { ManualSyncPanel } from "./manual-sync-panel";
 import { cn } from "@/lib/utils";
 
 const CHECKBOX = "size-4 accent-primary disabled:cursor-not-allowed disabled:opacity-60";
@@ -360,6 +362,30 @@ export function SubtitlesView({
   const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
   const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
   const cuesRow = rows.find((r) => r.key === current) ?? null;
+  // "Manual sync" works on the current row (D104): its audio track, and why it cannot move now.
+  const manualFile = cuesRow === null ? undefined : fileOf.get(cuesRow.path);
+  const manualAudio = cuesRow === null ? null : rowAudio(manualFile, intentOf(cuesRow.key));
+  const manualJob = cuesRow === null ? null : statusOf(cuesRow.key).job;
+  const manualPanel = (
+    <ManualSyncPanel
+      key={cuesRow?.key ?? ""}
+      row={cuesRow}
+      audio={manualAudio}
+      audioLabel={manualFile === undefined ? null : (audioChoices(manualFile).find((c) => c.id === manualAudio)?.label ?? null)}
+      blocked={
+        cuesRow === null
+          ? null
+          : (cuesRow.processBlocked ??
+            (manualJob !== null && isActiveJob(manualJob)
+              ? "Wait for the running sync or processing, or cancel it."
+              : isLocked(cuesRow.path)
+                ? "The video waits for or is in a remux."
+                : null))
+      }
+      playBlocked={playBlocked}
+      onShowMpvTools={actions.showMpv}
+    />
+  );
 
   /** What "⋯" and a right-click on a row offer, from one list (D94). */
   const rowMenu = (row: BatchRow): MenuEntry[] => {
@@ -399,6 +425,18 @@ export function SubtitlesView({
             ? "The video waits for or is in a remux."
             : row.restoreBlocked,
         onSelect: () => actions.restore(row.path, row.trackId),
+      },
+      {
+        // Opens "Manual sync" on this row (D104).
+        kind: "item",
+        key: "adjust",
+        label: "Adjust timing…",
+        icon: SlidersHorizontal,
+        blocked: row.processBlocked,
+        onSelect: () => {
+          setCurrent(row.key);
+          toolsPanel.set({ open: true, tab: "manual" });
+        },
       },
       {
         kind: "item",
@@ -501,7 +539,7 @@ export function SubtitlesView({
         </div>
       </div>
 
-      <SubtitleToolsPanel tools={toolsPanel.tools} files={subtitleFiles} sync={sync} />
+      <SubtitleToolsPanel tools={toolsPanel.tools} files={subtitleFiles} sync={sync} manual={manualPanel} />
 
       {shownError && (
         <div role="alert" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">

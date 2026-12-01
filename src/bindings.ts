@@ -51,6 +51,12 @@ export const commands = {
 	 *  processing of this subtitle waits or runs.
 	 */
 	restoreSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_subtitle", { path, trackId }, options)),
+	/**
+	 *  Moves the cues of the added SRT subtitle `trackId` of the listed file `path` by hand (D104)
+	 *  and writes Muxo's copy; "Restore original" undoes it (D103). Returns how many cues it has. Not
+	 *  while the file is in a remux or a sync or processing of the subtitle waits or runs.
+	 */
+	retimeSubtitle: (path: string, trackId: number, retime: Retime, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("retime_subtitle", { path, trackId, retime }, options)),
 	/**  Whether subtitle files next to a video come with it (D34). */
 	sidecarSubtitles: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("sidecar_subtitles", undefined, options)),
 	/**  Switches it; applies from the next analysis on, files already listed keep what they have. */
@@ -221,6 +227,26 @@ export const commands = {
 	 *  that still shows them, else in a new one.
 	 */
 	playSubtitleAt: (request: PlayRequest_Deserialize, startMs: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_subtitle_at", { request, startMs }, options)),
+	/**
+	 *  Shows the listed file in the mpv Muxo controls for a sync by hand (D104): its added subtitle,
+	 *  moved as `retime` says if given (a preview; Muxo's copy stays), the audio track, standing still
+	 *  at or playing from `atMs`. Jumps in the mpv that shows the same, else starts it anew. mpv is
+	 *  talked to off the window's thread, so the window never waits for it.
+	 */
+	mpvShowAt: (show: MpvShow_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("mpv_show_at", { show }, options)),
+	/**
+	 *  Moves the preview of the added subtitle `trackId` of `path` as `retime` says (D104); Muxo's
+	 *  copy stays. Returns whether the mpv Muxo controls shows that preview and read it again;
+	 *  `false`: it shows something else or is closed ("Show in mpv" starts it).
+	 */
+	mpvPreview: (path: string, trackId: number, retime: Retime, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("mpv_preview", { path, trackId, retime }, options)),
+	/**  Where the mpv Muxo controls is, in ms (D104); `None` when it is closed. */
+	mpvPosition: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("mpv_position", undefined, options)),
+	/**
+	 *  Steps the mpv Muxo controls by a frame or a time (D104) and returns where it is then; `None`
+	 *  when it is closed.
+	 */
+	mpvStep: (step: MpvStep, options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("mpv_step", { step }, options)),
 	/**  The rules proposals are made with (D26). */
 	rules: (options?: InvokeOptions) => typedError<RuleSet_Serialize, AppError>(__TAURI_INVOKE("rules", undefined, options)),
 	/**
@@ -1843,6 +1869,46 @@ export type Movable = {
 /**  Which way a track moves among the kept tracks of its kind. */
 export type MoveDirection = "up" | "down";
 
+/**
+ *  What the window asks the controlled mpv to show for a sync by hand (D104): the listed file, its
+ *  added subtitle and audio track, where to stand (or play from), and the cues moved so (a
+ *  preview; `None`: the subtitle as it is).
+ */
+export type MpvShow = MpvShow_Serialize | MpvShow_Deserialize;
+
+/**
+ *  What the window asks the controlled mpv to show for a sync by hand (D104): the listed file, its
+ *  added subtitle and audio track, where to stand (or play from), and the cues moved so (a
+ *  preview; `None`: the subtitle as it is).
+ */
+export type MpvShow_Deserialize = {
+	path: string,
+	trackId: number,
+	audioTrackId?: number | null,
+	atMs: number,
+	paused: boolean,
+	retime?: Retime | null,
+};
+
+/**
+ *  What the window asks the controlled mpv to show for a sync by hand (D104): the listed file, its
+ *  added subtitle and audio track, where to stand (or play from), and the cues moved so (a
+ *  preview; `None`: the subtitle as it is).
+ */
+export type MpvShow_Serialize = {
+	path: string,
+	trackId: number,
+	audioTrackId: number | null,
+	atMs: number,
+	paused: boolean,
+	retime: Retime | null,
+};
+
+/**  One step of the mpv Muxo controls (D104). */
+export type MpvStep = { kind: "frameBack" } | { kind: "frameForward" } | 
+/**  Later by `ms` (negative: earlier), to the frame. */
+{ kind: "by"; ms: number };
+
 /**  One track of the name preview: what it is, and the name the rules give it. */
 export type NamePreview = NamePreview_Serialize | NamePreview_Deserialize;
 
@@ -2045,6 +2111,12 @@ export type PlayRequest_Serialize = {
 	trackId: number,
 	/**  `None`: mpv's own choice, the file's default audio track. */
 	audioTrackId: number | null,
+};
+
+/**  One cue put where it is spoken: its start in the subtitle and in the film, in ms. */
+export type Point = {
+	from: number,
+	to: number,
 };
 
 /**  What became of one request: its job, or why it was not queued. */
@@ -2421,6 +2493,13 @@ export type Remuxed_Serialize = {
 	 */
 	inPlace: boolean,
 };
+
+/**  How the cues move. */
+export type Retime = 
+/**  Every cue `ms` later (negative: earlier). */
+{ kind: "shift"; ms: number } | 
+/**  Two cues put where they are spoken; the rest follows the line through them. */
+{ kind: "points"; a: Point; b: Point };
 
 export type RuleSet = RuleSet_Serialize | RuleSet_Deserialize;
 
@@ -3017,7 +3096,9 @@ export type SubtitleTemplates = {
 export type SubtitleTools = SubtitleTools_Serialize | SubtitleTools_Deserialize;
 
 /**  The tab of the tools panel in the Subtitles tab (D93). */
-export type SubtitleToolsTab = "hi" | "sync";
+export type SubtitleToolsTab = "hi" | "sync" | 
+/**  Moving the cues by hand (D104). */
+"manual";
 
 /**
  *  The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until

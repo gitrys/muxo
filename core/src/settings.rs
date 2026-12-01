@@ -57,6 +57,8 @@ pub enum SubtitleToolsTab {
     #[default]
     Hi,
     Sync,
+    /// Moving the cues by hand (D104).
+    Manual,
 }
 
 /// The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until

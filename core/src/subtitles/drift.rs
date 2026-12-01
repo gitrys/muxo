@@ -156,7 +156,13 @@ fn frame_rate(times: &[i64], shifts: &[i64]) -> Option<(f64, f64)> {
     if variance <= 0.0 {
         return None;
     }
-    let ratio = 1.0 + covariance / variance;
+    frame_rates_for(1.0 + covariance / variance)
+}
+
+/// The frame rates (the subtitle's, the video's) whose ratio is `ratio`, the factor every cue's
+/// time is stretched by, within [`RATIO_TOLERANCE`]; `None` for no ratio of two of
+/// [`FRAME_RATES`]. The check (D102) and a stretch by hand (D104) name it the same way.
+pub fn frame_rates_for(ratio: f64) -> Option<(f64, f64)> {
     FRAME_RATES
         .iter()
         .flat_map(|from| FRAME_RATES.iter().map(move |to| (*from, *to)))

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AudioWaveform, ChevronDown, CircleAlert, Eraser } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { AudioWaveform, ChevronDown, CircleAlert, Eraser, SlidersHorizontal } from "lucide-react";
 import {
   commands,
   type HiRuleCount,
@@ -23,7 +23,11 @@ const CLOSED: SubtitleTools_Serialize = { open: false, tab: "hi" };
 const TABS: { value: SubtitleToolsTab; label: string }[] = [
   { value: "hi", label: "Remove HI" },
   { value: "sync", label: "Sync" },
+  // Moving the cues of the current row by hand (D104); no value of its own.
+  { value: "manual", label: "Manual sync" },
 ];
+
+const ICONS = { hi: Eraser, sync: AudioWaveform, manual: SlidersHorizontal } as const;
 
 /**
  * The tools panel of the Subtitles tab (D93): open or not and its tab, kept by the backend for
@@ -63,8 +67,10 @@ export function useHiRuleCount(rules: HiRules_Serialize | null) {
 }
 
 /**
- * Two chips for the toolbar (D93, as the old app): the HI rules and the sync engine at a glance.
- * A click opens the panel on that tool; a click on the tool already open closes it.
+ * Three chips for the toolbar (D93, as the old app; D104): the HI rules and the sync engine at a
+ * glance, and "Manual sync". A click opens the panel on that tool; a click on the tool already
+ * open closes it. The sync chip keeps one width whatever the engine is called (D104), its name
+ * shortened and whole in the tooltip.
  */
 export function SubtitleToolsChips({
   tools,
@@ -81,33 +87,41 @@ export function SubtitleToolsChips({
   const values: Record<SubtitleToolsTab, string> = {
     hi: hiCount === null ? "…" : `${hiCount.active} of ${hiCount.total} rules`,
     sync: engineName ?? "…",
+    manual: "",
   };
   return (
     <>
       {TABS.map((tab) => {
         const open = tools.open && tools.tab === tab.value;
-        const Icon = tab.value === "hi" ? Eraser : AudioWaveform;
+        const Icon = ICONS[tab.value];
+        const value = values[tab.value];
         return (
           <button
             key={tab.value}
             type="button"
             aria-expanded={open}
             aria-controls={PANEL_ID}
-            aria-label={`${tab.label} settings: ${values[tab.value]}`}
+            aria-label={value === "" ? tab.label : `${tab.label} settings: ${value}`}
             // The panel has no head of its own (D93 addendum): what it would say is here.
-            title={`${open ? "Close" : "Show"} the ${tab.label} settings. Saved right away, the same as in Settings › Subtitle files; a Process already started keeps the settings it started with.`}
+            title={
+              tab.value === "manual"
+                ? `${open ? "Close" : "Show"} Manual sync: move the lines of the current row by hand, checked in mpv.`
+                : `${tab.value === "sync" ? `Engine: ${value}. ` : ""}${open ? "Close" : "Show"} the ${tab.label} settings. Saved right away, the same as in Settings › Subtitle files; a Process already started keeps the settings it started with.`
+            }
             onClick={() => onChange(open ? { ...tools, open: false } : { open: true, tab: tab.value })}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
               "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
               open ? "border-primary/50 bg-accent" : "border-border bg-background hover:bg-accent",
+              // One width whatever the engine is called (D104).
+              tab.value === "sync" && "w-52",
             )}
           >
-            <Icon className="h-3.5 w-3.5" aria-hidden />
-            <span>{tab.label}</span>
-            <span className="font-semibold">{values[tab.value]}</span>
+            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="shrink-0">{tab.label}</span>
+            {value !== "" && <span className="min-w-0 flex-1 truncate text-left font-semibold">{value}</span>}
             <ChevronDown
-              className={cn("h-3 w-3 text-muted-foreground motion-safe:transition-transform", open && "rotate-180")}
+              className={cn("h-3 w-3 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-180")}
               aria-hidden
             />
           </button>
@@ -127,10 +141,13 @@ export function SubtitleToolsPanel({
   tools,
   files,
   sync,
+  manual,
 }: {
   tools: SubtitleTools_Serialize;
   files: SubtitleFiles;
   sync: SyncSettingsState;
+  /** "Manual sync" for the current row (D104). */
+  manual: ReactNode;
 }) {
   if (!tools.open) return null;
   const label = TABS.find((tab) => tab.value === tools.tab)?.label ?? "Tool";
@@ -141,7 +158,9 @@ export function SubtitleToolsPanel({
       {/* Always 45 % of the window high, with the scrollbar's room kept: switching tool or engine
           neither moves the table below nor narrows the columns (D93 addendum). */}
       <div className="relative h-[45vh] min-w-0 overflow-y-auto p-4 [scrollbar-gutter:stable]">
-        {tools.tab === "hi" ? (
+        {tools.tab === "manual" ? (
+          manual
+        ) : tools.tab === "hi" ? (
           files.rules === null ? (
             <p
               role={files.error ? "alert" : undefined}
