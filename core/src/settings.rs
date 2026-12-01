@@ -46,21 +46,21 @@ const MPV_ON_TOP: &str = "mpv_on_top";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
-const CUE_PANEL_OPEN: &str = "cue_panel_open";
+// "cue_panel_open" (the cue list of the Subtitles tab, D75) is gone (D108): the cues are in the
+// editor of one subtitle; a stored value is left unread.
 const SERVER_GUIDE_OPEN: &str = "server_guide_open";
 const SUBTITLE_TOOLS: &str = "subtitle_tools";
 const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 
-/// The tab of the tools panel in the Subtitles tab (D93).
+/// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
+/// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SubtitleToolsTab {
     #[default]
     Hi,
     Sync,
-    /// Moving the cues by hand (D104).
-    Manual,
 }
 
 /// Where an mpv Muxo starts opens (D106): beside Muxo's window, or where the system puts it.
@@ -92,6 +92,18 @@ pub struct SubtitleTools {
     pub tab: SubtitleToolsTab,
     /// The mode of "Manual sync" last chosen (D105). Missing in states saved before: Shift.
     pub manual_mode: ManualSyncMode,
+}
+
+impl SubtitleTools {
+    /// The state as stored: a panel saved open on "Manual sync", which is no tab any more (D108),
+    /// is closed on HI and keeps its mode; anything unreadable is the default.
+    fn from_stored(mut stored: serde_json::Value) -> Self {
+        if stored.get("tab").and_then(serde_json::Value::as_str) == Some("manual") {
+            stored["tab"] = serde_json::json!("hi");
+            stored["open"] = serde_json::json!(false);
+        }
+        serde_json::from_value(stored).unwrap_or_default()
+    }
 }
 
 /// Longest custom delimiter and fragment list of the HI rules; more is a typing slip.
@@ -355,8 +367,6 @@ pub struct Settings {
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
-    /// The cue list at the right of the Subtitles tab is open (D75); open unless folded in.
-    cue_panel_open: bool,
     /// The SSH setup guide in Settings › Servers is open (D51); open unless folded in.
     server_guide_open: bool,
     subtitle_tools: SubtitleTools,
@@ -371,7 +381,6 @@ impl Settings {
     pub fn in_memory() -> Settings {
         Settings {
             sidecar_subtitles: true,
-            cue_panel_open: true,
             server_guide_open: true,
             mpv_on_top: true,
             ..Settings::default()
@@ -409,9 +418,10 @@ impl Settings {
         let sync = read::<SyncSettings>(&db, SYNC)?
             .unwrap_or_default()
             .checked();
-        let cue_panel_open = read::<bool>(&db, CUE_PANEL_OPEN)?.unwrap_or(true);
         let server_guide_open = read::<bool>(&db, SERVER_GUIDE_OPEN)?.unwrap_or(true);
-        let subtitle_tools = read::<SubtitleTools>(&db, SUBTITLE_TOOLS)?.unwrap_or_default();
+        let subtitle_tools = read::<serde_json::Value>(&db, SUBTITLE_TOOLS)?
+            .map(SubtitleTools::from_stored)
+            .unwrap_or_default();
         let log_auto_refresh = read::<bool>(&db, LOG_AUTO_REFRESH)?.unwrap_or(false);
         let collapsed_profiles = checked_profile_names(
             read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
@@ -432,7 +442,6 @@ impl Settings {
             mpv_on_top,
             hi_rules,
             sync,
-            cue_panel_open,
             server_guide_open,
             subtitle_tools,
             log_auto_refresh,
@@ -589,17 +598,6 @@ impl Settings {
         self.write(MPV_ON_TOP, &on)?;
         self.mpv_on_top = on;
         Ok(on)
-    }
-
-    /// Whether the cue list of the Subtitles tab is open (D75).
-    pub fn cue_panel_open(&self) -> bool {
-        self.cue_panel_open
-    }
-
-    pub fn set_cue_panel_open(&mut self, open: bool) -> Result<bool, AppError> {
-        self.write(CUE_PANEL_OPEN, &open)?;
-        self.cue_panel_open = open;
-        Ok(open)
     }
 
     /// Whether the SSH setup guide in Settings › Servers is open.

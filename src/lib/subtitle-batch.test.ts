@@ -8,6 +8,7 @@ import {
   groupByVideo,
   keysBetween,
   latestJobs,
+  neighbour,
   NO_INTENT,
   processSummary,
   processTargets,
@@ -126,6 +127,16 @@ describe("subtitle batch rows", () => {
     expect(keysBetween(rows, keys[2]!, keys[0]!)).toEqual(keys);
     expect(keysBetween(rows, keys[1]!, keys[1]!)).toEqual([keys[1]]);
     expect(keysBetween(rows, "gone", keys[1]!)).toEqual([keys[1]]);
+  });
+
+  it("finds the subtitle before and after for the editor, none past either end or for a row that went", () => {
+    const rows = batchRows(files);
+    const keys = rows.map((r) => r.key);
+    expect(neighbour(rows, keys[1]!, -1)).toBe(keys[0]);
+    expect(neighbour(rows, keys[1]!, 1)).toBe(keys[2]);
+    expect(neighbour(rows, keys[0]!, -1)).toBeNull();
+    expect(neighbour(rows, keys[keys.length - 1]!, 1)).toBeNull();
+    expect(neighbour(rows, "gone", 1)).toBeNull();
   });
 
   it("shows a column header as all, none or some", () => {

@@ -990,20 +990,6 @@ fn step_history(
     Ok(stepped)
 }
 
-/// Whether the cue list of the Subtitles tab is open (D75).
-#[tauri::command]
-#[specta::specta]
-fn cue_panel_open(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
-    Ok(lock_settings(&settings).cue_panel_open())
-}
-
-/// Opens or folds in the cue list; kept for the next start.
-#[tauri::command]
-#[specta::specta]
-fn set_cue_panel_open(settings: State<'_, SharedSettings>, open: bool) -> Result<bool, AppError> {
-    lock_settings(&settings).set_cue_panel_open(open)
-}
-
 /// The tools panel of the Subtitles tab: open or not, and its tab (D93).
 #[tauri::command]
 #[specta::specta]
@@ -3626,8 +3612,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             redo_change,
             playback_speed,
             set_playback_speed,
-            cue_panel_open,
-            set_cue_panel_open,
             server_guide_open,
             set_server_guide_open,
             subtitle_tools,

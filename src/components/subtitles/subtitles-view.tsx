@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   Captions,
-  Check,
+  ChevronRight,
   CircleAlert,
   Ellipsis,
   Eye,
@@ -10,7 +10,6 @@ import {
   Info,
   ListVideo,
   SlidersHorizontal,
-  LoaderCircle,
   Play,
   RotateCcw,
   Settings,
@@ -32,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { CuePanel, CueRail } from "@/components/subtitles/cue-panel";
+import { CuePanel } from "@/components/subtitles/cue-panel";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   ContextMenuEntries,
@@ -61,15 +60,19 @@ import {
   isActiveJob,
   keysBetween,
   latestJobs,
+  neighbour,
   processTargets,
   rowAudio,
   rowStatus,
   type BatchRow,
+  type EditorTab,
   type RowIntent,
-  type RowStatus,
 } from "@/lib/subtitle-batch";
 import { audioChoices } from "@/lib/subtitle-sync";
+import { showToast } from "@/lib/toasts";
 import { ManualSyncPanel } from "./manual-sync-panel";
+import { StatusCell } from "./status-cell";
+import { SubtitleEditor } from "./subtitle-editor";
 import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
 
@@ -105,44 +108,6 @@ function TriBox({
       disabled={disabled}
       onChange={(e) => onChange(e.target.checked)}
     />
-  );
-}
-
-function StatusCell({ status }: { status: RowStatus }) {
-  const icon =
-    status.tone === "running" ? (
-      <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
-    ) : status.tone === "ok" ? (
-      <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-    ) : status.tone === "warn" ? (
-      <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
-    ) : status.tone === "error" ? (
-      <CircleAlert className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />
-    ) : null;
-  return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      {icon}
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate",
-          // Only an error can be selected, to copy it; dragging over a row selects nothing else.
-          status.tone === "error" && "text-destructive select-text",
-          status.tone === "warn" && "text-warning",
-          status.tone === "muted" && "text-muted-foreground",
-        )}
-        title={status.text}
-      >
-        {status.text}
-      </span>
-      {status.progress !== null && (
-        <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted-foreground">
-          <span className="h-1.5 w-12 overflow-hidden rounded-pill bg-muted" aria-hidden>
-            <span className="block h-full bg-primary" style={{ width: `${Math.round(status.progress * 100)}%` }} />
-          </span>
-          {Math.round(status.progress * 100)} %
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -204,7 +169,8 @@ export type SubtitlesViewActions = {
  * The Subtitles tab (D74, issue #11 part 4a, inventory 7.5): every added subtitle of the file list
  * as a row; tick "Remove HI" and/or "Sync", choose the audio track, then "Process". Each row runs
  * as one job (HI first, then the sync); its status comes from that job. Subtitle files dropped
- * here or added with the buttons are assigned to videos in a dialog first.
+ * here or added with the buttons are assigned to videos in a dialog first. One subtitle is looked
+ * at and worked on by hand in its editor (D108), opened with "Edit" or a double-click on its row.
  */
 export function SubtitlesView({
   files,
@@ -233,11 +199,11 @@ export function SubtitlesView({
   const fileOf = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const latest = useMemo(() => latestJobs(jobs), [jobs]);
   const statusOf = (key: string) => rowStatus(latest.get(key));
-  const { intentOf, setIntent, selected, setSelectedKeys, current, setCurrent } = batch;
-  /** Makes the row current and opens the cue list on it (double-click on the name). */
-  const showCues = (row: BatchRow) => {
-    setCurrent(row.key);
-    if (!batch.cuesOpen) batch.setCuesOpen(true);
+  const { intentOf, setIntent, selected, setSelectedKeys, editing, setEditing } = batch;
+  /** Opens the editor of one subtitle (D108), on `tab` if given, else where it was last. */
+  const openEditor = (row: BatchRow, tab?: EditorTab) => {
+    if (tab !== undefined) batch.setEditorTab(tab);
+    setEditing(row.key);
   };
 
   // The HI rules and the sync settings, the same as in Settings › Subtitle files (D93): the tools
@@ -245,8 +211,9 @@ export function SubtitlesView({
   const subtitleFiles = useSubtitleFiles();
   const sync = useSyncSettings();
   const toolsPanel = useSubtitleTools();
-  // The two scenes of Visual sync (D105) for the current row; the panel and the cue list share them.
-  const [visualState, setVisualState] = useState<VisualSync | null>(null);
+  // The two scenes of Visual sync (D105) per subtitle, kept while another one is open (D108); the
+  // Timing tab and the cue list share them.
+  const [visualStates, setVisualStates] = useState<ReadonlyMap<string, VisualSync>>(new Map());
   // Jumping mpv to a line picked in the cue list failed.
   const [pickError, setPickError] = useState<string | null>(null);
   const hiRuleCount = useHiRuleCount(subtitleFiles.rules);
@@ -323,7 +290,6 @@ export function SubtitlesView({
     batch.error ??
     error ??
     engineError ??
-    batch.cuesError ??
     subtitleFiles.error ??
     toolsPanel.error ??
     hiRuleCount.error ??
@@ -374,21 +340,27 @@ export function SubtitlesView({
   const previewRow = rows.find((r) => r.key === previewKey) ?? null;
   const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
   const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
-  const cuesRow = rows.find((r) => r.key === current) ?? null;
-  // "Manual sync" works on the current row (D104): its audio track, and why it cannot move now.
+  // The subtitle in the editor (D108): its audio track, and why its lines cannot move now (D104).
+  const cuesRow = rows.find((r) => r.key === editing) ?? null;
   const manualFile = cuesRow === null ? undefined : fileOf.get(cuesRow.path);
   const manualAudio = cuesRow === null ? null : rowAudio(manualFile, intentOf(cuesRow.key));
   const manualJob = cuesRow === null ? null : statusOf(cuesRow.key).job;
-  const visual =
-    cuesRow === null ? null : visualState?.rowKey === cuesRow.key ? visualState : startVisual(cuesRow.key);
+  const visual = cuesRow === null ? null : (visualStates.get(cuesRow.key) ?? startVisual(cuesRow.key));
   const onVisual = (update: (visual: VisualSync) => VisualSync) => {
     if (cuesRow === null) return;
     const key = cuesRow.key;
-    setVisualState((now) => update(now?.rowKey === key ? now : startVisual(key)));
+    setVisualStates((now) => new Map(now).set(key, update(now.get(key) ?? startVisual(key))));
   };
+  // A subtitle that left the list while open (removed, or its video left the file list): back to
+  // the list, said once.
+  useEffect(() => {
+    if (editing === null || rows.some((r) => r.key === editing)) return;
+    setEditing(null);
+    showToast("The subtitle is no longer in the list.", "info");
+  }, [editing, rows, setEditing]);
   // The lines Visual sync starts on (setting, D105 addendum); the 5th from each end until read.
   const visualLines = sync.settings.value?.visualLines ?? { fromStart: 5, fromEnd: 5 };
-  const visualOpen = toolsPanel.tools.open && toolsPanel.tools.tab === "manual" && toolsPanel.tools.manualMode === "visual";
+  const visualOpen = batch.editorTab === "timing" && toolsPanel.tools.manualMode === "visual";
   /** A line picked in the cue list: the scene takes it and mpv stands there (D105). */
   const pickFromCues = (which: SceneKey, cue: CueRow) => {
     if (cuesRow === null) return;
@@ -413,7 +385,6 @@ export function SubtitlesView({
       key={cuesRow?.key ?? ""}
       row={cuesRow}
       audio={manualAudio}
-      audioLabel={manualFile === undefined ? null : (audioChoices(manualFile).find((c) => c.id === manualAudio)?.label ?? null)}
       blocked={
         cuesRow === null
           ? null
@@ -441,8 +412,18 @@ export function SubtitlesView({
     />
   );
 
-  /** What "⋯" and a right-click on a row offer, from one list (D94). */
-  const rowMenu = (row: BatchRow): MenuEntry[] => {
+  /** Why "Restore original" (D103) cannot run on `row` now; null when it can. */
+  const restoreBlockedOf = (row: BatchRow): string | null => {
+    const job = statusOf(row.key).job;
+    return job !== null && isActiveJob(job)
+      ? "Wait for the running sync or processing, or cancel it."
+      : isLocked(row.path)
+        ? "The video waits for or is in a remux."
+        : row.restoreBlocked;
+  };
+
+  /** What "⋯" and a right-click on a row offer, from one list (D94); in the editor without "Adjust timing…". */
+  const rowMenu = (row: BatchRow, inEditor = false): MenuEntry[] => {
     const status = statusOf(row.key);
     const job = status.job;
     const busyRow = job !== null && isActiveJob(job);
@@ -473,25 +454,22 @@ export function SubtitlesView({
         key: "restore",
         label: "Restore original",
         icon: Undo2,
-        blocked: busyRow
-          ? "Wait for the running sync or processing, or cancel it."
-          : isLocked(row.path)
-            ? "The video waits for or is in a remux."
-            : row.restoreBlocked,
+        blocked: restoreBlockedOf(row),
         onSelect: () => actions.restore(row.path, row.trackId),
       },
-      {
-        // Opens "Manual sync" on this row (D104).
-        kind: "item",
-        key: "adjust",
-        label: "Adjust timing…",
-        icon: SlidersHorizontal,
-        blocked: row.processBlocked,
-        onSelect: () => {
-          setCurrent(row.key);
-          toolsPanel.set({ ...toolsPanel.tools, open: true, tab: "manual" });
-        },
-      },
+      ...(inEditor
+        ? []
+        : [
+            {
+              // Opens the editor on its Timing tab (D104, D108).
+              kind: "item" as const,
+              key: "adjust",
+              label: "Adjust timing…",
+              icon: SlidersHorizontal,
+              blocked: row.processBlocked,
+              onSelect: () => openEditor(row, "timing"),
+            },
+          ]),
       {
         kind: "item",
         key: "main",
@@ -534,7 +512,6 @@ export function SubtitlesView({
       event.preventDefault();
       return;
     }
-    setCurrent(key);
     setMenuKey(key);
   }
 
@@ -551,8 +528,63 @@ export function SubtitlesView({
     </>
   );
 
+  // The editor of one subtitle (D108) takes the whole tab while open; the list keeps its state.
+  const previousKey = cuesRow === null ? null : neighbour(rows, cuesRow.key, -1);
+  const nextKey = cuesRow === null ? null : neighbour(rows, cuesRow.key, 1);
+  const editorView =
+    cuesRow === null ? null : (
+      <SubtitleEditor
+        row={cuesRow}
+        status={statusOf(cuesRow.key)}
+        place={{ index: rows.findIndex((r) => r.key === cuesRow.key) + 1, count: rows.length }}
+        onPrevious={previousKey === null ? null : () => setEditing(previousKey)}
+        onNext={nextKey === null ? null : () => setEditing(nextKey)}
+        onBack={() => setEditing(null)}
+        tab={batch.editorTab}
+        onTab={batch.setEditorTab}
+        audio={{
+          choices: manualFile === undefined ? [] : audioChoices(manualFile),
+          value: manualAudio,
+          // As the list's column: not while it is processed, nor without a copy to sync.
+          disabled: (manualJob !== null && isActiveJob(manualJob)) || !cuesRow.srt || cuesRow.missing,
+          onChange: (id) => setIntent([cuesRow.key], { audio: id }),
+        }}
+        restoreBlocked={restoreBlockedOf(cuesRow)}
+        onRestore={() => actions.restore(cuesRow.path, cuesRow.trackId)}
+        menu={rowMenu(cuesRow, true)}
+        hi={{
+          rules: hiRuleCount.count === null ? null : `${hiRuleCount.count.active} of ${hiRuleCount.count.total} on`,
+          count: hiCounts.get(cuesRow.key),
+          countError: hiCountError,
+          blocked: cuesRow.missing
+            ? "Muxo's copy of this subtitle is missing."
+            : !cuesRow.srt
+              ? "Muxo previews the HI removal of SRT subtitles only."
+              : null,
+          onPreview: () => setPreviewKey(cuesRow.key),
+        }}
+        cues={
+          <CuePanel
+            key={cuesRow.key}
+            row={cuesRow}
+            audio={manualAudio}
+            version={versionOf(cuesRow)}
+            playBlocked={playBlocked}
+            pick={
+              visualOpen && visual !== null
+                ? { a: visual.a.line, b: visual.b.line, lines: visualLines, onPick: pickFromCues }
+                : undefined
+            }
+          />
+        }
+        timing={manualPanel}
+      />
+    );
+
   return (
     <section ref={dropZone} aria-label="Subtitles" className={cn("flex min-h-0 min-w-0 flex-1 flex-col", dropOver && DROP_FRAME)}>
+      {cuesRow === null && (
+        <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
         {addButtons}
         <div className="mx-1 h-5 w-px bg-border" aria-hidden />
@@ -593,7 +625,9 @@ export function SubtitlesView({
         </div>
       </div>
 
-      <SubtitleToolsPanel tools={toolsPanel.tools} files={subtitleFiles} sync={sync} manual={manualPanel} />
+      <SubtitleToolsPanel tools={toolsPanel.tools} files={subtitleFiles} sync={sync} />
+        </>
+      )}
 
       {shownError && (
         <div role="alert" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm">
@@ -603,7 +637,7 @@ export function SubtitlesView({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1">
+      {editorView ?? (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {rows.length === 0 ? (
         <div className="m-4 flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
@@ -630,7 +664,7 @@ export function SubtitlesView({
                     <col className="w-20" />
                     <col className="w-16" />
                     <col className="w-72" />
-                    <col className="w-28" />
+                    <col className="w-44" />
                   </colgroup>
                   <thead className="sticky top-0 z-10 border-b bg-card">
                     <tr>
@@ -696,18 +730,13 @@ export function SubtitlesView({
                         <tr
                           key={row.key}
                           data-row-key={row.key}
-                          aria-current={row.key === current ? "true" : undefined}
-                          // A click on the row, not on one of its controls, makes it current: the cue list shows it.
-                          onClick={(e) => {
-                            if (!(e.target instanceof Element) || e.target.closest("button, input, a, [role='menuitem']") === null) {
-                              setCurrent(row.key);
+                          // A double-click on the row, not on one of its controls, opens it in the editor (D108).
+                          onDoubleClick={(e) => {
+                            if (!(e.target instanceof Element) || e.target.closest("button, input, select, a, [role='menuitem']") === null) {
+                              openEditor(row);
                             }
                           }}
-                          className={cn(
-                            "border-b hover:bg-muted/50",
-                            selected.has(row.key) && "bg-primary/10",
-                            row.key === current && "outline-1 -outline-offset-1 outline-primary/50",
-                          )}
+                          className={cn("border-b hover:bg-muted/50", selected.has(row.key) && "bg-primary/10")}
                         >
                           <td className="px-2 py-1.5">
                             <input
@@ -723,8 +752,7 @@ export function SubtitlesView({
                             <div className="flex min-w-0 items-center gap-1.5">
                               <span
                                 className="truncate font-mono text-2xs"
-                                title={row.srt && !row.missing ? `${row.fileName}\nDouble-click: show its cues` : row.fileName}
-                                onDoubleClick={() => row.srt && !row.missing && showCues(row)}
+                                title={`${row.fileName}\nDouble-click the row: open it`}
                               >
                                 {row.fileName}
                               </span>
@@ -816,6 +844,16 @@ export function SubtitlesView({
                               >
                                 Process
                               </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 gap-0.5 px-2 text-xs"
+                                title="Open this subtitle: its cues, timing by hand, HI preview"
+                                onClick={() => openEditor(row)}
+                              >
+                                Edit
+                                <ChevronRight className="size-3.5" aria-hidden />
+                              </Button>
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label={`More for ${row.fileName}`}>
@@ -872,34 +910,14 @@ export function SubtitlesView({
             ) : (
               <span className="flex items-center gap-1.5">
                 <Info className="h-3.5 w-3.5" aria-hidden />
-                Shift+click selects or ticks a range
+                Double-click or “Edit” opens a subtitle · Shift+click selects or ticks a range
               </span>
             )}
           </div>
         </>
       )}
       </div>
-      {/* The cue list of the current row (D75), always there once there are rows; folded in to a
-          narrow rail like the folder sidebar, which is kept. */}
-      {rows.length > 0 &&
-        (batch.cuesOpen ? (
-          <CuePanel
-            key={cuesRow?.key ?? ""}
-            row={cuesRow}
-            audio={cuesRow === null ? null : rowAudio(fileOf.get(cuesRow.path), intentOf(cuesRow.key))}
-            version={cuesRow === null ? "" : versionOf(cuesRow)}
-            playBlocked={playBlocked}
-            onHide={() => batch.setCuesOpen(false)}
-            pick={
-              visualOpen && visual !== null
-                ? { a: visual.a.line, b: visual.b.line, lines: visualLines, onPick: pickFromCues }
-                : undefined
-            }
-          />
-        ) : (
-          <CueRail onShow={() => batch.setCuesOpen(true)} />
-        ))}
-      </div>
+      )}
 
       {previewRow !== null && (
         <HiPreviewDialog

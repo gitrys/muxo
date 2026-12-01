@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { CircleAlert, ListOrdered, LoaderCircle, PanelRightClose, PanelRightOpen, Play } from "lucide-react";
+import { CircleAlert, ListOrdered, LoaderCircle, Play } from "lucide-react";
 import { commands, type CueRow, type VisualLines_Serialize } from "@/bindings";
-import { Button } from "@/components/ui/button";
 import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
@@ -16,26 +15,15 @@ function oneLine(text: string, max = 140): string {
 
 /** Why the cues of `row` cannot be shown, else null. */
 function noCues(row: BatchRow | null): string | null {
-  if (row === null) return "Click a subtitle to see its cues.";
+  if (row === null) return "No subtitle is open.";
   if (row.missing) return "Muxo's copy of this subtitle is missing.";
   if (!row.srt) return "Muxo shows the cues of SRT subtitles only.";
   return null;
 }
 
-/** The cue list folded in (D75): a narrow rail at the right, as the folder sidebar's at the left. */
-export function CueRail({ onShow }: { onShow: () => void }) {
-  return (
-    <nav aria-label="Cues (folded in)" className="flex w-11 shrink-0 flex-col items-center gap-1 border-l bg-card py-2">
-      <Button variant="ghost" size="icon-sm" onClick={onShow} aria-label="Show cues" title="Show cues">
-        <PanelRightOpen />
-      </Button>
-    </nav>
-  );
-}
-
 /**
- * The cues of the current added subtitle (D75, inventory 7.8, as the old app's cue window), at the
- * right of the Subtitles tab: it follows the row clicked last and stays open until folded in.
+ * The cues of an added subtitle (D75, inventory 7.8, as the old app's cue window), at the left of
+ * its editor (D108), always there while the editor is open.
  * Filter by text, time or number; the play button, a double-click or Enter plays the film in mpv from that cue, in
  * the one mpv Muxo keeps for it. Read again when the copy changed (`version`, e.g. after HI
  * removal or a sync). Keyed by the row, so a new row starts with an empty filter.
@@ -45,7 +33,6 @@ export function CuePanel({
   audio,
   version,
   playBlocked,
-  onHide,
   pick,
 }: {
   /** While Visual sync is open (D105): the scenes' lines (null: their default line) and picking one. */
@@ -61,7 +48,6 @@ export function CuePanel({
   version: string;
   /** Why playing does not work (mpv missing), else null. */
   playBlocked: string | null;
-  onHide: () => void;
 }) {
   const [cues, setCues] = useState<CueRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,21 +94,10 @@ export function CuePanel({
   }
 
   return (
-    <aside aria-label={row === null ? "Cues" : `Cues of ${row.fileName}`} className="flex w-96 shrink-0 flex-col border-l bg-card">
+    <aside aria-label={row === null ? "Cues" : `Cues of ${row.fileName}`} className="flex w-[28rem] shrink-0 flex-col border-r bg-card">
       <div className="flex shrink-0 flex-col gap-1.5 border-b px-3 py-2">
-        <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={row?.fileName}>
-            {row?.fileName ?? "Cues"}
-          </h2>
-          <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Hide cues" title="Hide cues" onClick={onHide}>
-            <PanelRightClose />
-          </Button>
-        </div>
         {row !== null && unavailable === null && (
           <>
-            <p className="truncate text-xs text-muted-foreground" title={row.videoName}>
-              {row.videoName}
-            </p>
             <p className="text-xs text-muted-foreground tabular-nums">
               {/* A no-break space keeps the line's height while loading, so the filter does not move. */}
               {cues !== null ? `${cues.length} cues · play button or double-click plays from a cue` : slow ? "Reading…" : " "}

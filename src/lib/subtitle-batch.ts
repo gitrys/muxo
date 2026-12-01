@@ -153,6 +153,19 @@ export function keysBetween(rows: BatchRow[], from: string, to: string): string[
   return rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((row) => row.key);
 }
 
+/** The tabs of the editor of one subtitle (D108). */
+export type EditorTab = "timing" | "hi";
+
+/**
+ * The row before (`step` −1) or after (+1) `key` for "‹ n of m ›" in the editor (D108); null at
+ * either end or when `key` is no row any more.
+ */
+export function neighbour(rows: BatchRow[], key: string, step: 1 | -1): string | null {
+  const at = rows.findIndex((row) => row.key === key);
+  if (at < 0) return null;
+  return rows[at + step]?.key ?? null;
+}
+
 /** A column header's box: all, none or some of the rows ticked. */
 export function columnState(rows: BatchRow[], ticked: (key: string) => boolean): boolean | "indeterminate" {
   if (rows.length === 0) return false;

@@ -120,10 +120,6 @@ export const commands = {
 	playbackSpeed: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("playback_speed", undefined, options)),
 	/**  Sets mpv's playback speed (0.25 to 4). */
 	setPlaybackSpeed: (speed: number | null, options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("set_playback_speed", { speed }, options)),
-	/**  Whether the cue list of the Subtitles tab is open (D75). */
-	cuePanelOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("cue_panel_open", undefined, options)),
-	/**  Opens or folds in the cue list; kept for the next start. */
-	setCuePanelOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_cue_panel_open", { open }, options)),
 	/**  Whether the SSH setup guide in Settings › Servers is open. */
 	serverGuideOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("server_guide_open", undefined, options)),
 	/**  Opens or folds in the SSH setup guide; kept for the next start. */
@@ -3147,10 +3143,11 @@ export type SubtitleTemplates = {
  */
 export type SubtitleTools = SubtitleTools_Serialize | SubtitleTools_Deserialize;
 
-/**  The tab of the tools panel in the Subtitles tab (D93). */
-export type SubtitleToolsTab = "hi" | "sync" | 
-/**  Moving the cues by hand (D104). */
-"manual";
+/**
+ *  The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
+ *  moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
+ */
+export type SubtitleToolsTab = "hi" | "sync";
 
 /**
  *  The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until

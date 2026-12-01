@@ -445,21 +445,6 @@ fn the_playback_speed_is_checked_and_survives_a_restart() {
 }
 
 #[test]
-fn the_cue_panel_is_open_until_folded_in_and_stays_so_after_a_restart() {
-    let dir = TempDir::new("settings-cue-panel");
-    let mut settings = Settings::load(open(&dir.0)).unwrap();
-    assert!(settings.cue_panel_open(), "open until folded in");
-    assert!(!settings.set_cue_panel_open(false).unwrap());
-    drop(settings);
-    let mut settings = Settings::load(open(&dir.0)).unwrap();
-    assert!(!settings.cue_panel_open(), "folded in after a restart");
-    assert!(settings.set_cue_panel_open(true).unwrap());
-    drop(settings);
-    assert!(Settings::load(open(&dir.0)).unwrap().cue_panel_open());
-    assert!(Settings::in_memory().cue_panel_open());
-}
-
-#[test]
 fn the_server_guide_is_open_until_folded_in_and_stays_so_after_a_restart() {
     let dir = TempDir::new("settings-server-guide");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
@@ -538,19 +523,39 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
     );
     assert_eq!(Settings::in_memory().subtitle_tools(), closed);
 
-    // "Manual sync" (D104) is kept the same way.
+    // The mode of Manual sync (D105) is kept the same way.
     let mut settings = Settings::load(open(&dir.0)).unwrap();
-    // So is its mode (D105).
-    let on_manual = SubtitleTools {
-        open: true,
-        tab: SubtitleToolsTab::Manual,
+    let visual = SubtitleTools {
         manual_mode: ManualSyncMode::Visual,
+        ..on_sync
     };
-    assert_eq!(settings.set_subtitle_tools(on_manual).unwrap(), on_manual);
+    assert_eq!(settings.set_subtitle_tools(visual).unwrap(), visual);
     drop(settings);
     assert_eq!(
         Settings::load(open(&dir.0)).unwrap().subtitle_tools(),
-        on_manual
+        visual
+    );
+}
+
+#[test]
+fn a_panel_saved_open_on_manual_sync_starts_closed_and_keeps_its_mode() {
+    // "Manual sync" moved from the tools panel to the editor of one subtitle (D108).
+    let dir = TempDir::new("settings-subtitle-tools-manual");
+    let db = open(&dir.0);
+    db.write(|c| {
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('subtitle_tools', ?1)",
+            [r#"{"open":true,"tab":"manual","manualMode":"visual"}"#],
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        Settings::load(db).unwrap().subtitle_tools(),
+        SubtitleTools {
+            open: false,
+            tab: SubtitleToolsTab::Hi,
+            manual_mode: ManualSyncMode::Visual,
+        }
     );
 }
 

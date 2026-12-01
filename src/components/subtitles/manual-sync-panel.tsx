@@ -26,7 +26,7 @@ const MODES: { value: ManualSyncMode; label: string }[] = [
   { value: "visual", label: "Visual sync" },
 ];
 
-/** What both modes work on: the current row, its audio track, and whether it can be moved. */
+/** What both modes work on: the subtitle in the editor, its audio track, and whether it can be moved. */
 type RowContext = {
   row: BatchRow;
   audio: number | null;
@@ -38,7 +38,7 @@ type RowContext = {
 };
 
 /**
- * "Manual sync" in the tools panel of the Subtitles tab (D104, D105) for the current row: "Shift"
+ * "Manual sync" (D104, D105), the "Timing" tab of the editor of one subtitle (D108): "Shift"
  * moves every line by the same time, "Visual sync" puts two lines where they are spoken. mpv shows
  * the video; Muxo's copy changes only on "Apply", and "Restore original" (D103) undoes that.
  * Mounted per row (`key`), so nothing carries over to another subtitle.
@@ -46,7 +46,6 @@ type RowContext = {
 export function ManualSyncPanel({
   row,
   audio,
-  audioLabel,
   blocked,
   playBlocked,
   onShowMpvTools,
@@ -61,7 +60,6 @@ export function ManualSyncPanel({
   row: BatchRow | null;
   /** The audio track of the row (column "Audio", D100). */
   audio: number | null;
-  audioLabel: string | null;
   blocked: string | null;
   playBlocked: string | null;
   onShowMpvTools: () => void;
@@ -100,9 +98,7 @@ export function ManualSyncPanel({
 
   if (row === null || visual === null) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Choose a subtitle in the table: Manual sync works on the current row.
-      </p>
+      <p className="text-sm text-muted-foreground">No subtitle is open.</p>
     );
   }
   const context: RowContext = { row, audio, blocked, playBlocked, onShowMpvTools };
@@ -111,11 +107,6 @@ export function ManualSyncPanel({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="min-w-0 flex-1 truncate text-sm">
-          <span className="text-muted-foreground">Works on the current row: </span>
-          <span className="font-medium">{row.fileName}</span>
-          {audioLabel !== null && <span className="text-muted-foreground"> · {audioLabel}</span>}
-        </p>
         <div role="group" aria-label="Manual sync mode" className="flex">
           {MODES.map((m, i) => (
             <Button
