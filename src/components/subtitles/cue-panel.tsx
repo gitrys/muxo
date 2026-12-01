@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { CircleAlert, ListOrdered, LoaderCircle, Play } from "lucide-react";
 import { commands, type CueRow, type VisualLines_Serialize } from "@/bindings";
+import { useCues } from "@/hooks/use-cues";
 import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
@@ -13,20 +14,13 @@ function oneLine(text: string, max = 140): string {
   return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
 }
 
-/** Why the cues of `row` cannot be shown, else null. */
-function noCues(row: BatchRow | null): string | null {
-  if (row === null) return "No subtitle is open.";
-  if (row.missing) return "Muxo's copy of this subtitle is missing.";
-  if (!row.srt) return "Muxo shows the cues of SRT subtitles only.";
-  return null;
-}
-
 /**
  * The cues of an added subtitle (D75, inventory 7.8, as the old app's cue window), at the left of
  * its editor (D108), always there while the editor is open.
  * Filter by text, time or number; the play button, a double-click or Enter plays the film in mpv from that cue, in
- * the one mpv Muxo keeps for it. Read again when the copy changed (`version`, e.g. after HI
- * removal or a sync). Keyed by the row, so a new row starts with an empty filter.
+ * the one mpv Muxo keeps for it. The cues come from the store shared with the Timing tab and read
+ * ahead (plan 23); read again when the copy changed (`version`, e.g. after HI removal or a sync).
+ * Keyed by the row, so a new row starts with an empty filter.
  */
 export function CuePanel({
   row,
@@ -49,32 +43,13 @@ export function CuePanel({
   /** Why playing does not work (mpv missing), else null. */
   playBlocked: string | null;
 }) {
-  const [cues, setCues] = useState<CueRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const read = useCues(row, version);
+  const { cues, unavailable } = read;
+  // Playing from a cue failed; the read's own error comes from the store.
+  const [playError, setPlayError] = useState<string | null>(null);
+  const error = playError ?? read.error;
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<number | null>(null);
-  const unavailable = noCues(row);
-  // Read again only when another subtitle is shown or its copy changed, not on every new row object.
-  const path = row?.path ?? null;
-  const trackId = row?.trackId ?? null;
-
-  useEffect(() => {
-    if (path === null || trackId === null || unavailable !== null) return;
-    let active = true;
-    commands
-      .subtitleCues(path, trackId)
-      .then((result) => {
-        if (!active) return;
-        if (result.status === "ok") {
-          setCues(result.data);
-          setError(null);
-        } else setError(result.error.message);
-      })
-      .catch((e: unknown) => active && setError(`The cues could not be read: ${String(e)}`));
-    return () => {
-      active = false;
-    };
-  }, [path, trackId, unavailable, version]);
 
   const loading = unavailable === null && cues === null && error === null;
   const slow = useDelayed(loading);
@@ -86,11 +61,11 @@ export function CuePanel({
   function play(cue: CueRow) {
     setChosen(cue.index);
     if (row === null || playBlocked !== null) return;
-    setError(null);
+    setPlayError(null);
     void commands
       .playSubtitleAt({ path: row.path, trackId: row.trackId, audioTrackId: audio }, cue.startMs)
-      .then((result) => result.status === "error" && setError(result.error.message))
-      .catch((e: unknown) => setError(`mpv could not be started: ${String(e)}`));
+      .then((result) => result.status === "error" && setPlayError(result.error.message))
+      .catch((e: unknown) => setPlayError(`mpv could not be started: ${String(e)}`));
   }
 
   return (

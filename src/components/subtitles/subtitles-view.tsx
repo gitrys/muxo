@@ -46,6 +46,8 @@ import {
   useSubtitleTools,
 } from "@/components/subtitles/subtitle-tools";
 import { useSyncSettings } from "@/components/settings/sync-settings";
+import { cueCache } from "@/hooks/use-cues";
+import { noCues, type CueItem } from "@/lib/cue-cache";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
 import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
@@ -366,6 +368,19 @@ export function SubtitlesView({
       active = false;
     };
   }, [countsSignature]);
+  // The cues of every subtitle in the list are read ahead, one after another, so the editor shows
+  // them at once (plan 23); a new version of a copy is read again, one that left the list is
+  // forgotten. The editor's own row is read at once when opened, whatever this has come to.
+  const cueSignature = JSON.stringify(
+    rows
+      .filter((r) => noCues(r) === null)
+      .map((r): CueItem => ({ path: r.path, trackId: r.trackId, version: versionOf(r) })),
+  );
+  useEffect(() => {
+    const items = JSON.parse(cueSignature) as CueItem[];
+    cueCache.keep(items);
+    return cueCache.prefetch(items);
+  }, [cueSignature]);
   const previewRow = rows.find((r) => r.key === previewKey) ?? null;
   const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
   const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
@@ -413,6 +428,7 @@ export function SubtitlesView({
     <ManualSyncPanel
       key={cuesRow?.key ?? ""}
       row={cuesRow}
+      cuesVersion={cuesRow === null ? "" : versionOf(cuesRow)}
       audio={manualAudio}
       blocked={
         cuesRow === null

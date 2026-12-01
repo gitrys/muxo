@@ -2,6 +2,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { CircleAlert, RotateCcw, Tv } from "lucide-react";
 import { commands, type CueRow, type ManualSyncMode, type VisualLines_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { cueCache, useCues } from "@/hooks/use-cues";
 import { messageOf, unwrap } from "@/lib/backend";
 import { parseShift, shiftSamples, shiftText } from "@/lib/manual-sync";
 import type { BatchRow } from "@/lib/subtitle-batch";
@@ -41,10 +42,12 @@ type RowContext = {
  * "Manual sync" (D104, D105), the "Timing" tab of the editor of one subtitle (D108): "Shift"
  * moves every line by the same time, "Visual sync" puts two lines where they are spoken. mpv shows
  * the video; Muxo's copy changes only on "Apply", and "Restore original" (D103) undoes that.
- * Mounted per row (`key`), so nothing carries over to another subtitle.
+ * Mounted per row (`key`), so nothing carries over to another subtitle. The cues come from the
+ * store shared with the cue list and read ahead (plan 23).
  */
 export function ManualSyncPanel({
   row,
+  cuesVersion,
   audio,
   blocked,
   playBlocked,
@@ -58,6 +61,8 @@ export function ManualSyncPanel({
   onPlayMs,
 }: {
   row: BatchRow | null;
+  /** The version of Muxo's copy of `row` (cue count, newest job, restore): another reads the cues again. */
+  cuesVersion: string;
   /** The audio track of the row (column "Audio", D100). */
   audio: number | null;
   blocked: string | null;
@@ -74,27 +79,10 @@ export function ManualSyncPanel({
   playMs: Record<SceneKey, number>;
   onPlayMs: (which: SceneKey, ms: number) => void;
 }) {
-  const [cues, setCues] = useState<CueRow[] | null>(null);
-  // Read again after "Apply": the copy changed.
-  const [version, setVersion] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const path = row?.path ?? null;
-  const trackId = row?.trackId ?? null;
-
-  useEffect(() => {
-    if (path === null || trackId === null) return;
-    let active = true;
-    void unwrap(() => commands.readTrackCues(path, trackId), "The cues could not be read")
-      .then((read) => {
-        if (active) setCues(read.kind === "ready" ? read.cues : []);
-      })
-      .catch((e: unknown) => {
-        if (active) setError(messageOf(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [path, trackId, version]);
+  const read = useCues(row, cuesVersion);
+  // A subtitle without cues to show (no SRT, copy missing) has none to move: said as before.
+  const cues = read.unavailable === null ? read.cues : [];
+  const error = read.error ?? (row === null ? null : read.unavailable);
 
   if (row === null || visual === null) {
     return (
@@ -102,7 +90,8 @@ export function ManualSyncPanel({
     );
   }
   const context: RowContext = { row, audio, blocked, playBlocked, onShowMpvTools };
-  const onApplied = () => setVersion((v) => v + 1);
+  // "Apply" moved the lines: the cue count stays, so the version shows no change; read again.
+  const onApplied = () => void cueCache.refresh(row.path, row.trackId);
 
   return (
     <div className="flex flex-col gap-3">
