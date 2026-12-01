@@ -16,5 +16,7 @@ export function useSubtitleFiles() {
     error: rules.error ?? defaults.error,
     busy: rules.busy,
     setRules: (next: HiRules_Serialize) => rules.save(() => commands.setHiRules(next)),
+    /** Reads the rules again, changed elsewhere meanwhile (the Subtitles tab stays loaded, D108). */
+    reload: () => rules.reload(),
   };
 }

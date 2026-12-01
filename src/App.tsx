@@ -722,33 +722,35 @@ export default function App() {
             tab === "settings" ? "Settings" : tab === "subtitles" ? "Subtitles" : view === "tools" ? "Tools" : "File details"
           }
         >
-          {tab === "subtitles" ? (
-            <SubtitlesView
-              files={files}
-              jobs={jobs.jobs}
-              batch={subtitleBatch}
-              isLocked={work.locked}
-              playBlocked={
-                tools.status === null || tools.status.mpv.state.kind === "found" ? null : "mpv was not found (Settings › Tools)"
-              }
-              error={library.error ?? jobs.actionError}
-              back={back}
-              // Links out of the tab lead back to it (D80 addendum).
-              actions={{
-                assign: setAssigning,
-                play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
-                // Only shows the track; its row stays closed (unlike the way back from a link).
-                showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
-                openWorkingFolder: (path) => void library.openWorkingFolder(path),
-                remove: (path, trackId) => void library.removeSubtitle(path, trackId),
-                restore: (path, trackId) => void library.restoreSubtitle(path, trackId),
-                retry: (id) => void jobs.retryJob(id),
-                openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
-                openHiRules: () => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES }),
-                showMpv: () => jump({ tab: "main", view: "tools", anchor: toolCard("mpv") }),
-              }}
-            />
-          ) : tab === "settings" ? (
+          {/* Hidden, not unmounted, outside its tab (D108 addendum): it is ready on the first visit
+              and nothing builds up again on the way back. */}
+          <SubtitlesView
+            active={tab === "subtitles"}
+            files={files}
+            jobs={jobs.jobs}
+            batch={subtitleBatch}
+            isLocked={work.locked}
+            playBlocked={
+              tools.status === null || tools.status.mpv.state.kind === "found" ? null : "mpv was not found (Settings › Tools)"
+            }
+            error={library.error ?? jobs.actionError}
+            back={back}
+            // Links out of the tab lead back to it (D80 addendum).
+            actions={{
+              assign: setAssigning,
+              play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
+              // Only shows the track; its row stays closed (unlike the way back from a link).
+              showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
+              openWorkingFolder: (path) => void library.openWorkingFolder(path),
+              remove: (path, trackId) => void library.removeSubtitle(path, trackId),
+              restore: (path, trackId) => void library.restoreSubtitle(path, trackId),
+              retry: (id) => void jobs.retryJob(id),
+              openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
+              openHiRules: () => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES }),
+              showMpv: () => jump({ tab: "main", view: "tools", anchor: toolCard("mpv") }),
+            }}
+          />
+          {tab === "subtitles" ? null : tab === "settings" ? (
             <SettingsView
               rules={rules}
               tmdb={tmdb}

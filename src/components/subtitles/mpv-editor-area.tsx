@@ -12,16 +12,28 @@ import { DIALOG, FLOATING, HIDDEN, placeOf } from "@/lib/mpv-area";
  * Hidden (another tab, the list, scrolled away): mpv pauses. Covered by a dropdown, menu, message
  * or dialog: the picture steps aside while it lasts, mpv goes on. The switch is the setting "Show
  * mpv in the editor" (Settings › Tools › mpv); switched off, mpv is a window of its own. Not under
- * Linux: nothing here.
+ * Linux: nothing here. `active`: the Subtitles tab is shown (it stays loaded, hidden, D108
+ * addendum); hidden it measures nothing, and shown again it reads the setting again.
  */
-export function MpvEditorArea() {
+export function MpvEditorArea({ active }: { active: boolean }) {
   const setting = useBackendValue(commands.mpvInEditor, "Show mpv in the editor");
   const on = setting.value?.on === true && setting.value.supported;
   const place = useRef<HTMLDivElement>(null);
 
+  // Shown again: the setting may have changed in Settings › Tools meanwhile.
+  const reload = useRef(setting.reload);
+  useEffect(() => {
+    reload.current = setting.reload;
+  });
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) reload.current();
+    wasActive.current = active;
+  }, [active]);
+
   useEffect(() => {
     const element = place.current;
-    if (!on || element === null) return;
+    if (!on || !active || element === null) return;
     let frame = 0;
     let sent = "";
     const check = () => {
@@ -42,9 +54,20 @@ export function MpvEditorArea() {
       // Left (another tab, the list, the Remove HI tab): hidden and paused, not closed.
       void commands.mpvPinArea(HIDDEN);
     };
-  }, [on]);
+  }, [on, active]);
 
-  if (setting.value === null || !setting.value.supported) return null;
+  if (setting.value === null) {
+    if (setting.error !== null) return null;
+    // Until the setting is read: its place as it will most likely be (on by default), so the scenes
+    // below do not move down when it comes.
+    return (
+      <div className="mb-3 flex flex-col gap-2" aria-hidden>
+        <div className="h-4" />
+        <div className="aspect-video w-full max-w-4xl rounded-md border border-dashed bg-muted/30" />
+      </div>
+    );
+  }
+  if (!setting.value.supported) return null;
   return (
     <div className="mb-3 flex flex-col gap-2">
       <label className="flex items-center gap-1.5 text-xs text-muted-foreground">

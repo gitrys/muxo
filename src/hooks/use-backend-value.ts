@@ -67,5 +67,18 @@ export function useBackendValue<T>(read: () => Promise<Outcome<T>>, what: string
   /** Takes a value the backend sent with another answer, e.g. the list after a setup. */
   const replace = (data: T) => setValue(data);
 
-  return { value, error, busy, save, update, act, replace };
+  /**
+   * Reads the value again, e.g. when a part that stays loaded is shown again and the value may have
+   * changed elsewhere (Settings). The value shown stays until the answer, so nothing flickers.
+   */
+  function reload(): void {
+    unwrap(read, `${what} could not be read`)
+      .then((data) => {
+        setValue(data);
+        setError(null);
+      })
+      .catch((e: unknown) => setError(messageOf(e)));
+  }
+
+  return { value, error, busy, save, update, act, replace, reload };
 }

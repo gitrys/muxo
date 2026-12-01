@@ -174,6 +174,7 @@ export type SubtitlesViewActions = {
  * at and worked on by hand in its editor (D108), opened with "Edit" or a double-click on its row.
  */
 export function SubtitlesView({
+  active,
   files,
   jobs,
   batch,
@@ -183,6 +184,11 @@ export function SubtitlesView({
   back,
   actions,
 }: {
+  /**
+   * The tab is shown. It stays loaded while another tab is shown (D108 addendum), hidden, so it is
+   * ready on the first visit and nothing builds up again on the way back.
+   */
+  active: boolean;
   files: LibraryFile_Serialize[];
   jobs: Job_Serialize[];
   batch: SubtitleBatch;
@@ -218,6 +224,26 @@ export function SubtitlesView({
   // Jumping mpv to a line picked in the cue list failed.
   const [pickError, setPickError] = useState<string | null>(null);
   const hiRuleCount = useHiRuleCount(subtitleFiles.rules);
+  // Shown again after another tab (the tab stays loaded, D108 addendum): what Settings may have
+  // changed meanwhile is read again, and the HI counts below with it, as when the tab was made
+  // anew each time. What is shown stays until the answers, so nothing flickers.
+  const [shownAgain, setShownAgain] = useState(0);
+  const reloadSettings = useRef(() => {});
+  useEffect(() => {
+    reloadSettings.current = () => {
+      subtitleFiles.reload();
+      sync.settings.reload();
+      sync.engineList.reload();
+    };
+  });
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const again = active && !wasActive.current;
+    wasActive.current = active;
+    if (!again) return;
+    reloadSettings.current();
+    setShownAgain((n) => n + 1);
+  }, [active]);
   const engines = sync.engineList.value;
   const engine = sync.settings.value?.engine ?? null;
   const engineError = sync.settings.error ?? sync.engineList.error;
@@ -310,7 +336,9 @@ export function SubtitlesView({
   // The rules count too: changed in the tools panel, the counts must follow (D93).
   const rulesKey = subtitleFiles.rules === null ? "" : JSON.stringify(subtitleFiles.rules);
   const countsSignature =
-    previewable.length === 0 ? "" : [rulesKey, ...previewable.map((r) => `${r.key}|${versionOf(r)}`)].join("\n");
+    previewable.length === 0
+      ? ""
+      : [`${rulesKey}|${shownAgain}`, ...previewable.map((r) => `${r.key}|${versionOf(r)}`)].join("\n");
   // The rows as they are now, for the counts below; the signature says when to count again.
   const rowsNow = useRef(rows);
   useEffect(() => {
@@ -353,12 +381,12 @@ export function SubtitlesView({
     setVisualStates((now) => new Map(now).set(key, update(now.get(key) ?? startVisual(key))));
   };
   // A subtitle that left the list while open (removed, or its video left the file list): back to
-  // the list, said once.
+  // the list, said once; while another tab is shown, when this one is shown again.
   useEffect(() => {
-    if (editing === null || rows.some((r) => r.key === editing)) return;
+    if (!active || editing === null || rows.some((r) => r.key === editing)) return;
     setEditing(null);
     showToast("The subtitle is no longer in the list.", "info");
-  }, [editing, rows, setEditing]);
+  }, [active, editing, rows, setEditing]);
   // The lines Visual sync starts on (setting, D105 addendum); the 5th from each end until read.
   const visualLines = sync.settings.value?.visualLines ?? { fromStart: 5, fromEnd: 5 };
   const visualOpen = batch.editorTab === "timing" && toolsPanel.tools.manualMode === "visual";
@@ -581,7 +609,7 @@ export function SubtitlesView({
         timing={
           <>
             {/* mpv in the editor (D109), above the scenes: their line pickers open away from it. */}
-            <MpvEditorArea />
+            <MpvEditorArea active={active} />
             {manualPanel}
           </>
         }
@@ -589,7 +617,11 @@ export function SubtitlesView({
     );
 
   return (
-    <section ref={dropZone} aria-label="Subtitles" className={cn("flex min-h-0 min-w-0 flex-1 flex-col", dropOver && DROP_FRAME)}>
+    <section
+      ref={dropZone}
+      aria-label="Subtitles"
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col", dropOver && DROP_FRAME, !active && "hidden")}
+    >
       {cuesRow === null && (
         <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">

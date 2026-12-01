@@ -4,10 +4,15 @@ import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 /** Marks a part with its own history for the side buttons (the folder sidebar, D37). */
 export const OWN_MOUSE_HISTORY = "data-own-mouse-history";
 
+/** True while a dialog or menu is open: the side buttons leave the press alone then. */
+export function overlayOpen(): boolean {
+  return document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null;
+}
+
 /** True if the side buttons must leave this press alone: in such a part, or a dialog or menu open. */
 function leftAlone(event: MouseEvent): boolean {
   const inOwn = event.target instanceof Element && event.target.closest(`[${OWN_MOUSE_HISTORY}]`) !== null;
-  return inOwn || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null;
+  return inOwn || overlayOpen();
 }
 
 /**

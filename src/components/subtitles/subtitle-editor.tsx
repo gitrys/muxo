@@ -1,11 +1,13 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Ellipsis, Eye, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import type { BatchRow, EditorTab, RowStatus } from "@/lib/subtitle-batch";
 import type { AudioChoice } from "@/lib/subtitle-sync";
+import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { cn } from "@/lib/utils";
+import { OWN_MOUSE_HISTORY, overlayOpen } from "@/hooks/use-mouse-history";
 import { StatusCell } from "./status-cell";
 
 const TABS: { value: EditorTab; label: string }[] = [
@@ -22,7 +24,8 @@ const ESC_TAKEN = "input, textarea, select, [role='menu'], [role='dialog'], [dat
 /**
  * The editor of one subtitle in the Subtitles tab (D108): what is done to one subtitle by looking
  * at it (its cues, moving its lines by hand, its HI removal), apart from the list, which processes
- * many. Opened with "Edit" or a double-click on a row; "‹ All subtitles" or Esc goes back, "‹ ›"
+ * many. Opened with "Edit" or a double-click on a row; "‹ All subtitles", Esc or the mouse's back
+ * button goes back (not over mpv's picture, which takes the mouse itself), "‹ ›"
  * goes to the subtitle before or after without the list. The parts are the tab's: the cue list
  * (`cues`) and Manual sync (`timing`) as they were, so the state stays where it was.
  */
@@ -79,6 +82,18 @@ export function SubtitleEditor({
     onBack();
   }
 
+  // The side buttons are the editor's here, not the app's links (D80): back leads to the list.
+  const side = (event: MouseEvent<HTMLElement>) => event.button === MOUSE_BACK || event.button === MOUSE_FORWARD;
+  function onMouseDown(event: MouseEvent<HTMLElement>) {
+    // Without this the webview might take the button as its own back or forward.
+    if (side(event)) event.preventDefault();
+  }
+  function onMouseUp(event: MouseEvent<HTMLElement>) {
+    if (!side(event)) return;
+    event.preventDefault();
+    if (event.button === MOUSE_BACK && !overlayOpen()) onBack();
+  }
+
   function tabKey(event: KeyboardEvent<HTMLDivElement>) {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (step === 0) return;
@@ -101,10 +116,17 @@ export function SubtitleEditor({
           : `The HI rules change ${hiCount} ${hiCount === 1 ? "cue" : "cues"} of this subtitle.`);
 
   return (
-    <section aria-label={`Editing ${row.fileName}`} className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <section
+      aria-label={`Editing ${row.fileName}`}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      onKeyDown={onKeyDown}
+      {...{ [OWN_MOUSE_HISTORY]: "" }}
+      onMouseDown={onMouseDown}
+      onMouseUp={onMouseUp}
+    >
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
         {/* Focused on opening: the "Edit" button that opened it is gone, and Esc needs the focus in here. */}
-        <Button size="sm" variant="ghost" autoFocus onClick={onBack} title="Back to the list of subtitles (Esc)">
+        <Button size="sm" variant="ghost" autoFocus onClick={onBack} title="Back to the list of subtitles (Esc, mouse back button)">
           <ChevronLeft aria-hidden />
           All subtitles
         </Button>
