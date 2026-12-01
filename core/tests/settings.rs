@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use muxo_core::db::Db;
-use muxo_core::settings::{Settings, SubtitleTools, SubtitleToolsTab};
+use muxo_core::settings::{ManualSyncMode, Settings, SubtitleTools, SubtitleToolsTab};
 use muxo_core::tmdb::TmdbLimits;
 use muxo_core::tools::ToolPackage;
 use muxo_core::{AppError, mkvmerge, platform};
@@ -515,6 +515,7 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
     let closed = SubtitleTools {
         open: false,
         tab: SubtitleToolsTab::Hi,
+        manual_mode: ManualSyncMode::Shift,
     };
     assert_eq!(
         settings.subtitle_tools(),
@@ -524,6 +525,7 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
     let on_sync = SubtitleTools {
         open: true,
         tab: SubtitleToolsTab::Sync,
+        manual_mode: ManualSyncMode::Shift,
     };
     assert_eq!(settings.set_subtitle_tools(on_sync).unwrap(), on_sync);
     drop(settings);
@@ -536,9 +538,11 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
 
     // "Manual sync" (D104) is kept the same way.
     let mut settings = Settings::load(open(&dir.0)).unwrap();
+    // So is its mode (D105).
     let on_manual = SubtitleTools {
         open: true,
         tab: SubtitleToolsTab::Manual,
+        manual_mode: ManualSyncMode::Visual,
     };
     assert_eq!(settings.set_subtitle_tools(on_manual).unwrap(), on_manual);
     drop(settings);

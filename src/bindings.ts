@@ -57,6 +57,11 @@ export const commands = {
 	 *  while the file is in a remux or a sync or processing of the subtitle waits or runs.
 	 */
 	retimeSubtitle: (path: string, trackId: number, retime: Retime, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("retime_subtitle", { path, trackId, retime }, options)),
+	/**
+	 *  What moving the cues as `retime` says does (D105): the stretch and the frame rates it matches,
+	 *  or why the two scenes make no line. Reads nothing.
+	 */
+	retimeCheck: (retime: Retime, options?: InvokeOptions) => typedError<RetimeCheck_Serialize, AppError>(__TAURI_INVOKE("retime_check", { retime }, options)),
 	/**  Whether subtitle files next to a video come with it (D34). */
 	sidecarSubtitles: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("sidecar_subtitles", undefined, options)),
 	/**  Switches it; applies from the next analysis on, files already listed keep what they have. */
@@ -1849,6 +1854,9 @@ export type LogSettings_Serialize = {
 	folder: string | null,
 };
 
+/**  The mode of "Manual sync" (D104, D105): every line by the same time, or two scenes. */
+export type ManualSyncMode = "shift" | "visual";
+
 /**  A language the rules want a full subtitle in, which the file lacks. */
 export type MissingLanguage = {
 	code: string,
@@ -2501,6 +2509,34 @@ export type Retime =
 /**  Two cues put where they are spoken; the rest follows the line through them. */
 { kind: "points"; a: Point; b: Point };
 
+/**
+ *  What a move does, for the window to say before it is applied (D105): the stretch and the frame
+ *  rates it matches.
+ */
+export type RetimeCheck = RetimeCheck_Serialize | RetimeCheck_Deserialize;
+
+/**
+ *  What a move does, for the window to say before it is applied (D105): the stretch and the frame
+ *  rates it matches.
+ */
+export type RetimeCheck_Deserialize = {
+	/**  1 for an even shift. */
+	factor: number | null,
+	/**  (the subtitle's, the video's), when the stretch is a ratio of two (D102). */
+	frameRates?: [number | null, number | null] | null,
+};
+
+/**
+ *  What a move does, for the window to say before it is applied (D105): the stretch and the frame
+ *  rates it matches.
+ */
+export type RetimeCheck_Serialize = {
+	/**  1 for an even shift. */
+	factor: number | null,
+	/**  (the subtitle's, the video's), when the stretch is a ratio of two (D102). */
+	frameRates: [number | null, number | null] | null,
+};
+
 export type RuleSet = RuleSet_Serialize | RuleSet_Deserialize;
 
 export type RuleSet_Deserialize = {
@@ -3107,6 +3143,8 @@ export type SubtitleToolsTab = "hi" | "sync" |
 export type SubtitleTools_Deserialize = {
 	open?: boolean,
 	tab?: SubtitleToolsTab,
+	/**  The mode of "Manual sync" last chosen (D105). Missing in states saved before: Shift. */
+	manualMode?: ManualSyncMode,
 };
 
 /**
@@ -3116,6 +3154,8 @@ export type SubtitleTools_Deserialize = {
 export type SubtitleTools_Serialize = {
 	open: boolean,
 	tab: SubtitleToolsTab,
+	/**  The mode of "Manual sync" last chosen (D105). Missing in states saved before: Shift. */
+	manualMode: ManualSyncMode,
 };
 
 /**

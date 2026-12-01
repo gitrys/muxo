@@ -545,6 +545,14 @@ async fn retime_subtitle(
     Ok(u32::try_from(cues).unwrap_or(u32::MAX))
 }
 
+/// What moving the cues as `retime` says does (D105): the stretch and the frame rates it matches,
+/// or why the two scenes make no line. Reads nothing.
+#[tauri::command]
+#[specta::specta]
+fn retime_check(retime: retime::Retime) -> Result<retime::RetimeCheck, AppError> {
+    retime::check(retime)
+}
+
 /// Puts the added subtitle `track_id` of the listed file `path` back as it was added (D103):
 /// after HI removal or a sync that did not fit. Not while the file is in a remux or a sync or
 /// processing of this subtitle waits or runs.
@@ -3526,6 +3534,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_subtitle,
             restore_subtitle,
             retime_subtitle,
+            retime_check,
             sidecar_subtitles,
             set_sidecar_subtitles,
             reanalyze_files,

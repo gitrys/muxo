@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
+import type { SceneKey } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
 
 /** One line of a cue, cut to a sensible length (the whole text is in the tooltip). */
@@ -45,7 +46,10 @@ export function CuePanel({
   version,
   playBlocked,
   onHide,
+  pick,
 }: {
+  /** While Visual sync is open (D105): the scenes' lines (null: first or last cue) and picking one. */
+  pick?: { a: number | null; b: number | null; onPick: (which: SceneKey, cue: CueRow) => void };
   row: BatchRow | null;
   /** The audio track of the row (column "Audio", D100); null: the file's default. */
   audio: number | null;
@@ -84,6 +88,9 @@ export function CuePanel({
   const loading = unavailable === null && cues === null && error === null;
   const slow = useDelayed(loading);
   const shown = useMemo(() => filterCues(cues ?? [], filter), [cues, filter]);
+  // The scenes' default lines (D105): the first and the last cue.
+  const firstIndex = cues?.[0]?.index ?? null;
+  const lastIndex = cues?.[cues.length - 1]?.index ?? null;
 
   function play(cue: CueRow) {
     setChosen(cue.index);
@@ -167,6 +174,30 @@ export function CuePanel({
                 <span className="w-20 shrink-0 font-mono text-2xs leading-4">{cue.start}</span>
                 <span className="min-w-0 flex-1">{oneLine(cue.text)}</span>
               </button>
+              {pick !== undefined &&
+                (["a", "b"] as const).map((which) => {
+                  const chosenLine = which === "a" ? (pick.a ?? firstIndex) : (pick.b ?? lastIndex);
+                  const isLine = chosenLine === cue.index;
+                  const letter = which.toUpperCase();
+                  return (
+                    <button
+                      key={which}
+                      type="button"
+                      aria-pressed={isLine}
+                      aria-label={`Cue ${cue.index} as scene ${letter}`}
+                      title={isLine ? `The line of scene ${letter}` : `Make this the line of scene ${letter}`}
+                      onClick={() => pick.onPick(which, cue)}
+                      className={cn(
+                        "ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center self-start rounded-sm text-2xs font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                        isLine
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground/60 hover:bg-muted hover:text-foreground group-hover:text-muted-foreground",
+                      )}
+                    >
+                      {letter}
+                    </button>
+                  );
+                })}
               <button
                 type="button"
                 className={cn(

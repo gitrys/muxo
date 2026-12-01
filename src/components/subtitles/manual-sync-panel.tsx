@@ -1,30 +1,47 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { CircleAlert, RotateCcw, Tv } from "lucide-react";
-import { commands, type CueRow } from "@/bindings";
+import { commands, type CueRow, type ManualSyncMode } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { messageOf, unwrap } from "@/lib/backend";
 import { parseShift, shiftSamples, shiftText } from "@/lib/manual-sync";
 import type { BatchRow } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
+import type { VisualSync } from "@/lib/visual-sync";
+import { VisualSyncMode } from "./visual-sync-mode";
 
 /** How long the shift has to stay still before mpv's preview follows it. */
 const PREVIEW_DELAY_MS = 300;
 /** "Show in mpv" starts this long before the line it shows, to hear it come. */
 const LEAD_IN_MS = 2000;
-const HEADING = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
+const PANEL_HEADING = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 const STEPS = [
   { label: "−1 s", ms: -1000 },
   { label: "−0.1 s", ms: -100 },
   { label: "+0.1 s", ms: 100 },
   { label: "+1 s", ms: 1000 },
 ] as const;
+const MODES: { value: ManualSyncMode; label: string }[] = [
+  { value: "shift", label: "Shift" },
+  { value: "visual", label: "Visual sync" },
+];
+
+/** What both modes work on: the current row, its audio track, and whether it can be moved. */
+type RowContext = {
+  row: BatchRow;
+  audio: number | null;
+  /** Why the subtitle cannot be moved now (no SRT, busy, in a remux); null when it can. */
+  blocked: string | null;
+  /** Why mpv cannot play (missing); null when it can. */
+  playBlocked: string | null;
+  onShowMpvTools: () => void;
+};
 
 /**
- * "Manual sync" in the tools panel of the Subtitles tab (D104), mode "Shift": every line of the
- * current row's subtitle earlier or later by the same time. mpv shows a preview of it live, Muxo's
- * copy changes only on "Apply shift", and "Restore original" (D103) undoes that. Mounted per row
- * (`key`), so a shift never carries over to another subtitle.
+ * "Manual sync" in the tools panel of the Subtitles tab (D104, D105) for the current row: "Shift"
+ * moves every line by the same time, "Visual sync" puts two lines where they are spoken. mpv shows
+ * the video; Muxo's copy changes only on "Apply", and "Restore original" (D103) undoes that.
+ * Mounted per row (`key`), so nothing carries over to another subtitle.
  */
 export function ManualSyncPanel({
   row,
@@ -33,27 +50,28 @@ export function ManualSyncPanel({
   blocked,
   playBlocked,
   onShowMpvTools,
+  mode,
+  onMode,
+  visual,
+  onVisual,
 }: {
   row: BatchRow | null;
   /** The audio track of the row (column "Audio", D100). */
   audio: number | null;
   audioLabel: string | null;
-  /** Why the row's subtitle cannot be moved now (no SRT, busy, in a remux); null when it can. */
   blocked: string | null;
-  /** Why mpv cannot play (missing); null when it can. */
   playBlocked: string | null;
   onShowMpvTools: () => void;
+  mode: ManualSyncMode;
+  onMode: (mode: ManualSyncMode) => void;
+  /** The two scenes of Visual sync for this row, kept by the tab (the cue list picks them too). */
+  visual: VisualSync | null;
+  onVisual: (update: (visual: VisualSync) => VisualSync) => void;
 }) {
-  const [offset, setOffset] = useState(0);
-  // The field's text while it is typed in; null shows the shift.
-  const [typed, setTyped] = useState<string | null>(null);
   const [cues, setCues] = useState<CueRow[] | null>(null);
-  // Read again after "Apply shift": the copy changed.
+  // Read again after "Apply": the copy changed.
   const [version, setVersion] = useState(0);
-  const [mpvShowing, setMpvShowing] = useState(false);
-  const [mpvNote, setMpvNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [applying, setApplying] = useState(false);
   const path = row?.path ?? null;
   const trackId = row?.trackId ?? null;
 
@@ -72,9 +90,88 @@ export function ManualSyncPanel({
     };
   }, [path, trackId, version]);
 
+  if (row === null || visual === null) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Choose a subtitle in the table: Manual sync works on the current row.
+      </p>
+    );
+  }
+  const context: RowContext = { row, audio, blocked, playBlocked, onShowMpvTools };
+  const onApplied = () => setVersion((v) => v + 1);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-0 flex-1 truncate text-sm">
+          <span className="text-muted-foreground">Works on the current row: </span>
+          <span className="font-medium">{row.fileName}</span>
+          {audioLabel !== null && <span className="text-muted-foreground"> · {audioLabel}</span>}
+        </p>
+        <div role="group" aria-label="Manual sync mode" className="flex">
+          {MODES.map((m, i) => (
+            <Button
+              key={m.value}
+              variant="outline"
+              size="sm"
+              aria-pressed={mode === m.value}
+              className={cn(
+                i === 0 ? "rounded-r-none" : "-ml-px rounded-l-none",
+                mode === m.value && "border-primary/50 bg-accent",
+              )}
+              onClick={() => onMode(m.value)}
+            >
+              {m.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+      {blocked !== null && (
+        <p role="status" className="flex items-center gap-1.5 text-xs text-warning">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {blocked}
+        </p>
+      )}
+      {mode === "shift" ? (
+        <ShiftMode {...context} cues={cues} onApplied={onApplied} />
+      ) : (
+        <VisualSyncMode {...context} cues={cues} visual={visual} onVisual={onVisual} onApplied={onApplied} />
+      )}
+      {error !== null && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Shift" (D104): every line earlier or later by the same time. mpv shows a preview of it live;
+ * "Apply shift" writes Muxo's copy.
+ */
+function ShiftMode({
+  row,
+  audio,
+  blocked,
+  playBlocked,
+  onShowMpvTools,
+  cues,
+  onApplied,
+}: RowContext & { cues: CueRow[] | null; onApplied: () => void }) {
+  const [offset, setOffset] = useState(0);
+  // The field's text while it is typed in; null shows the shift.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [mpvShowing, setMpvShowing] = useState(false);
+  const [mpvNote, setMpvNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const { path, trackId } = row;
+
   // mpv's preview follows the shift once it stays still for a moment.
   useEffect(() => {
-    if (!mpvShowing || path === null || trackId === null) return;
+    if (!mpvShowing) return;
     const timer = window.setTimeout(() => {
       void unwrap(() => commands.mpvPreview(path, trackId, { kind: "shift", ms: offset }), "The preview failed")
         .then((shown) => {
@@ -87,14 +184,6 @@ export function ManualSyncPanel({
     }, PREVIEW_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [offset, mpvShowing, path, trackId]);
-
-  if (row === null) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Choose a subtitle in the table: Manual sync works on the current row.
-      </p>
-    );
-  }
 
   const disabled = blocked !== null || applying;
   const samples = shiftSamples(cues ?? [], offset);
@@ -116,15 +205,15 @@ export function ManualSyncPanel({
   };
 
   function showInMpv() {
-    if (row === null || cues === null || cues.length === 0) return;
+    if (cues === null || cues.length === 0) return;
     const middle = cues[Math.floor((cues.length - 1) / 2)];
     setError(null);
     setMpvNote(null);
     void unwrap(
       () =>
         commands.mpvShowAt({
-          path: row.path,
-          trackId: row.trackId,
+          path,
+          trackId,
           audioTrackId: audio,
           atMs: Math.max(0, middle.startMs + offset - LEAD_IN_MS),
           paused: false,
@@ -137,16 +226,16 @@ export function ManualSyncPanel({
   }
 
   function apply() {
-    if (row === null || offset === 0) return;
+    if (offset === 0) return;
     const ms = offset;
     const name = row.fileName;
     setApplying(true);
     setError(null);
-    void unwrap(() => commands.retimeSubtitle(row.path, row.trackId, { kind: "shift", ms }), "Moving the lines failed")
+    void unwrap(() => commands.retimeSubtitle(path, trackId, { kind: "shift", ms }), "Moving the lines failed")
       .then(() => {
         setOffset(0);
         setTyped(null);
-        setVersion((v) => v + 1);
+        onApplied();
         showToast(`Moved every line of ${name} by ${shiftText(ms)}. “Restore original” undoes it.`, "info");
       })
       .catch((e: unknown) => setError(messageOf(e)))
@@ -154,22 +243,10 @@ export function ManualSyncPanel({
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <p className="min-w-0 truncate text-sm">
-        <span className="text-muted-foreground">Works on the current row: </span>
-        <span className="font-medium">{row.fileName}</span>
-        {audioLabel !== null && <span className="text-muted-foreground"> · {audioLabel}</span>}
-      </p>
-      {blocked !== null && (
-        <p role="status" className="flex items-center gap-1.5 text-xs text-warning">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {blocked}
-        </p>
-      )}
-
+    <>
       <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(22rem,1fr))]">
         <section aria-label="Shift" className="flex flex-col gap-3 rounded-md border bg-card p-3">
-          <h3 className={HEADING}>Shift every line</h3>
+          <h3 className={PANEL_HEADING}>Shift every line</h3>
           <div className="flex flex-wrap items-center gap-1.5">
             {STEPS.slice(0, 2).map((step) => (
               <Button key={step.label} variant="outline" size="sm" disabled={disabled} onClick={() => shiftBy(step.ms)}>
@@ -215,7 +292,7 @@ export function ManualSyncPanel({
         </section>
 
         <section aria-label="Before and after" className="flex flex-col gap-2 rounded-md border bg-card p-3">
-          <h3 className={HEADING}>Before → after</h3>
+          <h3 className={PANEL_HEADING}>Before → after</h3>
           {cues === null ? (
             <p className="text-xs text-muted-foreground">Reading the lines…</p>
           ) : (
@@ -266,6 +343,6 @@ export function ManualSyncPanel({
           {error}
         </p>
       )}
-    </div>
+    </>
   );
 }

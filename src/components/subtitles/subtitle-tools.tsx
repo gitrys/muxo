@@ -18,7 +18,7 @@ type SubtitleFiles = ReturnType<typeof useSubtitleFiles>;
 
 const PANEL_ID = "subtitle-tools-panel";
 
-const CLOSED: SubtitleTools_Serialize = { open: false, tab: "hi" };
+const CLOSED: SubtitleTools_Serialize = { open: false, tab: "hi", manualMode: "shift" };
 
 const TABS: { value: SubtitleToolsTab; label: string }[] = [
   { value: "hi", label: "Remove HI" },
@@ -108,7 +108,7 @@ export function SubtitleToolsChips({
                 ? `${open ? "Close" : "Show"} Manual sync: move the lines of the current row by hand, checked in mpv.`
                 : `${tab.value === "sync" ? `Engine: ${value}. ` : ""}${open ? "Close" : "Show"} the ${tab.label} settings. Saved right away, the same as in Settings › Subtitle files; a Process already started keeps the settings it started with.`
             }
-            onClick={() => onChange(open ? { ...tools, open: false } : { open: true, tab: tab.value })}
+            onClick={() => onChange(open ? { ...tools, open: false } : { ...tools, open: true, tab: tab.value })}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
               "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",

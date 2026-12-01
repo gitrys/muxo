@@ -1586,3 +1586,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nicht gewählt:** Player im Fenster per Umwandlung (Wartezeit bei jedem Sprung); libmpv eingebettet (`unsafe`, Wayland, Fenster über der Oberfläche); `sub-delay` für die Live-Vorschau (ginge nur für Shift; die Vorschau-Datei deckt Shift und zwei Punkte gleich ab).
 - **Bekannt:** Unter Wayland legt das System das mpv-Fenster hin. Ein Bild zurück kann bei 4K-HEVC dauern (mpv dekodiert ab dem letzten Schlüsselbild).
 - **Folgen:** Tests: `retime` (Verschieben, Kappen bei 0, zwei Punkte, Bildrate, ungültige Punkte), `a_shift_by_hand_changes_the_copy_and_restore_undoes_it` (`core/tests/external.rs`), `the_controlled_mpv_stands_still_steps_and_reloads_its_subtitle` (`core/tests/mpv_ipc.rs`, beendet sein mpv auch bei einem Fehlschlag), Einstellungstest für „Manual sync“, `src/lib/manual-sync.test.ts`. Gegenproben ohne das Schreiben der Kopie und ohne `sub-reload` schlagen fehl.
+
+## D105 – Visual sync (Wunsch des Nutzers, Plan 17)
+
+*2026-12-01*
+
+- **Anlass:** Visual sync wie in Subtitle Edit (Mockup „Muxo Visual Sync“, Stufe 1): zwei Zeilen dorthin stellen, wo sie gesprochen werden; der Rest folgt der Geraden durch die zwei Punkte (Versatz und, bei anderer Bildrate, Streckung). Baut auf D104 auf (Muxo als Fernbedienung, Video in mpv).
+- **Entscheidung:**
+  - **Modus:** Umschalter „Shift | Visual sync“ im Panel „Manual sync“, gespeichert mit dem Panel-Zustand (`SubtitleTools.manual_mode`, ohne Feld: Shift).
+  - **Szenen A und B:** vorbelegt mit der ersten und letzten Zeile; Zeilenwahl mit Suche (Text, #Nummer, Zeit; höchstens 200 Treffer). Je Szene: Position in mpv und Abstand zur Zeile, „Go to line“ (mpv pausiert an der Zeile), „Play 2 s and back“, ±1 s/±0,1 s/±1 Bild (`mpv_step`), „Set A/B here“ (nimmt `mpv_position`; nur für die in mpv gezeigte Szene). Eine Szene, die nicht gezeigt ist, wird vor einem Schritt erst gezeigt. Eine andere Zeile verwirft, was gesetzt war.
+  - **Zustand:** die Szenen gehören dem Untertitel-Tab (`src/lib/visual-sync.ts`), je Zeile; eine andere Zeile beginnt neu. So wählt auch die **Cue-Liste** A und B (Knöpfe „A“/„B“ je Zeile, gewählte markiert); mpv springt pausiert an die gewählte Zeile.
+  - **Ergebnis:** sind beide gesetzt, prüft das Backend die Gerade (`retime_check`, liest nichts): Faktor und erkannte Bildrate (D102) oder der Grund, warum nicht (B vor A, Faktor außerhalb 0,5–2). Die Leiste zeigt Versatz am Anfang und Ende, Faktor und Bildrate.
+  - **Vorschau:** „Preview in mpv“ zeigt den umgerechneten Untertitel (Vorschau-Datei aus D104) und folgt jeder Änderung; zeigt mpv den Untertitel wie er ist, wechselt es an der aktuellen Stelle zur Vorschau; ist mpv zu, sagt das Panel es. Aus: mpv zeigt wieder den Untertitel wie er ist, an der Stelle.
+  - **Apply:** `retime_subtitle` mit den zwei Punkten; die Szenen beginnen neu; „Restore original“ (D103) macht es rückgängig.
+  - Nichts blockiert: mpv-Aufrufe laufen über die async Commands aus D104; die Knöpfe sind gesperrt, solange einer läuft, damit Klicks sich nicht stapeln.
+- **Bekannt:** Der Play-Knopf der Cue-Liste startet mpv mit der Kopie; zeigte es die Vorschau, startet es dafür neu (anderer Untertitel). Ein Bild zurück kann bei 4K-HEVC dauern.
+- **Folgen:** Tests: `retime::check` (`the_check_names_the_stretch_or_why_there_is_none`), Einstellungstest mit `ManualSyncMode::Visual`, `src/lib/visual-sync.test.ts` (Vorbelegung, Zeile wählen, zwei Punkte, Suche). Die Abläufe mit mpv prüft der Test in der App (`docs/e2e-pending.md`). Als Nächstes: Tasten in mpv (Plan 18).

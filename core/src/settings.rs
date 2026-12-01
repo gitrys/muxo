@@ -61,6 +61,15 @@ pub enum SubtitleToolsTab {
     Manual,
 }
 
+/// The mode of "Manual sync" (D104, D105): every line by the same time, or two scenes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ManualSyncMode {
+    #[default]
+    Shift,
+    Visual,
+}
+
 /// The tools panel of the Subtitles tab (D93): open or not, and on which tab. Closed on HI until
 /// opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -68,6 +77,8 @@ pub enum SubtitleToolsTab {
 pub struct SubtitleTools {
     pub open: bool,
     pub tab: SubtitleToolsTab,
+    /// The mode of "Manual sync" last chosen (D105). Missing in states saved before: Shift.
+    pub manual_mode: ManualSyncMode,
 }
 
 /// Longest custom delimiter and fragment list of the HI rules; more is a typing slip.

@@ -23,6 +23,7 @@ import {
 import {
   commands,
   JOB_KINDS,
+  type CueRow,
   type Job_Serialize,
   type LibraryFile_Serialize,
 } from "@/bindings";
@@ -69,6 +70,7 @@ import {
 } from "@/lib/subtitle-batch";
 import { audioChoices } from "@/lib/subtitle-sync";
 import { ManualSyncPanel } from "./manual-sync-panel";
+import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
 
 const CHECKBOX = "size-4 accent-primary disabled:cursor-not-allowed disabled:opacity-60";
@@ -243,6 +245,10 @@ export function SubtitlesView({
   const subtitleFiles = useSubtitleFiles();
   const sync = useSyncSettings();
   const toolsPanel = useSubtitleTools();
+  // The two scenes of Visual sync (D105) for the current row; the panel and the cue list share them.
+  const [visualState, setVisualState] = useState<VisualSync | null>(null);
+  // Jumping mpv to a line picked in the cue list failed.
+  const [pickError, setPickError] = useState<string | null>(null);
   const hiRuleCount = useHiRuleCount(subtitleFiles.rules);
   const engines = sync.engineList.value;
   const engine = sync.settings.value?.engine ?? null;
@@ -314,7 +320,14 @@ export function SubtitlesView({
 
   const [removing, setRemoving] = useState<BatchRow | null>(null);
   const shownError =
-    batch.error ?? error ?? engineError ?? batch.cuesError ?? subtitleFiles.error ?? toolsPanel.error ?? hiRuleCount.error;
+    batch.error ??
+    error ??
+    engineError ??
+    batch.cuesError ??
+    subtitleFiles.error ??
+    toolsPanel.error ??
+    hiRuleCount.error ??
+    pickError;
 
   // The HI preview (D75): its dialog, and per row how many cues the current rules would change,
   // read again when a copy may have changed (cue count, newest job) or the tab is shown again.
@@ -366,6 +379,33 @@ export function SubtitlesView({
   const manualFile = cuesRow === null ? undefined : fileOf.get(cuesRow.path);
   const manualAudio = cuesRow === null ? null : rowAudio(manualFile, intentOf(cuesRow.key));
   const manualJob = cuesRow === null ? null : statusOf(cuesRow.key).job;
+  const visual =
+    cuesRow === null ? null : visualState?.rowKey === cuesRow.key ? visualState : startVisual(cuesRow.key);
+  const onVisual = (update: (visual: VisualSync) => VisualSync) => {
+    if (cuesRow === null) return;
+    const key = cuesRow.key;
+    setVisualState((now) => update(now?.rowKey === key ? now : startVisual(key)));
+  };
+  const visualOpen = toolsPanel.tools.open && toolsPanel.tools.tab === "manual" && toolsPanel.tools.manualMode === "visual";
+  /** A line picked in the cue list: the scene takes it and mpv stands there (D105). */
+  const pickFromCues = (which: SceneKey, cue: CueRow) => {
+    if (cuesRow === null) return;
+    onVisual((v) => pickLine(v, which, cue));
+    if (playBlocked !== null) return;
+    setPickError(null);
+    void unwrap(
+      () =>
+        commands.mpvShowAt({
+          path: cuesRow.path,
+          trackId: cuesRow.trackId,
+          audioTrackId: manualAudio,
+          atMs: cue.startMs,
+          paused: true,
+          retime: null,
+        }),
+      "mpv could not be started",
+    ).catch((e: unknown) => setPickError(messageOf(e)));
+  };
   const manualPanel = (
     <ManualSyncPanel
       key={cuesRow?.key ?? ""}
@@ -384,6 +424,10 @@ export function SubtitlesView({
       }
       playBlocked={playBlocked}
       onShowMpvTools={actions.showMpv}
+      mode={toolsPanel.tools.manualMode}
+      onMode={(manualMode) => toolsPanel.set({ ...toolsPanel.tools, manualMode })}
+      visual={visual}
+      onVisual={onVisual}
     />
   );
 
@@ -435,7 +479,7 @@ export function SubtitlesView({
         blocked: row.processBlocked,
         onSelect: () => {
           setCurrent(row.key);
-          toolsPanel.set({ open: true, tab: "manual" });
+          toolsPanel.set({ ...toolsPanel.tools, open: true, tab: "manual" });
         },
       },
       {
@@ -836,6 +880,7 @@ export function SubtitlesView({
             version={cuesRow === null ? "" : versionOf(cuesRow)}
             playBlocked={playBlocked}
             onHide={() => batch.setCuesOpen(false)}
+            pick={visualOpen && visual !== null ? { a: visual.a.line, b: visual.b.line, onPick: pickFromCues } : undefined}
           />
         ) : (
           <CueRail onShow={() => batch.setCuesOpen(true)} />

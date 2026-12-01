@@ -66,6 +66,26 @@ impl Retime {
     }
 }
 
+/// What a move does, for the window to say before it is applied (D105): the stretch and the frame
+/// rates it matches.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RetimeCheck {
+    /// 1 for an even shift.
+    pub factor: f64,
+    /// (the subtitle's, the video's), when the stretch is a ratio of two (D102).
+    pub frame_rates: Option<(f64, f64)>,
+}
+
+/// The stretch of `retime` and its frame rates, or why the points make no line.
+pub fn check(retime: Retime) -> Result<RetimeCheck, AppError> {
+    let (factor, _) = retime.line()?;
+    Ok(RetimeCheck {
+        factor,
+        frame_rates: drift::frame_rates_for(factor),
+    })
+}
+
 /// `ms` as an SRT time, "HH:MM:SS,mmm".
 pub fn timestamp(ms: u64) -> String {
     format!(
@@ -263,6 +283,38 @@ mod tests {
             },
         };
         assert!(matches!(apply(&[], wild), Err(AppError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn the_check_names_the_stretch_or_why_there_is_none() {
+        let stretched = Retime::Points {
+            a: Point { from: 0, to: 3000 },
+            b: Point {
+                from: 23_976_000,
+                to: 24_003_000,
+            },
+        };
+        let checked = check(stretched).ok();
+        assert_eq!(checked.and_then(|c| c.frame_rates), Some((24.0, 23.976)));
+        assert!(checked.is_some_and(|c| (c.factor - 24.0 / 23.976).abs() < 1e-6));
+        assert_eq!(
+            check(Retime::Shift { ms: 500 }).ok(),
+            Some(RetimeCheck {
+                factor: 1.0,
+                frame_rates: None
+            })
+        );
+        let backwards = Retime::Points {
+            a: Point {
+                from: 9000,
+                to: 9000,
+            },
+            b: Point {
+                from: 1000,
+                to: 1000,
+            },
+        };
+        assert!(matches!(check(backwards), Err(AppError::InvalidInput(_))));
     }
 
     #[test]
