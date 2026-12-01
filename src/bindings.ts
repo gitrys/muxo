@@ -3256,12 +3256,23 @@ export type SyncSettings_Deserialize = {
 	 *  before: the 5th and the 5th from the end.
 	 */
 	visualLines?: VisualLines_Deserialize,
+	/**  The same for scene B; missing: 2 s. */
+	visualPlayBMs?: number,
+} & ({
 	/**
-	 *  How long "Play … and back" of Visual sync plays, in ms (D106): from [`VISUAL_PLAY_MIN_MS`]
-	 *  to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Missing before: 2 s.
+	 *  How long "Play … and back" of Visual sync plays for scene A, in ms (D106 addendum): from
+	 *  [`VISUAL_PLAY_MIN_MS`] to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Takes
+	 *  the one length saved before there was one per scene; missing: 2 s.
+	 */
+	visualPlayAMs?: number,
+} & {
+	/**
+	 *  How long "Play … and back" of Visual sync plays for scene A, in ms (D106 addendum): from
+	 *  [`VISUAL_PLAY_MIN_MS`] to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Takes
+	 *  the one length saved before there was one per scene; missing: 2 s.
 	 */
 	visualPlayMs?: number,
-};
+});
 
 /**
  *  The sync settings (Settings › Subtitle files › Sync): the engine chosen by default, the check,
@@ -3281,10 +3292,13 @@ export type SyncSettings_Serialize = {
 	 */
 	visualLines: VisualLines_Serialize,
 	/**
-	 *  How long "Play … and back" of Visual sync plays, in ms (D106): from [`VISUAL_PLAY_MIN_MS`]
-	 *  to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Missing before: 2 s.
+	 *  How long "Play … and back" of Visual sync plays for scene A, in ms (D106 addendum): from
+	 *  [`VISUAL_PLAY_MIN_MS`] to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Takes
+	 *  the one length saved before there was one per scene; missing: 2 s.
 	 */
-	visualPlayMs: number,
+	visualPlayAMs: number,
+	/**  The same for scene B; missing: 2 s. */
+	visualPlayBMs: number,
 };
 
 export type TakeMode = 

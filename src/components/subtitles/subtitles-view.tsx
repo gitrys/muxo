@@ -431,10 +431,12 @@ export function SubtitlesView({
       visual={visual}
       onVisual={onVisual}
       lines={visualLines}
-      playMs={sync.settings.value?.visualPlayMs ?? 2000}
-      onPlayMs={(visualPlayMs) => {
+      playMs={{ a: sync.settings.value?.visualPlayAMs ?? 2000, b: sync.settings.value?.visualPlayBMs ?? 2000 }}
+      onPlayMs={(which, ms) => {
         const current = sync.settings.value;
-        if (current !== null) void sync.settings.save(() => commands.setSyncSettings({ ...current, visualPlayMs }));
+        if (current === null) return;
+        const next = which === "a" ? { ...current, visualPlayAMs: ms } : { ...current, visualPlayBMs: ms };
+        void sync.settings.save(() => commands.setSyncSettings(next));
       }}
     />
   );

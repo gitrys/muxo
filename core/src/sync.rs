@@ -686,9 +686,13 @@ pub struct SyncSettings {
     /// The lines Visual sync starts its scenes on (D105 addendum). Missing in settings saved
     /// before: the 5th and the 5th from the end.
     pub visual_lines: VisualLines,
-    /// How long "Play … and back" of Visual sync plays, in ms (D106): from [`VISUAL_PLAY_MIN_MS`]
-    /// to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Missing before: 2 s.
-    pub visual_play_ms: u32,
+    /// How long "Play … and back" of Visual sync plays for scene A, in ms (D106 addendum): from
+    /// [`VISUAL_PLAY_MIN_MS`] to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Takes
+    /// the one length saved before there was one per scene; missing: 2 s.
+    #[serde(alias = "visualPlayMs")]
+    pub visual_play_a_ms: u32,
+    /// The same for scene B; missing: 2 s.
+    pub visual_play_b_ms: u32,
 }
 
 pub const VISUAL_PLAY_MIN_MS: u32 = 500;
@@ -704,7 +708,8 @@ impl Default for SyncSettings {
             options: BTreeMap::new(),
             silero: false,
             visual_lines: VisualLines::default(),
-            visual_play_ms: VISUAL_PLAY_DEFAULT_MS,
+            visual_play_a_ms: VISUAL_PLAY_DEFAULT_MS,
+            visual_play_b_ms: VISUAL_PLAY_DEFAULT_MS,
         }
     }
 }
@@ -742,9 +747,12 @@ impl SyncSettings {
             from_start: line(self.visual_lines.from_start),
             from_end: line(self.visual_lines.from_end),
         };
-        let steps = (self.visual_play_ms + VISUAL_PLAY_STEP_MS / 2) / VISUAL_PLAY_STEP_MS;
-        self.visual_play_ms =
-            (steps * VISUAL_PLAY_STEP_MS).clamp(VISUAL_PLAY_MIN_MS, VISUAL_PLAY_MAX_MS);
+        let play = |ms: u32| {
+            let steps = (ms + VISUAL_PLAY_STEP_MS / 2) / VISUAL_PLAY_STEP_MS;
+            (steps * VISUAL_PLAY_STEP_MS).clamp(VISUAL_PLAY_MIN_MS, VISUAL_PLAY_MAX_MS)
+        };
+        self.visual_play_a_ms = play(self.visual_play_a_ms);
+        self.visual_play_b_ms = play(self.visual_play_b_ms);
         self.options = ENGINES
             .iter()
             .map(|engine| {
@@ -1400,22 +1408,28 @@ mod tests {
     }
 
     #[test]
-    fn play_and_back_plays_two_seconds_unless_set_in_half_seconds_within_its_range() {
-        // Saved before the setting (D106): 2 s.
+    fn play_and_back_plays_two_seconds_per_scene_unless_set_in_half_seconds_within_its_range() {
+        // Saved before the setting (D106): 2 s for both scenes.
         let before: SyncSettings = serde_json::from_str(r#"{"engine":"alass"}"#).unwrap();
-        assert_eq!(before.visual_play_ms, 2000);
-        let with = |ms: u32| {
-            SyncSettings {
-                visual_play_ms: ms,
+        assert_eq!(
+            (before.visual_play_a_ms, before.visual_play_b_ms),
+            (2000, 2000)
+        );
+        // Saved with one length for both (D106): scene A keeps it, B starts at 2 s (addendum).
+        let one: SyncSettings =
+            serde_json::from_str(r#"{"engine":"alass","visualPlayMs":3500}"#).unwrap();
+        assert_eq!((one.visual_play_a_ms, one.visual_play_b_ms), (3500, 2000));
+        let with = |a: u32, b: u32| {
+            let checked = SyncSettings {
+                visual_play_a_ms: a,
+                visual_play_b_ms: b,
                 ..SyncSettings::default()
             }
-            .checked()
-            .visual_play_ms
+            .checked();
+            (checked.visual_play_a_ms, checked.visual_play_b_ms)
         };
-        assert_eq!(with(2600), 2500);
-        assert_eq!(with(2750), 3000);
-        assert_eq!(with(0), VISUAL_PLAY_MIN_MS);
-        assert_eq!(with(60_000), VISUAL_PLAY_MAX_MS);
+        assert_eq!(with(2600, 2750), (2500, 3000));
+        assert_eq!(with(0, 60_000), (VISUAL_PLAY_MIN_MS, VISUAL_PLAY_MAX_MS));
     }
 
     #[test]

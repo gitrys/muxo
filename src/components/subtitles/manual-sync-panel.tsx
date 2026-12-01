@@ -7,7 +7,7 @@ import { parseShift, shiftSamples, shiftText } from "@/lib/manual-sync";
 import type { BatchRow } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
-import type { VisualSync } from "@/lib/visual-sync";
+import type { SceneKey, VisualSync } from "@/lib/visual-sync";
 import { VisualSyncMode } from "./visual-sync-mode";
 
 /** How long the shift has to stay still before mpv's preview follows it. */
@@ -72,9 +72,9 @@ export function ManualSyncPanel({
   onVisual: (update: (visual: VisualSync) => VisualSync) => void;
   /** The lines Visual sync starts on (setting, D105 addendum). */
   lines: VisualLines_Serialize;
-  /** How long "Play … and back" plays (setting, D106), and saving another length. */
-  playMs: number;
-  onPlayMs: (ms: number) => void;
+  /** How long "Play … and back" plays per scene (setting, D106), and saving another length. */
+  playMs: Record<SceneKey, number>;
+  onPlayMs: (which: SceneKey, ms: number) => void;
 }) {
   const [cues, setCues] = useState<CueRow[] | null>(null);
   // Read again after "Apply": the copy changed.

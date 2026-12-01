@@ -81,17 +81,17 @@ export function VisualSyncMode({
   onApplied: () => void;
   /** The lines the scenes start on (setting, D105 addendum). */
   lines: VisualLines_Serialize;
-  /** How long "Play … and back" plays (setting, D106), and saving another length. */
-  playMs: number;
-  onPlayMs: (ms: number) => void;
+  /** How long "Play … and back" plays per scene (setting, D106 addendum), and saving another. */
+  playMs: Record<SceneKey, number>;
+  onPlayMs: (which: SceneKey, ms: number) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  // The slider's value while it is dragged; saved when let go.
-  const [playDraft, setPlayDraft] = useState<number | null>(null);
-  const playing = playDraft ?? playMs;
+  // A slider's value while it is dragged; saved when let go.
+  const [playDraft, setPlayDraft] = useState<{ which: SceneKey; ms: number } | null>(null);
+  const playing = (which: SceneKey) => (playDraft?.which === which ? playDraft.ms : playMs[which]);
   const commitPlay = () => {
     if (playDraft === null) return;
-    if (playDraft !== playMs) onPlayMs(playDraft);
+    if (playDraft.ms !== playMs[playDraft.which]) onPlayMs(playDraft.which, playDraft.ms);
     setPlayDraft(null);
   };
   const [note, setNote] = useState<string | null>(null);
@@ -211,7 +211,7 @@ export function VisualSyncMode({
       if (pos === null) return;
       onVisual((v) => ({ ...v, active: which }));
       await show(pos, false);
-      await new Promise((done) => window.setTimeout(done, playing));
+      await new Promise((done) => window.setTimeout(done, playing(which)));
       await show(pos, true);
     });
 
@@ -354,7 +354,7 @@ export function VisualSyncMode({
                   <Crosshair aria-hidden />
                   Go to line
                 </Button>
-                {/* The slider right under the button sets how long it plays (D106), for both scenes. */}
+                {/* The slider right under the button sets how long it plays, per scene (D106). */}
                 <span className="flex w-44 flex-col">
                   <Button
                     variant="outline"
@@ -365,20 +365,20 @@ export function VisualSyncMode({
                     onClick={() => playAndBack(scene.key)}
                   >
                     <Play aria-hidden />
-                    {playLabel(playing)}
+                    {playLabel(playing(scene.key))}
                   </Button>
                   <input
                     type="range"
                     min={PLAY_MIN_MS}
                     max={PLAY_MAX_MS}
                     step={PLAY_STEP_MS}
-                    value={playing}
-                    aria-label="How long “Play and back” plays"
-                    aria-valuetext={playLabel(playing)}
+                    value={playing(scene.key)}
+                    aria-label={`How long “Play and back” plays for scene ${scene.letter}`}
+                    aria-valuetext={playLabel(playing(scene.key))}
                     title="How long it plays before it goes back"
                     disabled={disabled}
                     className="mt-1 h-1.5 w-full cursor-pointer accent-primary disabled:cursor-default disabled:opacity-50"
-                    onChange={(e) => setPlayDraft(Number(e.target.value))}
+                    onChange={(e) => setPlayDraft({ which: scene.key, ms: Number(e.target.value) })}
                     onPointerUp={commitPlay}
                     onKeyUp={commitPlay}
                     onBlur={commitPlay}
