@@ -114,7 +114,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
             audio_id: None,
             paused: false,
             subtitle: None,
-            window_at: None,
+            window: preview::MpvWindow::default(),
             speed: 1.0,
             start_ms: 1200,
         },
@@ -267,7 +267,7 @@ fn request<'a>(
         start_ms: 1000,
         paused: true,
         subtitle,
-        window_at: None,
+        window: preview::MpvWindow::default(),
     }
 }
 
@@ -401,4 +401,67 @@ fn the_controlled_mpv_switches_subtitle_and_audio_in_its_window() {
 
     let _ = platform::mpv_command(&ipc, &[json!("quit")]);
     let _ = std::fs::remove_dir_all(&temp);
+}
+
+/// "Keep mpv on top" (D107): an mpv Muxo starts with it stays above other windows, and switching
+/// the setting switches the running window without a new start.
+#[test]
+fn the_controlled_mpv_starts_on_top_and_switches_in_its_window() {
+    let mpv = platform::find_tool(&tools::MPV, &[repo_root()]).unwrap_or_else(|e| {
+        panic!("{e} This test needs mpv: put it into tools/mpv/ or set MUXO_MPV.")
+    });
+    let temp = std::env::temp_dir();
+    let ipc = platform::mpv_ipc_path(
+        &format!("muxo-test-mpv-ontop-{}", std::process::id()),
+        &temp,
+    );
+    let film = repo_root().join("tests/fixtures/movies/test-subtitle-types.mkv");
+    let subtitle = preview::SubtitleChoice::Embedded { sid: 1 };
+    let window = preview::MpvWindow {
+        at: None,
+        on_top: true,
+    };
+    let mut args = preview::placed(
+        preview::mpv_args_paused_at(&film, &subtitle, None, 1.0, 0, &ipc),
+        window,
+    );
+    // No window or sound in a test; the rest as Muxo starts it.
+    args.insert(0, "--ao=null".into());
+    args.insert(0, "--vo=null".into());
+    args.insert(0, "--no-config".into());
+    let mut child = Started(
+        Command::new(&mpv)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let on_top = || {
+        platform::mpv_command(&ipc, &[json!("get_property"), json!("ontop")])
+            .ok()
+            .flatten()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while on_top().is_none() {
+        assert!(Instant::now() < deadline, "mpv never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // "--ontop" came before the end of the options, so mpv took it as one.
+    assert_eq!(on_top(), Some(json!(true)));
+
+    assert!(preview::set_on_top(&ipc, false).unwrap());
+    assert_eq!(on_top(), Some(json!(false)));
+    assert!(preview::set_on_top(&ipc, true).unwrap());
+    assert_eq!(on_top(), Some(json!(true)));
+
+    let _ = platform::mpv_command(&ipc, &[json!("quit")]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "mpv did not quit");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Nobody listens any more: the setting only counts for the next start.
+    assert!(!preview::set_on_top(&ipc, false).unwrap());
 }

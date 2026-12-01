@@ -584,3 +584,14 @@ fn log_auto_refresh_is_off_until_switched_on_and_stays_so_after_a_restart() {
     assert!(!Settings::load(open(&dir.0)).unwrap().log_auto_refresh());
     assert!(!Settings::in_memory().log_auto_refresh());
 }
+
+#[test]
+fn mpv_stays_on_top_until_switched_off_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-mpv-on-top");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.mpv_on_top());
+    assert!(!settings.set_mpv_on_top(false).unwrap());
+    drop(settings);
+    assert!(!Settings::load(open(&dir.0)).unwrap().mpv_on_top());
+    assert!(Settings::in_memory().mpv_on_top());
+}

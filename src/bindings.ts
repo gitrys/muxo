@@ -143,6 +143,13 @@ export const commands = {
 	/**  Where an mpv Muxo starts opens (D106). */
 	mpvPlacement: (options?: InvokeOptions) => typedError<MpvPlacement, AppError>(__TAURI_INVOKE("mpv_placement", undefined, options)),
 	setMpvPlacement: (placement: MpvPlacement, options?: InvokeOptions) => typedError<MpvPlacement, AppError>(__TAURI_INVOKE("set_mpv_placement", { placement }, options)),
+	/**  Whether an mpv Muxo starts stays above other windows (D107). */
+	mpvOnTop: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("mpv_on_top", undefined, options)),
+	/**
+	 *  Saves "Keep mpv on top" (D107); the mpv Muxo controls, if open, switches at once. An mpv from
+	 *  "Play" without control keeps what it started with.
+	 */
+	setMpvOnTop: (on: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_mpv_on_top", { on }, options)),
 	/**
 	 *  Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
 	 *  picks another place: next to the video, under a free name (D96). The save dialog starts there.

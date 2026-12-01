@@ -1096,7 +1096,7 @@ fn play_with_subtitle(
             }
         }
     };
-    let window_at = mpv_window_at(&app, &settings);
+    let window = mpv_window(&app, &settings);
     let speed = lock_settings(&settings).playback_speed();
     preview::play(
         &mpv,
@@ -1105,7 +1105,7 @@ fn play_with_subtitle(
         track_id,
         audio_track_id,
         speed,
-        window_at,
+        window,
     )
 }
 
@@ -1124,18 +1124,26 @@ fn screens_of(window: &tauri::WebviewWindow) -> Vec<Screen> {
         .collect()
 }
 
-/// Where a new mpv window opens (D106): beside Muxo's last saved place, as the setting says. The
-/// screens are asked for before the settings are locked: that call waits for the main thread.
-fn mpv_window_at(app: &AppHandle, settings: &SharedSettings) -> Option<(i32, i32)> {
+/// How a new mpv window opens: beside Muxo's last saved place, as the setting says (D106), and
+/// above other windows if set (D107). The screens are asked for before the settings are locked:
+/// that call waits for the main thread.
+fn mpv_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow {
     let screens = app
         .get_webview_window(MAIN_WINDOW)
         .map(|window| screens_of(&window))
         .unwrap_or_default();
-    let (placement, muxo) = {
+    let (placement, muxo, on_top) = {
         let settings = lock_settings(settings);
-        (settings.mpv_placement(), settings.window())
+        (
+            settings.mpv_placement(),
+            settings.window(),
+            settings.mpv_on_top(),
+        )
     };
-    preview::mpv_position(placement, muxo.as_ref(), &screens)
+    preview::MpvWindow {
+        at: preview::mpv_position(placement, muxo.as_ref(), &screens),
+        on_top,
+    }
 }
 
 /// Where an mpv Muxo starts opens (D106).
@@ -1152,6 +1160,30 @@ fn set_mpv_placement(
     placement: MpvPlacement,
 ) -> Result<MpvPlacement, AppError> {
     lock_settings(&settings).set_mpv_placement(placement)
+}
+
+/// Whether an mpv Muxo starts stays above other windows (D107).
+#[tauri::command]
+#[specta::specta]
+fn mpv_on_top(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).mpv_on_top())
+}
+
+/// Saves "Keep mpv on top" (D107); the mpv Muxo controls, if open, switches at once. An mpv from
+/// "Play" without control keeps what it started with.
+#[tauri::command]
+#[specta::specta]
+async fn set_mpv_on_top(
+    settings: State<'_, SharedSettings>,
+    cue_mpv: State<'_, CueMpv>,
+    on: bool,
+) -> Result<bool, AppError> {
+    let on = lock_settings(&settings).set_mpv_on_top(on)?;
+    let ipc = cue_mpv.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || preview::set_on_top(&ipc, on))
+        .await
+        .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))??;
+    Ok(on)
 }
 
 /// The mpv the cue list and a sync by hand control (D75, D104): its channel, what it was started
@@ -1206,7 +1238,7 @@ async fn mpv_show_at(
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
     let (tracks, copy, charset) = movable_subtitle(&library, &show.path, show.track_id)?;
-    let window_at = mpv_window_at(&app, &settings);
+    let window = mpv_window(&app, &settings);
     let speed = lock_settings(&settings).playback_speed();
     let preview_file = match show.retime {
         Some(_) => Some(cue_mpv.preview_of(&show.path, show.track_id)?),
@@ -1229,7 +1261,7 @@ async fn mpv_show_at(
                 start_ms: u64::from(show.at_ms),
                 paused: show.paused,
                 subtitle: preview_file.as_deref(),
-                window_at,
+                window,
             },
             &ipc,
             before.as_ref(),
@@ -1519,7 +1551,7 @@ fn play_subtitle_at(
         }
     };
     let speed = lock_settings(&settings).playback_speed();
-    let window_at = mpv_window_at(&app, &settings);
+    let window = mpv_window(&app, &settings);
     let mut shown = cue_mpv
         .shown
         .lock()
@@ -1533,7 +1565,7 @@ fn play_subtitle_at(
             audio_id: audio_track_id,
             paused: false,
             subtitle: None,
-            window_at,
+            window,
             speed,
             start_ms: u64::from(start_ms),
         },
@@ -3604,6 +3636,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             play_with_subtitle,
             mpv_placement,
             set_mpv_placement,
+            mpv_on_top,
+            set_mpv_on_top,
             subtitle_export_path,
             extract_subtitle,
             reveal_saved_subtitle,

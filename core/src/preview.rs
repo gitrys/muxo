@@ -62,13 +62,26 @@ pub fn mpv_position(
     })
 }
 
-/// mpv's arguments with its window at `at` (D106); `None`: where the system puts it.
-pub fn placed(mut args: Vec<OsString>, at: Option<(i32, i32)>) -> Vec<OsString> {
-    if let Some((x, y)) = at {
+/// How a new mpv window opens: where (D106; `None`: where the system puts it) and whether it stays
+/// above other windows (D107).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MpvWindow {
+    pub at: Option<(i32, i32)>,
+    pub on_top: bool,
+}
+
+/// mpv's arguments with its window as `window` says: at its place, above other windows if asked.
+/// Options go before the `--` that ends them.
+pub fn placed(mut args: Vec<OsString>, window: MpvWindow) -> Vec<OsString> {
+    if let Some((x, y)) = window.at {
         let size = OsString::from(format!("--geometry={GEOMETRY}"));
         if let Some(arg) = args.iter_mut().find(|a| **a == size) {
             *arg = format!("--geometry={GEOMETRY}+{x}+{y}").into();
         }
+    }
+    if window.on_top {
+        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        args.insert(end, "--ontop".into());
     }
     args
 }
@@ -213,7 +226,7 @@ pub fn mpv_args(
 }
 
 /// Starts mpv with `video`, its subtitle track `id` (D64) and the audio track `audio_id`, if
-/// one is chosen (D100), its window at `at` (D106; `None`: where the system puts it).
+/// one is chosen (D100), its window as `window` says (D106, D107).
 pub fn play(
     mpv: &Path,
     video: &Path,
@@ -221,12 +234,12 @@ pub fn play(
     id: u32,
     audio_id: Option<u32>,
     speed: f64,
-    at: Option<(i32, i32)>,
+    window: MpvWindow,
 ) -> Result<(), AppError> {
     let subtitle = checked_choice(video, tracks, id)?;
     let aid = audio_id.map(|a| audio_choice(tracks, a)).transpose()?;
     let args = mpv_args(video, &subtitle, aid, checked_speed(speed)?);
-    platform::spawn_detached(mpv, placed(args, at))
+    platform::spawn_detached(mpv, placed(args, window))
 }
 
 /// The subtitle for mpv, once the video and the copy of an added subtitle are there.
@@ -319,8 +332,9 @@ pub struct PlayAt<'a> {
     pub paused: bool,
     /// Show this file for the added subtitle instead of Muxo's copy, e.g. a preview (D104).
     pub subtitle: Option<&'a Path>,
-    /// Where a new mpv window opens (D106); `None`: where the system puts it.
-    pub window_at: Option<(i32, i32)>,
+    /// How a new mpv window opens (D106, D107). A window that is kept keeps its place and its
+    /// "on top", which the user may have switched in mpv (key T).
+    pub window: MpvWindow,
 }
 
 /// Plays `video` with its subtitle track `id` from `start_ms` on (D75, the cue list): if the mpv
@@ -343,7 +357,7 @@ pub fn play_at(
         start_ms,
         paused,
         subtitle: other,
-        window_at,
+        window,
     } = *request;
     let mut subtitle = checked_choice(video, tracks, id)?;
     if let Some(other) = other {
@@ -397,7 +411,7 @@ pub fn play_at(
     } else {
         mpv_args_at(video, &subtitle, aid, speed, start_ms, ipc)
     };
-    platform::spawn_detached(mpv, placed(args, window_at))?;
+    platform::spawn_detached(mpv, placed(args, window))?;
     Ok(now)
 }
 
@@ -494,6 +508,12 @@ pub fn step(ipc: &Path, step: MpvStep) -> Result<Option<u32>, AppError> {
 /// when no mpv listens.
 pub fn reload_subtitle(ipc: &Path) -> Result<bool, AppError> {
     Ok(platform::mpv_command(ipc, &[json!("sub-reload")])?.is_some())
+}
+
+/// Keeps the mpv at `ipc` above other windows or not (D107), in its running window; `false` when
+/// no mpv listens there.
+pub fn set_on_top(ipc: &Path, on: bool) -> Result<bool, AppError> {
+    Ok(platform::mpv_command(ipc, &[json!("set_property"), json!("ontop"), json!(on)])?.is_some())
 }
 
 /// Whether two paths name the same file: mpv reports its file normalized (`..` resolved, `\` on
@@ -635,10 +655,34 @@ mod placement_tests {
             OsString::from("--force-window=immediate"),
             OsString::from("--geometry=960x540"),
         ];
+        let at = |at| MpvWindow { at, on_top: false };
         assert_eq!(
-            placed(args.clone(), Some((908, 40)))[1],
+            placed(args.clone(), at(Some((908, 40))))[1],
             OsString::from("--geometry=960x540+908+40")
         );
-        assert_eq!(placed(args.clone(), None), args);
+        assert_eq!(placed(args.clone(), at(None)), args);
+    }
+
+    #[test]
+    fn on_top_goes_before_the_end_of_the_options() {
+        let args = vec![
+            OsString::from("--geometry=960x540"),
+            OsString::from("--"),
+            OsString::from("--weird name.mkv"),
+        ];
+        let on_top = MpvWindow {
+            at: None,
+            on_top: true,
+        };
+        assert_eq!(
+            placed(args.clone(), on_top),
+            vec![
+                OsString::from("--geometry=960x540"),
+                OsString::from("--ontop"),
+                OsString::from("--"),
+                OsString::from("--weird name.mkv"),
+            ]
+        );
+        assert_eq!(placed(args.clone(), MpvWindow::default()), args);
     }
 }

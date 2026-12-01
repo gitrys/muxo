@@ -42,6 +42,7 @@ const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
 const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
 const MPV_PLACEMENT: &str = "mpv_placement";
+const MPV_ON_TOP: &str = "mpv_on_top";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
@@ -349,6 +350,8 @@ pub struct Settings {
     /// mpv's speed for "Play with this subtitle" (D64); `None` is normal speed.
     playback_speed: Option<f64>,
     mpv_placement: MpvPlacement,
+    /// An mpv Muxo starts stays above other windows (D107); on unless switched off.
+    mpv_on_top: bool,
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
@@ -370,6 +373,7 @@ impl Settings {
             sidecar_subtitles: true,
             cue_panel_open: true,
             server_guide_open: true,
+            mpv_on_top: true,
             ..Settings::default()
         }
     }
@@ -396,6 +400,7 @@ impl Settings {
             .unwrap_or_default()
             .checked();
         let mpv_placement = read::<MpvPlacement>(&db, MPV_PLACEMENT)?.unwrap_or_default();
+        let mpv_on_top = read::<bool>(&db, MPV_ON_TOP)?.unwrap_or(true);
         let playback_speed = read::<f64>(&db, PLAYBACK_SPEED)?
             .filter(|speed| preview::checked_speed(*speed).is_ok());
         let hi_rules = read::<HiRules>(&db, HI_RULES)?
@@ -424,6 +429,7 @@ impl Settings {
             folder_sidebar,
             playback_speed,
             mpv_placement,
+            mpv_on_top,
             hi_rules,
             sync,
             cue_panel_open,
@@ -572,6 +578,17 @@ impl Settings {
         self.write(MPV_PLACEMENT, &placement)?;
         self.mpv_placement = placement;
         Ok(placement)
+    }
+
+    /// Whether an mpv Muxo starts stays above other windows (D107).
+    pub fn mpv_on_top(&self) -> bool {
+        self.mpv_on_top
+    }
+
+    pub fn set_mpv_on_top(&mut self, on: bool) -> Result<bool, AppError> {
+        self.write(MPV_ON_TOP, &on)?;
+        self.mpv_on_top = on;
+        Ok(on)
     }
 
     /// Whether the cue list of the Subtitles tab is open (D75).

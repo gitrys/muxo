@@ -66,6 +66,11 @@ describe("findCues", () => {
     expect(findCues(cues, "212").map((c) => c.index)).toEqual([212]);
     expect(findCues(cues, "23:29").map((c) => c.index)).toEqual([212]);
     expect(findCues(cues, "").length).toBe(3);
-    expect(findCues(cues, "", 2).length).toBe(2);
+  });
+
+  it("lists every cue without a search, so a line near the end is there too, and limits a search", () => {
+    const many = Array.from({ length: 1214 }, (_, i) => cue(i + 1, 46_250 + i * 5000, i % 2 === 0 ? "yes" : "no"));
+    expect(findCues(many, "", 200).map((c) => c.index)).toContain(1210);
+    expect(findCues(many, "yes", 200).length).toBe(200);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, Crosshair, Play, Tv } from "lucide-react";
 import {
   commands,
@@ -447,6 +447,14 @@ function LinePicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const found = findCues(cues, search, PICK_LIMIT);
+  const searching = search.trim() !== "";
+  // When the list appears, the chosen line stands in its middle (plan 17d): only the list scrolls,
+  // the focus stays in the search field. A stable ref runs once per list, not on every keystroke.
+  const toChosen = useCallback((list: HTMLUListElement | null) => {
+    const chosen = list?.querySelector<HTMLElement>('[data-chosen="true"]');
+    if (list == null || chosen == null) return;
+    list.scrollTop = chosen.offsetTop - (list.clientHeight - chosen.offsetHeight) / 2;
+  }, []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -484,11 +492,13 @@ function LinePicker({
         {found.length === 0 ? (
           <p className="px-1 text-xs text-muted-foreground">No line matches.</p>
         ) : (
-          <ul aria-label="Lines" className="flex max-h-72 flex-col overflow-y-auto">
+          <ul ref={toChosen} aria-label="Lines" className="relative flex max-h-72 flex-col overflow-y-auto">
             {found.map((cue) => (
               <li key={cue.index}>
                 <button
                   type="button"
+                  data-chosen={line?.index === cue.index}
+                  aria-current={line?.index === cue.index ? "true" : undefined}
                   onClick={() => {
                     setOpen(false);
                     onPick(cue);
@@ -506,8 +516,8 @@ function LinePicker({
             ))}
           </ul>
         )}
-        {found.length === PICK_LIMIT && (
-          <p className="px-1 text-2xs text-muted-foreground">The first {PICK_LIMIT} lines; a search narrows them.</p>
+        {searching && found.length === PICK_LIMIT && (
+          <p className="px-1 text-2xs text-muted-foreground">The first {PICK_LIMIT} matches; a longer search narrows them.</p>
         )}
       </PopoverContent>
     </Popover>

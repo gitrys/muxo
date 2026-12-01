@@ -5,7 +5,7 @@ import { OptionalToolCard, PackageState, ProgramTable } from "@/components/tools
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { PLAYBACK_SPEEDS, usePlaybackSpeed } from "@/hooks/use-playback-speed";
 import type { useTools } from "@/hooks/use-tools";
-import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+import { SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
 type Tools = ReturnType<typeof useTools>;
 
@@ -115,6 +115,7 @@ function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
         )}
       </SettingRow>
       <MpvPlacementRow />
+      <MpvOnTopRow />
       {playback.error && (
         <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -165,6 +166,45 @@ function MpvPlacementRow() {
           options={PLACEMENTS}
           disabled={placement.busy}
           onChange={(next) => void placement.save(() => commands.setMpvPlacement(next))}
+        />
+      )}
+    </SettingRow>
+  );
+}
+
+/**
+ * Whether an mpv Muxo starts stays above other windows (D107); the mpv Muxo controls switches at
+ * once, the next one starts so.
+ */
+function MpvOnTopRow() {
+  const onTop = useBackendValue(commands.mpvOnTop, "Keep mpv on top");
+  const value = onTop.value;
+  return (
+    <SettingRow
+      name="Keep mpv on top"
+      hint={
+        <>
+          mpv stays above other windows, also when you click in Muxo; key T in mpv switches it for that window. Not
+          under Wayland: there the system decides.
+          {onTop.error && (
+            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
+              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {onTop.error}
+            </span>
+          )}
+        </>
+      }
+      disabled={onTop.busy}
+      onReset={value === false ? () => void onTop.save(() => commands.setMpvOnTop(true)) : null}
+    >
+      {value === null ? (
+        <span className="text-xs text-muted-foreground">Reading…</span>
+      ) : (
+        <Switch
+          checked={value}
+          label="Keep mpv on top"
+          disabled={onTop.busy}
+          onChange={(on) => void onTop.save(() => commands.setMpvOnTop(on))}
         />
       )}
     </SettingRow>

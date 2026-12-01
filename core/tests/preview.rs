@@ -230,7 +230,7 @@ fn the_chosen_audio_track_gets_its_place_among_the_audio_tracks() {
             subtitle,
             Some(subtitle),
             1.0,
-            None
+            preview::MpvWindow::default()
         ),
         Err(AppError::InvalidInput(_))
     ));
@@ -266,7 +266,7 @@ fn nothing_starts_for_a_missing_file_or_a_wrong_track() {
             subtitle,
             None,
             1.0,
-            None
+            preview::MpvWindow::default()
         ),
         Err(AppError::Io(_))
     ));
@@ -277,21 +277,53 @@ fn nothing_starts_for_a_missing_file_or_a_wrong_track() {
         .unwrap()
         .id;
     assert!(matches!(
-        preview::play(&no_mpv, &video, &tracks, audio, None, 1.0, None),
+        preview::play(
+            &no_mpv,
+            &video,
+            &tracks,
+            audio,
+            None,
+            1.0,
+            preview::MpvWindow::default()
+        ),
         Err(AppError::InvalidInput(_))
     ));
     let added = with_added(tracks.clone(), &repo_root().join("gone.srt"), false);
     assert!(matches!(
-        preview::play(&no_mpv, &video, &added, 1000, None, 1.0, None),
+        preview::play(
+            &no_mpv,
+            &video,
+            &added,
+            1000,
+            None,
+            1.0,
+            preview::MpvWindow::default()
+        ),
         Err(AppError::InvalidState(_))
     ));
     assert!(matches!(
-        preview::play(&no_mpv, &video, &tracks, subtitle, None, 9.0, None),
+        preview::play(
+            &no_mpv,
+            &video,
+            &tracks,
+            subtitle,
+            None,
+            9.0,
+            preview::MpvWindow::default()
+        ),
         Err(AppError::InvalidInput(_))
     ));
     // A program that cannot be started is reported, not ignored.
     assert!(matches!(
-        preview::play(&no_mpv, &video, &tracks, subtitle, None, 1.0, None),
+        preview::play(
+            &no_mpv,
+            &video,
+            &tracks,
+            subtitle,
+            None,
+            1.0,
+            preview::MpvWindow::default()
+        ),
         Err(AppError::ToolFailed(_))
     ));
 }

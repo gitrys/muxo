@@ -90,11 +90,12 @@ export function pointsOf(visual: VisualSync, cues: CueRow[], lines: VisualLines_
 
 /**
  * The cues a search finds, at most `limit`: by text (any case), by number ("#212" or "212") or by
- * time ("23:29"); all for an empty search.
+ * time ("23:29"). An empty search lists every cue, so the list can open at the chosen line wherever
+ * it is (plan 17d).
  */
 export function findCues(cues: CueRow[], search: string, limit = 200): CueRow[] {
   const query = search.trim().toLowerCase();
-  if (query === "") return cues.slice(0, limit);
+  if (query === "") return cues;
   const number = /^#?\d+$/.test(query) ? Number(query.replace("#", "")) : null;
   return cues
     .filter((c) => c.index === number || c.start.includes(query) || c.text.toLowerCase().includes(query))
