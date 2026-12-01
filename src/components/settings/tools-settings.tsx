@@ -116,6 +116,7 @@ function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
       </SettingRow>
       <MpvPlacementRow />
       <MpvOnTopRow />
+      <MpvInEditorRow />
       {playback.error && (
         <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -166,6 +167,47 @@ function MpvPlacementRow() {
           options={PLACEMENTS}
           disabled={placement.busy}
           onChange={(next) => void placement.save(() => commands.setMpvPlacement(next))}
+        />
+      )}
+    </SettingRow>
+  );
+}
+
+/**
+ * Whether mpv shows in the editor of a subtitle (D109): in a child window of Muxo's, at the top
+ * of the Timing tab. Windows only; under Linux the switch is shown locked, with the reason.
+ */
+function MpvInEditorRow() {
+  const setting = useBackendValue(commands.mpvInEditor, "Show mpv in the editor");
+  const value = setting.value;
+  const supported = value?.supported !== false;
+  return (
+    <SettingRow
+      name="Show mpv in the editor"
+      hint={
+        <>
+          {supported
+            ? "The film shows in the Timing tab of a subtitle, moving with Muxo, instead of a window of its own. Switched off, mpv opens as its own window again."
+            : "Windows only: on Linux mpv always opens as a window of its own."}
+          {setting.error && (
+            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
+              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {setting.error}
+            </span>
+          )}
+        </>
+      }
+      disabled={setting.busy || !supported}
+      onReset={value !== null && supported && !value.on ? () => void setting.save(() => commands.setMpvInEditor(true)) : null}
+    >
+      {value === null ? (
+        <span className="text-xs text-muted-foreground">Reading…</span>
+      ) : (
+        <Switch
+          checked={value.on && value.supported}
+          label="Show mpv in the editor"
+          disabled={setting.busy || !value.supported}
+          onChange={(on) => void setting.save(() => commands.setMpvInEditor(on))}
         />
       )}
     </SettingRow>

@@ -104,6 +104,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
         track_id: subtitle.id,
         audio_id: None,
         subtitle: None,
+        embed: None,
     };
     let now = preview::play_at(
         &PathBuf::from("no-mpv-must-start"),
@@ -273,7 +274,7 @@ fn request<'a>(
 
 /// The window stays (D106): the mpv Muxo controls switches to another subtitle file and another
 /// audio track of the same video without starting anew, and shows a file it had loaded as it is
-/// on disk now.
+/// on disk now; only moving it into Muxo's window (D109) starts it anew.
 #[test]
 fn the_controlled_mpv_switches_subtitle_and_audio_in_its_window() {
     let mpv = platform::find_tool(&tools::MPV, &[repo_root()]).unwrap_or_else(|e| {
@@ -360,6 +361,7 @@ fn the_controlled_mpv_switches_subtitle_and_audio_in_its_window() {
         track_id: 1000,
         audio_id: None,
         subtitle: None,
+        embed: None,
     };
 
     // The preview, in the same window.
@@ -399,6 +401,20 @@ fn the_controlled_mpv_switches_subtitle_and_audio_in_its_window() {
     assert_eq!(shown.audio_id, Some(german));
     assert_eq!(property("pause"), Some(json!(true)));
 
+    // Into Muxo's window instead (D109): that is chosen at the start (`--wid`), so mpv starts
+    // anew, which fails here, as there is no such mpv program.
+    let embedded = preview::PlayAt {
+        window: preview::MpvWindow {
+            embed: Some(1),
+            ..preview::MpvWindow::default()
+        },
+        ..request(&film, &tracks, None, Some(german))
+    };
+    assert!(
+        preview::play_at(&no_mpv, &embedded, &ipc, Some(&shown)).is_err(),
+        "an mpv in a window of its own was reused for the editor"
+    );
+
     let _ = platform::mpv_command(&ipc, &[json!("quit")]);
     let _ = std::fs::remove_dir_all(&temp);
 }
@@ -418,8 +434,8 @@ fn the_controlled_mpv_starts_on_top_and_switches_in_its_window() {
     let film = repo_root().join("tests/fixtures/movies/test-subtitle-types.mkv");
     let subtitle = preview::SubtitleChoice::Embedded { sid: 1 };
     let window = preview::MpvWindow {
-        at: None,
         on_top: true,
+        ..preview::MpvWindow::default()
     };
     let mut args = preview::placed(
         preview::mpv_args_paused_at(&film, &subtitle, None, 1.0, 0, &ipc),

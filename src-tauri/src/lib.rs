@@ -1118,17 +1118,26 @@ fn mpv_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow 
         .get_webview_window(MAIN_WINDOW)
         .map(|window| screens_of(&window))
         .unwrap_or_default();
-    let (placement, muxo, on_top) = {
+    let (placement, muxo, on_top, in_editor) = {
         let settings = lock_settings(settings);
         (
             settings.mpv_placement(),
             settings.window(),
             settings.mpv_on_top(),
+            settings.mpv_in_editor(),
         )
+    };
+    // mpv in the editor (D109): while its place in the editor is shown, a new mpv draws into
+    // Muxo's child window there.
+    let embed = if in_editor && platform::CHILD_WINDOWS {
+        app.try_state::<MpvPin>().and_then(|pin| pin.shown_child())
+    } else {
+        None
     };
     preview::MpvWindow {
         at: preview::mpv_position(placement, muxo.as_ref(), &screens),
         on_top,
+        embed,
     }
 }
 
@@ -1153,6 +1162,69 @@ fn set_mpv_placement(
 #[specta::specta]
 fn mpv_on_top(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
     Ok(lock_settings(&settings).mpv_on_top())
+}
+
+/// "Show mpv in the editor" (D109): the setting, and whether this system can (Windows).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+struct MpvInEditor {
+    on: bool,
+    supported: bool,
+}
+
+/// Whether mpv shows in the editor of a subtitle (D109), and whether the system can.
+#[tauri::command]
+#[specta::specta]
+fn mpv_in_editor(settings: State<'_, SharedSettings>) -> Result<MpvInEditor, AppError> {
+    Ok(MpvInEditor {
+        on: lock_settings(&settings).mpv_in_editor(),
+        supported: platform::CHILD_WINDOWS,
+    })
+}
+
+/// Saves "Show mpv in the editor" (D109). Switched off, an mpv drawn into the editor closes and
+/// its window goes; the next mpv opens as a window of its own. A sync command: the child window
+/// belongs to the main thread, where it runs.
+#[tauri::command]
+#[specta::specta]
+fn set_mpv_in_editor(
+    settings: State<'_, SharedSettings>,
+    pin: State<'_, MpvPin>,
+    cue_mpv: State<'_, CueMpv>,
+    on: bool,
+) -> Result<MpvInEditor, AppError> {
+    let on = lock_settings(&settings).set_mpv_in_editor(on)?;
+    if !on {
+        let child = *pin
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(child) = child {
+            platform::place_child_window(child, None);
+        }
+        *pin.shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        close_embedded_mpv(&cue_mpv);
+    }
+    Ok(MpvInEditor {
+        on,
+        supported: platform::CHILD_WINDOWS,
+    })
+}
+
+/// Closes the mpv Muxo controls if it draws into Muxo's window (D109), on a thread of its own:
+/// mpv may take a moment to answer.
+fn close_embedded_mpv(cue_mpv: &CueMpv) {
+    if !cue_mpv.shown().is_some_and(|s| s.embed.is_some()) {
+        return;
+    }
+    let ipc = cue_mpv.ipc.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = preview::pause_or_close(&ipc, true) {
+            log::warn!("Closing the mpv in the editor failed: {e}");
+        }
+    });
 }
 
 /// Saves "Keep mpv on top" (D107); the mpv Muxo controls, if open, switches at once. An mpv from
@@ -1297,6 +1369,124 @@ async fn mpv_position(cue_mpv: State<'_, CueMpv>) -> Result<Option<u32>, AppErro
     tauri::async_runtime::spawn_blocking(move || preview::position(&ipc))
         .await
         .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
+}
+
+/// mpv in the editor (D109): the place in the window mpv is shown on, in physical
+/// pixels from the top left of the window's inside (the page multiplies by `devicePixelRatio`,
+/// which has the zoom in it). Width or height 0: the place cannot be seen now. `covered`: a part of
+/// Muxo's page lies over it (a dropdown, menu, message or dialog), which the child window would
+/// hide; it steps aside meanwhile, and mpv goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+struct PinArea {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    covered: bool,
+}
+
+/// The child window of Muxo's that mpv draws into, once made, and whether it is shown (D109).
+#[derive(Default)]
+struct MpvPin {
+    child: Mutex<Option<isize>>,
+    shown: Mutex<bool>,
+}
+
+impl MpvPin {
+    /// The child window while it is shown: a new mpv draws into it.
+    fn shown_child(&self) -> Option<isize> {
+        let shown = *self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !shown {
+            return None;
+        }
+        *self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Shows Muxo's child window for mpv on `area` of the editor, hides it (`area` of size 0: another
+/// tab, the list, scrolled away), or lets mpv go (`None`: "Show mpv here" switched off) (D109). Windows moves, hides and orders the child window with Muxo's; nothing follows by
+/// hand. A sync command: it runs on the main thread, which the child window belongs to. Hidden,
+/// the mpv drawn into it pauses; let go, it is closed, and the next opens as a window of its own.
+#[tauri::command]
+#[specta::specta]
+fn mpv_pin_area(
+    app: AppHandle,
+    pin: State<'_, MpvPin>,
+    cue_mpv: State<'_, CueMpv>,
+    area: Option<PinArea>,
+) -> Result<(), AppError> {
+    // Under Linux mpv stays a window of its own; the page shows no place there.
+    if !platform::CHILD_WINDOWS {
+        return Ok(());
+    }
+    let visible = area.is_some_and(|a| a.width >= 1.0 && a.height >= 1.0);
+    let place = match area {
+        Some(a) if visible && !a.covered => Some((
+            a.x.round() as i32,
+            a.y.round() as i32,
+            a.width.round() as i32,
+            a.height.round() as i32,
+        )),
+        _ => None,
+    };
+    {
+        let mut child = pin
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if child.is_none() && place.is_some() {
+            let window = app
+                .get_webview_window(MAIN_WINDOW)
+                .ok_or_else(|| AppError::InvalidState("Muxo's window is not there.".to_owned()))?;
+            *child = Some(platform::child_window(window_handle(&window)?)?);
+        }
+        if let Some(child) = *child {
+            platform::place_child_window(child, place);
+        }
+    }
+    let was_shown = std::mem::replace(
+        &mut *pin
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        visible,
+    );
+    let embedded = cue_mpv.shown().is_some_and(|s| s.embed.is_some());
+    if embedded && was_shown && !visible {
+        let ipc = cue_mpv.ipc.clone();
+        let close = area.is_none();
+        // Not on the main thread: mpv may take a moment to answer.
+        std::thread::spawn(move || {
+            if let Err(e) = preview::pause_or_close(&ipc, close) {
+                log::warn!("Pausing or closing the mpv in the editor failed: {e}");
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Muxo's window handle as a number, for the child window of mpv (D109).
+#[cfg(windows)]
+fn window_handle(window: &tauri::WebviewWindow) -> Result<isize, AppError> {
+    window
+        .hwnd()
+        .map(|handle| handle.0 as isize)
+        .map_err(|e| AppError::Internal(format!("Muxo's window handle could not be read: {e}.")))
+}
+
+/// Not under Linux (D109): mpv stays a window of its own there.
+#[cfg(not(windows))]
+fn window_handle(_window: &tauri::WebviewWindow) -> Result<isize, AppError> {
+    Err(AppError::InvalidState(
+        "mpv in the editor works under Windows only.".to_owned(),
+    ))
 }
 
 /// Steps the mpv Muxo controls by a frame or a time (D104) and returns where it is then; `None`
@@ -3622,6 +3812,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_mpv_placement,
             mpv_on_top,
             set_mpv_on_top,
+            mpv_in_editor,
+            set_mpv_in_editor,
             subtitle_export_path,
             extract_subtitle,
             reveal_saved_subtitle,
@@ -3647,6 +3839,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             mpv_show_at,
             mpv_preview,
             mpv_position,
+            mpv_pin_area,
             mpv_step,
             rules,
             set_rules,
@@ -3798,6 +3991,14 @@ pub fn run() {
                 // the saver's thread, which itself waits for this (the main) thread.
                 tauri::WindowEvent::CloseRequested { .. } => {
                     save_window(window.app_handle());
+                    // An mpv drawn into Muxo's window goes with it (D109); here, not on a thread
+                    // that may not run any more.
+                    if let Some(cue_mpv) = window.try_state::<CueMpv>()
+                        && cue_mpv.shown().is_some_and(|s| s.embed.is_some())
+                        && let Err(e) = preview::pause_or_close(&cue_mpv.ipc, true)
+                    {
+                        log::warn!("Closing the mpv in the editor failed: {e}");
+                    }
                     if let Some(watcher) = window.try_state::<SharedWatcher>() {
                         watcher.stop();
                     }
@@ -3943,6 +4144,7 @@ pub fn run() {
                 shown: Mutex::new(None),
                 previews: subtitle_previews,
             });
+            app.manage(MpvPin::default());
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));
             // Changes in the folder open in the sidebar (D57).

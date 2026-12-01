@@ -16,7 +16,9 @@ specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 # No panic paths in production code (D20). Tests may use them (clippy.toml); a genuine exception
 # needs #[expect(clippy::..., reason = "...")].
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# Prototype "mpv in the editor" (plan 19): "deny", so one place in core/src/platform.rs can
+# allow it with a reason; everywhere else it stays an error.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

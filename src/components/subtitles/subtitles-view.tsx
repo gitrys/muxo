@@ -71,6 +71,7 @@ import {
 import { audioChoices } from "@/lib/subtitle-sync";
 import { showToast } from "@/lib/toasts";
 import { ManualSyncPanel } from "./manual-sync-panel";
+import { MpvEditorArea } from "./mpv-editor-area";
 import { StatusCell } from "./status-cell";
 import { SubtitleEditor } from "./subtitle-editor";
 import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
@@ -577,7 +578,13 @@ export function SubtitlesView({
             }
           />
         }
-        timing={manualPanel}
+        timing={
+          <>
+            {/* mpv in the editor (D109), above the scenes: their line pickers open away from it. */}
+            <MpvEditorArea />
+            {manualPanel}
+          </>
+        }
       />
     );
 

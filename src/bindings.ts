@@ -146,6 +146,14 @@ export const commands = {
 	 *  "Play" without control keeps what it started with.
 	 */
 	setMpvOnTop: (on: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_mpv_on_top", { on }, options)),
+	/**  Whether mpv shows in the editor of a subtitle (D109), and whether the system can. */
+	mpvInEditor: (options?: InvokeOptions) => typedError<MpvInEditor, AppError>(__TAURI_INVOKE("mpv_in_editor", undefined, options)),
+	/**
+	 *  Saves "Show mpv in the editor" (D109). Switched off, an mpv drawn into the editor closes and
+	 *  its window goes; the next mpv opens as a window of its own. A sync command: the child window
+	 *  belongs to the main thread, where it runs.
+	 */
+	setMpvInEditor: (on: boolean, options?: InvokeOptions) => typedError<MpvInEditor, AppError>(__TAURI_INVOKE("set_mpv_in_editor", { on }, options)),
 	/**
 	 *  Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
 	 *  picks another place: next to the video, under a free name (D96). The save dialog starts there.
@@ -253,6 +261,13 @@ export const commands = {
 	mpvPreview: (path: string, trackId: number, retime: Retime, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("mpv_preview", { path, trackId, retime }, options)),
 	/**  Where the mpv Muxo controls is, in ms (D104); `None` when it is closed. */
 	mpvPosition: (options?: InvokeOptions) => typedError<number | null, AppError>(__TAURI_INVOKE("mpv_position", undefined, options)),
+	/**
+	 *  Shows Muxo's child window for mpv on `area` of the editor, hides it (`area` of size 0: another
+	 *  tab, the list, scrolled away), or lets mpv go (`None`: "Show mpv here" switched off) (D109). Windows moves, hides and orders the child window with Muxo's; nothing follows by
+	 *  hand. A sync command: it runs on the main thread, which the child window belongs to. Hidden,
+	 *  the mpv drawn into it pauses; let go, it is closed, and the next opens as a window of its own.
+	 */
+	mpvPinArea: (area: PinArea | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("mpv_pin_area", { area }, options)),
 	/**
 	 *  Steps the mpv Muxo controls by a frame or a time (D104) and returns where it is then; `None`
 	 *  when it is closed.
@@ -1883,6 +1898,12 @@ export type Movable = {
 /**  Which way a track moves among the kept tracks of its kind. */
 export type MoveDirection = "up" | "down";
 
+/**  "Show mpv in the editor" (D109): the setting, and whether this system can (Windows). */
+export type MpvInEditor = {
+	on: boolean,
+	supported: boolean,
+};
+
 /**
  *  Where an mpv Muxo starts opens (D106): beside Muxo's window, or where the system puts it.
  *  mpv does not tell where its window was moved to, so a fixed place is the next best thing.
@@ -2103,6 +2124,21 @@ export type PathActions_Deserialize = {
 export type PathActions_Serialize = {
 	path: string,
 	actions: FileActions_Serialize,
+};
+
+/**
+ *  mpv in the editor (D109): the place in the window mpv is shown on, in physical
+ *  pixels from the top left of the window's inside (the page multiplies by `devicePixelRatio`,
+ *  which has the zoom in it). Width or height 0: the place cannot be seen now. `covered`: a part of
+ *  Muxo's page lies over it (a dropdown, menu, message or dialog), which the child window would
+ *  hide; it steps aside meanwhile, and mpv goes on.
+ */
+export type PinArea = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	covered: boolean,
 };
 
 /**

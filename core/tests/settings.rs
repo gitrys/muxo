@@ -600,3 +600,15 @@ fn mpv_stays_on_top_until_switched_off_and_stays_so_after_a_restart() {
     assert!(!Settings::load(open(&dir.0)).unwrap().mpv_on_top());
     assert!(Settings::in_memory().mpv_on_top());
 }
+
+#[test]
+fn mpv_shows_in_the_editor_until_switched_off_and_stays_so_after_a_restart() {
+    // D109: on by default, also in lists saved before the setting.
+    let dir = TempDir::new("settings-mpv-in-editor");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.mpv_in_editor());
+    assert!(!settings.set_mpv_in_editor(false).unwrap());
+    drop(settings);
+    assert!(!Settings::load(open(&dir.0)).unwrap().mpv_in_editor());
+    assert!(Settings::in_memory().mpv_in_editor());
+}

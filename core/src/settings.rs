@@ -43,6 +43,7 @@ const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
 const MPV_PLACEMENT: &str = "mpv_placement";
 const MPV_ON_TOP: &str = "mpv_on_top";
+const MPV_IN_EDITOR: &str = "mpv_in_editor";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
@@ -364,6 +365,8 @@ pub struct Settings {
     mpv_placement: MpvPlacement,
     /// An mpv Muxo starts stays above other windows (D107); on unless switched off.
     mpv_on_top: bool,
+    /// mpv draws into the editor of a subtitle (D109); on unless switched off.
+    mpv_in_editor: bool,
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
@@ -383,6 +386,7 @@ impl Settings {
             sidecar_subtitles: true,
             server_guide_open: true,
             mpv_on_top: true,
+            mpv_in_editor: true,
             ..Settings::default()
         }
     }
@@ -410,6 +414,7 @@ impl Settings {
             .checked();
         let mpv_placement = read::<MpvPlacement>(&db, MPV_PLACEMENT)?.unwrap_or_default();
         let mpv_on_top = read::<bool>(&db, MPV_ON_TOP)?.unwrap_or(true);
+        let mpv_in_editor = read::<bool>(&db, MPV_IN_EDITOR)?.unwrap_or(true);
         let playback_speed = read::<f64>(&db, PLAYBACK_SPEED)?
             .filter(|speed| preview::checked_speed(*speed).is_ok());
         let hi_rules = read::<HiRules>(&db, HI_RULES)?
@@ -440,6 +445,7 @@ impl Settings {
             playback_speed,
             mpv_placement,
             mpv_on_top,
+            mpv_in_editor,
             hi_rules,
             sync,
             server_guide_open,
@@ -597,6 +603,17 @@ impl Settings {
     pub fn set_mpv_on_top(&mut self, on: bool) -> Result<bool, AppError> {
         self.write(MPV_ON_TOP, &on)?;
         self.mpv_on_top = on;
+        Ok(on)
+    }
+
+    /// Whether mpv draws into the editor of a subtitle (D109), where the system can.
+    pub fn mpv_in_editor(&self) -> bool {
+        self.mpv_in_editor
+    }
+
+    pub fn set_mpv_in_editor(&mut self, on: bool) -> Result<bool, AppError> {
+        self.write(MPV_IN_EDITOR, &on)?;
+        self.mpv_in_editor = on;
         Ok(on)
     }
 

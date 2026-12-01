@@ -68,16 +68,26 @@ pub fn mpv_position(
 pub struct MpvWindow {
     pub at: Option<(i32, i32)>,
     pub on_top: bool,
+    /// mpv in the editor (D109): the child window of Muxo's (its handle as a number) mpv draws
+    /// into (`--wid`); `at` and `on_top` do not count then.
+    pub embed: Option<isize>,
 }
 
 /// mpv's arguments with its window as `window` says: at its place, above other windows if asked.
 /// Options go before the `--` that ends them.
 pub fn placed(mut args: Vec<OsString>, window: MpvWindow) -> Vec<OsString> {
-    if let Some((x, y)) = window.at {
-        let size = OsString::from(format!("--geometry={GEOMETRY}"));
+    let size = OsString::from(format!("--geometry={GEOMETRY}"));
+    if let Some(wid) = window.embed {
+        // Drawn into Muxo's child window (D109): its size is the window's, no place of its own.
         if let Some(arg) = args.iter_mut().find(|a| **a == size) {
-            *arg = format!("--geometry={GEOMETRY}+{x}+{y}").into();
+            *arg = format!("--wid={wid}").into();
         }
+        return args;
+    }
+    if let Some((x, y)) = window.at
+        && let Some(arg) = args.iter_mut().find(|a| **a == size)
+    {
+        *arg = format!("--geometry={GEOMETRY}+{x}+{y}").into();
     }
     if window.on_top {
         let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
@@ -270,6 +280,8 @@ pub struct Shown {
     pub audio_id: Option<u32>,
     /// Another file shown for the track, e.g. a preview of moved cues (D104); `None`: the track.
     pub subtitle: Option<PathBuf>,
+    /// Drawn into this child window of Muxo's (D109); `None`: a window of its own.
+    pub embed: Option<isize>,
 }
 
 /// The channel of Muxo's controlled mpv: one per running Muxo.
@@ -378,11 +390,15 @@ pub fn play_at(
         track_id: id,
         audio_id,
         subtitle: other.map(Path::to_path_buf),
+        embed: window.embed,
     };
     let listening = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]);
     let same_file =
         matches!(&listening, Ok(Some(Value::String(path))) if same_path(Path::new(path), video));
-    let before = shown.filter(|s| s.video == now.video && s.track_id == now.track_id);
+    // Into Muxo's window or a window of its own is chosen at the start (`--wid`): another choice
+    // starts mpv anew (D109).
+    let before = shown
+        .filter(|s| s.video == now.video && s.track_id == now.track_id && s.embed == now.embed);
     if let (true, Some(before)) = (same_file, before) {
         if before.subtitle != now.subtitle {
             select_subtitle(ipc, &subtitle)?;
@@ -502,6 +518,17 @@ pub fn step(ipc: &Path, step: MpvStep) -> Result<Option<u32>, AppError> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Pauses the mpv at `ipc`, or closes it (`close`) (mpv in the editor, D109: its place hidden, or
+/// switched off); quiet when no mpv listens.
+pub fn pause_or_close(ipc: &Path, close: bool) -> Result<(), AppError> {
+    let command = if close {
+        vec![json!("quit")]
+    } else {
+        vec![json!("set_property"), json!("pause"), json!(true)]
+    };
+    platform::mpv_command(ipc, &command).map(|_| ())
 }
 
 /// Makes the mpv at `ipc` read its subtitle file again (D104: the preview changed); `false`
@@ -655,12 +682,40 @@ mod placement_tests {
             OsString::from("--force-window=immediate"),
             OsString::from("--geometry=960x540"),
         ];
-        let at = |at| MpvWindow { at, on_top: false };
+        let at = |at| MpvWindow {
+            at,
+            ..MpvWindow::default()
+        };
         assert_eq!(
             placed(args.clone(), at(Some((908, 40))))[1],
             OsString::from("--geometry=960x540+908+40")
         );
         assert_eq!(placed(args.clone(), at(None)), args);
+    }
+
+    #[test]
+    fn an_mpv_in_muxos_window_gets_its_handle_instead_of_a_place() {
+        // D109: `--wid` instead of the geometry; no place of its own and not above other windows.
+        let args = vec![
+            OsString::from("--force-window=immediate"),
+            OsString::from("--geometry=960x540"),
+            OsString::from("--"),
+            OsString::from("film.mkv"),
+        ];
+        let embedded = MpvWindow {
+            at: Some((908, 40)),
+            on_top: true,
+            embed: Some(4242),
+        };
+        assert_eq!(
+            placed(args, embedded),
+            vec![
+                OsString::from("--force-window=immediate"),
+                OsString::from("--wid=4242"),
+                OsString::from("--"),
+                OsString::from("film.mkv"),
+            ]
+        );
     }
 
     #[test]
@@ -671,8 +726,8 @@ mod placement_tests {
             OsString::from("--weird name.mkv"),
         ];
         let on_top = MpvWindow {
-            at: None,
             on_top: true,
+            ..MpvWindow::default()
         };
         assert_eq!(
             placed(args.clone(), on_top),
