@@ -21,6 +21,9 @@ portable_data/
 # External tool binaries (MKVToolNix, ffmpeg, mpv); not part of the repository
 /tools/
 
+# Other programs kept as a reference (e.g. Subtitle Edit source and build); only read, never part of Muxo
+/reference/
+
 # Test fixtures: intermediate files, and bitmap subtitles from your own sources (never commit them)
 tests/fixtures/.work/
 tests/fixtures/sources/
