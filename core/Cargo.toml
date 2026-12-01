@@ -41,7 +41,7 @@ flate2 = "1.1.11"
 # Prototype "mpv in the editor" (plan 19): a native child window mpv draws into (--wid). The
 # version already in the tree through Tauri.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true

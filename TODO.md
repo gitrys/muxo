@@ -80,4 +80,5 @@
   - [x] Teil 1: Key, Suche, Cache, Tab „Online subtitles“ mit Treffern und Details (D71)
   - [x] Teil 2: Download, „Add to file“ / „Save only“, Auswahl im Archiv, Kontingent (D72)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
+- [ ] Eigene mpv-Steuerleiste im Editor statt mpvs eigener (Wunsch des Nutzers; Mockup „MpvBar“, D109-Nachtrag): Backend beobachtet Zeit, Pause und Länge über eine dauerhafte IPC-Verbindung und meldet sie per Event; Leiste mit Play/Pause, Suchleiste, Zeit
 - [ ] Changelog ab dem ersten nutzbaren Build: aus den Commit-Nachrichten erzeugen (z. B. `git-cliff`), nicht von Hand pflegen

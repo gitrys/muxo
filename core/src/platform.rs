@@ -1123,6 +1123,47 @@ pub fn place_child_window(child: isize, place: ChildPlace) {
 #[cfg(not(windows))]
 pub fn place_child_window(_child: isize, _place: ChildPlace) {}
 
+/// Lets mpv in the child window `child` (from [`child_window`]) take the mouse (D109 addendum).
+/// mpv makes the window it draws into a disabled one (`--wid`), so Windows hands the mouse past it
+/// to the window behind, and mpv's own controls (OSC) never show. Enables those windows inside
+/// `child` that are disabled; returns whether there was one. Any thread: mpv's windows belong to
+/// mpv, the call only tells them.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 has no safe way to walk or enable windows; the calls get only window handles \
+              (D109 addendum)"
+)]
+pub fn enable_child_input(child: isize) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, GetWindow};
+    // mpv makes one window; the bound only keeps a list that changes meanwhile from going on.
+    const AT_MOST: usize = 16;
+    let mut enabled = false;
+    // SAFETY: only window handles; a handle that is no window (any more) makes a call fail or
+    // give null, none of them reads memory through it.
+    let mut window = unsafe { GetWindow(child as _, GW_CHILD) };
+    for _ in 0..AT_MOST {
+        if window.is_null() {
+            break;
+        }
+        // SAFETY: as above.
+        unsafe {
+            if IsWindowEnabled(window) == 0 {
+                EnableWindow(window, 1);
+                enabled = true;
+            }
+            window = GetWindow(window, GW_HWNDNEXT);
+        }
+    }
+    enabled
+}
+
+#[cfg(not(windows))]
+pub fn enable_child_input(_child: isize) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

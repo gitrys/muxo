@@ -1092,7 +1092,9 @@ fn play_with_subtitle(
         audio_track_id,
         speed,
         window,
-    )
+    )?;
+    let_embedded_mpv_take_the_mouse(window.embed);
+    Ok(())
 }
 
 /// The screens Muxo's window can be on, in physical pixels.
@@ -1139,6 +1141,27 @@ fn mpv_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow 
         on_top,
         embed,
     }
+}
+
+/// How long after a start Muxo waits for an mpv in the editor to make its window (D109 addendum).
+const EMBEDDED_MPV_WAIT: Duration = Duration::from_secs(5);
+
+/// mpv in the editor takes the mouse, so its own controls (OSC) show (D109 addendum): mpv makes its
+/// window in Muxo's child window `embed` a disabled one. Off the caller's thread, until mpv has made
+/// it or [`EMBEDDED_MPV_WAIT`] is over; an mpv shown again finds its window enabled already.
+fn let_embedded_mpv_take_the_mouse(embed: Option<isize>) {
+    let Some(child) = embed else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let until = std::time::Instant::now() + EMBEDDED_MPV_WAIT;
+        while std::time::Instant::now() < until {
+            if platform::enable_child_input(child) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
 }
 
 /// Where an mpv Muxo starts opens (D106).
@@ -1327,6 +1350,7 @@ async fn mpv_show_at(
     })
     .await
     .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
+    let_embedded_mpv_take_the_mouse(now.embed);
     cue_mpv.set_shown(now);
     Ok(())
 }
@@ -1748,6 +1772,7 @@ fn play_subtitle_at(
         &cue_mpv.ipc,
         shown.as_ref(),
     )?;
+    let_embedded_mpv_take_the_mouse(now.embed);
     *shown = Some(now);
     Ok(())
 }
