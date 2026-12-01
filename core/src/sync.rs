@@ -683,6 +683,9 @@ pub struct SyncSettings {
     pub options: BTreeMap<String, OptionValues>,
     /// silero for ffsubsync; switching it on sets it up (`set_silero`).
     pub silero: bool,
+    /// The lines Visual sync starts its scenes on (D105 addendum). Missing in settings saved
+    /// before: the 5th and the 5th from the end.
+    pub visual_lines: VisualLines,
 }
 
 impl Default for SyncSettings {
@@ -692,6 +695,29 @@ impl Default for SyncSettings {
             reject_implausible: true,
             options: BTreeMap::new(),
             silero: false,
+            visual_lines: VisualLines::default(),
+        }
+    }
+}
+
+/// Largest line number Visual sync starts a scene on; more is a typing slip.
+pub const VISUAL_LINE_MAX: u32 = 99;
+
+/// The lines Visual sync starts its two scenes on (D105 addendum): scene A on the `from_start`-th
+/// line, scene B on the `from_end`-th from the end. Not the first and last: those are often notes
+/// like "Subtitles by …" that nobody speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VisualLines {
+    pub from_start: u32,
+    pub from_end: u32,
+}
+
+impl Default for VisualLines {
+    fn default() -> Self {
+        VisualLines {
+            from_start: 5,
+            from_end: 5,
         }
     }
 }
@@ -702,6 +728,11 @@ impl SyncSettings {
         if engine(&self.engine).is_err() {
             self.engine = ENGINES[0].id.to_owned();
         }
+        let line = |n: u32| n.clamp(1, VISUAL_LINE_MAX);
+        self.visual_lines = VisualLines {
+            from_start: line(self.visual_lines.from_start),
+            from_end: line(self.visual_lines.from_end),
+        };
         self.options = ENGINES
             .iter()
             .map(|engine| {
@@ -1325,6 +1356,35 @@ mod tests {
         .checked();
         assert_eq!(settings.engine, "alass");
         assert_eq!(settings.values(alass), resolved_values(alass, None));
+    }
+
+    #[test]
+    fn visual_sync_starts_on_the_fifth_lines_unless_set_and_within_its_range() {
+        // Saved before the setting (D105 addendum): the 5th and the 5th from the end.
+        let before: SyncSettings =
+            serde_json::from_str(r#"{"engine":"alass","rejectImplausible":true}"#).unwrap();
+        assert_eq!(
+            before.visual_lines,
+            VisualLines {
+                from_start: 5,
+                from_end: 5
+            }
+        );
+        let checked = SyncSettings {
+            visual_lines: VisualLines {
+                from_start: 0,
+                from_end: 500,
+            },
+            ..SyncSettings::default()
+        }
+        .checked();
+        assert_eq!(
+            checked.visual_lines,
+            VisualLines {
+                from_start: 1,
+                from_end: VISUAL_LINE_MAX
+            }
+        );
     }
 
     #[test]

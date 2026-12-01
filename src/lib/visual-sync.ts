@@ -1,4 +1,4 @@
-import type { CueRow, Retime } from "@/bindings";
+import type { CueRow, Retime, VisualLines_Serialize } from "@/bindings";
 
 /**
  * Visual sync (D105): two scenes of the current row's subtitle, each a line put where it is
@@ -10,7 +10,7 @@ import type { CueRow, Retime } from "@/bindings";
 export type SceneKey = "a" | "b";
 
 export type Scene = {
-  /** The cue's index; null: the default (first cue for A, last for B). */
+  /** The cue's index; null: the default (`defaultLine`). */
   line: number | null;
   /** Where mpv stood for this scene, in ms; null: at the line. */
   pos: number | null;
@@ -35,16 +35,34 @@ export function startVisual(rowKey: string): VisualSync {
   return { rowKey, a: EMPTY, b: EMPTY, active: "a", preview: false };
 }
 
-/** The cue of a scene: the chosen one, else the first (A) or last (B) cue; null without cues. */
-export function lineOf(visual: VisualSync, which: SceneKey, cues: CueRow[]): CueRow | null {
+/**
+ * The line a scene starts on (setting "Visual sync", D105 addendum): A on the `fromStart`-th
+ * cue, B on the `fromEnd`-th from the end. A subtitle with fewer cues, or numbers that would put
+ * B before A, starts on the first and the last cue. Null without cues.
+ */
+export function defaultLine(cues: CueRow[], which: SceneKey, lines: VisualLines_Serialize): CueRow | null {
+  if (cues.length === 0) return null;
+  const a = Math.min(Math.max(lines.fromStart, 1), cues.length) - 1;
+  const b = cues.length - Math.min(Math.max(lines.fromEnd, 1), cues.length);
+  const [first, last] = a < b ? [a, b] : [0, cues.length - 1];
+  return cues[which === "a" ? first : last];
+}
+
+/** The cue of a scene: the chosen one, else its default line; null without cues. */
+export function lineOf(visual: VisualSync, which: SceneKey, cues: CueRow[], lines: VisualLines_Serialize): CueRow | null {
   const chosen = visual[which].line;
   if (chosen !== null) return cues.find((c) => c.index === chosen) ?? null;
-  return (which === "a" ? cues[0] : cues[cues.length - 1]) ?? null;
+  return defaultLine(cues, which, lines);
 }
 
 /** Where mpv stands for a scene: as it was left, else at its line. */
-export function positionOf(visual: VisualSync, which: SceneKey, cues: CueRow[]): number | null {
-  return visual[which].pos ?? lineOf(visual, which, cues)?.startMs ?? null;
+export function positionOf(
+  visual: VisualSync,
+  which: SceneKey,
+  cues: CueRow[],
+  lines: VisualLines_Serialize,
+): number | null {
+  return visual[which].pos ?? lineOf(visual, which, cues, lines)?.startMs ?? null;
 }
 
 /** Another line for a scene: mpv goes there, and what was set no longer counts. */
@@ -63,9 +81,9 @@ export function setHere(visual: VisualSync, which: SceneKey, pos: number): Visua
 }
 
 /** The move the two set scenes make; null until both are set. */
-export function pointsOf(visual: VisualSync, cues: CueRow[]): Retime | null {
-  const a = lineOf(visual, "a", cues);
-  const b = lineOf(visual, "b", cues);
+export function pointsOf(visual: VisualSync, cues: CueRow[], lines: VisualLines_Serialize): Retime | null {
+  const a = lineOf(visual, "a", cues, lines);
+  const b = lineOf(visual, "b", cues, lines);
   if (a === null || b === null || visual.a.set === null || visual.b.set === null) return null;
   return { kind: "points", a: { from: a.startMs, to: visual.a.set }, b: { from: b.startMs, to: visual.b.set } };
 }

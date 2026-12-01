@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, Crosshair, Play, Tv } from "lucide-react";
-import { commands, type CueRow, type MpvStep, type Retime, type RetimeCheck_Serialize } from "@/bindings";
+import {
+  commands,
+  type CueRow,
+  type MpvStep,
+  type Retime,
+  type RetimeCheck_Serialize,
+  type VisualLines_Serialize,
+} from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { messageOf, unwrap } from "@/lib/backend";
@@ -57,6 +64,7 @@ export function VisualSyncMode({
   visual,
   onVisual,
   onApplied,
+  lines,
 }: {
   row: BatchRow;
   audio: number | null;
@@ -67,6 +75,8 @@ export function VisualSyncMode({
   visual: VisualSync;
   onVisual: (update: (visual: VisualSync) => VisualSync) => void;
   onApplied: () => void;
+  /** The lines the scenes start on (setting, D105 addendum). */
+  lines: VisualLines_Serialize;
 }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -75,7 +85,7 @@ export function VisualSyncMode({
     null,
   );
   const list = cues ?? [];
-  const points = pointsOf(visual, list);
+  const points = pointsOf(visual, list, lines);
   const pointsKey = points === null ? "" : JSON.stringify(points);
   const check = checked !== null && checked.key === pointsKey ? checked : null;
   const valid = points !== null && check?.result != null;
@@ -98,7 +108,7 @@ export function VisualSyncMode({
   // The preview follows the scenes. An mpv that shows the subtitle as it is gets the moved one,
   // where it stands; a closed one stays closed ("Go to line" opens it).
   const previewKey = visual.preview && valid ? pointsKey : "";
-  const activePos = positionOf(visual, visual.active, list);
+  const activePos = positionOf(visual, visual.active, list, lines);
   useEffect(() => {
     if (previewKey === "") return;
     const retime = JSON.parse(previewKey) as Retime;
@@ -147,7 +157,7 @@ export function VisualSyncMode({
 
   const showScene = (which: SceneKey) =>
     run(async () => {
-      const pos = positionOf(visual, which, list);
+      const pos = positionOf(visual, which, list, lines);
       if (pos === null) return;
       onVisual((v) => ({ ...v, active: which }));
       await show(pos, true);
@@ -155,7 +165,7 @@ export function VisualSyncMode({
 
   const goToLine = (which: SceneKey) =>
     run(async () => {
-      const line = lineOf(visual, which, list);
+      const line = lineOf(visual, which, list, lines);
       if (line === null) return;
       onVisual((v) => moveTo(v, which, line.startMs));
       await show(line.startMs, true);
@@ -171,7 +181,7 @@ export function VisualSyncMode({
     run(async () => {
       // A step works on what mpv shows: another scene is shown first.
       if (visual.active !== which) {
-        const pos = positionOf(visual, which, list);
+        const pos = positionOf(visual, which, list, lines);
         if (pos === null) return;
         await show(pos, true);
       }
@@ -182,7 +192,7 @@ export function VisualSyncMode({
 
   const playAndBack = (which: SceneKey) =>
     run(async () => {
-      const pos = positionOf(visual, which, list);
+      const pos = positionOf(visual, which, list, lines);
       if (pos === null) return;
       onVisual((v) => ({ ...v, active: which }));
       await show(pos, false);
@@ -269,8 +279,8 @@ export function VisualSyncMode({
       )}
       <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fill,minmax(26rem,1fr))]">
         {SCENES.map((scene) => {
-          const line = lineOf(visual, scene.key, list);
-          const pos = positionOf(visual, scene.key, list);
+          const line = lineOf(visual, scene.key, list, lines);
+          const pos = positionOf(visual, scene.key, list, lines);
           const state = visual[scene.key];
           const active = visual.active === scene.key;
           return (

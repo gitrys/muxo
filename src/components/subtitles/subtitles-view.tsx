@@ -386,6 +386,8 @@ export function SubtitlesView({
     const key = cuesRow.key;
     setVisualState((now) => update(now?.rowKey === key ? now : startVisual(key)));
   };
+  // The lines Visual sync starts on (setting, D105 addendum); the 5th from each end until read.
+  const visualLines = sync.settings.value?.visualLines ?? { fromStart: 5, fromEnd: 5 };
   const visualOpen = toolsPanel.tools.open && toolsPanel.tools.tab === "manual" && toolsPanel.tools.manualMode === "visual";
   /** A line picked in the cue list: the scene takes it and mpv stands there (D105). */
   const pickFromCues = (which: SceneKey, cue: CueRow) => {
@@ -428,6 +430,7 @@ export function SubtitlesView({
       onMode={(manualMode) => toolsPanel.set({ ...toolsPanel.tools, manualMode })}
       visual={visual}
       onVisual={onVisual}
+      lines={visualLines}
     />
   );
 
@@ -880,7 +883,11 @@ export function SubtitlesView({
             version={cuesRow === null ? "" : versionOf(cuesRow)}
             playBlocked={playBlocked}
             onHide={() => batch.setCuesOpen(false)}
-            pick={visualOpen && visual !== null ? { a: visual.a.line, b: visual.b.line, onPick: pickFromCues } : undefined}
+            pick={
+              visualOpen && visual !== null
+                ? { a: visual.a.line, b: visual.b.line, lines: visualLines, onPick: pickFromCues }
+                : undefined
+            }
           />
         ) : (
           <CueRail onShow={() => batch.setCuesOpen(true)} />

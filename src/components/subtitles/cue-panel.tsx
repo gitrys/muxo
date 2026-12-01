@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { CircleAlert, ListOrdered, LoaderCircle, PanelRightClose, PanelRightOpen, Play } from "lucide-react";
-import { commands, type CueRow } from "@/bindings";
+import { commands, type CueRow, type VisualLines_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
-import type { SceneKey } from "@/lib/visual-sync";
+import { defaultLine, type SceneKey } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
 
 /** One line of a cue, cut to a sensible length (the whole text is in the tooltip). */
@@ -48,8 +48,13 @@ export function CuePanel({
   onHide,
   pick,
 }: {
-  /** While Visual sync is open (D105): the scenes' lines (null: first or last cue) and picking one. */
-  pick?: { a: number | null; b: number | null; onPick: (which: SceneKey, cue: CueRow) => void };
+  /** While Visual sync is open (D105): the scenes' lines (null: their default line) and picking one. */
+  pick?: {
+    a: number | null;
+    b: number | null;
+    lines: VisualLines_Serialize;
+    onPick: (which: SceneKey, cue: CueRow) => void;
+  };
   row: BatchRow | null;
   /** The audio track of the row (column "Audio", D100); null: the file's default. */
   audio: number | null;
@@ -88,9 +93,9 @@ export function CuePanel({
   const loading = unavailable === null && cues === null && error === null;
   const slow = useDelayed(loading);
   const shown = useMemo(() => filterCues(cues ?? [], filter), [cues, filter]);
-  // The scenes' default lines (D105): the first and the last cue.
-  const firstIndex = cues?.[0]?.index ?? null;
-  const lastIndex = cues?.[cues.length - 1]?.index ?? null;
+  // The scenes' default lines (setting "Visual sync", D105 addendum).
+  const firstIndex = pick === undefined ? null : (defaultLine(cues ?? [], "a", pick.lines)?.index ?? null);
+  const lastIndex = pick === undefined ? null : (defaultLine(cues ?? [], "b", pick.lines)?.index ?? null);
 
   function play(cue: CueRow) {
     setChosen(cue.index);

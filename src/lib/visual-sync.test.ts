@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { CueRow } from "@/bindings";
 import { srtTime } from "./manual-sync";
-import { findCues, lineOf, moveTo, pickLine, pointsOf, positionOf, setHere, startVisual } from "./visual-sync";
+import { defaultLine, findCues, lineOf, moveTo, pickLine, pointsOf, positionOf, setHere, startVisual } from "./visual-sync";
+
+const FIFTH = { fromStart: 5, fromEnd: 5 };
 
 const cue = (index: number, startMs: number, text = `Cue ${index}`): CueRow => ({
   index,
@@ -12,13 +14,27 @@ const cue = (index: number, startMs: number, text = `Cue ${index}`): CueRow => (
 const cues = [cue(1, 46_250, "Hallo."), cue(212, 1_409_160, "BEN!\nICH BRAUCHE SIE!"), cue(1544, 5_180_520, "ALLES OKAY!")];
 
 describe("scenes", () => {
-  it("start on the first and the last line, nothing set", () => {
+  it("start on the lines the setting names, nothing set", () => {
+    const many = Array.from({ length: 12 }, (_, i) => cue(i + 1, (i + 1) * 10_000));
     const v = startVisual("row");
-    expect(lineOf(v, "a", cues)?.index).toBe(1);
-    expect(lineOf(v, "b", cues)?.index).toBe(1544);
-    expect(positionOf(v, "b", cues)).toBe(5_180_520);
-    expect(pointsOf(v, cues)).toBeNull();
-    expect(lineOf(v, "a", [])).toBeNull();
+    expect(lineOf(v, "a", many, FIFTH)?.index).toBe(5);
+    expect(lineOf(v, "b", many, FIFTH)?.index).toBe(8);
+    expect(positionOf(v, "b", many, FIFTH)).toBe(80_000);
+    expect(lineOf(v, "a", many, { fromStart: 1, fromEnd: 1 })?.index).toBe(1);
+    expect(lineOf(v, "b", many, { fromStart: 1, fromEnd: 1 })?.index).toBe(12);
+    expect(pointsOf(v, many, FIFTH)).toBeNull();
+    expect(lineOf(v, "a", [], FIFTH)).toBeNull();
+  });
+
+  it("start on the first and the last line when there are too few for the setting", () => {
+    // 3 cues: the 5th does not exist, and 5th from both ends would put B before A.
+    expect(defaultLine(cues, "a", FIFTH)?.index).toBe(1);
+    expect(defaultLine(cues, "b", FIFTH)?.index).toBe(1544);
+    const nine = Array.from({ length: 9 }, (_, i) => cue(i + 1, i * 1000));
+    // The 5th and the 5th from the end of nine are the same line: first and last instead.
+    expect(defaultLine(nine, "a", FIFTH)?.index).toBe(1);
+    expect(defaultLine(nine, "b", FIFTH)?.index).toBe(9);
+    expect(defaultLine([cue(1, 0)], "b", FIFTH)?.index).toBe(1);
   });
 
   it("go to another line, which drops what was set", () => {
@@ -31,11 +47,11 @@ describe("scenes", () => {
   it("make two points once both are set, from the lines to where they are spoken", () => {
     let v = pickLine(startVisual("row"), "a", cues[1]);
     v = moveTo(v, "a", 1_413_591);
-    expect(pointsOf(v, cues)).toBeNull();
+    expect(pointsOf(v, cues, FIFTH)).toBeNull();
     v = setHere(v, "a", 1_413_591);
     v = setHere(v, "b", 5_188_726);
     expect(v.active).toBe("b");
-    expect(pointsOf(v, cues)).toEqual({
+    expect(pointsOf(v, cues, FIFTH)).toEqual({
       kind: "points",
       a: { from: 1_409_160, to: 1_413_591 },
       b: { from: 5_180_520, to: 5_188_726 },

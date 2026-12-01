@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { CircleAlert, RotateCcw, Tv } from "lucide-react";
-import { commands, type CueRow, type ManualSyncMode } from "@/bindings";
+import { commands, type CueRow, type ManualSyncMode, type VisualLines_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { messageOf, unwrap } from "@/lib/backend";
 import { parseShift, shiftSamples, shiftText } from "@/lib/manual-sync";
@@ -54,6 +54,7 @@ export function ManualSyncPanel({
   onMode,
   visual,
   onVisual,
+  lines,
 }: {
   row: BatchRow | null;
   /** The audio track of the row (column "Audio", D100). */
@@ -67,6 +68,8 @@ export function ManualSyncPanel({
   /** The two scenes of Visual sync for this row, kept by the tab (the cue list picks them too). */
   visual: VisualSync | null;
   onVisual: (update: (visual: VisualSync) => VisualSync) => void;
+  /** The lines Visual sync starts on (setting, D105 addendum). */
+  lines: VisualLines_Serialize;
 }) {
   const [cues, setCues] = useState<CueRow[] | null>(null);
   // Read again after "Apply": the copy changed.
@@ -135,7 +138,7 @@ export function ManualSyncPanel({
       {mode === "shift" ? (
         <ShiftMode {...context} cues={cues} onApplied={onApplied} />
       ) : (
-        <VisualSyncMode {...context} cues={cues} visual={visual} onVisual={onVisual} onApplied={onApplied} />
+        <VisualSyncMode {...context} cues={cues} visual={visual} onVisual={onVisual} onApplied={onApplied} lines={lines} />
       )}
       {error !== null && (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">

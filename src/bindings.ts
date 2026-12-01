@@ -3242,6 +3242,11 @@ export type SyncSettings_Deserialize = {
 	options?: { [key in string]: { [key in string]: OptionValue } },
 	/**  silero for ffsubsync; switching it on sets it up (`set_silero`). */
 	silero?: boolean,
+	/**
+	 *  The lines Visual sync starts its scenes on (D105 addendum). Missing in settings saved
+	 *  before: the 5th and the 5th from the end.
+	 */
+	visualLines?: VisualLines_Deserialize,
 };
 
 /**
@@ -3256,6 +3261,11 @@ export type SyncSettings_Serialize = {
 	options: { [key in string]: { [key in string]: OptionValue } },
 	/**  silero for ffsubsync; switching it on sets it up (`set_silero`). */
 	silero: boolean,
+	/**
+	 *  The lines Visual sync starts its scenes on (D105 addendum). Missing in settings saved
+	 *  before: the 5th and the 5th from the end.
+	 */
+	visualLines: VisualLines_Serialize,
 };
 
 export type TakeMode = 
@@ -3808,6 +3818,33 @@ export type VideoNaming =
 { template: string } | 
 /**  The name in the file stays. */
 "keep";
+
+/**
+ *  The lines Visual sync starts its two scenes on (D105 addendum): scene A on the `from_start`-th
+ *  line, scene B on the `from_end`-th from the end. Not the first and last: those are often notes
+ *  like "Subtitles by …" that nobody speaks.
+ */
+export type VisualLines = VisualLines_Serialize | VisualLines_Deserialize;
+
+/**
+ *  The lines Visual sync starts its two scenes on (D105 addendum): scene A on the `from_start`-th
+ *  line, scene B on the `from_end`-th from the end. Not the first and last: those are often notes
+ *  like "Subtitles by …" that nobody speaks.
+ */
+export type VisualLines_Deserialize = {
+	fromStart?: number,
+	fromEnd?: number,
+};
+
+/**
+ *  The lines Visual sync starts its two scenes on (D105 addendum): scene A on the `from_start`-th
+ *  line, scene B on the `from_end`-th from the end. Not the first and last: those are often notes
+ *  like "Subtitles by …" that nobody speaks.
+ */
+export type VisualLines_Serialize = {
+	fromStart: number,
+	fromEnd: number,
+};
 
 /**  Where the files stand with remux and Quick-Edit (D83), after a change of the jobs or the list. */
 export type WorkChanged = WorkChanged_Serialize | WorkChanged_Deserialize;

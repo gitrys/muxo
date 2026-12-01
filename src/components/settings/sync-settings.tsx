@@ -161,6 +161,65 @@ export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: strin
   );
 }
 
+/** The lines Visual sync starts on when nothing else is set (backend: `VisualLines::default`). */
+const VISUAL_LINES_DEFAULT = 5;
+/** Largest line number (backend: `VISUAL_LINE_MAX`). */
+const VISUAL_LINE_MAX = 99;
+
+/**
+ * "Visual sync" on the settings page (D105 addendum): the lines its two scenes start on, the
+ * `n`-th from the start and from the end. Saved with the sync settings; only on this page, not in
+ * the tools panel of the Subtitles tab.
+ */
+export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
+  const { settings } = sync;
+  if (settings.value === null) return null;
+  const current = settings.value;
+  const lines = current.visualLines;
+  const save = (next: SyncSettings_Serialize) => void settings.save(() => commands.setSyncSettings(next));
+  const rows = [
+    {
+      key: "fromStart",
+      name: "Scene A starts at line",
+      hint: "Counted from the start. The very first lines are often notes like “Subtitles by …” that nobody speaks.",
+      value: lines.fromStart,
+    },
+    {
+      key: "fromEnd",
+      name: "Scene B starts at line, from the end",
+      hint: "Counted from the end. A subtitle with too few lines starts on its first and last line.",
+      value: lines.fromEnd,
+    },
+  ] as const;
+  return (
+    <SettingsSection title="Visual sync">
+      {rows.map((row) => (
+        <SettingRow
+          key={row.key}
+          name={row.name}
+          hint={row.hint}
+          disabled={settings.busy}
+          onReset={
+            row.value === VISUAL_LINES_DEFAULT
+              ? null
+              : () => save({ ...current, visualLines: { ...lines, [row.key]: VISUAL_LINES_DEFAULT } })
+          }
+        >
+          <DecimalField
+            key={String(row.value)}
+            value={row.value}
+            min={1}
+            max={VISUAL_LINE_MAX}
+            label={row.name}
+            disabled={settings.busy}
+            onCommit={(n) => save({ ...current, visualLines: { ...lines, [row.key]: Math.round(n) } })}
+          />
+        </SettingRow>
+      ))}
+    </SettingsSection>
+  );
+}
+
 /**
  * The latest silero setup job and whether it waits or runs; `onEnd` is called once each time a
  * run ends. Only the end counts, so `onEnd` is taken from a ref instead of starting the effect anew.
