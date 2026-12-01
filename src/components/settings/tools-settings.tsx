@@ -1,7 +1,8 @@
 import { CircleAlert, FolderOpen, LoaderCircle, Search } from "lucide-react";
-import type { OptionalToolStatus_Serialize, PackageStatus_Serialize } from "@/bindings";
+import { commands, type MpvPlacement, type OptionalToolStatus_Serialize, type PackageStatus_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { OptionalToolCard, PackageState, ProgramTable } from "@/components/tools-panel";
+import { useBackendValue } from "@/hooks/use-backend-value";
 import { PLAYBACK_SPEEDS, usePlaybackSpeed } from "@/hooks/use-playback-speed";
 import type { useTools } from "@/hooks/use-tools";
 import { SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
@@ -113,6 +114,7 @@ function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
           />
         )}
       </SettingRow>
+      <MpvPlacementRow />
       {playback.error && (
         <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -120,5 +122,51 @@ function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
         </p>
       )}
     </SettingsSection>
+  );
+}
+
+const PLACEMENTS: { value: MpvPlacement; label: string }[] = [
+  { value: "rightOfMuxo", label: "Right of Muxo" },
+  { value: "leftOfMuxo", label: "Left of Muxo" },
+  { value: "system", label: "Where the system puts it" },
+];
+
+/**
+ * Where an mpv Muxo starts opens (D106): mpv does not tell where its window was moved to, so it
+ * opens at a fixed place beside Muxo; an open mpv stays where it was moved.
+ */
+function MpvPlacementRow() {
+  const placement = useBackendValue(commands.mpvPlacement, "Where mpv opens");
+  const value = placement.value;
+  return (
+    <SettingRow
+      name="Where mpv opens"
+      hint={
+        <>
+          A new mpv window opens beside Muxo, on the other side if there is no room, else where the system
+          puts it. An open mpv stays where you moved it. On Linux with Wayland the system always decides.
+          {placement.error && (
+            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
+              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {placement.error}
+            </span>
+          )}
+        </>
+      }
+      disabled={placement.busy}
+      onReset={value !== null && value !== "rightOfMuxo" ? () => void placement.save(() => commands.setMpvPlacement("rightOfMuxo")) : null}
+    >
+      {value === null ? (
+        <span className="text-xs text-muted-foreground">Reading…</span>
+      ) : (
+        <SegmentedControl
+          label="Where mpv opens"
+          value={value}
+          options={PLACEMENTS}
+          disabled={placement.busy}
+          onChange={(next) => void placement.save(() => commands.setMpvPlacement(next))}
+        />
+      )}
+    </SettingRow>
   );
 }

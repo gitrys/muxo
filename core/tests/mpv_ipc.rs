@@ -114,6 +114,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
             audio_id: None,
             paused: false,
             subtitle: None,
+            window_at: None,
             speed: 1.0,
             start_ms: 1200,
         },
@@ -246,5 +247,158 @@ fn the_controlled_mpv_stands_still_steps_and_reloads_its_subtitle() {
         None
     );
     assert!(!preview::reload_subtitle(&ipc).unwrap());
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+/// The cue list's or a sync's request to the controlled mpv (D106 test): the added subtitle 1000,
+/// paused at 1 s.
+fn request<'a>(
+    film: &'a Path,
+    tracks: &'a [Track],
+    subtitle: Option<&'a Path>,
+    audio_id: Option<u32>,
+) -> preview::PlayAt<'a> {
+    preview::PlayAt {
+        video: film,
+        tracks,
+        track_id: 1000,
+        audio_id,
+        speed: 1.0,
+        start_ms: 1000,
+        paused: true,
+        subtitle,
+        window_at: None,
+    }
+}
+
+/// The window stays (D106): the mpv Muxo controls switches to another subtitle file and another
+/// audio track of the same video without starting anew, and shows a file it had loaded as it is
+/// on disk now.
+#[test]
+fn the_controlled_mpv_switches_subtitle_and_audio_in_its_window() {
+    let mpv = platform::find_tool(&tools::MPV, &[repo_root()]).unwrap_or_else(|e| {
+        panic!("{e} This test needs mpv: put it into tools/mpv/ or set MUXO_MPV.")
+    });
+    let temp = std::env::temp_dir().join(format!("muxo-test-mpv-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let ipc = platform::mpv_ipc_path(
+        &format!("muxo-test-mpv-switch-{}", std::process::id()),
+        &temp,
+    );
+    let film = repo_root().join("tests/fixtures/movies/test-en-movie.mkv");
+    let copy = temp.join("copy.srt");
+    let preview_file = temp.join("preview.srt");
+    let line = |text: &str| format!("1\n00:00:00,000 --> 00:00:04,000\n{text}\n");
+    std::fs::write(&copy, line("Copy")).unwrap();
+    std::fs::write(&preview_file, line("Preview")).unwrap();
+
+    // The film's tracks and the copy as an added subtitle (D34), as the library lists them.
+    let mut tracks = tracks_of(&film);
+    let mut added = tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitles)
+        .unwrap()
+        .clone();
+    added.id = 1000;
+    added.external = Some(muxo_core::mkvmerge::ExternalSource {
+        path: copy.to_string_lossy().into_owned(),
+        file_name: "copy.srt".to_owned(),
+        source_id: 0,
+        charset: None,
+        missing: false,
+    });
+    tracks.push(added);
+    let own = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Subtitles && t.external.is_none())
+        .count();
+    let german = tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
+        .nth(1)
+        .unwrap()
+        .id;
+
+    let subtitle = preview::SubtitleChoice::External {
+        path: copy.clone(),
+        sid: own + 1,
+    };
+    let mut args = preview::mpv_args_paused_at(&film, &subtitle, None, 1.0, 1000, &ipc);
+    args.insert(0, "--ao=null".into());
+    args.insert(0, "--vo=null".into());
+    args.insert(0, "--no-config".into());
+    let _child = Started(
+        Command::new(&mpv)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let wait_for = |what: &str, check: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !check() {
+            assert!(Instant::now() < deadline, "mpv never got there: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let property = |name: &str| {
+        platform::mpv_command(&ipc, &[json!("get_property"), json!(name)])
+            .ok()
+            .flatten()
+    };
+    wait_for("the copy's text", &|| {
+        property("sub-text") == Some(json!("Copy"))
+    });
+
+    // No mpv may start: the program does not exist, so starting one would fail.
+    let no_mpv = PathBuf::from("no-mpv-must-start");
+    let mut shown = preview::Shown {
+        video: film.clone(),
+        track_id: 1000,
+        audio_id: None,
+        subtitle: None,
+    };
+
+    // The preview, in the same window.
+    shown = preview::play_at(
+        &no_mpv,
+        &request(&film, &tracks, Some(&preview_file), None),
+        &ipc,
+        Some(&shown),
+    )
+    .unwrap();
+    wait_for("the preview's text", &|| {
+        property("sub-text") == Some(json!("Preview"))
+    });
+
+    // Back to the copy, changed on disk meanwhile (an "Apply"): shown as it is now.
+    std::fs::write(&copy, line("Copy, applied")).unwrap();
+    shown = preview::play_at(
+        &no_mpv,
+        &request(&film, &tracks, None, None),
+        &ipc,
+        Some(&shown),
+    )
+    .unwrap();
+    wait_for("the changed copy", &|| {
+        property("sub-text") == Some(json!("Copy, applied"))
+    });
+
+    // Another audio track: the second of the film, still the same window.
+    shown = preview::play_at(
+        &no_mpv,
+        &request(&film, &tracks, None, Some(german)),
+        &ipc,
+        Some(&shown),
+    )
+    .unwrap();
+    wait_for("the German audio", &|| property("aid") == Some(json!(2)));
+    assert_eq!(shown.audio_id, Some(german));
+    assert_eq!(property("pause"), Some(json!(true)));
+
+    let _ = platform::mpv_command(&ipc, &[json!("quit")]);
     let _ = std::fs::remove_dir_all(&temp);
 }

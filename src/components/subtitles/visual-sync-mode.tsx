@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { messageOf, unwrap } from "@/lib/backend";
-import { shiftText, srtTime } from "@/lib/manual-sync";
+import { playLabel, shiftText, srtTime } from "@/lib/manual-sync";
 import type { BatchRow } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
@@ -31,8 +31,10 @@ import {
 const HEADING = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 /** How long mpv's preview waits for the scenes to stay still. */
 const PREVIEW_DELAY_MS = 300;
-/** "Play 2 s and back". */
-const PLAY_MS = 2000;
+/** The range of "Play … and back" (backend: `VISUAL_PLAY_MIN_MS` … `VISUAL_PLAY_MAX_MS`, steps of `VISUAL_PLAY_STEP_MS`). */
+const PLAY_MIN_MS = 500;
+const PLAY_MAX_MS = 10_000;
+const PLAY_STEP_MS = 500;
 /** Lines the line picker lists at once; a search narrows them. */
 const PICK_LIMIT = 200;
 const NUDGES: { label: string; title: string; step: MpvStep }[] = [
@@ -65,6 +67,8 @@ export function VisualSyncMode({
   onVisual,
   onApplied,
   lines,
+  playMs,
+  onPlayMs,
 }: {
   row: BatchRow;
   audio: number | null;
@@ -77,8 +81,19 @@ export function VisualSyncMode({
   onApplied: () => void;
   /** The lines the scenes start on (setting, D105 addendum). */
   lines: VisualLines_Serialize;
+  /** How long "Play … and back" plays (setting, D106), and saving another length. */
+  playMs: number;
+  onPlayMs: (ms: number) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  // The slider's value while it is dragged; saved when let go.
+  const [playDraft, setPlayDraft] = useState<number | null>(null);
+  const playing = playDraft ?? playMs;
+  const commitPlay = () => {
+    if (playDraft === null) return;
+    if (playDraft !== playMs) onPlayMs(playDraft);
+    setPlayDraft(null);
+  };
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState<{ key: string; result: RetimeCheck_Serialize | null; error: string | null } | null>(
@@ -196,7 +211,7 @@ export function VisualSyncMode({
       if (pos === null) return;
       onVisual((v) => ({ ...v, active: which }));
       await show(pos, false);
-      await new Promise((done) => window.setTimeout(done, PLAY_MS));
+      await new Promise((done) => window.setTimeout(done, playing));
       await show(pos, true);
     });
 
@@ -339,10 +354,36 @@ export function VisualSyncMode({
                   <Crosshair aria-hidden />
                   Go to line
                 </Button>
-                <Button variant="outline" size="sm" disabled={mpvDisabled} title={mpvTitle} onClick={() => playAndBack(scene.key)}>
-                  <Play aria-hidden />
-                  Play 2 s and back
-                </Button>
+                {/* The slider right under the button sets how long it plays (D106), for both scenes. */}
+                <span className="flex w-44 flex-col">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    disabled={mpvDisabled}
+                    title={mpvTitle}
+                    onClick={() => playAndBack(scene.key)}
+                  >
+                    <Play aria-hidden />
+                    {playLabel(playing)}
+                  </Button>
+                  <input
+                    type="range"
+                    min={PLAY_MIN_MS}
+                    max={PLAY_MAX_MS}
+                    step={PLAY_STEP_MS}
+                    value={playing}
+                    aria-label="How long “Play and back” plays"
+                    aria-valuetext={playLabel(playing)}
+                    title="How long it plays before it goes back"
+                    disabled={disabled}
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-primary disabled:cursor-default disabled:opacity-50"
+                    onChange={(e) => setPlayDraft(Number(e.target.value))}
+                    onPointerUp={commitPlay}
+                    onKeyUp={commitPlay}
+                    onBlur={commitPlay}
+                  />
+                </span>
                 <span className="flex-1" />
                 <Button
                   variant="outline"

@@ -32,7 +32,7 @@ use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
-use muxo_core::settings::{self, Appearance, Settings, Theme};
+use muxo_core::settings::{self, Appearance, MpvPlacement, Settings, Theme};
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
 };
@@ -1067,6 +1067,7 @@ fn set_playback_speed(settings: State<'_, SharedSettings>, speed: f64) -> Result
 #[tauri::command]
 #[specta::specta]
 fn play_with_subtitle(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
     tools: State<'_, SharedTools>,
@@ -1095,6 +1096,7 @@ fn play_with_subtitle(
             }
         }
     };
+    let window_at = mpv_window_at(&app, &settings);
     let speed = lock_settings(&settings).playback_speed();
     preview::play(
         &mpv,
@@ -1103,7 +1105,53 @@ fn play_with_subtitle(
         track_id,
         audio_track_id,
         speed,
+        window_at,
     )
+}
+
+/// The screens Muxo's window can be on, in physical pixels.
+fn screens_of(window: &tauri::WebviewWindow) -> Vec<Screen> {
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| Screen {
+            x: monitor.position().x,
+            y: monitor.position().y,
+            width: monitor.size().width,
+            height: monitor.size().height,
+        })
+        .collect()
+}
+
+/// Where a new mpv window opens (D106): beside Muxo's last saved place, as the setting says. The
+/// screens are asked for before the settings are locked: that call waits for the main thread.
+fn mpv_window_at(app: &AppHandle, settings: &SharedSettings) -> Option<(i32, i32)> {
+    let screens = app
+        .get_webview_window(MAIN_WINDOW)
+        .map(|window| screens_of(&window))
+        .unwrap_or_default();
+    let (placement, muxo) = {
+        let settings = lock_settings(settings);
+        (settings.mpv_placement(), settings.window())
+    };
+    preview::mpv_position(placement, muxo.as_ref(), &screens)
+}
+
+/// Where an mpv Muxo starts opens (D106).
+#[tauri::command]
+#[specta::specta]
+fn mpv_placement(settings: State<'_, SharedSettings>) -> Result<MpvPlacement, AppError> {
+    Ok(lock_settings(&settings).mpv_placement())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn set_mpv_placement(
+    settings: State<'_, SharedSettings>,
+    placement: MpvPlacement,
+) -> Result<MpvPlacement, AppError> {
+    lock_settings(&settings).set_mpv_placement(placement)
 }
 
 /// The mpv the cue list and a sync by hand control (D75, D104): its channel, what it was started
@@ -1147,6 +1195,7 @@ impl CueMpv {
 #[tauri::command]
 #[specta::specta]
 async fn mpv_show_at(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
     tools: State<'_, SharedTools>,
@@ -1157,6 +1206,7 @@ async fn mpv_show_at(
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
     let (tracks, copy, charset) = movable_subtitle(&library, &show.path, show.track_id)?;
+    let window_at = mpv_window_at(&app, &settings);
     let speed = lock_settings(&settings).playback_speed();
     let preview_file = match show.retime {
         Some(_) => Some(cue_mpv.preview_of(&show.path, show.track_id)?),
@@ -1179,6 +1229,7 @@ async fn mpv_show_at(
                 start_ms: u64::from(show.at_ms),
                 paused: show.paused,
                 subtitle: preview_file.as_deref(),
+                window_at,
             },
             &ipc,
             before.as_ref(),
@@ -1436,6 +1487,7 @@ async fn hi_change_counts(
 #[tauri::command]
 #[specta::specta]
 fn play_subtitle_at(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
     tools: State<'_, SharedTools>,
@@ -1467,6 +1519,7 @@ fn play_subtitle_at(
         }
     };
     let speed = lock_settings(&settings).playback_speed();
+    let window_at = mpv_window_at(&app, &settings);
     let mut shown = cue_mpv
         .shown
         .lock()
@@ -1480,6 +1533,7 @@ fn play_subtitle_at(
             audio_id: audio_track_id,
             paused: false,
             subtitle: None,
+            window_at,
             speed,
             start_ms: u64::from(start_ms),
         },
@@ -3032,17 +3086,7 @@ fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
         return;
     };
     if let Some(state) = saved {
-        let screens: Vec<Screen> = window
-            .available_monitors()
-            .unwrap_or_default()
-            .iter()
-            .map(|monitor| Screen {
-                x: monitor.position().x,
-                y: monitor.position().y,
-                width: monitor.size().width,
-                height: monitor.size().height,
-            })
-            .collect();
+        let screens = screens_of(&window);
         if state.fits(&screens) {
             let placed = window
                 .set_size(tauri::PhysicalSize::new(state.width, state.height))
@@ -3558,6 +3602,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_subtitle_tools,
             hi_rule_count,
             play_with_subtitle,
+            mpv_placement,
+            set_mpv_placement,
             subtitle_export_path,
             extract_subtitle,
             reveal_saved_subtitle,

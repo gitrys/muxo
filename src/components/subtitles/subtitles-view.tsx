@@ -431,6 +431,11 @@ export function SubtitlesView({
       visual={visual}
       onVisual={onVisual}
       lines={visualLines}
+      playMs={sync.settings.value?.visualPlayMs ?? 2000}
+      onPlayMs={(visualPlayMs) => {
+        const current = sync.settings.value;
+        if (current !== null) void sync.settings.save(() => commands.setSyncSettings({ ...current, visualPlayMs }));
+      }}
     />
   );
 

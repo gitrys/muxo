@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use muxo_core::db::Db;
-use muxo_core::settings::{ManualSyncMode, Settings, SubtitleTools, SubtitleToolsTab};
+use muxo_core::settings::{
+    ManualSyncMode, MpvPlacement, Settings, SubtitleTools, SubtitleToolsTab,
+};
 use muxo_core::tmdb::TmdbLimits;
 use muxo_core::tools::ToolPackage;
 use muxo_core::{AppError, mkvmerge, platform};
@@ -549,6 +551,22 @@ fn the_subtitle_tools_panel_is_closed_on_hi_until_opened_and_stays_so_after_a_re
     assert_eq!(
         Settings::load(open(&dir.0)).unwrap().subtitle_tools(),
         on_manual
+    );
+}
+
+#[test]
+fn mpv_opens_right_of_muxo_until_set_otherwise_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-mpv-placement");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.mpv_placement(), MpvPlacement::RightOfMuxo);
+    assert_eq!(
+        settings.set_mpv_placement(MpvPlacement::System).unwrap(),
+        MpvPlacement::System
+    );
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().mpv_placement(),
+        MpvPlacement::System
     );
 }
 

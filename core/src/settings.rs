@@ -41,6 +41,7 @@ const LOG_LEVEL: &str = "log_level";
 const SIDECAR_SUBTITLES: &str = "sidecar_subtitles";
 const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
+const MPV_PLACEMENT: &str = "mpv_placement";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
 const SYNC: &str = "sync";
@@ -59,6 +60,17 @@ pub enum SubtitleToolsTab {
     Sync,
     /// Moving the cues by hand (D104).
     Manual,
+}
+
+/// Where an mpv Muxo starts opens (D106): beside Muxo's window, or where the system puts it.
+/// mpv does not tell where its window was moved to, so a fixed place is the next best thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MpvPlacement {
+    #[default]
+    RightOfMuxo,
+    LeftOfMuxo,
+    System,
 }
 
 /// The mode of "Manual sync" (D104, D105): every line by the same time, or two scenes.
@@ -336,6 +348,7 @@ pub struct Settings {
     folder_sidebar: FolderSidebar,
     /// mpv's speed for "Play with this subtitle" (D64); `None` is normal speed.
     playback_speed: Option<f64>,
+    mpv_placement: MpvPlacement,
     hi_rules: HiRules,
     /// Engine, check and engine options of the sync (D68).
     sync: SyncSettings,
@@ -382,6 +395,7 @@ impl Settings {
         let folder_sidebar = read::<FolderSidebar>(&db, FOLDER_SIDEBAR)?
             .unwrap_or_default()
             .checked();
+        let mpv_placement = read::<MpvPlacement>(&db, MPV_PLACEMENT)?.unwrap_or_default();
         let playback_speed = read::<f64>(&db, PLAYBACK_SPEED)?
             .filter(|speed| preview::checked_speed(*speed).is_ok());
         let hi_rules = read::<HiRules>(&db, HI_RULES)?
@@ -409,6 +423,7 @@ impl Settings {
             sidecar_subtitles,
             folder_sidebar,
             playback_speed,
+            mpv_placement,
             hi_rules,
             sync,
             cue_panel_open,
@@ -546,6 +561,17 @@ impl Settings {
         self.write(PLAYBACK_SPEED, &speed)?;
         self.playback_speed = Some(speed);
         Ok(speed)
+    }
+
+    /// Where an mpv Muxo starts opens (D106).
+    pub fn mpv_placement(&self) -> MpvPlacement {
+        self.mpv_placement
+    }
+
+    pub fn set_mpv_placement(&mut self, placement: MpvPlacement) -> Result<MpvPlacement, AppError> {
+        self.write(MPV_PLACEMENT, &placement)?;
+        self.mpv_placement = placement;
+        Ok(placement)
     }
 
     /// Whether the cue list of the Subtitles tab is open (D75).

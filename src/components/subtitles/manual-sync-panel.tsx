@@ -55,6 +55,8 @@ export function ManualSyncPanel({
   visual,
   onVisual,
   lines,
+  playMs,
+  onPlayMs,
 }: {
   row: BatchRow | null;
   /** The audio track of the row (column "Audio", D100). */
@@ -70,6 +72,9 @@ export function ManualSyncPanel({
   onVisual: (update: (visual: VisualSync) => VisualSync) => void;
   /** The lines Visual sync starts on (setting, D105 addendum). */
   lines: VisualLines_Serialize;
+  /** How long "Play … and back" plays (setting, D106), and saving another length. */
+  playMs: number;
+  onPlayMs: (ms: number) => void;
 }) {
   const [cues, setCues] = useState<CueRow[] | null>(null);
   // Read again after "Apply": the copy changed.
@@ -138,7 +143,7 @@ export function ManualSyncPanel({
       {mode === "shift" ? (
         <ShiftMode {...context} cues={cues} onApplied={onApplied} />
       ) : (
-        <VisualSyncMode {...context} cues={cues} visual={visual} onVisual={onVisual} onApplied={onApplied} lines={lines} />
+        <VisualSyncMode {...context} cues={cues} visual={visual} onVisual={onVisual} onApplied={onApplied} lines={lines} playMs={playMs} onPlayMs={onPlayMs} />
       )}
       {error !== null && (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">

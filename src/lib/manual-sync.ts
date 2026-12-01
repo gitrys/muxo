@@ -12,6 +12,12 @@ export function srtTime(ms: number): string {
   return `${pad(Math.floor(v / 3_600_000), 2)}:${pad(Math.floor((v % 3_600_000) / 60_000), 2)}:${pad(Math.floor((v % 60_000) / 1000), 2)},${pad(v % 1000, 3)}`;
 }
 
+/** "Play 2 s and back", "Play 2.5 s and back" (D106). */
+export function playLabel(ms: number): string {
+  const seconds = ms / 1000;
+  return `Play ${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)} s and back`;
+}
+
 /** "+1.500 s", "−0.100 s", "0.000 s". */
 export function shiftText(ms: number): string {
   if (ms === 0) return "0.000 s";

@@ -140,6 +140,9 @@ export const commands = {
 	 *  does not wait for it.
 	 */
 	playWithSubtitle: (request: PlayRequest_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("play_with_subtitle", { request }, options)),
+	/**  Where an mpv Muxo starts opens (D106). */
+	mpvPlacement: (options?: InvokeOptions) => typedError<MpvPlacement, AppError>(__TAURI_INVOKE("mpv_placement", undefined, options)),
+	setMpvPlacement: (placement: MpvPlacement, options?: InvokeOptions) => typedError<MpvPlacement, AppError>(__TAURI_INVOKE("set_mpv_placement", { placement }, options)),
 	/**
 	 *  Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
 	 *  picks another place: next to the video, under a free name (D96). The save dialog starts there.
@@ -1878,6 +1881,12 @@ export type Movable = {
 export type MoveDirection = "up" | "down";
 
 /**
+ *  Where an mpv Muxo starts opens (D106): beside Muxo's window, or where the system puts it.
+ *  mpv does not tell where its window was moved to, so a fixed place is the next best thing.
+ */
+export type MpvPlacement = "rightOfMuxo" | "leftOfMuxo" | "system";
+
+/**
  *  What the window asks the controlled mpv to show for a sync by hand (D104): the listed file, its
  *  added subtitle and audio track, where to stand (or play from), and the cues moved so (a
  *  preview; `None`: the subtitle as it is).
@@ -3247,6 +3256,11 @@ export type SyncSettings_Deserialize = {
 	 *  before: the 5th and the 5th from the end.
 	 */
 	visualLines?: VisualLines_Deserialize,
+	/**
+	 *  How long "Play … and back" of Visual sync plays, in ms (D106): from [`VISUAL_PLAY_MIN_MS`]
+	 *  to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Missing before: 2 s.
+	 */
+	visualPlayMs?: number,
 };
 
 /**
@@ -3266,6 +3280,11 @@ export type SyncSettings_Serialize = {
 	 *  before: the 5th and the 5th from the end.
 	 */
 	visualLines: VisualLines_Serialize,
+	/**
+	 *  How long "Play … and back" of Visual sync plays, in ms (D106): from [`VISUAL_PLAY_MIN_MS`]
+	 *  to [`VISUAL_PLAY_MAX_MS`] in steps of [`VISUAL_PLAY_STEP_MS`]. Missing before: 2 s.
+	 */
+	visualPlayMs: number,
 };
 
 export type TakeMode = 

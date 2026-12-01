@@ -13,12 +13,65 @@ use specta::Type;
 use crate::AppError;
 use crate::mkvmerge::{Track, TrackKind};
 use crate::platform;
+use crate::settings::MpvPlacement;
+use crate::window_state::{Screen, WindowState};
 
 /// The playback speeds the setting allows; 1 is normal speed.
 pub const MIN_SPEED: f64 = 0.25;
 pub const MAX_SPEED: f64 = 4.0;
 /// mpv's window, as in the old app.
 const GEOMETRY: &str = "960x540";
+const WINDOW_WIDTH: u32 = 960;
+const WINDOW_HEIGHT: u32 = 540;
+/// Room between Muxo's window and mpv's.
+const WINDOW_GAP: i32 = 8;
+
+/// Where mpv opens for `placement` (D106): beside Muxo's window `muxo` (its last saved place),
+/// on the asked side, else on the other; `None` lets the system choose: placement "System", no
+/// saved place, a maximized Muxo, or no room on any of `screens`. Only places with both
+/// coordinates from 0 count: mpv takes "+X+Y", a screen left of or above the main one is left to
+/// the system.
+pub fn mpv_position(
+    placement: MpvPlacement,
+    muxo: Option<&WindowState>,
+    screens: &[Screen],
+) -> Option<(i32, i32)> {
+    let muxo = muxo.filter(|m| !m.maximized)?;
+    let width = i32::try_from(WINDOW_WIDTH).ok()?;
+    let right = (
+        muxo.x.saturating_add(i32::try_from(muxo.width).ok()?) + WINDOW_GAP,
+        muxo.y,
+    );
+    let left = (muxo.x - WINDOW_GAP - width, muxo.y);
+    let sides = match placement {
+        MpvPlacement::System => return None,
+        MpvPlacement::RightOfMuxo => [right, left],
+        MpvPlacement::LeftOfMuxo => [left, right],
+    };
+    sides.into_iter().find(|&(x, y)| {
+        x >= 0
+            && y >= 0
+            && screens.iter().any(|s| {
+                let (sx, sy) = (i64::from(s.x), i64::from(s.y));
+                let (x, y) = (i64::from(x), i64::from(y));
+                x >= sx
+                    && y >= sy
+                    && x + i64::from(WINDOW_WIDTH) <= sx + i64::from(s.width)
+                    && y + i64::from(WINDOW_HEIGHT) <= sy + i64::from(s.height)
+            })
+    })
+}
+
+/// mpv's arguments with its window at `at` (D106); `None`: where the system puts it.
+pub fn placed(mut args: Vec<OsString>, at: Option<(i32, i32)>) -> Vec<OsString> {
+    if let Some((x, y)) = at {
+        let size = OsString::from(format!("--geometry={GEOMETRY}"));
+        if let Some(arg) = args.iter_mut().find(|a| **a == size) {
+            *arg = format!("--geometry={GEOMETRY}+{x}+{y}").into();
+        }
+    }
+    args
+}
 
 /// What the window asks to play (D64, D75, D100): the listed file, its subtitle track and the
 /// audio track.
@@ -160,7 +213,7 @@ pub fn mpv_args(
 }
 
 /// Starts mpv with `video`, its subtitle track `id` (D64) and the audio track `audio_id`, if
-/// one is chosen (D100).
+/// one is chosen (D100), its window at `at` (D106; `None`: where the system puts it).
 pub fn play(
     mpv: &Path,
     video: &Path,
@@ -168,10 +221,12 @@ pub fn play(
     id: u32,
     audio_id: Option<u32>,
     speed: f64,
+    at: Option<(i32, i32)>,
 ) -> Result<(), AppError> {
     let subtitle = checked_choice(video, tracks, id)?;
     let aid = audio_id.map(|a| audio_choice(tracks, a)).transpose()?;
-    platform::spawn_detached(mpv, mpv_args(video, &subtitle, aid, checked_speed(speed)?))
+    let args = mpv_args(video, &subtitle, aid, checked_speed(speed)?);
+    platform::spawn_detached(mpv, placed(args, at))
 }
 
 /// The subtitle for mpv, once the video and the copy of an added subtitle are there.
@@ -264,12 +319,15 @@ pub struct PlayAt<'a> {
     pub paused: bool,
     /// Show this file for the added subtitle instead of Muxo's copy, e.g. a preview (D104).
     pub subtitle: Option<&'a Path>,
+    /// Where a new mpv window opens (D106); `None`: where the system puts it.
+    pub window_at: Option<(i32, i32)>,
 }
 
 /// Plays `video` with its subtitle track `id` from `start_ms` on (D75, the cue list): if the mpv
-/// Muxo started (`shown`, listening at `ipc`) still shows this file, track and audio track, it
-/// jumps there and plays; else that mpv is closed, so one window stays, and a new one starts at
-/// the cue. Returns what mpv shows now.
+/// Muxo started (`shown`, listening at `ipc`) still shows this file and track, it jumps there and
+/// plays, after switching to another subtitle file or audio track in the same window if asked
+/// (D106: the window stays where the user put it); else that mpv is closed, so one window stays,
+/// and a new one starts at the cue. Returns what mpv shows now.
 pub fn play_at(
     mpv: &Path,
     request: &PlayAt<'_>,
@@ -285,6 +343,7 @@ pub fn play_at(
         start_ms,
         paused,
         subtitle: other,
+        window_at,
     } = *request;
     let mut subtitle = checked_choice(video, tracks, id)?;
     if let Some(other) = other {
@@ -309,7 +368,15 @@ pub fn play_at(
     let listening = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]);
     let same_file =
         matches!(&listening, Ok(Some(Value::String(path))) if same_path(Path::new(path), video));
-    if same_file && shown == Some(&now) {
+    let before = shown.filter(|s| s.video == now.video && s.track_id == now.track_id);
+    if let (true, Some(before)) = (same_file, before) {
+        if before.subtitle != now.subtitle {
+            select_subtitle(ipc, &subtitle)?;
+        }
+        if before.audio_id != now.audio_id {
+            let aid = aid.map_or(json!("auto"), |place| json!(place));
+            platform::mpv_command(ipc, &[json!("set_property"), json!("aid"), aid])?;
+        }
         // Exact: a scene to sync is set to the frame, not to the keyframe before it (D104).
         platform::mpv_command(
             ipc,
@@ -330,8 +397,43 @@ pub fn play_at(
     } else {
         mpv_args_at(video, &subtitle, aid, speed, start_ms, ipc)
     };
-    platform::spawn_detached(mpv, args)?;
+    platform::spawn_detached(mpv, placed(args, window_at))?;
     Ok(now)
+}
+
+/// Makes the mpv at `ipc` show `subtitle` without starting anew (D106): a track of the file by
+/// its place, a file it has loaded already by its track (read again, as it may have changed since,
+/// e.g. after "Apply"), any other file added.
+fn select_subtitle(ipc: &Path, subtitle: &SubtitleChoice) -> Result<(), AppError> {
+    let path = match subtitle {
+        SubtitleChoice::Embedded { sid } => {
+            platform::mpv_command(ipc, &[json!("set_property"), json!("sid"), json!(sid)])?;
+            return Ok(());
+        }
+        SubtitleChoice::External { path, .. } => path,
+    };
+    let tracks = platform::mpv_command(ipc, &[json!("get_property"), json!("track-list")])?;
+    let loaded = tracks.as_ref().and_then(Value::as_array).and_then(|list| {
+        list.iter()
+            .filter(|t| t.get("type").and_then(Value::as_str) == Some("sub"))
+            .find(|t| {
+                t.get("external-filename")
+                    .and_then(Value::as_str)
+                    .is_some_and(|file| same_path(Path::new(file), path))
+            })
+            .and_then(|t| t.get("id").cloned())
+    });
+    match loaded {
+        Some(id) => {
+            platform::mpv_command(ipc, &[json!("set_property"), json!("sid"), id])?;
+            platform::mpv_command(ipc, &[json!("sub-reload")])?;
+        }
+        None => {
+            let file = path.to_string_lossy();
+            platform::mpv_command(ipc, &[json!("sub-add"), json!(file), json!("select")])?;
+        }
+    }
+    Ok(())
 }
 
 /// One step of the mpv Muxo controls (D104).
@@ -415,4 +517,128 @@ fn close(ipc: &Path) {
         std::thread::sleep(Duration::from_millis(50));
     }
     log::warn!("The previous mpv did not close; a second one starts.");
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    fn muxo(x: i32, y: i32, width: u32) -> WindowState {
+        WindowState {
+            x,
+            y,
+            width,
+            height: 800,
+            maximized: false,
+        }
+    }
+
+    const FULL_HD: Screen = Screen {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+
+    #[test]
+    fn mpv_opens_beside_muxo_on_the_asked_side_else_on_the_other() {
+        let screens = [FULL_HD];
+        // Muxo on the left half: room on the right.
+        let left_half = muxo(0, 40, 900);
+        assert_eq!(
+            mpv_position(MpvPlacement::RightOfMuxo, Some(&left_half), &screens),
+            Some((908, 40))
+        );
+        // Asked for the left, but no room there: the right.
+        assert_eq!(
+            mpv_position(MpvPlacement::LeftOfMuxo, Some(&left_half), &screens),
+            Some((908, 40))
+        );
+        // Muxo on the right half: the left, also when asked for the right.
+        let right_half = muxo(970, 40, 940);
+        assert_eq!(
+            mpv_position(MpvPlacement::LeftOfMuxo, Some(&right_half), &screens),
+            Some((2, 40))
+        );
+        assert_eq!(
+            mpv_position(MpvPlacement::RightOfMuxo, Some(&right_half), &screens),
+            Some((2, 40))
+        );
+    }
+
+    #[test]
+    fn the_system_chooses_without_room_a_saved_place_or_when_asked() {
+        let screens = [FULL_HD];
+        let wide = muxo(100, 40, 1700);
+        assert_eq!(
+            mpv_position(MpvPlacement::RightOfMuxo, Some(&wide), &screens),
+            None
+        );
+        let maximized = WindowState {
+            maximized: true,
+            ..muxo(0, 0, 900)
+        };
+        assert_eq!(
+            mpv_position(MpvPlacement::RightOfMuxo, Some(&maximized), &screens),
+            None
+        );
+        assert_eq!(
+            mpv_position(MpvPlacement::RightOfMuxo, None, &screens),
+            None
+        );
+        assert_eq!(
+            mpv_position(MpvPlacement::System, Some(&muxo(0, 40, 900)), &screens),
+            None
+        );
+    }
+
+    #[test]
+    fn a_second_screen_takes_mpv_and_one_left_of_the_main_screen_does_not() {
+        // Muxo fills the main screen; a second one to the right has room.
+        let second_right = [
+            FULL_HD,
+            Screen {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        let filling = muxo(0, 0, 1912);
+        assert_eq!(
+            mpv_position(MpvPlacement::RightOfMuxo, Some(&filling), &second_right),
+            Some((1920, 0))
+        );
+        // A screen left of the main one has negative coordinates: left to the system.
+        let second_left = [
+            FULL_HD,
+            Screen {
+                x: -1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        assert_eq!(
+            mpv_position(
+                MpvPlacement::LeftOfMuxo,
+                Some(&muxo(0, 0, 1912)),
+                &second_left
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_place_goes_into_the_geometry() {
+        let args = vec![
+            OsString::from("--force-window=immediate"),
+            OsString::from("--geometry=960x540"),
+        ];
+        assert_eq!(
+            placed(args.clone(), Some((908, 40)))[1],
+            OsString::from("--geometry=960x540+908+40")
+        );
+        assert_eq!(placed(args.clone(), None), args);
+    }
 }

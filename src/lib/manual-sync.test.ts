@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CueRow } from "@/bindings";
-import { parseShift, shiftSamples, shiftText, srtTime } from "./manual-sync";
+import { parseShift, playLabel, shiftSamples, shiftText, srtTime } from "./manual-sync";
 
 const cue = (index: number, startMs: number): CueRow => ({ index, start: srtTime(startMs), startMs, text: `Cue ${index}` });
 
@@ -8,6 +8,15 @@ describe("srtTime", () => {
   it("writes SRT times and stops at zero", () => {
     expect(srtTime(7_290_867)).toBe("02:01:30,867");
     expect(srtTime(-500)).toBe("00:00:00,000");
+  });
+});
+
+describe("playLabel", () => {
+  it("says how long it plays", () => {
+    expect(playLabel(2000)).toBe("Play 2 s and back");
+    expect(playLabel(2500)).toBe("Play 2.5 s and back");
+    expect(playLabel(500)).toBe("Play 0.5 s and back");
+    expect(playLabel(10_000)).toBe("Play 10 s and back");
   });
 });
 
