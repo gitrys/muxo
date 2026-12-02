@@ -6,8 +6,18 @@ and with which flags, and then writes the result with MKVToolNix: a full remux w
 or a quick in-place edit of the header with `mkvpropedit`.
 
 > **Status:** early, version 0.1. Muxo is used daily on Windows by its author. Linux has only been
-> tested under WSL2 (WSLg, Wayland), not yet on a real Linux desktop. There are no prebuilt
-> releases yet; build it from source (see below).
+> tested under WSL2 (WSLg, Wayland), not yet on a real Linux desktop.
+
+## Download
+
+Windows 11, 64-bit (Windows 10 with the WebView2 runtime should work but is untested): download `Muxo-<version>-windows-x64.zip` from the
+[releases](https://github.com/gitrys/muxo/releases), unpack it into a folder of its own and start
+`muxo.exe`. Muxo is portable: it keeps its data (`portable_data/`) and the tools it installs
+(`tools/`) next to `muxo.exe`, so choose a folder you can write to, not `C:\Program Files`. The
+program is not signed, so Windows SmartScreen warns on the first start (More info › Run anyway).
+To update, replace `muxo.exe` and keep the two folders. Changes per version: [CHANGELOG.md](CHANGELOG.md).
+
+Linux: build from source (see below).
 
 ## Features
 
