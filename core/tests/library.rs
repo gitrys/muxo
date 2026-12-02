@@ -1436,11 +1436,7 @@ fn the_output_folder_is_checked_and_saved() {
     let mut settings = Settings::load(open(&dir.0)).unwrap();
     assert_eq!(settings.output_dir(), None);
 
-    for refused in [
-        "",
-        "relative/folder",
-        &dir.0.join("missing").to_string_lossy(),
-    ] {
+    for refused in ["", "  ", "relative/folder"] {
         assert!(
             matches!(
                 settings.set_output_dir(refused),
@@ -1449,13 +1445,22 @@ fn the_output_folder_is_checked_and_saved() {
             "{refused:?} should be refused"
         );
     }
-    let file = dir.0.join("file.txt");
-    fs::write(&file, b"x").unwrap();
-    assert!(
-        settings.set_output_dir(&file.to_string_lossy()).is_err(),
-        "a file is no folder"
-    );
     assert_eq!(settings.output_dir(), None, "refused input changes nothing");
+
+    // The disk is not asked (D112): a folder on a server that is off is saved at once instead of
+    // holding the window until the system gives up. 192.0.2.1 is a test address nobody answers.
+    let unreachable = if cfg!(windows) {
+        r"\\192.0.2.1\share\out".to_owned()
+    } else {
+        dir.0.join("missing").to_string_lossy().into_owned()
+    };
+    let started = std::time::Instant::now();
+    let saved = settings.set_output_dir(&unreachable).unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "saving must not wait for the folder"
+    );
+    assert_eq!(saved, PathBuf::from(&unreachable));
 
     let set = settings
         .set_output_dir(&format!(" {} ", target.display()))

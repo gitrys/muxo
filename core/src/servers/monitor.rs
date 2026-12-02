@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use serde::Serialize;
 use specta::Type;
 
 use super::{SharedServers, lock};
-use crate::AppError;
+use crate::{AppError, platform};
 
 /// How long a server may take to accept the connection.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -104,6 +105,27 @@ impl ServerMonitor {
     pub fn statuses(&self) -> Vec<ServerStatus> {
         let targets = targets(&self.servers);
         statuses(&targets, &self.shared.lock().results)
+    }
+
+    /// The name of the server that holds `path` when its last check found it offline (D112), so
+    /// Muxo can say so at once instead of asking the disk. By the server in the path (see
+    /// [`platform::network_host`]) and the address of the server as typed, without case; a server
+    /// named by another address (name instead of IP) is not found. Touches neither disk nor net.
+    pub fn offline_server_for(&self, path: &Path) -> Option<String> {
+        let host = platform::network_host(path)?;
+        let candidates: Vec<(u32, String, String, u16)> = lock(&self.servers)
+            .list()
+            .iter()
+            .filter(|s| s.address.eq_ignore_ascii_case(&host))
+            .map(|s| (s.id, s.name.clone(), s.address.clone(), s.check_port))
+            .collect();
+        let state = self.shared.lock();
+        candidates
+            .into_iter()
+            .find(|(id, _, address, port)| {
+                matches!(state.results.get(id), Some((a, p, false)) if a == address && p == port)
+            })
+            .map(|(_, name, _, _)| name)
     }
 
     /// Checks again now, e.g. after a server was added or changed.

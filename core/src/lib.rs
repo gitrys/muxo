@@ -23,6 +23,7 @@ pub mod preview;
 pub mod proposal;
 pub mod python_env;
 pub mod quick_edit;
+pub mod reach;
 pub mod remux;
 pub mod retime;
 pub mod rules;

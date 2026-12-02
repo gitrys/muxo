@@ -460,19 +460,15 @@ impl Settings {
         self.output_dir.as_deref()
     }
 
-    /// Checks and saves the output folder: an absolute path to an existing folder. The path comes
-    /// from the frontend and is not trusted.
+    /// Checks and saves the output folder: an absolute path. The path comes from the frontend and
+    /// is not trusted, but the disk is not asked whether the folder exists (D112): the path comes
+    /// from the folder dialog, and on a server that is off the question would take up to a
+    /// minute. A folder that is gone fails the remux with "does not exist" when it starts.
     pub fn set_output_dir(&mut self, input: &str) -> Result<PathBuf, AppError> {
         let dir = PathBuf::from(input.trim());
         if dir.as_os_str().is_empty() || !dir.is_absolute() {
             return Err(AppError::InvalidInput(format!(
                 "\"{input}\" is not a full folder path. Choose the output folder with \"Change…\"."
-            )));
-        }
-        if !dir.is_dir() {
-            return Err(AppError::InvalidInput(format!(
-                "The folder {} does not exist.",
-                dir.display()
             )));
         }
         self.write(OUTPUT_DIR, &dir.to_string_lossy())?;

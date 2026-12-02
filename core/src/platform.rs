@@ -974,6 +974,29 @@ pub fn drive_letter(path: &Path) -> Option<char> {
     }
 }
 
+/// The computer that holds `path`, by the path alone (D112): on Windows "server" for
+/// `\\server\share\…`, also behind `\\?\UNC\`. `None` for a local drive, on Linux (a network
+/// share there is a mount point, its server is not in the path) and for anything else.
+pub fn network_host(path: &Path) -> Option<String> {
+    if cfg!(windows) {
+        unc_host(&path.to_string_lossy())
+    } else {
+        None
+    }
+}
+
+/// The server of a UNC path in `text` (see [`network_host`]), on any system for the tests.
+/// `\\?\C:\…` and devices like `\\.\pipe\…` have none.
+pub fn unc_host(text: &str) -> Option<String> {
+    let text = text.replace('/', "\\");
+    let rest = match text.strip_prefix(r"\\?\") {
+        Some(verbatim) => verbatim.strip_prefix(r"UNC\")?,
+        None => text.strip_prefix(r"\\").filter(|r| !r.starts_with('.'))?,
+    };
+    let host = rest.split('\\').next().unwrap_or_default();
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
 /// The drive type PowerShell printed, e.g. "3" (local disk) or "4" (network).
 pub fn drive_type_of(stdout: &[u8]) -> Option<u32> {
     String::from_utf8_lossy(stdout).trim().parse().ok()
@@ -1235,6 +1258,30 @@ mod tests {
         assert_eq!(drive_letter(Path::new("/home/films")), None);
         assert_eq!(drive_type_of(b"4\r\n"), Some(4));
         assert_eq!(drive_type_of(b""), None);
+    }
+
+    #[test]
+    fn the_server_of_a_unc_path_is_read_from_the_path() {
+        let host = |text: &str| unc_host(text);
+        assert_eq!(host(r"\\192.168.178.3\20tb1"), Some("192.168.178.3".into()));
+        assert_eq!(host(r"\\NAS\films\a.mkv"), Some("NAS".into()));
+        assert_eq!(host("//nas/films"), Some("nas".into()));
+        assert_eq!(host(r"\\?\UNC\nas\films"), Some("nas".into()));
+        assert_eq!(host(r"\\nas@SSL\DavWWWRoot"), Some("nas@SSL".into()));
+        for none in [
+            r"\\?\C:\films",
+            r"\\.\pipe\muxo",
+            r"\\",
+            r"C:\films",
+            "/home/films",
+            "",
+        ] {
+            assert_eq!(host(none), None, "{none:?}");
+        }
+        // Only Windows reads the server from the path.
+        let expected = cfg!(windows).then(|| "nas".to_owned());
+        assert_eq!(network_host(Path::new(r"\\nas\films")), expected);
+        assert_eq!(network_host(&std::env::temp_dir()), None);
     }
 
     #[test]

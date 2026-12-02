@@ -396,9 +396,16 @@ export const commands = {
 	revealRemuxed: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_remuxed", { path }, options)),
 	/**
 	 *  Opens the output folder in the file manager. Its path comes from the saved settings, not from
-	 *  the frontend.
+	 *  the frontend. The folder is checked in the background with a time limit, and refused at once
+	 *  when its server is off (D112): asked on the main thread, a server that is off froze the window.
 	 */
 	openOutputDir: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_output_dir", undefined, options)),
+	/**
+	 *  Whether the computer that holds the output folder answers (D112), so the folder dialog does
+	 *  not start there when it does not: Windows would try to open it first. True without an output
+	 *  folder and for a local one; the folder itself is not asked.
+	 */
+	outputDirReachable: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("output_dir_reachable", undefined, options)),
 	/**  The favorite folders of the sidebar, in the order the user chose (D37). */
 	favoriteFolders: (options?: InvokeOptions) => typedError<Favorite[], AppError>(__TAURI_INVOKE("favorite_folders", undefined, options)),
 	/**  Adds a folder chosen in the dialog as the last favorite; returns all favorites. */

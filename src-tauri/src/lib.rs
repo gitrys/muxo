@@ -24,6 +24,7 @@ use muxo_core::logging::{self, LogLevel};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::python_env;
 use muxo_core::quick_edit::{self, QuickEditKind};
+use muxo_core::reach;
 use muxo_core::remux::{self, RemuxKind, RemuxStarted};
 use muxo_core::rules::{Keywords, Naming, RuleSet};
 use muxo_core::scan::{Exclusions, SkippedPath};
@@ -2297,15 +2298,53 @@ fn reveal_remuxed(library: State<'_, SharedLibrary>, path: String) -> Result<(),
 }
 
 /// Opens the output folder in the file manager. Its path comes from the saved settings, not from
-/// the frontend.
+/// the frontend. The folder is checked in the background with a time limit, and refused at once
+/// when its server is off (D112): asked on the main thread, a server that is off froze the window.
 #[tauri::command]
 #[specta::specta]
-fn open_output_dir(settings: State<'_, SharedSettings>) -> Result<(), AppError> {
-    let dir = lock_settings(&settings)
+async fn open_output_dir(
+    settings: State<'_, SharedSettings>,
+    monitor: State<'_, Monitor>,
+) -> Result<(), AppError> {
+    let dir = saved_output_dir(&settings)?;
+    let offline = offline_server_for(&monitor, &dir);
+    run_blocking("Opening the output folder", move || {
+        reach::check_folder(&dir, offline)?;
+        platform::open_folder(&dir)
+    })
+    .await
+}
+
+/// Whether the computer that holds the output folder answers (D112), so the folder dialog does
+/// not start there when it does not: Windows would try to open it first. True without an output
+/// folder and for a local one; the folder itself is not asked.
+#[tauri::command]
+#[specta::specta]
+async fn output_dir_reachable(
+    settings: State<'_, SharedSettings>,
+    monitor: State<'_, Monitor>,
+) -> Result<bool, AppError> {
+    let Some(dir) = lock_settings(&settings).output_dir().map(Path::to_path_buf) else {
+        return Ok(true);
+    };
+    let offline = offline_server_for(&monitor, &dir);
+    run_blocking("Checking the output folder", move || {
+        Ok(reach::check_host(&dir, offline).is_ok())
+    })
+    .await
+}
+
+fn saved_output_dir(settings: &SharedSettings) -> Result<PathBuf, AppError> {
+    lock_settings(settings)
         .output_dir()
         .map(Path::to_path_buf)
-        .ok_or_else(|| AppError::InvalidState("No output folder is chosen yet.".to_owned()))?;
-    platform::open_folder(&dir)
+        .ok_or_else(|| AppError::InvalidState("No output folder is chosen yet.".to_owned()))
+}
+
+/// The server that holds `path` when the online check found it off; `None` while that check does
+/// not run.
+fn offline_server_for(monitor: &Monitor, path: &Path) -> Option<String> {
+    monitor.0.as_ref()?.offline_server_for(path)
 }
 
 /// The favorite folders of the sidebar, in the order the user chose (D37).
@@ -3898,6 +3937,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             reveal_downloaded_subtitle,
             reveal_remuxed,
             open_output_dir,
+            output_dir_reachable,
             favorite_folders,
             add_favorite_folder,
             rename_favorite_folder,

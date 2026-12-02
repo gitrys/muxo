@@ -257,6 +257,37 @@ fn the_monitor_reports_each_server_and_its_changes() {
 }
 
 #[test]
+fn a_path_on_a_server_found_off_names_that_server() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let open = listener.local_addr().unwrap().port();
+    let servers = Arc::new(Mutex::new(Servers::in_memory()));
+    servers
+        .lock()
+        .unwrap()
+        .add(&input("Down", "127.0.0.1", closed_port()))
+        .unwrap();
+    servers
+        .lock()
+        .unwrap()
+        .add(&input("Up", "LOCALHOST", open))
+        .unwrap();
+    let (sender, received) = mpsc::channel::<Vec<ServerStatus>>();
+    let monitor = ServerMonitor::start(Arc::clone(&servers), move |statuses| {
+        let _ = sender.send(statuses);
+    })
+    .unwrap();
+    received.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let on = |path: &str| monitor.offline_server_for(std::path::Path::new(path));
+    // Only Windows reads the server from the path (D112).
+    let down = cfg!(windows).then(|| "Down".to_owned());
+    assert_eq!(on(r"\\127.0.0.1\films\a.mkv"), down);
+    assert_eq!(on(r"\\localhost\films"), None, "online");
+    assert_eq!(on(r"\\other\films"), None, "not a known server");
+    assert_eq!(on(&std::env::temp_dir().to_string_lossy()), None, "local");
+}
+
+#[test]
 fn servers_saved_before_ssh_are_migrated_with_the_defaults() {
     let dir = TempDir::new("migrate-v1");
     // The servers table as saved by Muxo with D50 (schema v1), with one server.

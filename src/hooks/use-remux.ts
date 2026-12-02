@@ -37,17 +37,29 @@ export function useRemux() {
 
   /**
    * Asks for the output folder and saves it. Resolves to the folder, or `null` if none was chosen.
-   * The dialog starts in the folder chosen so far, else next to `nearFile` (#8).
+   * The dialog starts in the folder chosen so far, else next to `nearFile` (#8). Not in a folder
+   * whose server does not answer (D112): Windows would try to open it before showing the dialog.
    */
   const chooseOutputDir = useCallback(async (nearFile: string | null = null): Promise<string | null> => {
     setError(null);
+    let startInOutputDir = outputDir !== null;
+    if (startInOutputDir) {
+      try {
+        const reachable = await commands.outputDirReachable();
+        if (reachable.status === "error") setError(reachable.error.message);
+        startInOutputDir = reachable.status === "ok" && reachable.data;
+      } catch (e: unknown) {
+        setError(`The output folder could not be checked: ${String(e)}`);
+        startInOutputDir = false;
+      }
+    }
     let picked: string | string[] | null;
     try {
       picked = await open({
         directory: true,
         multiple: false,
         title: "Output folder for remuxed files",
-        defaultPath: outputDirDialogStart(outputDir, nearFile),
+        defaultPath: outputDirDialogStart(startInOutputDir ? outputDir : null, nearFile),
       });
     } catch (e: unknown) {
       setError(`The dialog could not be opened: ${String(e)}`);
@@ -60,6 +72,8 @@ export function useRemux() {
         setError(result.error.message);
         return null;
       }
+      // A failed check of the old folder no longer matters once a new one is saved.
+      setError(null);
       setOutputDir(result.data);
       return result.data;
     } catch (e: unknown) {
