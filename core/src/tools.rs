@@ -533,8 +533,8 @@ fn check_mpv(locator: &ToolLocator) -> OptionalToolStatus {
     let state = check_optional("mpv", locator.mpv(), &["--version"], mpv_version);
     let hint = matches!(state, ProgramState::Missing).then(|| {
         if cfg!(windows) {
-            "Put mpv.exe into tools/mpv/ (the old app has one in its tools/mpv/), or get a build \
-             via mpv.io."
+            "Get a Windows build via mpv.io and put mpv.exe into tools/mpv/ in Muxo's folder, or \
+             install mpv so that it is on the PATH."
                 .to_owned()
         } else {
             "Install mpv (Debian/Ubuntu: the package mpv).".to_owned()
