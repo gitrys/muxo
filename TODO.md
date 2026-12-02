@@ -10,7 +10,7 @@
 - [x] 6. `docs/decisions.md` angelegt
 - [x] 7. Feature-Inventar der alten App (`docs/feature-inventory.md`)
 - [x] 8. Style-Guide, Design-Tokens und `components.json` übernommen
-- [x] 9. `.gitignore` ergänzt; privates GitHub-Repo `gitrys/muxo`
+- [x] 9. `.gitignore` ergänzt; GitHub-Repo `gitrys/muxo` (seit 2026-12-02 öffentlich, mit README, SECURITY.md und Issue-Vorlagen)
 - [x] 10. Testdateien in `tests/fixtures/`
 - [x] 11. Tauri-Grundgerüst mit `core/` und `src-tauri/`, Commands über `tauri-specta`; Fenster unter Windows geprüft
 - [x] 12. Machbarkeitstest: Dateiliste und Spurtabelle (`mkvmerge -J`, 200+ Zeilen) unter Windows und Linux (WSL, Wayland); Tauri bleibt (D14)
