@@ -730,6 +730,7 @@ export default function App() {
           <SubtitlesView
             active={tab === "subtitles"}
             files={files}
+            loose={library.looseSubtitles}
             jobs={jobs.jobs}
             batch={subtitleBatch}
             isLocked={work.locked}
@@ -744,6 +745,8 @@ export default function App() {
               showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
               openWorkingFolder: (path) => void library.openWorkingFolder(path),
               remove: (path, trackId) => void library.removeSubtitle(path, trackId),
+              removeLoose: (path) => void library.removeLooseSubtitle(path),
+              revealSaved: (path) => void library.revealLooseSaved(path),
               restore: (path, trackId) => void library.restoreSubtitle(path, trackId),
               retry: (id) => void jobs.retryJob(id),
               openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
@@ -838,9 +841,9 @@ export default function App() {
             .filter((f) => f.status.status === "ready")
             .map((f) => ({ path: f.path, name: f.name, locked: isLocked(f) }))}
           onCancel={() => setAssigning(null)}
-          onAdd={(groups) => {
+          onAdd={(groups, loose) => {
             setAssigning(null);
-            void library.addSubtitlesToEpisodes(groups);
+            void library.addSubtitlesToEpisodes(groups, loose);
           }}
         />
       )}

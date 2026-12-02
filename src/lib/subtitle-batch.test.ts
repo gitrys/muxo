@@ -1,20 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type LooseRow_Serialize } from "@/bindings";
 import {
   batchCounts,
   batchRows,
   blockedReason,
+  canGoWithoutVideo,
   columnState,
   groupByVideo,
   keysBetween,
   latestJobs,
   neighbour,
   NO_INTENT,
+  NO_VIDEO,
+  NO_VIDEO_SYNC,
   processSummary,
   processTargets,
   rowAudio,
   rowKey,
   rowStatus,
+  withoutVideo,
 } from "./subtitle-batch";
 
 function added(id: number, path: string, fileName: string, missing = false) {
@@ -75,6 +79,12 @@ function job(id: number, state: Job_Serialize["state"], fields: Partial<Job_Seri
     updatedAt: 0,
     ...fields,
   };
+}
+
+/** A subtitle without a video (D116) as the backend lists it. */
+function loose(path: string, fileName: string, savedTo: string | null = null): LooseRow_Serialize {
+  const track = added(1000, `/data/loose/${fileName}`, fileName);
+  return { path, track, check: checkOf(track), savedTo } as unknown as LooseRow_Serialize;
 }
 
 const files = [
@@ -221,5 +231,42 @@ describe("subtitle batch status", () => {
       "Subtitles processed (4 subtitles): 1 done · 1 sync not applied · 1 failed · 1 stopped. Details in the Subtitles tab.",
     );
     expect(mixed.warning).toBe(true);
+  });
+});
+
+describe("subtitles without a video (D116)", () => {
+  const looseRows = [loose("/subs/C.en.srt", "C.en.srt", "/subs/C.en.no-hi.srt")];
+
+  it("come after the subtitles of the videos, keyed by their own file", () => {
+    const rows = batchRows(files, looseRows);
+    const last = rows[rows.length - 1];
+    expect(rows).toHaveLength(4);
+    expect(last).toMatchObject({
+      key: rowKey("/subs/C.en.srt", 1000),
+      path: "/subs/C.en.srt",
+      videoName: null,
+      fileName: "C.en.srt",
+      srt: true,
+      savedTo: "/subs/C.en.no-hi.srt",
+    });
+    expect(rows[0]?.savedTo).toBeNull();
+  });
+
+  it("remove HI but are never synced", () => {
+    const row = batchRows([], looseRows)[0]!;
+    expect(blockedReason(row, { ...NO_INTENT, hi: true }, null)).toBeNull();
+    expect(blockedReason(row, { ...NO_INTENT, sync: true }, 1)).toBe(NO_VIDEO_SYNC);
+  });
+
+  it("are split from the subtitles for videos in the dialog's choice", () => {
+    const subtitles = ["/s/1.srt", "/s/2.srt", "/s/3.srt"];
+    const choice = ["/a.mkv", NO_VIDEO, null];
+    expect(groupByVideo(subtitles, choice)).toEqual([{ path: "/a.mkv", files: ["/s/1.srt"] }]);
+    expect(withoutVideo(subtitles, choice)).toEqual(["/s/2.srt"]);
+  });
+
+  it("are SRT only", () => {
+    expect(canGoWithoutVideo("/s/a.EN.SRT")).toBe(true);
+    expect(canGoWithoutVideo("/s/a.ass")).toBe(false);
   });
 });

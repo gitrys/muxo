@@ -420,10 +420,25 @@ export function useLibrary() {
     if (picked !== null) await addSubtitleFiles(path, picked);
   }, [addSubtitleFiles, pickSubtitleFiles]);
 
-  /** Subtitles for several episodes of a season (D60): each episode the usual way, one message. */
-  const addSubtitlesToEpisodes = useCallback(async (groups: { path: string; files: string[] }[]) => {
+  /**
+   * Subtitles for several episodes of a season (D60): each episode the usual way, one message.
+   * `loose` are kept without a video in the Subtitles tab (D116), in the same message.
+   */
+  const addSubtitlesToEpisodes = useCallback(async (groups: { path: string; files: string[] }[], loose: string[] = []) => {
     setError(null);
     const results: AddSubtitlesResult[] = [];
+    if (loose.length > 0) {
+      try {
+        const result = await commands.addLooseSubtitles(loose);
+        results.push(
+          result.status === "ok"
+            ? result.data
+            : { added: 0, failed: loose.map((path) => ({ path, reason: result.error.message })) },
+        );
+      } catch (e: unknown) {
+        results.push({ added: 0, failed: loose.map((path) => ({ path, reason: String(e) })) });
+      }
+    }
     for (const group of groups) {
       try {
         const result = await commands.addSubtitles(group.path, group.files);
@@ -448,6 +463,28 @@ export function useLibrary() {
       if (result.status === "error") setError(result.error.message);
     } catch (e: unknown) {
       setError(`Removing the subtitle failed: ${String(e)}`);
+    }
+  }, []);
+
+  /** Takes a subtitle without a video from the Subtitles tab (D116); Muxo's copy goes, the files on disk stay. */
+  const removeLooseSubtitle = useCallback(async (path: string) => {
+    setError(null);
+    try {
+      const result = await commands.removeLooseSubtitle(path);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Removing the subtitle failed: ${String(e)}`);
+    }
+  }, []);
+
+  /** Shows the file the processing saved for a subtitle without a video (D116). */
+  const revealLooseSaved = useCallback(async (path: string) => {
+    setError(null);
+    try {
+      const result = await commands.revealLooseSaved(path);
+      if (result.status === "error") setError(result.error.message);
+    } catch (e: unknown) {
+      setError(`Showing the file failed: ${String(e)}`);
     }
   }, []);
 
@@ -501,6 +538,8 @@ export function useLibrary() {
     newUnnamed: snapshot.newUnnamed,
     history: snapshot.history,
     addedSubtitles: snapshot.addedSubtitles,
+    /** Subtitles in the Subtitles tab without a video (D116). */
+    looseSubtitles: snapshot.looseSubtitles,
     dismissNewUnnamed,
     error,
     addPaths,
@@ -527,6 +566,8 @@ export function useLibrary() {
     pickSubtitleFiles,
     addSubtitlesToEpisodes,
     removeSubtitle,
+    removeLooseSubtitle,
+    revealLooseSaved,
     restoreSubtitle,
   };
 }

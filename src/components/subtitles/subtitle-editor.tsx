@@ -142,8 +142,8 @@ export function SubtitleEditor({
               </span>
             )}
           </span>
-          <span className="truncate text-2xs text-muted-foreground" title={row.videoName}>
-            in {row.videoName}
+          <span className="truncate text-2xs text-muted-foreground" title={row.videoName ?? row.savedTo ?? undefined}>
+            {row.videoName === null ? "without a video" : `in ${row.videoName}`}
             {row.cues !== null && ` · ${row.cues} cues`} · Muxo&apos;s copy, your file stays as it is
           </span>
         </div>
@@ -164,7 +164,7 @@ export function SubtitleEditor({
               ))}
             </select>
           ) : (
-            <span title="The video has no audio track">—</span>
+            <span title={row.videoName === null ? "No video" : "The video has no audio track"}>—</span>
           )}
         </label>
         <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -267,6 +267,8 @@ export function SubtitleEditor({
               </Button>
               <p className="text-xs text-muted-foreground">
                 The preview shows each change; removing HI works on Muxo&apos;s copy, and “Restore original” undoes it.
+                {row.videoName === null &&
+                  " Without a video, Process saves the result next to the file as name.no-hi.srt; a file of yours is never overwritten."}
               </p>
             </div>
           )}

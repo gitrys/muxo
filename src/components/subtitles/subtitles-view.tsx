@@ -5,6 +5,7 @@ import {
   CircleAlert,
   Ellipsis,
   Eye,
+  FileCheck,
   FilePlus,
   FolderOpen,
   Info,
@@ -25,6 +26,7 @@ import {
   type CueRow,
   type Job_Serialize,
   type LibraryFile_Serialize,
+  type LooseRow_Serialize,
   type ToolPackage,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
@@ -64,6 +66,7 @@ import {
   keysBetween,
   latestJobs,
   neighbour,
+  NO_VIDEO_SYNC,
   processTargets,
   rowAudio,
   rowStatus,
@@ -79,6 +82,9 @@ import { StatusCell } from "./status-cell";
 import { SubtitleEditor } from "./subtitle-editor";
 import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
+
+/** Why a subtitle without a video has no Timing tab (D116): its lines are checked against the film. */
+const NO_VIDEO_TIMING = "Timing needs a video to check the lines against; add the subtitle to a video for that.";
 
 const CHECKBOX = "size-4 accent-primary disabled:cursor-not-allowed disabled:opacity-60";
 const HEAD = "px-2 py-2 text-left text-2xs font-semibold uppercase tracking-wider text-muted-foreground";
@@ -158,6 +164,10 @@ export type SubtitlesViewActions = {
   /** The folder of Muxo's working copies of the video's added subtitles (D96). */
   openWorkingFolder: (path: string) => void;
   remove: (path: string, trackId: number) => void;
+  /** Takes a subtitle without a video from the list (D116); its file stays. */
+  removeLoose: (path: string) => void;
+  /** Shows the file the processing saved for a subtitle without a video (D116). */
+  revealSaved: (path: string) => void;
   /** Puts the subtitle back as it was added (D103). */
   restore: (path: string, trackId: number) => void;
   retry: (jobId: number) => void;
@@ -175,12 +185,14 @@ export type SubtitlesViewActions = {
  * The Subtitles tab (D74, issue #11 part 4a, inventory 7.5): every added subtitle of the file list
  * as a row; tick "Remove HI" and/or "Sync", choose the audio track, then "Process". Each row runs
  * as one job (HI first, then the sync); its status comes from that job. Subtitle files dropped
- * here or added with the buttons are assigned to videos in a dialog first. One subtitle is looked
+ * here or added with the buttons are assigned to videos in a dialog first, or kept without a video
+ * (D116): those only remove HI, and the result is saved next to the file. One subtitle is looked
  * at and worked on by hand in its editor (D108), opened with "Edit" or a double-click on its row.
  */
 export function SubtitlesView({
   active,
   files,
+  loose,
   jobs,
   batch,
   isLocked,
@@ -195,6 +207,8 @@ export function SubtitlesView({
    */
   active: boolean;
   files: LibraryFile_Serialize[];
+  /** Subtitles without a video (D116), rows after those of the videos. */
+  loose: LooseRow_Serialize[];
   jobs: Job_Serialize[];
   batch: SubtitleBatch;
   /** The file waits for or is in a remux (D27): its subtitles are not processed then. */
@@ -207,7 +221,7 @@ export function SubtitlesView({
   back: BackTarget | null;
   actions: SubtitlesViewActions;
 }) {
-  const rows = useMemo(() => batchRows(files), [files]);
+  const rows = useMemo(() => batchRows(files, loose), [files, loose]);
   const fileOf = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const latest = useMemo(() => latestJobs(jobs), [jobs]);
   const statusOf = (key: string) => rowStatus(latest.get(key));
@@ -266,7 +280,13 @@ export function SubtitlesView({
     const free = keys.filter((key) => {
       const r = rows.find((x) => x.key === key);
       const job = latest.get(key);
-      return r !== undefined && r.srt && !r.missing && !(job && isActiveJob(job));
+      return (
+        r !== undefined &&
+        r.srt &&
+        !r.missing &&
+        !(column === "sync" && r.videoName === null) &&
+        !(job && isActiveJob(job))
+      );
     });
     setIntent(free, column === "hi" ? { hi: on } : { sync: on });
   }
@@ -274,6 +294,8 @@ export function SubtitlesView({
   const ticked = (column: Column) => (key: string) =>
     column === "selected" ? selected.has(key) : intentOf(key)[column];
   const workable = rows.filter((r) => r.srt && !r.missing);
+  // A subtitle without a video has nothing to sync to (D116).
+  const syncable = workable.filter((r) => r.videoName !== null);
 
   const targets = processTargets(rows, selected, intentOf);
   const syncNeeded = targets.some((r) => intentOf(r.key).sync);
@@ -476,18 +498,36 @@ export function SubtitlesView({
     const job = status.job;
     const busyRow = job !== null && isActiveJob(job);
     const retryable = job !== null && ["failed", "cancelled", "interrupted"].includes(job.state);
+    // Without a video (D116) there is nothing to play it with and no file in Main.
+    const noVideo = row.videoName === null;
+    const play: MenuEntry[] = noVideo
+      ? []
+      : [
+          playBlocked !== null && !row.missing
+            ? // While mpv is missing the entry leads to it, as the play button of the track table does (D80).
+              { kind: "item", key: "mpv", label: "Show mpv in Tools", icon: Tv, hint: playBlocked, onSelect: actions.showMpv }
+            : {
+                kind: "item",
+                key: "play",
+                label: "Play in mpv",
+                icon: Tv,
+                disabled: row.missing,
+                onSelect: () => actions.play(row.path, row.trackId, rowAudio(fileOf.get(row.path), intentOf(row.key))),
+              },
+        ];
     return [
-      playBlocked !== null && !row.missing
-        ? // While mpv is missing the entry leads to it, as the play button of the track table does (D80).
-          { kind: "item", key: "mpv", label: "Show mpv in Tools", icon: Tv, hint: playBlocked, onSelect: actions.showMpv }
-        : {
-            kind: "item",
-            key: "play",
-            label: "Play in mpv",
-            icon: Tv,
-            disabled: row.missing,
-            onSelect: () => actions.play(row.path, row.trackId, rowAudio(fileOf.get(row.path), intentOf(row.key))),
-          },
+      ...play,
+      ...(noVideo && row.savedTo !== null
+        ? [
+            {
+              kind: "item" as const,
+              key: "saved",
+              label: "Show saved file",
+              icon: FileCheck,
+              onSelect: () => actions.revealSaved(row.path),
+            },
+          ]
+        : []),
       {
         kind: "item",
         key: "preview",
@@ -514,17 +554,21 @@ export function SubtitlesView({
               key: "adjust",
               label: "Adjust timing…",
               icon: SlidersHorizontal,
-              blocked: row.processBlocked,
+              blocked: noVideo ? NO_VIDEO_TIMING : row.processBlocked,
               onSelect: () => openEditor(row, "timing"),
             },
           ]),
-      {
-        kind: "item",
-        key: "main",
-        label: "Show in Main",
-        icon: ListVideo,
-        onSelect: () => actions.showInMain(row.path, row.trackId),
-      },
+      ...(noVideo
+        ? []
+        : [
+            {
+              kind: "item" as const,
+              key: "main",
+              label: "Show in Main",
+              icon: ListVideo,
+              onSelect: () => actions.showInMain(row.path, row.trackId),
+            },
+          ]),
       {
         // Where Muxo keeps this video's working copies (D96).
         kind: "item",
@@ -540,7 +584,7 @@ export function SubtitlesView({
       {
         kind: "item",
         key: "remove",
-        label: "Remove from the video…",
+        label: noVideo ? "Remove from the list…" : "Remove from the video…",
         icon: Trash2,
         destructive: true,
         disabled: busyRow || isLocked(row.path),
@@ -591,6 +635,7 @@ export function SubtitlesView({
         tab={batch.editorTab}
         onTab={batch.setEditorTab}
         audio={{
+          // None without a video (D116).
           choices: manualFile === undefined ? [] : audioChoices(manualFile),
           value: manualAudio,
           // As the list's column: not while it is processed, nor without a copy to sync.
@@ -617,20 +662,25 @@ export function SubtitlesView({
             row={cuesRow}
             audio={manualAudio}
             version={versionOf(cuesRow)}
-            playBlocked={playBlocked}
+            playBlocked={cuesRow.videoName === null ? "No video to play it with." : playBlocked}
             pick={
-              visualOpen && visual !== null
+              visualOpen && visual !== null && cuesRow.videoName !== null
                 ? { a: visual.a.line, b: visual.b.line, lines: visualLines, onPick: pickFromCues }
                 : undefined
             }
           />
         }
         timing={
-          <>
-            {/* mpv in the editor (D109), above the scenes: their line pickers open away from it. */}
-            <MpvEditorArea active={active} />
-            {manualPanel}
-          </>
+          cuesRow.videoName === null ? (
+            // Without a video there is nothing to time the lines against (D116).
+            <p className="max-w-xl text-sm text-muted-foreground">{NO_VIDEO_TIMING}</p>
+          ) : (
+            <>
+              {/* mpv in the editor (D109), above the scenes: their line pickers open away from it. */}
+              <MpvEditorArea active={active} />
+              {manualPanel}
+            </>
+          )
         }
       />
     );
@@ -705,12 +755,13 @@ export function SubtitlesView({
       {rows.length === 0 ? (
         <div className="m-4 flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
           <Captions className="h-10 w-10" aria-hidden />
-          <p className="text-base font-medium text-foreground">No added subtitles yet</p>
+          <p className="text-base font-medium text-foreground">No subtitles yet</p>
           <p>Drop subtitle files or folders here, from the file manager or the folder sidebar, or add them:</p>
           <div className="flex items-center gap-2">{addButtons}</div>
           <p className="max-w-xl text-xs">
-            Each file is assigned to a video of the file list first. Then tick Remove HI and/or Sync and press Process.
-            Muxo works on its own copy; your files stay as they are.
+            Each file is assigned to a video of the file list first, or kept without a video to remove its HI only (the
+            result is saved next to it as name.no-hi.srt). Then tick Remove HI and/or Sync and press Process. Muxo works
+            on its own copy; your files stay as they are.
           </p>
         </div>
       ) : (
@@ -757,10 +808,10 @@ export function SubtitlesView({
                       <th className={HEAD}>
                         <span className="flex items-center gap-1.5">
                           <TriBox
-                            state={columnState(workable, ticked("sync"))}
+                            state={columnState(syncable, ticked("sync"))}
                             label="Sync all"
-                            disabled={workable.length === 0}
-                            onChange={(on) => setIntent(workable.map((r) => r.key), { sync: on })}
+                            disabled={syncable.length === 0}
+                            onChange={(on) => setIntent(syncable.map((r) => r.key), { sync: on })}
                           />
                           Sync
                         </span>
@@ -833,9 +884,19 @@ export function SubtitlesView({
                             )}
                           </td>
                           <td className="min-w-0 px-2 py-1.5">
-                            <span className="block truncate" title={row.videoName}>
-                              {row.videoName}
-                            </span>
+                            {row.videoName === null ? (
+                              <span
+                                className="block truncate italic text-muted-foreground"
+                                title={`Not added to a video: Process removes its HI and saves it next to the file as name.no-hi.srt${row.savedTo === null ? "" : `
+Last saved: ${row.savedTo}`}`}
+                              >
+                                No video
+                              </span>
+                            ) : (
+                              <span className="block truncate" title={row.videoName}>
+                                {row.videoName}
+                              </span>
+                            )}
                           </td>
                           <td className="px-2 py-1.5">
                             {choices.length > 0 ? (
@@ -853,7 +914,10 @@ export function SubtitlesView({
                                 ))}
                               </select>
                             ) : (
-                              <span className="text-muted-foreground" title="The video has no audio track">
+                              <span
+                                className="text-muted-foreground"
+                                title={row.videoName === null ? "No video" : "The video has no audio track"}
+                              >
                                 —
                               </span>
                             )}
@@ -885,9 +949,15 @@ export function SubtitlesView({
                               type="checkbox"
                               className={CHECKBOX}
                               aria-label={`Sync ${row.fileName}`}
-                              title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+                              title={
+                                row.videoName === null
+                                  ? NO_VIDEO_SYNC
+                                  : !row.srt || row.missing
+                                    ? (blockedReason(row, intent, audio) ?? undefined)
+                                    : undefined
+                              }
                               checked={intent.sync}
-                              disabled={rowDisabled}
+                              disabled={rowDisabled || row.videoName === null}
                               onClick={(e) => tick("sync", row, e.currentTarget.checked, e)}
                               onChange={() => {}}
                             />
@@ -1010,8 +1080,9 @@ export function SubtitlesView({
             <div className="flex flex-col gap-2 pr-8">
               <DialogTitle>Remove {removing.fileName}?</DialogTitle>
               <DialogDescription>
-                It is no longer added to {removing.videoName}. Muxo&apos;s copy goes, with any HI removal or sync done
-                on it; your own file stays as it is.
+                {removing.videoName === null
+                  ? "It leaves the list. Muxo's copy goes, with any HI removal done on it; your own file and a result saved next to it stay as they are."
+                  : `It is no longer added to ${removing.videoName}. Muxo's copy goes, with any HI removal or sync done on it; your own file stays as it is.`}
               </DialogDescription>
             </div>
             <div className="mt-1 flex items-center justify-end gap-2">
@@ -1022,7 +1093,8 @@ export function SubtitlesView({
                 size="sm"
                 variant="destructive"
                 onClick={() => {
-                  actions.remove(removing.path, removing.trackId);
+                  if (removing.videoName === null) actions.removeLoose(removing.path);
+                  else actions.remove(removing.path, removing.trackId);
                   setRemoving(null);
                 }}
               >

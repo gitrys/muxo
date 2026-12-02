@@ -54,7 +54,8 @@ export function HiPreviewDialog({
         <div className="flex flex-col gap-2 pr-8">
           <DialogTitle>Remove HI preview</DialogTitle>
           <DialogDescription>
-            <span className="font-mono text-2xs select-text">{row.fileName}</span> of {row.videoName}
+            <span className="font-mono text-2xs select-text">{row.fileName}</span>
+            {row.videoName === null ? " (no video)" : ` of ${row.videoName}`}
             {preview !== null &&
               (changes.length === 0
                 ? ` · The current rules change none of its ${preview.total} cues.`

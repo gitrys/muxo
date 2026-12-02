@@ -1,19 +1,21 @@
-import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type LooseRow_Serialize } from "@/bindings";
 import { syncRefused } from "@/lib/subtitle-sync";
 
 /**
  * The Subtitles tab (D74, issue #11 part 4a): one row per added subtitle of the file list (D34),
  * so the row is the track itself and nothing has to be kept in step with Main. What the user
  * ticks (remove HI, sync, the audio track, the selection) lives in the window; the subtitles and
- * what happened to them live in the backend (the file list and the jobs).
+ * what happened to them live in the backend (the file list and the jobs). Subtitles without a
+ * video (D116) are rows too: their `path` is the user's file, they only remove HI.
  */
 
 export type BatchRow = {
   /** Stable across renders: the video and the track. */
   key: string;
-  /** The video the subtitle is added to. */
+  /** The video the subtitle is added to; for a subtitle without a video its own file (D116). */
   path: string;
-  videoName: string;
+  /** null: a subtitle without a video (D116), which only removes HI. */
+  videoName: string | null;
   trackId: number;
   /** The name of the user's subtitle file. */
   fileName: string;
@@ -27,14 +29,22 @@ export type BatchRow = {
   processBlocked: string | null;
   /** Why "Restore original" cannot put it back as added (D103); null when it can. */
   restoreBlocked: string | null;
+  /** Where the result of a subtitle without a video was last saved (D116). */
+  savedTo: string | null;
 };
+
+/** Why a subtitle without a video cannot be synced (D116); the backend says the same. */
+export const NO_VIDEO_SYNC = "A sync needs a video: add the subtitle to a video for that.";
 
 export function rowKey(path: string, trackId: number): string {
   return `${trackId}:${path}`;
 }
 
-/** Every added subtitle of the analysed files, in the order of the file list. */
-export function batchRows(files: LibraryFile_Serialize[]): BatchRow[] {
+/**
+ * Every added subtitle of the analysed files, in the order of the file list, then the subtitles
+ * without a video in the order they were added (D116).
+ */
+export function batchRows(files: LibraryFile_Serialize[], loose: LooseRow_Serialize[] = []): BatchRow[] {
   const rows: BatchRow[] = [];
   for (const file of files) {
     if (file.status.status !== "ready") continue;
@@ -55,8 +65,26 @@ export function batchRows(files: LibraryFile_Serialize[]): BatchRow[] {
         missing: external.missing,
         processBlocked: check?.processBlocked ?? null,
         restoreBlocked: check?.restoreBlocked ?? null,
+        savedTo: null,
       });
     }
+  }
+  for (const row of loose) {
+    const external = row.track.external;
+    rows.push({
+      key: rowKey(row.path, row.track.id),
+      path: row.path,
+      videoName: null,
+      trackId: row.track.id,
+      fileName: external?.fileName ?? row.path,
+      language: row.track.language,
+      cues: row.track.cues,
+      srt: row.check.srt,
+      missing: external?.missing ?? true,
+      processBlocked: row.check.processBlocked,
+      restoreBlocked: row.check.restoreBlocked,
+      savedTo: row.savedTo,
+    });
   }
   return rows;
 }
@@ -75,6 +103,7 @@ export function rowAudio(file: LibraryFile_Serialize | undefined, intent: RowInt
 /** Why the row cannot do what is ticked; null when it can. The reasons are the backend's (D85). */
 export function blockedReason(row: BatchRow, intent: RowIntent, audio: number | null): string | null {
   if (row.processBlocked !== null) return row.processBlocked;
+  if (intent.sync && row.videoName === null) return NO_VIDEO_SYNC;
   if (intent.sync && audio === null) return "The video has no audio track to sync to.";
   return null;
 }
@@ -173,15 +202,31 @@ export function columnState(rows: BatchRow[], ticked: (key: string) => boolean):
   return count === 0 ? false : count === rows.length ? true : "indeterminate";
 }
 
-/** The subtitles per video for adding (D34), from the dialog's choice per subtitle (null: not added). */
+/** The dialog's choice for a subtitle kept without a video (D116); no path can be this. */
+export const NO_VIDEO = "\u0000no-video";
+
+/**
+ * The subtitles per video for adding (D34), from the dialog's choice per subtitle (null: not
+ * added; `NO_VIDEO`: kept without a video, see `withoutVideo`).
+ */
 export function groupByVideo(subtitles: string[], videos: (string | null)[]): { path: string; files: string[] }[] {
   const groups = new Map<string, string[]>();
   subtitles.forEach((subtitle, i) => {
     const video = videos[i] ?? null;
-    if (video === null) return;
+    if (video === null || video === NO_VIDEO) return;
     groups.set(video, [...(groups.get(video) ?? []), subtitle]);
   });
   return [...groups].map(([path, files]) => ({ path, files }));
+}
+
+/** The subtitles the dialog keeps without a video (D116). */
+export function withoutVideo(subtitles: string[], videos: (string | null)[]): string[] {
+  return subtitles.filter((_, i) => videos[i] === NO_VIDEO);
+}
+
+/** Only SRT subtitles can be kept without a video: the HI removal reads only SRT (D116). */
+export function canGoWithoutVideo(path: string): boolean {
+  return path.toLowerCase().endsWith(".srt");
 }
 
 /**
