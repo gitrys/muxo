@@ -111,7 +111,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 
 | # | Funktion | Fundstelle | Einstufung | Anmerkung |
 |---|---|---|---|---|
-| 8.1 | Film mit einer bestimmten Untertitelspur abspielen | `track-row.tsx`, `use-movie-mpv-playback.ts` | Später | Umgesetzt (D64): Play-Knopf an jeder Untertitelspur, mpv als eigenes Fenster (D6), mpv optional wie 7-Zip |
+| 8.1 | Film mit einer bestimmten Untertitelspur abspielen | `track-row.tsx`, `use-movie-mpv-playback.ts` | Später | Umgesetzt (D64): Play-Knopf an jeder Untertitelspur, mpv als eigenes Fenster (D6), mpv optional wie 7-Zip; seit D115 unter Windows per Knopf installiert und aktualisiert |
 | 8.2 | Untertitel nach dem Sync in mpv prüfen | `subtitles-batch-table-row.tsx` | Später | Umgesetzt (D68): „Play“ in der Meldung nach dem Sync |
 | 8.3 | Wiedergabegeschwindigkeit einstellen | `playback-speed.ts` | Später | Umgesetzt (D64): Settings › Tools › mpv, 0,5× bis 2× |
 

@@ -296,6 +296,93 @@ fn a_failed_probe_restores_the_previous_program() {
     assert!(!setup.backup().exists());
 }
 
+/// mpv (D115), Windows only (Muxo leaves it to the distribution on Linux): from the release list to
+/// the probe, with a zip laid out like the official one around the real mpv.exe (`tools/mpv/` or
+/// `MUXO_MPV`). Only mpv.exe is installed; a release mpv does not report restores the old file.
+#[cfg(windows)]
+#[test]
+fn mpv_installs_from_its_release_list_and_only_its_program() {
+    let program = platform::find_tool(&tools::MPV, &[repo_root()])
+        .unwrap_or_else(|e| panic!("{e} This test needs mpv in tools/mpv/ or MUXO_MPV."));
+    let mpv = Program {
+        tool: tools::MPV,
+        style: VersionStyle::Mpv,
+    };
+    let version = tools::read_version(&mpv, &program).unwrap().unwrap();
+
+    let dir = TempDir::new("install-mpv");
+    let name = format!("mpv-v{version}-x86_64-w64-mingw32-full.zip");
+    let archive = dir.0.join(&name);
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    // Stored: deflating 100+ MB in a debug build takes long and tests nothing here.
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (entry, content) in [
+        ("LICENSE.GPL", b"licence".to_vec()),
+        ("mpv.com", b"console wrapper".to_vec()),
+        ("mpv.exe", fs::read(&program).unwrap()),
+    ] {
+        zip.start_file(entry, options).unwrap();
+        zip.write_all(&content).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let url = format!("https://github.com/mpv-player/mpv/releases/download/v{version}/{name}");
+    let mut transport = FakeTransport::default();
+    transport.texts.insert(
+        "https://api.github.com/repos/mpv-player/mpv/releases/latest".to_owned(),
+        json!({
+            "tag_name": format!("v{version}"),
+            "assets": [{
+                "name": name,
+                "browser_download_url": url,
+                "digest": format!("sha256:{}", sha256_hex(&archive)),
+            }],
+        })
+        .to_string(),
+    );
+    transport.files.insert(url, archive);
+    let release = tool_install::latest_release(ToolPackage::Mpv, &transport).unwrap();
+    assert_eq!(release.version, version);
+
+    let tools_root = dir.0.join("tools");
+    let target = tools_root.join("mpv").join("mpv.exe");
+    let install = |release: &Release| {
+        tool_install::install(
+            &tools::install_spec(ToolPackage::Mpv),
+            release,
+            &InstallEnv {
+                transport: &transport,
+                tools_root: &tools_root,
+                work_dir: &dir.0.join("work"),
+                cancel: &AtomicBool::new(false),
+                progress: &|_, _| {},
+            },
+        )
+    };
+    install(&release).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), fs::read(&program).unwrap());
+    let installed: Vec<_> = fs::read_dir(tools_root.join("mpv"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(installed, ["mpv.exe"]);
+    assert!(!tools_root.join("_backup").exists());
+
+    // A release the program does not report: the probe fails, the previous mpv.exe comes back.
+    fs::write(&target, b"old mpv").unwrap();
+    let wrong = Release {
+        version: "999.0".to_owned(),
+        ..release
+    };
+    let error = install(&wrong).unwrap_err();
+    assert!(
+        matches!(&error, AppError::ToolFailed(m) if m.contains("instead of 999.0") && m.contains("restored")),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"old mpv");
+}
+
 #[test]
 fn a_failed_probe_removes_a_program_that_was_not_there_before() {
     let setup = Setup::new("install-probe-new");
@@ -653,7 +740,6 @@ fn updates_are_offered_for_newer_releases_of_installable_packages() {
             package(ToolPackage::Ffmpeg, false, vec![found("9.0")]),
         ],
         seven_zip: optional_missing(),
-        mpv: optional_missing(),
     };
     let updates = tool_install::check_updates(&transport, &status);
     assert_eq!(updates.len(), 2);
@@ -716,7 +802,6 @@ fn an_update_is_pending_until_the_package_has_it() {
     let mut status = tools::ToolsStatus {
         packages: vec![alass("1.0.2", true)],
         seven_zip: optional_missing(),
-        mpv: optional_missing(),
     };
     tool_install::apply_pending_updates(&mut status, updates);
     assert_eq!(status.packages[0].pending_update.as_deref(), Some("2.0.0"));

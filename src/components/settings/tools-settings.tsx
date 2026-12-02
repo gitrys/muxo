@@ -1,5 +1,6 @@
 import { CircleAlert, FolderOpen, LoaderCircle, Search } from "lucide-react";
-import { commands, type MpvPlacement, type OptionalToolStatus_Serialize, type PackageStatus_Serialize } from "@/bindings";
+import type { ReactNode } from "react";
+import { commands, type MpvPlacement, type PackageStatus_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { OptionalToolCard, PackageState, ProgramTable } from "@/components/tools-panel";
 import { useBackendValue } from "@/hooks/use-backend-value";
@@ -30,19 +31,21 @@ export function ToolsSettings({ tools }: { tools: Tools }) {
   return (
     <div className="flex flex-col gap-6">
       {tools.status.packages.map((pkg) => (
-        <PackageSettings key={pkg.package} pkg={pkg} tools={tools} />
+        // mpv is a package since D115; its own settings follow its folder and status.
+        <PackageSettings key={pkg.package} pkg={pkg} tools={tools}>
+          {pkg.package === "mpv" && <MpvSettings />}
+        </PackageSettings>
       ))}
       <SettingsSection title={`${tools.status.sevenZip.displayName} (optional)`}>
         <SettingRow name="Status" stacked>
           <OptionalToolCard tool={tools.status.sevenZip} />
         </SettingRow>
       </SettingsSection>
-      <MpvSettings tool={tools.status.mpv} />
     </div>
   );
 }
 
-function PackageSettings({ pkg, tools }: { pkg: PackageStatus_Serialize; tools: Tools }) {
+function PackageSettings({ pkg, tools, children }: { pkg: PackageStatus_Serialize; tools: Tools; children?: ReactNode }) {
   const saving = tools.savingFolder === pkg.package;
   const error = tools.folderError?.package === pkg.package ? tools.folderError.message : null;
   return (
@@ -83,19 +86,17 @@ function PackageSettings({ pkg, tools }: { pkg: PackageStatus_Serialize; tools: 
         <PackageState pkg={pkg} />
         <ProgramTable pkg={pkg} />
       </SettingRow>
+      {children}
     </SettingsSection>
   );
 }
 
-/** mpv (D64): whether it is there, and the speed "Play with this subtitle" starts it at. */
-function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
+/** mpv (D64): the speed "Play with this subtitle" starts it at, and where its window goes. */
+function MpvSettings() {
   const playback = usePlaybackSpeed();
   const current = playback.speed === null ? null : String(playback.speed);
   return (
-    <SettingsSection title={`${tool.displayName} (optional)`}>
-      <SettingRow name="Status" stacked>
-        <OptionalToolCard tool={tool} />
-      </SettingRow>
+    <>
       <SettingRow
         name="Playback speed"
         hint="The speed mpv starts at when you play a file with a subtitle track."
@@ -123,7 +124,7 @@ function MpvSettings({ tool }: { tool: OptionalToolStatus_Serialize }) {
           {playback.error}
         </p>
       )}
-    </SettingsSection>
+    </>
   );
 }
 

@@ -391,6 +391,7 @@ fn a_chosen_folder_is_the_only_place_muxo_looks() {
         ffmpeg: None,
         alass: None,
         python: None,
+        mpv: None,
     });
     let (found, source) = locator.locate(&mkvmerge::TOOL).unwrap();
     assert_eq!(found, mkvmerge_path);
@@ -408,6 +409,7 @@ fn a_chosen_folder_is_the_only_place_muxo_looks() {
         ffmpeg: None,
         alass: None,
         python: None,
+        mpv: None,
     });
     match locator.find(&mkvmerge::TOOL) {
         Err(AppError::ToolNotFound(message)) => {

@@ -53,8 +53,9 @@ const SEVEN_ZIP_LINUX: Tool = Tool {
     env_var: "MUXO_7ZIP",
 };
 
-/// mpv, optional (D64): plays a film with a chosen subtitle track in its own window (D6). Not
-/// installed by Muxo (its Windows builds come as 7z only); Muxo looks for it.
+/// mpv, optional (D64): plays a film with a chosen subtitle track in its own window (D6). On
+/// Windows Muxo installs and updates it from mpv's own GitHub releases (D115); on Linux it comes
+/// from the distribution.
 pub const MPV: Tool = Tool {
     name: "mpv",
     folder: "mpv",
@@ -78,8 +79,8 @@ pub const PYTHON: Tool = Tool {
     env_var: "MUXO_PYTHON",
 };
 
-/// Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
-/// warning.
+/// Whether an optional program Muxo does not install (7-Zip, D61) is there and which; missing it
+/// is no warning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionalToolStatus {
@@ -102,6 +103,8 @@ pub enum ToolPackage {
     Alass,
     #[serde(rename = "python")]
     Python,
+    #[serde(rename = "mpv")]
+    Mpv,
 }
 
 impl ToolPackage {
@@ -112,6 +115,7 @@ impl ToolPackage {
             ToolPackage::Ffmpeg => "ffmpeg",
             ToolPackage::Alass => "alass",
             ToolPackage::Python => "python",
+            ToolPackage::Mpv => "mpv",
         }
     }
 
@@ -131,12 +135,18 @@ pub enum VersionStyle {
     Alass,
     /// `python --version` prints `Python 3.12.16`.
     Python,
+    /// `mpv --version` prints `mpv v0.42.0 Copyright …` (release), `mpv v0.42.0-38-gbcde6b93c …`
+    /// (git build) or `mpv 0.40.0 …` (Debian/Ubuntu).
+    Mpv,
 }
 
 impl VersionStyle {
     fn argument(self) -> &'static str {
         match self {
-            VersionStyle::MkvToolNix | VersionStyle::Alass | VersionStyle::Python => "--version",
+            VersionStyle::MkvToolNix
+            | VersionStyle::Alass
+            | VersionStyle::Python
+            | VersionStyle::Mpv => "--version",
             VersionStyle::Ffmpeg => "-version",
         }
     }
@@ -163,7 +173,7 @@ struct PackageInfo {
     everywhere: bool,
 }
 
-const PACKAGES: [PackageInfo; 4] = [
+const PACKAGES: [PackageInfo; 5] = [
     PackageInfo {
         package: ToolPackage::MkvToolNix,
         display_name: "MKVToolNix",
@@ -224,6 +234,19 @@ const PACKAGES: [PackageInfo; 4] = [
         archive_dir: "",
         optional: true,
         everywhere: true,
+    },
+    PackageInfo {
+        package: ToolPackage::Mpv,
+        display_name: "mpv",
+        programs: &[Program {
+            tool: MPV,
+            style: VersionStyle::Mpv,
+        }],
+        apt_package: "mpv",
+        // The official Windows build is one static mpv.exe at the top of the zip (D115).
+        archive_dir: "",
+        optional: true,
+        everywhere: false,
     },
 ];
 
@@ -318,10 +341,8 @@ pub struct PackageStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ToolsStatus {
     pub packages: Vec<PackageStatus>,
-    /// 7-Zip for RAR and 7z (D61).
+    /// 7-Zip for RAR and 7z (D61). mpv is a package since D115.
     pub seven_zip: OptionalToolStatus,
-    /// mpv for playing a film with a subtitle track (D64).
-    pub mpv: OptionalToolStatus,
 }
 
 /// The folder the user chose for each package (D30); `None` means the automatic search.
@@ -336,6 +357,9 @@ pub struct ToolFolders {
     /// Missing in settings saved before D69.
     #[serde(default)]
     pub python: Option<String>,
+    /// Missing in settings saved before D115.
+    #[serde(default)]
+    pub mpv: Option<String>,
 }
 
 impl ToolFolders {
@@ -345,6 +369,7 @@ impl ToolFolders {
             ToolPackage::Ffmpeg => self.ffmpeg.as_deref(),
             ToolPackage::Alass => self.alass.as_deref(),
             ToolPackage::Python => self.python.as_deref(),
+            ToolPackage::Mpv => self.mpv.as_deref(),
         }
     }
 
@@ -354,6 +379,7 @@ impl ToolFolders {
             ToolPackage::Ffmpeg => self.ffmpeg = folder,
             ToolPackage::Alass => self.alass = folder,
             ToolPackage::Python => self.python = folder,
+            ToolPackage::Mpv => self.mpv = folder,
         }
     }
 }
@@ -411,9 +437,9 @@ impl ToolLocator {
             .map(|path| (path, ToolSource::Installed))
     }
 
-    /// mpv (D64): `MUXO_MPV`, `tools/mpv/`, the `PATH`.
+    /// mpv (D64): the folder chosen for it, else `MUXO_MPV`, `tools/mpv/`, the `PATH` (D115).
     pub fn mpv(&self) -> Option<(PathBuf, ToolSource)> {
-        platform::locate_tool(&MPV, &self.roots).ok()
+        self.locate(&MPV).ok()
     }
 
     /// Like [`ToolLocator::find`], and also tells where the tool was found. A chosen folder is the
@@ -475,7 +501,6 @@ pub fn check_tools(locator: &ToolLocator) -> ToolsStatus {
             .map(|info| check_package(info, locator, folders.get(info.package), route))
             .collect(),
         seven_zip: check_seven_zip(locator),
-        mpv: check_mpv(locator),
     }
 }
 
@@ -528,40 +553,6 @@ fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
     }
 }
 
-/// Finds mpv and reads its version (D64).
-fn check_mpv(locator: &ToolLocator) -> OptionalToolStatus {
-    let state = check_optional("mpv", locator.mpv(), &["--version"], mpv_version);
-    let hint = matches!(state, ProgramState::Missing).then(|| {
-        if cfg!(windows) {
-            "Get a Windows build via mpv.io and put mpv.exe into tools/mpv/ in Muxo's folder, or \
-             install mpv so that it is on the PATH."
-                .to_owned()
-        } else {
-            "Install mpv (Debian/Ubuntu: the package mpv).".to_owned()
-        }
-    });
-    OptionalToolStatus {
-        display_name: "mpv".to_owned(),
-        purpose: "Plays a file with a chosen subtitle track".to_owned(),
-        state,
-        hint,
-    }
-}
-
-/// The version in mpv's first line: "mpv v0.42.0-38-gbcde6b93c Copyright …" gives "0.42.0",
-/// "mpv 0.40.0 Copyright …" gives "0.40.0".
-pub fn mpv_version(output: &str) -> Option<String> {
-    let line = output
-        .lines()
-        .find(|l| l.trim_start().starts_with("mpv "))?;
-    let word = line.split_whitespace().nth(1)?;
-    let version = word.strip_prefix('v').unwrap_or(word);
-    let version = version.split('-').next()?;
-    version
-        .starts_with(|c: char| c.is_ascii_digit())
-        .then(|| version.to_owned())
-}
-
 /// The version in 7-Zip's banner ("7-Zip 24.08 (x64) : Copyright …", "7-Zip (z) 26.00 …").
 pub fn seven_zip_version(output: &str) -> Option<String> {
     let line = output
@@ -588,7 +579,7 @@ fn check_package(
         .all(|p| matches!(p.state, ProgramState::Found { .. }));
     let warning = match info.package {
         ToolPackage::MkvToolNix => mkvtoolnix_warning(&programs),
-        ToolPackage::Ffmpeg | ToolPackage::Alass | ToolPackage::Python => None,
+        ToolPackage::Ffmpeg | ToolPackage::Alass | ToolPackage::Python | ToolPackage::Mpv => None,
     };
     let hint = (!ready).then(|| match chosen {
         // Installing does not help while a folder is chosen: Muxo looks only there.
@@ -668,9 +659,16 @@ pub fn parse_version(style: VersionStyle, name: &str, output: &str) -> Option<St
         VersionStyle::Ffmpeg => format!("{name} version "),
         VersionStyle::Alass => format!("{name} "),
         VersionStyle::Python => "Python ".to_owned(),
+        VersionStyle::Mpv => "mpv ".to_owned(),
     };
     let start = output.find(&marker)? + marker.len();
-    let version: String = output[start..]
+    let rest = &output[start..];
+    // mpv writes `v0.42.0` in its own builds, `0.40.0` in Debian's.
+    let rest = match style {
+        VersionStyle::Mpv => rest.strip_prefix('v').unwrap_or(rest),
+        _ => rest,
+    };
+    let version: String = rest
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
@@ -733,6 +731,10 @@ fn install_hint(info: &PackageInfo, route: InstallRoute) -> String {
     if info.package == ToolPackage::Python {
         return "Optional, for the sync engines ffsubsync and autosubsync. Install it with the \
                 button: Muxo sets up its own Python in tools/python/ (about 250–330 MB)."
+            .to_owned();
+    }
+    if info.package == ToolPackage::Mpv && route == InstallRoute::ToolsFolder {
+        return "Optional, plays a file with a chosen subtitle track. Install it with the button:                 Muxo puts the official Windows build (about 66 MB download) into tools/mpv/. Or put                 mpv.exe there yourself, or install mpv so that it is on the PATH."
             .to_owned();
     }
     if info.everywhere {
@@ -818,19 +820,49 @@ mod tests {
     }
 
     #[test]
-    fn mpv_gives_its_version_in_the_first_line() {
+    fn mpv_gives_its_version_and_is_a_package_muxo_installs_on_windows() {
+        let mpv = |output: &str| parse_version(VersionStyle::Mpv, "mpv", output);
+        // Checked output of the official 0.42.0 build (D115), a shinchiro git build and Debian's.
         assert_eq!(
-            mpv_version(
-                "mpv v0.42.0-38-gbcde6b93c Copyright © 2000-2026 mpv/MPlayer/mplayer2 projects\n built on …"
+            mpv(
+                "mpv v0.42.0 Copyright © 2000-2026 mpv/MPlayer/mplayer2 projects
+ built on Nov  5 2026 00:07:39
+"
             ),
             Some("0.42.0".to_owned())
         );
         assert_eq!(
-            mpv_version("mpv 0.40.0 Copyright © 2000-2025 mpv/MPlayer/mplayer2 projects"),
+            mpv(
+                "mpv v0.42.0-38-gbcde6b93c Copyright © 2000-2026 mpv/MPlayer/mplayer2 projects
+ built on …"
+            ),
+            Some("0.42.0".to_owned())
+        );
+        assert_eq!(
+            mpv("mpv 0.40.0 Copyright © 2000-2025 mpv/MPlayer/mplayer2 projects"),
             Some("0.40.0".to_owned())
         );
-        assert_eq!(mpv_version("mpv unknown"), None);
-        assert_eq!(mpv_version("something else"), None);
+        assert_eq!(mpv("mpv unknown"), None);
+        assert_eq!(mpv("something else"), None);
+
+        let info = package_info(ToolPackage::Mpv);
+        assert!(info.optional && !info.everywhere);
+        assert!(
+            install_hint(info, InstallRoute::ToolsFolder).contains("Install it with the button")
+        );
+        assert_eq!(
+            install_hint(info, InstallRoute::Apt),
+            "Install mpv with: sudo apt install mpv"
+        );
+        assert_eq!(package_of(&MPV), Some(ToolPackage::Mpv));
+    }
+
+    #[test]
+    fn tool_folders_saved_before_mpv_was_a_package_still_load() {
+        let folders: ToolFolders =
+            serde_json::from_str(r#"{"mkvtoolnix":"/opt/mkv","ffmpeg":null}"#).unwrap();
+        assert_eq!(folders.get(ToolPackage::MkvToolNix), Some("/opt/mkv"));
+        assert_eq!(folders.get(ToolPackage::Mpv), None);
     }
 
     #[test]
@@ -855,13 +887,15 @@ mod tests {
             ToolPackage::Ffmpeg,
             ToolPackage::Alass,
             ToolPackage::Python,
+            ToolPackage::Mpv,
         ] {
             // Exhaustive on purpose: a new ToolPackage does not compile until it is listed above.
             match package {
                 ToolPackage::MkvToolNix
                 | ToolPackage::Ffmpeg
                 | ToolPackage::Alass
-                | ToolPackage::Python => {}
+                | ToolPackage::Python
+                | ToolPackage::Mpv => {}
             }
             assert_eq!(package_info(package).package, package);
         }

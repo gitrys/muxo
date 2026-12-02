@@ -2010,14 +2010,14 @@ export type OptionKind = { kind: "toggle"; default: boolean } | { kind: "number"
 export type OptionValue = boolean | number | null | string;
 
 /**
- *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
- *  warning.
+ *  Whether an optional program Muxo does not install (7-Zip, D61) is there and which; missing it
+ *  is no warning.
  */
 export type OptionalToolStatus = OptionalToolStatus_Serialize | OptionalToolStatus_Deserialize;
 
 /**
- *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
- *  warning.
+ *  Whether an optional program Muxo does not install (7-Zip, D61) is there and which; missing it
+ *  is no warning.
  */
 export type OptionalToolStatus_Deserialize = {
 	displayName: string,
@@ -2029,8 +2029,8 @@ export type OptionalToolStatus_Deserialize = {
 };
 
 /**
- *  Whether an optional program (7-Zip, D61; mpv, D64) is there and which; missing it is no
- *  warning.
+ *  Whether an optional program Muxo does not install (7-Zip, D61) is there and which; missing it
+ *  is no warning.
  */
 export type OptionalToolStatus_Serialize = {
 	displayName: string,
@@ -3583,7 +3583,7 @@ export type ToolJob_Serialize = {
 };
 
 /**  A package of programs that is installed as a whole. */
-export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass" | "python";
+export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass" | "python" | "mpv";
 
 /**  Where a tool was found. */
 export type ToolSource = 
@@ -3629,18 +3629,14 @@ export type ToolsStatus = ToolsStatus_Serialize | ToolsStatus_Deserialize;
 
 export type ToolsStatus_Deserialize = {
 	packages: PackageStatus_Deserialize[],
-	/**  7-Zip for RAR and 7z (D61). */
+	/**  7-Zip for RAR and 7z (D61). mpv is a package since D115. */
 	sevenZip: OptionalToolStatus_Deserialize,
-	/**  mpv for playing a film with a subtitle track (D64). */
-	mpv: OptionalToolStatus_Deserialize,
 };
 
 export type ToolsStatus_Serialize = {
 	packages: PackageStatus_Serialize[],
-	/**  7-Zip for RAR and 7z (D61). */
+	/**  7-Zip for RAR and 7z (D61). mpv is a package since D115. */
 	sevenZip: OptionalToolStatus_Serialize,
-	/**  mpv for playing a film with a subtitle track (D64). */
-	mpv: OptionalToolStatus_Serialize,
 };
 
 export type Track = Track_Serialize | Track_Deserialize;

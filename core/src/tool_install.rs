@@ -1,5 +1,5 @@
-//! Downloads, installs and updates MKVToolNix and ffmpeg (Windows, D15 stage 2b) and alass
-//! (Windows and Linux, D67) into `tools/`, as a job. An update is the same job: it replaces the
+//! Downloads, installs and updates MKVToolNix, ffmpeg (Windows, D15 stage 2b), mpv (Windows, D115)
+//! and alass (Windows and Linux, D67) into `tools/`, as a job. An update is the same job: it replaces the
 //! programs with the newest release and keeps the old ones until the new ones answered.
 //!
 //! Order, modelled on the old app (`electron/tool-updates/`): look up the latest version and its
@@ -31,7 +31,7 @@ use crate::tools::{self, InstallSpec, ToolPackage};
 pub const ALLOWED_HOSTS: &[&str] = &[
     "mkvtoolnix.download",
     "www.gyan.dev",
-    // alass (D67): the release list, the download, and where GitHub redirects it.
+    // alass (D67) and mpv (D115): the release list, the download, and where GitHub redirects it.
     "api.github.com",
     "github.com",
     "release-assets.githubusercontent.com",
@@ -54,6 +54,8 @@ const MKVTOOLNIX_RELEASES_URL: &str = "https://mkvtoolnix.download/windows/relea
 const FFMPEG_VERSION_URL: &str = "https://www.gyan.dev/ffmpeg/builds/release-version";
 const FFMPEG_ARCHIVE_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
 const ALASS_LATEST_URL: &str = "https://api.github.com/repos/kaegi/alass/releases/latest";
+/// mpv's own releases; `latest` leaves out the pre-release of nightly builds (D115).
+const MPV_LATEST_URL: &str = "https://api.github.com/repos/mpv-player/mpv/releases/latest";
 
 /// SHA-256 of alass releases GitHub publishes none for (assets uploaded before it computed them),
 /// taken from the downloads on 2026-11-24: (version, asset, hash).
@@ -324,24 +326,70 @@ pub fn latest_release(
                 .ok_or_else(|| unreadable("release list", ALASS_LATEST_URL))?
         }
         ToolPackage::Python => python_env::latest_release(transport),
+        ToolPackage::Mpv => {
+            let json = transport.text(MPV_LATEST_URL)?;
+            parse_mpv_latest(&json).ok_or_else(|| unreadable("release list", MPV_LATEST_URL))?
+        }
     }
+}
+
+/// GitHub's answer for a repository's latest release, as far as Muxo reads it.
+#[derive(Deserialize)]
+struct GithubLatest {
+    tag_name: String,
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    /// `sha256:<hex>`; missing for files uploaded before GitHub computed it.
+    digest: Option<String>,
+}
+
+impl GithubAsset {
+    fn sha256(&self) -> Option<String> {
+        self.digest
+            .as_deref()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .and_then(parse_bare_sha256)
+    }
+}
+
+/// The official Windows build of mpv's latest release (D115): the static 64-bit mingw build,
+/// named `mpv-v<version>-x86_64-w64-mingw32-full.zip` (since 0.42.0) or `…-w64-mingw32.zip`
+/// (0.41.0). It is one `mpv.exe` at the top of the zip. Only with GitHub's checksum.
+pub fn parse_mpv_latest(json: &str) -> Option<Result<Release, AppError>> {
+    let latest: GithubLatest = serde_json::from_str(json).ok()?;
+    let version = latest.tag_name.strip_prefix('v')?.to_owned();
+    if !is_version(&version) {
+        return None;
+    }
+    let file = [
+        format!("mpv-v{version}-x86_64-w64-mingw32-full.zip"),
+        format!("mpv-v{version}-x86_64-w64-mingw32.zip"),
+    ]
+    .iter()
+    .find_map(|name| latest.assets.iter().find(|a| &a.name == name))?;
+    let Some(sha256) = file.sha256() else {
+        return Some(Err(AppError::ToolFailed(format!(
+            "mpv {version} has no checksum to verify the download with, so Muxo does not install it."
+        ))));
+    };
+    Some(Ok(Release {
+        version,
+        archive_url: file.browser_download_url.clone(),
+        archive_name: file.name.clone(),
+        sha256,
+        binary: false,
+    }))
 }
 
 /// The release of `asset` in GitHub's answer for alass' latest release, with its checksum: the
 /// known one, else the one GitHub publishes (`"digest": "sha256:…"`); without one, an error.
 pub fn parse_alass_latest(json: &str, asset: &str) -> Option<Result<Release, AppError>> {
-    #[derive(Deserialize)]
-    struct Latest {
-        tag_name: String,
-        assets: Vec<Asset>,
-    }
-    #[derive(Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-        digest: Option<String>,
-    }
-    let latest: Latest = serde_json::from_str(json).ok()?;
+    let latest: GithubLatest = serde_json::from_str(json).ok()?;
     let version = latest.tag_name.trim_start_matches('v').to_owned();
     if !is_version(&version) {
         return None;
@@ -351,12 +399,7 @@ pub fn parse_alass_latest(json: &str, asset: &str) -> Option<Result<Release, App
         .iter()
         .find(|(v, name, _)| *v == version && *name == asset)
         .map(|(_, _, hash)| (*hash).to_owned());
-    let published = file
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .and_then(parse_bare_sha256);
-    let Some(sha256) = known.or(published) else {
+    let Some(sha256) = known.or_else(|| file.sha256()) else {
         return Some(Err(AppError::ToolFailed(format!(
             "alass {version} has no checksum to verify the download with, so Muxo does not install it."
         ))));
@@ -1046,6 +1089,88 @@ c860a10c707cb1ee587d1464f6171842f2ada3bb6f031dfff55fec75542f0417  mkvtoolnix-64-
         // A tag that could change the URL, or no file for this system.
         assert!(parse_alass_latest(&alass_latest("v../x", None), "alass-linux64").is_none());
         assert!(parse_alass_latest(&alass_latest("v2.0.0", None), "alass-mac").is_none());
+    }
+
+    /// GitHub's answer for mpv's latest release, shortened to some of its assets (2026-12-02).
+    fn mpv_latest(tag: &str, assets: &[(&str, Option<&str>)]) -> String {
+        let assets: Vec<String> = assets
+            .iter()
+            .map(|(name, digest)| {
+                let digest = digest.map_or("null".to_owned(), |d| format!("\"{d}\""));
+                format!(
+                    r#"{{"name":"{name}","browser_download_url":"https://github.com/mpv-player/mpv/releases/download/{tag}/{name}","digest":{digest}}}"#
+                )
+            })
+            .collect();
+        format!(r#"{{"tag_name":"{tag}","assets":[{}]}}"#, assets.join(","))
+    }
+
+    #[test]
+    fn mpv_takes_the_static_mingw_build_with_its_checksum() {
+        let full = "sha256:c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd";
+        let other = Some("sha256:8dd69cbab079086765fa5d873c09513b2834b85d146c1301718a757e8c0595ef");
+        let json = mpv_latest(
+            "v0.42.0",
+            &[
+                ("libmpv-v0.42.0-x86_64-w64-mingw32-gpl.zip", other),
+                ("mpv-v0.42.0-aarch64-w64-mingw32-full.zip", other),
+                ("mpv-v0.42.0-x86_64-pc-windows-msvc-pdb.zip", other),
+                ("mpv-v0.42.0-x86_64-pc-windows-msvc.zip", other),
+                ("mpv-v0.42.0-x86_64-w64-mingw32-full.zip", Some(full)),
+                ("mpv-v0.42.0-x86_64-w64-mingw32-full.zip.asc", other),
+            ],
+        );
+        let release = parse_mpv_latest(&json).unwrap().unwrap();
+        assert_eq!(release.version, "0.42.0");
+        assert_eq!(
+            release.archive_name,
+            "mpv-v0.42.0-x86_64-w64-mingw32-full.zip"
+        );
+        assert_eq!(
+            release.archive_url,
+            "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip"
+        );
+        assert_eq!(release.sha256, full.trim_start_matches("sha256:"));
+        assert!(!release.binary);
+        assert!(check_url(&release.archive_url).is_ok());
+
+        // 0.41.0 named the same build without "-full".
+        let older = mpv_latest("v0.41.0", &[("mpv-v0.41.0-x86_64-w64-mingw32.zip", other)]);
+        assert_eq!(
+            parse_mpv_latest(&older).unwrap().unwrap().archive_name,
+            "mpv-v0.41.0-x86_64-w64-mingw32.zip"
+        );
+        // Without GitHub's checksum Muxo does not install it.
+        let unchecked = mpv_latest(
+            "v0.42.0",
+            &[("mpv-v0.42.0-x86_64-w64-mingw32-full.zip", None)],
+        );
+        assert!(matches!(
+            parse_mpv_latest(&unchecked),
+            Some(Err(AppError::ToolFailed(_)))
+        ));
+        // Only other builds, a tag that is no version, or one that could change the name.
+        let msvc_only = mpv_latest(
+            "v0.42.0",
+            &[("mpv-v0.42.0-x86_64-pc-windows-msvc.zip", other)],
+        );
+        assert!(parse_mpv_latest(&msvc_only).is_none());
+        let nightly = mpv_latest(
+            "git-release",
+            &[("mpv-v0.42.0-x86_64-w64-mingw32-full.zip", other)],
+        );
+        assert!(parse_mpv_latest(&nightly).is_none());
+        let traversal = mpv_latest("v../x", &[("mpv-v../x-x86_64-w64-mingw32-full.zip", other)]);
+        assert!(parse_mpv_latest(&traversal).is_none());
+    }
+
+    #[test]
+    fn planned_files_of_mpv_are_its_program_at_the_top_of_the_zip() {
+        let files = planned_files(&tools::install_spec(ToolPackage::Mpv));
+        let exe = platform::executable_name("mpv");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].archive_path, exe);
+        assert_eq!(files[0].target, format!("mpv/{exe}"));
     }
 
     #[test]

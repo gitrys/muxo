@@ -14,7 +14,7 @@ pwsh tests/fixtures/build-fixtures.ps1 -Clean
 - Dauer: wenige Sekunden. `-Clean` löscht vorher Zwischendateien (`.work/`) und alle erzeugten Dateien.
 - **Byte-gleiche Ausgabe** bei gleichen Werkzeug-Versionen (ffmpeg `-bitexact`, mkvmerge `--deterministic`). Ein erneuter Lauf ändert also nichts in Git. Mit anderen Versionen ändern sich die Bytes, nicht der Inhalt.
 - Erzeugt und geprüft am 2026-11-21 mit ffmpeg 7.1.1 und mkvmerge v103.0: 65 Dateien, 8,06 MB (seit `formats/sample.mp4` und den beiden `formats/no-statistics*.mkv`; die übrigen blieben beim Neuaufbau byte-gleich).
-- Die Tests in `core/tests/` brauchen **mkvmerge** und **ffprobe** (`tools/`, PATH oder `MUXO_MKVMERGE`/`MUXO_FFPROBE`).
+- Die Tests in `core/tests/` brauchen **mkvmerge** und **ffprobe** (`tools/`, PATH oder `MUXO_MKVMERGE`/`MUXO_FFPROBE`), unter Windows für `tool_install.rs` auch **mpv** (`tools/mpv/`, PATH oder `MUXO_MPV`).
 - mkvmerge bekommt seine Argumente über eine JSON-Optionsdatei (`.work/mkvmerge-options.json`), weil `many-tracks.mkv` sonst die Längengrenze der Windows-Kommandozeile (32.767 Zeichen) überschreiten würde.
 
 Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge laufen (auch in CI). Wer eine Datei ändert, ändert das Skript und erzeugt neu, nie die Datei von Hand.

@@ -426,6 +426,9 @@ export default function App() {
   // The card "Show tools" opens the Tools view at (D80).
   const firstMissing = tools.status?.packages.find((pkg) => !pkg.ready && !pkg.optional)?.package ?? null;
   const missingTools = tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ");
+  // mpv is a package since D115; while the tools are still being checked, nothing is blocked.
+  const mpvMissing =
+    tools.status !== null && !tools.status.packages.some((pkg) => pkg.package === "mpv" && pkg.ready);
   useNotice(
     missingTools !== ""
       ? {
@@ -730,9 +733,7 @@ export default function App() {
             jobs={jobs.jobs}
             batch={subtitleBatch}
             isLocked={work.locked}
-            playBlocked={
-              tools.status === null || tools.status.mpv.state.kind === "found" ? null : "mpv was not found (Settings › Tools)"
-            }
+            playBlocked={mpvMissing ? "mpv was not found (Settings › Tools)" : null}
             error={library.error ?? jobs.actionError}
             back={back}
             // Links out of the tab lead back to it (D80 addendum).
@@ -809,11 +810,7 @@ export default function App() {
               analysing={analysing}
               actions={fileActions}
               history={library.history}
-              playBlocked={
-                tools.status === null || tools.status.mpv.state.kind === "found"
-                  ? null
-                  : "mpv was not found"
-              }
+              playBlocked={mpvMissing ? "mpv was not found" : null}
               reveal={reveal !== null && reveal.path === selected?.path ? reveal.track : null}
               onRevealed={clearReveal}
             />

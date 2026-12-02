@@ -161,23 +161,16 @@ export function ToolsPanel({
       {status?.packages.map((pkg) => (
         <PackageCard key={pkg.package} pkg={pkg} {...jobActions} />
       ))}
-      {status &&
-        (
-          [
-            ["7zip", status.sevenZip],
-            ["mpv", status.mpv],
-          ] as const
-        ).map(([id, tool]) => (
-          <section
-            key={id}
-            id={toolCard(id)}
-            aria-label={tool.displayName}
-            className={cn("flex flex-col gap-2 rounded-lg border bg-card p-4", CARD_LINK)}
-          >
-            <h3 className="text-sm font-semibold">{tool.displayName}</h3>
-            <OptionalToolCard tool={tool} />
-          </section>
-        ))}
+      {status && (
+        <section
+          id={toolCard("7zip")}
+          aria-label={status.sevenZip.displayName}
+          className={cn("flex flex-col gap-2 rounded-lg border bg-card p-4", CARD_LINK)}
+        >
+          <h3 className="text-sm font-semibold">{status.sevenZip.displayName}</h3>
+          <OptionalToolCard tool={status.sevenZip} />
+        </section>
+      )}
     </section>
   );
 }
@@ -371,8 +364,8 @@ function InstallArea({
 }
 
 /**
- * An optional program, 7-Zip (D61) or mpv (D64): Muxo does not install it; missing it is no
- * fault, so it says "Not installed" and where to get it, without a warning.
+ * An optional program Muxo does not install, 7-Zip (D61; mpv is a package since D115): missing
+ * it is no fault, so it says "Not installed" and where to get it, without a warning.
  */
 export function OptionalToolCard({ tool }: { tool: OptionalToolStatus_Serialize }) {
   return (
