@@ -286,6 +286,9 @@ fn needs_silero(choice: &str) -> bool {
     choice == SILERO_VAD || FUSED_VADS.iter().any(|(value, _)| *value == choice)
 }
 
+/// ffsubsync's largest shift in seconds by default.
+const FFSUBSYNC_MAX_OFFSET: f64 = 120.0;
+
 fn ffsubsync_options() -> Vec<EngineOption> {
     let mut vads = vec![
         OptionChoice {
@@ -322,11 +325,12 @@ fn ffsubsync_options() -> Vec<EngineOption> {
             "maxOffset",
             "Largest shift (s)",
             Some("Shifts beyond this are not considered."),
+            // 120, not ffsubsync's 60 (D119): a subtitle 90 s off was only found with more.
             OptionKind::Number {
                 min: 1.0,
                 max: 3600.0,
                 step: 1.0,
-                default: 60.0,
+                default: FFSUBSYNC_MAX_OFFSET,
             },
         ),
         option(
@@ -338,8 +342,12 @@ fn ffsubsync_options() -> Vec<EngineOption> {
         option(
             "fineFps",
             "Fine frame rate search",
-            Some("Searches the frame rate ratio more finely (golden-section search); slower."),
-            OptionKind::Toggle { default: false },
+            Some(
+                "Searches the frame rate ratio more finely (golden-section search), so it also \
+                 finds a drift that is no common frame rate change; a little slower.",
+            ),
+            // On by default (D119): same result on every other case, the odd drift right.
+            OptionKind::Toggle { default: true },
         ),
         option(
             "splitPenalty",
@@ -377,12 +385,13 @@ fn ffsubsync_command(
         "--vad".into(),
         vad.into(),
         "--max-offset-seconds".into(),
-        whole(values, "maxOffset", 60.0),
+        whole(values, "maxOffset", FFSUBSYNC_MAX_OFFSET),
     ];
     if values.get("guessFps") == Some(&OptionValue::Toggle(false)) {
         args.push("--no-fix-framerate".into());
     }
-    if values.get("fineFps") == Some(&OptionValue::Toggle(true)) {
+    // On unless switched off, as its default (D119).
+    if values.get("fineFps") != Some(&OptionValue::Toggle(false)) {
         args.push("--gss".into());
     }
     // Without the flag ffsubsync uses one shift for all cues; 0 stands for that.
@@ -707,7 +716,8 @@ impl Default for SyncSettings {
     fn default() -> Self {
         SyncSettings {
             engine: ENGINES[0].id.to_owned(),
-            reject_implausible: true,
+            // Off by default (D119): with the full mix it only threw away good results.
+            reject_implausible: false,
             options: BTreeMap::new(),
             silero: false,
             visual_lines: VisualLines::default(),
@@ -1360,6 +1370,22 @@ mod tests {
     }
 
     #[test]
+    fn defaults_follow_the_sync_bench() {
+        // D119: the check off, ffsubsync with a largest shift of 120 s and the fine search on.
+        assert!(!SyncSettings::default().reject_implausible);
+        let saved_before: SyncSettings = serde_json::from_str(r#"{"engine":"alass"}"#).unwrap();
+        assert!(!saved_before.reject_implausible);
+        let values = resolved_values(engine("ffsubsync").unwrap(), None);
+        assert_eq!(values.get("maxOffset"), Some(&OptionValue::Number(120.0)));
+        assert_eq!(values.get("fineFps"), Some(&OptionValue::Toggle(true)));
+        assert_eq!(
+            values.get("vad"),
+            Some(&OptionValue::Choice("webrtc".to_owned()))
+        );
+        assert_eq!(values.get("splitPenalty"), Some(&OptionValue::Number(0.0)));
+    }
+
+    #[test]
     fn alass_split_penalty_below_3_falls_back_to_the_default() {
         let alass = engine("alass").unwrap();
         for (stored_penalty, expected) in [(0.0, 7.0), (1.0, 7.0), (2.0, 7.0), (3.0, 3.0)] {
@@ -1608,7 +1634,8 @@ mod tests {
                 "--vad".to_owned(),
                 "webrtc".to_owned(),
                 "--max-offset-seconds".to_owned(),
-                "60".to_owned(),
+                "120".to_owned(),
+                "--gss".to_owned(),
             ]
         );
         assert!(
@@ -1619,11 +1646,11 @@ mod tests {
         );
         values.insert("vad".to_owned(), OptionValue::Choice("auditok".to_owned()));
         values.insert("guessFps".to_owned(), OptionValue::Toggle(false));
-        values.insert("fineFps".to_owned(), OptionValue::Toggle(true));
+        values.insert("fineFps".to_owned(), OptionValue::Toggle(false));
         let args = args_of(&(ffsubsync.command)(&input, &values).unwrap());
         assert!(args.contains(&"auditok".to_owned()));
         assert!(args.contains(&"--no-fix-framerate".to_owned()));
-        assert!(args.contains(&"--gss".to_owned()));
+        assert!(!args.contains(&"--gss".to_owned()));
         // A split penalty above 0 splits; 0 (the default, checked above) adds nothing.
         values.insert("splitPenalty".to_owned(), OptionValue::Number(8.0));
         let args = args_of(&(ffsubsync.command)(&input, &values).unwrap());

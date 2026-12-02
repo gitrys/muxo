@@ -158,7 +158,7 @@ export function SyncSettings({
           name="Reject implausible sync"
           hint="For every engine. Keeps the subtitle as it was when the cues moved by very different amounts. A sync that splits on purpose (e.g. a missing ad break) is refused too; turn this off for such files."
           disabled={settings.busy}
-          onReset={current.rejectImplausible ? null : () => save({ ...current, rejectImplausible: true })}
+          onReset={current.rejectImplausible ? () => save({ ...current, rejectImplausible: false }) : null}
         >
           <Switch
             checked={current.rejectImplausible}
