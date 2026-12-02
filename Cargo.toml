@@ -16,8 +16,8 @@ specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 # No panic paths in production code (D20). Tests may use them (clippy.toml); a genuine exception
 # needs #[expect(clippy::..., reason = "...")].
 [workspace.lints.rust]
-# "deny", so the few places in core/src/platform.rs for mpv's child window (D109) can allow it
-# with a reason; everywhere else it stays an error.
+# "deny", so the few places in core/src/platform.rs for mpv's child window (D109) and the share
+# of a mapped drive (D113) can allow it with a reason; everywhere else it stays an error.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

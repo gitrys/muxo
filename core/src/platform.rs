@@ -974,15 +974,60 @@ pub fn drive_letter(path: &Path) -> Option<char> {
     }
 }
 
-/// The computer that holds `path`, by the path alone (D112): on Windows "server" for
-/// `\\server\share\…`, also behind `\\?\UNC\`. `None` for a local drive, on Linux (a network
-/// share there is a mount point, its server is not in the path) and for anything else.
+/// The computer that holds `path`, without asking it (D112): on Windows "server" for
+/// `\\server\share\…`, also behind `\\?\UNC\`, and for a mapped drive letter (`Z:\…`) the server
+/// of its share (D113). `None` for a local drive, on Linux (a network share there is a mount
+/// point, its server is not in the path) and for anything else.
 pub fn network_host(path: &Path) -> Option<String> {
-    if cfg!(windows) {
-        unc_host(&path.to_string_lossy())
-    } else {
-        None
+    if !cfg!(windows) {
+        return None;
     }
+    if let Some(host) = unc_host(&path.to_string_lossy()) {
+        return Some(host);
+    }
+    unc_host(&mapped_share(drive_letter(path)?)?)
+}
+
+/// The share a mapped drive letter stands for (D113), e.g. 'Z' → `\\server\share`, also while it
+/// is not connected (a remembered mapping whose server is off). `None` for a local drive and for
+/// anything Windows does not list as a network connection. Asks only Windows' own list of
+/// connections, never the server, so it answers at once.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 has no safe way to read the share of a mapped drive, and PowerShell may hang on \
+              a drive whose server is off; the call gets a static-length string and a buffer \
+              with its length (D113)"
+)]
+pub fn mapped_share(letter: char) -> Option<String> {
+    use windows_sys::Win32::Foundation::{ERROR_CONNECTION_UNAVAIL, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    if !letter.is_ascii_alphabetic() {
+        return None;
+    }
+    let local: Vec<u16> = format!("{letter}:\0").encode_utf16().collect();
+    // Far more than a share name needs; a longer one fails with ERROR_MORE_DATA and counts as
+    // unknown.
+    let mut remote = vec![0u16; 1024];
+    let mut length = u32::try_from(remote.len()).ok()?;
+    // SAFETY: `local` is a NUL-terminated UTF-16 string that lives through the call. `remote` is a
+    // buffer of `length` UTF-16 units that lives through the call; Windows writes at most
+    // `length` units into it and says ERROR_MORE_DATA otherwise. `length` is a valid u32 that
+    // Windows may overwrite.
+    let result = unsafe { WNetGetConnectionW(local.as_ptr(), remote.as_mut_ptr(), &mut length) };
+    // ERROR_CONNECTION_UNAVAIL: a remembered mapping that is not connected now, with its share.
+    if result != NO_ERROR && result != ERROR_CONNECTION_UNAVAIL {
+        return None;
+    }
+    let end = remote.iter().position(|c| *c == 0).unwrap_or(remote.len());
+    let share = String::from_utf16(remote.get(..end)?).ok()?;
+    (!share.is_empty()).then_some(share)
+}
+
+/// Not under Linux: no drive letters there.
+#[cfg(not(windows))]
+pub fn mapped_share(_letter: char) -> Option<String> {
+    None
 }
 
 /// The server of a UNC path in `text` (see [`network_host`]), on any system for the tests.
@@ -1282,6 +1327,44 @@ mod tests {
         let expected = cfg!(windows).then(|| "nas".to_owned());
         assert_eq!(network_host(Path::new(r"\\nas\films")), expected);
         assert_eq!(network_host(&std::env::temp_dir()), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_drive_names_its_share_as_windows_lists_it() {
+        // Asks the system for real (D113): each drive PowerShell lists with a network root must
+        // give that share. Without mapped drives only the local cases are checked.
+        let listed = run(
+            Path::new("powershell.exe"),
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r"Get-PSDrive -PSProvider FileSystem | Where-Object { $_.DisplayRoot -like '\\*' } | ForEach-Object { $_.Name + '=' + $_.DisplayRoot }",
+            ],
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        for line in String::from_utf8_lossy(&listed.stdout).lines() {
+            let Some((name, root)) = line.trim().split_once('=') else {
+                continue;
+            };
+            let letter = name.chars().next().unwrap();
+            assert_eq!(
+                mapped_share(letter).map(|s| s.to_lowercase()),
+                Some(root.to_lowercase()),
+                "{letter}:"
+            );
+            assert_eq!(
+                network_host(Path::new(&format!(r"{letter}:\films"))),
+                unc_host(root),
+                "{letter}:"
+            );
+        }
+        let local = drive_letter(&std::env::temp_dir()).unwrap();
+        assert_eq!(mapped_share(local), None);
+        assert_eq!(network_host(&std::env::temp_dir()), None);
+        assert_eq!(mapped_share('1'), None);
     }
 
     #[test]
