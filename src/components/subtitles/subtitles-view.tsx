@@ -57,6 +57,7 @@ import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
 import { messageOf, unwrap } from "@/lib/backend";
 import { DROP_FRAME } from "@/lib/drop-plan";
+import { countSuffix } from "@/lib/file-menu";
 import {
   batchCounts,
   batchRows,
@@ -65,14 +66,22 @@ import {
   isActiveJob,
   keysBetween,
   latestJobs,
+  menuTargets,
+  multiMenu,
   neighbour,
   NO_VIDEO_SYNC,
   processTargets,
+  removable,
+  removeQuestion,
+  restoreBlocked,
+  retryableJob,
   rowAudio,
   rowStatus,
+  subtitleRef,
   type BatchRow,
   type EditorTab,
   type RowIntent,
+  type SubtitleRef,
 } from "@/lib/subtitle-batch";
 import { audioChoices } from "@/lib/subtitle-sync";
 import { showToast } from "@/lib/toasts";
@@ -163,14 +172,13 @@ export type SubtitlesViewActions = {
   showInMain: (path: string, trackId: number) => void;
   /** The folder of Muxo's working copies of the video's added subtitles (D96). */
   openWorkingFolder: (path: string) => void;
-  remove: (path: string, trackId: number) => void;
-  /** Takes a subtitle without a video from the list (D116); its file stays. */
-  removeLoose: (path: string) => void;
+  /** Takes subtitles from their video, or from the list when without one (D116); their files stay. */
+  remove: (subtitles: SubtitleRef[]) => void;
   /** Shows the file the processing saved for a subtitle without a video (D116). */
   revealSaved: (path: string) => void;
-  /** Puts the subtitle back as it was added (D103). */
-  restore: (path: string, trackId: number) => void;
-  retry: (jobId: number) => void;
+  /** Puts the subtitles back as they were added (D103). */
+  restore: (subtitles: SubtitleRef[]) => void;
+  retry: (jobIds: number[]) => void;
   /** Settings › Subtitle files as a whole. */
   openSettings: () => void;
   /** The HI rules in Settings › Subtitle files. */
@@ -339,7 +347,8 @@ export function SubtitlesView({
   const add = (folder: boolean) =>
     void batch.pick(folder).then((found) => found !== null && found.length > 0 && actions.assign(found));
 
-  const [removing, setRemoving] = useState<BatchRow | null>(null);
+  // The rows the remove question is about (one, or several from the menu, D117).
+  const [removing, setRemoving] = useState<BatchRow[] | null>(null);
   const shownError =
     batch.error ??
     error ??
@@ -483,21 +492,13 @@ export function SubtitlesView({
   );
 
   /** Why "Restore original" (D103) cannot run on `row` now; null when it can. */
-  const restoreBlockedOf = (row: BatchRow): string | null => {
-    const job = statusOf(row.key).job;
-    return job !== null && isActiveJob(job)
-      ? "Wait for the running sync or processing, or cancel it."
-      : isLocked(row.path)
-        ? "The video waits for or is in a remux."
-        : row.restoreBlocked;
-  };
+  const restoreBlockedOf = (row: BatchRow): string | null =>
+    restoreBlocked(row, latest.get(row.key), isLocked(row.path));
 
   /** What "⋯" and a right-click on a row offer, from one list (D94); in the editor without "Adjust timing…". */
   const rowMenu = (row: BatchRow, inEditor = false): MenuEntry[] => {
-    const status = statusOf(row.key);
-    const job = status.job;
-    const busyRow = job !== null && isActiveJob(job);
-    const retryable = job !== null && ["failed", "cancelled", "interrupted"].includes(job.state);
+    const job = latest.get(row.key);
+    const retryable = retryableJob(job);
     // Without a video (D116) there is nothing to play it with and no file in Main.
     const noVideo = row.videoName === null;
     const play: MenuEntry[] = noVideo
@@ -543,7 +544,7 @@ export function SubtitlesView({
         label: "Restore original",
         icon: Undo2,
         blocked: restoreBlockedOf(row),
-        onSelect: () => actions.restore(row.path, row.trackId),
+        onSelect: () => actions.restore([subtitleRef(row)]),
       },
       ...(inEditor
         ? []
@@ -577,8 +578,8 @@ export function SubtitlesView({
         icon: FolderOpen,
         onSelect: () => actions.openWorkingFolder(row.path),
       },
-      ...(retryable && job !== null
-        ? [{ kind: "item" as const, key: "retry", label: "Retry", icon: RotateCcw, onSelect: () => actions.retry(job.id) }]
+      ...(retryable !== null
+        ? [{ kind: "item" as const, key: "retry", label: "Retry", icon: RotateCcw, onSelect: () => actions.retry([retryable.id]) }]
         : []),
       { kind: "separator", key: "end" },
       {
@@ -587,16 +588,57 @@ export function SubtitlesView({
         label: noVideo ? "Remove from the list…" : "Remove from the video…",
         icon: Trash2,
         destructive: true,
-        disabled: busyRow || isLocked(row.path),
-        onSelect: () => setRemoving(row),
+        disabled: !removable(job, isLocked(row.path)),
+        onSelect: () => setRemoving([row]),
       },
     ];
   };
 
-  // A right-click on a row makes it current, as a click does, and opens the row's menu; elsewhere
-  // in the table no menu opens (D94).
+  /**
+   * What a right-click offers for several selected rows (D117): the entries that work on many at
+   * once, each on the rows it can (the count says how many). Playing, previews, the editor and
+   * folders are for one subtitle and stay in the menu of one row.
+   */
+  const multiRowMenu = (targets: BatchRow[]): MenuEntry[] => {
+    const menu = multiMenu(targets, latest, isLocked);
+    return [
+      {
+        kind: "item",
+        key: "restore",
+        label: `Restore original${countSuffix(menu.restore.length)}`,
+        icon: Undo2,
+        blocked: menu.restore.length === 0 ? "None of these subtitles can be restored now." : null,
+        onSelect: () => actions.restore(menu.restore.map(subtitleRef)),
+      },
+      ...(menu.retry.length > 0
+        ? [
+            {
+              kind: "item" as const,
+              key: "retry",
+              label: `Retry${countSuffix(menu.retry.length)}`,
+              icon: RotateCcw,
+              onSelect: () => actions.retry(menu.retry),
+            },
+          ]
+        : []),
+      { kind: "separator", key: "end" },
+      {
+        kind: "item",
+        key: "remove",
+        label: `Remove…${countSuffix(menu.remove.length)}`,
+        icon: Trash2,
+        destructive: true,
+        blocked: menu.remove.length === 0 ? "They are being processed, or their videos wait for or are in a remux." : null,
+        onSelect: () => setRemoving(menu.remove),
+      },
+    ];
+  };
+
+  // A right-click on a row opens the row's menu, or the menu of the selection when the row is part
+  // of one (D117); elsewhere in the table no menu opens (D94).
   const [menuKey, setMenuKey] = useState<string | null>(null);
-  const menuRow = rows.find((r) => r.key === menuKey) ?? null;
+  const menuRows = menuKey === null ? [] : menuTargets(rows, selected, menuKey);
+  const [menuRow] = menuRows;
   function onRowMenu(event: MouseEvent) {
     const key = (event.target as Element).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
     if (key === undefined) {
@@ -643,7 +685,7 @@ export function SubtitlesView({
           onChange: (id) => setIntent([cuesRow.key], { audio: id }),
         }}
         restoreBlocked={restoreBlockedOf(cuesRow)}
-        onRestore={() => actions.restore(cuesRow.path, cuesRow.trackId)}
+        onRestore={() => actions.restore([subtitleRef(cuesRow)])}
         menu={rowMenu(cuesRow, true)}
         hi={{
           rules: hiRuleCount.count === null ? null : `${hiRuleCount.count.active} of ${hiRuleCount.count.total} on`,
@@ -1007,9 +1049,9 @@ Last saved: ${row.savedTo}`}`}
               </div>
             </ContextMenuTrigger>
             {/* A row that left the list while the menu was open gets no actions. */}
-            {menuRow !== null && (
+            {menuRow !== undefined && (
               <ContextMenuContent className="min-w-52">
-                <ContextMenuEntries entries={rowMenu(menuRow)} />
+                <ContextMenuEntries entries={menuRows.length > 1 ? multiRowMenu(menuRows) : rowMenu(menuRow)} />
               </ContextMenuContent>
             )}
           </ContextMenu>
@@ -1074,36 +1116,59 @@ Last saved: ${row.savedTo}`}`}
         />
       )}
 
-      {removing !== null && (
-        <Dialog open onOpenChange={(open) => !open && setRemoving(null)}>
-          <DialogContent className="flex w-[30rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
-            <div className="flex flex-col gap-2 pr-8">
-              <DialogTitle>Remove {removing.fileName}?</DialogTitle>
-              <DialogDescription>
-                {removing.videoName === null
-                  ? "It leaves the list. Muxo's copy goes, with any HI removal done on it; your own file and a result saved next to it stay as they are."
-                  : `It is no longer added to ${removing.videoName}. Muxo's copy goes, with any HI removal or sync done on it; your own file stays as it is.`}
-              </DialogDescription>
-            </div>
-            <div className="mt-1 flex items-center justify-end gap-2">
-              <Button size="sm" variant="outline" autoFocus onClick={() => setRemoving(null)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => {
-                  if (removing.videoName === null) actions.removeLoose(removing.path);
-                  else actions.remove(removing.path, removing.trackId);
-                  setRemoving(null);
-                }}
-              >
-                Remove
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
+      {removing !== null && <RemoveDialog rows={removing} onConfirm={actions.remove} onClose={() => setRemoving(null)} />}
     </section>
+  );
+}
+
+/** How many subtitle names the remove question lists before "and N more" (D117). */
+const MAX_NAMES = 8;
+
+/** Asks before subtitles leave their video or the list (D116, D117). */
+function RemoveDialog({
+  rows,
+  onConfirm,
+  onClose,
+}: {
+  rows: BatchRow[];
+  onConfirm: (subtitles: SubtitleRef[]) => void;
+  onClose: () => void;
+}) {
+  const question = removeQuestion(rows);
+  const shown = rows.length > 1 ? rows.slice(0, MAX_NAMES) : [];
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex w-[30rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
+        <div className="flex flex-col gap-2 pr-8">
+          <DialogTitle>{question.title}</DialogTitle>
+          <DialogDescription>{question.description}</DialogDescription>
+        </div>
+        {shown.length > 0 && (
+          <ul className="flex flex-col gap-0.5 text-xs">
+            {shown.map((row) => (
+              <li key={row.key} className="truncate" title={row.fileName}>
+                {row.fileName}
+              </li>
+            ))}
+            {rows.length > shown.length && <li className="text-muted-foreground">and {rows.length - shown.length} more</li>}
+          </ul>
+        )}
+        <div className="mt-1 flex items-center justify-end gap-2">
+          <Button size="sm" variant="outline" autoFocus onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => {
+              onConfirm(rows.map(subtitleRef));
+              onClose();
+            }}
+          >
+            {rows.length === 1 ? "Remove" : `Remove ${rows.length}`}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

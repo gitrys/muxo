@@ -23,3 +23,25 @@ export async function unwrap<T>(call: () => Promise<Outcome<T>>, failed: string)
 export function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/**
+ * Runs `call` for each item, one after the other (D117), so one failure does not hide another:
+ * the items that went through and those that did not, each with the message `unwrap` gives.
+ */
+export async function inTurn<I, T>(
+  items: readonly I[],
+  call: (item: I) => Promise<Outcome<T>>,
+  failed: string,
+): Promise<{ done: I[]; failed: { item: I; message: string }[] }> {
+  const done: I[] = [];
+  const failures: { item: I; message: string }[] = [];
+  for (const item of items) {
+    try {
+      await unwrap(() => call(item), failed);
+      done.push(item);
+    } catch (e: unknown) {
+      failures.push({ item, message: messageOf(e) });
+    }
+  }
+  return { done, failed: failures };
+}

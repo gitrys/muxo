@@ -1770,3 +1770,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Tests `core/tests/loose.rs`: Tabelle angelegt; Kopie, Neustart, nicht doppelt, Entfernen ohne die Datei des Nutzers; Speichern neben der Datei ohne fremde zu überschreiben, eigene ersetzen, Restore; saubere Datei speichert auch beim zweiten Lauf nichts (Gegenprobe mit dem alten „immer geändert“: schlägt fehl); Sync abgelehnt; Aufräumen behält gelistete Kopien.
   - Frontend-Tests `src/lib/subtitle-batch.test.ts` (Zeilen ohne Video, Sync-Sperre, Aufteilen der Wahl im Dialog, nur SRT). Dialog, Menüs und Editor prüft der Nutzer in der App (`docs/e2e-pending.md`).
   - Später: einen losen Untertitel nachträglich einem Video zuordnen (Verarbeitetes mitnehmen), „Shift“ ohne mpv, andere Formate als SRT.
+
+## D117 – Rechtsklick auf mehrere ausgewählte Untertitel (Wunsch des Nutzers)
+
+*2026-12-02*
+
+- **Anlass:** Im Untertitel-Tab galt das Rechtsklickmenü immer nur der angeklickten Zeile, auch wenn mehrere Untertitel ausgewählt waren. Der Nutzer will, dass die angebotenen Einträge dann für alle ausgewählten gelten, soweit sie passen.
+- **Entscheidung:**
+  - **Ziel des Menüs** wie in der Dateiliste (D52): Gehört die angeklickte Zeile zu einer Auswahl aus zwei oder mehr Zeilen, gilt das Menü der Auswahl (in Zeilenreihenfolge), sonst nur der Zeile (`menuTargets`). Anders als in der Dateiliste bleibt die Auswahl beim Rechtsklick auf eine andere Zeile unverändert: Die Häkchen bestimmen auch, was „Process … selected“ verarbeitet.
+  - **Einträge für mehrere:** „Restore original“, „Retry“ (nur wenn mindestens ein Job wiederholbar ist) und „Remove…“, jeweils für die Zeilen, bei denen es geht, mit Anzahl („(3)“, `countSuffix`); geht es bei keiner, ist der Eintrag mit Grund gesperrt (`multiMenu`). Die Prüfungen sind dieselben wie im Menü einer Zeile (`restoreBlocked`, `retryableJob`, `removable` in `subtitle-batch.ts`).
+  - **Nur für einen Untertitel** und deshalb im Mehrfachmenü nicht angeboten: „Play in mpv“, „Show saved file“, „Preview HI removal…“, „Adjust timing…“, „Show in Main“, „Open working folder“; sie öffnen einen Player, Dialog, Editor oder Ordner für genau einen.
+  - **Remove:** eine Rückfrage für alle (`removeQuestion`) mit bis zu 8 Namen und „and N more“; der Text unterscheidet mit Video, ohne Video (D116) und gemischt.
+  - **Ausführung:** nacheinander, nicht gleichzeitig (`inTurn` in `backend.ts`), damit sich Aufrufe nicht überholen und kein Fehler einen anderen überdeckt; alle Fehler in einer Meldung („Removing failed for 2 of 3 subtitles: …“), bei einem Untertitel die Meldung wie bisher. „Restore original“ meldet die Zahl der wiederhergestellten.
+  - „⋯“ einer Zeile und das Menü im Editor gelten weiter nur dieser Zeile.
+- **Nicht gewählt:** neue Backend-Commands für Listen (die Einzel-Commands reichen, die Reihenfolge regelt das Fenster); Mehrfachmenü auch auf „⋯“ (der Knopf gehört sichtbar zu einer Zeile).
+- **Folgen:** Tests in `src/lib/subtitle-batch.test.ts` (Ziele, welche Zeilen je Eintrag, Rückfragetext), `src/lib/backend.test.ts` (`inTurn`: nacheinander, alle Fehler) und `src/hooks/use-library.test.ts` (Fehler- und Erfolgstexte). Das Menü selbst prüft der Nutzer in der App (`docs/e2e-pending.md`).

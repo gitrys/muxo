@@ -15,6 +15,8 @@ import {
 import { mergeAdded } from "@/lib/season-subtitles";
 import { describeStepped, type HistoryAction } from "@/lib/history";
 import { describeApplied } from "@/lib/same-tracks";
+import { inTurn } from "@/lib/backend";
+import type { SubtitleRef } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 
 const EMPTY: LibrarySnapshot_Serialize = {
@@ -60,6 +62,22 @@ export function describeSubtitlesAdded(result: AddSubtitlesResult): string {
     parts.push(`Not added: ${list}`);
   }
   return parts.length === 0 ? "No subtitles added." : parts.join(" ");
+}
+
+/**
+ * What failed of an action on `total` subtitles (D117): for one subtitle its message alone, as
+ * before; else "Removing failed for 2 of 3 subtitles: a.srt (reason); b.srt (reason)".
+ */
+export function describeFailed(action: string, failed: { item: SubtitleRef; message: string }[], total: number): string {
+  const first = failed[0];
+  if (total === 1 && first !== undefined) return first.message;
+  const list = failed.map((f) => `${f.item.name} (${f.message})`).join("; ");
+  return `${action} failed for ${failed.length} of ${plural(total, "subtitle", "subtitles")}: ${list}`;
+}
+
+/** The note after "Restore original" put `n` subtitles back (D103, D117). */
+export function describeRestored(n: number): string {
+  return n === 1 ? "Restored the subtitle as it was added." : `Restored ${n} subtitles as they were added.`;
 }
 
 function fileName(path: string): string {
@@ -466,15 +484,18 @@ export function useLibrary() {
     }
   }, []);
 
-  /** Takes a subtitle without a video from the Subtitles tab (D116); Muxo's copy goes, the files on disk stay. */
-  const removeLooseSubtitle = useCallback(async (path: string) => {
+  /**
+   * Takes subtitles from the Subtitles tab, one after the other (D117): from their video, or from
+   * the list when without a video (D116). Muxo's copies go, the files on disk stay.
+   */
+  const removeSubtitles = useCallback(async (subtitles: SubtitleRef[]) => {
     setError(null);
-    try {
-      const result = await commands.removeLooseSubtitle(path);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Removing the subtitle failed: ${String(e)}`);
-    }
+    const { failed } = await inTurn(
+      subtitles,
+      (s) => (s.withoutVideo ? commands.removeLooseSubtitle(s.path) : commands.removeSubtitle(s.path, s.trackId)),
+      "Removing the subtitle failed",
+    );
+    if (failed.length > 0) setError(describeFailed("Removing", failed, subtitles.length));
   }, []);
 
   /** Shows the file the processing saved for a subtitle without a video (D116). */
@@ -498,6 +519,18 @@ export function useLibrary() {
     } catch (e: unknown) {
       setError(`Restoring the subtitle failed: ${String(e)}`);
     }
+  }, []);
+
+  /** "Restore original" (D103) for several subtitles of the Subtitles tab, one after the other (D117). */
+  const restoreSubtitles = useCallback(async (subtitles: SubtitleRef[]) => {
+    setError(null);
+    const { done, failed } = await inTurn(
+      subtitles,
+      (s) => commands.restoreSubtitle(s.path, s.trackId),
+      "Restoring the subtitle failed",
+    );
+    if (failed.length > 0) setError(describeFailed("Restoring", failed, subtitles.length));
+    if (done.length > 0) showToast(describeRestored(done.length), "info");
   }, []);
 
   const revealFile = useCallback(async (path: string) => {
@@ -566,9 +599,10 @@ export function useLibrary() {
     pickSubtitleFiles,
     addSubtitlesToEpisodes,
     removeSubtitle,
-    removeLooseSubtitle,
+    removeSubtitles,
     revealLooseSaved,
     restoreSubtitle,
+    restoreSubtitles,
   };
 }
 

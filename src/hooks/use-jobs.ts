@@ -6,6 +6,7 @@ import {
   type JobsSnapshot_Serialize,
   type ToolPackage,
 } from "@/bindings";
+import { inTurn } from "@/lib/backend";
 
 type CommandResult = { status: "ok" } | { status: "error"; error: AppError };
 
@@ -74,6 +75,18 @@ export function useJobs() {
   );
   const cancelJob = useCallback((id: number) => send(() => commands.cancelJob(id)), [send]);
   const retryJob = useCallback((id: number) => send(() => commands.retryJob(id)), [send]);
+  /** Several jobs again, one after the other (D117); every refusal is named. */
+  const retryJobs = useCallback(async (ids: number[]) => {
+    setActionError(null);
+    const { failed } = await inTurn(ids, (id) => commands.retryJob(id), "The request could not be sent");
+    const first = failed[0];
+    if (first === undefined) return;
+    setActionError(
+      ids.length === 1
+        ? first.message
+        : `Retry failed for ${failed.length} of ${ids.length}: ${failed.map((f) => f.message).join("; ")}`,
+    );
+  }, []);
 
   return {
     jobs: snapshot?.jobs ?? [],
@@ -83,5 +96,6 @@ export function useJobs() {
     updateTool,
     cancelJob,
     retryJob,
+    retryJobs,
   };
 }

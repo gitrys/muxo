@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { messageOf, unwrap } from "./backend";
+import { inTurn, messageOf, unwrap } from "./backend";
 
 describe("unwrap", () => {
   it("gives the data of a command that worked", async () => {
@@ -22,5 +22,26 @@ describe("messageOf", () => {
   it("reads errors and anything else", () => {
     expect(messageOf(new Error("gone"))).toBe("gone");
     expect(messageOf("plain")).toBe("plain");
+  });
+});
+
+describe("inTurn", () => {
+  it("calls one after the other and keeps every failure (D117)", async () => {
+    const order: string[] = [];
+    const call = async (item: string) => {
+      order.push(`start ${item}`);
+      await Promise.resolve();
+      order.push(`end ${item}`);
+      if (item === "b") return { status: "error" as const, error: { message: "b is busy." } };
+      if (item === "c") throw new Error("no window");
+      return { status: "ok" as const, data: null };
+    };
+    const result = await inTurn(["a", "b", "c", "d"], call, "Removing failed");
+    expect(order).toEqual(["start a", "end a", "start b", "end b", "start c", "end c", "start d", "end d"]);
+    expect(result.done).toEqual(["a", "d"]);
+    expect(result.failed).toEqual([
+      { item: "b", message: "b is busy." },
+      { item: "c", message: "Removing failed: Error: no window" },
+    ]);
   });
 });

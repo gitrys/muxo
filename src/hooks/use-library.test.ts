@@ -74,3 +74,28 @@ describe("describeSubtitlesAdded", () => {
     expect(describeSubtitlesAdded({ added: 0, failed: [] })).toBe("No subtitles added.");
   });
 });
+
+describe("actions on several subtitles (D117)", () => {
+  const ref = (name: string) => ({ path: `/v/${name}.mkv`, trackId: 1000, name, withoutVideo: false });
+
+  it("names every failure, or for one subtitle its message alone", async () => {
+    const { describeFailed } = await import("./use-library");
+    expect(describeFailed("Removing", [{ item: ref("a.srt"), message: "It is busy." }], 1)).toBe("It is busy.");
+    expect(
+      describeFailed(
+        "Removing",
+        [
+          { item: ref("a.srt"), message: "It is busy." },
+          { item: ref("b.srt"), message: "Gone." },
+        ],
+        3,
+      ),
+    ).toBe("Removing failed for 2 of 3 subtitles: a.srt (It is busy.); b.srt (Gone.)");
+  });
+
+  it("says how many were restored", async () => {
+    const { describeRestored } = await import("./use-library");
+    expect(describeRestored(1)).toBe("Restored the subtitle as it was added.");
+    expect(describeRestored(3)).toBe("Restored 3 subtitles as they were added.");
+  });
+});

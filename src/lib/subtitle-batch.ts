@@ -174,6 +174,84 @@ export function processTargets(
   });
 }
 
+/**
+ * The rows a right-click on the row `key` acts on (D117): the selection, in row order, when the row
+ * is part of one of two or more rows, else just that row. The selection stays as it is: it also
+ * decides what "Process" works on.
+ */
+export function menuTargets(rows: BatchRow[], selected: ReadonlySet<string>, key: string): BatchRow[] {
+  if (selected.size > 1 && selected.has(key)) return rows.filter((row) => selected.has(row.key));
+  return rows.filter((row) => row.key === key);
+}
+
+const BUSY = "Wait for the running sync or processing, or cancel it.";
+const LOCKED = "The video waits for or is in a remux.";
+
+/** Why "Restore original" (D103) cannot run on the row now; null when it can. */
+export function restoreBlocked(row: BatchRow, job: Job_Serialize | undefined, locked: boolean): string | null {
+  return job !== undefined && isActiveJob(job) ? BUSY : locked ? LOCKED : row.restoreBlocked;
+}
+
+/** The row's newest job when "Retry" can run it again, else null. */
+export function retryableJob(job: Job_Serialize | undefined): Job_Serialize | null {
+  return job !== undefined && ["failed", "cancelled", "interrupted"].includes(job.state) ? job : null;
+}
+
+/** The row can be removed: nothing of it waits or runs, and its video is not in a remux. */
+export function removable(job: Job_Serialize | undefined, locked: boolean): boolean {
+  return !(job !== undefined && isActiveJob(job)) && !locked;
+}
+
+/** A subtitle of the tab for an action on one or several at once (D117). */
+export type SubtitleRef = { path: string; trackId: number; name: string; withoutVideo: boolean };
+
+export function subtitleRef(row: BatchRow): SubtitleRef {
+  return { path: row.path, trackId: row.trackId, name: row.fileName, withoutVideo: row.videoName === null };
+}
+
+/** What the menu of several rows (D117) can do, each with the rows or jobs it applies to. */
+export type MultiMenu = { restore: BatchRow[]; retry: number[]; remove: BatchRow[] };
+
+export function multiMenu(
+  targets: BatchRow[],
+  latest: ReadonlyMap<string, Job_Serialize>,
+  isLocked: (path: string) => boolean,
+): MultiMenu {
+  const jobOf = (row: BatchRow) => latest.get(row.key);
+  return {
+    restore: targets.filter((row) => restoreBlocked(row, jobOf(row), isLocked(row.path)) === null),
+    retry: targets.flatMap((row) => {
+      const job = retryableJob(jobOf(row));
+      return job === null ? [] : [job.id];
+    }),
+    remove: targets.filter((row) => removable(jobOf(row), isLocked(row.path))),
+  };
+}
+
+/** The title and text of the question before removing `rows` from the tab (D116, D117). */
+export function removeQuestion(rows: BatchRow[]): { title: string; description: string } {
+  const loose = rows.filter((row) => row.videoName === null).length;
+  const first = rows[0];
+  if (rows.length === 1 && first !== undefined) {
+    return {
+      title: `Remove ${first.fileName}?`,
+      description:
+        first.videoName === null
+          ? "It leaves the list. Muxo's copy goes, with any HI removal done on it; your own file and a result saved next to it stay as they are."
+          : `It is no longer added to ${first.videoName}. Muxo's copy goes, with any HI removal or sync done on it; your own file stays as it is.`,
+    };
+  }
+  return {
+    title: `Remove ${rows.length} subtitles?`,
+    description:
+      loose === rows.length
+        ? "They leave the list. Muxo's copies go, with any HI removal done on them; your own files and results saved next to them stay as they are."
+        : loose === 0
+          ? "They are no longer added to their videos. Muxo's copies go, with any HI removal or sync done on them; your own files stay as they are."
+          : "Those added to a video are no longer added to it, those without a video leave the list. Muxo's copies go, with any HI removal or sync done on them; your own files and results saved next to them stay as they are.",
+  };
+}
+
 /** The keys from `from` to `to` in row order (Shift+click on a checkbox column, as in the old app). */
 export function keysBetween(rows: BatchRow[], from: string, to: string): string[] {
   const a = rows.findIndex((row) => row.key === from);

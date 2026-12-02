@@ -9,12 +9,18 @@ import {
   groupByVideo,
   keysBetween,
   latestJobs,
+  menuTargets,
+  multiMenu,
   neighbour,
   NO_INTENT,
   NO_VIDEO,
   NO_VIDEO_SYNC,
   processSummary,
   processTargets,
+  removable,
+  removeQuestion,
+  restoreBlocked,
+  retryableJob,
   rowAudio,
   rowKey,
   rowStatus,
@@ -268,5 +274,57 @@ describe("subtitles without a video (D116)", () => {
   it("are SRT only", () => {
     expect(canGoWithoutVideo("/s/a.EN.SRT")).toBe(true);
     expect(canGoWithoutVideo("/s/a.ass")).toBe(false);
+  });
+});
+
+describe("the menu of several subtitles (D117)", () => {
+  const looseRows = [loose("/subs/C.en.srt", "C.en.srt")];
+  // Restore is possible unless the backend says otherwise (D103).
+  const rows = batchRows(files, looseRows).map((row) => ({ ...row, restoreBlocked: null }));
+  const keys = rows.map((r) => r.key);
+
+  it("acts on the selection when the row is part of it, else on the row alone", () => {
+    const selected = new Set([keys[3]!, keys[0]!]);
+    expect(menuTargets(rows, selected, keys[3]!).map((r) => r.key)).toEqual([keys[0], keys[3]]);
+    expect(menuTargets(rows, selected, keys[1]!).map((r) => r.key)).toEqual([keys[1]]);
+    expect(menuTargets(rows, new Set([keys[0]!]), keys[0]!).map((r) => r.key)).toEqual([keys[0]]);
+    expect(menuTargets(rows, selected, "gone")).toEqual([]);
+  });
+
+  it("restores, retries and removes only the rows that can", () => {
+    const latest = new Map([
+      [keys[0]!, job(1, "running")],
+      [keys[1]!, job(2, "failed")],
+      [keys[2]!, job(3, "succeeded")],
+      [keys[3]!, job(4, "interrupted")],
+    ]);
+    const locked = (path: string) => path === "/b.mkv";
+    const menu = multiMenu(rows, latest, locked);
+    expect(menu.restore.map((r) => r.key)).toEqual([keys[1], keys[3]]);
+    expect(menu.retry).toEqual([2, 4]);
+    expect(menu.remove.map((r) => r.key)).toEqual([keys[1], keys[3]]);
+  });
+
+  it("names why one row cannot be restored, as its own menu says", () => {
+    const row = rows[0]!;
+    expect(restoreBlocked(row, job(1, "queued"), false)).toContain("Wait for");
+    expect(restoreBlocked(row, undefined, true)).toContain("remux");
+    expect(restoreBlocked({ ...row, restoreBlocked: "Nothing to restore." }, undefined, false)).toBe("Nothing to restore.");
+    expect(restoreBlocked(row, job(1, "succeeded"), false)).toBeNull();
+    expect(retryableJob(job(1, "cancelled"))?.id).toBe(1);
+    expect(retryableJob(job(1, "succeeded"))).toBeNull();
+    expect(removable(job(1, "running"), false)).toBe(false);
+    expect(removable(undefined, false)).toBe(true);
+  });
+
+  it("asks before removing one or several, with or without a video", () => {
+    const [withVideo, , , withoutVideoRow] = rows;
+    expect(removeQuestion([withVideo!]).title).toBe("Remove A.en.srt?");
+    expect(removeQuestion([withVideo!]).description).toContain("no longer added to A.mkv");
+    expect(removeQuestion([withoutVideoRow!]).description).toMatch(/^It leaves the list/);
+    expect(removeQuestion([withVideo!, rows[1]!]).title).toBe("Remove 2 subtitles?");
+    expect(removeQuestion([withVideo!, rows[1]!]).description).toMatch(/^They are no longer added/);
+    expect(removeQuestion([withVideo!, withoutVideoRow!]).description).toMatch(/^Those added to a video/);
+    expect(removeQuestion([withoutVideoRow!, withoutVideoRow!]).description).toMatch(/^They leave the list/);
   });
 });
