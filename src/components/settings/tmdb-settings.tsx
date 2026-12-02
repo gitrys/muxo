@@ -102,6 +102,14 @@ export function TmdbSettings({ tmdb }: { tmdb: Tmdb }) {
           title, only the image’s path, and TMDB sees your address as with every request.
         </p>
       </SettingsSection>
+
+      {/* Required by TMDB's API terms of use (paragraph 3, Attribution). */}
+      <SettingsSection title="Data source">
+        <p className="py-3 text-sm text-muted-foreground">
+          Titles, years and original languages come from The Movie Database (TMDB). This application uses TMDB and
+          the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+        </p>
+      </SettingsSection>
     </div>
   );
 }

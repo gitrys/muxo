@@ -1,0 +1,107 @@
+# Muxo
+
+Muxo is a desktop app for Windows and Linux (Wayland) that cleans up the tracks of MKV files.
+It reads whole folders, suggests per file which audio and subtitle tracks to keep, in which order
+and with which flags, and then writes the result with MKVToolNix: a full remux with `mkvmerge`,
+or a quick in-place edit of the header with `mkvpropedit`.
+
+> **Status:** early, version 0.1. Muxo is used daily on Windows by its author. Linux has only been
+> tested under WSL2 (WSLg, Wayland), not yet on a real Linux desktop. There are no prebuilt
+> releases yet; build it from source (see below).
+
+## Features
+
+- **Folders and files:** add by dialog or drag and drop, all video formats `mkvmerge` reads; films
+  and series grouped, search, multi-select, exclusions by folder or file name. A folder sidebar with
+  favourites, watched folders, "new since last visit" and ZIP/RAR/7z archives.
+- **Track analysis** with `mkvmerge -J` and `ffprobe`, several files in parallel.
+- **Suggestions by rules:** free language profiles (any number of languages, each with its own
+  order of audio and subtitle kinds), keep/remove, order, flags (default, forced, hearing impaired,
+  commentary, original) and track names from templates. Every suggestion can be overridden per track.
+- **Original language from TMDB:** films and series are matched by name and year, the match can be
+  corrected by hand. Without a key Muxo works with the languages in the files.
+- **Remux and quick edit** as background jobs with progress, cancel and retry; they survive a restart.
+- **External subtitles:** add SRT files to a remux, from disk, from archives, per season, or found
+  online via SubDL.
+- **Subtitles tab:** an editor for single subtitles with an mpv preview, and timing sync with
+  alass, ffsubsync or autosubsync.
+- **Tools:** Muxo finds MKVToolNix, ffmpeg, mpv, alass and 7-Zip, shows their versions and, on
+  Windows, downloads and installs MKVToolNix and ffmpeg itself (with checksum, backup and
+  rollback); alass and the Python sync engines it installs on both systems. On Linux it shows the
+  package to install for the rest.
+
+## Requirements
+
+| Tool | Needed for | Windows | Linux |
+|---|---|---|---|
+| [MKVToolNix](https://mkvtoolnix.download/) | reading tracks, remux, quick edit | installed by Muxo | `sudo apt install mkvtoolnix` |
+| [ffmpeg](https://ffmpeg.org/) | `ffprobe` analysis; `ffmpeg` for subtitle sync | installed by Muxo | `sudo apt install ffmpeg` |
+| [mpv](https://mpv.io/) | preview (optional) | install or set its folder | package manager |
+| [alass](https://github.com/kaegi/alass) | subtitle sync (optional) | installed by Muxo | installed by Muxo |
+| Python with ffsubsync / autosubsync | subtitle sync (optional) | installed by Muxo | installed by Muxo |
+| [7-Zip](https://www.7-zip.org/) | RAR and 7z archives (optional) | install or set its folder | package manager |
+
+API keys are your own and optional: a [TMDB](https://www.themoviedb.org/settings/api) key for
+original languages and a [SubDL](https://subdl.com/) key for online subtitles. Muxo keeps them in the
+system keyring.
+
+## Data
+
+- Windows: `portable_data/` next to `muxo.exe` (portable).
+- Linux: `$XDG_DATA_HOME/muxo`, else `~/.local/share/muxo`.
+- Override with the environment variable `MUXO_DATA_DIR`.
+
+The folder holds the SQLite database, logs (`logs/`, crash reports in `logs/crash.log`) and caches.
+
+## Building from source
+
+Prerequisites: [Rust](https://rustup.rs/) (stable, edition 2024), Node.js with npm 11, and the
+[Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your system
+(on Windows the Visual Studio Build Tools and WebView2, on Linux WebKitGTK).
+
+```sh
+npm install
+npm run tauri dev      # development build with hot reload
+npm run tauri build    # release build with installer
+```
+
+Checks:
+
+```sh
+npm run typecheck && npm run lint && npm test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+cargo test --workspace   # needs mkvmerge and ffprobe, see below
+```
+
+The tests in `core/tests/` run against the small, synthetic MKV files in `tests/fixtures/` and need
+`mkvmerge` and `ffprobe`: in `tools/`, on the `PATH`, or via `MUXO_MKVMERGE` and `MUXO_FFPROBE`.
+`cargo test` also regenerates the TypeScript bindings in `src/bindings.ts`.
+
+## Project layout
+
+- `core/` (crate `muxo-core`): the application logic, without Tauri: data model, SQLite, jobs,
+  tools, rules and suggestions, platform differences (`core/src/platform.rs`).
+- `src-tauri/` (crate `muxo`): the thin Tauri layer with commands and events.
+- `src/`: the React interface (TypeScript, Tailwind, Radix).
+- `docs/decisions.md`: architecture and technical decisions with their reasons (in German).
+
+Most project documents (`docs/`, `TODO.md`, `AGENTS.md`) are written in German; code, comments and
+commit messages are in English.
+
+## Contributing
+
+Bug reports and ideas are welcome as [issues](https://github.com/gitrys/muxo/issues). For larger
+changes please open an issue first, so we can agree on the approach before you write code.
+Security problems: see [SECURITY.md](SECURITY.md).
+
+## Credits
+
+- [MKVToolNix](https://mkvtoolnix.download/) by Moritz Bunkus does the actual work on the files.
+- Titles, years and original languages come from [The Movie Database (TMDB)](https://www.themoviedb.org/).
+  This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+- Online subtitles come from [SubDL](https://subdl.com/).
+
+## License
+
+Muxo is free software under the [GNU General Public License v3.0 or later](LICENSE).
