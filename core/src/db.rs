@@ -27,6 +27,7 @@ const TABLES: &[&TableMigrations] = &[
     &library::SERIES_MIGRATIONS,
     &library::SERIES_TMDB_MIGRATIONS,
     &library::RULES_MIGRATIONS,
+    &library::LOOSE_MIGRATIONS,
     &settings::MIGRATIONS,
     &tmdb::CACHE_MIGRATIONS,
     &subdl::CACHE_MIGRATIONS,

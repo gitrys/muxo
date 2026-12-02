@@ -330,7 +330,8 @@ fn dismiss_new_unnamed(app: AppHandle, library: State<'_, SharedLibrary>) -> Res
 }
 
 /// Opens the folder of Muxo's working copies of the subtitles added to the listed file `path`
-/// (D34, D96) in the file manager; refused while it has none.
+/// (D34, D96), or of the subtitle without a video whose file is `path` (D116), in the file
+/// manager; refused while it has none.
 #[tauri::command]
 #[specta::specta]
 fn open_working_folder(
@@ -338,16 +339,33 @@ fn open_working_folder(
     subtitles: State<'_, Subtitles>,
     path: String,
 ) -> Result<(), AppError> {
-    let name = library::lock(&library)
-        .file(&path)
-        .map(|f| f.name.clone())
-        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
     let store = subtitles.0.as_ref().ok_or_else(|| {
         AppError::InvalidState(
             "There are no working copies: the data folder is not available.".to_owned(),
         )
     })?;
-    let folder = external::folder_for(store.root(), Path::new(&path));
+    let (name, root) = {
+        let library = library::lock(&library);
+        match (library.file(&path), library.loose(&path)) {
+            (Some(file), _) => (file.name.clone(), store.root().to_path_buf()),
+            // A subtitle without a video has its copy in a folder of its own (D116).
+            (None, Some(loose)) => (
+                loose
+                    .subtitle
+                    .track
+                    .external
+                    .as_ref()
+                    .map_or_else(|| path.clone(), |e| e.file_name.clone()),
+                store.loose_root(),
+            ),
+            (None, None) => {
+                return Err(AppError::InvalidState(format!(
+                    "{path} is not in the file list."
+                )));
+            }
+        }
+    };
+    let folder = external::folder_for(&root, Path::new(&path));
     if !folder.is_dir() {
         return Err(AppError::InvalidState(format!(
             "No subtitle is added to {name}, so there is no working folder yet."
@@ -465,6 +483,126 @@ fn remove_subtitle(
     Ok(())
 }
 
+/// Adds subtitle files to the Subtitles tab without a video (D116): each is copied into
+/// `loose-subtitles/` in the data folder and read like an added subtitle; only the HI removal
+/// works on it, and its result is saved next to the file. SRT only (the HI removal reads only
+/// SRT); a file in the list already is left alone.
+#[tauri::command]
+#[specta::specta]
+async fn add_loose_subtitles(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    tools: State<'_, SharedTools>,
+    subtitles: State<'_, Subtitles>,
+    files: Vec<String>,
+) -> Result<AddSubtitlesResult, AppError> {
+    let store = subtitles.0.clone().ok_or_else(|| {
+        AppError::InvalidState(
+            "Subtitles cannot be added: the data folder is not available.".to_owned(),
+        )
+    })?;
+    let known: Vec<String> = library::lock(&library)
+        .loose_paths()
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+    let locator = Arc::clone(&tools);
+    let (added, mut failed) = tauri::async_runtime::spawn_blocking(move || {
+        // A subtitle inside a RAR or 7z archive is read with 7-Zip (D61).
+        let seven_zip = locator.seven_zip().map(|(path, _)| path);
+        let root = store.loose_root();
+        let mut added: Vec<external::ExternalSubtitle> = Vec::new();
+        let mut failed = Vec::new();
+        for file in files {
+            let original = PathBuf::from(&file);
+            let skip = |reason: &str| SkippedPath {
+                path: file.clone(),
+                reason: reason.to_owned(),
+            };
+            if known.contains(&file) || added.iter().any(|a| a.original == file) {
+                failed.push(skip("in the list already"));
+                continue;
+            }
+            let srt = original
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
+            if !srt {
+                failed.push(skip(
+                    "only SRT subtitles can be worked on without a video (HI removal)",
+                ));
+                continue;
+            }
+            // The user's file is the key of its folder, as a video is for added subtitles.
+            match external::import(
+                &mkvmerge,
+                &root,
+                &original,
+                &original,
+                library::LOOSE_ID,
+                seven_zip.as_deref(),
+            ) {
+                Ok(subtitle) => added.push(subtitle),
+                Err(e) => failed.push(skip(&e.to_string())),
+            }
+        }
+        (added, failed)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
+    let taken = library::lock(&library).add_loose(added.clone());
+    // Added meanwhile by another call: its copy was made twice, this one goes.
+    for subtitle in added
+        .iter()
+        .filter(|a| !taken.iter().any(|t| t.original == a.original))
+    {
+        external::remove_copy(subtitle);
+        failed.push(SkippedPath {
+            path: subtitle.original.clone(),
+            reason: "in the list already".to_owned(),
+        });
+    }
+    send_library(&app);
+    Ok(AddSubtitlesResult {
+        added: count(taken.len()),
+        failed,
+    })
+}
+
+/// Takes the subtitle without a video whose file is `path` from the Subtitles tab (D116) and
+/// deletes Muxo's copy; the user's file and a result saved next to it stay. Not while it is
+/// being processed.
+#[tauri::command]
+#[specta::specta]
+fn remove_loose_subtitle(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    path: String,
+) -> Result<(), AppError> {
+    ensure_no_subtitle_job(&jobs, &path, library::LOOSE_ID)?;
+    let removed = library::lock(&library).remove_loose(&path)?;
+    external::remove_copy(&removed);
+    send_library(&app);
+    Ok(())
+}
+
+/// Shows the file the processing saved for the subtitle without a video whose file is `path`
+/// (D116) in the file manager. The path comes from the backend's record, not the window.
+#[tauri::command]
+#[specta::specta]
+async fn reveal_loose_saved(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+) -> Result<(), AppError> {
+    let saved = library::lock(&library)
+        .loose(&path)
+        .and_then(|l| l.saved_to.clone())
+        .ok_or_else(|| AppError::InvalidState("Nothing was saved for it yet.".to_owned()))?;
+    reveal_checked(app, PathBuf::from(saved)).await
+}
+
 /// Refuses a change to the added subtitle `track_id` of `path` while a sync or processing of it
 /// waits or runs (D103, D104): it would write the same copy.
 fn ensure_no_subtitle_job(jobs: &Jobs, path: &str, track_id: u32) -> Result<(), AppError> {
@@ -554,7 +692,8 @@ fn retime_check(retime: retime::Retime) -> Result<retime::RetimeCheck, AppError>
     retime::check(retime)
 }
 
-/// Puts the added subtitle `track_id` of the listed file `path` back as it was added (D103):
+/// Puts the added subtitle `track_id` of the listed file `path` (or the subtitle without a video
+/// whose file is `path`, D116) back as it was added (D103):
 /// after HI removal or a sync that did not fit. Not while the file is in a remux or a sync or
 /// processing of this subtitle waits or runs.
 #[tauri::command]
@@ -569,11 +708,8 @@ async fn restore_subtitle(
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
     ensure_no_subtitle_job(&jobs, &path, track_id)?;
-    let (known, _) = library::lock(&library).externals_of(&path)?;
-    let subtitle = known
-        .into_iter()
-        .find(|e| e.id == track_id)
-        .ok_or_else(|| AppError::InvalidState(format!("Track {track_id} is no added subtitle.")))?;
+    // An added subtitle, or one without a video (D116).
+    let subtitle = library::lock(&library).subtitle_of(&path, track_id)?;
     let locator = Arc::clone(&tools);
     let restored = tauri::async_runtime::spawn_blocking(move || {
         // A subtitle added from a RAR or 7z archive is read with 7-Zip (D61).
@@ -1547,27 +1683,14 @@ async fn mpv_step(
         .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
 }
 
-/// Muxo's copy of the added subtitle `track_id` of the listed file `path` and its character set.
+/// Muxo's copy of the added subtitle `track_id` of the listed file `path`, or of the subtitle
+/// without a video whose file is `path` (D116), and its character set.
 fn added_copy(
     library: &SharedLibrary,
     path: &str,
     track_id: u32,
 ) -> Result<(PathBuf, Option<String>), AppError> {
-    let library = library::lock(library);
-    let file = library
-        .file(path)
-        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
-    let library::FileStatus::Ready { tracks, .. } = &file.status else {
-        return Err(AppError::InvalidState(format!(
-            "{} is not analysed yet.",
-            file.name
-        )));
-    };
-    let external = sync::check_added(tracks, track_id)?
-        .external
-        .as_ref()
-        .ok_or_else(|| AppError::Internal("The added subtitle has no copy.".to_owned()))?;
-    Ok((PathBuf::from(&external.path), external.charset.clone()))
+    library::lock(library).subtitle_copy(path, track_id)
 }
 
 /// The cues of the added subtitle `trackId` of `path`, for the cue list (D75).
@@ -2152,6 +2275,33 @@ fn process_subtitles(
         };
         let (title, audio) = {
             let library = library::lock(&library);
+            if library.file(&request.path).is_none()
+                && let Some(loose) = library.loose(&request.path)
+            {
+                // Without a video only the HI step (D116).
+                let track = subtitle_process::check_loose(
+                    &loose.subtitle,
+                    request.track_id,
+                    request.remove_hi,
+                    request.sync.is_some(),
+                )?;
+                let name = track
+                    .external
+                    .as_ref()
+                    .map_or_else(|| request.path.clone(), |e| e.file_name.clone());
+                return manager.enqueue_for_track(
+                    subtitle_process::JOB_KIND,
+                    &format!("Process {name}"),
+                    Some(&request.path),
+                    Some(request.track_id),
+                    &subtitle_process::ProcessParams {
+                        path: request.path.clone(),
+                        track_id: request.track_id,
+                        remove_hi: request.remove_hi.then(|| rules.clone()),
+                        sync: None,
+                    },
+                );
+            }
             let file = library.file(&request.path).ok_or_else(|| {
                 AppError::InvalidState(format!("{} is not in the file list.", request.path))
             })?;
@@ -3947,6 +4097,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             add_subtitles,
             remove_subtitle,
             restore_subtitle,
+            add_loose_subtitles,
+            remove_loose_subtitle,
+            reveal_loose_saved,
             retime_subtitle,
             retime_check,
             sidecar_subtitles,
@@ -4212,7 +4365,7 @@ pub fn run() {
                     // every folder of copies would look orphaned (D96).
                     let (library, to_analyze, listed) = match Library::load(Arc::clone(&db)) {
                         Ok((library, to_analyze)) => {
-                            let listed = library.paths();
+                            let listed = (library.paths(), library.loose_paths());
                             (library, to_analyze, Some(listed))
                         }
                         Err(e) => (Library::unsaved(&e), Vec::new(), None),
@@ -4244,8 +4397,9 @@ pub fn run() {
                     apply_sidecar_subtitles(&settings, &store);
                     // Copies of files no longer listed go (D96): one working place that tidies
                     // itself, also after a failed delete or a crash.
-                    if let Some(listed) = &listed {
-                        let removed = external::remove_orphans(store.root(), listed);
+                    if let Some((videos, loose)) = &listed {
+                        let removed = external::remove_orphans(store.root(), videos)
+                            + external::remove_orphans(&store.loose_root(), loose);
                         if removed > 0 {
                             log::info!("Removed {removed} folders of copies no file uses");
                         }

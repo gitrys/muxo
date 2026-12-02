@@ -24,6 +24,7 @@ const EMPTY: LibrarySnapshot_Serialize = {
   newUnnamed: [],
   history: { undo: null, redo: null },
   addedSubtitles: [],
+  looseSubtitles: [],
 };
 
 function plural(n: number, one: string, many: string): string {

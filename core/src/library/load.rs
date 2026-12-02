@@ -204,6 +204,29 @@ impl Library {
                 unreadable_external.join(", ")
             ));
         }
+        // Loose subtitles (D116); one that cannot be read is named, its copy goes on start.
+        let stored_loose = db.read(|c| {
+            let mut statement = c.prepare(
+                "SELECT original, subtitle, saved_to FROM loose_subtitles ORDER BY position",
+            )?;
+            let rows = statement
+                .query_map([], |r| {
+                    Ok(loose::StoredLoose {
+                        original: r.get(0)?,
+                        subtitle: r.get(1)?,
+                        saved_to: r.get(2)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })?;
+        let (loose, unreadable_loose) = loose::read_stored(stored_loose);
+        if !unreadable_loose.is_empty() {
+            warnings.push(format!(
+                "These subtitles without a video could not be read; add them again: {}.",
+                unreadable_loose.join(", ")
+            ));
+        }
         let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
         // Files analysed before the seen values were noted (D46) fill the list without news;
         // for the others this adds nothing.
@@ -231,6 +254,7 @@ impl Library {
                 // The steps end with the app (D63).
                 history: history::History::default(),
                 unanalysed_new,
+                loose,
             },
             to_analyze,
         ))

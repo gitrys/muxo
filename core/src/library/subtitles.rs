@@ -1,4 +1,4 @@
-//! Subtitle files added to a video (D34).
+//! Subtitle files added to a video (D34); a loose subtitle (D116) takes the same changes.
 
 use super::*;
 
@@ -64,6 +64,9 @@ impl Library {
     /// added subtitle `id` of `path`: its cues as they are now, UTF-8 (both write that), no longer
     /// remuxed; saved.
     pub fn external_synced(&mut self, path: &str, id: u32, cues: usize) -> Result<(), AppError> {
+        if self.is_loose(path, id) {
+            return self.loose_synced(path, cues, true);
+        }
         let file = self.listed_mut(path)?;
         let subtitle = file
             .external
@@ -88,6 +91,9 @@ impl Library {
         id: u32,
         restored: external::Restored,
     ) -> Result<(), AppError> {
+        if self.is_loose(path, id) {
+            return self.loose_restored(path, restored);
+        }
         let file = self.listed_mut(path)?;
         let subtitle = file
             .external
@@ -102,6 +108,11 @@ impl Library {
         file.notice = None;
         self.after_external_change(path);
         Ok(())
+    }
+
+    /// `path` and `id` name a loose subtitle (D116), not a listed file.
+    fn is_loose(&self, path: &str, id: u32) -> bool {
+        id == LOOSE_ID && self.file(path).is_none() && self.loose(path).is_some()
     }
 
     /// A notice shown with the listed file `path` until its next change, e.g. subtitles next to

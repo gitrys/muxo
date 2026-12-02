@@ -114,6 +114,13 @@ impl SubtitleStore {
         &self.root
     }
 
+    /// Where the copies of subtitles without a video go (D116): `loose-subtitles/` next to
+    /// `root`, apart from the copies of added subtitles, whose tidy-up keeps only folders of
+    /// listed videos.
+    pub fn loose_root(&self) -> PathBuf {
+        self.root.with_file_name("loose-subtitles")
+    }
+
     pub fn sidecars(&self) -> bool {
         self.sidecars.load(Ordering::Relaxed)
     }

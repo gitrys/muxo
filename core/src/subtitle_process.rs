@@ -3,6 +3,9 @@
 //! an audio track (D68), as one job per subtitle. One job, not two, so a failed HI step does not
 //! go on to the sync, and a refused sync keeps the HI step: each step replaces the copy on its
 //! own, in one go. The user's own file is never touched.
+//!
+//! A subtitle without a video (D116) gets the HI step only; its result is then saved next to the
+//! user's file as `<name>.no-hi.srt` (`loose_target`), since there is no remux to take it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
+use crate::external::ExternalSubtitle;
+use crate::folders;
 use crate::jobs::{JobContext, JobKind, JobOutcome};
-use crate::library::{self, FileStatus, Library, LibrarySnapshot};
+use crate::library::{self, FileStatus, LOOSE_ID, Library, LibrarySnapshot};
 use crate::mkvmerge::Track;
 use crate::subtitles::hi::{self, HiRules};
 use crate::sync::{self, OptionValues, SyncInput};
@@ -25,9 +30,9 @@ pub const JOB_KIND: &str = "subtitle-process";
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessRequest {
-    /// The listed video.
+    /// The listed video, or the file of a subtitle without a video (D116).
     pub path: String,
-    /// Its added subtitle.
+    /// Its added subtitle; [`LOOSE_ID`] for one without a video.
     pub track_id: u32,
     pub remove_hi: bool,
     /// Sync to this audio track with this engine; none: no sync.
@@ -100,6 +105,83 @@ pub fn check(
         ));
     }
     Ok(subtitle)
+}
+
+/// [`check`] for a subtitle without a video (D116): the HI step only, there is nothing to sync
+/// to. Returns its track.
+pub fn check_loose(
+    subtitle: &ExternalSubtitle,
+    track_id: u32,
+    remove_hi: bool,
+    sync: bool,
+) -> Result<Track, AppError> {
+    if sync {
+        return Err(AppError::InvalidInput(
+            "A sync needs a video: add the subtitle to a video for that.".to_owned(),
+        ));
+    }
+    if track_id != LOOSE_ID {
+        return Err(AppError::InvalidState(format!(
+            "Track {track_id} is no added subtitle."
+        )));
+    }
+    let track = subtitle.current_track();
+    check(std::slice::from_ref(&track), track_id, remove_hi, None)?;
+    Ok(track)
+}
+
+/// The folder the result of the subtitle without a video `original` goes to (D116): its own, or
+/// the one of the archive it lies in.
+fn loose_folder(original: &Path) -> Result<PathBuf, AppError> {
+    let file = match folders::archive::locate(original) {
+        Some((archive, inner)) if !inner.is_empty() => archive,
+        _ => original.to_path_buf(),
+    };
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| AppError::InvalidInput(format!("{} has no folder.", original.display())))
+}
+
+/// The name of the HI-free version of `original`: `Film.en.srt` → `Film.en.no-hi.srt`, which
+/// Muxo and players read as "HI removed" (D66).
+fn no_hi_name(original: &Path) -> String {
+    let stem = original
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "subtitle".to_owned());
+    format!("{stem}.no-hi.srt")
+}
+
+/// Where the result of the subtitle without a video `original` is saved (D116): the file saved
+/// for it before, which is Muxo's own and is replaced; else `<name>.no-hi.srt` next to it (next
+/// to its archive), with a number when that name is taken: never over another file.
+pub fn loose_target(original: &Path, saved_before: Option<&Path>) -> Result<PathBuf, AppError> {
+    if let Some(before) = saved_before {
+        return Ok(before.to_path_buf());
+    }
+    Ok(crate::extract::free_path(
+        &loose_folder(original)?,
+        &no_hi_name(original),
+    ))
+}
+
+/// The temporary file a result for `original` is written to before it gets its name; one per
+/// subtitle, so a crash leaves nothing `recover` cannot find.
+fn loose_part(original: &Path) -> Result<PathBuf, AppError> {
+    Ok(loose_folder(original)?.join(format!(".{}.muxo-part", no_hi_name(original))))
+}
+
+/// Saves Muxo's copy `copy` as `target` for the subtitle without a video `original`, in one step:
+/// a failure leaves `target` as it was.
+pub fn save_loose(original: &Path, copy: &Path, target: &Path) -> Result<(), AppError> {
+    let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
+    let part = loose_part(original)?;
+    fs::copy(copy, &part).map_err(|e| io(&part, e))?;
+    fs::rename(&part, target).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        io(target, e)
+    })
 }
 
 /// Why HI removal and sync cannot work on `track` (D66, D68, D85), from what the file list knows,
@@ -175,6 +257,24 @@ fn hi_message(removed: &hi::HiRemoved, subtitle_name: &str) -> String {
     )
 }
 
+/// What a job works on, checked when it runs.
+struct Target {
+    /// The listed video, for the messages; `None` for a subtitle without one (D116).
+    video_name: Option<String>,
+    copy: PathBuf,
+    charset: Option<String>,
+    subtitle_name: String,
+    loose: Option<Loose>,
+}
+
+/// A subtitle without a video (D116): its file, where its result went, whether its copy was
+/// changed before this job.
+struct Loose {
+    original: PathBuf,
+    saved_to: Option<PathBuf>,
+    changed: bool,
+}
+
 /// The `subtitle-process` job kind: one added subtitle per job; its last message says what
 /// happened in each step.
 pub struct ProcessKind {
@@ -206,11 +306,32 @@ impl ProcessKind {
 
     /// The copy of the subtitle and the names for the messages, checked again: the file may
     /// have changed since the job was queued.
-    fn target(
-        &self,
-        params: &ProcessParams,
-    ) -> Result<(String, PathBuf, Option<String>, String), AppError> {
+    fn target(&self, params: &ProcessParams) -> Result<Target, AppError> {
         let library = library::lock(&self.library);
+        if library.file(&params.path).is_none()
+            && let Some(loose) = library.loose(&params.path)
+        {
+            let track = check_loose(
+                &loose.subtitle,
+                params.track_id,
+                params.remove_hi.is_some(),
+                params.sync.is_some(),
+            )?;
+            let external = track
+                .external
+                .ok_or_else(|| AppError::Internal("The subtitle has no copy.".to_owned()))?;
+            return Ok(Target {
+                video_name: None,
+                copy: PathBuf::from(&external.path),
+                charset: external.charset,
+                subtitle_name: external.file_name,
+                loose: Some(Loose {
+                    original: PathBuf::from(&loose.subtitle.original),
+                    saved_to: loose.saved_to.as_ref().map(PathBuf::from),
+                    changed: loose.subtitle.changed,
+                }),
+            });
+        }
         let file = library.file(&params.path).ok_or_else(|| {
             AppError::InvalidState(format!("{} is no longer in the file list.", params.path))
         })?;
@@ -230,12 +351,57 @@ impl ProcessKind {
             .external
             .as_ref()
             .ok_or_else(|| AppError::Internal("The added subtitle has no copy.".to_owned()))?;
-        Ok((
-            file.name.clone(),
-            PathBuf::from(&external.path),
-            external.charset.clone(),
-            external.file_name.clone(),
-        ))
+        Ok(Target {
+            video_name: Some(file.name.clone()),
+            copy: PathBuf::from(&external.path),
+            charset: external.charset.clone(),
+            subtitle_name: external.file_name.clone(),
+            loose: None,
+        })
+    }
+
+    /// [`Self::rewritten`] for a subtitle without a video (D116): changed only when `changed`.
+    fn loose_rewritten(
+        &self,
+        params: &ProcessParams,
+        cues: usize,
+        changed: bool,
+    ) -> Result<(), AppError> {
+        let snapshot = {
+            let mut library = library::lock(&self.library);
+            library.loose_synced(&params.path, cues, changed)?;
+            library.snapshot()
+        };
+        (self.notify)(snapshot);
+        Ok(())
+    }
+
+    /// Saves the result of the subtitle without a video (D116) next to the user's file and notes
+    /// where; says so, or that there was nothing to save.
+    fn save_loose(
+        &self,
+        params: &ProcessParams,
+        target: &Target,
+        loose: &Loose,
+        removed: &hi::HiRemoved,
+    ) -> Result<String, AppError> {
+        let changed_now = removed.changed > 0 || removed.cues_before != removed.cues_after;
+        if !changed_now && !loose.changed {
+            return Ok("Nothing to save: it is as it was added.".to_owned());
+        }
+        let saved = loose_target(&loose.original, loose.saved_to.as_deref())?;
+        save_loose(&loose.original, &target.copy, &saved)?;
+        let snapshot = {
+            let mut library = library::lock(&self.library);
+            library.loose_saved(&params.path, saved.to_string_lossy().into_owned())?;
+            library.snapshot()
+        };
+        (self.notify)(snapshot);
+        let name = saved.file_name().map_or_else(
+            || saved.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        Ok(format!("Saved as {name}."))
     }
 
     /// After a step replaced the copy: its cues as they are now, UTF-8; the window hears of it.
@@ -259,7 +425,10 @@ impl JobKind for ProcessKind {
         let params: ProcessParams = serde_json::from_value(params.clone())
             .map_err(|e| AppError::Internal(format!("Invalid processing parameters: {e}.")))?;
         context.check_cancelled()?;
-        let (file_name, copy, mut charset, subtitle_name) = self.target(&params)?;
+        let target = self.target(&params)?;
+        let copy = target.copy.clone();
+        let mut charset = target.charset.clone();
+        let subtitle_name = target.subtitle_name.clone();
         let progress = |fraction: Option<f64>, message: &str| {
             if let Err(e) = context.progress(fraction, message) {
                 log::warn!("Storing the progress of job {} failed: {e}", context.id());
@@ -272,13 +441,26 @@ impl JobKind for ProcessKind {
         if let Some(rules) = &params.remove_hi {
             progress(Some(0.0), "Removing HI…");
             let removed = remove_hi_from_copy(&copy, charset.as_deref(), rules)?;
-            self.rewritten(&params, removed.cues_after)?;
+            if target.loose.is_some() {
+                let changed = removed.changed > 0 || removed.cues_before != removed.cues_after;
+                self.loose_rewritten(&params, removed.cues_after, changed)?;
+            } else {
+                self.rewritten(&params, removed.cues_after)?;
+            }
             charset = Some("UTF-8".to_owned());
             said.push(hi_message(&removed, &subtitle_name));
+            if let Some(loose) = &target.loose {
+                said.push(self.save_loose(&params, &target, loose, &removed)?);
+            }
         }
 
         if let Some(step) = &params.sync {
             context.check_cancelled()?;
+            let file_name = target.video_name.clone().ok_or_else(|| {
+                AppError::InvalidInput(
+                    "A sync needs a video: add the subtitle to a video for that.".to_owned(),
+                )
+            })?;
             let engine = sync::engine(&step.engine)?;
             // After an HI step the sync gets the rest of the bar.
             let start = if params.remove_hi.is_some() { 0.1 } else { 0.0 };
@@ -321,9 +503,12 @@ impl JobKind for ProcessKind {
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         let _ = fs::remove_dir_all(self.work_dir());
         if let Ok(params) = serde_json::from_value::<ProcessParams>(params.clone())
-            && let Ok((_, copy, _, _)) = self.target(&params)
+            && let Ok(target) = self.target(&params)
         {
-            let _ = fs::remove_file(part_of(&copy));
+            let _ = fs::remove_file(part_of(&target.copy));
+            if let Some(part) = target.loose.and_then(|l| loose_part(&l.original).ok()) {
+                let _ = fs::remove_file(part);
+            }
         }
         Ok(())
     }

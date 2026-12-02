@@ -26,7 +26,8 @@ export const commands = {
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
 	/**
 	 *  Opens the folder of Muxo's working copies of the subtitles added to the listed file `path`
-	 *  (D34, D96) in the file manager; refused while it has none.
+	 *  (D34, D96), or of the subtitle without a video whose file is `path` (D116), in the file
+	 *  manager; refused while it has none.
 	 */
 	openWorkingFolder: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_working_folder", { path }, options)),
 	/**  Every channel count and codec seen in analysed files, with the number of files (D46). */
@@ -46,11 +47,30 @@ export const commands = {
 	 */
 	removeSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_subtitle", { path, trackId }, options)),
 	/**
-	 *  Puts the added subtitle `track_id` of the listed file `path` back as it was added (D103):
+	 *  Puts the added subtitle `track_id` of the listed file `path` (or the subtitle without a video
+	 *  whose file is `path`, D116) back as it was added (D103):
 	 *  after HI removal or a sync that did not fit. Not while the file is in a remux or a sync or
 	 *  processing of this subtitle waits or runs.
 	 */
 	restoreSubtitle: (path: string, trackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_subtitle", { path, trackId }, options)),
+	/**
+	 *  Adds subtitle files to the Subtitles tab without a video (D116): each is copied into
+	 *  `loose-subtitles/` in the data folder and read like an added subtitle; only the HI removal
+	 *  works on it, and its result is saved next to the file. SRT only (the HI removal reads only
+	 *  SRT); a file in the list already is left alone.
+	 */
+	addLooseSubtitles: (files: string[], options?: InvokeOptions) => typedError<AddSubtitlesResult, AppError>(__TAURI_INVOKE("add_loose_subtitles", { files }, options)),
+	/**
+	 *  Takes the subtitle without a video whose file is `path` from the Subtitles tab (D116) and
+	 *  deletes Muxo's copy; the user's file and a result saved next to it stay. Not while it is
+	 *  being processed.
+	 */
+	removeLooseSubtitle: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_loose_subtitle", { path }, options)),
+	/**
+	 *  Shows the file the processing saved for the subtitle without a video whose file is `path`
+	 *  (D116) in the file manager. The path comes from the backend's record, not the window.
+	 */
+	revealLooseSaved: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_loose_saved", { path }, options)),
 	/**
 	 *  Moves the cues of the added SRT subtitle `trackId` of the listed file `path` by hand (D104)
 	 *  and writes Muxo's copy; "Restore original" undoes it (D103). Returns how many cues it has. Not
@@ -1831,6 +1851,8 @@ export type LibrarySnapshot_Deserialize = {
 	history: HistoryState_Deserialize,
 	/**  The added subtitles by their name, for the folder sidebar (D44, D84). */
 	addedSubtitles: AddedSubtitle[],
+	/**  Subtitles in the Subtitles tab without a video (D116). */
+	looseSubtitles: LooseRow_Deserialize[],
 };
 
 export type LibrarySnapshot_Serialize = {
@@ -1845,6 +1867,8 @@ export type LibrarySnapshot_Serialize = {
 	history: HistoryState_Serialize,
 	/**  The added subtitles by their name, for the folder sidebar (D44, D84). */
 	addedSubtitles: AddedSubtitle[],
+	/**  Subtitles in the Subtitles tab without a video (D116). */
+	looseSubtitles: LooseRow_Serialize[],
 };
 
 /**  From which level on messages are written (D33). */
@@ -1880,6 +1904,33 @@ export type LogSettings_Serialize = {
 	level: LogLevel,
 	/**  Where the log files are; `None` when there is no data folder. */
 	folder: string | null,
+};
+
+/**  A loose subtitle as the window shows it (D116). */
+export type LooseRow = LooseRow_Serialize | LooseRow_Deserialize;
+
+/**  A loose subtitle as the window shows it (D116). */
+export type LooseRow_Deserialize = {
+	/**  The user's file: what the commands take as `path`, with [`LOOSE_ID`] as the track. */
+	path: string,
+	/**  The copy as a track: name, language, cues, and whether the copy is missing. */
+	track: Track_Deserialize,
+	/**  What it allows, as for an added subtitle. */
+	check: SubtitleCheck_Deserialize,
+	/**  Where its result was last saved. */
+	savedTo?: string | null,
+};
+
+/**  A loose subtitle as the window shows it (D116). */
+export type LooseRow_Serialize = {
+	/**  The user's file: what the commands take as `path`, with [`LOOSE_ID`] as the track. */
+	path: string,
+	/**  The copy as a track: name, language, cues, and whether the copy is missing. */
+	track: Track_Serialize,
+	/**  What it allows, as for an added subtitle. */
+	check: SubtitleCheck_Serialize,
+	/**  Where its result was last saved. */
+	savedTo: string | null,
 };
 
 /**  The mode of "Manual sync" (D104, D105): every line by the same time, or two scenes. */
@@ -2206,9 +2257,9 @@ export type ProcessRequest = ProcessRequest_Serialize | ProcessRequest_Deseriali
 
 /**  What the window asks for one row of the Subtitles tab. */
 export type ProcessRequest_Deserialize = {
-	/**  The listed video. */
+	/**  The listed video, or the file of a subtitle without a video (D116). */
 	path: string,
-	/**  Its added subtitle. */
+	/**  Its added subtitle; [`LOOSE_ID`] for one without a video. */
 	trackId: number,
 	removeHi: boolean,
 	/**  Sync to this audio track with this engine; none: no sync. */
@@ -2217,9 +2268,9 @@ export type ProcessRequest_Deserialize = {
 
 /**  What the window asks for one row of the Subtitles tab. */
 export type ProcessRequest_Serialize = {
-	/**  The listed video. */
+	/**  The listed video, or the file of a subtitle without a video (D116). */
 	path: string,
-	/**  Its added subtitle. */
+	/**  Its added subtitle; [`LOOSE_ID`] for one without a video. */
 	trackId: number,
 	removeHi: boolean,
 	/**  Sync to this audio track with this engine; none: no sync. */

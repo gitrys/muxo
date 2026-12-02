@@ -38,6 +38,8 @@ pub use edits::{EditsApplied, LayoutCheck};
 pub use history::{Direction, HistoryState, HistoryStepped, MAX_STEPS};
 mod languages;
 mod load;
+mod loose;
+pub use loose::{LOOSE_ID, LOOSE_MIGRATIONS, LooseRow, LooseSubtitle};
 mod subdl;
 mod subtitles;
 mod tmdb;
@@ -358,6 +360,8 @@ pub struct LibrarySnapshot {
     pub history: HistoryState,
     /// The added subtitles by their name, for the folder sidebar (D44, D84).
     pub added_subtitles: Vec<AddedSubtitle>,
+    /// Subtitles in the Subtitles tab without a video (D116).
+    pub loose_subtitles: Vec<LooseRow>,
 }
 
 /// Size and modification time of a file when it was analysed; a different value on start means
@@ -417,6 +421,8 @@ pub struct Library {
     /// so a file exported there later does not become a track on the next analysis. In memory
     /// only; on loading, a file never analysed counts as new again.
     unanalysed_new: HashSet<String>,
+    /// Subtitles in the Subtitles tab without a video (D116), in the order they were added.
+    loose: Vec<LooseSubtitle>,
 }
 
 impl Library {
@@ -497,6 +503,7 @@ impl Library {
             new_unnamed: self.new_unnamed.clone(),
             history: self.history.state(),
             added_subtitles: facts::added_subtitles(&self.files),
+            loose_subtitles: self.loose_rows(),
         }
     }
 
