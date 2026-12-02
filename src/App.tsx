@@ -223,6 +223,14 @@ export default function App() {
     addSubtitles: (file, subtitles) => void library.addSubtitleFiles(file, subtitles),
     status: entryStatuses,
   };
+  // Removing asks first unless switched off (Settings › Appearance, D118).
+  const confirmRemoval = appearance.appearance?.confirmRemoval ?? true;
+  // The files whose removal from the list waits to be confirmed (D118); null while not asking.
+  const [removeFilesFor, setRemoveFilesFor] = useState<string[] | null>(null);
+  const removeFiles = removeFilesFor === null ? [] : files.filter((f) => removeFilesFor.includes(f.path));
+  /** Files out of the list from the menu or a button, after the question while it is on (D118). */
+  const askRemoveFiles = (paths: string[]) =>
+    confirmRemoval ? setRemoveFilesFor(paths) : void library.removeFiles(paths);
   const fileActions: FileActions = {
     drop: applyDrop,
     remux: (path) => void remux.remux([path]),
@@ -261,7 +269,7 @@ export default function App() {
     openWorkingFolder: (path) => void library.openWorkingFolder(path),
     reanalyze: (path) => void library.reanalyzeFiles([path]),
     reveal: (path) => void library.revealFile(path),
-    remove: (path) => void library.removeFiles([path]),
+    remove: (path) => askRemoveFiles([path]),
     addSubtitles: (path) => void library.addSubtitles(path),
     removeSubtitle: (path, trackId) => void library.removeSubtitle(path, trackId),
     restoreSubtitle: (path, trackId) => void library.restoreSubtitle(path, trackId),
@@ -270,11 +278,6 @@ export default function App() {
   // The files the context menu's "Original language…" is for (D52); null while its dialog is closed.
   const [languageFor, setLanguageFor] = useState<string[] | null>(null);
   const languageFiles = languageFor === null ? [] : files.filter((f) => languageFor.includes(f.path));
-  // Removing asks first unless switched off (Settings › Appearance, D118).
-  const confirmRemoval = appearance.appearance?.confirmRemoval ?? true;
-  // The files "Remove from list" in the menu waits to be confirmed for (D118).
-  const [removeFilesFor, setRemoveFilesFor] = useState<string[] | null>(null);
-  const removeFiles = removeFilesFor === null ? [] : files.filter((f) => removeFilesFor.includes(f.path));
   // The files "Edit in place" from the menu waits to be confirmed for (D28, D52).
   const [quickEditFor, setQuickEditFor] = useState<string[] | null>(null);
   const quickEditFiles = quickEditFor === null ? [] : files.filter((f) => quickEditFor.includes(f.path));
@@ -285,7 +288,7 @@ export default function App() {
     reanalyze: (paths) => void library.reanalyzeFiles(paths),
     // One step of the history for all of them (D63).
     revert: (paths) => void library.revertAllEdits(paths),
-    remove: (paths) => (confirmRemoval ? setRemoveFilesFor(paths) : void library.removeFiles(paths)),
+    remove: askRemoveFiles,
     originalLanguage: setLanguageFor,
     reveal: fileActions.reveal,
     addSubtitle: fileActions.addSubtitles,
@@ -814,7 +817,8 @@ export default function App() {
               onReanalyze={() => void library.reanalyzeFiles([...selection.ids])}
               quickEditCount={[...selection.ids].filter(work.quickEditable).length}
               onQuickEdit={() => void remux.quickEdit([...selection.ids])}
-              onRemove={() => void library.removeFiles([...selection.ids])}
+              onRemove={() => askRemoveFiles([...selection.ids])}
+              confirmRemoval={confirmRemoval}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
             />
           ) : (

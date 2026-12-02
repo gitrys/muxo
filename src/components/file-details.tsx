@@ -47,6 +47,7 @@ export function SelectionDetails({
   quickEditCount,
   onQuickEdit,
   onRemove,
+  confirmRemoval,
   onClear,
 }: {
   files: LibraryFile_Serialize[];
@@ -58,6 +59,8 @@ export function SelectionDetails({
   quickEditCount: number;
   onQuickEdit: () => void;
   onRemove: () => void;
+  /** "Remove … from list" asks first (setting "Ask before removing", D118). */
+  confirmRemoval: boolean;
   onClear: () => void;
 }) {
   const count = files.length;
@@ -82,7 +85,7 @@ export function SelectionDetails({
         <QuickEditButton quickEdit={null} count={quickEditCount} disabled={false} onConfirm={onQuickEdit} />
         <Button size="sm" variant="outline" onClick={onRemove}>
           <X aria-hidden />
-          Remove {count} files from list
+          Remove {count} files from list{confirmRemoval ? "…" : ""}
         </Button>
         <Button size="sm" variant="ghost" onClick={onClear}>
           Clear selection
@@ -303,8 +306,8 @@ export function FileDetails({
               size="icon-sm"
               variant="outline"
               className="shrink-0"
-              aria-label="Remove from list"
-              title="Remove from list"
+              aria-label={confirmRemoval ? "Remove from list…" : "Remove from list"}
+              title={confirmRemoval ? "Remove from list…" : "Remove from list"}
               onClick={() => actions.remove(file.path)}
             >
               <X aria-hidden />
