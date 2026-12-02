@@ -1675,3 +1675,14 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Folgen für die Bedienung:** Über dem Bild blendet mpv seine Leiste ein (Suchleiste, Play/Pause, Zeit, Lautstärke, Spuren); ein Rechtsklick öffnet mpvs Menü, ein Doppelklick schaltet nur die Eigenschaft `fullscreen` (siehe oben). Das Mausrad über dem Bild geht an mpv, nicht an Muxos Seite.
   - **Später:** eine eigene Steuerleiste in Muxo (Mockup „MpvBar“), auf Wunsch des Nutzers. Sie braucht eine dauerhafte IPC-Verbindung, die Zeit, Pause und Länge beobachtet; dann schaltet Muxo mpvs Leiste ab (`--osc=no`) oder lässt das Fenster deaktiviert.
   - **Test:** kein automatischer Test: er bräuchte ein echtes Fenster von Muxo als Elternfenster für mpv. Geprüft mit dem Testfenster oben; der Schritt in der App steht in `docs/e2e-pending.md`.
+
+## D110 – Seite „About“ mit TMDB-Logo (Veröffentlichung)
+
+*2026-12-02*
+
+- **Anlass:** Das Repo ist seit 2026-12-02 öffentlich. Die TMDB-Nutzungsbedingungen (themoviedb.org/api-terms-of-use, Stand 2023-10-20, Absatz 3) verlangen den Satz „This [application] uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB“ und das TMDB-Logo; die FAQ (developer.themoviedb.org/docs/faq) verlangt die Nennung in einem Bereich „About“ oder „Credits“. Muxo hatte keinen solchen Bereich.
+- **Entscheidung:** Neue Seite Settings › App › About (`about-settings.tsx`): Name, Version (`APP_VERSION`), Lizenz, Adresse des Repos; Abschnitt „Data sources“ mit TMDB-Logo, Pflichtsatz und SubDL; Abschnitt „Tools“ mit den Programmen, die Muxo aufruft, und ihren Adressen. Der Satz bleibt zusätzlich unter Settings › TMDB („Data source“), mit Verweis auf About.
+  - **Logo:** die freigegebene Variante „Alt short“ (`blue_short-….svg` von themoviedb.org/about/logos-attribution), unverändert in `src/assets/tmdb-logo.svg` (2065 Bytes, ohne Script und externe Verweise). Sie besteht nur aus einem Verlauf von `#90cea1` nach `#00b3e5`, liest sich also im hellen und dunklen Schema; die Bedingungen verbieten andere Farben, ein anderes Seitenverhältnis, Spiegeln und Drehen. Höhe 12 px, kleiner als der Name Muxo, wie die Bedingungen es verlangen.
+  - **Adressen zum Kopieren statt Links:** Muxo öffnet keine Webseiten (kein Opener-Plugin). Ein Link bräuchte `tauri-plugin-opener`, eine Berechtigung auf die Adressen und eine Rust-Änderung; für eine Seite, die man selten öffnet, nicht gerechtfertigt. `CopyButton` bekam dafür einen Namen je Knopf (`label`).
+  - **Lizenzen der Tools** stehen nicht einzeln da, nur „separate projects under their own licenses“: sie sind nicht alle geprüft, und Muxo liefert keines der Programme mit.
+- **Folgen:** Kein automatischer Test (die Tests laufen ohne DOM); Prüfschritt in `docs/e2e-pending.md`. Kommt ein eigenes Logo für Muxo, muss es auffälliger sein als das von TMDB.

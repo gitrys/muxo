@@ -11,6 +11,7 @@ import { keepAtTop, LINKED_FRAME } from "@/lib/linked";
 import { PAGE_HEAD } from "@/lib/navigation";
 import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
+import { AboutSettings } from "./about-settings";
 import { AppearanceSettings } from "./appearance-settings";
 import { ServersSettings } from "./servers-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
@@ -40,7 +41,8 @@ type OtherPage =
   | "servers"
   | "appearance"
   | "keyboard"
-  | "logging";
+  | "logging"
+  | "about";
 
 /** The pages outside the rules, in the order of their groups in the navigation. */
 const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: string }[] = [
@@ -100,6 +102,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     group: "App",
     title: "Logging",
     description: "What Muxo writes to its log file, to find out what happened when something goes wrong.",
+  },
+  {
+    id: "about",
+    group: "App",
+    title: "About",
+    description: "Version, license, where the source code is, and the services and programs Muxo uses.",
   },
 ];
 
@@ -306,6 +314,8 @@ function OtherPageContent({
       return <KeyboardSettings />;
     case "logging":
       return <LoggingSettings />;
+    case "about":
+      return <AboutSettings />;
   }
 }
 

@@ -7,7 +7,16 @@ import { cn } from "@/lib/utils";
  * Copies a message to the clipboard (Inventar 11.6, D33), e.g. an error to paste into a report.
  * Says "Copied" for a moment, or "Copy failed" when the clipboard refuses.
  */
-export function CopyButton({ text, className }: { text: string; className?: string }) {
+export function CopyButton({
+  text,
+  label = "Copy the message",
+  className,
+}: {
+  text: string;
+  /** The button's accessible name while idle; it should say what is copied. */
+  label?: string;
+  className?: string;
+}) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
   useEffect(() => {
@@ -30,7 +39,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
       size="sm"
       variant="ghost"
       className={cn("-my-1 h-7 shrink-0 px-2 text-xs", className)}
-      aria-label={state === "idle" ? "Copy the message" : undefined}
+      aria-label={state === "idle" ? label : undefined}
       onClick={() => void copy()}
     >
       {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}

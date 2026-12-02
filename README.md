@@ -97,6 +97,8 @@ Security problems: see [SECURITY.md](SECURITY.md).
 
 ## Credits
 
+The app lists its data sources and all the tools it uses under Settings › About.
+
 - [MKVToolNix](https://mkvtoolnix.download/) by Moritz Bunkus does the actual work on the files.
 - Titles, years and original languages come from [The Movie Database (TMDB)](https://www.themoviedb.org/).
   This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.

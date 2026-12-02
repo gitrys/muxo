@@ -107,7 +107,8 @@ export function TmdbSettings({ tmdb }: { tmdb: Tmdb }) {
       <SettingsSection title="Data source">
         <p className="py-3 text-sm text-muted-foreground">
           Titles, years and original languages come from The Movie Database (TMDB). This application uses TMDB and
-          the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+          the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. The credits are under
+          Settings › About.
         </p>
       </SettingsSection>
     </div>
