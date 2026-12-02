@@ -545,7 +545,7 @@ export const events = {
 };
 
 /* Constants */
-export const APP_VERSION = "0.1.0" as const;
+export const APP_VERSION = "0.1.1" as const;
 
 export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
 

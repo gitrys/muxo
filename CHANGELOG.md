@@ -7,6 +7,19 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.1.1] – 2026-12-02
+
+### Changed
+
+- Updated Tauri from 2.12 to 2.13 (wry 0.58, tao 0.38, dialog plugin 2.9). On Linux this moves
+  the GTK bindings to gtk 0.19 and webkit2gtk 3 with glib 0.22, which fixes the glib advisory
+  GHSA-wrw7-89jp-8q8g (unsound `VariantStrIter`). The Windows build never contained glib.
+
+### Security
+
+- Updated cross-spawn to 7.1.2 (GHSA-ghv9-86vm-4v8m). It is only used by the development tools
+  (ESLint) and was never part of the app.
+
 ## [0.1.0] – 2026-12-02
 
 First public release, for Windows (portable, 64-bit).
@@ -41,5 +54,6 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/gitrys/muxo/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/gitrys/muxo/releases/tag/v0.1.0
