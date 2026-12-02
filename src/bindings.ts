@@ -1184,11 +1184,6 @@ export type FileFacts_Deserialize = {
 	 *  analysis when nothing gives one.
 	 */
 	original?: OriginalSource_Deserialize | null,
-	/**
-	 *  The audio track a sync takes when none is chosen ([`sync::default_audio`], D85); `None`
-	 *  before the analysis or without an audio track.
-	 */
-	syncAudio?: number | null,
 	/**  What each subtitle track of the analysed file allows (D85). */
 	subtitles: SubtitleCheck_Deserialize[],
 };
@@ -1210,11 +1205,6 @@ export type FileFacts_Serialize = {
 	 *  analysis when nothing gives one.
 	 */
 	original: OriginalSource_Serialize | null,
-	/**
-	 *  The audio track a sync takes when none is chosen ([`sync::default_audio`], D85); `None`
-	 *  before the analysis or without an audio track.
-	 */
-	syncAudio: number | null,
 	/**  What each subtitle track of the analysed file allows (D85). */
 	subtitles: SubtitleCheck_Serialize[],
 };
@@ -3167,6 +3157,11 @@ export type SubtitleCheck_Deserialize = {
 	cuesBlocked?: string | null,
 	/**  Why "Restore original" cannot put it back as added (D103); `None` when it can. */
 	restoreBlocked?: string | null,
+	/**
+	 *  The audio track a sync of it takes when none is chosen ([`sync::default_audio`], D85,
+	 *  D120); `None` without an audio track.
+	 */
+	syncAudio?: number | null,
 };
 
 /**  What one subtitle track allows (D65, D66, D68). */
@@ -3182,6 +3177,11 @@ export type SubtitleCheck_Serialize = {
 	cuesBlocked: string | null,
 	/**  Why "Restore original" cannot put it back as added (D103); `None` when it can. */
 	restoreBlocked: string | null,
+	/**
+	 *  The audio track a sync of it takes when none is chosen ([`sync::default_audio`], D85,
+	 *  D120); `None` without an audio track.
+	 */
+	syncAudio: number | null,
 };
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */

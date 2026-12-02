@@ -2148,14 +2148,16 @@ fn set_silero(
     Ok(status)
 }
 
-/// The audio track a sync uses: the chosen one, else the file's default (D85).
+/// The audio track a sync of the subtitle `subtitle_id` uses: the chosen one, else its default
+/// (D85, D120).
 fn chosen_or_default_audio(
     chosen: Option<u32>,
     tracks: &[muxo_core::mkvmerge::Track],
     proposal: &proposal::Proposal,
+    subtitle_id: u32,
 ) -> Result<u32, AppError> {
     chosen
-        .or_else(|| sync::default_audio(tracks, proposal))
+        .or_else(|| sync::default_audio(tracks, proposal, subtitle_id))
         .ok_or_else(|| {
             AppError::InvalidState("The video has no audio track to sync to.".to_owned())
         })
@@ -2200,7 +2202,7 @@ fn sync_subtitle(
                 file.name
             )));
         };
-        let audio = chosen_or_default_audio(audio_track_id, tracks, proposal)?;
+        let audio = chosen_or_default_audio(audio_track_id, tracks, proposal, track_id)?;
         sync::check_tracks(tracks, track_id, audio)?;
         (
             format!(
@@ -2316,6 +2318,7 @@ fn process_subtitles(
                     step.audio_track_id,
                     tracks,
                     proposal,
+                    request.track_id,
                 )?),
                 None => None,
             };

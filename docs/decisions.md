@@ -1295,7 +1295,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 
 - **Anlass:** Audit `audit/2026-11-25_frontend-logik.md`, Punkt A4: Fachliche Standardwerte und Fähigkeiten standen nur im Fenster. Die Standard-Audiospur eines Syncs (`defaultAudio`, `rowAudio`; das Backend verlangte eine feste Spur-ID), ob ein Untertitel SRT ist und warum HI-Entfernung, Sync oder „Save as SRT“ nicht gehen (`batchRows` mit Regex, `blockedReason`, `saveBlocked`, `AddedSubtitleMenu`), welche Archive sich öffnen lassen (`opensLikeFolder`, `archiveHint`) und das SubDL-Kontingent nach einer Suche (`withRequests`).
 - **Entscheidung:**
-  - **Sync-Audio:** `sync::default_audio(tracks, proposal)`: die erste behaltene eigene Audiospur in der vorgeschlagenen Reihenfolge, sonst die erste entfernte. `facts.sync_audio` zeigt sie; `SyncRequest.audio_track_id` und `ProcessSyncRequest.audio_track_id` sind jetzt optional, ohne Angabe wählt das Backend dieselbe Spur („The video has no audio track to sync to.“, wenn keine da ist).
+  - **Sync-Audio:** `sync::default_audio(tracks, proposal)`: die erste behaltene eigene Audiospur in der vorgeschlagenen Reihenfolge, sonst die erste entfernte (seit D120 zuerst eine in der Sprache des Untertitels, je Untertitel). `facts.sync_audio` zeigt sie; `SyncRequest.audio_track_id` und `ProcessSyncRequest.audio_track_id` sind jetzt optional, ohne Angabe wählt das Backend dieselbe Spur („The video has no audio track to sync to.“, wenn keine da ist).
   - **Untertitelspuren:** `facts.subtitles` je Untertitelspur mit `srt`, `process_blocked` (`subtitle_process::process_blocked`, ohne Festplattenzugriff aus `external.missing`) und `save_blocked` (`extract::extractable`). Die Spurtabelle bekommt sie als `subtitleChecks`.
   - **Archive:** `FolderEntry.opens` und `closed_reason`, gesetzt an einer Stelle (`archive::mark_openable` in `folders::read_folder`): Ordner und ZIP immer, RAR und 7z nur mit 7-Zip.
   - **SubDL:** `Subdl` merkt sich das zuletzt von `/me` gelesene Konto und zählt die Anfragen jeder Suche dazu (`subdl::with_requests`); `SubdlResult.account` trägt es zurück.
@@ -1818,3 +1818,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Grenzen:** ein Film; synthetische Fehler; stumme Dialogstellen sind ein harter Extremfall. ffsubsync auf schlechtem Ton und autosubsync sind nicht gemessen.
 - **Folgearbeit (eigene Pläne):** die Prüfung soll Werbezeilen am Dateianfang und gleichmäßige Streckungen mit beliebigem Faktor erkennen und einen gleichmäßig um den falschen Betrag verschobenen Sync nicht als Erfolg melden; die Tonspur für den Sync nach der Sprache des Untertitels vorwählen.
 - **Folgen:** Tests `defaults_follow_the_sync_bench` und `the_python_engines_run_their_entry_point_with_the_options` (`core/src/sync.rs`).
+
+## D120 – Tonspur für den Sync nach der Sprache des Untertitels (Wunsch des Nutzers)
+
+*2026-12-02*
+
+- **Anlass:** Ohne eigene Wahl nahm ein Sync immer die erste behaltene Audiospur (D85), auch wenn Untertitel und Tonspuren Sprachen haben und eine passende da ist. Der Nutzer: das sei unsinnig. Der Benchmark aus D119 zeigt zwar, dass alass auch mit fremdsprachigem Ton gut trifft (deutscher Mix zu englischen Untertiteln 98,7 % gegen 99,1 %), aber der Ton in der Sprache des Untertitels ist der natürliche Bezug und nie schlechter.
+- **Entscheidung:** `sync::default_audio(tracks, proposal, subtitle_id)` wählt je Untertitel:
+  1. die erste behaltene eigene Audiospur in der Sprache des Untertitels,
+  2. sonst die erste entfernte in dieser Sprache,
+  3. sonst die erste behaltene,
+  4. sonst die erste entfernte,
+  jeweils in der vorgeschlagenen Reihenfolge. Verglichen wird die Grundsprache (`LanguageTag::primary`, `de-CH` passt zu `de`) der Sprache im Vorschlag, also auch einer von Hand geänderten. Ein Untertitel ohne Sprache überspringt 1 und 2. Eine entfernte Spur in der richtigen Sprache geht vor einer behaltenen in einer anderen, weil der Sync nur den Ton liest und der Remux davon nicht berührt wird.
+  - `FileFacts.sync_audio` ist weg; jede `SubtitleCheck` trägt ihr eigenes `sync_audio` (Untertitel ohne Video: `None`). Die Spalte „Audio“ im Untertitel-Tab, Process/Sync, Editor, Play und der Dialog „Sync to audio…“ nehmen den Wert des jeweiligen Untertitels. Eine eigene Wahl des Nutzers bleibt vorrangig.
+- **Folgen:** Tests `a_sync_takes_audio_in_the_subtitles_language_else_the_first_kept_else_the_first_removed` (`core/src/library/facts.rs`), `each_subtitle_preselects_audio_in_its_language` (`core/tests/external.rs`), `rowAudio` in `src/lib/subtitle-batch.test.ts`.

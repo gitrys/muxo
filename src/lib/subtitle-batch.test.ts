@@ -34,14 +34,14 @@ function added(id: number, path: string, fileName: string, missing = false) {
 type Added = ReturnType<typeof added>;
 
 /** What the backend says about each added subtitle (D85; decided in `facts.rs`). */
-function checkOf(track: Added) {
+function checkOf(track: Added, syncAudio: number | null = null) {
   const srt = track.external.path.endsWith(".srt");
   const processBlocked = track.external.missing
     ? `Muxo's copy of ${track.external.fileName} is missing; add the subtitle again.`
     : srt
       ? null
       : "Remove HI and sync work on SRT subtitles only.";
-  return { track: track.id, srt, processBlocked, saveBlocked: "An added subtitle is a file already." };
+  return { track: track.id, srt, processBlocked, saveBlocked: "An added subtitle is a file already.", syncAudio };
 }
 
 function file(path: string, name: string, tracks: Added[], ready = true): LibraryFile_Serialize {
@@ -64,7 +64,7 @@ function file(path: string, name: string, tracks: Added[], ready = true): Librar
           },
         }
       : { status: "pending" },
-    facts: { syncAudio: ready ? 1 : null, subtitles: tracks.map(checkOf) },
+    facts: { subtitles: tracks.map((t) => checkOf(t, ready ? 1 : null)) },
   } as unknown as LibraryFile_Serialize;
 }
 
@@ -119,10 +119,19 @@ describe("subtitle batch rows", () => {
     expect(blockedReason(missing!, { ...NO_INTENT, hi: true }, 1)).toContain("missing");
   });
 
-  it("syncs to the chosen audio track, else the backend's default (D85)", () => {
-    expect(rowAudio(files[0], NO_INTENT)).toBe(1);
-    expect(rowAudio(files[0], { ...NO_INTENT, audio: 7 })).toBe(7);
-    expect(rowAudio(undefined, NO_INTENT)).toBeNull();
+  it("syncs to the chosen audio track, else the backend's default for that subtitle (D85, D120)", () => {
+    expect(rowAudio(files[0], 1000, NO_INTENT)).toBe(1);
+    expect(rowAudio(files[0], 1000, { ...NO_INTENT, audio: 7 })).toBe(7);
+    expect(rowAudio(undefined, 1000, NO_INTENT)).toBeNull();
+    // Each subtitle has its own default, as the German audio for a German subtitle.
+    const a = file("/a.mkv", "A.mkv", []);
+    a.facts.subtitles = [
+      checkOf(added(1000, "/data/a.en.srt", "A.en.srt"), 1),
+      checkOf(added(1001, "/data/a.de.srt", "A.de.srt"), 2),
+    ] as unknown as typeof a.facts.subtitles;
+    expect(rowAudio(a, 1000, NO_INTENT)).toBe(1);
+    expect(rowAudio(a, 1001, NO_INTENT)).toBe(2);
+    expect(rowAudio(a, 1002, NO_INTENT)).toBeNull();
   });
 
   it("processes the selected rows, else all, with something ticked", () => {

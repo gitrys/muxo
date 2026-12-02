@@ -20,10 +20,11 @@ use specta::Type;
 use crate::AppError;
 use crate::file_cache;
 use crate::jobs::{JobContext, JobKind, JobOutcome};
+use crate::language::LanguageTag;
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::platform;
-use crate::proposal::Proposal;
+use crate::proposal::{Proposal, TrackProposal};
 use crate::python_env;
 use crate::subtitles::{drift, srt};
 use crate::tools::{self, ToolLocator, ToolPackage};
@@ -1214,23 +1215,42 @@ pub fn check_added(tracks: &[Track], track_id: u32) -> Result<&Track, AppError> 
     Ok(subtitle)
 }
 
-/// The audio track a sync takes when none is chosen (D68, D85): the first kept audio track of the
-/// file itself in the proposed order (the proposal puts the original first), else the first
-/// removed one; `None` without an audio track.
-pub fn default_audio(tracks: &[Track], proposal: &Proposal) -> Option<u32> {
+/// The audio track a sync of the subtitle `subtitle_id` takes when none is chosen (D68, D85,
+/// D120), among the audio tracks of the file itself in the proposed order (the proposal puts the
+/// original first): the first kept one in the subtitle's language, else the first removed one in
+/// it, else the first kept one, else the first removed one; `None` without an audio track. The
+/// languages are the proposal's (set by hand or by the rules), compared by their primary language
+/// (`de-CH` matches `de`); a subtitle without a language skips the first two.
+pub fn default_audio(tracks: &[Track], proposal: &Proposal, subtitle_id: u32) -> Option<u32> {
     let own_audio = |id: u32| {
         tracks
             .iter()
             .any(|t| t.id == id && t.kind == TrackKind::Audio && t.is_own())
     };
-    let first = |keep: bool| {
+    let primary = |p: &TrackProposal| {
+        p.language
+            .value
+            .as_deref()
+            .and_then(LanguageTag::parse)
+            .map(|tag| tag.primary().to_owned())
+    };
+    let language = proposal
+        .tracks
+        .iter()
+        .find(|p| p.id == subtitle_id)
+        .and_then(primary);
+    let first = |keep: bool, same_language: bool| {
         proposal
             .tracks
             .iter()
-            .find(|p| p.keep == keep && own_audio(p.id))
+            .filter(|p| p.keep == keep && own_audio(p.id))
+            .find(|p| !same_language || (language.is_some() && primary(p) == language))
             .map(|p| p.id)
     };
-    first(true).or_else(|| first(false))
+    first(true, true)
+        .or_else(|| first(false, true))
+        .or_else(|| first(true, false))
+        .or_else(|| first(false, false))
 }
 
 /// The added subtitle `track_id` of `tracks` and its copy, and that `audio_id` is an audio track

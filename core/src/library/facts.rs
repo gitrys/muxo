@@ -25,9 +25,6 @@ pub struct FileFacts {
     /// The original language the file has now and where it comes from (D40); `None` before the
     /// analysis when nothing gives one.
     pub original: Option<OriginalSource>,
-    /// The audio track a sync takes when none is chosen ([`sync::default_audio`], D85); `None`
-    /// before the analysis or without an audio track.
-    pub sync_audio: Option<u32>,
     /// What each subtitle track of the analysed file allows (D85).
     pub subtitles: Vec<SubtitleCheck>,
 }
@@ -47,6 +44,9 @@ pub struct SubtitleCheck {
     pub cues_blocked: Option<String>,
     /// Why "Restore original" cannot put it back as added (D103); `None` when it can.
     pub restore_blocked: Option<String>,
+    /// The audio track a sync of it takes when none is chosen ([`sync::default_audio`], D85,
+    /// D120); `None` without an audio track.
+    pub sync_audio: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -117,34 +117,31 @@ impl LibraryFile {
     }
 
     pub(super) fn facts(&self) -> FileFacts {
-        let (sync_audio, subtitles) = match &self.status {
-            FileStatus::Ready { tracks, proposal } => (
-                sync::default_audio(tracks, proposal),
-                tracks
-                    .iter()
-                    .filter(|t| t.kind == TrackKind::Subtitles)
-                    .map(|t| SubtitleCheck {
-                        track: t.id,
-                        srt: subtitle_process::is_added_srt(t),
-                        process_blocked: subtitle_process::process_blocked(t),
-                        save_blocked: extract::extractable(tracks, t.id)
-                            .err()
-                            .map(|e| e.to_string()),
-                        cues_blocked: crate::track_cues::cues_blocked(tracks, t.id),
-                        restore_blocked: self.external.iter().find(|e| e.id == t.id).map_or_else(
-                            || Some("Only an added subtitle can be restored.".to_owned()),
-                            ExternalSubtitle::restore_blocked,
-                        ),
-                    })
-                    .collect(),
-            ),
-            _ => (None, Vec::new()),
+        let subtitles = match &self.status {
+            FileStatus::Ready { tracks, proposal } => tracks
+                .iter()
+                .filter(|t| t.kind == TrackKind::Subtitles)
+                .map(|t| SubtitleCheck {
+                    track: t.id,
+                    srt: subtitle_process::is_added_srt(t),
+                    process_blocked: subtitle_process::process_blocked(t),
+                    save_blocked: extract::extractable(tracks, t.id)
+                        .err()
+                        .map(|e| e.to_string()),
+                    cues_blocked: crate::track_cues::cues_blocked(tracks, t.id),
+                    restore_blocked: self.external.iter().find(|e| e.id == t.id).map_or_else(
+                        || Some("Only an added subtitle can be restored.".to_owned()),
+                        ExternalSubtitle::restore_blocked,
+                    ),
+                    sync_audio: sync::default_audio(tracks, proposal, t.id),
+                })
+                .collect(),
+            _ => Vec::new(),
         };
         FileFacts {
             needs_review: self.needs_review(),
             tmdb_uncertain: self.tmdb_uncertain(),
             original: self.original_source(),
-            sync_audio,
             subtitles,
         }
     }
@@ -335,49 +332,95 @@ mod tests {
         .unwrap()
     }
 
-    /// The cases of the window's `subtitle-sync.test.ts` (defaultAudio) before D85.
+    /// The cases of the window's `subtitle-sync.test.ts` (defaultAudio) before D85, and the
+    /// subtitle's language before them (D120).
     #[test]
-    fn a_sync_takes_the_first_kept_audio_track_else_the_first_removed() {
+    fn a_sync_takes_audio_in_the_subtitles_language_else_the_first_kept_else_the_first_removed() {
         let tracks = vec![
             track(0, "video", "AVC/H.264/MPEG-4p10", None),
             track(1, "audio", "AC-3", None),
             track(2, "audio", "AC-3", None),
-            track(1000, "subtitles", "SubRip/SRT", Some(("a.en.srt", false))),
+            track(1000, "subtitles", "SubRip/SRT", Some(("a.srt", false))),
         ];
-        let mut proposal = crate::proposal::propose(&tracks, &crate::rules::RuleSet::default());
-        let set = |proposal: &mut Proposal, order: [u32; 2], kept: [bool; 2]| {
+        // The audio tracks 1 and 2 in `order`, kept or not, with the languages of 1, 2 and 1000.
+        let proposal = |order: [u32; 2], kept: [bool; 2], languages: [Option<&str>; 3]| {
+            let mut proposal = crate::proposal::propose(&tracks, &crate::rules::RuleSet::default());
+            let mut audio: Vec<_> = proposal
+                .tracks
+                .iter()
+                .filter(|p| p.id == 1 || p.id == 2)
+                .cloned()
+                .collect();
             proposal.tracks.retain(|p| p.id != 1 && p.id != 2);
-            let mut audio: Vec<_> =
-                crate::proposal::propose(&tracks, &crate::rules::RuleSet::default())
-                    .tracks
-                    .into_iter()
-                    .filter(|p| p.id == 1 || p.id == 2)
-                    .collect();
             audio.sort_by_key(|p| order.iter().position(|id| *id == p.id));
             for (p, keep) in audio.iter_mut().zip(kept) {
                 p.keep = keep;
             }
             proposal.tracks.splice(1..1, audio);
+            for (id, language) in [1, 2, 1000].into_iter().zip(languages) {
+                let p = proposal.tracks.iter_mut().find(|p| p.id == id).unwrap();
+                p.language.value = language.map(str::to_owned);
+            }
+            proposal
         };
-        // Kept tracks in the proposed order come first.
-        set(&mut proposal, [2, 1], [true, true]);
-        assert_eq!(sync::default_audio(&tracks, &proposal), Some(2));
-        set(&mut proposal, [1, 2], [false, true]);
-        assert_eq!(sync::default_audio(&tracks, &proposal), Some(2));
+        let audio = |order, kept, languages| {
+            sync::default_audio(&tracks, &proposal(order, kept, languages), 1000)
+        };
+        // Without languages: kept tracks in the proposed order come first.
+        assert_eq!(audio([2, 1], [true, true], [None; 3]), Some(2));
+        assert_eq!(audio([1, 2], [false, true], [None; 3]), Some(2));
         // All removed: the first of them.
-        set(&mut proposal, [2, 1], [false, false]);
-        assert_eq!(sync::default_audio(&tracks, &proposal), Some(2));
+        assert_eq!(audio([2, 1], [false, false], [None; 3]), Some(2));
         // No audio at all.
-        assert_eq!(sync::default_audio(&tracks[..1], &proposal), None);
+        let none = proposal([1, 2], [true, true], [None; 3]);
+        assert_eq!(sync::default_audio(&tracks[..1], &none, 1000), None);
 
-        let file = ready("a", Vec::new(), tracks);
+        let german = [Some("en"), Some("de"), Some("de")];
+        // A German subtitle takes the German track, even a removed one before a kept other.
+        assert_eq!(audio([1, 2], [true, true], german), Some(2));
+        assert_eq!(audio([1, 2], [true, false], german), Some(2));
+        // Of two German tracks the kept one, then the proposed order.
+        let both = [Some("de"), Some("de"), Some("de")];
+        assert_eq!(audio([1, 2], [false, true], both), Some(2));
+        assert_eq!(audio([2, 1], [true, true], both), Some(2));
+        // The base language counts: Swiss German matches German.
+        assert_eq!(
+            audio(
+                [1, 2],
+                [true, true],
+                [Some("en"), Some("de"), Some("de-CH")]
+            ),
+            Some(2)
+        );
+        // No track in the language: the first kept one.
+        assert_eq!(
+            audio([1, 2], [true, true], [Some("en"), Some("de"), Some("fr")]),
+            Some(1)
+        );
+        // A subtitle without a language does not match a track without one.
+        assert_eq!(
+            audio([1, 2], [false, true], [None, Some("en"), None]),
+            Some(2)
+        );
+
+        let file = LibraryFile {
+            status: FileStatus::Ready {
+                proposal: proposal([1, 2], [true, true], german),
+                tracks: tracks.clone(),
+            },
+            ..file("a")
+        };
         let facts = file.facts();
-        let check = |id: u32| facts.subtitles.iter().find(|c| c.track == id).cloned();
-        let added = check(1000).unwrap();
+        let added = facts.subtitles.iter().find(|c| c.track == 1000).unwrap();
         assert!(added.srt && added.process_blocked.is_none());
         assert_eq!(
             added.save_blocked.as_deref(),
             Some("An added subtitle is a file already.")
+        );
+        assert_eq!(
+            added.sync_audio,
+            Some(2),
+            "each subtitle says its own audio"
         );
     }
 
@@ -424,7 +467,6 @@ mod tests {
         );
         // Before the analysis there is nothing to tell.
         assert!(file("p").facts().subtitles.is_empty());
-        assert_eq!(file("p").facts().sync_audio, None);
     }
 
     #[test]

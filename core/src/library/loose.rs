@@ -60,6 +60,8 @@ impl LooseSubtitle {
             save_blocked: Some("A subtitle without a video is a file already.".to_owned()),
             cues_blocked: track_cues::cues_blocked(std::slice::from_ref(&track), track.id),
             restore_blocked: self.subtitle.restore_blocked(),
+            // No video, so no audio track to sync to.
+            sync_audio: None,
         };
         LooseRow {
             path: self.subtitle.original.clone(),

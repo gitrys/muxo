@@ -517,6 +517,51 @@ fn folders_of_copies_no_listed_file_uses_go_on_start() {
 }
 
 /// The added subtitle `id` of the film, as stored with the file list.
+/// A sync preselects audio in the subtitle's language, else the first kept track (D120). The
+/// film has German 5.1 (1), English 5.1 (2) and German 2.0 (3); the subtitles are German (1000),
+/// English (1001) and French (1002), plus its own English one (6).
+#[test]
+fn each_subtitle_preselects_audio_in_its_language() {
+    let setup = setup("external-sync-audio");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+
+    let (_, proposal) = ready(&library::lock(&library), &setup.key);
+    let audio = [1, 2, 3];
+    let first_kept = proposal
+        .tracks
+        .iter()
+        .find(|p| p.keep && audio.contains(&p.id))
+        .map(|p| p.id);
+    assert_ne!(first_kept, Some(2), "English must not come first anyway");
+    let file = library::lock(&library)
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == setup.key)
+        .unwrap();
+    let sync_audio = |id: u32| {
+        file.facts
+            .subtitles
+            .iter()
+            .find(|c| c.track == id)
+            .unwrap()
+            .sync_audio
+    };
+    assert_eq!(sync_audio(1001), Some(2), "English takes the English track");
+    assert_eq!(sync_audio(6), Some(2), "for own subtitles too");
+    let german = sync_audio(1000);
+    assert!(german == Some(1) || german == Some(3), "{german:?}");
+    assert_eq!(
+        sync_audio(1002),
+        first_kept,
+        "no French audio: the first kept"
+    );
+    assert_ne!(sync_audio(1002), None);
+}
+
 fn added_subtitle(library: &Mutex<Library>, setup: &Setup, id: u32) -> external::ExternalSubtitle {
     library::lock(library)
         .externals_of(&setup.key)

@@ -11,8 +11,8 @@ const SELECT =
   "h-8 w-full rounded-md border bg-background px-2 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 /**
- * Syncs an added subtitle to an audio track of its file (D68): the audio track (the first kept one
- * to start with) and the engine (the one from the settings to start with; one that is not
+ * Syncs an added subtitle to an audio track of its file (D68): the audio track (one in the
+ * subtitle's language, else the first kept one, to start with; D120) and the engine (the one from the settings to start with; one that is not
  * installed shows why, with a link to it in the Tools view). Only installed engines are listed,
  * with a link to the others in Tools (D111). The engine's options come from Settings › Subtitle
  * files, linked below the engine (D80).
@@ -37,8 +37,10 @@ export function SyncDialog({
   onOpenOptions: () => void;
 }) {
   const choices = audioChoices(file);
-  // The backend says which track a sync takes when none is chosen (D85).
-  const [audio, setAudio] = useState<number | null>(() => file.facts.syncAudio);
+  // The backend says which track a sync of this subtitle takes when none is chosen (D85, D120).
+  const [audio, setAudio] = useState<number | null>(
+    () => file.facts.subtitles.find((s) => s.track === trackId)?.syncAudio ?? null,
+  );
   const [engines, setEngines] = useState<EngineInfo_Serialize[] | null>(null);
   const [engine, setEngine] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

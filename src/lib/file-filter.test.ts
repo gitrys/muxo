@@ -43,7 +43,7 @@ function file(path: string, { ready = true, unknownLanguages = 0, blocker = "mov
     // As the backend says (D84): a kept track without a language needs a review.
     title: { title: "", year: null },
     size: null,
-    facts: { needsReview: unknownLanguages > 0, tmdbUncertain: false, original: null, syncAudio: null, subtitles: [] },
+    facts: { needsReview: unknownLanguages > 0, tmdbUncertain: false, original: null, subtitles: [] },
   } as LibraryFile_Serialize;
 }
 

@@ -94,10 +94,13 @@ export type RowIntent = { hi: boolean; sync: boolean; audio: number | null };
 
 export const NO_INTENT: RowIntent = { hi: false, sync: false, audio: null };
 
-/** The audio track a sync of the row uses: the chosen one, else the backend's default (D68, D85). */
-export function rowAudio(file: LibraryFile_Serialize | undefined, intent: RowIntent): number | null {
+/**
+ * The audio track a sync of the row's subtitle uses: the chosen one, else the backend's default
+ * for that subtitle (D68, D85, D120).
+ */
+export function rowAudio(file: LibraryFile_Serialize | undefined, trackId: number, intent: RowIntent): number | null {
   if (intent.audio !== null) return intent.audio;
-  return file?.facts.syncAudio ?? null;
+  return file?.facts.subtitles.find((s) => s.track === trackId)?.syncAudio ?? null;
 }
 
 /** Why the row cannot do what is ticked; null when it can. The reasons are the backend's (D85). */

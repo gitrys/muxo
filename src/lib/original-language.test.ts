@@ -34,7 +34,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
     seriesTmdb: null,
     title: { title: "", year: null },
     size: null,
-    facts: { needsReview: false, tmdbUncertain: false, original: null, syncAudio: null, subtitles: [] },
+    facts: { needsReview: false, tmdbUncertain: false, original: null, subtitles: [] },
   };
 }
 

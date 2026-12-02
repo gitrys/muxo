@@ -321,7 +321,7 @@ export function SubtitlesView({
   const counts = batchCounts(rows, statusOf);
 
   function request(row: BatchRow, intent: RowIntent) {
-    const audio = rowAudio(fileOf.get(row.path), intent);
+    const audio = rowAudio(fileOf.get(row.path), row.trackId, intent);
     return {
       path: row.path,
       trackId: row.trackId,
@@ -429,7 +429,7 @@ export function SubtitlesView({
   // The subtitle in the editor (D108): its audio track, and why its lines cannot move now (D104).
   const cuesRow = rows.find((r) => r.key === editing) ?? null;
   const manualFile = cuesRow === null ? undefined : fileOf.get(cuesRow.path);
-  const manualAudio = cuesRow === null ? null : rowAudio(manualFile, intentOf(cuesRow.key));
+  const manualAudio = cuesRow === null ? null : rowAudio(manualFile, cuesRow.trackId, intentOf(cuesRow.key));
   const manualJob = cuesRow === null ? null : statusOf(cuesRow.key).job;
   const visual = cuesRow === null ? null : (visualStates.get(cuesRow.key) ?? startVisual(cuesRow.key));
   const onVisual = (update: (visual: VisualSync) => VisualSync) => {
@@ -521,7 +521,7 @@ export function SubtitlesView({
                 label: "Play in mpv",
                 icon: Tv,
                 disabled: row.missing,
-                onSelect: () => actions.play(row.path, row.trackId, rowAudio(fileOf.get(row.path), intentOf(row.key))),
+                onSelect: () => actions.play(row.path, row.trackId, rowAudio(fileOf.get(row.path), row.trackId, intentOf(row.key))),
               },
         ];
     return [
@@ -877,7 +877,7 @@ export function SubtitlesView({
                       const intent = intentOf(row.key);
                       const file = fileOf.get(row.path);
                       const choices = file === undefined ? [] : audioChoices(file);
-                      const audio = rowAudio(file, intent);
+                      const audio = rowAudio(file, row.trackId, intent);
                       const status = statusOf(row.key);
                       const active = status.job !== null && isActiveJob(status.job);
                       const locked = isLocked(row.path);
