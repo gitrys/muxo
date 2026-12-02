@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CircleAlert } from "lucide-react";
-import { commands, type HiRules_Serialize } from "@/bindings";
+import { commands, type HiRules_Serialize, type ToolPackage } from "@/bindings";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
 import { HI_RULES, SYNC_SETTINGS } from "@/lib/navigation";
@@ -19,7 +19,7 @@ type Text = { [K in keyof Rules]: Rules[K] extends string ? K : never }[keyof Ru
  * sample cues (and the user's own), and the sync settings. Saved on each change. Where exported
  * subtitles go, the save dialog asks each time (D96).
  */
-export function SubtitleFilesSettings() {
+export function SubtitleFilesSettings({ onShowTool }: { onShowTool: (tool: ToolPackage) => void }) {
   const s = useSubtitleFiles();
   const sync = useSyncSettings();
   if (s.rules === null) {
@@ -37,7 +37,7 @@ export function SubtitleFilesSettings() {
 
       <HiPreview rules={s.rules} />
 
-      <SyncSettings sync={sync} id={SYNC_SETTINGS} />
+      <SyncSettings sync={sync} id={SYNC_SETTINGS} onShowTool={onShowTool} />
 
       <VisualSyncSettings sync={sync} />
     </div>

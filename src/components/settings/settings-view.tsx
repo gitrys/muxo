@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import type { ToolPackage } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
@@ -163,6 +164,7 @@ export function SettingsView({
   anchor = null,
   onAnchorShown,
   back = null,
+  onShowTool,
 }: {
   rules: Rules;
   tmdb: ReturnType<typeof useTmdb>;
@@ -176,6 +178,8 @@ export function SettingsView({
   onAnchorShown?: () => void;
   /** After a link was followed (D54 addendum, D80): where "Back to …" above the page leads. */
   back?: BackTarget | null;
+  /** Shows a package in the Tools view (the sync engines left out of the choice, D111). */
+  onShowTool: (tool: ToolPackage) => void;
 }) {
   // The section may come a render later (the rules load first); tried until it is there.
   useEffect(() => {
@@ -263,6 +267,7 @@ export function SettingsView({
                 tools={tools}
                 appearance={appearance}
                 servers={servers}
+                onShowTool={onShowTool}
               />
             ) : rules.draft === null ? (
               rules.error === null && (
@@ -288,18 +293,20 @@ function OtherPageContent({
   tools,
   appearance,
   servers,
+  onShowTool,
 }: {
   page: OtherPage;
   tmdb: ReturnType<typeof useTmdb>;
   tools: ReturnType<typeof useTools>;
   appearance: ReturnType<typeof useAppearance>;
   servers: ReturnType<typeof useServers>;
+  onShowTool: (tool: ToolPackage) => void;
 }) {
   switch (page) {
     case "exclusions":
       return <ExclusionsSettings />;
     case "subtitle-files":
-      return <SubtitleFilesSettings />;
+      return <SubtitleFilesSettings onShowTool={onShowTool} />;
     case "tmdb":
       return <TmdbSettings tmdb={tmdb} />;
     case "subdl":

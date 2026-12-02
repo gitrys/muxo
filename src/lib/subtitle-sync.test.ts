@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
+import { JOB_KINDS, type EngineInfo_Serialize, type Job_Serialize, type LibraryFile_Serialize } from "@/bindings";
 import {
   audioChoices,
   describeSilero,
   describeSyncEnded,
+  engineChoices,
+  engineLabel,
   isActiveSync,
   latestSileroJob,
+  moreEnginesLabel,
   syncRefused,
 } from "./subtitle-sync";
 
@@ -140,5 +143,69 @@ describe("silero (D70)", () => {
     });
     expect(describeSilero(status(true, false), silero("interrupted")).retry).toBe(true);
     expect(describeSilero(status(true, false), undefined)).toEqual({ text: "Not set up yet.", warning: true, retry: true });
+  });
+});
+
+describe("engine choice (D111)", () => {
+  const engine = (id: string, installed: boolean): EngineInfo_Serialize => ({
+    id,
+    name: id,
+    license: "MIT",
+    package: "python",
+    summary: "",
+    usesSilero: false,
+    notes: [],
+    options: [],
+    reportsProgress: false,
+    missing: installed ? null : `${id} is not installed`,
+  });
+  const ids = (list: EngineInfo_Serialize[]) => list.map((e) => e.id);
+
+  it("lists all engines when all are installed", () => {
+    const { listed, more } = engineChoices([engine("alass", true), engine("ffsubsync", true)], "alass");
+    expect(ids(listed)).toEqual(["alass", "ffsubsync"]);
+    expect(more).toEqual([]);
+  });
+
+  it("leaves engines that are not installed to Tools", () => {
+    const { listed, more } = engineChoices(
+      [engine("alass", true), engine("ffsubsync", false), engine("autosubsync", false)],
+      "alass",
+    );
+    expect(ids(listed)).toEqual(["alass"]);
+    expect(ids(more)).toEqual(["ffsubsync", "autosubsync"]);
+  });
+
+  it("keeps the chosen engine listed while it is not installed", () => {
+    const { listed, more } = engineChoices(
+      [engine("alass", true), engine("ffsubsync", false), engine("autosubsync", false)],
+      "ffsubsync",
+    );
+    expect(ids(listed)).toEqual(["alass", "ffsubsync"]);
+    expect(ids(more)).toEqual(["autosubsync"]);
+  });
+
+  it("lists only the chosen engine when none is installed", () => {
+    const { listed, more } = engineChoices([engine("alass", false), engine("ffsubsync", false)], "alass");
+    expect(ids(listed)).toEqual(["alass"]);
+    expect(ids(more)).toEqual(["ffsubsync"]);
+  });
+
+  it("lists nothing chosen while no engine is installed and none is chosen", () => {
+    const { listed, more } = engineChoices([engine("alass", false)], null);
+    expect(listed).toEqual([]);
+    expect(ids(more)).toEqual(["alass"]);
+  });
+
+  it("names the default and a missing engine", () => {
+    expect(engineLabel(engine("alass", true), true)).toBe("alass (default)");
+    expect(engineLabel(engine("ffsubsync", false), false)).toBe("ffsubsync (not installed)");
+    expect(engineLabel(engine("alass", false), true)).toBe("alass (default, not installed)");
+    expect(engineLabel(engine("autosubsync", true), false)).toBe("autosubsync");
+  });
+
+  it("counts the engines left to Tools", () => {
+    expect(moreEnginesLabel(1)).toBe("1 more engine in Tools…");
+    expect(moreEnginesLabel(2)).toBe("2 more engines in Tools…");
   });
 });

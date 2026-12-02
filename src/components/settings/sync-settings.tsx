@@ -1,23 +1,46 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, Wrench } from "lucide-react";
 import {
   commands,
   type EngineInfo_Serialize,
   type EngineOption_Serialize,
   type OptionValue,
   type SyncSettings_Serialize,
+  type ToolPackage,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { useJobs } from "@/hooks/use-jobs";
-import { describeSilero, latestSileroJob } from "@/lib/subtitle-sync";
+import { describeSilero, engineChoices, engineLabel, latestSileroJob, moreEnginesLabel } from "@/lib/subtitle-sync";
 import { cn } from "@/lib/utils";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
-/** An engine as the choice shows it: "alass (default)", "ffsubsync (not installed)". */
-function engineLabel(engine: EngineInfo_Serialize, isDefault: boolean): string {
-  const notes = [isDefault && "default", engine.missing !== null && "not installed"].filter(Boolean);
-  return notes.length === 0 ? engine.name : `${engine.name} (${notes.join(", ")})`;
+/**
+ * The link to the engines a choice leaves out (D111), to the first one's package in the Tools
+ * view; nothing when every engine is listed.
+ */
+export function MoreEnginesLink({
+  more,
+  onShowTool,
+  className,
+}: {
+  more: EngineInfo_Serialize[];
+  onShowTool: (tool: ToolPackage) => void;
+  className?: string;
+}) {
+  const first = more[0];
+  if (first === undefined) return null;
+  return (
+    <Button
+      size="sm"
+      variant="link"
+      className={cn("h-auto self-start px-0 text-xs", className)}
+      onClick={() => onShowTool(first.package)}
+    >
+      <Wrench aria-hidden />
+      {moreEnginesLabel(more.length)}
+    </Button>
+  );
 }
 
 /** An option's default, from its description. */
@@ -50,9 +73,19 @@ export type SyncSettingsState = ReturnType<typeof useSyncSettings>;
  * (D93): first what holds for every engine (the engine syncs start with, with a sentence on it,
  * and the check), then under their own heading the options of the chosen engine only (the
  * others' stay saved), with silero's switch for an engine that can use it. Options are made from
- * the engines' descriptions, so a new engine brings its own. `id`: the anchor a link opens it at.
+ * the engines' descriptions, so a new engine brings its own. The engine is chosen from a list of
+ * the installed ones, with a link to the others in Tools (D111). `id`: the anchor a link opens it
+ * at; `onShowTool`: shows a package in the Tools view.
  */
-export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: string }) {
+export function SyncSettings({
+  sync,
+  id,
+  onShowTool,
+}: {
+  sync: SyncSettingsState;
+  id?: string;
+  onShowTool: (tool: ToolPackage) => void;
+}) {
   const { settings, engineList, sileroChanged } = sync;
   const engines = engineList.value;
   // A failed read is said, not left as "Reading…" (audit rules 2–15, point 5).
@@ -75,6 +108,8 @@ export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: strin
   const chosen = engines.find((e) => e.id === current.engine) ?? engines[0];
 
   const hasOptions = chosen !== undefined && (chosen.options.length > 0 || chosen.usesSilero);
+  // The backend lists the default engine first.
+  const { listed, more } = engineChoices(engines, chosen?.id ?? null);
 
   // Two sections, so the tools panel can set them side by side (D93 addendum): what holds for
   // every engine, and the chosen engine's own options. The settings page stacks them.
@@ -101,13 +136,23 @@ export function SyncSettings({ sync, id }: { sync: SyncSettingsState; id?: strin
           // No "Reset" or changed-value dot here: the engine that is the default says so in its
           // label (D93 addendum). The backend lists it first.
         >
-          <SegmentedControl
-            label="Engine"
-            value={current.engine}
-            options={engines.map((e, i) => ({ value: e.id, label: engineLabel(e, i === 0) }))}
-            disabled={settings.busy}
-            onChange={(engine) => save({ ...current, engine })}
-          />
+          {/* A list, not segments: it stays one field wide however many engines come (D111). */}
+          <span className="flex flex-col items-end gap-1">
+            <select
+              aria-label="Engine"
+              className={cn(FIELD, "w-48")}
+              disabled={settings.busy}
+              value={chosen?.id ?? ""}
+              onChange={(event) => save({ ...current, engine: event.target.value })}
+            >
+              {listed.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {engineLabel(e, e.id === engines[0]?.id)}
+                </option>
+              ))}
+            </select>
+            <MoreEnginesLink more={more} onShowTool={onShowTool} />
+          </span>
         </SettingRow>
         <SettingRow
           name="Reject implausible sync"

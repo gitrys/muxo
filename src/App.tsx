@@ -748,6 +748,7 @@ export default function App() {
               openSettings: () => jump({ tab: "settings", page: "subtitle-files", anchor: PAGE_HEAD }),
               openHiRules: () => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES }),
               showMpv: () => jump({ tab: "main", view: "tools", anchor: toolCard("mpv") }),
+              showTool: (tool) => jump({ tab: "main", view: "tools", anchor: toolCard(tool) }),
             }}
           />
           {tab === "subtitles" ? null : tab === "settings" ? (
@@ -762,6 +763,7 @@ export default function App() {
               anchor={settingsAnchor}
               onAnchorShown={() => setSettingsAnchor(null)}
               back={back}
+              onShowTool={(tool) => jump({ tab: "main", view: "tools", anchor: toolCard(tool) })}
             />
           ) : view === "tools" ? (
             <ToolsPanel

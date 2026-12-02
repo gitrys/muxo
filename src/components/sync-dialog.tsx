@@ -3,7 +3,8 @@ import { CircleAlert, Info, LoaderCircle, SlidersHorizontal, Wrench } from "luci
 import { commands, type EngineInfo_Serialize, type LibraryFile_Serialize, type ToolPackage } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { audioChoices } from "@/lib/subtitle-sync";
+import { MoreEnginesLink } from "@/components/settings/sync-settings";
+import { audioChoices, engineChoices, engineLabel } from "@/lib/subtitle-sync";
 import { cn } from "@/lib/utils";
 
 const SELECT =
@@ -12,8 +13,9 @@ const SELECT =
 /**
  * Syncs an added subtitle to an audio track of its file (D68): the audio track (the first kept one
  * to start with) and the engine (the one from the settings to start with; one that is not
- * installed shows why, with a link to it in the Tools view). The engine's options come from
- * Settings › Subtitle files, linked below the engine (D80).
+ * installed shows why, with a link to it in the Tools view). Only installed engines are listed,
+ * with a link to the others in Tools (D111). The engine's options come from Settings › Subtitle
+ * files, linked below the engine (D80).
  */
 export function SyncDialog({
   file,
@@ -61,6 +63,7 @@ export function SyncDialog({
   }, []);
 
   const chosen = engines?.find((e) => e.id === engine) ?? null;
+  const { listed, more } = engineChoices(engines ?? [], engine);
   const blocked = chosen?.missing ?? (audio === null ? "The file has no audio track." : null);
 
   return (
@@ -102,10 +105,9 @@ export function SyncDialog({
               onChange={(event) => setEngine(event.target.value)}
               disabled={engines === null}
             >
-              {engines?.map((e) => (
+              {listed.map((e) => (
                 <option key={e.id} value={e.id}>
-                  {e.name}
-                  {e.missing === null ? "" : " (not installed)"}
+                  {engineLabel(e, false)}
                 </option>
               ))}
             </select>
@@ -121,6 +123,7 @@ export function SyncDialog({
           <SlidersHorizontal aria-hidden />
           Engine options…
         </Button>
+        <MoreEnginesLink more={more} onShowTool={onShowTool} className="-mt-3" />
         {(error ?? blocked) && (
           <div role="alert" className={cn("flex items-start gap-1.5 text-xs", error ? "text-destructive" : "text-warning")}>
             <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

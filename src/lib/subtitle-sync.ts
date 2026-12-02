@@ -1,4 +1,10 @@
-import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type SileroStatus_Serialize } from "@/bindings";
+import {
+  JOB_KINDS,
+  type EngineInfo_Serialize,
+  type Job_Serialize,
+  type LibraryFile_Serialize,
+  type SileroStatus_Serialize,
+} from "@/bindings";
 
 /**
  * Syncing an added subtitle to an audio track (D68): which audio tracks the dialog offers, which
@@ -84,4 +90,27 @@ export function describeSilero(
   if (job?.state === "failed") return { text: `Setting up failed: ${job.error ?? "unknown error"}`, warning: true, retry: true };
   if (job?.state === "cancelled" || job?.state === "interrupted") return { text: "Setting up was stopped.", warning: true, retry: true };
   return { text: "Not set up yet.", warning: true, retry: true };
+}
+
+/** The engines a choice of engine lists, and the ones it leaves to the Tools view (D111). */
+export type EngineChoices = { listed: EngineInfo_Serialize[]; more: EngineInfo_Serialize[] };
+
+/**
+ * Only installed engines are listed; the chosen one too while it is not installed, so the choice
+ * still shows it (with its warning) until another is taken. The rest are installed in Tools.
+ */
+export function engineChoices(engines: EngineInfo_Serialize[], chosen: string | null): EngineChoices {
+  const listed = engines.filter((e) => e.missing === null || e.id === chosen);
+  return { listed, more: engines.filter((e) => !listed.includes(e)) };
+}
+
+/** An engine as a choice shows it: "alass (default)", "ffsubsync (not installed)". */
+export function engineLabel(engine: EngineInfo_Serialize, isDefault: boolean): string {
+  const notes = [isDefault && "default", engine.missing !== null && "not installed"].filter(Boolean);
+  return notes.length === 0 ? engine.name : `${engine.name} (${notes.join(", ")})`;
+}
+
+/** The link to the engines a choice leaves out: "2 more engines in Tools…". */
+export function moreEnginesLabel(count: number): string {
+  return `${count} more ${count === 1 ? "engine" : "engines"} in Tools…`;
 }

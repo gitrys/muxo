@@ -1686,3 +1686,14 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Adressen zum Kopieren statt Links:** Muxo öffnet keine Webseiten (kein Opener-Plugin). Ein Link bräuchte `tauri-plugin-opener`, eine Berechtigung auf die Adressen und eine Rust-Änderung; für eine Seite, die man selten öffnet, nicht gerechtfertigt. `CopyButton` bekam dafür einen Namen je Knopf (`label`).
   - **Lizenzen der Tools** stehen nicht einzeln da, nur „separate projects under their own licenses“: sie sind nicht alle geprüft, und Muxo liefert keines der Programme mit.
 - **Folgen:** Kein automatischer Test (die Tests laufen ohne DOM); Prüfschritt in `docs/e2e-pending.md`. Kommt ein eigenes Logo für Muxo, muss es auffälliger sein als das von TMDB.
+
+## D111 – Sync-Engine als Auswahlliste, nur installierte Engines
+
+*2026-12-02*
+
+- **Anlass:** Beobachtung 18. Die Engine wurde in Settings › Subtitle files und im Sync-Panel des Untertitel-Tabs über einen Segment-Umschalter mit allen Engines gewählt, auch mit nicht installierten („ffsubsync (not installed)“). Jede weitere Engine machte ihn breiter, im Panel (zwei Abschnitte nebeneinander, D93-Nachtrag) zuerst. Der Sync-Dialog listete ebenfalls alle. Mockup mit drei Varianten (heute, Auswahlliste, Karten); der Nutzer wählte die Auswahlliste.
+- **Entscheidung:** Settings, Panel und Sync-Dialog wählen die Engine aus einer nativen Auswahlliste, wie die übrigen Listen der App. Gelistet werden nur installierte Engines und die gewählte, solange sie fehlt (mit „(not installed)“ und dem Warnhinweis), damit die Liste nie leer ist und die Wahl sichtbar bleibt, bis eine andere getroffen ist. Fehlen Engines, steht darunter „N more engines in Tools…“; der Link öffnet die Karte des Pakets der ersten fehlenden in der Tools-Ansicht. Installiert wird nur dort. Die Regel steht einmal in `engineChoices` (`src/lib/subtitle-sync.ts`), den Link baut `MoreEnginesLink` (`sync-settings.tsx`).
+  - **Abweichung vom Mockup:** Eine native Liste kann keinen Link enthalten; der Link steht deshalb unter der Liste statt im aufgeklappten Menü.
+  - **Kein Schalter „Engine an/aus“:** Er wäre ein zusätzlicher Zustand und ein zweiter Grund für eine fehlende Engine; „installiert“ kommt weiter allein aus dem Backend (`EngineInfo.missing`).
+  - **Im Frontend, nicht im Backend:** Die Auswahl filtert nur nach `missing`, das das Backend liefert; welche Engine gilt, entscheidet weiter das Backend (gespeicherte Einstellung, D68).
+- **Folgen:** Test `lib/subtitle-sync.test.ts` („engine choice (D111)“). Aussehen und Link in der laufenden App: `docs/e2e-pending.md`.

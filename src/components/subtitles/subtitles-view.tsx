@@ -25,6 +25,7 @@ import {
   type CueRow,
   type Job_Serialize,
   type LibraryFile_Serialize,
+  type ToolPackage,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
@@ -166,6 +167,8 @@ export type SubtitlesViewActions = {
   openHiRules: () => void;
   /** mpv in the Tools view, while it is missing. */
   showMpv: () => void;
+  /** A package in the Tools view (the sync engines left out of the choice, D111). */
+  showTool: (tool: ToolPackage) => void;
 };
 
 /**
@@ -680,7 +683,12 @@ export function SubtitlesView({
         </div>
       </div>
 
-      <SubtitleToolsPanel tools={toolsPanel.tools} files={subtitleFiles} sync={sync} />
+      <SubtitleToolsPanel
+        tools={toolsPanel.tools}
+        files={subtitleFiles}
+        sync={sync}
+        onShowTool={actions.showTool}
+      />
         </>
       )}
 

@@ -6,6 +6,7 @@ import {
   type HiRules_Serialize,
   type SubtitleTools_Serialize,
   type SubtitleToolsTab,
+  type ToolPackage,
 } from "@/bindings";
 import { HiRulesSections } from "@/components/settings/subtitle-files-settings";
 import { SyncSettings, type SyncSettingsState } from "@/components/settings/sync-settings";
@@ -134,10 +135,13 @@ export function SubtitleToolsPanel({
   tools,
   files,
   sync,
+  onShowTool,
 }: {
   tools: SubtitleTools_Serialize;
   files: SubtitleFiles;
   sync: SyncSettingsState;
+  /** Shows a package in the Tools view (the sync engines left out of the choice, D111). */
+  onShowTool: (tool: ToolPackage) => void;
 }) {
   if (!tools.open) return null;
   const label = TABS.find((tab) => tab.value === tools.tab)?.label ?? "Tool";
@@ -165,7 +169,7 @@ export function SubtitleToolsPanel({
         ) : (
           // "Sync" and the engine's options side by side while there is room (D93 addendum).
           <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fill,minmax(30rem,1fr))]">
-            <SyncSettings sync={sync} />
+            <SyncSettings sync={sync} onShowTool={onShowTool} />
           </div>
         )}
       </div>
