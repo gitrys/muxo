@@ -161,6 +161,14 @@ export function favoriteInitials(label: string): string {
   return (words[0] ?? "?").slice(0, 2).toUpperCase();
 }
 
+/**
+ * Whether editing the favorites goes on. It ends with the last favorite removed: the sidebar then
+ * shows no Done button, no favorites and no "Add folder", so staying in it would leave nothing to click.
+ */
+export function keepsEditing(editing: boolean, favoriteCount: number): boolean {
+  return editing && favoriteCount > 0;
+}
+
 /** How long typed letters add up before a new search starts. */
 export const TYPE_AHEAD_MS = 1000;
 

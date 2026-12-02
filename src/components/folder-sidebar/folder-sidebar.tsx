@@ -50,7 +50,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { FolderSidebarState } from "@/hooks/use-folder-sidebar";
 import { useSubtitleSuggestions } from "@/hooks/use-subtitle-suggestions";
-import { FILTERABLE_KINDS, TYPE_AHEAD_MS, breadcrumb, typeAheadIndex, visibleEntries } from "@/lib/folder-sidebar";
+import {
+  FILTERABLE_KINDS,
+  TYPE_AHEAD_MS,
+  breadcrumb,
+  keepsEditing,
+  typeAheadIndex,
+  visibleEntries,
+} from "@/lib/folder-sidebar";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { OWN_MOUSE_HISTORY } from "@/hooks/use-mouse-history";
 import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
@@ -106,6 +113,8 @@ type FolderSidebarProps = {
 export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarProps) {
   const { sidebar, listing, place, activeFavorite } = state;
   const [editing, setEditing] = useState(false);
+  // Removing the last favorite ends editing, so the empty state with "Add folder" shows again.
+  if (editing !== keepsEditing(editing, state.favorites.length)) setEditing(false);
   // The width while the edge is dragged; null: the saved one.
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const [current, setCurrent] = useState<string | null>(null);

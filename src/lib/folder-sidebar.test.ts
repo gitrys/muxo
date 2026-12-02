@@ -12,6 +12,7 @@ import {
   favoriteInitials,
   formatSize,
   initialSidebar,
+  keepsEditing,
   parentPath,
   splitForMiddleTruncation,
   trashMessage,
@@ -155,6 +156,18 @@ describe("createRequestGate", () => {
     // The slow drive answers last: its answer is dropped.
     expect(gate.isCurrent(clicked)).toBe(true);
     expect(gate.isCurrent(slow)).toBe(false);
+  });
+});
+
+describe("keepsEditing", () => {
+  it("ends editing once the last favorite is removed, so \"Add folder\" shows again", () => {
+    expect(keepsEditing(true, 0)).toBe(false);
+  });
+
+  it("goes on while favorites are left, and stays off when off", () => {
+    expect(keepsEditing(true, 1)).toBe(true);
+    expect(keepsEditing(false, 3)).toBe(false);
+    expect(keepsEditing(false, 0)).toBe(false);
   });
 });
 
