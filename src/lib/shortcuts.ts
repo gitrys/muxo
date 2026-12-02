@@ -81,7 +81,7 @@ export const FILE_LIST_SHORTCUTS: readonly Shortcut<FileListAction>[] = [
   {
     action: "remove",
     keys: [{ key: "Delete" }],
-    description: "Remove the selected files from the list (press twice; the files stay on disk)",
+    description: "Remove the selected files from the list (press twice while Ask before removing is on; the files stay on disk)",
   },
 ];
 

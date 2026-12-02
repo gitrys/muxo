@@ -90,7 +90,7 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     id: "appearance",
     group: "App",
     title: "Appearance",
-    description: "Theme, colour scheme, zoom, how the track table shows tracks, links, and the window.",
+    description: "Theme, colour scheme, zoom, how the track table shows tracks, links, questions before removing, and the window.",
   },
   {
     id: "keyboard",
@@ -314,7 +314,7 @@ function OtherPageContent({
     case "tools":
       return <ToolsSettings tools={tools} />;
     case "servers":
-      return <ServersSettings servers={servers} />;
+      return <ServersSettings servers={servers} confirmRemoval={appearance.appearance?.confirmRemoval ?? true} />;
     case "appearance":
       return <AppearanceSettings appearance={appearance} />;
     case "keyboard":

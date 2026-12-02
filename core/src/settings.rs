@@ -295,6 +295,14 @@ pub struct Appearance {
     /// before, which then have it on.
     #[serde(default = "default_animations")]
     pub animations: bool,
+    /// Removing asks first (D118): subtitles, files from the list, servers. Missing in looks
+    /// saved before, which then ask.
+    #[serde(default = "default_confirm_removal")]
+    pub confirm_removal: bool,
+}
+
+fn default_confirm_removal() -> bool {
+    true
 }
 
 fn default_highlight_links() -> bool {
@@ -316,6 +324,7 @@ impl Default for Appearance {
             flag_style: FlagStyle::default(),
             highlight_links: default_highlight_links(),
             animations: default_animations(),
+            confirm_removal: default_confirm_removal(),
         }
     }
 }

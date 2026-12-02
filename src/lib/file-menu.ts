@@ -63,6 +63,20 @@ function quickEditWhy(single: boolean, refusal: QuickEditRefusal | null): string
   }
 }
 
+/** The question before files leave the list from the context menu (D118). */
+export function removeFilesQuestion(names: string[]): { title: string; description: string } {
+  const one = names.length === 1 ? names[0] : undefined;
+  return one !== undefined
+    ? {
+        title: `Remove ${one} from the list?`,
+        description: "Its changes to the tracks and the subtitles added to it go. The file on disk stays as it is.",
+      }
+    : {
+        title: `Remove ${names.length} files from the list?`,
+        description: "Their changes to the tracks and the subtitles added to them go. The files on disk stay as they are.",
+      };
+}
+
 /** " (3)" after an entry that acts on several files; nothing for one. */
 export function countSuffix(n: number): string {
   return n > 1 ? ` (${n})` : "";

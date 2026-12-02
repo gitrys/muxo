@@ -32,7 +32,6 @@ import {
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CuePanel } from "@/components/subtitles/cue-panel";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -72,7 +71,6 @@ import {
   NO_VIDEO_SYNC,
   processTargets,
   removable,
-  removeQuestion,
   restoreBlocked,
   retryableJob,
   rowAudio,
@@ -86,6 +84,7 @@ import {
 import { audioChoices } from "@/lib/subtitle-sync";
 import { showToast } from "@/lib/toasts";
 import { ManualSyncPanel } from "./manual-sync-panel";
+import { RemoveSubtitlesDialog } from "./remove-subtitles-dialog";
 import { MpvEditorArea } from "./mpv-editor-area";
 import { StatusCell } from "./status-cell";
 import { SubtitleEditor } from "./subtitle-editor";
@@ -205,6 +204,7 @@ export function SubtitlesView({
   batch,
   isLocked,
   playBlocked,
+  confirmRemoval,
   error,
   back,
   actions,
@@ -223,6 +223,8 @@ export function SubtitlesView({
   isLocked: (path: string) => boolean;
   /** Why "Play" does not work (mpv missing), else null. */
   playBlocked: string | null;
+  /** Removing asks first (Settings › Appearance, D118). */
+  confirmRemoval: boolean;
   /** A refused intent of the file list (e.g. removing), shown here too. */
   error: string | null;
   /** After a link was followed to this tab: where "Back to …" leads (D80). */
@@ -349,6 +351,12 @@ export function SubtitlesView({
 
   // The rows the remove question is about (one, or several from the menu, D117).
   const [removing, setRemoving] = useState<BatchRow[] | null>(null);
+  /** Removes `list`, after the question while Settings › Appearance › Ask before removing is on (D118). */
+  const askRemove = (list: BatchRow[]) => {
+    if (confirmRemoval) setRemoving(list);
+    else actions.remove(list.map(subtitleRef));
+  };
+  const ask = confirmRemoval ? "…" : "";
   const shownError =
     batch.error ??
     error ??
@@ -585,11 +593,11 @@ export function SubtitlesView({
       {
         kind: "item",
         key: "remove",
-        label: noVideo ? "Remove from the list…" : "Remove from the video…",
+        label: noVideo ? `Remove from the list${ask}` : `Remove from the video${ask}`,
         icon: Trash2,
         destructive: true,
         disabled: !removable(job, isLocked(row.path)),
-        onSelect: () => setRemoving([row]),
+        onSelect: () => askRemove([row]),
       },
     ];
   };
@@ -625,11 +633,11 @@ export function SubtitlesView({
       {
         kind: "item",
         key: "remove",
-        label: `Remove…${countSuffix(menu.remove.length)}`,
+        label: `Remove${ask}${countSuffix(menu.remove.length)}`,
         icon: Trash2,
         destructive: true,
         blocked: menu.remove.length === 0 ? "They are being processed, or their videos wait for or are in a remux." : null,
-        onSelect: () => setRemoving(menu.remove),
+        onSelect: () => askRemove(menu.remove),
       },
     ];
   };
@@ -1116,59 +1124,14 @@ Last saved: ${row.savedTo}`}`}
         />
       )}
 
-      {removing !== null && <RemoveDialog rows={removing} onConfirm={actions.remove} onClose={() => setRemoving(null)} />}
+      {removing !== null && (
+        <RemoveSubtitlesDialog
+          subtitles={removing}
+          onConfirm={() => actions.remove(removing.map(subtitleRef))}
+          onClose={() => setRemoving(null)}
+        />
+      )}
     </section>
   );
 }
 
-/** How many subtitle names the remove question lists before "and N more" (D117). */
-const MAX_NAMES = 8;
-
-/** Asks before subtitles leave their video or the list (D116, D117). */
-function RemoveDialog({
-  rows,
-  onConfirm,
-  onClose,
-}: {
-  rows: BatchRow[];
-  onConfirm: (subtitles: SubtitleRef[]) => void;
-  onClose: () => void;
-}) {
-  const question = removeQuestion(rows);
-  const shown = rows.length > 1 ? rows.slice(0, MAX_NAMES) : [];
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex w-[30rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
-        <div className="flex flex-col gap-2 pr-8">
-          <DialogTitle>{question.title}</DialogTitle>
-          <DialogDescription>{question.description}</DialogDescription>
-        </div>
-        {shown.length > 0 && (
-          <ul className="flex flex-col gap-0.5 text-xs">
-            {shown.map((row) => (
-              <li key={row.key} className="truncate" title={row.fileName}>
-                {row.fileName}
-              </li>
-            ))}
-            {rows.length > shown.length && <li className="text-muted-foreground">and {rows.length - shown.length} more</li>}
-          </ul>
-        )}
-        <div className="mt-1 flex items-center justify-end gap-2">
-          <Button size="sm" variant="outline" autoFocus onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => {
-              onConfirm(rows.map(subtitleRef));
-              onClose();
-            }}
-          >
-            {rows.length === 1 ? "Remove" : `Remove ${rows.length}`}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}

@@ -21,6 +21,7 @@ import {
 } from "@/components/original-language-dialog";
 import { FileRemuxNotice, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
 import { CuesDialog } from "@/components/cues-dialog";
+import { RemoveSubtitlesDialog } from "@/components/subtitles/remove-subtitles-dialog";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
@@ -151,6 +152,8 @@ type FileDetailsProps = {
   flagStyle: FlagStyle;
   /** Changes in the track table glide and fade in (setting "Animate changes", D99). */
   animate: boolean;
+  /** Removing an added subtitle at its track asks first (setting "Ask before removing", D118). */
+  confirmRemoval: boolean;
   /** The original languages of the profiles, the quick choices of the dialog (D48). */
   quickLanguages: string[];
   analysing: boolean;
@@ -176,6 +179,7 @@ export function FileDetails({
   removedCollapsed,
   flagStyle,
   animate,
+  confirmRemoval,
   quickLanguages,
   analysing,
   actions,
@@ -185,6 +189,8 @@ export function FileDetails({
   onRevealed,
 }: FileDetailsProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
+  // The added subtitle whose removal waits to be confirmed (D118); kept with its file.
+  const [removing, setRemoving] = useState<{ path: string; trackId: number } | null>(null);
   // Framed while subtitles dragged from the sidebar would go to this file (D43).
   const [dropFrame, setDropFrame] = useState(false);
   if (!file) {
@@ -195,6 +201,15 @@ export function FileDetails({
     );
   }
   const locked = isLocked(work);
+  // The subtitle the question names; none once the file or the track is gone.
+  const removingTrack =
+    removing === null || removing.path !== file.path || file.status.status !== "ready"
+      ? undefined
+      : file.status.tracks.find((t) => t.id === removing.trackId);
+  const removingSubtitle =
+    removingTrack?.external == null
+      ? null
+      : { key: String(removingTrack.id), fileName: removingTrack.external.fileName, videoName: file.name };
   const kept = keptTracks(file);
   const size = formatSize(file.size);
   /** This file and a track, as the way back from a link at the track. */
@@ -327,6 +342,13 @@ export function FileDetails({
           onOpenTmdbSettings: () => actions.openTmdbSettings([file.path]),
         }}
       />
+      {removingSubtitle !== null && removing !== null && (
+        <RemoveSubtitlesDialog
+          subtitles={[removingSubtitle]}
+          onConfirm={() => actions.removeSubtitle(removing.path, removing.trackId)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
       {file.notice && (
         <div
           role="status"
@@ -360,7 +382,9 @@ export function FileDetails({
         onSync={(trackId) => actions.sync(file.path, trackId)}
         onOpenWorkingFolder={() => actions.openWorkingFolder(file.path)}
         playBlocked={playBlocked}
-        onRemoveExternal={(trackId) => actions.removeSubtitle(file.path, trackId)}
+        onRemoveExternal={(trackId) =>
+          confirmRemoval ? setRemoving({ path: file.path, trackId }) : actions.removeSubtitle(file.path, trackId)
+        }
         onRestoreExternal={(trackId) => actions.restoreSubtitle(file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);

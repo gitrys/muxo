@@ -4,7 +4,8 @@ import type { Work } from "@/lib/work";
 import { Button } from "@/components/ui/button";
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { afterMenuCloses, countSuffix, fileMenu } from "@/lib/file-menu";
+import { afterMenuCloses, countSuffix, fileMenu, removeFilesQuestion } from "@/lib/file-menu";
+import { NameList } from "@/components/name-list";
 
 /** How many file names the Edit-in-place question lists before "and N more". */
 const MAX_NAMES = 8;
@@ -12,11 +13,12 @@ const MAX_NAMES = 8;
 /** What the right-click menu of the file list can do (D52); the app wires it to the commands. */
 export type FileMenuActions = {
   remux: (paths: string[]) => void;
-  /** Asks first (`QuickEditDialog`), then writes into these files. */
+  /** Asks first while Ask before removing is on (`RemoveFilesDialog`, D118), then removes. */  /** Asks first (`QuickEditDialog`), then writes into these files. */
   quickEdit: (paths: string[]) => void;
   reanalyze: (paths: string[]) => void;
   /** Takes back the changes by hand of these files. */
   revert: (paths: string[]) => void;
+  /** Removes from the list, after `RemoveFilesDialog` while Ask before removing is on (D118). */
   remove: (paths: string[]) => void;
   /** Opens the original-language dialog for these files. */
   originalLanguage: (paths: string[]) => void;
@@ -39,10 +41,13 @@ export function FileListMenu({
   work,
   actions,
   season = null,
+  asks,
 }: {
   files: LibraryFile_Serialize[];
   work: Work;
   actions: FileMenuActions;
+  /** "Remove from list" asks first (D118). */
+  asks: boolean;
   /** Opened on a season heading (D60). */
   season?: string | null;
 }) {
@@ -107,10 +112,10 @@ export function FileListMenu({
       <ContextMenuSeparator />
       <ContextMenuItem
         className="text-destructive focus:text-destructive"
-        onSelect={() => actions.remove(paths)}
+        onSelect={() => void afterMenuCloses().then(() => actions.remove(paths))}
       >
         <Trash2 aria-hidden />
-        Remove from list{countSuffix(menu.count)}
+        Remove from list{asks ? "…" : ""}{countSuffix(menu.count)}
       </ContextMenuItem>
     </ContextMenuContent>
   );
@@ -156,6 +161,41 @@ export function QuickEditDialog({
           </Button>
           <Button size="sm" onClick={onConfirm}>
             {n === 1 ? "Write to file" : `Write to ${n} files`}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Asks before files leave the list (D118), from the context menu while Settings › Appearance ›
+ * Ask before removing is on: their changes and added subtitles go, the files on disk stay.
+ */
+export function RemoveFilesDialog({
+  files,
+  onConfirm,
+  onCancel,
+}: {
+  files: LibraryFile_Serialize[];
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const question = removeFilesQuestion(files.map((f) => f.name));
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="w-[30rem] gap-3 px-5 pt-4 pb-4">
+        <div className="flex flex-col gap-2 pr-8">
+          <DialogTitle>{question.title}</DialogTitle>
+          <DialogDescription>{question.description}</DialogDescription>
+        </div>
+        {files.length > 1 && <NameList names={files.map((f) => ({ key: f.path, name: f.name }))} />}
+        <div className="mt-1 flex justify-end gap-2">
+          <Button size="sm" variant="outline" autoFocus onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="destructive" onClick={onConfirm}>
+            {files.length === 1 ? "Remove" : `Remove ${files.length}`}
           </Button>
         </div>
       </DialogContent>

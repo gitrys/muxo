@@ -62,7 +62,7 @@ function ZoomStepper({ zoom, onStep }: { zoom: number; onStep: (direction: ZoomD
 
 /**
  * Settings › Appearance (D32, D76, D77, D78): theme, colour scheme or Custom look, interface zoom, how removed
- * tracks and the flags show, saved on each change.
+ * tracks and the flags show, whether removing asks first (D118), saved on each change.
  */
 export function AppearanceSettings({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
   const current = appearance.appearance;
@@ -218,6 +218,21 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
             label="Highlight link targets"
             disabled={busy}
             onChange={(highlightLinks) => void appearance.save({ ...current, highlightLinks })}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection title="Questions">
+        <SettingRow
+          name="Ask before removing"
+          hint="Removing a subtitle (in the Subtitles tab or at its track in Main), files from the list (menu or Delete key) or a server asks first. Off: it is removed at once. Edit in place and suspending a server while jobs run always ask."
+          disabled={busy}
+          onReset={current.confirmRemoval ? null : () => void appearance.save({ ...current, confirmRemoval: true })}
+        >
+          <Switch
+            checked={current.confirmRemoval}
+            label="Ask before removing"
+            disabled={busy}
+            onChange={(confirmRemoval) => void appearance.save({ ...current, confirmRemoval })}
           />
         </SettingRow>
       </SettingsSection>

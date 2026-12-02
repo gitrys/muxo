@@ -6,7 +6,7 @@ import { CopyButton } from "@/components/copy-button";
 import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
-import { QuickEditDialog, type FileMenuActions } from "@/components/file-list-menu";
+import { QuickEditDialog, RemoveFilesDialog, type FileMenuActions } from "@/components/file-list-menu";
 import { ApplyEditsDialog } from "@/components/apply-edits-dialog";
 import { RemuxCommandDialog } from "@/components/remux-command-dialog";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
@@ -270,6 +270,11 @@ export default function App() {
   // The files the context menu's "Original language…" is for (D52); null while its dialog is closed.
   const [languageFor, setLanguageFor] = useState<string[] | null>(null);
   const languageFiles = languageFor === null ? [] : files.filter((f) => languageFor.includes(f.path));
+  // Removing asks first unless switched off (Settings › Appearance, D118).
+  const confirmRemoval = appearance.appearance?.confirmRemoval ?? true;
+  // The files "Remove from list" in the menu waits to be confirmed for (D118).
+  const [removeFilesFor, setRemoveFilesFor] = useState<string[] | null>(null);
+  const removeFiles = removeFilesFor === null ? [] : files.filter((f) => removeFilesFor.includes(f.path));
   // The files "Edit in place" from the menu waits to be confirmed for (D28, D52).
   const [quickEditFor, setQuickEditFor] = useState<string[] | null>(null);
   const quickEditFiles = quickEditFor === null ? [] : files.filter((f) => quickEditFor.includes(f.path));
@@ -280,7 +285,7 @@ export default function App() {
     reanalyze: (paths) => void library.reanalyzeFiles(paths),
     // One step of the history for all of them (D63).
     revert: (paths) => void library.revertAllEdits(paths),
-    remove: (paths) => void library.removeFiles(paths),
+    remove: (paths) => (confirmRemoval ? setRemoveFilesFor(paths) : void library.removeFiles(paths)),
     originalLanguage: setLanguageFor,
     reveal: fileActions.reveal,
     addSubtitle: fileActions.addSubtitles,
@@ -600,6 +605,7 @@ export default function App() {
             selection={selection}
             onChange={changeSelection}
             onRemove={(paths) => void library.removeFiles(paths)}
+            confirmRemoval={confirmRemoval}
             analysing={analysing}
             work={work}
             showDone={showDone}
@@ -669,6 +675,16 @@ export default function App() {
               }}
             />
           )}
+          {removeFiles.length > 0 && (
+            <RemoveFilesDialog
+              files={removeFiles}
+              onCancel={() => setRemoveFilesFor(null)}
+              onConfirm={() => {
+                void library.removeFiles(removeFiles.map((f) => f.path));
+                setRemoveFilesFor(null);
+              }}
+            />
+          )}
           {quickEditFiles.length > 0 && (
             <QuickEditDialog
               files={quickEditFiles}
@@ -735,6 +751,7 @@ export default function App() {
             batch={subtitleBatch}
             isLocked={work.locked}
             playBlocked={mpvMissing ? "mpv was not found (Settings › Tools)" : null}
+            confirmRemoval={confirmRemoval}
             error={library.error ?? jobs.actionError}
             back={back}
             // Links out of the tab lead back to it (D80 addendum).
@@ -808,6 +825,7 @@ export default function App() {
               removedCollapsed={appearance.appearance?.removedTracks === "collapsed"}
               flagStyle={appearance.appearance?.flagStyle ?? "letters"}
               animate={appearance.appearance?.animations ?? true}
+              confirmRemoval={confirmRemoval}
               quickLanguages={quickLanguages}
               analysing={analysing}
               actions={fileActions}

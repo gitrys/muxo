@@ -746,6 +746,11 @@ export type Appearance_Deserialize = {
 	 *  before, which then have it on.
 	 */
 	animations?: boolean,
+	/**
+	 *  Removing asks first (D118): subtitles, files from the list, servers. Missing in looks
+	 *  saved before, which then ask.
+	 */
+	confirmRemoval?: boolean,
 };
 
 /**  The look of the app (D32). */
@@ -773,6 +778,11 @@ export type Appearance_Serialize = {
 	 *  before, which then have it on.
 	 */
 	animations: boolean,
+	/**
+	 *  Removing asks first (D118): subtitles, files from the list, servers. Missing in looks
+	 *  saved before, which then ask.
+	 */
+	confirmRemoval: boolean,
 };
 
 /**  A subtitle file in a downloaded archive. */

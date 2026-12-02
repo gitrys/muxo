@@ -28,7 +28,7 @@ type Editing = null | "new" | number;
  * saving, in the same step. Below the list the setup guide for the chosen server (the first until
  * another is clicked).
  */
-export function ServersSettings({ servers }: { servers: Servers }) {
+export function ServersSettings({ servers, confirmRemoval }: { servers: Servers; confirmRemoval: boolean }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [chosenId, setChosenId] = useState<number | null>(null);
   // Setting up suspend after a save: running, or why it failed (the server is saved then).
@@ -113,6 +113,7 @@ export function ServersSettings({ servers }: { servers: Servers }) {
               key={server.id}
               server={server}
               servers={servers}
+              confirmRemoval={confirmRemoval}
               locked={editing !== null}
               chosen={list.length > 1 && server.id === chosen?.id}
               // Choosing a server is asking for its guide: a folded guide opens.
@@ -142,6 +143,7 @@ export function ServersSettings({ servers }: { servers: Servers }) {
 function ServerRow({
   server,
   servers,
+  confirmRemoval,
   locked,
   chosen,
   onChoose,
@@ -149,6 +151,8 @@ function ServerRow({
 }: {
   server: Server;
   servers: Servers;
+  /** The trash button asks in the row first (D118). */
+  confirmRemoval: boolean;
   /** Another row is being edited. */
   locked: boolean;
   /** The guide below the list is for this server (marked only with several servers). */
@@ -206,7 +210,8 @@ function ServerRow({
               variant="ghost"
               aria-label={`Remove ${server.name}`}
               disabled={locked}
-              onClick={() => setAsking(true)}
+              // Asks in the row while "Ask before removing" is on (D118).
+              onClick={() => (confirmRemoval ? setAsking(true) : void servers.remove(server.id))}
             >
               <Trash2 aria-hidden />
             </Button>

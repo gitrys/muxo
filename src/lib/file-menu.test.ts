@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileActions_Serialize, LibraryFile_Serialize, QuickEditBlocker } from "@/bindings";
-import { countSuffix, fileMenu, rowMenuTargets } from "./file-menu";
+import { countSuffix, fileMenu, removeFilesQuestion, rowMenuTargets } from "./file-menu";
 import { EMPTY_WORK_VIEW, workFrom, type Work } from "./work";
 
 function pending(path: string): LibraryFile_Serialize {
@@ -114,5 +114,16 @@ describe("countSuffix", () => {
   it("adds the count only for several files", () => {
     expect(countSuffix(1)).toBe("");
     expect(countSuffix(3)).toBe(" (3)");
+  });
+});
+
+describe("removeFilesQuestion (D118)", () => {
+  it("names one file, counts several, and says the files on disk stay", () => {
+    const one = removeFilesQuestion(["Film.mkv"]);
+    expect(one.title).toBe("Remove Film.mkv from the list?");
+    expect(one.description).toContain("The file on disk stays");
+    const many = removeFilesQuestion(["a.mkv", "b.mkv", "c.mkv"]);
+    expect(many.title).toBe("Remove 3 files from the list?");
+    expect(many.description).toContain("The files on disk stay");
   });
 });

@@ -229,7 +229,7 @@ export function multiMenu(
 }
 
 /** The title and text of the question before removing `rows` from the tab (D116, D117). */
-export function removeQuestion(rows: BatchRow[]): { title: string; description: string } {
+export function removeQuestion(rows: Pick<BatchRow, "fileName" | "videoName">[]): { title: string; description: string } {
   const loose = rows.filter((row) => row.videoName === null).length;
   const first = rows[0];
   if (rows.length === 1 && first !== undefined) {

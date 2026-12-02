@@ -1785,3 +1785,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - „⋯“ einer Zeile und das Menü im Editor gelten weiter nur dieser Zeile.
 - **Nicht gewählt:** neue Backend-Commands für Listen (die Einzel-Commands reichen, die Reihenfolge regelt das Fenster); Mehrfachmenü auch auf „⋯“ (der Knopf gehört sichtbar zu einer Zeile).
 - **Folgen:** Tests in `src/lib/subtitle-batch.test.ts` (Ziele, welche Zeilen je Eintrag, Rückfragetext), `src/lib/backend.test.ts` (`inTurn`: nacheinander, alle Fehler) und `src/hooks/use-library.test.ts` (Fehler- und Erfolgstexte). Das Menü selbst prüft der Nutzer in der App (`docs/e2e-pending.md`).
+
+## D118 – Schalter „Ask before removing“ (Wunsch des Nutzers)
+
+*2026-12-02*
+
+- **Anlass:** Der Nutzer will selbst entscheiden, ob Muxo vor dem Entfernen fragt. Bestandsaufnahme: Es fragten der Untertitel-Tab (Dialog), die Entf-Taste der Dateiliste (zweimal drücken) und Settings › Servers (Frage in der Zeile). Ohne Rückfrage entfernten der Papierkorb an einem hinzugefügten Untertitel in Main (dieselbe Aktion wie im Untertitel-Tab) und „Remove from list“ im Rechtsklickmenü der Dateiliste (dieselbe Aktion wie die Entf-Taste).
+- **Entscheidung (mit dem Nutzer, Plan mit Schritt 4 freigegeben):**
+  - **Einstellung** `confirm_removal` in `Appearance` (`core/src/settings.rs`), an als Standard; ein gespeicherter Wert ohne das Feld gilt als an (`serde(default)`, keine Migration). Settings › Appearance › Abschnitt „Questions“ › „Ask before removing“ mit Reset.
+  - **Wirkt auf:** Untertitel-Tab „Remove…“ (eine Zeile und mehrere, D117), Papierkorb am hinzugefügten Untertitel in Main (fragt jetzt mit demselben Dialog, `RemoveSubtitlesDialog`), „Remove from list…“ im Menü der Dateiliste (fragt jetzt, `RemoveFilesDialog`, mit Namensliste), Entf-Taste (aus: entfernt beim ersten Druck), Settings › Servers (aus: Papierkorb entfernt sofort). Einträge, die fragen, enden auf „…“; ohne Rückfrage nicht.
+  - **Fragt immer:** „Edit in place“ (schreibt unumkehrbar in die Originaldatei, D28) und „Suspend anyway“ bei laufenden Jobs; das sind keine Entfernen-Aktionen.
+  - **Ohne Rückfrage wie bisher:** Favoriten, API-Schlüssel, Einträge in Regel-Listen; sie sind schnell wieder angelegt.
+- **Nicht gewählt:** je Stelle ein eigener Schalter (viele Schalter für dieselbe Frage); Rückgängig statt Rückfrage (das Entfernen löscht Muxos Kopien und den Listeneintrag samt Änderungen, ein Rückgängig müsste beides aufheben).
+- **Offen:** Die Knöpfe „Remove“ in den Datei-Details und in der Mehrfachauswahl entfernen Dateien aus der Liste weiterhin ohne Rückfrage; beim Umsetzen gefunden, nicht im Plan.
+- **Folgen:** `core/tests/settings.rs` (Standard an, alter Wert ohne Feld an, aus bleibt nach Neustart aus); `src/lib/file-menu.test.ts` (Text der Rückfrage für Dateien). Das Verhalten in der App prüft der Nutzer (`docs/e2e-pending.md`).

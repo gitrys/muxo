@@ -50,6 +50,8 @@ type FileListProps = {
   selection: MultiSelection;
   onChange: (current: string | null, selection: MultiSelection) => void;
   onRemove: (paths: string[]) => void;
+  /** Delete asks a second press first (Settings › Appearance › Ask before removing, D118). */
+  confirmRemoval: boolean;
   /** An analysis is running, so pending files are being analysed (else they wait for a retry). */
   analysing: boolean;
   /** Where the files stand with remux and Quick-Edit, from the backend (D27, D83). */
@@ -85,6 +87,7 @@ export function FileList({
   selection,
   onChange,
   onRemove,
+  confirmRemoval,
   analysing,
   work,
   showDone,
@@ -216,7 +219,7 @@ export function FileList({
       case "remove": {
         event.preventDefault();
         const targets = targetsFor(selection, path);
-        if (armed?.path === path) {
+        if (!confirmRemoval || armed?.path === path) {
           setArmed(null);
           onRemove(targets);
         } else {
@@ -477,7 +480,7 @@ export function FileList({
           </div>
         </ContextMenuTrigger>
         {/* A file that left the list while the menu was open gets no actions. */}
-        {menuFiles.length > 0 && <FileListMenu files={menuFiles} work={work} actions={menu} season={menuSeason} />}
+        {menuFiles.length > 0 && <FileListMenu files={menuFiles} work={work} actions={menu} season={menuSeason} asks={confirmRemoval} />}
       </ContextMenu>
 
       {/* Always there with the same height, so nothing in the list moves when it changes (D38). */}
