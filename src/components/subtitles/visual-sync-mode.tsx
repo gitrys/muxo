@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, CircleAlert, Crosshair, Play, Tv } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, CircleAlert, Crosshair, Pause, Play, Tv } from "lucide-react";
 import {
   commands,
   type CueRow,
@@ -83,17 +83,27 @@ export function VisualSyncMode({
   lines: VisualLines_Serialize;
   /** How long "Play … and back" plays per scene (setting, D106 addendum), and saving another. */
   playMs: Record<SceneKey, number>;
-  onPlayMs: (which: SceneKey, ms: number) => void;
+  onPlayMs: (which: SceneKey, ms: number) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  // A slider's value while it is dragged; saved when let go.
-  const [playDraft, setPlayDraft] = useState<{ which: SceneKey; ms: number } | null>(null);
+  // A slider's value while it is dragged; saved when let go. It stays shown until the save is
+  // done: dropped at once, the slider showed the old value until the backend answered.
+  const [playDraft, setPlayDraft] = useState<{ which: SceneKey; ms: number; saving?: true } | null>(null);
   const playing = (which: SceneKey) => (playDraft?.which === which ? playDraft.ms : playMs[which]);
   const commitPlay = () => {
-    if (playDraft === null) return;
-    if (playDraft.ms !== playMs[playDraft.which]) onPlayMs(playDraft.which, playDraft.ms);
-    setPlayDraft(null);
+    if (playDraft === null || playDraft.saving) return;
+    if (playDraft.ms === playMs[playDraft.which]) {
+      setPlayDraft(null);
+      return;
+    }
+    const saving = { ...playDraft, saving: true as const };
+    setPlayDraft(saving);
+    // A slider moved again meanwhile keeps its new value.
+    void onPlayMs(saving.which, saving.ms).finally(() => setPlayDraft((d) => (d === saving ? null : d)));
   };
+  // The scene "Play … and back" is playing, and how to stop it where it stands (Pause).
+  const [playingScene, setPlayingScene] = useState<SceneKey | null>(null);
+  const stopPlay = useRef<(() => void) | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState<{ key: string; result: RetimeCheck_Serialize | null; error: string | null } | null>(
@@ -211,8 +221,29 @@ export function VisualSyncMode({
       if (pos === null) return;
       onVisual((v) => ({ ...v, active: which }));
       await show(pos, false);
-      await new Promise((done) => window.setTimeout(done, playing(which)));
-      await show(pos, true);
+      // Only the Pause button stays open while it plays: it stops the wait.
+      setPlayingScene(which);
+      const paused = await new Promise<boolean>((done) => {
+        const timer = window.setTimeout(() => done(false), playing(which));
+        stopPlay.current = () => {
+          window.clearTimeout(timer);
+          done(true);
+        };
+      });
+      stopPlay.current = null;
+      setPlayingScene(null);
+      if (!paused) {
+        await show(pos, true);
+        return;
+      }
+      // Paused: mpv stops where it stands and the scene takes that place, like a nudge does.
+      const now = await unwrap(() => commands.mpvPosition(), "mpv could not be asked");
+      if (now === null) {
+        setNote("mpv is not open; “Go to line” opens it.");
+        return;
+      }
+      onVisual((v) => moveTo(v, which, now));
+      await show(now, true);
     });
 
   const set = (which: SceneKey) =>
@@ -298,6 +329,7 @@ export function VisualSyncMode({
           const pos = positionOf(visual, scene.key, list, lines);
           const state = visual[scene.key];
           const active = visual.active === scene.key;
+          const isPlaying = playingScene === scene.key;
           return (
             <section
               key={scene.key}
@@ -360,12 +392,12 @@ export function VisualSyncMode({
                     variant="outline"
                     size="sm"
                     className="w-full"
-                    disabled={mpvDisabled}
-                    title={mpvTitle}
-                    onClick={() => playAndBack(scene.key)}
+                    disabled={isPlaying ? false : mpvDisabled}
+                    title={isPlaying ? "Stops here instead of going back" : mpvTitle}
+                    onClick={() => (isPlaying ? stopPlay.current?.() : playAndBack(scene.key))}
                   >
-                    <Play aria-hidden />
-                    {playLabel(playing(scene.key))}
+                    {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
+                    {isPlaying ? "Pause" : playLabel(playing(scene.key))}
                   </Button>
                   <input
                     type="range"

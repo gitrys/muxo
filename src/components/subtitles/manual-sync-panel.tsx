@@ -77,7 +77,7 @@ export function ManualSyncPanel({
   lines: VisualLines_Serialize;
   /** How long "Play … and back" plays per scene (setting, D106), and saving another length. */
   playMs: Record<SceneKey, number>;
-  onPlayMs: (which: SceneKey, ms: number) => void;
+  onPlayMs: (which: SceneKey, ms: number) => Promise<void>;
 }) {
   const read = useCues(row, cuesVersion);
   // A subtitle without cues to show (no SRT, copy missing) has none to move: said as before.
