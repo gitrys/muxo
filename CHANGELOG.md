@@ -7,6 +7,32 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.2.0] – 2026-12-02
+
+### Added
+
+- **Mapped network drives:** a drive letter such as `Z:` now names the server behind it, so Muxo
+  recognises a server that is off on mapped drives too, not only on `\\server\share` paths.
+- **Sync engine as a list:** Settings › Subtitle files, the sync panel of the Subtitles tab and the
+  sync dialog offer only installed engines (plus the chosen one while it is missing, marked
+  "not installed"); "N more engines in Tools…" leads to the Tools view to install the others.
+
+### Fixed
+
+- With a server switched off, choosing or opening the output folder no longer freezes the window
+  until Windows gives up; Muxo asks the server first and answers within a few seconds.
+- "Show in folder", playing in mpv, "Re-analyse", the mkvmerge command and exporting a subtitle no
+  longer freeze the window when the file or folder is on a server that is off.
+- Removing the last favourite while editing the favourites no longer leaves the sidebar blank until
+  a restart; "Add folder" comes back.
+- Visual sync: the "Play … and back" slider keeps its new value when let go, and while a scene
+  plays its button turns into "Pause".
+
+### Changed
+
+- Profile editor: profiles are spaced further apart and have a tinted header, so each reads as a
+  block of its own.
+
 ## [0.1.1] – 2026-12-02
 
 ### Changed
@@ -54,6 +80,7 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/gitrys/muxo/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/gitrys/muxo/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/gitrys/muxo/releases/tag/v0.1.0
