@@ -150,8 +150,11 @@ fn alass_options() -> Vec<EngineOption> {
                 "How eagerly alass keeps all cues together: 1000 shifts them all by one amount, \
                  low values allow parts with their own shift (e.g. a missing ad break).",
             ),
+            // Minimum 3, not alass's 0: in the sync bench (one film, 27 distorted copies) 0 moved
+            // every cue ~400 s even on an unchanged copy, and 1 broke several copies outright;
+            // from 3 up no copy broke on the full mix.
             OptionKind::Number {
-                min: 0.0,
+                min: 3.0,
                 max: 1000.0,
                 step: 1.0,
                 default: 7.0,
@@ -160,7 +163,7 @@ fn alass_options() -> Vec<EngineOption> {
         option(
             "noSplit",
             "Without splits",
-            Some("One shift for all cues; much faster."),
+            Some("One shift for all cues; misses drift that is not a frame rate change."),
             OptionKind::Toggle { default: false },
         ),
         option(
@@ -1354,6 +1357,24 @@ mod tests {
         assert_eq!(alass_progress("30 / 30 [=====] 100.00 %"), Some(1.0));
         assert_eq!(alass_progress("Guessing framerate ratio..."), None);
         assert_eq!(alass_progress("shifted block of 30 subtitles"), None);
+    }
+
+    #[test]
+    fn alass_split_penalty_below_3_falls_back_to_the_default() {
+        let alass = engine("alass").unwrap();
+        for (stored_penalty, expected) in [(0.0, 7.0), (1.0, 7.0), (2.0, 7.0), (3.0, 3.0)] {
+            let mut stored = OptionValues::new();
+            stored.insert(
+                "splitPenalty".to_owned(),
+                OptionValue::Number(stored_penalty),
+            );
+            let values = resolved_values(alass, Some(&stored));
+            assert_eq!(
+                values.get("splitPenalty"),
+                Some(&OptionValue::Number(expected)),
+                "stored {stored_penalty}"
+            );
+        }
     }
 
     #[test]
