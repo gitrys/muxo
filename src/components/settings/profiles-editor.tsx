@@ -135,11 +135,14 @@ function ProfileEditor({
       // A reason in the track table links here (D54); framed for a moment then, like a section.
       id={profileAnchor(index)}
       className={cn(
-        "scroll-mt-4 rounded-lg border bg-card ring-offset-4 ring-offset-background",
+        // overflow-hidden keeps the header's tint inside the rounded corners; the linked frame is
+        // the section's own ring, outside, so it is not clipped.
+        "scroll-mt-4 overflow-hidden rounded-lg border bg-card ring-offset-4 ring-offset-background",
         LINKED_FRAME,
       )}
     >
-      <div className={cn("flex min-h-11 items-center gap-2 py-1.5 pl-1.5 pr-2", !folded && "border-b")}>
+      {/* Grey, not the accent: it sets the header apart from the slots without meaning "selected". */}
+      <div className={cn("flex min-h-11 items-center gap-2 bg-muted/50 py-1.5 pl-1.5 pr-2", !folded && "border-b")}>
         <Button
           size="icon"
           variant="ghost"
@@ -457,28 +460,31 @@ export function ProfilesEditor({
               </Button>
             )}
           </div>
-          {rules.profiles.map((profile, index) => (
-            <ProfileEditor
-              key={index}
-              profile={profile}
-              index={index}
-              defaults={defaults}
-              count={rules.profiles.length}
-              disabled={disabled}
-              folded={isFolded(shownFolded, profile.name)}
-              onFold={(on) => fold(profile.name, on)}
-              onChange={changeProfile(index)}
-              onRename={(name) => {
-                // A folded profile stays folded under its new name.
-                if (folded !== null && isFolded(folded, profile.name)) {
-                  collapsed.set(foldedRenamed(folded, profile.name, name));
-                }
-                changeProfile(index)((p) => ({ ...p, name }));
-              }}
-              onMove={(delta) => onChange((r) => ({ ...r, profiles: moveItem(r.profiles, index, delta) }))}
-              onRemove={() => onChange((r) => ({ ...r, profiles: removeAt(r.profiles, index) }))}
-            />
-          ))}
+          {/* Wider than inside a profile, so each profile reads as a block of its own. */}
+          <div className="flex flex-col gap-6">
+            {rules.profiles.map((profile, index) => (
+              <ProfileEditor
+                key={index}
+                profile={profile}
+                index={index}
+                defaults={defaults}
+                count={rules.profiles.length}
+                disabled={disabled}
+                folded={isFolded(shownFolded, profile.name)}
+                onFold={(on) => fold(profile.name, on)}
+                onChange={changeProfile(index)}
+                onRename={(name) => {
+                  // A folded profile stays folded under its new name.
+                  if (folded !== null && isFolded(folded, profile.name)) {
+                    collapsed.set(foldedRenamed(folded, profile.name, name));
+                  }
+                  changeProfile(index)((p) => ({ ...p, name }));
+                }}
+                onMove={(delta) => onChange((r) => ({ ...r, profiles: moveItem(r.profiles, index, delta) }))}
+                onRemove={() => onChange((r) => ({ ...r, profiles: removeAt(r.profiles, index) }))}
+              />
+            ))}
+          </div>
         </div>
       )}
 
