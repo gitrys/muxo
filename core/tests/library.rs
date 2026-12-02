@@ -298,6 +298,43 @@ fn reanalysing_drops_the_results_and_skips_what_it_cannot_analyse() {
 }
 
 #[test]
+fn reanalysing_a_shared_list_asks_the_disk_without_holding_it() {
+    let dir = TempDir::new("library-reset-unlocked");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files);
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    let before = status_of(&library, &files[2]);
+    fs::remove_file(&files[1]).unwrap();
+    let library = Mutex::new(library);
+    let keys = [key(&files[2]), key(&files[0]), key(&files[1])];
+
+    let to_analyze = library::reset_unlocked(
+        &library,
+        |list| list.reanalyze_candidates(&keys),
+        |_| None,
+        |path| {
+            // Asked after the disk (D114), with the list free for everyone else.
+            assert!(library.try_lock().is_ok(), "the list is held");
+            // Stands for a file whose remux started meanwhile.
+            path != files[2].as_path()
+        },
+    )
+    .unwrap();
+    // As `reanalyze`: in list order, the deleted file missing; the refused file as it was.
+    assert_eq!(to_analyze, vec![files[0].clone()]);
+    let library = library.into_inner().unwrap();
+    assert_eq!(status_of(&library, &files[0]), FileStatus::Pending);
+    assert_eq!(status_of(&library, &files[1]), FileStatus::Missing);
+    assert_eq!(status_of(&library, &files[2]), before);
+    drop(library);
+
+    // Saved like `reanalyze` saves.
+    let (library, to_analyze) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(to_analyze, vec![files[0].clone()]);
+    assert_eq!(status_of(&library, &files[1]), FileStatus::Missing);
+}
+
+#[test]
 fn after_a_tool_install_failures_and_unknown_counts_are_tried_again() {
     let dir = TempDir::new("library-retry-install");
     let [known, _, rejected] = media(&dir.0);

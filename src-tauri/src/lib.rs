@@ -614,7 +614,7 @@ fn set_sidecar_subtitles(
 /// skipped. Returns how many files are analysed again; the results arrive with `LibraryChanged`.
 #[tauri::command]
 #[specta::specta]
-fn reanalyze_files(
+async fn reanalyze_files(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
     jobs: State<'_, Jobs>,
@@ -624,7 +624,19 @@ fn reanalyze_files(
         jobs.ensure_not_remuxing(path)?;
     }
     let library = Arc::clone(&library);
-    let to_analyze = library::lock(&library).reanalyze(&paths);
+    // Whether the files still exist is asked in the background and without the list held (D114).
+    let shared = Arc::clone(&library);
+    let app_for_check = app.clone();
+    let to_analyze = run_blocking("Analysing files again", move || {
+        library::reset_unlocked(
+            &shared,
+            |list| list.reanalyze_candidates(&paths),
+            |path| offline_server_in(&app_for_check, path),
+            // A remux may have started while the disk was asked.
+            |path| not_remuxing(&app_for_check, path),
+        )
+    })
+    .await?;
     send_library(&app);
     let queued = count(to_analyze.len());
     start_analysis(&app, &jobs, library, to_analyze);
@@ -776,7 +788,8 @@ fn remux_files(
 /// run. The same checks as the remux itself; without an output folder the same message.
 #[tauri::command]
 #[specta::specta]
-fn remux_command(
+async fn remux_command(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
     tools: State<'_, SharedTools>,
@@ -793,7 +806,12 @@ fn remux_command(
     // The list only for the input; looking for a free name goes to the disk without its lock.
     let (_, tracks, proposal) = remux::remux_input(&library::lock(&library), &path)?;
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
-    remux::command(&mkvmerge, Path::new(&path), &tracks, &proposal, &output_dir)
+    // The output folder and the free name are asked in the background, the server first (D114).
+    run_blocking("Making the mkvmerge command", move || {
+        reach::check_folder(&output_dir, offline_server_in(&app, &output_dir))?;
+        remux::command(&mkvmerge, Path::new(&path), &tracks, &proposal, &output_dir)
+    })
+    .await
 }
 
 /// The rules proposals are made with (D26).
@@ -1053,7 +1071,7 @@ fn set_playback_speed(settings: State<'_, SharedSettings>, speed: f64) -> Result
 /// does not wait for it.
 #[tauri::command]
 #[specta::specta]
-fn play_with_subtitle(
+async fn play_with_subtitle(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
@@ -1065,6 +1083,7 @@ fn play_with_subtitle(
         track_id,
         audio_track_id,
     } = request;
+    check_video(&app, &path).await?;
     let (mpv, _) = tools.mpv().ok_or_else(|| {
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
@@ -1719,7 +1738,7 @@ async fn hi_change_counts(
 /// that still shows them, else in a new one.
 #[tauri::command]
 #[specta::specta]
-fn play_subtitle_at(
+async fn play_subtitle_at(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
     settings: State<'_, SharedSettings>,
@@ -1733,6 +1752,7 @@ fn play_subtitle_at(
         track_id,
         audio_track_id,
     } = request;
+    check_video(&app, &path).await?;
     let (mpv, _) = tools.mpv().ok_or_else(|| {
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
@@ -1808,26 +1828,33 @@ fn subtitle_export_path(
 /// returns its id. Refused at once for a track that cannot become SRT or a place that is none.
 #[tauri::command]
 #[specta::specta]
-fn extract_subtitle(
+async fn extract_subtitle(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     jobs: State<'_, Jobs>,
-    settings: State<'_, SharedSettings>,
     path: String,
     track_id: u32,
     mode: extract::ExtractMode,
     target: Option<String>,
 ) -> Result<u32, AppError> {
-    // Adding a track changes the file's proposal: not while it is in a remux.
-    if mode == extract::ExtractMode::AddNoHi {
-        jobs.ensure_not_remuxing(&path)?;
-    }
-    // An export needs the place the user chose; adding needs none (D96).
+    // An export needs the place the user chose; adding needs none (D96). The place is asked in
+    // the background, its server first (D114), before anything else is checked.
     let target = match (mode, target) {
         (extract::ExtractMode::AddNoHi, _) => None,
         (_, Some(target)) => Some(
-            extract::checked_target(Path::new(&target), "srt")?
-                .to_string_lossy()
-                .into_owned(),
+            run_blocking("Checking the export place", {
+                let app = app.clone();
+                move || {
+                    let target = PathBuf::from(target);
+                    if let Some(folder) = target.parent() {
+                        reach::check_host(folder, offline_server_in(&app, folder))?;
+                    }
+                    extract::checked_target(&target, "srt")
+                }
+            })
+            .await?
+            .to_string_lossy()
+            .into_owned(),
         ),
         (_, None) => {
             return Err(AppError::InvalidInput(
@@ -1835,8 +1862,15 @@ fn extract_subtitle(
             ));
         }
     };
+    // Adding a track changes the file's proposal: not while it is in a remux.
+    if mode == extract::ExtractMode::AddNoHi {
+        jobs.ensure_not_remuxing(&path)?;
+    }
     let jobs = jobs.manager()?;
-    let rules = lock_settings(&settings).hi_rules().clone();
+    // Through the app, not as a parameter: the command has as many as clippy allows.
+    let rules = lock_settings(&app.state::<SharedSettings>())
+        .hi_rules()
+        .clone();
     let title = {
         let library = library::lock(&library);
         let file = library
@@ -2253,7 +2287,11 @@ async fn subtitle_files(paths: Vec<String>) -> Result<SubtitleFiles, AppError> {
 /// such a job wrote are shown, never one the window names.
 #[tauri::command]
 #[specta::specta]
-fn reveal_saved_subtitle(jobs: State<'_, Jobs>, job_id: u32) -> Result<(), AppError> {
+async fn reveal_saved_subtitle(
+    app: AppHandle,
+    jobs: State<'_, Jobs>,
+    job_id: u32,
+) -> Result<(), AppError> {
     let snapshot = jobs.manager()?.snapshot()?;
     let saved = snapshot
         .jobs
@@ -2265,27 +2303,35 @@ fn reveal_saved_subtitle(jobs: State<'_, Jobs>, job_id: u32) -> Result<(), AppEr
             _ => None,
         })
         .ok_or_else(|| AppError::InvalidState("This subtitle was not exported.".to_owned()))?;
-    platform::reveal_in_file_manager(Path::new(&saved))
+    reveal_checked(app, PathBuf::from(saved)).await
 }
 
 /// Shows a listed file in the system's file manager.
 #[tauri::command]
 #[specta::specta]
-fn reveal_file(library: State<'_, SharedLibrary>, path: String) -> Result<(), AppError> {
+async fn reveal_file(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+) -> Result<(), AppError> {
     // Only files from the list: the path comes from the frontend.
     if !library::lock(&library).contains(&path) {
         return Err(AppError::InvalidState(format!(
             "{path} is not in the file list."
         )));
     }
-    platform::reveal_in_file_manager(Path::new(&path))
+    reveal_checked(app, PathBuf::from(path)).await
 }
 
 /// Shows the remuxed file of the listed file `path` in the file manager. The output path comes
 /// from the backend's record, not from the frontend.
 #[tauri::command]
 #[specta::specta]
-fn reveal_remuxed(library: State<'_, SharedLibrary>, path: String) -> Result<(), AppError> {
+async fn reveal_remuxed(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    path: String,
+) -> Result<(), AppError> {
     let output = library::lock(&library)
         .snapshot()
         .files
@@ -2294,7 +2340,7 @@ fn reveal_remuxed(library: State<'_, SharedLibrary>, path: String) -> Result<(),
         .and_then(|f| f.remuxed)
         .map(|r| r.output)
         .ok_or_else(|| AppError::InvalidState(format!("{path} has not been remuxed.")))?;
-    platform::reveal_in_file_manager(Path::new(&output))
+    reveal_checked(app, PathBuf::from(output)).await
 }
 
 /// Opens the output folder in the file manager. Its path comes from the saved settings, not from
@@ -2345,6 +2391,41 @@ fn saved_output_dir(settings: &SharedSettings) -> Result<PathBuf, AppError> {
 /// not run.
 fn offline_server_for(monitor: &Monitor, path: &Path) -> Option<String> {
     monitor.0.as_ref()?.offline_server_for(path)
+}
+
+/// Checks in the background that the video `path` can be reached before mpv plays it (D114). The
+/// playing itself then runs on the command's own thread, not the main thread: the child window
+/// for mpv is made by `mpv_pin_area`, and handing mpv the mouse has a thread of its own.
+async fn check_video(app: &AppHandle, path: &str) -> Result<(), AppError> {
+    let app = app.clone();
+    let video = PathBuf::from(path);
+    run_blocking("Checking the video", move || {
+        reach::check_path(&video, offline_server_in(&app, &video))
+    })
+    .await
+}
+
+/// Whether `path` is neither queued for nor in a remux, asked through the app from a thread of its
+/// own; see [`Jobs::ensure_not_remuxing`].
+fn not_remuxing(app: &AppHandle, path: &Path) -> bool {
+    app.try_state::<Jobs>()
+        .is_none_or(|jobs| jobs.ensure_not_remuxing(&path.to_string_lossy()).is_ok())
+}
+
+/// [`offline_server_for`] through the app, for work on a thread of its own (D114).
+fn offline_server_in(app: &AppHandle, path: &Path) -> Option<String> {
+    let monitor = app.try_state::<Monitor>()?;
+    offline_server_for(&monitor, path)
+}
+
+/// Shows `path` in the file manager after checking, in the background, that its server answers
+/// and the file is there (D114): asked on the main thread, a server that is off froze the window.
+async fn reveal_checked(app: AppHandle, path: PathBuf) -> Result<(), AppError> {
+    run_blocking("Showing the file", move || {
+        reach::check_path(&path, offline_server_in(&app, &path))?;
+        platform::reveal_in_file_manager(&path)
+    })
+    .await
 }
 
 /// The favorite folders of the sidebar, in the order the user chose (D37).
@@ -3187,14 +3268,18 @@ async fn subdl_account(subdl: State<'_, SharedSubdl>) -> Result<SubdlAccount, Ap
 /// a path the window names.
 #[tauri::command]
 #[specta::specta]
-fn reveal_downloaded_subtitle(subdl: State<'_, SharedSubdl>, path: String) -> Result<(), AppError> {
+async fn reveal_downloaded_subtitle(
+    app: AppHandle,
+    subdl: State<'_, SharedSubdl>,
+    path: String,
+) -> Result<(), AppError> {
     let path = PathBuf::from(path);
     if !subdl.was_saved(&path) {
         return Err(AppError::InvalidState(
             "This subtitle was not saved from SubDL.".to_owned(),
         ));
     }
-    platform::reveal_in_file_manager(&path)
+    reveal_checked(app, path).await
 }
 
 /// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
@@ -3644,7 +3729,20 @@ fn retry_after_install(app: &AppHandle, library: SharedLibrary) -> OnInstalled {
 /// Analyses again the files that failed for a reason outside the file (e.g. a missing tool) and
 /// those whose subtitle counts are unknown: after an installation or a new tool folder.
 fn analyse_tool_failures_again(app: &AppHandle, jobs: &Jobs, library: SharedLibrary) {
-    let files = library::lock(&library).retry_after_tool_install();
+    // Never on the main thread (an installation or `set_tool_folder`); the disk is asked without
+    // the list held (D114).
+    let files = match library::reset_unlocked(
+        &library,
+        Library::tool_retry_candidates,
+        |path| offline_server_in(app, path),
+        |_| true,
+    ) {
+        Ok(files) => files,
+        Err(e) => {
+            log::warn!("The files could not be analysed again after the tools changed: {e}");
+            return;
+        }
+    };
     if files.is_empty() {
         return;
     }

@@ -21,6 +21,7 @@ use crate::ffprobe;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{Track, TrackKind};
 use crate::proposal::{self, GivenOriginal, Proposal};
+use crate::reach;
 use crate::remux::RemuxOutcome;
 use crate::rules::RuleSet;
 use crate::seen::{self, SeenKind, SeenValue};
@@ -740,34 +741,68 @@ impl Library {
 
     /// Drops the results of the listed files among `paths` and returns those to analyse again, in
     /// list order. Pending files are skipped (they wait already); a file that is gone becomes
-    /// `Missing`. Paths that are not listed are ignored.
+    /// `Missing`. Paths that are not listed are ignored. Asks the disk while the list is borrowed:
+    /// with a shared list use [`reset_unlocked`] with [`Library::reanalyze_candidates`] (D114).
     pub fn reanalyze(&mut self, paths: &[String]) -> Vec<PathBuf> {
-        let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
-        self.reset(|file| paths.contains(file.path.as_str()))
+        let candidates = self.reanalyze_candidates(paths);
+        let found = candidates.iter().map(|p| p.exists()).collect::<Vec<_>>();
+        self.apply_reset(&candidates, &found)
     }
 
     /// After a tool was installed: returns the files to analyse again, i.e. those that failed for a
     /// reason outside the file (anything but `UnsupportedFile`) and those whose subtitle counts are
-    /// unknown (ffprobe was missing). Their results are dropped like with [`Library::reanalyze`].
+    /// unknown (ffprobe was missing). Their results are dropped like with [`Library::reanalyze`],
+    /// which says how to do it on a shared list.
     pub fn retry_after_tool_install(&mut self) -> Vec<PathBuf> {
-        self.reset(|file| match &file.status {
+        let candidates = self.tool_retry_candidates();
+        let found = candidates.iter().map(|p| p.exists()).collect::<Vec<_>>();
+        self.apply_reset(&candidates, &found)
+    }
+
+    /// The files [`Library::reanalyze`] resets, without asking the disk.
+    pub fn reanalyze_candidates(&self, paths: &[String]) -> Vec<PathBuf> {
+        let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        self.reset_candidates(|file| paths.contains(file.path.as_str()))
+    }
+
+    /// The files [`Library::retry_after_tool_install`] resets, without asking the disk.
+    pub fn tool_retry_candidates(&self) -> Vec<PathBuf> {
+        self.reset_candidates(|file| match &file.status {
             FileStatus::Failed { error } => is_environment_failure(error),
             FileStatus::Ready { tracks, .. } => ffprobe::needs_counting(tracks),
             FileStatus::Pending | FileStatus::Missing => false,
         })
     }
 
-    /// Sets the selected files that are not pending to pending (or to `Missing` when they are gone)
-    /// and saves that. Returns the files set to pending.
-    fn reset(&mut self, select: impl Fn(&LibraryFile) -> bool) -> Vec<PathBuf> {
+    /// The selected files that are not pending, in list order.
+    fn reset_candidates(&self, select: impl Fn(&LibraryFile) -> bool) -> Vec<PathBuf> {
+        self.files
+            .iter()
+            .filter(|file| file.status != FileStatus::Pending && select(file))
+            .map(|file| PathBuf::from(&file.path))
+            .collect()
+    }
+
+    /// Sets each of `candidates` to pending when `found` says it exists, else to `Missing`, and
+    /// saves that. Returns the files set to pending. A candidate removed or set to pending since
+    /// it was chosen is left alone: the list may have changed while the disk was asked.
+    pub fn apply_reset(&mut self, candidates: &[PathBuf], found: &[bool]) -> Vec<PathBuf> {
+        let found: HashMap<&Path, bool> = candidates
+            .iter()
+            .map(PathBuf::as_path)
+            .zip(found.iter().copied())
+            .collect();
         let mut to_analyze = Vec::new();
         let mut changed = Vec::new();
         for file in self.files.iter_mut() {
-            if file.status == FileStatus::Pending || !select(file) {
+            if file.status == FileStatus::Pending {
                 continue;
             }
             let path = PathBuf::from(&file.path);
-            if path.exists() {
+            let Some(exists) = found.get(path.as_path()).copied() else {
+                continue;
+            };
+            if exists {
                 file.status = FileStatus::Pending;
                 to_analyze.push(path);
             } else if file.status == FileStatus::Missing {
@@ -883,6 +918,33 @@ pub fn lock(library: &Mutex<Library>) -> std::sync::MutexGuard<'_, Library> {
     library
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Resets the files `candidates` picks from the shared list (e.g.
+/// [`Library::reanalyze_candidates`]) like [`Library::reanalyze`], but asks the disk without
+/// holding the list (D114): a file on a server that is off would hold it, and everything waiting
+/// for it, until the system gives up. Asked with [`reach::exist_all`]; `offline_server` names a
+/// server the online check found off. `allowed` is asked once more after the disk, without the
+/// list held, and drops a file that may no longer be reset (e.g. a remux started meanwhile).
+/// Returns the files set to pending. Blocks for up to a few seconds per server: not on the main
+/// thread.
+pub fn reset_unlocked(
+    library: &Mutex<Library>,
+    candidates: impl FnOnce(&Library) -> Vec<PathBuf>,
+    offline_server: impl Fn(&Path) -> Option<String>,
+    allowed: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>, AppError> {
+    let candidates = candidates(&lock(library));
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found = reach::exist_all(&candidates, offline_server)?;
+    let (candidates, found): (Vec<PathBuf>, Vec<bool>) = candidates
+        .into_iter()
+        .zip(found)
+        .filter(|(path, _)| allowed(path))
+        .unzip();
+    Ok(lock(library).apply_reset(&candidates, &found))
 }
 
 fn path_key(path: &Path) -> String {
