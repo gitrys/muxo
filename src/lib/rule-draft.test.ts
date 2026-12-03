@@ -38,7 +38,7 @@ function profile(name: string, originalLanguages: string[] = []): Profile_Serial
 function rules(profiles: Profile_Serialize[]): RuleSet_Serialize {
   return {
     profiles,
-    removeUnlisted: true,
+    unlisted: "remove",
     keywords: { forced: [], sdh: [], commentary: [] },
     forcedByCues: { maxPercent: 20, minReference: 100 },
     naming: {
@@ -127,7 +127,7 @@ describe("profiles", () => {
   it("sees a change in any part of the rules", () => {
     const saved = rules([profile("Other")]);
     expect(isChanged(rules([profile("Other")]), saved)).toBe(false);
-    expect(isChanged({ ...saved, removeUnlisted: false }, saved)).toBe(true);
+    expect(isChanged({ ...saved, unlisted: "disable" }, saved)).toBe(true);
     expect(isChanged(rules([profile("Other", ["fr"])]), saved)).toBe(true);
   });
 });
@@ -235,7 +235,7 @@ describe("settings pages", () => {
     const corrections = { ...saved, languageCorrections: [{ language: "en", keywords: ["eng"] }] };
     expect(pageChanged("language-correction", corrections, saved)).toBe(true);
     expect(pageChanged("duplicates", corrections, saved)).toBe(false);
-    const removed = { ...saved, removeUnlisted: false };
+    const removed = { ...saved, unlisted: "keep" as const };
     expect(pageChanged("profiles", removed, saved)).toBe(true);
   });
 });

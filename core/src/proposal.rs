@@ -12,7 +12,7 @@ use crate::language::{self, LanguageTag};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::rules::{
     self, ConditionKind, Keywords, LanguageCorrection, LanguageRef, Naming, Profile, RuleSet,
-    SubtitleDuplicates, SubtitleKind, VideoNaming,
+    SubtitleDuplicates, SubtitleKind, Unlisted, VideoNaming,
 };
 
 /// The reason of every value the user set.
@@ -28,7 +28,7 @@ pub enum ReasonSource {
     Profile {
         index: u32,
     },
-    /// The profiles as a whole: that none applies, or whether tracks no slot takes are removed.
+    /// The profiles as a whole: that none applies, or what happens to tracks no slot takes.
     Profiles,
     /// Keywords in the title for forced, SDH and commentary.
     SubtitleKeywords,
@@ -604,7 +604,7 @@ pub fn propose_with(
     let unknown_languages: Vec<u32> = order
         .iter()
         .filter(|&&i| {
-            keep[i].keep
+            keep[i].plays()
                 && matches!(infos[i].track.kind, TrackKind::Audio | TrackKind::Subtitles)
                 && infos[i].own.is_none()
         })
@@ -624,6 +624,8 @@ pub fn propose_with(
     }
 
     let defaults = choose_defaults(&infos, &order, &keep, profile, profile_source);
+    // The rules set Enabled only while they disable tracks no slot takes (D138).
+    let manages_enabled = profile.is_some() && rules.unlisted == Unlisted::Disable;
     let tracks = order
         .iter()
         .map(|&i| {
@@ -632,6 +634,9 @@ pub fn propose_with(
                 info.kept(
                     &keep[i],
                     defaults.get(&i).cloned(),
+                    manages_enabled
+                        .then(|| enabled_by_rules(info, &keep[i]))
+                        .flatten(),
                     original.as_ref(),
                     profile.is_some(),
                 )
@@ -674,6 +679,8 @@ struct Keep {
     keep: bool,
     why: Why,
     manual: bool,
+    /// Kept but switched off: a track no slot takes while the rules disable those (D138).
+    disable: bool,
 }
 
 impl Keep {
@@ -682,7 +689,23 @@ impl Keep {
             keep,
             why,
             manual: false,
+            disable: false,
         }
+    }
+
+    /// Kept, switched off by the rules (D138).
+    fn disabled(why: Why) -> Keep {
+        Keep {
+            keep: true,
+            why,
+            manual: false,
+            disable: true,
+        }
+    }
+
+    /// Kept and on: what counts as a track the file offers (slot conditions, D137).
+    fn plays(&self) -> bool {
+        self.keep && !self.disable
     }
 
     fn by_you(keep: bool) -> Keep {
@@ -695,6 +718,7 @@ impl Keep {
             keep,
             why: Why::fixed(reason),
             manual: true,
+            disable: false,
         }
     }
 }
@@ -927,11 +951,13 @@ impl<'a> Info<'a> {
     }
 
     /// The proposal for a kept track: the user's values, else the rules' (`automatic`, false
-    /// without a profile), else the file's. `default` is `None` for kind "other".
+    /// without a profile), else the file's. `default` is `None` for kind "other"; `enabled` is
+    /// `None` where the file's flag stays (`enabled_by_rules`).
     fn kept(
         &self,
         keep: &Keep,
         default: Option<Decision>,
+        enabled: Option<Decision>,
         original: Option<&LanguageTag>,
         automatic: bool,
     ) -> TrackProposal {
@@ -998,7 +1024,8 @@ impl<'a> Info<'a> {
             hearing_impaired,
             commentary,
             original,
-            enabled: by_you(manual.enabled).unwrap_or(keep_flag(flags.enabled)),
+            enabled: enabled
+                .unwrap_or_else(|| by_you(manual.enabled).unwrap_or(keep_flag(flags.enabled))),
             language: self.language_decision(),
             name: self.name_decision(),
             // Set with the rules by `propose_with`.
@@ -1651,7 +1678,7 @@ fn decide_keep(
     original: Option<&LanguageTag>,
 ) -> Vec<Keep> {
     let by_profile = |text: String| Why { text, source };
-    let remove_unlisted = rules.remove_unlisted;
+    let unlisted = rules.unlisted;
     let mut keep: Vec<Keep> = infos
         .iter()
         .map(|info| {
@@ -1687,7 +1714,7 @@ fn decide_keep(
                         profile.name
                     )),
                 ),
-                (_, None) if remove_unlisted => Keep::rule(
+                (_, None) if unlisted == Unlisted::Remove => Keep::rule(
                     false,
                     by_profile(format!(
                         "Removed: no slot of {} takes {}",
@@ -1695,6 +1722,31 @@ fn decide_keep(
                         describe(info)
                     )),
                 ),
+                // Switched off (D138), unless the user switched it on or made it the default.
+                (_, None) if unlisted == Unlisted::Disable => {
+                    let why = if info.manual.default == Some(true) {
+                        Some("you made it the default")
+                    } else if info.manual.enabled == Some(true) {
+                        Some("you switched it on")
+                    } else {
+                        None
+                    };
+                    match why {
+                        None => Keep::disabled(by_profile(format!(
+                            "Disabled: no slot of {} takes {}",
+                            profile.name,
+                            describe(info)
+                        ))),
+                        Some(why) => Keep::rule(
+                            true,
+                            by_profile(format!(
+                                "Kept: no slot of {} takes {}, but {why}",
+                                profile.name,
+                                describe(info)
+                            )),
+                        ),
+                    }
+                }
                 // Kept by the switch for tracks no slot takes, which sits with all profiles.
                 (_, None) => Keep::rule(
                     true,
@@ -1736,6 +1788,24 @@ fn decide_keep(
             );
         }
     }
+    // Nor switch every audio track off (D138): the best one the rules disabled stays on.
+    if audio.iter().any(|&i| keep[i].disable) && !audio.iter().any(|&i| keep[i].plays()) {
+        let best = audio
+            .iter()
+            .copied()
+            .filter(|&i| keep[i].disable)
+            .max_by_key(|&i| (audio_score(infos[i].track), std::cmp::Reverse(i)));
+        if let Some(best) = best {
+            keep[best] = Keep::rule(
+                true,
+                by_profile(format!(
+                    "Kept: no slot of {} takes {}, but otherwise no audio track would play",
+                    profile.name,
+                    describe(&infos[best])
+                )),
+            );
+        }
+    }
     keep
 }
 
@@ -1744,7 +1814,8 @@ fn decide_keep(
 /// conditions look at what is kept before any of them applies, so the order of the slots does not
 /// matter: with "en only without de" and "en SDH only without en Full", both English tracks go
 /// when de is kept. A track counts when it is kept, by the rules or by hand, or is a subtitle file
-/// the user added (which stays anyway); never the track itself or one on the same slot. Audio
+/// the user added (which stays anyway); not when the rules switched it off (D138), never the
+/// track itself or one on the same slot. Audio
 /// commentary does not count. A condition on the original language is skipped while that is
 /// unknown. Tracks the user kept by hand are left alone.
 fn apply_slot_conditions(
@@ -1757,7 +1828,7 @@ fn apply_slot_conditions(
     let counts: Vec<bool> = infos
         .iter()
         .zip(keep.iter())
-        .map(|(info, k)| k.keep || !info.track.is_own())
+        .map(|(info, k)| k.plays() || !info.track.is_own())
         .collect();
     for (i, info) in infos.iter().enumerate() {
         if !keep[i].keep || keep[i].manual {
@@ -1859,7 +1930,8 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
     type Key = (Option<String>, Option<LanguageTag>);
     let mut groups: Vec<(Key, Vec<usize>)> = Vec::new();
     for (i, info) in infos.iter().enumerate() {
-        if info.track.kind != TrackKind::Subtitles || !keep[i].keep || keep[i].manual {
+        // A track the rules switched off never pushes out one that plays (D138).
+        if info.track.kind != TrackKind::Subtitles || !keep[i].plays() || keep[i].manual {
             continue;
         }
         let key = (info.name_without_format(), info.own_language());
@@ -1892,6 +1964,29 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
             keep[i] = Keep::rule(false, Why::new(reason, ReasonSource::SubtitleFormats));
         }
     }
+}
+
+/// Enabled of a kept audio or subtitle track while the rules disable tracks no slot takes
+/// (D138): the user's value, else off for a track they switched off, else on, so a track the
+/// file had switched off plays again. `None` for video and other tracks: their flag stays.
+fn enabled_by_rules(info: &Info<'_>, keep: &Keep) -> Option<Decision> {
+    if !matches!(info.track.kind, TrackKind::Audio | TrackKind::Subtitles) {
+        return None;
+    }
+    if let Some(decision) = by_you(info.manual.enabled) {
+        return Some(decision);
+    }
+    if keep.disable {
+        return Some(Decision::by_rule(false, Some(&keep.why)));
+    }
+    if info.track.flags.enabled {
+        return Some(keep_flag(true));
+    }
+    let why = Why::new(
+        "Switched on: only tracks no slot takes are switched off",
+        ReasonSource::Profiles,
+    );
+    Some(Decision::by_rule(true, Some(&why)))
 }
 
 /// Default flags of kept video, audio and subtitle tracks, by index into `infos`. A default the
@@ -2474,7 +2569,7 @@ mod tests {
     #[test]
     fn unlisted_tracks_stay_at_the_end_when_not_removed() {
         let rules = RuleSet {
-            remove_unlisted: false,
+            unlisted: Unlisted::Keep,
             ..RuleSet::default()
         };
         let p = propose(&[video(), audio(1, "fr"), original_audio(2, "en")], &rules);
@@ -2501,7 +2596,7 @@ mod tests {
             sub(4, "de", ""),
         ];
         let rules = RuleSet {
-            remove_unlisted: false,
+            unlisted: Unlisted::Keep,
             ..RuleSet::default()
         };
         let p = propose(&tracks, &rules);
@@ -2665,7 +2760,7 @@ mod tests {
             sub(4, "", "English"),
         ];
         let keep_all = RuleSet {
-            remove_unlisted: false,
+            unlisted: Unlisted::Keep,
             ..RuleSet::default()
         };
         let p = propose(&tracks, &keep_all);
@@ -3482,7 +3577,7 @@ mod tests {
     #[test]
     fn the_switch_for_unlisted_tracks_and_a_missing_profile_point_at_all_profiles() {
         let rules = RuleSet {
-            remove_unlisted: false,
+            unlisted: Unlisted::Keep,
             ..RuleSet::default()
         };
         let p = propose(&[video(), audio(1, "fr"), original_audio(2, "en")], &rules);
@@ -3737,6 +3832,160 @@ mod tests {
         changes: &[(u32, TrackChange)],
     ) -> Proposal {
         propose_with(tracks, rules, None, &edited(tracks, changes), "")
+    }
+
+    // --- Tracks no slot takes, switched off (D138) ------------------------------------------------
+
+    fn disabling() -> RuleSet {
+        RuleSet {
+            unlisted: Unlisted::Disable,
+            ..RuleSet::default()
+        }
+    }
+
+    #[test]
+    fn tracks_no_slot_takes_stay_switched_off_after_the_slot_tracks() {
+        let mut french = audio(1, "fr");
+        french.flags.default = true;
+        let tracks = [
+            video(),
+            french,
+            original_audio(2, "en"),
+            sub(3, "es", ""),
+            sub(4, "en", ""),
+        ];
+        let p = propose(&tracks, &disabling());
+        // Kept, each at the end of its kind, as with "Keep".
+        assert_eq!(kept_ids(&p), [0, 2, 1, 4, 3]);
+        for id in [1, 3] {
+            let t = get(&p, id);
+            assert!(
+                t.keep_reason
+                    .starts_with("Disabled: no slot of English original takes")
+            );
+            assert!(!t.enabled.value, "track {id}");
+            assert_eq!(t.enabled.reason.as_deref(), Some(t.keep_reason.as_str()));
+        }
+        // The French track was the default in the file; the English one takes it.
+        assert!(!get(&p, 1).default.value);
+        assert!(get(&p, 2).default.value);
+        for id in [0, 2, 4] {
+            assert!(get(&p, id).enabled.value, "track {id}");
+        }
+        assert!(get(&p, 1).changes.flags.contains(&TrackFlag::Enabled));
+        // "Keep" and "Remove" leave the flag alone, as before.
+        let kept = propose(
+            &tracks,
+            &RuleSet {
+                unlisted: Unlisted::Keep,
+                ..RuleSet::default()
+            },
+        );
+        assert!(get(&kept, 1).enabled.value && get(&kept, 3).enabled.value);
+    }
+
+    #[test]
+    fn a_slot_track_the_file_switched_off_plays_again() {
+        let mut english = original_audio(1, "en");
+        english.flags.enabled = false;
+        let tracks = [video(), english];
+        let p = propose(&tracks, &disabling());
+        assert!(get(&p, 1).enabled.value);
+        assert_eq!(
+            get(&p, 1).enabled.reason.as_deref(),
+            Some("Switched on: only tracks no slot takes are switched off")
+        );
+        // Other choices keep the file's flag.
+        assert!(!get(&propose_default(&tracks), 1).enabled.value);
+    }
+
+    #[test]
+    fn not_every_audio_track_is_switched_off() {
+        let mut stereo = audio(1, "fr");
+        stereo.channels = Some(2);
+        let mut surround = audio(2, "it");
+        surround.channels = Some(6);
+        // Unknown original: the fallback takes German audio only, which the file lacks.
+        let p = propose(&[video(), stereo, surround], &disabling());
+        assert_eq!(kept_ids(&p), [0, 2, 1]);
+        assert!(get(&p, 2).enabled.value);
+        assert!(
+            get(&p, 2)
+                .keep_reason
+                .contains("otherwise no audio track would play")
+        );
+        assert!(!get(&p, 1).enabled.value);
+    }
+
+    #[test]
+    fn the_users_default_or_enabled_switches_a_track_on() {
+        let tracks = [
+            video(),
+            audio(1, "fr"),
+            original_audio(2, "en"),
+            sub(3, "es", ""),
+        ];
+        let p = propose_rules_edited(
+            &tracks,
+            &disabling(),
+            &[
+                (1, TrackChange::Default(Some(true))),
+                (3, TrackChange::Enabled(Some(true))),
+            ],
+        );
+        assert!(get(&p, 1).enabled.value && get(&p, 1).default.value);
+        assert!(
+            get(&p, 1)
+                .keep_reason
+                .ends_with("but you made it the default")
+        );
+        assert!(get(&p, 3).enabled.value && get(&p, 3).enabled.manual);
+        assert!(get(&p, 3).keep_reason.ends_with("but you switched it on"));
+        // Switched off by hand: stays off, even on a slot.
+        let p = propose_rules_edited(
+            &tracks,
+            &disabling(),
+            &[(2, TrackChange::Enabled(Some(false)))],
+        );
+        assert!(!get(&p, 2).enabled.value && get(&p, 2).enabled.manual);
+    }
+
+    #[test]
+    fn a_switched_off_track_does_not_count_for_a_condition() {
+        let tracks = [
+            video(),
+            original_audio(1, "ja"),
+            audio(2, "de"),
+            audio(3, "en"),
+        ];
+        let mut rules = other_with_english_fallback();
+        // No slot takes German audio any more.
+        let de = LanguageRef::Code(LanguageTag::canonical("de"));
+        rules.profiles[2].audio.retain(|slot| slot.language != de);
+        // Kept as it is, German counts: the English fallback goes.
+        rules.unlisted = Unlisted::Keep;
+        assert_eq!(kept_ids(&propose(&tracks, &rules)), [0, 1, 2]);
+        // Switched off, it does not: English stays and plays.
+        rules.unlisted = Unlisted::Disable;
+        let p = propose(&tracks, &rules);
+        assert_eq!(kept_ids(&p), [0, 1, 3, 2]);
+        assert!(get(&p, 3).enabled.value);
+        assert!(!get(&p, 2).enabled.value);
+    }
+
+    #[test]
+    fn a_switched_off_track_has_no_language_warning() {
+        let tracks = [video(), original_audio(1, "en"), sub(2, "", "")];
+        let unknown = |rules: &RuleSet| propose(&tracks, rules).unknown_languages;
+        // A subtitle without language takes no slot of English original.
+        assert_eq!(
+            unknown(&RuleSet {
+                unlisted: Unlisted::Keep,
+                ..RuleSet::default()
+            }),
+            [2]
+        );
+        assert!(unknown(&disabling()).is_empty());
     }
 
     #[test]

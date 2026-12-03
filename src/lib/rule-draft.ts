@@ -291,7 +291,7 @@ export const RULE_PAGES: { id: RulePage; title: string; description: string }[] 
 export function partOf(page: RulePage, rules: RuleSet_Serialize): unknown {
   switch (page) {
     case "profiles":
-      return { profiles: rules.profiles, removeUnlisted: rules.removeUnlisted };
+      return { profiles: rules.profiles, unlisted: rules.unlisted };
     case "subtitle-kinds":
       return { keywords: rules.keywords, forcedByCues: rules.forcedByCues };
     case "language-correction":

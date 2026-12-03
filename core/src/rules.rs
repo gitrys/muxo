@@ -176,6 +176,19 @@ pub struct ForcedByCues {
     pub min_reference: u32,
 }
 
+/// What happens to audio and subtitle tracks no slot of the profile takes (D138). Before, a switch
+/// `removeUnlisted` chose between `Remove` and `Keep` (`migrate_stored` turns it into this).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Unlisted {
+    /// They stay, after the tracks the slots take.
+    Keep,
+    /// They stay there too, but switched off: Enabled and Default off, so players skip them.
+    Disable,
+    /// They leave the file.
+    Remove,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 // Missing fields take the defaults, so rules stored before a field existed still load.
 #[serde(rename_all = "camelCase", default)]
@@ -183,8 +196,8 @@ pub struct RuleSet {
     /// The first profile whose languages include the original language applies; otherwise the
     /// first one without languages.
     pub profiles: Vec<Profile>,
-    /// Remove audio and subtitle tracks that match no slot of the profile.
-    pub remove_unlisted: bool,
+    /// What happens to audio and subtitle tracks that match no slot of the profile (D138).
+    pub unlisted: Unlisted,
     pub keywords: Keywords,
     pub forced_by_cues: ForcedByCues,
     pub naming: Naming,
@@ -243,6 +256,24 @@ pub fn migrate_stored(rules: &mut serde_json::Value) {
     migrate_format_priority(rules);
     migrate_codec_names(rules);
     migrate_only_without_full(rules);
+    migrate_remove_unlisted(rules);
+}
+
+/// Turns the switch `removeUnlisted` into `unlisted` (D138): on was `remove`, off was `keep`. A
+/// stored `unlisted` wins; the switch goes either way. Without either the default applies.
+fn migrate_remove_unlisted(rules: &mut serde_json::Value) {
+    let Some(rules) = rules.as_object_mut() else {
+        return;
+    };
+    let Some(old) = rules.remove("removeUnlisted") else {
+        return;
+    };
+    let Some(remove) = old.as_bool() else {
+        return;
+    };
+    rules
+        .entry("unlisted")
+        .or_insert_with(|| serde_json::Value::from(if remove { "remove" } else { "keep" }));
 }
 
 /// Turns "Only without Full" (D129, `onlyWithoutFull`) into the slot condition "no Full in the
@@ -811,7 +842,7 @@ impl Default for RuleSet {
                     ],
                 },
             ],
-            remove_unlisted: true,
+            unlisted: Unlisted::Remove,
             keywords: Keywords {
                 forced: words(&["forced", "forced subtitles"]),
                 sdh: words(&[
@@ -1217,9 +1248,42 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_for_unlisted_tracks_becomes_a_choice() {
+        let read = |mut stored: serde_json::Value| {
+            migrate_stored(&mut stored);
+            assert!(!stored.to_string().contains("removeUnlisted"), "{stored}");
+            serde_json::from_value::<RuleSet>(stored).unwrap().unlisted
+        };
+        assert_eq!(
+            read(serde_json::json!({ "removeUnlisted": true })),
+            Unlisted::Remove
+        );
+        assert_eq!(
+            read(serde_json::json!({ "removeUnlisted": false })),
+            Unlisted::Keep
+        );
+        // Already the new form, or both: the choice stays.
+        assert_eq!(
+            read(serde_json::json!({ "unlisted": "disable" })),
+            Unlisted::Disable
+        );
+        assert_eq!(
+            read(serde_json::json!({ "removeUnlisted": true, "unlisted": "keep" })),
+            Unlisted::Keep
+        );
+        // Neither: the default, as before the switch existed.
+        assert_eq!(read(serde_json::json!({})), Unlisted::Remove);
+        assert_eq!(RuleSet::default().unlisted, Unlisted::Remove);
+        // Written only in the new form.
+        let json = serde_json::to_value(RuleSet::default()).unwrap();
+        assert_eq!(json["unlisted"], "remove");
+        assert!(json.get("removeUnlisted").is_none());
+    }
+
+    #[test]
     fn missing_fields_take_the_defaults() {
-        let rules: RuleSet = serde_json::from_str(r#"{"removeUnlisted":false}"#).unwrap();
-        assert!(!rules.remove_unlisted);
+        let rules: RuleSet = serde_json::from_str(r#"{"unlisted":"disable"}"#).unwrap();
+        assert_eq!(rules.unlisted, Unlisted::Disable);
         assert_eq!(rules.profiles, RuleSet::default().profiles);
         assert_eq!(rules.naming, RuleSet::default().naming);
     }

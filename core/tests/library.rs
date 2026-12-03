@@ -1406,7 +1406,7 @@ fn seen_values_without_a_name_are_noted_once_and_kept() {
 fn without_a_database_rules_apply_in_memory() {
     let mut library = Library::in_memory();
     let rules = RuleSet {
-        remove_unlisted: false,
+        unlisted: muxo_core::rules::Unlisted::Keep,
         ..RuleSet::default()
     };
     library.set_rules(rules.clone()).unwrap();

@@ -7,6 +7,7 @@ import type {
   Profile_Serialize,
   RuleSet_Serialize,
   SubtitleKind,
+  Unlisted,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useCollapsedProfiles } from "@/hooks/use-collapsed-profiles";
@@ -39,7 +40,21 @@ import { profileAnchor } from "@/lib/reason-source";
 import { cn } from "@/lib/utils";
 import { ChipList } from "./chip-list";
 import { ItemActions, type Update } from "./list-controls";
-import { ChangedDot, FIELD, ResetButton, SettingRow, SettingsSection, Switch } from "./settings-form";
+import { ChangedDot, FIELD, ResetButton, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+
+/** What happens to audio and subtitle tracks no slot of the profile takes (D138). */
+const UNLISTED_CHOICES: { value: Unlisted; label: string }[] = [
+  { value: "keep", label: "Keep" },
+  { value: "disable", label: "Disable" },
+  { value: "remove", label: "Remove" },
+];
+
+const UNLISTED_HINTS: Record<Unlisted, string> = {
+  keep: "Audio and subtitle tracks that match no slot of the profile stay, after the tracks the slots take.",
+  disable:
+    "Audio and subtitle tracks that match no slot of the profile stay, after the tracks the slots take, but switched off: Enabled and Default off, so players skip them. One audio track always stays on.",
+  remove: "Audio and subtitle tracks that match no slot of the profile leave the file. One audio track always stays.",
+};
 
 /** The language of a slot: the file's original language or a code. */
 function SlotLanguage({
@@ -671,20 +686,21 @@ export function ProfilesEditor({
     <div className="flex flex-col gap-6">
       <SettingsSection id="all-profiles" title="All profiles">
         <SettingRow
-          name="Remove tracks no slot takes"
-          hint="Off: audio and subtitle tracks that match no slot of the profile stay, after the tracks the slots take."
+          name="Tracks no slot takes"
+          hint={UNLISTED_HINTS[rules.unlisted]}
           disabled={disabled}
           onReset={
-            defaults !== null && defaults.removeUnlisted !== rules.removeUnlisted
-              ? () => onChange((r) => ({ ...r, removeUnlisted: defaults.removeUnlisted }))
+            defaults !== null && defaults.unlisted !== rules.unlisted
+              ? () => onChange((r) => ({ ...r, unlisted: defaults.unlisted }))
               : null
           }
         >
-          <Switch
-            checked={rules.removeUnlisted}
-            label="Remove tracks no slot takes"
+          <SegmentedControl
+            value={rules.unlisted}
+            options={UNLISTED_CHOICES}
+            label="Tracks no slot takes"
             disabled={disabled}
-            onChange={(checked) => onChange((r) => ({ ...r, removeUnlisted: checked }))}
+            onChange={(unlisted) => onChange((r) => ({ ...r, unlisted }))}
           />
         </SettingRow>
       </SettingsSection>

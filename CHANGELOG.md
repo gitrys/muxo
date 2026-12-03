@@ -11,6 +11,9 @@ new features, a new patch version (0.1.1) only fixes.
 
 - **Expand all and Collapse all in the list:** right-click a series or season heading to open the
   series with all its seasons, or to close its seasons so only they show.
+- **Switch off tracks no slot takes:** Settings › Rules › Profiles › Tracks no slot takes now offers
+  Keep, Disable or Remove. Disable keeps them in the file, after the tracks the slots take, with
+  Enabled and Default off; one audio track always stays on. Saved rules keep their choice.
 
 ### Fixed
 

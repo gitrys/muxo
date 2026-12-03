@@ -2761,7 +2761,7 @@ export type QuickEdit_Serialize = {
 export type ReasonSource = 
 /**  One profile, by its place in the rules' list (profiles have no other identity). */
 { kind: "profile"; index: number } | 
-/**  The profiles as a whole: that none applies, or whether tracks no slot takes are removed. */
+/**  The profiles as a whole: that none applies, or what happens to tracks no slot takes. */
 { kind: "profiles" } | 
 /**  Keywords in the title for forced, SDH and commentary. */
 { kind: "subtitleKeywords" } | 
@@ -2935,8 +2935,8 @@ export type RuleSet_Deserialize = {
 	 *  first one without languages.
 	 */
 	profiles?: Profile_Deserialize[],
-	/**  Remove audio and subtitle tracks that match no slot of the profile. */
-	removeUnlisted?: boolean,
+	/**  What happens to audio and subtitle tracks that match no slot of the profile (D138). */
+	unlisted?: Unlisted,
 	keywords?: Keywords,
 	forcedByCues?: ForcedByCues,
 	naming?: Naming,
@@ -2954,8 +2954,8 @@ export type RuleSet_Serialize = {
 	 *  first one without languages.
 	 */
 	profiles: Profile_Serialize[],
-	/**  Remove audio and subtitle tracks that match no slot of the profile. */
-	removeUnlisted: boolean,
+	/**  What happens to audio and subtitle tracks that match no slot of the profile (D138). */
+	unlisted: Unlisted,
 	keywords: Keywords,
 	forcedByCues: ForcedByCues,
 	naming: Naming,
@@ -4319,6 +4319,18 @@ export type TrashResult = {
 	trashed: string[],
 	failed: TrashFailure[],
 };
+
+/**
+ *  What happens to audio and subtitle tracks no slot of the profile takes (D138). Before, a switch
+ *  `removeUnlisted` chose between `Remove` and `Keep` (`migrate_stored` turns it into this).
+ */
+export type Unlisted = 
+/**  They stay, after the tracks the slots take. */
+"keep" | 
+/**  They stay there too, but switched off: Enabled and Default off, so players skip them. */
+"disable" | 
+/**  They leave the file. */
+"remove";
 
 /**  What an update check found, and the tools with the updates pending from it (D67, D84). */
 export type UpdateCheck = UpdateCheck_Serialize | UpdateCheck_Deserialize;
