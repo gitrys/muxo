@@ -286,8 +286,8 @@ export function TrackTable({
   };
 
   return (
-    // `inert` takes the whole table out of focus and clicks while it is locked; the notice above
-    // it says why (FileRemuxNotice).
+    // `inert` takes the whole table out of focus and clicks while it is locked; the state line
+    // beside the title says why on hover, the bottom bar shows the progress (D125).
     <FlagStyleContext.Provider value={flagStyle}>
     <div className={cn("flex min-w-fit flex-col", locked && "opacity-60")} inert={locked}>
       <ProposalSummary

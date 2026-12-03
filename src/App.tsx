@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
+import { useLastWrite } from "@/hooks/use-last-write";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
 import { useSubtitleSaved } from "@/hooks/use-subtitle-saved";
@@ -73,7 +74,7 @@ import { useMouseHistory } from "@/hooks/use-mouse-history";
 import { useNoBrowserMenu } from "@/hooks/use-no-browser-menu";
 import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
-import { activities, analysisStoppedNotice, tmdbStoppedNotice } from "@/lib/activity";
+import { analysisStoppedNotice, footerView, tmdbStoppedNotice } from "@/lib/activity";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
@@ -175,6 +176,7 @@ export default function App() {
   const { openOutputDir } = remux;
   const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
   useRemuxFinished(jobs.jobs, work.view.batch, files, remux.outputDir, openOutput);
+  const lastWrite = useLastWrite(work.view);
   useSubtitleSaved(jobs.jobs);
   useSubtitlesProcessed(jobs.jobs);
   // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
@@ -851,8 +853,10 @@ export default function App() {
           onChooseOutputDir={() => void remux.chooseOutputDir(selected?.path ?? null)}
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
-          activities={activities(work.view)}
+          footer={footerView(work.view, jobs.jobs, files, lastWrite)}
           onCancel={(id) => void jobs.cancelJob(id)}
+          onRetry={(id) => void jobs.retryJob(id)}
+          onReveal={(path) => void remux.revealRemuxed(path)}
         />
       )}
       {assigning !== null && (

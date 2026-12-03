@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   CircleAlert,
   CircleCheck,
@@ -8,17 +8,24 @@ import {
   PencilLine,
   RotateCcw,
   Shuffle,
-  TriangleAlert,
   X,
 } from "lucide-react";
 import type { FileWork_Serialize, QuickEdit_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
-import type { Activity } from "@/lib/activity";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { Activity, FooterAction, FooterRow, FooterTone, FooterView } from "@/lib/activity";
 import { QUICK_EDIT_BLOCKER_TEXT } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
-function ProgressBar({ value, label }: { value: number | null; label: string }) {
+const BAR_FILL: Record<FooterTone, string> = {
+  running: "bg-primary",
+  done: "bg-success",
+  failed: "bg-destructive",
+  idle: "bg-primary",
+};
+
+function ProgressBar({ value, label, tone = "running" }: { value: number | null; label: string; tone?: FooterTone }) {
   const percent = value === null ? null : Math.round(value * 100);
   return (
     <div
@@ -30,55 +37,185 @@ function ProgressBar({ value, label }: { value: number | null; label: string }) 
       className="h-1.5 overflow-hidden rounded-pill bg-muted"
     >
       <div
-        className={cn("h-full bg-primary transition-[width]", percent === null && "w-1/3 animate-pulse")}
+        className={cn("h-full transition-[width]", BAR_FILL[tone], percent === null && "w-1/3 animate-pulse")}
         style={percent === null ? undefined : { width: `${percent}%` }}
       />
     </div>
   );
 }
 
-/**
- * One piece of work running now, in the bottom bar (D38): "Analysis · Analysed 120 of 451 files",
- * a short bar and Cancel. Inside the bar, so nothing above moves while it comes and goes.
- */
-function ActivityPart({ activity, onCancel }: { activity: Activity; onCancel: (id: number) => void }) {
+const ROW_TEXT: Record<FooterTone, string> = {
+  running: "text-foreground",
+  done: "text-foreground",
+  failed: "text-destructive",
+  idle: "text-muted-foreground",
+};
+
+/** The small icon buttons at the end of a row: fixed size, so the bars never move (D125). */
+const ICON_BUTTON = "h-[18px] w-5 shrink-0 rounded-sm p-0 has-[>svg]:px-0 [&_svg:not([class*='size-'])]:size-3";
+
+function RowAction({
+  action,
+  onCancel,
+  onRetry,
+  onReveal,
+}: {
+  action: FooterAction;
+  onCancel: (id: number) => void;
+  onRetry: (id: number) => void;
+  onReveal: (path: string) => void;
+}) {
+  switch (action.kind) {
+    case "cancel":
+      return (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={ICON_BUTTON}
+          title={action.label}
+          aria-label={action.label}
+          onClick={() => action.jobs.forEach((id) => onCancel(id))}
+        >
+          <X aria-hidden />
+        </Button>
+      );
+    case "reveal":
+      return (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={ICON_BUTTON}
+          title="Show in folder"
+          aria-label="Show in folder"
+          onClick={() => onReveal(action.path)}
+        >
+          <FolderOpen aria-hidden />
+        </Button>
+      );
+    case "copy":
+      return <CopyButton text={action.text} label="Copy the error" iconOnly className={cn(ICON_BUTTON, "my-0")} />;
+    case "retry":
+      return (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={ICON_BUTTON}
+          title="Retry this file"
+          aria-label="Retry this file"
+          onClick={() => onRetry(action.job)}
+        >
+          <RotateCcw aria-hidden />
+        </Button>
+      );
+  }
+}
+
+/** Running work the two rows do not show, behind "+N": each with its bar and Cancel. */
+function MoreWork({ more, onCancel }: { more: Activity[]; onCancel: (id: number) => void }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
-      <span className="shrink-0 font-medium text-foreground tabular-nums">{activity.label}</span>
-      {activity.detail && (
-        <span className="min-w-0 truncate tabular-nums" title={activity.detail}>
-          {activity.detail}
-        </span>
-      )}
-      <span className="w-16 shrink-0">
-        <ProgressBar value={activity.progress} label={`${activity.label} progress`} />
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={cn(ICON_BUTTON, "text-2xs tabular-nums")}
+          title={`${more.length} more running`}
+          aria-label={`${more.length} more running`}
+        >
+          +{more.length}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="flex w-80 flex-col gap-3 text-xs">
+        {more.map((activity) => (
+          <div key={activity.key} className="flex flex-col gap-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 font-medium">{activity.label}</span>
+              {activity.detail && (
+                <span className="min-w-0 truncate text-muted-foreground" title={activity.detail}>
+                  {activity.detail}
+                </span>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto h-7 shrink-0 px-2 text-xs"
+                onClick={() => activity.cancel.forEach((id) => onCancel(id))}
+                aria-label={`Cancel ${activity.label}`}
+              >
+                <X aria-hidden />
+                {activity.cancel.length > 1 ? "Cancel all" : "Cancel"}
+              </Button>
+            </div>
+            <ProgressBar value={activity.progress} label={`${activity.label} progress`} />
+          </div>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** One of the rows "Job" and "Batch": label, bar, percent, text, icon buttons (D125). */
+function FooterRowView({
+  name,
+  row,
+  muted,
+  extra,
+  onCancel,
+  onRetry,
+  onReveal,
+}: {
+  name: "Job" | "Batch";
+  row: FooterRow;
+  /** The Batch row's text is quieter than the Job row's, unless it reports a failure. */
+  muted: boolean;
+  extra?: ReactNode;
+  onCancel: (id: number) => void;
+  onRetry: (id: number) => void;
+  onReveal: (path: string) => void;
+}) {
+  const percent = row.value === null || row.tone === "idle" ? "" : `${Math.round(row.value * 100)} %`;
+  return (
+    <>
+      <span className="text-2xs font-semibold tracking-wide uppercase" aria-hidden>
+        {name}
       </span>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-7 shrink-0 px-2 text-xs"
-        onClick={() => activity.cancel.forEach((id) => onCancel(id))}
-        aria-label={`Cancel ${activity.label}`}
+      <ProgressBar
+        value={row.value}
+        tone={row.tone}
+        label={name === "Job" ? "Progress of this file" : "Progress of all files"}
+      />
+      <span className="text-right text-foreground tabular-nums">{percent}</span>
+      <span
+        className={cn("min-w-0 truncate", muted && row.tone !== "failed" ? "text-muted-foreground" : ROW_TEXT[row.tone])}
+        title={row.text || undefined}
       >
-        <X aria-hidden />
-        {activity.cancel.length > 1 ? "Cancel all" : "Cancel"}
-      </Button>
-    </span>
+        {row.text}
+      </span>
+      <span className="flex h-[18px] items-center justify-end gap-0.5">
+        {row.actions.map((action, i) => (
+          <RowAction key={i} action={action} onCancel={onCancel} onRetry={onRetry} onReveal={onReveal} />
+        ))}
+        {extra}
+      </span>
+    </>
   );
 }
 
 /**
- * The bar at the bottom of Main: on the left what runs now (remux, analysis, TMDB lookup, D38),
- * then the output folder with "Change…" and the remux button. Its height never changes.
+ * The bar at the bottom of Main: on the left two rows, "Job" for what runs now and "Batch" for
+ * all of it (D125, replacing the activities of D38 and the notice in the details); then the
+ * output folder with "Change…" and the remux button. Its height never changes: 49 px as before,
+ * two rows of 18 px between 6 px of padding.
  */
 export function RemuxBar({
   outputDir,
   count,
   selected,
   oneOpen,
-  activities,
+  footer,
   onCancel,
+  onRetry,
+  onReveal,
   onChooseOutputDir,
   onOpenOutputDir,
   onRemux,
@@ -90,20 +227,32 @@ export function RemuxBar({
   selected: boolean;
   /** One file is open in the details, which has its own Remux: the button says "all" (ta_01). */
   oneOpen: boolean;
-  /** What runs now; nothing shown when empty. */
-  activities: Activity[];
+  /** What the two rows show ([`footerView`]). */
+  footer: FooterView;
   onCancel: (id: number) => void;
+  onRetry: (id: number) => void;
+  onReveal: (path: string) => void;
   onChooseOutputDir: () => void;
   onOpenOutputDir: () => void;
   onRemux: () => void;
 }) {
+  const handlers = { onCancel, onRetry, onReveal };
   return (
-    <footer className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground">
-      <div className="flex min-w-0 flex-1 items-center gap-4" aria-live="polite">
-        {activities.map((activity) => (
-          <ActivityPart key={activity.key} activity={activity} onCancel={onCancel} />
-        ))}
+    <footer className="flex h-[49px] shrink-0 items-center gap-5 border-t px-3 py-1.5 text-xs text-muted-foreground">
+      <div
+        className="grid min-w-0 flex-1 grid-cols-[auto_minmax(7.5rem,1fr)_2.75rem_minmax(0,1fr)_2.75rem] grid-rows-[18px_18px] items-center gap-x-2.5"
+        aria-live="polite"
+      >
+        <FooterRowView name="Job" row={footer.job} muted={false} {...handlers} />
+        <FooterRowView
+          name="Batch"
+          row={footer.batch}
+          muted
+          extra={footer.more.length > 0 ? <MoreWork more={footer.more} onCancel={onCancel} /> : undefined}
+          {...handlers}
+        />
       </div>
+      <span aria-hidden className="h-7 w-px shrink-0 bg-border" />
       <span className="flex min-w-0 shrink items-center gap-1.5">
         <span className="shrink-0">Output folder:</span>
         {outputDir === null ? (
@@ -140,12 +289,39 @@ export function RemuxBar({
   );
 }
 
-/** One line in the file list: where the file stands with its remux or Quick-Edit (D83). */
+function formatTime(ms: number | null): string {
+  return ms === null ? "" : new Date(ms).toLocaleString();
+}
+
+/** What a locked file's line says on hover: why its tracks cannot be changed now. */
+function lockedTitle(work: Extract<FileWork_Serialize, { state: "waiting" | "running" }>): string {
+  return work.kind === "quickEdit" && work.state === "running"
+    ? "mkvpropedit is writing into the original file; this cannot be cancelled."
+    : "Changes to the tracks are locked until it ends.";
+}
+
+/** A done file's line on hover: where it went, when, the warnings, and how to write it again. */
+function doneTitle(work: Extract<FileWork_Serialize, { state: "done" }>): string | undefined {
+  const record = work.record;
+  if (record === null) return undefined;
+  const lines = [
+    work.inPlace ? "Edited in place" : `Remuxed to ${record.output}`,
+    formatTime(record.atMs),
+    record.warnings === null ? "" : `${work.inPlace ? "mkvpropedit" : "mkvmerge"} warnings: ${record.warnings}`,
+    "A change to the tracks takes the file out of “Done”, so it can be written again.",
+  ];
+  return lines.filter((line) => line !== "").join("\n");
+}
+
+/**
+ * One line in the file list and beside the title of the details: where the file stands with its
+ * remux or Quick-Edit (D83). The details add [`FileWorkActions`] behind it (D125).
+ */
 export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
   switch (work.state) {
     case "waiting":
       return (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground" title={lockedTitle(work)}>
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {work.kind === "quickEdit" ? "Waiting to edit in place" : "Waiting to remux"}
         </span>
@@ -153,7 +329,7 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
     case "running": {
       if (work.kind === "quickEdit") {
         return (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground" title={lockedTitle(work)}>
             <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
             Editing in place…
           </span>
@@ -161,7 +337,7 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
       }
       const percent = work.progress === null ? null : Math.round(work.progress * 100);
       return (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums" title={lockedTitle(work)}>
           <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
           Remuxing{percent === null ? "…" : ` ${percent} %`}
         </span>
@@ -171,12 +347,12 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
       return (
         <span className="flex items-center gap-1.5 text-xs text-destructive" title={work.error ?? undefined}>
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {work.kind === "quickEdit" ? "Edit in place failed" : "Remux failed"}
+          {work.kind === "quickEdit" ? "Edit in place" : "Remux"} {work.interrupted ? "interrupted" : "failed"}
         </span>
       );
     case "done":
       return (
-        <span className="flex items-center gap-1.5 text-xs text-success" title={work.record?.output}>
+        <span className="flex items-center gap-1.5 text-xs text-success" title={doneTitle(work)}>
           <CircleCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {work.inPlace ? "Done · edited in place" : "Done"}
           {work.record !== null && work.record.warnings !== null && (
@@ -187,128 +363,71 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
   }
 }
 
-function formatTime(ms: number | null): string {
-  return ms === null ? "" : new Date(ms).toLocaleString();
-}
-
-function noticeTitle(quick: boolean, running: boolean): string {
-  if (quick) return running ? "Editing in place" : "Waiting to edit in place";
-  return running ? "Remuxing" : "Waiting to remux";
-}
+const HEADER_ICON = "size-6 shrink-0 p-0 has-[>svg]:px-0 [&_svg:not([class*='size-'])]:size-3.5";
 
 /**
- * The remux or Quick-Edit of the file shown in the details: progress with Cancel, the result,
- * or the error with Retry. A running Quick-Edit has no Cancel: stopping mkvpropedit while it
- * writes could damage the file (D28).
+ * Small buttons behind the state line in the details (D125), in place of the notice that pushed
+ * the tracks down: Cancel while it waits or runs, Copy and Retry after a failure, Show in folder
+ * once done. A running Quick-Edit has no Cancel: stopping mkvpropedit while it writes could
+ * damage the file (D28).
  */
-export function FileRemuxNotice({
+export function FileWorkActions({
   work,
   onCancel,
   onRetry,
   onReveal,
 }: {
-  work: FileWork_Serialize | undefined;
+  work: FileWork_Serialize;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onReveal: () => void;
 }) {
-  if (work === undefined) return null;
   switch (work.state) {
     case "waiting":
-    case "running": {
-      const quick = work.kind === "quickEdit";
-      const running = work.state === "running";
-      const cancellable = !(quick && running);
+    case "running":
+      if (work.kind === "quickEdit" && work.state === "running") return null;
       return (
-        <div className="mx-4 mt-3 flex flex-col gap-1.5 rounded-lg border px-3 py-2" aria-live="polite">
-          <div className="flex items-center gap-2 text-sm">
-            {running ? (
-              <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden />
-            ) : (
-              <Clock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-            )}
-            <span className="font-medium">{noticeTitle(quick, running)}</span>
-            <span className="text-muted-foreground">
-              {cancellable
-                ? "Changes to the tracks are locked until it ends."
-                : "mkvpropedit is writing into the original file; this cannot be cancelled."}
-            </span>
-            {cancellable && (
-              <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onCancel(work.job)}>
-                <X aria-hidden />
-                Cancel
-              </Button>
-            )}
-          </div>
-          {work.state === "running" && !quick && (
-            <ProgressBar value={work.progress} label="Remux progress of this file" />
-          )}
-        </div>
-      );
-    }
-    case "failed": {
-      const what = work.kind === "quickEdit" ? "Editing in place" : "The remux";
-      return (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        <Button
+          size="sm"
+          variant="ghost"
+          className={HEADER_ICON}
+          title="Cancel"
+          aria-label={work.kind === "quickEdit" ? "Cancel the edit in place" : "Cancel the remux"}
+          onClick={() => onCancel(work.job)}
         >
-          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="font-semibold">
-              {what} {work.interrupted ? "was interrupted" : "failed"}
-            </span>
-            {work.error && <span className="select-text break-words text-muted-foreground">{work.error}</span>}
-          </span>
-          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={() => onRetry(work.job)}>
-            <RotateCcw aria-hidden />
-            Retry
-          </Button>
-          {work.error && <CopyButton text={work.error} />}
-        </div>
+          <X aria-hidden />
+        </Button>
       );
-    }
-    case "done": {
-      // A listed file always has its record; without one there is nothing to show here.
-      const record = work.record;
-      if (record === null) return null;
-      const inPlace = work.inPlace;
+    case "failed":
       return (
-        <div role="status" className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm">
-          {record.warnings === null ? (
-            <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
-          ) : (
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          )}
-          <span className="flex min-w-0 flex-col gap-0.5">
-            {inPlace ? (
-              <span>
-                <span className="font-semibold">Done:</span> edited in place
-                <span className="text-muted-foreground"> · {formatTime(record.atMs)}</span>
-              </span>
-            ) : (
-              <span>
-                <span className="font-semibold">Done:</span> remuxed to{" "}
-                <span className="select-text break-all">{record.output}</span>
-                <span className="text-muted-foreground"> · {formatTime(record.atMs)}</span>
-              </span>
-            )}
-            {record.warnings !== null && (
-              <span className="select-text break-words text-muted-foreground">
-                {inPlace ? "mkvpropedit" : "mkvmerge"} warnings: {record.warnings}
-              </span>
-            )}
-            <span className="text-xs text-muted-foreground">
-              A change to the tracks takes the file out of “Done”, so it can be written again.
-            </span>
-          </span>
-          <Button size="sm" variant="outline" className="ml-auto shrink-0" onClick={onReveal}>
-            <FolderOpen aria-hidden />
-            Show in folder
+        <>
+          {work.error && <CopyButton text={work.error} label="Copy the error" iconOnly className={cn(HEADER_ICON, "my-0")} />}
+          <Button
+            size="sm"
+            variant="ghost"
+            className={HEADER_ICON}
+            title="Retry"
+            aria-label="Retry"
+            onClick={() => onRetry(work.job)}
+          >
+            <RotateCcw aria-hidden />
           </Button>
-        </div>
+        </>
       );
-    }
+    case "done":
+      if (work.record === null) return null;
+      return (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={HEADER_ICON}
+          title="Show in folder"
+          aria-label="Show in folder"
+          onClick={onReveal}
+        >
+          <FolderOpen aria-hidden />
+        </Button>
+      );
   }
 }
 
@@ -317,7 +436,7 @@ export function FileRemuxNotice({
  * original file. When the proposal cannot be written in place, the button looks off and its
  * tooltip says why (D28 addendum 2026-11-25): `aria-disabled`, not `disabled`, since a disabled button takes no
  * pointer (`disabled:pointer-events-none`) and so would never show its tooltip. While a remux
- * runs it is disabled for real; the remux notice says why.
+ * runs it is disabled for real; the state line beside the title says why (D125).
  */
 export function QuickEditButton({
   quickEdit,

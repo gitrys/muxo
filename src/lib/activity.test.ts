@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Activity_Serialize, WorkView_Serialize } from "@/bindings";
-import { activities, analysisStoppedNotice, tmdbStoppedNotice } from "./activity";
+import type { Activity_Serialize, FileWork_Serialize, Job_Serialize, WorkView_Serialize } from "@/bindings";
+import {
+  type FileNames,
+  type LastWrite,
+  activities,
+  analysisStoppedNotice,
+  footerView,
+  tmdbStoppedNotice,
+  trackLastWrite,
+} from "./activity";
 import { EMPTY_WORK_VIEW } from "./work";
 
 // What runs and what stopped is the backend's (D83, D84, `work.rs` tests); here only the words.
@@ -17,7 +25,7 @@ describe("activities", () => {
     expect(activities(view())).toEqual([]);
   });
 
-  it("puts the remux batch first, then the backend's activities", () => {
+  it("lists the backend's activities in its order; the remux batch has its own rows (D125)", () => {
     const batch = { ended: 0, total: 2, progress: 0.25, running: 6, runningMessage: "Muxing", active: [7, 6], ids: [7, 6] };
     const shown = activities(
       view({
@@ -28,10 +36,9 @@ describe("activities", () => {
         ],
       }),
     );
-    expect(shown.map((a) => a.key)).toEqual(["remux", "analysis", "tmdb"]);
-    expect(shown[0]).toMatchObject({ label: "Remuxing 1 of 2 files", detail: "Muxing", progress: 0.25, cancel: [7, 6] });
-    expect(shown[1]).toMatchObject({ label: "Analysis", detail: "Analysed 1 of 4 files", progress: 0.25, cancel: [8] });
-    expect(shown[2]).toMatchObject({ label: "TMDB lookup", detail: "Waiting…", progress: null, cancel: [9] });
+    expect(shown.map((a) => a.key)).toEqual(["analysis", "tmdb"]);
+    expect(shown[0]).toMatchObject({ label: "Analysis", detail: "Analysed 1 of 4 files", progress: 0.25, cancel: [8] });
+    expect(shown[1]).toMatchObject({ label: "TMDB lookup", detail: "Waiting…", progress: null, cancel: [9] });
   });
 
   it("names saved subtitles and syncs by count, shown by the running one (D65, D68)", () => {
@@ -86,5 +93,213 @@ describe("notices of stopped work", () => {
     );
     expect(failed?.text).toContain("The key was rejected.");
     expect(tmdbStoppedNotice(view(), () => {})).toBeNull();
+  });
+});
+
+// The bottom bar's two rows (D125): which work they show, and what stays once it ended.
+function job(id: number, subject: string, state: Job_Serialize["state"], extra: Partial<Job_Serialize> = {}): Job_Serialize {
+  return {
+    id,
+    kind: "remux-file",
+    title: `Remux ${subject}`,
+    subject,
+    track: null,
+    state,
+    progress: null,
+    message: null,
+    error: null,
+    outcome: null,
+    attempts: 1,
+    createdAt: id,
+    updatedAt: id,
+    ...extra,
+  };
+}
+
+const FILES: FileNames = [
+  { path: "D:/a.mkv", name: "a.mkv", remuxed: null },
+  { path: "D:/b.mkv", name: "b.mkv", remuxed: { output: "E:/b.mkv", atMs: 1, warnings: null, inPlace: false } },
+  { path: "D:/c.mkv", name: "c.mkv", remuxed: null },
+];
+
+function working(path: string, work: FileWork_Serialize) {
+  return { path, work };
+}
+
+describe("footerView", () => {
+  it("says nothing runs when there is no work and no earlier result", () => {
+    const shown = footerView(view(), [], FILES, null);
+    expect(shown.job).toMatchObject({ text: "Nothing running", tone: "idle", value: 0, actions: [] });
+    expect(shown.batch).toMatchObject({ text: "", tone: "idle", value: 0 });
+    expect(shown.more).toEqual([]);
+  });
+
+  it("shows the running file in Job and the whole batch in Batch, with a failure counted", () => {
+    const batch = { ended: 2, total: 5, progress: 0.52, running: 3, runningMessage: null, active: [5, 4, 3], ids: [5, 4, 3, 2, 1] };
+    const shown = footerView(
+      view({ batch, files: [working("D:/c.mkv", { state: "running", job: 3, kind: "remux", progress: 0.6, message: null })] }),
+      [job(1, "D:/a.mkv", "succeeded"), job(2, "D:/b.mkv", "failed", { error: "disk full" }), job(3, "D:/c.mkv", "running")],
+      FILES,
+      null,
+    );
+    expect(shown.job).toEqual({
+      value: 0.6,
+      tone: "running",
+      text: "Remuxing c.mkv",
+      actions: [{ kind: "cancel", jobs: [3], label: "Cancel this file" }],
+    });
+    expect(shown.batch).toEqual({
+      value: 0.52,
+      tone: "running",
+      text: "3 of 5 files · 1 failed",
+      actions: [{ kind: "cancel", jobs: [5, 4, 3], label: "Cancel all" }],
+    });
+  });
+
+  it("waits with an empty Job bar until the batch's first file runs", () => {
+    const batch = { ended: 0, total: 2, progress: 0, running: null, runningMessage: null, active: [2, 1], ids: [2, 1] };
+    const shown = footerView(view({ batch }), [job(1, "D:/a.mkv", "queued"), job(2, "D:/b.mkv", "queued")], FILES, null);
+    expect(shown.job).toMatchObject({ text: "Waiting…", value: 0, actions: [] });
+    expect(shown.batch.text).toBe("1 of 2 files");
+  });
+
+  it("keeps the other work behind +N while a remux runs", () => {
+    const batch = { ended: 0, total: 1, progress: 0, running: null, runningMessage: null, active: [1], ids: [1] };
+    const shown = footerView(view({ batch, activities: [activity("analysis", { job: 8, cancel: [8] })] }), [], FILES, null);
+    expect(shown.more.map((a) => a.key)).toEqual(["analysis"]);
+  });
+
+  it("shows a running Quick-Edit without Cancel, a waiting one with it (D28)", () => {
+    const running = footerView(
+      view({ files: [working("D:/a.mkv", { state: "running", job: 4, kind: "quickEdit", progress: null, message: null })] }),
+      [],
+      FILES,
+      null,
+    );
+    expect(running.job).toEqual({ value: null, tone: "running", text: "Editing a.mkv in place", actions: [] });
+    const waiting = footerView(view({ files: [working("D:/a.mkv", { state: "waiting", job: 4, kind: "quickEdit" })] }), [], FILES, null);
+    expect(waiting.job.actions).toEqual([{ kind: "cancel", jobs: [4], label: "Cancel this file" }]);
+    expect(waiting.batch.text).toBe("");
+  });
+
+  it("gives other work the rows when nothing writes, with the rest behind +N", () => {
+    const shown = footerView(
+      view({
+        activities: [
+          activity("sync", { count: 3, job: 7, cancel: [9, 8, 7], message: "Syncing with alass… 40 %", progress: 0.4 }),
+          activity("tmdb", { job: 10, cancel: [10] }),
+        ],
+      }),
+      [],
+      FILES,
+      null,
+    );
+    expect(shown.job).toEqual({
+      value: 0.4,
+      tone: "running",
+      text: "Syncing 3 subtitles · Syncing with alass… 40 %",
+      actions: [{ kind: "cancel", jobs: [7], label: "Cancel Syncing 3 subtitles" }],
+    });
+    // The backend knows no total for these: the Batch bar stays empty instead of guessing.
+    expect(shown.batch).toEqual({
+      value: 0,
+      tone: "idle",
+      text: "3 jobs left",
+      actions: [{ kind: "cancel", jobs: [9, 8, 7], label: "Cancel all" }],
+    });
+    expect(shown.more.map((a) => a.key)).toEqual(["tmdb"]);
+  });
+
+  it("keeps a finished batch's result: the target and Show in folder", () => {
+    const last: LastWrite = { kind: "remux", ids: [2, 1], active: false };
+    const shown = footerView(view(), [job(1, "D:/a.mkv", "succeeded"), job(2, "D:/b.mkv", "succeeded")], FILES, last);
+    expect(shown.job).toEqual({
+      value: 1,
+      tone: "done",
+      text: "Done · b.mkv → E:/b.mkv",
+      actions: [{ kind: "reveal", path: "D:/b.mkv" }],
+    });
+    expect(shown.batch).toMatchObject({ value: 1, tone: "done", text: "2 of 2 files done" });
+  });
+
+  it("keeps the failure of a finished batch with Copy and Retry, and counts the rest", () => {
+    const last: LastWrite = { kind: "remux", ids: [3, 2, 1], active: false };
+    const shown = footerView(
+      view(),
+      [
+        job(1, "D:/a.mkv", "succeeded"),
+        job(2, "D:/b.mkv", "failed", { error: "There is not enough space on the disk.", progress: 0.63 }),
+        job(3, "D:/c.mkv", "cancelled"),
+      ],
+      FILES,
+      last,
+    );
+    expect(shown.job).toEqual({
+      value: 0.63,
+      tone: "failed",
+      text: "Failed · b.mkv: There is not enough space on the disk.",
+      actions: [
+        { kind: "copy", text: "There is not enough space on the disk." },
+        { kind: "retry", job: 2 },
+      ],
+    });
+    expect(shown.batch).toMatchObject({ tone: "failed", text: "1 of 3 files done · 1 failed · 1 cancelled" });
+  });
+
+  it("names an interrupted file as interrupted", () => {
+    const last: LastWrite = { kind: "remux", ids: [1], active: false };
+    const shown = footerView(view(), [job(1, "D:/a.mkv", "interrupted")], FILES, last);
+    expect(shown.job.text).toBe("Interrupted · a.mkv: no reason given");
+  });
+
+  it("says a cancelled batch was cancelled, and an edit in place what it did", () => {
+    const cancelled = footerView(view(), [job(1, "D:/a.mkv", "cancelled")], FILES, { kind: "remux", ids: [1], active: false });
+    expect(cancelled.job).toMatchObject({ text: "Remux cancelled", tone: "idle" });
+    expect(cancelled.batch).toMatchObject({ tone: "idle", value: 0 });
+    const edited = footerView(view(), [job(4, "D:/a.mkv", "succeeded")], FILES, { kind: "quickEdit", ids: [4], active: false });
+    expect(edited.job).toMatchObject({ text: "Done · a.mkv edited in place", actions: [{ kind: "reveal", path: "D:/a.mkv" }] });
+  });
+
+  it("lets running work take the rows from a kept result", () => {
+    const last: LastWrite = { kind: "remux", ids: [1], active: false };
+    const shown = footerView(view({ activities: [activity("analysis")] }), [job(1, "D:/a.mkv", "succeeded")], FILES, last);
+    expect(shown.job.text).toBe("Analysis · Starting…");
+  });
+
+  it("shows nothing for a result whose jobs are gone", () => {
+    const shown = footerView(view(), [], FILES, { kind: "remux", ids: [1], active: false });
+    expect(shown.job.text).toBe("Nothing running");
+  });
+});
+
+describe("trackLastWrite", () => {
+  const batch = { ended: 0, total: 2, progress: 0, running: null, runningMessage: null, active: [2, 1], ids: [2, 1] };
+
+  it("takes a running batch and keeps it, marked as ended, once the backend drops it", () => {
+    const running = trackLastWrite(null, view({ batch }));
+    expect(running).toEqual({ kind: "remux", ids: [2, 1], active: true });
+    const ended = trackLastWrite(running, view());
+    expect(ended).toEqual({ kind: "remux", ids: [2, 1], active: false });
+    expect(trackLastWrite(ended, view())).toBe(ended);
+  });
+
+  it("returns the same object while nothing changes, so no render follows", () => {
+    const running = trackLastWrite(null, view({ batch }));
+    expect(trackLastWrite(running, view({ batch: { ...batch, progress: 0.5 } }))).toBe(running);
+    expect(trackLastWrite(null, view())).toBeNull();
+  });
+
+  it("gathers Quick-Edits that overlap, and starts afresh after they ended", () => {
+    const quick = (job: number) => working(`D:/${job}.mkv`, { state: "running", job, kind: "quickEdit", progress: null, message: null });
+    const first = trackLastWrite(null, view({ files: [quick(4)] }));
+    const both = trackLastWrite(first, view({ files: [quick(5)] }));
+    expect(both).toEqual({ kind: "quickEdit", ids: [5, 4], active: true });
+    const ended = trackLastWrite(both, view());
+    expect(trackLastWrite(ended, view({ files: [quick(6)] }))).toEqual({ kind: "quickEdit", ids: [6], active: true });
+  });
+
+  it("does not count a remux of a file as a Quick-Edit", () => {
+    const remux = working("D:/a.mkv", { state: "waiting", job: 3, kind: "remux" });
+    expect(trackLastWrite(null, view({ files: [remux] }))).toBeNull();
   });
 });

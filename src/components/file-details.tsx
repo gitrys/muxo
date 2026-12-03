@@ -19,7 +19,7 @@ import {
   OriginalLanguageSource,
   SelectionLanguageChip,
 } from "@/components/original-language-dialog";
-import { FileRemuxNotice, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
+import { FileWorkActions, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
 import { CuesDialog } from "@/components/cues-dialog";
 import { RemoveSubtitlesDialog } from "@/components/subtitles/remove-subtitles-dialog";
 import { TrackTable } from "@/components/track-table";
@@ -252,7 +252,15 @@ export function FileDetails({
                 // language chip and tracks without a language above the table.
                 <FileStatusLine status={file.status} analysing={analysing} uncertainMatch={false} quiet />
               ) : (
-                <RemuxStateLine work={work} />
+                <span className="flex items-center gap-1">
+                  <RemuxStateLine work={work} />
+                  <FileWorkActions
+                    work={work}
+                    onCancel={actions.cancelJob}
+                    onRetry={actions.retryJob}
+                    onReveal={() => actions.revealRemuxed(file.path)}
+                  />
+                </span>
               )}
             </span>
           </div>
@@ -361,12 +369,6 @@ export function FileDetails({
           <span>{file.notice}</span>
         </div>
       )}
-      <FileRemuxNotice
-        work={work}
-        onCancel={actions.cancelJob}
-        onRetry={actions.retryJob}
-        onReveal={() => actions.revealRemuxed(file.path)}
-      />
       <FileContent
         file={file}
         locked={locked}

@@ -11,11 +11,14 @@ export function CopyButton({
   text,
   label = "Copy the message",
   className,
+  iconOnly = false,
 }: {
   text: string;
   /** The button's accessible name while idle; it should say what is copied. */
   label?: string;
   className?: string;
+  /** Only the icon, for tight rows such as the bottom bar (D125); the words stay for screen readers. */
+  iconOnly?: boolean;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
@@ -34,16 +37,20 @@ export function CopyButton({
     }
   };
 
+  const word = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy";
   return (
     <Button
       size="sm"
       variant="ghost"
       className={cn("-my-1 h-7 shrink-0 px-2 text-xs", className)}
       aria-label={state === "idle" ? label : undefined}
+      title={iconOnly ? (state === "idle" ? label : word) : undefined}
       onClick={() => void copy()}
     >
       {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
-      <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}</span>
+      <span aria-live="polite" className={cn(iconOnly && "sr-only")}>
+        {word}
+      </span>
     </Button>
   );
 }
