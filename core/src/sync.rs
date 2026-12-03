@@ -484,7 +484,30 @@ fn autosubsync_command(
     let path = std::env::join_paths(paths)
         .map_err(|e| AppError::Internal(format!("The PATH for autosubsync: {e}.")))?;
     command.env.push(("PATH", path));
+    // Its steps would come only at the end through a pipe (D124).
+    command.env.push(("PYTHONUNBUFFERED", "1".into()));
     Ok(command)
+}
+
+/// autosubsync names its steps on stdout, without a percentage of its own (D124). Each step stands
+/// for where it begins, measured on a film of 2 h with Muxo's defaults (frame rate guess on, 3
+/// processes): reading 0 s, features 2.2 s, speech detection 6.7 s, best fit 7.4 s of 28.7 s. The
+/// best fit is the longest step and prints nothing until it is done.
+fn autosubsync_progress(line: &str) -> Option<f64> {
+    let line = line.trim();
+    if line.starts_with("Extracting audio") {
+        Some(0.0)
+    } else if line.starts_with("computing features") {
+        Some(0.08)
+    } else if line.ends_with("performing speech detection") {
+        Some(0.23)
+    } else if line.starts_with("computing best fit") {
+        Some(0.26)
+    } else if line.starts_with("Fit complete") {
+        Some(1.0)
+    } else {
+        None
+    }
 }
 
 /// LAPSE's own default for `--confidence` (D121).
@@ -619,9 +642,9 @@ pub const ENGINES: &[Engine] = &[
              unless \"Reject implausible sync\" is off.",
         ],
         options: autosubsync_options,
-        reports_progress: false,
+        reports_progress: true,
         command: autosubsync_command,
-        progress: |_| None,
+        progress: autosubsync_progress,
         streams: platform::Streams::Stdout,
         doubt_exit_code: Some(1),
         doubt_extension: None,
@@ -2077,8 +2100,50 @@ mod tests {
             .map(|(_, v)| v.clone())
             .unwrap();
         assert_eq!(std::env::split_paths(&path).next(), Some(ffmpeg_dir));
+        // Its steps come while it runs, not all at the end (D124).
+        assert!(
+            command
+                .env
+                .iter()
+                .any(|(k, v)| *k == "PYTHONUNBUFFERED" && v == "1")
+        );
         assert_eq!(autosubsync.doubt_exit_code, Some(1));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// autosubsync's steps as autosubsync 1.0.2 prints them, at where each begins (D124).
+    #[test]
+    fn autosubsync_progress_reads_its_steps() {
+        let steps = [
+            (
+                "Extracting audio using ffmpeg and reading subtitles...",
+                0.0,
+            ),
+            (
+                "computing features for 116653739 audio samples using 3 parallel process(es)",
+                0.08,
+            ),
+            (
+                "extracted features of size (145817, 50), performing speech detection",
+                0.23,
+            ),
+            ("computing best fit with 145817 frames", 0.26),
+            ("Fit complete. Performing resync, writing to out.srt", 1.0),
+        ];
+        for (line, at) in steps {
+            assert_eq!(autosubsync_progress(line), Some(at), "{line}");
+        }
+        for line in [
+            "max shift 20s, test increments 0.05s",
+            "testing with skews: 1.0",
+            "0.05\t0.511\t0.909\t1/1",
+            "optimal shift: 0.15 seconds, skew: 1/1",
+            "quality of fit: 0.909091, threshold 0.75",
+            "success!",
+            "WARNING: low quality of fit. Wrong subtitle file?",
+        ] {
+            assert_eq!(autosubsync_progress(line), None, "{line}");
+        }
     }
 
     #[test]

@@ -662,6 +662,59 @@ fn autosubsync_doubting_its_fit_is_refused_unless_the_check_is_off() {
     );
 }
 
+/// autosubsync's steps fill the bar while it runs (D124): the step of the best fit arrives while
+/// autosubsync has not yet written its output, which it does last. Buffered, the steps would come
+/// only after that.
+#[test]
+fn autosubsync_names_its_steps_while_it_runs() {
+    let dir = TempDir::new("sync-autosubsync-steps");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, charset) = copy_of(&tracks);
+    let work = dir.0.join("work");
+    let output = work.join("output.srt");
+    let said = Mutex::new(Vec::new());
+    let engine = sync::engine("autosubsync").unwrap();
+    sync::sync(
+        engine,
+        &sync::resolved_values(engine, None),
+        &SyncInput {
+            video: &film,
+            audio_id: 0,
+            subtitle: &copy,
+            charset: charset.as_deref(),
+            work_dir: &work,
+            audio_cache: &dir.0.join("audio-cache"),
+            keep_audio: sync::AudioKeeping::default(),
+        },
+        &locator(),
+        false,
+        None,
+        &|fraction, message| {
+            said.lock()
+                .unwrap()
+                .push((fraction, message.to_owned(), output.exists()))
+        },
+    )
+    .unwrap();
+    let said = said.into_inner().unwrap();
+
+    let step = |percent: &str| {
+        said.iter()
+            .find(|(_, m, _)| *m == format!("Syncing with autosubsync… {percent} %"))
+            .unwrap_or_else(|| panic!("no step at {percent} %: {said:?}"))
+    };
+    for percent in ["0", "8", "23", "26", "100"] {
+        step(percent);
+    }
+    let (fraction, _, written) = step("26");
+    assert!(!written, "the best fit arrived after the output: {said:?}");
+    // 30 % + 65 % × 0.26
+    assert!(
+        fraction.is_some_and(|f| (f - 0.469).abs() < 1e-9),
+        "{said:?}"
+    );
+}
+
 /// The adapter in Muxo's shim for silero (D70), in Muxo's Python: a stand-in model must get whole
 /// 512-sample chunks (1536 at ffsubsync's 48 kHz) in order, and every window the latest
 /// probability; then the real model, loaded the way ffsubsync loads it, must take ffsubsync's
