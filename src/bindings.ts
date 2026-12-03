@@ -2638,10 +2638,10 @@ export type RecentLog_Serialize = {
 /**  How the track table shows the removed tracks at first (Inventar 3.4, D32). */
 export type RemovedTracks = "expanded" | "collapsed";
 
-/**  The remux jobs that run now as one batch: those added since the oldest queued or running one. */
+/**  The remux jobs that run now as one batch: those added since it began (see `remux_batch`). */
 export type RemuxBatch = RemuxBatch_Serialize | RemuxBatch_Deserialize;
 
-/**  The remux jobs that run now as one batch: those added since the oldest queued or running one. */
+/**  The remux jobs that run now as one batch: those added since it began (see `remux_batch`). */
 export type RemuxBatch_Deserialize = {
 	/**  Jobs of the batch that ended (succeeded, failed, cancelled). */
 	ended: number,
@@ -2657,7 +2657,7 @@ export type RemuxBatch_Deserialize = {
 	ids: number[],
 };
 
-/**  The remux jobs that run now as one batch: those added since the oldest queued or running one. */
+/**  The remux jobs that run now as one batch: those added since it began (see `remux_batch`). */
 export type RemuxBatch_Serialize = {
 	/**  Jobs of the batch that ended (succeeded, failed, cancelled). */
 	ended: number,

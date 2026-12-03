@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppError;
 use crate::analysis::{self, AnalysisTools};
-use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::jobs::{JobContext, JobKind, JobManager, Lane};
 use crate::library::{self, FileStamp, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track};
 use crate::platform;
@@ -205,6 +205,11 @@ impl QuickEditKind {
 impl JobKind for QuickEditKind {
     fn kind(&self) -> &'static str {
         JOB_KIND
+    }
+
+    /// It writes the user's files: one after the other, as remuxes (D132).
+    fn lane(&self) -> Lane {
+        Lane::Write
     }
 
     fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {

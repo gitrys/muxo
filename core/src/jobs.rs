@@ -1,9 +1,11 @@
 //! Long-running actions as jobs in the backend (AGENTS.md): state, progress, cancel, retry, and
 //! nothing is lost when the app restarts.
 //!
-//! Jobs live in the `jobs` table. One worker thread runs queued jobs one after the other. A job
-//! that was running when the app stopped is marked `interrupted` on the next start (its kind may
-//! clean up first); queued jobs simply run then.
+//! Jobs live in the `jobs` table. Two worker threads run the queued jobs (D132): one the jobs that
+//! write the user's files, one everything else, each one after the other, so an analysis does not
+//! wait for a season's remux. Jobs of one file keep their order across the two, and a tool install
+//! runs alone. A job that was running when the app stopped is marked `interrupted` on the next
+//! start (its kind may clean up first); queued jobs simply run then.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -181,10 +183,28 @@ pub struct JobsSnapshot {
     pub jobs: Vec<Job>,
 }
 
+/// Which worker runs a kind of job (D132). Jobs of one lane run one after the other; the write
+/// lane and the other lane run side by side, so an analysis does not wait for a season's remux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    /// Jobs that write the user's files (remux, Quick-Edit).
+    Write,
+    /// Everything else: analysis, TMDB, subtitles.
+    Other,
+    /// Jobs that replace the tools the others run (tool installs): only while nothing else runs,
+    /// and what was added after one waits for it.
+    Exclusive,
+}
+
 /// A kind of job, e.g. installing a tool. Registered once when the job system starts.
 pub trait JobKind: Send + Sync {
     /// Stored with each job; must stay the same across versions of the app.
     fn kind(&self) -> &'static str;
+
+    /// The worker that runs it (D132); most kinds run beside the remuxes.
+    fn lane(&self) -> Lane {
+        Lane::Other
+    }
 
     /// Does the work. Reports progress through `context` and checks `context.is_cancelled()`
     /// between steps; returning an error after a cancel counts as cancelled, not failed.
@@ -253,11 +273,14 @@ impl JobContext<'_> {
     }
 }
 
-/// The job system: one worker thread and the `jobs` table.
+/// The job system: two worker threads (D132) and the `jobs` table.
 pub struct JobManager {
     inner: Arc<Inner>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
 }
+
+/// The two workers: each runs its lane, and either runs an exclusive job (see [`Lane`]).
+const WORKERS: [Lane; 2] = [Lane::Write, Lane::Other];
 
 struct Inner {
     db: Arc<Db>,
@@ -268,17 +291,26 @@ struct Inner {
 }
 
 struct WorkerState {
-    /// Set when there may be new work; the worker clears it before looking.
-    pending: bool,
+    /// Per worker (as in [`WORKERS`]): set when there may be new work for it; it clears its own
+    /// before looking.
+    pending: [bool; 2],
     shutdown: bool,
-    /// The running job and its cancel flag.
-    running: Option<(u32, Arc<AtomicBool>)>,
+    /// Per worker: its running job.
+    running: [Option<Running>; 2],
+}
+
+struct Running {
+    id: u32,
+    kind: String,
+    lane: Lane,
+    cancel: Arc<AtomicBool>,
 }
 
 struct Claimed {
     id: u32,
     kind: String,
     params: String,
+    lane: Lane,
     cancel: Arc<AtomicBool>,
 }
 
@@ -297,9 +329,9 @@ impl JobManager {
             notify: Box::new(notify),
             wake: Condvar::new(),
             worker: Mutex::new(WorkerState {
-                pending: true,
+                pending: [true; 2],
                 shutdown: false,
-                running: None,
+                running: [None, None],
             }),
         });
         inner.recover_interrupted()?;
@@ -310,17 +342,35 @@ impl JobManager {
             Err(e) => log::warn!("Removing old jobs failed, the job list keeps them: {e}"),
         }
 
-        let worker = thread::Builder::new()
-            .name("muxo-jobs".to_owned())
-            .spawn({
+        let mut workers = Vec::new();
+        for (index, lane) in WORKERS.into_iter().enumerate() {
+            let name = match lane {
+                Lane::Write => "muxo-jobs-write",
+                _ => "muxo-jobs",
+            };
+            let spawned = thread::Builder::new().name(name.to_owned()).spawn({
                 let inner = Arc::clone(&inner);
-                move || inner.work()
-            })
-            .map_err(|e| AppError::Internal(format!("The job worker could not start: {e}.")))?;
+                move || inner.work(index)
+            });
+            match spawned {
+                Ok(handle) => workers.push(handle),
+                Err(e) => {
+                    // Stop the worker already running before giving up.
+                    inner.lock_worker().shutdown = true;
+                    inner.wake.notify_all();
+                    for handle in workers {
+                        let _ = handle.join();
+                    }
+                    return Err(AppError::Internal(format!(
+                        "The job worker could not start: {e}."
+                    )));
+                }
+            }
+        }
         inner.publish();
         Ok(JobManager {
             inner,
-            worker: Mutex::new(Some(worker)),
+            workers: Mutex::new(workers),
         })
     }
 
@@ -392,9 +442,9 @@ impl JobManager {
             )
         })?;
         if cancelled_queued == 0 {
-            match &worker.running {
-                Some((running, flag)) if *running == id => {
-                    flag.store(true, Ordering::Relaxed);
+            match worker.running.iter().flatten().find(|r| r.id == id) {
+                Some(running) => {
+                    running.cancel.store(true, Ordering::Relaxed);
                     self.inner.db.write(|t| {
                         t.execute(
                             "UPDATE jobs SET message = ?2, updated_at = ?3 WHERE id = ?1",
@@ -430,17 +480,15 @@ impl JobManager {
             )
         })?;
         let mut running = 0;
-        if let Some((id, flag)) = &worker.running {
-            let of_kind = self.inner.db.write(|t| {
+        for job in worker.running.iter().flatten().filter(|r| r.kind == kind) {
+            self.inner.db.write(|t| {
                 t.execute(
-                    "UPDATE jobs SET message = ?3, updated_at = ?4 WHERE id = ?1 AND kind = ?2",
-                    params![id, kind, "Cancelling…", now],
+                    "UPDATE jobs SET message = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![job.id, "Cancelling…", now],
                 )
             })?;
-            if of_kind > 0 {
-                flag.store(true, Ordering::Relaxed);
-                running = 1;
-            }
+            job.cancel.store(true, Ordering::Relaxed);
+            running += 1;
         }
         drop(worker);
         self.inner.publish();
@@ -514,19 +562,16 @@ impl JobManager {
             .map(|job| job.id))
     }
 
-    /// Stops the worker after the running job (if any) has ended, and waits for it.
+    /// Stops the workers after their running jobs (if any) have ended, and waits for them.
     pub fn shutdown(&self) {
         {
             let mut worker = self.inner.lock_worker();
             worker.shutdown = true;
         }
         self.inner.wake.notify_all();
-        let handle = self
-            .worker
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(handle) = handle {
+        let handles =
+            std::mem::take(&mut *self.workers.lock().unwrap_or_else(PoisonError::into_inner));
+        for handle in handles {
             // The worker catches panics of jobs; a panic here would be a bug in the loop itself.
             let _ = handle.join();
         }
@@ -538,8 +583,10 @@ impl Inner {
         self.worker.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Tells both workers to look again: after a new or retried job, and after a job ended,
+    /// since that may let the other worker go on (same file, exclusive job).
     fn wake_worker(&self) {
-        self.lock_worker().pending = true;
+        self.lock_worker().pending = [true; 2];
         self.wake.notify_all();
     }
 
@@ -657,11 +704,12 @@ impl Inner {
         })
     }
 
-    fn work(&self) {
+    /// The loop of worker `index` (see [`WORKERS`]).
+    fn work(&self, index: usize) {
         loop {
             {
                 let mut worker = self.lock_worker();
-                while !worker.pending && !worker.shutdown {
+                while !worker.pending[index] && !worker.shutdown {
                     worker = self
                         .wake
                         .wait(worker)
@@ -670,11 +718,11 @@ impl Inner {
                 if worker.shutdown {
                     return;
                 }
-                worker.pending = false;
+                worker.pending[index] = false;
             }
             loop {
-                match self.claim_next() {
-                    Ok(Some(job)) => self.run(job),
+                match self.claim_next(index) {
+                    Ok(Some(job)) => self.run(job, index),
                     Ok(None) => break,
                     Err(e) => {
                         // Retried on the next wake (new job, retry); the job stays queued.
@@ -689,18 +737,72 @@ impl Inner {
         }
     }
 
-    /// Switches the oldest queued job to running and registers it as the running one.
-    fn claim_next(&self) -> Result<Option<Claimed>, AppError> {
+    /// The lane of a stored kind; an unknown kind (e.g. from a newer app) runs in the other lane,
+    /// where it fails with its reason.
+    fn lane_of(&self, kind: &str) -> Lane {
+        self.kinds.get(kind).map_or(Lane::Other, |k| k.lane())
+    }
+
+    /// Switches the job worker `index` may run next to running and registers it there: the
+    /// oldest queued job of its lane, unless an older job of the same file waits or runs in the
+    /// other lane (the order of a file's jobs stays as it was added), or an exclusive job comes
+    /// first. An exclusive job starts only while nothing runs and nothing older waits, and what
+    /// was added after it waits for it. The worker lock is held, so the two never claim at once.
+    fn claim_next(&self, index: usize) -> Result<Option<Claimed>, AppError> {
         let mut worker = self.lock_worker();
+        let own = WORKERS[index];
+        let anything_running = worker.running.iter().any(Option::is_some);
+        if worker
+            .running
+            .iter()
+            .flatten()
+            .any(|r| r.lane == Lane::Exclusive)
+        {
+            return Ok(None);
+        }
         let claimed = self.db.write(|t| {
-            let next: Option<(u32, String, String)> = t
-                .query_row(
-                    "SELECT id, kind, params FROM jobs WHERE state = ?1 ORDER BY id LIMIT 1",
-                    [JobState::Queued.as_str()],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()?;
-            if let Some((id, _, _)) = &next {
+            let active: Vec<(u32, String, Option<String>, String, String)> = {
+                let mut statement = t.prepare(
+                    "SELECT id, kind, subject, state, params FROM jobs
+                     WHERE state IN (?1, ?2) ORDER BY id",
+                )?;
+                statement
+                    .query_map(
+                        [JobState::Queued.as_str(), JobState::Running.as_str()],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    )?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            let queued = JobState::Queued.as_str();
+            let mut next = None;
+            for (position, (id, kind, subject, state, params)) in active.iter().enumerate() {
+                if state != queued {
+                    continue;
+                }
+                let lane = self.lane_of(kind);
+                if lane == Lane::Exclusive {
+                    let older_waits = active[..position].iter().any(|job| job.3 == queued);
+                    if !anything_running && !older_waits {
+                        next = Some((*id, kind.clone(), params.clone(), lane));
+                    }
+                    // Either way nothing after it may start before it.
+                    break;
+                }
+                if lane != own {
+                    continue;
+                }
+                let file_waits = subject.as_ref().is_some_and(|subject| {
+                    active[..position]
+                        .iter()
+                        .any(|job| job.2.as_ref() == Some(subject) && self.lane_of(&job.1) != lane)
+                });
+                if file_waits {
+                    continue;
+                }
+                next = Some((*id, kind.clone(), params.clone(), lane));
+                break;
+            }
+            if let Some((id, _, _, _)) = &next {
                 t.execute(
                     "UPDATE jobs SET state = ?2, attempts = attempts + 1, progress = NULL,
                      message = NULL, error = NULL, outcome = NULL, updated_at = ?3 WHERE id = ?1",
@@ -709,13 +811,19 @@ impl Inner {
             }
             Ok(next)
         })?;
-        let claimed = claimed.map(|(id, kind, params)| Claimed {
+        let claimed = claimed.map(|(id, kind, params, lane)| Claimed {
             id,
             kind,
             params,
+            lane,
             cancel: Arc::new(AtomicBool::new(false)),
         });
-        worker.running = claimed.as_ref().map(|c| (c.id, Arc::clone(&c.cancel)));
+        worker.running[index] = claimed.as_ref().map(|c| Running {
+            id: c.id,
+            kind: c.kind.clone(),
+            lane: c.lane,
+            cancel: Arc::clone(&c.cancel),
+        });
         drop(worker);
         if claimed.is_some() {
             self.publish();
@@ -723,7 +831,7 @@ impl Inner {
         Ok(claimed)
     }
 
-    fn run(&self, job: Claimed) {
+    fn run(&self, job: Claimed, index: usize) {
         log::info!("Job {} ({}) started", job.id, job.kind);
         let context = JobContext {
             id: job.id,
@@ -802,12 +910,14 @@ impl Inner {
                 ],
             )
         });
-        worker.running = None;
+        worker.running[index] = None;
         drop(worker);
         if let Err(e) = stored {
             // The job stays "running" in the database and becomes "interrupted" on the next start.
             log::error!("Storing the result of job {} failed: {e}", job.id);
         }
+        // The other worker may wait for this job (same file, exclusive job).
+        self.wake_worker();
         self.publish();
     }
 }

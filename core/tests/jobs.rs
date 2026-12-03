@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use muxo_core::AppError;
 use muxo_core::db::{self, Db};
-use muxo_core::jobs::{JobContext, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot};
+use muxo_core::jobs::{JobContext, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot, Lane};
 use muxo_core::platform;
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -116,6 +116,95 @@ impl JobKind for Recoverable {
     }
 }
 
+/// A job of `lane` that runs until its gate opens (at most WAIT) or it is cancelled, and notes
+/// its kind in `log` when it starts: the two lanes (D132) are tested with it.
+struct Gate {
+    kind: &'static str,
+    lane: Lane,
+    open: Arc<AtomicBool>,
+    log: Arc<Mutex<Vec<&'static str>>>,
+}
+impl JobKind for Gate {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+    fn lane(&self) -> Lane {
+        self.lane
+    }
+    fn run(&self, _: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        self.log.lock().unwrap().push(self.kind);
+        let start = Instant::now();
+        while !self.open.load(Ordering::Relaxed) {
+            context.check_cancelled()?;
+            if start.elapsed() > WAIT {
+                return Err(AppError::Internal("the gate never opened".to_owned()));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+}
+
+/// The gates of the lane tests: "write-held" and "other-held" wait for their gate; "write",
+/// "other" and "install" (exclusive) pass at once.
+struct Lanes {
+    jobs: Started,
+    write_open: Arc<AtomicBool>,
+    other_open: Arc<AtomicBool>,
+    log: Arc<Mutex<Vec<&'static str>>>,
+}
+
+fn start_lanes(name: &str, dir: &mut Option<TempDir>) -> Lanes {
+    let folder = TempDir::new(name);
+    let db = Arc::new(Db::open_in(&folder.0).unwrap());
+    *dir = Some(folder);
+    let write_open = Arc::new(AtomicBool::new(false));
+    let other_open = Arc::new(AtomicBool::new(false));
+    let always = Arc::new(AtomicBool::new(true));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let gate = |kind, lane, open: &Arc<AtomicBool>| -> Arc<dyn JobKind> {
+        Arc::new(Gate {
+            kind,
+            lane,
+            open: Arc::clone(open),
+            log: Arc::clone(&log),
+        })
+    };
+    let kinds = vec![
+        gate("write-held", Lane::Write, &write_open),
+        gate("other-held", Lane::Other, &other_open),
+        gate("write", Lane::Write, &always),
+        gate("other", Lane::Other, &always),
+        gate("install", Lane::Exclusive, &always),
+    ];
+    Lanes {
+        jobs: start_with(db, kinds),
+        write_open,
+        other_open,
+        log,
+    }
+}
+
+impl Lanes {
+    fn add(&self, kind: &str, subject: Option<&str>) -> u32 {
+        self.jobs
+            .manager
+            .enqueue(kind, kind, subject, &json!({}))
+            .unwrap()
+    }
+
+    fn wait_until(&self, id: u32, state: JobState) {
+        wait_for(&self.jobs.snapshots, |s| state_of(s, id) == Some(state));
+    }
+
+    fn state(&self, id: u32) -> JobState {
+        state_of(&self.jobs.manager.snapshot().unwrap(), id).unwrap()
+    }
+}
+
+/// Time for a worker to start a job it may start; used only to check that one did not.
+const SETTLE: Duration = Duration::from_millis(300);
+
 struct Started {
     manager: JobManager,
     snapshots: Receiver<JobsSnapshot>,
@@ -123,8 +212,13 @@ struct Started {
 }
 
 fn start(db: Arc<Db>) -> Started {
+    start_with(db, Vec::new())
+}
+
+/// The test kinds and `extra`.
+fn start_with(db: Arc<Db>, extra: Vec<Arc<dyn JobKind>>) -> Started {
     let recovered = Arc::new(Mutex::new(Vec::new()));
-    let kinds: Vec<Arc<dyn JobKind>> = vec![
+    let mut kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(Succeed),
         Arc::new(Finish),
         Arc::new(Fail),
@@ -132,6 +226,7 @@ fn start(db: Arc<Db>) -> Started {
         Arc::new(Panics),
         Arc::new(Recoverable(Arc::clone(&recovered))),
     ];
+    kinds.extend(extra);
     let (sender, snapshots) = mpsc::channel();
     let manager = JobManager::start(db, kinds, move |snapshot| {
         let _ = sender.send(snapshot);
@@ -862,4 +957,126 @@ fn run_cancellable_stops_a_running_program() {
         "{:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn a_job_of_the_other_lane_runs_while_a_write_job_runs() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-side-by-side", &mut dir);
+    let remux = lanes.add("write-held", Some("a.mkv"));
+    lanes.wait_until(remux, JobState::Running);
+    // An analysis of another file does not wait for the remux.
+    let analysis = lanes.add("other", None);
+    lanes.wait_until(analysis, JobState::Succeeded);
+    assert_eq!(lanes.state(remux), JobState::Running);
+    lanes.write_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(remux, JobState::Succeeded);
+    lanes.jobs.manager.shutdown();
+}
+
+#[test]
+fn write_jobs_still_run_one_after_the_other() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-write-order", &mut dir);
+    let first = lanes.add("write-held", Some("a.mkv"));
+    lanes.wait_until(first, JobState::Running);
+    let second = lanes.add("write", Some("b.mkv"));
+    // A job of the other lane passes; the second remux still waits for the first.
+    let other = lanes.add("other", None);
+    lanes.wait_until(other, JobState::Succeeded);
+    std::thread::sleep(SETTLE);
+    assert_eq!(lanes.state(second), JobState::Queued);
+    lanes.write_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(second, JobState::Succeeded);
+    lanes.jobs.manager.shutdown();
+}
+
+#[test]
+fn jobs_of_one_file_keep_their_order_across_the_lanes() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-same-file", &mut dir);
+    // A subtitle of a.mkv is extracted; then a.mkv and b.mkv are edited in place.
+    let extract = lanes.add("other-held", Some("a.mkv"));
+    lanes.wait_until(extract, JobState::Running);
+    let edit_a = lanes.add("write", Some("a.mkv"));
+    let edit_b = lanes.add("write", Some("b.mkv"));
+    // b.mkv may go ahead, a.mkv waits for its extraction.
+    lanes.wait_until(edit_b, JobState::Succeeded);
+    assert_eq!(lanes.state(edit_a), JobState::Queued);
+    lanes.other_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(edit_a, JobState::Succeeded);
+    lanes.jobs.manager.shutdown();
+}
+
+#[test]
+fn an_exclusive_job_runs_alone_and_holds_up_what_came_after() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-exclusive", &mut dir);
+    let remux = lanes.add("write-held", Some("a.mkv"));
+    lanes.wait_until(remux, JobState::Running);
+    let install = lanes.add("install", Some("mkvtoolnix"));
+    let analysis = lanes.add("other", None);
+    // Neither the install (a remux runs) nor the analysis after it (the install comes first)
+    // starts.
+    std::thread::sleep(SETTLE);
+    assert_eq!(lanes.state(install), JobState::Queued);
+    assert_eq!(lanes.state(analysis), JobState::Queued);
+    lanes.write_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(analysis, JobState::Succeeded);
+    assert_eq!(lanes.state(install), JobState::Succeeded);
+    assert_eq!(
+        *lanes.log.lock().unwrap(),
+        ["write-held", "install", "other"]
+    );
+    lanes.jobs.manager.shutdown();
+}
+
+#[test]
+fn an_exclusive_job_waits_for_the_other_lane_too() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-exclusive-other", &mut dir);
+    let analysis = lanes.add("other-held", None);
+    lanes.wait_until(analysis, JobState::Running);
+    let install = lanes.add("install", Some("ffmpeg"));
+    std::thread::sleep(SETTLE);
+    assert_eq!(lanes.state(install), JobState::Queued);
+    lanes.other_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(install, JobState::Succeeded);
+    lanes.jobs.manager.shutdown();
+}
+
+#[test]
+fn cancel_finds_the_running_job_of_either_lane() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-cancel", &mut dir);
+    let remux = lanes.add("write-held", Some("a.mkv"));
+    let analysis = lanes.add("other-held", None);
+    lanes.wait_until(remux, JobState::Running);
+    lanes.wait_until(analysis, JobState::Running);
+    lanes.jobs.manager.cancel(analysis).unwrap();
+    lanes.wait_until(analysis, JobState::Cancelled);
+    assert_eq!(lanes.state(remux), JobState::Running);
+    assert_eq!(lanes.jobs.manager.cancel_kind("write-held").unwrap(), 1);
+    lanes.wait_until(remux, JobState::Cancelled);
+    lanes.jobs.manager.shutdown();
+}
+
+#[test]
+fn shutdown_waits_for_the_jobs_of_both_lanes() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-shutdown", &mut dir);
+    let remux = lanes.add("write-held", Some("a.mkv"));
+    let analysis = lanes.add("other-held", None);
+    lanes.wait_until(remux, JobState::Running);
+    lanes.wait_until(analysis, JobState::Running);
+    let (write_open, other_open) = (Arc::clone(&lanes.write_open), Arc::clone(&lanes.other_open));
+    let opener = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        write_open.store(true, Ordering::Relaxed);
+        other_open.store(true, Ordering::Relaxed);
+    });
+    lanes.jobs.manager.shutdown();
+    opener.join().unwrap();
+    assert_eq!(lanes.state(remux), JobState::Succeeded);
+    assert_eq!(lanes.state(analysis), JobState::Succeeded);
 }

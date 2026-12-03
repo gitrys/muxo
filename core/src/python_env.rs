@@ -28,7 +28,7 @@ use flate2::read::GzDecoder;
 use serde::Deserialize;
 
 use crate::AppError;
-use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::jobs::{JobContext, JobKind, JobManager, Lane};
 use crate::platform::{self, Streams, Tool, ToolSource};
 use crate::tool_install::{self, InstallEnv, Release};
 use crate::tools::{self, Program, ToolLocator, ToolPackage, VersionStyle};
@@ -337,6 +337,11 @@ pub fn own_python(tools: &ToolLocator) -> Result<PathBuf, AppError> {
 impl JobKind for SileroInstallKind {
     fn kind(&self) -> &'static str {
         SILERO_JOB_KIND
+    }
+
+    /// It replaces the Python environment the sync jobs run (D132).
+    fn lane(&self) -> Lane {
+        Lane::Exclusive
     }
 
     fn run(&self, _params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {

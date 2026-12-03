@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::jobs::{JobContext, JobKind, JobManager, Lane};
 use crate::language::{self, LanguageTag};
 use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
@@ -623,6 +623,11 @@ impl RemuxKind {
 impl JobKind for RemuxKind {
     fn kind(&self) -> &'static str {
         JOB_KIND
+    }
+
+    /// It writes the user's files: one after the other (D132).
+    fn lane(&self) -> Lane {
+        Lane::Write
     }
 
     fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::AppError;
-use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::jobs::{JobContext, JobKind, JobManager, Lane};
 use crate::platform;
 use crate::python_env;
 use crate::tools::{self, InstallSpec, ToolPackage};
@@ -1014,6 +1014,11 @@ fn parse_install_params(params: &serde_json::Value) -> Result<InstallParams, App
 impl JobKind for ToolInstallKind {
     fn kind(&self) -> &'static str {
         JOB_KIND
+    }
+
+    /// It replaces programs other jobs run (D132).
+    fn lane(&self) -> Lane {
+        Lane::Exclusive
     }
 
     fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {

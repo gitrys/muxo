@@ -12,6 +12,12 @@ new features, a new patch version (0.1.1) only fixes.
 - **Flags in the bulk editor:** open a row to set Default or Original for a track in every episode,
   one season or one episode at once, for example German audio as default in a whole series.
 
+### Changed
+
+- **Work side by side:** analysis, TMDB lookups and subtitle jobs no longer wait for a running
+  remux or Quick-Edit; remuxes still run one after the other, jobs of the same file keep their
+  order, and tool installs run alone.
+
 ### Fixed
 
 - **Batch progress:** a remux of many files counted up ("1 of 24", "2 of 24" …) and its percentage
