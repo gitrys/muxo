@@ -19,6 +19,7 @@ import { PowerCountdown } from "@/components/power-countdown";
 import { RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
+import { OnTopToggle } from "@/components/on-top-toggle";
 import { ServerMenu } from "@/components/server-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToolsPanel } from "@/components/tools-panel";
@@ -547,6 +548,7 @@ export default function App() {
             writing={work.view.writing}
             onOpenSettings={() => jump({ tab: "settings", page: "servers", anchor: SERVER_LIST })}
           />
+          <OnTopToggle />
           <ThemeToggle appearance={appearance} />
         </div>
       </header>

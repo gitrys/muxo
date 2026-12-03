@@ -20,6 +20,9 @@ pub struct WindowState {
     pub width: u32,
     pub height: u32,
     pub maximized: bool,
+    /// Kept above all other windows (D135); missing in places saved before.
+    #[serde(default)]
+    pub on_top: bool,
 }
 
 /// A screen in physical pixels, in the same coordinates as the window.
@@ -78,7 +81,17 @@ mod tests {
             width: 1400,
             height: 800,
             maximized: false,
+            on_top: false,
         }
+    }
+
+    #[test]
+    fn a_place_saved_before_the_pin_reads_as_not_on_top() {
+        let state: WindowState =
+            serde_json::from_str(r#"{"x":10,"y":20,"width":1400,"height":800,"maximized":true}"#)
+                .unwrap();
+        assert!(!state.on_top);
+        assert!(state.maximized);
     }
 
     #[test]

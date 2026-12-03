@@ -310,6 +310,7 @@ fn appearance_and_window_survive_a_restart() {
         width: 1300,
         height: 700,
         maximized: true,
+        on_top: true,
     };
     settings.set_window(window).unwrap();
     drop(settings);

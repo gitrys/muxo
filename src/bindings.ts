@@ -541,6 +541,13 @@ export const commands = {
 	 *  page itself switches its colours.
 	 */
 	setAppearance: (appearance: Appearance_Deserialize, options?: InvokeOptions) => typedError<Appearance_Serialize, AppError>(__TAURI_INVOKE("set_appearance", { appearance }, options)),
+	/**  Whether the window stays on top (D135), for the pin in the header. */
+	onTop: (options?: InvokeOptions) => typedError<OnTop_Serialize, AppError>(__TAURI_INVOKE("on_top", undefined, options)),
+	/**
+	 *  Keeps the window above all others or stops it (D135), and saves that with its place, so the
+	 *  next start opens the same way. Returns what the window does now.
+	 */
+	setOnTop: (on: boolean, options?: InvokeOptions) => typedError<OnTop_Serialize, AppError>(__TAURI_INVOKE("set_on_top", { on }, options)),
 	logSettings: (options?: InvokeOptions) => typedError<LogSettings_Serialize, AppError>(__TAURI_INVOKE("log_settings", undefined, options)),
 	/**  Saves the level; it applies from the next message on. */
 	setLogLevel: (level: LogLevel, options?: InvokeOptions) => typedError<LogLevel, AppError>(__TAURI_INVOKE("set_log_level", { level }, options)),
@@ -2200,6 +2207,23 @@ export type Offer = { state: "available" } |
 { state: "askFirst" } | { state: "unavailable"; reason: string } | 
 /**  The system could not be asked; the action stays choosable. */
 { state: "unknown"; reason: string };
+
+/**  Whether the main window stays above all other windows (D135). */
+export type OnTop = OnTop_Serialize | OnTop_Deserialize;
+
+/**  Whether the main window stays above all other windows (D135). */
+export type OnTop_Deserialize = {
+	on: boolean,
+	/**  Why the system does not allow it (Wayland); the pin is locked then. */
+	blocked?: string | null,
+};
+
+/**  Whether the main window stays above all other windows (D135). */
+export type OnTop_Serialize = {
+	on: boolean,
+	/**  Why the system does not allow it (Wayland); the pin is locked then. */
+	blocked: string | null,
+};
 
 export type OptionChoice = {
 	value: string,

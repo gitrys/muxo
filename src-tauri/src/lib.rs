@@ -3770,6 +3770,53 @@ fn apply_zoom(app: &AppHandle, percent: u16) {
 /// The label of the one window, as in tauri.conf.json.
 const MAIN_WINDOW: &str = "main";
 
+/// Whether the main window stays above all other windows (D135).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+struct OnTop {
+    on: bool,
+    /// Why the system does not allow it (Wayland); the pin is locked then.
+    blocked: Option<String>,
+}
+
+fn on_top_of(window: &tauri::WebviewWindow) -> Result<OnTop, AppError> {
+    let on = window.is_always_on_top().map_err(|e| {
+        AppError::Internal(format!("Could not ask whether Muxo stays on top: {e}."))
+    })?;
+    Ok(OnTop {
+        on,
+        blocked: platform::on_top_blocked(),
+    })
+}
+
+fn main_window(app: &AppHandle) -> Result<tauri::WebviewWindow, AppError> {
+    app.get_webview_window(MAIN_WINDOW)
+        .ok_or_else(|| AppError::Internal("The main window is gone.".to_owned()))
+}
+
+/// Whether the window stays on top (D135), for the pin in the header.
+#[tauri::command]
+#[specta::specta]
+fn on_top(app: AppHandle) -> Result<OnTop, AppError> {
+    on_top_of(&main_window(&app)?)
+}
+
+/// Keeps the window above all others or stops it (D135), and saves that with its place, so the
+/// next start opens the same way. Returns what the window does now.
+#[tauri::command]
+#[specta::specta]
+fn set_on_top(app: AppHandle, on: bool) -> Result<OnTop, AppError> {
+    if let Some(reason) = platform::on_top_blocked() {
+        return Err(AppError::InvalidState(reason));
+    }
+    let window = main_window(&app)?;
+    window.set_always_on_top(on).map_err(|e| {
+        AppError::Internal(format!("Could not change whether Muxo stays on top: {e}."))
+    })?;
+    save_window(&app);
+    on_top_of(&window)
+}
+
 /// Gives the window frame (title bar) the chosen theme; `System` leaves it to the system.
 fn apply_theme(app: &AppHandle, theme: Theme) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
@@ -3822,6 +3869,13 @@ fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
                 log::warn!("The window could not be put back where it was: {e}");
             }
         }
+        // Also when the place no longer fits: the pin does not depend on it (D135).
+        if state.on_top
+            && platform::on_top_blocked().is_none()
+            && let Err(e) = window.set_always_on_top(true)
+        {
+            log::warn!("The window could not be kept on top again: {e}");
+        }
     }
     if let Err(e) = window.show() {
         log::warn!("The window could not be shown: {e}");
@@ -3845,11 +3899,13 @@ fn save_window(app: &AppHandle) {
         return;
     }
     let maximized = window.is_maximized().unwrap_or(false);
+    let on_top = window.is_always_on_top().unwrap_or(false);
     let current = window.outer_position().ok().zip(window.inner_size().ok());
     let mut settings = lock_settings(&settings);
     let state = match (maximized, settings.window()) {
         (true, Some(before)) => WindowState {
             maximized: true,
+            on_top,
             ..before
         },
         _ => {
@@ -3862,6 +3918,7 @@ fn save_window(app: &AppHandle) {
                 width: size.width,
                 height: size.height,
                 maximized,
+                on_top,
             }
         }
     };
@@ -4475,6 +4532,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_tmdb_limits,
             appearance,
             set_appearance,
+            on_top,
+            set_on_top,
             log_settings,
             set_log_level,
             recent_log,

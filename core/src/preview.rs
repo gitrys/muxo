@@ -577,6 +577,7 @@ mod placement_tests {
             width,
             height: 800,
             maximized: false,
+            on_top: false,
         }
     }
 

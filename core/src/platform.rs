@@ -1576,9 +1576,54 @@ pub fn offer_from_logind(answer: &str, what: &str) -> Offer {
     }
 }
 
+/// Why Muxo cannot keep its window above all others here (D135), or `None` when it can. Windows
+/// and X11 let a program do that; Wayland does not (GTK ignores "keep above" there).
+pub fn on_top_blocked() -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
+    wayland_blocks_on_top(
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+        std::env::var_os("GDK_BACKEND").as_deref(),
+    )
+}
+
+/// [`on_top_blocked`] for this environment: GTK draws on Wayland when `WAYLAND_DISPLAY` is set,
+/// unless the first entry of `GDK_BACKEND` names another backend (e.g. `x11`, then XWayland).
+fn wayland_blocks_on_top(
+    wayland_display: Option<&OsStr>,
+    gdk_backend: Option<&OsStr>,
+) -> Option<String> {
+    let on_wayland = wayland_display.is_some_and(|d| !d.is_empty());
+    let first_backend = gdk_backend
+        .and_then(OsStr::to_str)
+        .and_then(|list| list.split(',').next())
+        .map(str::trim)
+        .unwrap_or_default();
+    let gtk_takes_wayland = matches!(first_backend, "" | "*" | "wayland");
+    (on_wayland && gtk_takes_wayland).then(|| {
+        "Wayland does not let Muxo keep its window on top; the desktop may offer it in the \
+         window menu."
+            .to_owned()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_wayland_blocks_keeping_the_window_on_top() {
+        let os = |s: &'static str| Some(OsStr::new(s));
+        assert!(wayland_blocks_on_top(os("wayland-0"), None).is_some());
+        assert!(wayland_blocks_on_top(os("wayland-0"), os("wayland,x11")).is_some());
+        assert!(wayland_blocks_on_top(os("wayland-0"), os("*")).is_some());
+        // XWayland, or an X11 session without Wayland.
+        assert!(wayland_blocks_on_top(os("wayland-0"), os("x11")).is_none());
+        assert!(wayland_blocks_on_top(os("wayland-0"), os(" x11 ,wayland")).is_none());
+        assert!(wayland_blocks_on_top(None, None).is_none());
+        assert!(wayland_blocks_on_top(os(""), None).is_none());
+    }
 
     #[test]
     fn logind_answers_become_offers() {
