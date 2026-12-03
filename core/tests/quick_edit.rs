@@ -250,6 +250,22 @@ fn wait_for(jobs: &JobManager, done: impl Fn(&JobsSnapshot) -> bool) -> JobsSnap
     }
 }
 
+/// A cut-out WAV of `video` in `dir` as a sync names it (D122), and one of another video.
+fn audio_of(dir: &Path, video: &Path) -> (PathBuf, PathBuf) {
+    fs::create_dir_all(dir).unwrap();
+    let ours = dir.join(format!(
+        "{}-track.wav",
+        muxo_core::file_cache::video_key(video)
+    ));
+    let other = dir.join(format!(
+        "{}-track.wav",
+        muxo_core::file_cache::video_key(Path::new("/elsewhere/Other.mkv"))
+    ));
+    fs::write(&ours, b"RIFF").unwrap();
+    fs::write(&other, b"RIFF").unwrap();
+    (ours, other)
+}
+
 fn all_ended(snapshot: &JobsSnapshot) -> bool {
     snapshot
         .jobs
@@ -261,11 +277,14 @@ fn all_ended(snapshot: &JobsSnapshot) -> bool {
 fn the_job_edits_analyses_again_and_marks_the_file() {
     let dir = TempDir::new("quick-edit-job");
     let (db, library, path) = library_ready_for_quick_edit(&dir.0);
+    let audio = dir.0.join("audio");
+    let (ours, other) = audio_of(&audio, Path::new(&path));
     let kind = QuickEditKind::new(
         Arc::clone(&library),
         Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
         Arc::new(|_| {}),
-    );
+    )
+    .with_audio_cache(audio);
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
 
     let started = quick_edit::enqueue_quick_edit(
@@ -292,6 +311,8 @@ fn the_job_edits_analyses_again_and_marks_the_file() {
         .unwrap();
     let done = file.remuxed.expect("marked as done");
     assert!(done.in_place);
+    // Done: the audio a sync cut out of it goes, that of another file stays (D122).
+    assert!(!ours.exists() && other.exists());
     assert_eq!(done.output, path);
     let FileStatus::Ready { tracks, proposal } = file.status else {
         panic!("analysed again: {:?}", file.status);

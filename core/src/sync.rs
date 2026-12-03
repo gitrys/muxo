@@ -798,6 +798,43 @@ pub struct SyncSettings {
     pub visual_play_a_ms: u32,
     /// The same for scene B; missing: 2 s.
     pub visual_play_b_ms: u32,
+    /// How long the audio a sync cut out is kept (D122). Missing in settings saved before: until
+    /// the file is done, up to 5 GB.
+    pub keep_audio: AudioKeeping,
+}
+
+/// How long the audio a sync cut out is kept (D122).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeepAudio {
+    /// Until the file is remuxed or edited in place, or leaves the list; also across starts.
+    #[default]
+    UntilDone,
+    /// The last three used, until Muxo starts again (D101).
+    UntilClosed,
+}
+
+/// How long cut-out audio is kept, and while that is until the file is done, how much of it at
+/// most (D122).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AudioKeeping {
+    pub until: KeepAudio,
+    /// From [`AUDIO_LIMIT_MIN_GB`] to [`AUDIO_LIMIT_MAX_GB`].
+    pub limit_gb: u32,
+}
+
+pub const AUDIO_LIMIT_MIN_GB: u32 = 1;
+pub const AUDIO_LIMIT_MAX_GB: u32 = 500;
+
+impl Default for AudioKeeping {
+    fn default() -> Self {
+        AudioKeeping {
+            until: KeepAudio::UntilDone,
+            // About 20 films of two hours (115 MB per hour, D101).
+            limit_gb: 5,
+        }
+    }
 }
 
 pub const VISUAL_PLAY_MIN_MS: u32 = 500;
@@ -816,6 +853,7 @@ impl Default for SyncSettings {
             visual_lines: VisualLines::default(),
             visual_play_a_ms: VISUAL_PLAY_DEFAULT_MS,
             visual_play_b_ms: VISUAL_PLAY_DEFAULT_MS,
+            keep_audio: AudioKeeping::default(),
         }
     }
 }
@@ -859,6 +897,10 @@ impl SyncSettings {
         };
         self.visual_play_a_ms = play(self.visual_play_a_ms);
         self.visual_play_b_ms = play(self.visual_play_b_ms);
+        self.keep_audio.limit_gb = self
+            .keep_audio
+            .limit_gb
+            .clamp(AUDIO_LIMIT_MIN_GB, AUDIO_LIMIT_MAX_GB);
         self.options = ENGINES
             .iter()
             .map(|engine| {
@@ -956,6 +998,8 @@ pub struct SyncInput<'a> {
     pub work_dir: &'a Path,
     /// Where the cut-out audio is kept for the next sync of the same track (D101).
     pub audio_cache: &'a Path,
+    /// How long it is kept (D122).
+    pub keep_audio: AudioKeeping,
 }
 
 /// The folder of cut-out audio in Muxo's temp folder `temp_dir` (D101).
@@ -1133,7 +1177,8 @@ fn engine_messages(engine: &Engine, ran: &platform::ProcessOutput) -> String {
 /// The audio track of `input` as mono 16 kHz WAV, which every engine reads: the one cut out by an
 /// earlier sync of the same track if the video has not changed since (D101), else cut out now with
 /// ffmpeg. Written under another name and renamed when whole, so a cancel or a crash never leaves
-/// half a track that a later sync would take; the oldest beyond [`AUDIO_KEPT`] go.
+/// half a track that a later sync would take; what goes beyond `input.keep_audio` is removed
+/// ([`prune_audio`]).
 fn cut_out_audio(
     input: &SyncInput<'_>,
     locator: &ToolLocator,
@@ -1141,11 +1186,17 @@ fn cut_out_audio(
     progress: &dyn Fn(Option<f64>, &str),
 ) -> Result<PathBuf, AppError> {
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
-    let key = file_cache::key(input.video, input.audio_id)?;
+    // "<video>-<track>": the video's part finds all its audio when it is done (D122).
+    let key = format!(
+        "{}-{}",
+        file_cache::video_key(input.video),
+        file_cache::key(input.video, input.audio_id)?
+    );
     let wav = input.audio_cache.join(format!("{key}.wav"));
     if wav.is_file() {
         progress(Some(0.0), "Using the audio cut out before…");
         mark_used(&wav);
+        prune_audio(input.audio_cache, &wav, input.keep_audio);
         return Ok(wav);
     }
     progress(Some(0.0), "Cutting out the audio…");
@@ -1198,7 +1249,7 @@ fn cut_out_audio(
         let _ = fs::remove_file(&part);
         io(&wav, e)
     })?;
-    keep_last_audio(input.audio_cache, &wav);
+    prune_audio(input.audio_cache, &wav, input.keep_audio);
     Ok(wav)
 }
 
@@ -1213,29 +1264,113 @@ fn mark_used(wav: &Path) {
     }
 }
 
-/// Removes cut-out audio in `dir` beyond the [`AUDIO_KEPT`] last used ones; `current`, which the
-/// sync uses now, always stays.
-fn keep_last_audio(dir: &Path, current: &Path) {
+/// Removes cut-out audio in `dir` beyond what `keep` allows, the least recently used first:
+/// [`KeepAudio::UntilClosed`] keeps the [`AUDIO_KEPT`] last used ones (D101),
+/// [`KeepAudio::UntilDone`] as many as fit into its limit (D122). `current`, which the sync uses
+/// now, always stays, even when it alone is larger.
+fn prune_audio(dir: &Path, current: &Path, keep: AudioKeeping) {
+    let limit = u64::from(keep.limit_gb) * 1_000_000_000;
+    prune_audio_to(dir, current, keep.until, limit);
+}
+
+/// [`prune_audio`] with the limit in bytes.
+fn prune_audio_to(dir: &Path, current: &Path, until: KeepAudio, limit: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut others: Vec<(SystemTime, PathBuf)> = entries
+    // Newest first, with their sizes.
+    let mut others: Vec<(SystemTime, u64, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path != current && path.extension().is_some_and(|e| e == "wav"))
+        .filter(|path| path != current && is_audio(path))
         .map(|path| {
-            let used = fs::metadata(&path)
-                .and_then(|m| m.modified())
+            let meta = fs::metadata(&path).ok();
+            let used = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            (used, path)
+            (used, meta.map_or(0, |m| m.len()), path)
         })
         .collect();
-    others.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
-    for (_, old) in others.into_iter().skip(AUDIO_KEPT.saturating_sub(1)) {
-        if let Err(e) = fs::remove_file(&old) {
-            log::warn!("{} could not be removed: {e}", old.display());
+    others.sort_by_key(|(used, _, _)| std::cmp::Reverse(*used));
+    let old: Vec<PathBuf> = match until {
+        KeepAudio::UntilClosed => others
+            .into_iter()
+            .skip(AUDIO_KEPT.saturating_sub(1))
+            .map(|(_, _, path)| path)
+            .collect(),
+        KeepAudio::UntilDone => {
+            let mut total = fs::metadata(current).map_or(0, |m| m.len());
+            others
+                .into_iter()
+                .filter_map(|(_, size, path)| {
+                    total = total.saturating_add(size);
+                    (total > limit).then_some(path)
+                })
+                .collect()
+        }
+    };
+    for path in old {
+        remove_audio(&path);
+    }
+}
+
+/// Cut-out audio: a whole `.wav`, not one still being written.
+fn is_audio(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "wav")
+}
+
+fn remove_audio(path: &Path) {
+    if let Err(e) = fs::remove_file(path) {
+        log::warn!("{} could not be removed: {e}", path.display());
+    }
+}
+
+/// Removes the audio cut out of `video` from `dir`, all its tracks (D122): the file is done or
+/// left the list. Only whole files: one being written belongs to a running sync, and a start
+/// removes it if it is left over. Returns how many went.
+pub fn forget_audio(dir: &Path, video: &Path) -> usize {
+    let prefix = format!("{}-", file_cache::video_key(video));
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let ours = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(&prefix));
+        if ours && is_audio(&path) {
+            remove_audio(&path);
+            removed += 1;
         }
     }
+    removed
+}
+
+/// At the start, with [`KeepAudio::UntilDone`] (D122): keeps in `dir` only the audio of `videos`
+/// (the listed files that are not done) and removes everything else, also what a crash left half
+/// written and audio named before D122. Returns how many went.
+pub fn keep_audio_of(dir: &Path, videos: &[PathBuf]) -> usize {
+    let prefixes: Vec<String> = videos
+        .iter()
+        .map(|video| format!("{}-", file_cache::video_key(video)))
+        .collect();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let listed = prefixes.iter().any(|prefix| name.starts_with(prefix));
+        if path.is_file() && !(listed && is_audio(&path)) {
+            remove_audio(&path);
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// What the window says after a sync: the shift, or why the result was not taken ("Not applied:
@@ -1318,6 +1453,9 @@ pub struct SyncParams {
     pub engine: String,
     pub values: OptionValues,
     pub reject_implausible: bool,
+    /// How long the cut-out audio is kept (D122); missing in jobs queued before: the default.
+    #[serde(default)]
+    pub keep_audio: AudioKeeping,
 }
 
 /// The added subtitle `track_id` of `tracks` whose copy is there; else why not.
@@ -1470,6 +1608,7 @@ impl JobKind for SyncKind {
                 charset: charset.as_deref(),
                 work_dir: &self.work_dir(),
                 audio_cache: &audio_cache_dir(&self.temp_dir),
+                keep_audio: params.keep_audio,
             },
             &self.tools,
             params.reject_implausible,
@@ -1982,6 +2121,127 @@ mod tests {
         assert!(message.starts_with("… x"), "{message}");
         assert!(message.ends_with(" the real error"), "{message}");
         assert_eq!(message.chars().count(), 2 + MAX_ENGINE_MESSAGE_CHARS);
+    }
+
+    /// An empty folder for one test.
+    fn audio_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("muxo-test-audio-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `name` in `dir` with `size` bytes, last used `hours_ago`.
+    fn kept(dir: &Path, name: &str, size: usize, hours_ago: u64) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, vec![0u8; size]).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(hours_ago * 3600))
+            .unwrap();
+        path
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn keeping_audio_until_done_is_the_default_within_its_limit() {
+        // Settings saved before D122: until done, 5 GB.
+        let before: SyncSettings = serde_json::from_str(r#"{"engine":"alass"}"#).unwrap();
+        assert_eq!(before.keep_audio, AudioKeeping::default());
+        assert_eq!(
+            AudioKeeping::default(),
+            AudioKeeping {
+                until: KeepAudio::UntilDone,
+                limit_gb: 5
+            }
+        );
+        let saved: SyncSettings = serde_json::from_str(
+            r#"{"engine":"alass","keepAudio":{"until":"untilClosed","limitGb":0}}"#,
+        )
+        .unwrap();
+        let checked = saved.checked();
+        assert_eq!(checked.keep_audio.until, KeepAudio::UntilClosed);
+        assert_eq!(checked.keep_audio.limit_gb, AUDIO_LIMIT_MIN_GB);
+        let huge = SyncSettings {
+            keep_audio: AudioKeeping {
+                until: KeepAudio::UntilDone,
+                limit_gb: 100_000,
+            },
+            ..SyncSettings::default()
+        }
+        .checked();
+        assert_eq!(huge.keep_audio.limit_gb, AUDIO_LIMIT_MAX_GB);
+    }
+
+    #[test]
+    fn until_done_keeps_the_last_used_audio_that_fits_into_the_limit() {
+        let dir = audio_dir("limit");
+        kept(&dir, "a-1.wav", 40, 4);
+        kept(&dir, "b-1.wav", 40, 3);
+        kept(&dir, "c-1.wav", 40, 2);
+        kept(&dir, "d-1.wav.muxo-part", 500, 0);
+        let current = kept(&dir, "e-1.wav", 30, 0);
+        // 30 + 40 (c) + 40 (b) = 110 fit into 120; a would make 150.
+        prune_audio_to(&dir, &current, KeepAudio::UntilDone, 120);
+        assert_eq!(
+            names_in(&dir),
+            ["b-1.wav", "c-1.wav", "d-1.wav.muxo-part", "e-1.wav"]
+        );
+        // The one in use stays, even alone above the limit; a part being written is not counted.
+        prune_audio_to(&dir, &current, KeepAudio::UntilDone, 10);
+        assert_eq!(names_in(&dir), ["d-1.wav.muxo-part", "e-1.wav"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_done_or_removed_file_takes_all_its_audio_and_only_its_own() {
+        let dir = audio_dir("forget");
+        let film = Path::new("/media/Film.mkv");
+        let other = Path::new("/media/Other.mkv");
+        let ours = file_cache::video_key(film);
+        let theirs = file_cache::video_key(other);
+        assert_ne!(ours, theirs);
+        kept(&dir, &format!("{ours}-track1.wav"), 1, 0);
+        kept(&dir, &format!("{ours}-track2.wav"), 1, 0);
+        kept(&dir, &format!("{ours}-track3.wav.muxo-part"), 1, 0);
+        kept(&dir, &format!("{theirs}-track1.wav"), 1, 0);
+        assert_eq!(forget_audio(&dir, film), 2);
+        assert_eq!(
+            names_in(&dir),
+            [
+                format!("{ours}-track3.wav.muxo-part"),
+                format!("{theirs}-track1.wav")
+            ]
+        );
+        assert_eq!(forget_audio(&dir.join("missing"), film), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn at_the_start_only_audio_of_open_files_stays() {
+        let dir = audio_dir("start");
+        let open = PathBuf::from("/media/Open.mkv");
+        let done = PathBuf::from("/media/Done.mkv");
+        let key = |video: &Path| file_cache::video_key(video);
+        kept(&dir, &format!("{}-t.wav", key(&open)), 1, 0);
+        kept(&dir, &format!("{}-t.wav.muxo-part", key(&open)), 1, 0);
+        kept(&dir, &format!("{}-t.wav", key(&done)), 1, 0);
+        // Named before D122, without the video's part.
+        kept(&dir, "0123456789abcdef01234567.wav", 1, 0);
+        assert_eq!(keep_audio_of(&dir, std::slice::from_ref(&open)), 3);
+        assert_eq!(names_in(&dir), [format!("{}-t.wav", key(&open))]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

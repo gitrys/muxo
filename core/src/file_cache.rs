@@ -1,7 +1,8 @@
 //! Files Muxo keeps for a track of a video between jobs, in a folder of its temp folder: the cues
 //! of a track (D97) and the audio a sync cut out (D101). A file is named by the video's path, the
 //! track, and the video's size and time of change, so a changed video is read again. The folders
-//! are emptied when Muxo starts, so they do not grow across runs.
+//! are emptied when Muxo starts, so they do not grow across runs; the audio only when its setting
+//! says so (D122), else it keeps what belongs to files not yet done.
 
 use std::fs;
 use std::path::Path;
@@ -27,6 +28,13 @@ pub fn key(video: &Path, id: u32) -> Result<String, AppError> {
     );
     let hash = Sha256::digest(key.as_bytes());
     Ok(hash.iter().take(12).map(|b| format!("{b:02x}")).collect())
+}
+
+/// A name for `video` by its path alone, so what is kept for it is found again after the video
+/// changed (D122): the prefix of [`key`]'s files that go with the video.
+pub fn video_key(video: &Path) -> String {
+    let hash = Sha256::digest(video.to_string_lossy().as_bytes());
+    hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Empties the folder `dir` of kept `what` (for the log); nothing there is no error.

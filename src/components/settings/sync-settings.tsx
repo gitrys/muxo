@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, Wrench } from "lucide-react";
 import {
+  type AudioKeeping_Serialize,
   commands,
   type EngineInfo_Serialize,
   type EngineOption_Serialize,
+  type KeepAudio,
   type OptionValue,
   type SyncSettings_Serialize,
   type ToolPackage,
@@ -261,6 +263,76 @@ export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
           />
         </SettingRow>
       ))}
+    </SettingsSection>
+  );
+}
+
+/** How long cut-out audio is kept by default (backend: `AudioKeeping::default`). */
+const KEEP_AUDIO_DEFAULT: AudioKeeping_Serialize = { until: "untilDone", limitGb: 5 };
+/** The range of the limit (backend: `AUDIO_LIMIT_MIN_GB`, `AUDIO_LIMIT_MAX_GB`). */
+const AUDIO_LIMIT_MIN_GB = 1;
+const AUDIO_LIMIT_MAX_GB = 500;
+
+const KEEP_AUDIO_CHOICES: { value: KeepAudio; label: string }[] = [
+  { value: "untilDone", label: "Until the file is done" },
+  { value: "untilClosed", label: "Until Muxo closes" },
+];
+
+/**
+ * "Cut-out audio" on the settings page (D122): how long the audio a sync cut out of a file is kept,
+ * so another try (another subtitle, engine or option) does not cut it out again, and how much of
+ * it at most. Saved with the sync settings; only on this page.
+ */
+export function KeepAudioSettings({ sync }: { sync: SyncSettingsState }) {
+  const { settings } = sync;
+  if (settings.value === null) return null;
+  const current = settings.value;
+  const keep = current.keepAudio;
+  const save = (next: AudioKeeping_Serialize) =>
+    void settings.save(() => commands.setSyncSettings({ ...current, keepAudio: next }));
+  const untilDone = keep.until === "untilDone";
+  return (
+    <SettingsSection title="Cut-out audio">
+      <SettingRow
+        name="Keep cut-out audio"
+        hint={
+          untilDone
+            ? "Also across restarts, until the file is remuxed or edited in place, or removed from the list. About 115 MB per hour of film."
+            : "The last three used, until Muxo starts again."
+        }
+        disabled={settings.busy}
+        onReset={keep.until === KEEP_AUDIO_DEFAULT.until ? null : () => save({ ...keep, until: KEEP_AUDIO_DEFAULT.until })}
+      >
+        <SegmentedControl
+          label="Keep cut-out audio"
+          value={keep.until}
+          options={KEEP_AUDIO_CHOICES}
+          disabled={settings.busy}
+          onChange={(until) => save({ ...keep, until })}
+        />
+      </SettingRow>
+      <SettingRow
+        name="Largest size (GB)"
+        hint={
+          untilDone
+            ? "When the kept audio grows beyond this, the least recently used goes first."
+            : "Only with “Until the file is done”."
+        }
+        disabled={settings.busy || !untilDone}
+        onReset={
+          keep.limitGb === KEEP_AUDIO_DEFAULT.limitGb ? null : () => save({ ...keep, limitGb: KEEP_AUDIO_DEFAULT.limitGb })
+        }
+      >
+        <DecimalField
+          key={String(keep.limitGb)}
+          value={keep.limitGb}
+          min={AUDIO_LIMIT_MIN_GB}
+          max={AUDIO_LIMIT_MAX_GB}
+          label="Largest size of kept audio in GB"
+          disabled={settings.busy || !untilDone}
+          onCommit={(n) => save({ ...keep, limitGb: Math.round(n) })}
+        />
+      </SettingRow>
     </SettingsSection>
   );
 }

@@ -792,6 +792,32 @@ export type ArchiveEntry = {
 	size: number | null,
 };
 
+/**
+ *  How long cut-out audio is kept, and while that is until the file is done, how much of it at
+ *  most (D122).
+ */
+export type AudioKeeping = AudioKeeping_Serialize | AudioKeeping_Deserialize;
+
+/**
+ *  How long cut-out audio is kept, and while that is until the file is done, how much of it at
+ *  most (D122).
+ */
+export type AudioKeeping_Deserialize = {
+	until?: KeepAudio,
+	/**  From [`AUDIO_LIMIT_MIN_GB`] to [`AUDIO_LIMIT_MAX_GB`]. */
+	limitGb?: number,
+};
+
+/**
+ *  How long cut-out audio is kept, and while that is until the file is done, how much of it at
+ *  most (D122).
+ */
+export type AudioKeeping_Serialize = {
+	until: KeepAudio,
+	/**  From [`AUDIO_LIMIT_MIN_GB`] to [`AUDIO_LIMIT_MAX_GB`]. */
+	limitGb: number,
+};
+
 export type AudioSlot = {
 	language: LanguageRef,
 	/**
@@ -1670,6 +1696,13 @@ export type JobsSnapshot_Serialize = {
 	/**  Newest first. */
 	jobs: Job_Serialize[],
 };
+
+/**  How long the audio a sync cut out is kept (D122). */
+export type KeepAudio = 
+/**  Until the file is remuxed or edited in place, or leaves the list; also across starts. */
+"untilDone" | 
+/**  The last three used, until Muxo starts again (D101). */
+"untilClosed";
 
 /**
  *  Where a kept track stands among the kept tracks: in the file's order and in the proposed one
@@ -3366,6 +3399,11 @@ export type SyncSettings_Deserialize = {
 	visualLines?: VisualLines_Deserialize,
 	/**  The same for scene B; missing: 2 s. */
 	visualPlayBMs?: number,
+	/**
+	 *  How long the audio a sync cut out is kept (D122). Missing in settings saved before: until
+	 *  the file is done, up to 5 GB.
+	 */
+	keepAudio?: AudioKeeping_Deserialize,
 } & ({
 	/**
 	 *  How long "Play … and back" of Visual sync plays for scene A, in ms (D106 addendum): from
@@ -3407,6 +3445,11 @@ export type SyncSettings_Serialize = {
 	visualPlayAMs: number,
 	/**  The same for scene B; missing: 2 s. */
 	visualPlayBMs: number,
+	/**
+	 *  How long the audio a sync cut out is kept (D122). Missing in settings saved before: until
+	 *  the file is done, up to 5 GB.
+	 */
+	keepAudio: AudioKeeping_Serialize,
 };
 
 export type TakeMode = 

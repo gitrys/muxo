@@ -390,6 +390,13 @@ fn remove_files(
             external::remove_folder(store.root(), Path::new(path));
         }
     }
+    // So does the audio a sync cut out of them (D122).
+    if let Ok(data_dir) = platform::data_dir() {
+        let audio = sync::audio_cache_dir(&data_dir.join("temp"));
+        for path in &paths {
+            sync::forget_audio(&audio, Path::new(path));
+        }
+    }
     send_library(&app);
     Ok(count(removed))
 }
@@ -2226,6 +2233,7 @@ fn sync_subtitle(
             engine: engine.id.to_owned(),
             values: sync::usable_values(engine, settings.values(engine), silero),
             reject_implausible: settings.reject_implausible,
+            keep_audio: settings.keep_audio,
         },
     )
 }
@@ -2337,6 +2345,7 @@ fn process_subtitles(
                 engine: engine.id.to_owned(),
                 values: sync::usable_values(engine, sync_settings.values(engine), silero),
                 reject_implausible: sync_settings.reject_implausible,
+                keep_audio: sync_settings.keep_audio,
             });
         manager.enqueue_for_track(
             subtitle_process::JOB_KIND,
@@ -3743,6 +3752,22 @@ pub struct UpdateCheck {
     status: ToolsStatus,
 }
 
+/// The audio syncs cut out, at the start (D101, D122): "until Muxo closes" empties the folder;
+/// "until the file is done" keeps the audio of `open` (listed, not done) and removes the rest. A
+/// list that could not be read (`None`) leaves the audio alone, as it does the copies (D96).
+fn tidy_cut_out_audio(dir: &Path, until: sync::KeepAudio, open: Option<&[PathBuf]>) {
+    match (until, open) {
+        (sync::KeepAudio::UntilClosed, _) => file_cache::clear(dir, "cut-out audio"),
+        (sync::KeepAudio::UntilDone, Some(open)) => {
+            let removed = sync::keep_audio_of(dir, open);
+            if removed > 0 {
+                log::info!("Removed {removed} cut-out audio files no open file uses");
+            }
+        }
+        (sync::KeepAudio::UntilDone, None) => {}
+    }
+}
+
 /// Opens the database in the data folder; jobs and the file list share it.
 fn open_db() -> Result<(Arc<Db>, PathBuf), AppError> {
     let data_dir = platform::data_dir()?;
@@ -3794,11 +3819,8 @@ fn start_jobs(
     // Cues read in an earlier run are not kept across starts (D97).
     let cue_cache = data_dir.join("temp").join(CUE_CACHE);
     track_cues::clear(&cue_cache);
-    // Nor the audio a sync cut out (D101): about 115 MB per hour of film.
-    file_cache::clear(
-        &sync::audio_cache_dir(&data_dir.join("temp")),
-        "cut-out audio",
-    );
+    // The audio a sync cut out is tidied in `setup`, by its setting (D122).
+    let audio_cache = sync::audio_cache_dir(&data_dir.join("temp"));
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ToolInstallKind::new(
             Arc::new(HttpTransport::default()),
@@ -3807,16 +3829,22 @@ fn start_jobs(
             retry_after_install(app, Arc::clone(&library)),
         )),
         Arc::new(analyze),
-        Arc::new(RemuxKind::new(
-            Arc::clone(&library),
-            Arc::clone(&tools),
-            library_notifier(&library_sender),
-        )),
-        Arc::new(QuickEditKind::new(
-            Arc::clone(&library),
-            Arc::clone(&tools),
-            library_notifier(&library_sender),
-        )),
+        Arc::new(
+            RemuxKind::new(
+                Arc::clone(&library),
+                Arc::clone(&tools),
+                library_notifier(&library_sender),
+            )
+            .with_audio_cache(audio_cache.clone()),
+        ),
+        Arc::new(
+            QuickEditKind::new(
+                Arc::clone(&library),
+                Arc::clone(&tools),
+                library_notifier(&library_sender),
+            )
+            .with_audio_cache(audio_cache),
+        ),
         Arc::new(sync::SyncKind::new(
             Arc::clone(&library),
             Arc::clone(&tools),
@@ -4373,6 +4401,15 @@ pub fn run() {
                         }
                         Err(e) => (Library::unsaved(&e), Vec::new(), None),
                     };
+                    // The files whose cut-out audio may stay: listed and not done (D122).
+                    let open_videos: Option<Vec<PathBuf>> = listed.as_ref().map(|_| {
+                        library
+                            .files()
+                            .iter()
+                            .filter(|f| f.remuxed.is_none())
+                            .map(|f| PathBuf::from(&f.path))
+                            .collect()
+                    });
                     let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {
                         log::error!("The settings could not be read: {e}");
                         Settings::in_memory()
@@ -4407,6 +4444,11 @@ pub fn run() {
                             log::info!("Removed {removed} folders of copies no file uses");
                         }
                     }
+                    tidy_cut_out_audio(
+                        &sync::audio_cache_dir(&data_dir.join("temp")),
+                        settings.sync().keep_audio.until,
+                        open_videos.as_deref(),
+                    );
                     subtitle_store = Some(Arc::clone(&store));
                     cue_cache = Some(data_dir.join("temp").join(CUE_CACHE));
                     // Previews of moved cues are not kept across starts (D104).
@@ -4551,5 +4593,57 @@ mod tests {
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts"),
             )
             .expect("failed to export TypeScript bindings");
+    }
+
+    /// The start (D122): "until Muxo closes" empties the audio folder, "until the file is done"
+    /// keeps the audio of open files only, and a list that could not be read leaves it alone.
+    #[test]
+    fn the_start_tidies_cut_out_audio_by_its_setting() {
+        use muxo_core::{file_cache, sync::KeepAudio};
+        use std::path::{Path, PathBuf};
+
+        let dir = std::env::temp_dir().join(format!("muxo-test-tidy-audio-{}", std::process::id()));
+        let open = PathBuf::from("/media/Open.mkv");
+        let wav = |video: &Path| format!("{}-t.wav", file_cache::video_key(video));
+        let fill = || {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in [wav(&open), wav(Path::new("/media/Done.mkv"))] {
+                std::fs::write(dir.join(name), b"RIFF").unwrap();
+            }
+        };
+        let names = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .map(|entries| {
+                    entries
+                        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
+        };
+
+        fill();
+        super::tidy_cut_out_audio(
+            &dir,
+            KeepAudio::UntilDone,
+            Some(std::slice::from_ref(&open)),
+        );
+        assert_eq!(names(), [wav(&open)]);
+
+        fill();
+        let before = names();
+        super::tidy_cut_out_audio(&dir, KeepAudio::UntilDone, None);
+        assert_eq!(names(), before);
+
+        fill();
+        super::tidy_cut_out_audio(
+            &dir,
+            KeepAudio::UntilClosed,
+            Some(std::slice::from_ref(&open)),
+        );
+        assert!(names().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

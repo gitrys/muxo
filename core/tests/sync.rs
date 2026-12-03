@@ -204,6 +204,7 @@ fn run_with(
             charset,
             work_dir: work,
             audio_cache: &work.with_file_name("audio-cache"),
+            keep_audio: sync::AudioKeeping::default(),
         },
         &locator(),
         reject,
@@ -212,11 +213,13 @@ fn run_with(
     )
 }
 
-/// A sync with alass that notes what it said, its audio kept in `dir/audio-cache` (D101).
+/// A sync with alass that notes what it said, its audio kept in `dir/audio-cache` as `keep` says
+/// (D101, D122).
 fn run_noted(
     film: &Path,
     copy: &Path,
     dir: &Path,
+    keep: sync::AudioKeeping,
 ) -> (Result<sync::SyncOutcome, AppError>, Vec<String>) {
     let said = Mutex::new(Vec::new());
     let engine = sync::engine("alass").unwrap();
@@ -230,6 +233,7 @@ fn run_noted(
             charset: None,
             work_dir: &dir.join("work"),
             audio_cache: &dir.join("audio-cache"),
+            keep_audio: keep,
         },
         &locator(),
         false,
@@ -404,7 +408,7 @@ fn the_cut_out_audio_is_kept_for_the_next_sync() {
     let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
     let (_, copy, _) = copy_of(&tracks);
 
-    let (first, said) = run_noted(&film, &copy, &dir.0);
+    let (first, said) = run_noted(&film, &copy, &dir.0, sync::AudioKeeping::default());
     first.unwrap();
     assert!(
         said.iter().any(|m| m == "Cutting out the audio…"),
@@ -414,7 +418,7 @@ fn the_cut_out_audio_is_kept_for_the_next_sync() {
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].ends_with(".wav"), "{kept:?}");
 
-    let (second, said) = run_noted(&film, &copy, &dir.0);
+    let (second, said) = run_noted(&film, &copy, &dir.0, sync::AudioKeeping::default());
     second.unwrap();
     assert!(
         said.iter().any(|m| m == "Using the audio cut out before…"),
@@ -435,7 +439,7 @@ fn the_cut_out_audio_is_kept_for_the_next_sync() {
         .unwrap()
         .set_modified(later)
         .unwrap();
-    let (third, said) = run_noted(&film, &copy, &dir.0);
+    let (third, said) = run_noted(&film, &copy, &dir.0, sync::AudioKeeping::default());
     third.unwrap();
     assert!(
         said.iter().any(|m| m == "Cutting out the audio…"),
@@ -450,9 +454,9 @@ fn the_cut_out_audio_is_kept_for_the_next_sync() {
     );
 }
 
-/// The cache keeps the three audio tracks used last; older ones go (D101).
+/// "Until Muxo closes" keeps the three audio tracks used last; older ones go (D101).
 #[test]
-fn only_the_last_three_cut_out_audio_tracks_are_kept() {
+fn until_closed_only_the_last_three_cut_out_audio_tracks_are_kept() {
     let dir = TempDir::new("sync-audio-three");
     let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
     let (_, copy, _) = copy_of(&tracks);
@@ -469,7 +473,11 @@ fn only_the_last_three_cut_out_audio_tracks_are_kept() {
             .set_modified(now - std::time::Duration::from_secs(hours_ago * 3600))
             .unwrap();
     }
-    let (result, _) = run_noted(&film, &copy, &dir.0);
+    let until_closed = sync::AudioKeeping {
+        until: sync::KeepAudio::UntilClosed,
+        ..sync::AudioKeeping::default()
+    };
+    let (result, _) = run_noted(&film, &copy, &dir.0, until_closed);
     result.unwrap();
     let kept = cached_audio(&dir.0);
     assert_eq!(kept.len(), 3, "{kept:?}");
@@ -480,6 +488,44 @@ fn only_the_last_three_cut_out_audio_tracks_are_kept() {
     assert!(
         !kept.contains(&"a.wav".to_owned()) && !kept.contains(&"b.wav".to_owned()),
         "{kept:?}"
+    );
+}
+
+/// "Until the file is done" (D122, the default) keeps more than three while they fit into the
+/// limit, names the audio by the video so all of it goes when the file is done, and a second sync
+/// (another subtitle, say) takes it again.
+#[test]
+fn until_done_the_audio_stays_named_by_its_video_until_the_file_is_done() {
+    let dir = TempDir::new("sync-audio-until-done");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, _) = copy_of(&tracks);
+    let cache = dir.0.join("audio-cache");
+    fs::create_dir_all(&cache).unwrap();
+    for name in ["a-1.wav", "b-1.wav", "c-1.wav", "d-1.wav"] {
+        fs::write(cache.join(name), b"RIFF").unwrap();
+    }
+    let (result, _) = run_noted(&film, &copy, &dir.0, sync::AudioKeeping::default());
+    result.unwrap();
+    let kept = cached_audio(&dir.0);
+    assert_eq!(kept.len(), 5, "{kept:?}");
+    let prefix = format!("{}-", muxo_core::file_cache::video_key(&film));
+    assert_eq!(
+        kept.iter().filter(|n| n.starts_with(&prefix)).count(),
+        1,
+        "{kept:?}"
+    );
+
+    let (again, said) = run_noted(&film, &copy, &dir.0, sync::AudioKeeping::default());
+    again.unwrap();
+    assert!(
+        said.iter().any(|m| m == "Using the audio cut out before…"),
+        "{said:?}"
+    );
+
+    assert_eq!(sync::forget_audio(&cache, &film), 1);
+    assert_eq!(
+        cached_audio(&dir.0),
+        ["a-1.wav", "b-1.wav", "c-1.wav", "d-1.wav"]
     );
 }
 
@@ -717,6 +763,7 @@ fn run_engine(
             charset: None,
             work_dir: work,
             audio_cache: &work.with_file_name("audio-cache"),
+            keep_audio: sync::AudioKeeping::default(),
         },
         &lapse_locator(),
         reject,

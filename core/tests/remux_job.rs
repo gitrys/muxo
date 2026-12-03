@@ -73,6 +73,22 @@ fn library_with_film(dir: &Path) -> (Arc<Db>, Arc<Mutex<Library>>, String) {
     (db, library, film.to_string_lossy().into_owned())
 }
 
+/// A cut-out WAV of `video` in `dir` as a sync names it (D122), and one of another video.
+fn audio_of(dir: &Path, video: &Path) -> (PathBuf, PathBuf) {
+    fs::create_dir_all(dir).unwrap();
+    let ours = dir.join(format!(
+        "{}-track.wav",
+        muxo_core::file_cache::video_key(video)
+    ));
+    let other = dir.join(format!(
+        "{}-track.wav",
+        muxo_core::file_cache::video_key(Path::new("/elsewhere/Other.mkv"))
+    ));
+    fs::write(&ours, b"RIFF").unwrap();
+    fs::write(&other, b"RIFF").unwrap();
+    (ours, other)
+}
+
 fn wait_for(jobs: &JobManager, done: impl Fn(&JobsSnapshot) -> bool) -> JobsSnapshot {
     let start = Instant::now();
     loop {
@@ -108,11 +124,14 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
     let (db, library, film) = library_with_film(&dir.0);
     let out = dir.0.join("out");
     fs::create_dir_all(&out).unwrap();
+    let audio = dir.0.join("audio");
+    let (ours, other) = audio_of(&audio, Path::new(&film));
     let kind = RemuxKind::new(
         Arc::clone(&library),
         Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
         Arc::new(|_| {}),
-    );
+    )
+    .with_audio_cache(audio);
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
 
     assert_eq!(
@@ -150,6 +169,8 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names.len(), 1, "no partial file is left: {names:?}");
+    // Done: the audio a sync cut out of it goes, that of another file stays (D122).
+    assert!(!ours.exists() && other.exists());
 
     // A remuxed file is no longer "ready", but it can be remuxed again on purpose.
     assert!(

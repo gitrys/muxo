@@ -1547,6 +1547,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Beide Aufträge nutzen ihn: Sync aus dem Main-Tab und „Process“ im Untertitel-Tab.
 - **Nicht gewählt:** Grenze nach Größe (aufwendiger, nicht verlangt); Behalten über einen Neustart (der Ordner wüchse unbemerkt).
 - **Folgen:** Tests `the_cut_out_audio_is_kept_for_the_next_sync` und `only_the_last_three_cut_out_audio_tracks_are_kept` (`core/tests/sync.rs`, beide schlagen ohne ihren Teil fehl), der Abbruchtest prüft, dass kein Teil liegen bleibt.
+- **Nachtrag 2026-12-03 (D122):** Das gilt jetzt nur noch mit der Einstellung „Until Muxo closes“. Standard ist „Until the file is done“: die WAV bleibt auch über einen Neustart, bis die Datei fertig ist oder die Liste verlässt, bis zu einer Größengrenze.
 
 ## D102 – Die Sync-Prüfung erkennt Bildratenkorrekturen (Beobachtung des Nutzers)
 
@@ -1851,3 +1852,17 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Fortschritt:** LAPSE meldet Schritte als „Listening to the audio 40%“, spätere Schritte beginnen wieder bei 0 % und kommen teils doppelt. Zuhören dauerte kalt 0,4–1,6 s von 2,9 s, deshalb füllt es den Balken bis 60 %; spätere Schritte halten ihn dort.
   - **Fehlermeldungen aller Engines:** ohne die Zeilen, die die Engine als Fortschritt meldet, und bei mehr als 500 Zeichen das Ende statt des Anfangs (dort steht der Fehler; vorher hätten LAPSEs Fortschrittszeilen die Meldung gefüllt). Betrifft auch alass, ffsubsync und autosubsync.
 - **Folgen (Commit 2):** Tests `lapse_is_the_default_and_a_saved_engine_stays`, `lapse_runs_on_the_work_copy_with_its_options`, `lapse_progress_fills_the_bar_while_listening_and_then_holds`, `an_error_message_leaves_out_progress_and_keeps_the_end` (`core/src/sync.rs`); mit dem echten LAPSE in `core/tests/sync.rs`: `lapse_takes_a_sure_fit_and_a_doubted_one_only_with_the_check_off` (Muxos Aufruf mit einem Untertitel als Bezug statt der WAV, weil der Testfilm nur brummt: sicher bei Confidence 8, Zweifel samt `….lapse-unsure.srt` bei 50, verworfen mit und übernommen ohne Prüfung, jeweils −2,000 s) und `lapse_without_speech_fails_with_its_reason` (Brummen: „No speech found“, Meldung ohne Fortschrittszeilen, Kopie unverändert). Settings › About nennt LAPSE. Nur unter Windows ausgeführt.
+
+## D122 – Ausgeschnittenen Ton behalten, bis die Datei fertig ist (Wunsch des Nutzers)
+
+*2026-12-03*
+
+- **Anlass:** Schlägt ein Sync fehl, lädt der Nutzer oft einen anderen Untertitel herunter und versucht es noch einmal. Seit D101 nimmt Muxo dafür die schon ausgeschnittene Tonspur, aber nur die 3 zuletzt benutzten und nur bis zum nächsten Start; danach schnitt ffmpeg sie neu aus. Der Nutzer wollte den Ton behalten, bis der Film verarbeitet ist, mit einer Einstellung.
+- **Entscheidung:** Settings › Subtitle files › „Cut-out audio“ (`SyncSettings.keep_audio`, `AudioKeeping`; fehlt in alten Einstellungen, dann der Standard):
+  - **„Until the file is done“ (Standard):** die WAV bleibt auch über einen Neustart, bis die Datei erfolgreich geremuxt oder in place bearbeitet wurde (`RemuxKind`/`QuickEditKind::with_audio_cache`) oder aus der Liste entfernt wird (`remove_files`); dann gehen alle ihre Tonspuren (`sync::forget_audio`). „Largest size (GB)“, Standard 5 (etwa 20 Filme von 2 h), 1–500: wird es mehr, gehen die am längsten nicht benutzten zuerst, nie die gerade benutzte (`prune_audio`).
+  - **„Until Muxo closes“:** wie bisher (D101), die letzten 3, beim Start geleert.
+  - Der Wert reist wie „Reject implausible sync“ im Auftrag mit (`SyncParams`/`ProcessSync.keep_audio`, `serde(default)` für schon wartende Aufträge).
+- **Namen:** `<Video>-<Spur>.wav`; der erste Teil hängt nur vom Pfad des Videos ab (`file_cache::video_key`), so findet Muxo alle WAVs eines Videos, auch wenn sich das Video seitdem geändert hat. Der zweite ist der Schlüssel aus D101 (Pfad, Spur, Größe, Änderungszeit): ein geändertes Video wird weiter neu ausgeschnitten.
+- **Start:** „Until Muxo closes“ leert den Ordner. „Until the file is done“ behält nur die WAVs gelisteter, nicht fertiger Dateien und entfernt den Rest, auch halbe nach einem Absturz und Dateien mit Namen von vor D122 (`sync::keep_audio_of`). Konnte die Liste nicht gelesen werden, bleibt alles liegen (wie die Kopien, D96).
+- **Nicht gewählt:** eine Grenze nach Tagen (der Fall „bis fertig oder entfernt“ deckt den Wunsch ab, die Größengrenze den Rest); LAPSEs eigener Cache (D121) bleibt aus: Muxo setzt beim Wiederverwenden weiter die Änderungszeit der WAV, nach der LAPSE seinen Cache sucht.
+- **Folgen:** Tests in `core/src/sync.rs` (Standard und Grenzen der Einstellung, Größengrenze ältestes zuerst, `forget_audio` nur für das eigene Video und nur ganze Dateien, Start behält nur offene Dateien), `core/tests/sync.rs` (`until_done_the_audio_stays_named_by_its_video_until_the_file_is_done`; der Test der letzten 3 wählt jetzt ausdrücklich „Until Muxo closes“), `core/tests/remux_job.rs` und `core/tests/quick_edit.rs` (nach dem Auftrag ist die WAV der Datei weg, die einer anderen bleibt), `src-tauri/src/lib.rs` (`the_start_tidies_cut_out_audio_by_its_setting`).

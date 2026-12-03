@@ -151,6 +151,7 @@ impl Setup {
                     engine: engine.id.to_owned(),
                     values: muxo_core::sync::resolved_values(engine, None),
                     reject_implausible: true,
+                    keep_audio: muxo_core::sync::AudioKeeping::default(),
                 }
             }),
         }

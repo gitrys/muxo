@@ -227,6 +227,7 @@ impl Setup {
                     engine: engine.id.to_owned(),
                     values: sync::resolved_values(engine, None),
                     reject_implausible,
+                    keep_audio: sync::AudioKeeping::default(),
                 }
             }),
         }
@@ -369,6 +370,7 @@ fn a_single_sync_reports_whether_it_was_applied() {
         engine: engine.id.to_owned(),
         values: sync::resolved_values(engine, None),
         reject_implausible: true,
+        keep_audio: sync::AudioKeeping::default(),
     };
     let id = s
         .jobs

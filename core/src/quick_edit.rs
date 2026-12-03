@@ -177,6 +177,8 @@ pub struct QuickEditKind {
     library: Arc<Mutex<Library>>,
     tools: Arc<ToolLocator>,
     notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    /// Muxo's folder of cut-out audio, emptied of the file's audio when it is done (D122).
+    audio_cache: Option<PathBuf>,
 }
 
 impl QuickEditKind {
@@ -189,7 +191,14 @@ impl QuickEditKind {
             library,
             tools,
             notify,
+            audio_cache: None,
         }
+    }
+
+    /// Removes the audio a sync cut out of a file from `dir` once the file is done (D122).
+    pub fn with_audio_cache(mut self, dir: PathBuf) -> Self {
+        self.audio_cache = Some(dir);
+        self
     }
 }
 
@@ -242,6 +251,10 @@ impl JobKind for QuickEditKind {
             }
             library.snapshot()
         };
+        // Done (or changed, so its audio would be cut out again): the kept audio goes (D122).
+        if let Some(dir) = &self.audio_cache {
+            crate::sync::forget_audio(dir, Path::new(&params.path));
+        }
         (self.notify)(snapshot);
         result.map(|_| ()).map_err(|e| {
             AppError::ToolFailed(format!(

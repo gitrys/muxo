@@ -66,6 +66,9 @@ pub struct ProcessSync {
     pub engine: String,
     pub values: OptionValues,
     pub reject_implausible: bool,
+    /// How long the cut-out audio is kept (D122); missing in jobs queued before: the default.
+    #[serde(default)]
+    pub keep_audio: sync::AudioKeeping,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -477,6 +480,7 @@ impl JobKind for ProcessKind {
                     charset: charset.as_deref(),
                     work_dir: &self.work_dir(),
                     audio_cache: &sync::audio_cache_dir(&self.temp_dir),
+                    keep_audio: step.keep_audio,
                 },
                 &self.tools,
                 step.reject_implausible,

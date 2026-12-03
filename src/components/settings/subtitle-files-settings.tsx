@@ -6,7 +6,7 @@ import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
 import { HI_RULES, SYNC_SETTINGS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
-import { SyncSettings, useSyncSettings, VisualSyncSettings } from "./sync-settings";
+import { KeepAudioSettings, SyncSettings, useSyncSettings, VisualSyncSettings } from "./sync-settings";
 
 type SubtitleFiles = ReturnType<typeof useSubtitleFiles>;
 
@@ -40,6 +40,8 @@ export function SubtitleFilesSettings({ onShowTool }: { onShowTool: (tool: ToolP
       <SyncSettings sync={sync} id={SYNC_SETTINGS} onShowTool={onShowTool} />
 
       <VisualSyncSettings sync={sync} />
+
+      <KeepAudioSettings sync={sync} />
     </div>
   );
 }
