@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { Profile_Serialize, RuleSet_Serialize } from "@/bindings";
 import {
   addWords,
+  NO_FULL_IN_SLOT_LANGUAGE,
   codeOf,
+  conditionCodeOf,
+  conditionText,
   defaultOf,
   differsFromDefault,
   digitsOf,
@@ -12,8 +15,10 @@ import {
   isChanged,
   isFolded,
   moveItem,
+  newAudioCondition,
   newProfile,
   newProfileName,
+  newSubtitleCondition,
   newSubtitleSlot,
   nextChannelCount,
   pageChanged,
@@ -111,7 +116,7 @@ describe("profiles", () => {
   it("names a new profile so it does not clash", () => {
     expect(newProfileName([profile("German original")])).toBe("New profile");
     expect(newProfileName([profile("new profile"), profile("New profile 2")])).toBe("New profile 3");
-    expect(newProfile([]).audio).toEqual([{ language: "original", default: true }]);
+    expect(newProfile([]).audio).toEqual([{ language: "original", default: true, conditions: [] }]);
   });
 
   it("finds the fallback profile", () => {
@@ -151,12 +156,12 @@ describe("folded profiles", () => {
     const english: Profile_Serialize = {
       ...profile("English original", ["en"]),
       audio: [
-        { language: { code: "en" }, default: true },
-        { language: "original", default: false },
+        { language: { code: "en" }, default: true, conditions: [] },
+        { language: "original", default: false, conditions: [] },
       ],
       subtitles: [
-        { language: { code: "en" }, kind: "forced", default: true, onlyWithoutFull: false },
-        { language: { code: "de" }, kind: "full", default: false, onlyWithoutFull: false },
+        { language: { code: "en" }, kind: "forced", default: true, conditions: [] },
+        { language: { code: "de" }, kind: "full", default: false, conditions: [] },
       ],
     };
     expect(profileSummary(english)).toBe(
@@ -167,12 +172,35 @@ describe("folded profiles", () => {
 });
 
 describe("subtitle slot kinds", () => {
-  it("turns Only without Full on with SDH and off with any other kind", () => {
+  it("adds no Full in the same language when a slot becomes SDH, once, and keeps conditions", () => {
     const full = newSubtitleSlot();
-    expect(full.onlyWithoutFull).toBe(false);
+    expect(full.conditions).toEqual([]);
     const sdh = withSubtitleKind(full, "sdh");
-    expect(sdh).toEqual({ ...full, kind: "sdh", onlyWithoutFull: true });
-    expect(withSubtitleKind(sdh, "forced")).toEqual({ ...full, kind: "forced", onlyWithoutFull: false });
+    expect(sdh).toEqual({ ...full, kind: "sdh", conditions: [NO_FULL_IN_SLOT_LANGUAGE] });
+    // Leaving SDH keeps the conditions; coming back does not add a second one.
+    const forced = withSubtitleKind(sdh, "forced");
+    expect(forced).toEqual({ ...full, kind: "forced", conditions: [NO_FULL_IN_SLOT_LANGUAGE] });
+    expect(withSubtitleKind(forced, "sdh").conditions).toEqual([NO_FULL_IN_SLOT_LANGUAGE]);
+    // Another kind does not add it.
+    expect(withSubtitleKind(full, "commentary").conditions).toEqual([]);
+  });
+});
+
+describe("slot conditions", () => {
+  it("say in a few words what they wait for", () => {
+    expect(conditionText({ language: { code: "de" } }, { code: "en" })).toBe("no de");
+    expect(conditionText({ language: { code: "de" }, kind: "fullOrSdh" }, { code: "en" })).toBe("no de Full/SDH");
+    expect(conditionText(NO_FULL_IN_SLOT_LANGUAGE, { code: "en" })).toBe("no en Full");
+    expect(conditionText(NO_FULL_IN_SLOT_LANGUAGE, "original")).toBe("no original Full");
+    expect(conditionText({ language: "original", kind: "forced" }, { code: "en" })).toBe("no original Forced");
+    expect(conditionText(newSubtitleCondition(), { code: "en" })).toBe("no ? Full/SDH");
+    expect(newAudioCondition()).toEqual({ language: { code: "" } });
+  });
+
+  it("have a code only when they name one", () => {
+    expect(conditionCodeOf({ code: "de" })).toBe("de");
+    expect(conditionCodeOf("slot")).toBeNull();
+    expect(conditionCodeOf("original")).toBeNull();
   });
 });
 

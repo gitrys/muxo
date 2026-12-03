@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::proposal::Proposal;
-use crate::rules::{LanguageRef, SubtitleKind};
+use crate::rules::{LanguageRef, SubtitleKind, SubtitleSlot};
 use crate::subdl::{
     MissingLanguage, Reference, SubdlFile, SubdlQuery, SubdlType, SubtitleLanguage, subdl_code,
 };
@@ -142,7 +142,8 @@ fn label_of(file: &LibraryFile) -> String {
 }
 
 /// The subtitle languages of the profile that applies, with the kind each slot wants; the
-/// original language resolved, commentary left out.
+/// original language resolved, commentary left out, and slots left out whose condition the kept
+/// subtitles meet (D137): such a slot keeps nothing, so nothing is missing for it.
 fn wanted_languages(rules: &RuleSet, proposal: &Proposal) -> Vec<(LanguageTag, SubtitleKind)> {
     let Some(profile) = proposal
         .profile_index
@@ -150,10 +151,13 @@ fn wanted_languages(rules: &RuleSet, proposal: &Proposal) -> Vec<(LanguageTag, S
     else {
         return Vec::new();
     };
+    let kept = kept_subtitles(proposal);
+    let original = proposal.original_language.as_ref();
     profile
         .subtitles
         .iter()
         .filter(|slot| slot.kind != SubtitleKind::Commentary)
+        .filter(|slot| !condition_met(slot, original, &kept))
         .filter_map(|slot| {
             let language = match &slot.language {
                 LanguageRef::Code(tag) => Some(tag.clone()),
@@ -162,6 +166,26 @@ fn wanted_languages(rules: &RuleSet, proposal: &Proposal) -> Vec<(LanguageTag, S
             Some((language, slot.kind))
         })
         .collect()
+}
+
+/// True if `kept` has a subtitle one of the slot's conditions names (D137), as the rules count it:
+/// language covered, kind matching. A condition on the original language counts for nothing while
+/// that is unknown, as in the rules.
+fn condition_met(
+    slot: &SubtitleSlot,
+    original: Option<&LanguageTag>,
+    kept: &[(LanguageTag, SubtitleKind)],
+) -> bool {
+    slot.conditions.iter().any(|condition| {
+        let language = match condition.language.resolve(&slot.language) {
+            LanguageRef::Code(tag) => Some(tag),
+            LanguageRef::Original => original.cloned(),
+        };
+        language.is_some_and(|language| {
+            kept.iter()
+                .any(|(track, kind)| language.covers(track) && condition.kind.matches(*kind))
+        })
+    })
 }
 
 /// Kept subtitle tracks with a language and the kind Muxo takes them for.
@@ -255,6 +279,43 @@ mod tests {
         // (Spanish) is never missing.
         assert_eq!(codes, [("DE", true), ("EN", false)]);
         assert_eq!(missing[0].name, "German");
+    }
+
+    #[test]
+    fn a_slot_whose_condition_is_met_wants_nothing() {
+        use crate::rules::{ConditionKind, ConditionLanguage, SubtitleCondition};
+        // English Full only without German Full or SDH (D137).
+        let slot = SubtitleSlot {
+            language: LanguageRef::Code(tag("en")),
+            kind: SubtitleKind::Full,
+            default: false,
+            conditions: vec![SubtitleCondition {
+                language: ConditionLanguage::Code(tag("de")),
+                kind: ConditionKind::FullOrSdh,
+            }],
+        };
+        assert!(condition_met(
+            &slot,
+            None,
+            &[(tag("de-CH"), SubtitleKind::Sdh)]
+        ));
+        assert!(!condition_met(
+            &slot,
+            None,
+            &[(tag("de"), SubtitleKind::Forced)]
+        ));
+        assert!(!condition_met(&slot, None, &[]));
+        // On the original language: nothing while it is unknown.
+        let slot = SubtitleSlot {
+            conditions: vec![SubtitleCondition {
+                language: ConditionLanguage::Original,
+                kind: ConditionKind::Full,
+            }],
+            ..slot
+        };
+        let kept = [(tag("ja"), SubtitleKind::Full)];
+        assert!(!condition_met(&slot, None, &kept));
+        assert!(condition_met(&slot, Some(&tag("ja")), &kept));
     }
 
     #[test]

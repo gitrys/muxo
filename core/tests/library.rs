@@ -1182,6 +1182,7 @@ fn rules_keeping_english_audio(library: &Library, path: &Path) -> RuleSet {
         // Sent as the editor sends it, as a legacy code; saved in canonical form.
         language: serde_json::from_str(r#"{"code":"eng"}"#).unwrap(),
         default: false,
+        conditions: Vec::new(),
     });
     rules
 }

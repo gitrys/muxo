@@ -40,6 +40,80 @@ impl SubtitleKind {
     }
 }
 
+/// The language a slot condition names (D137).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConditionLanguage {
+    /// The slot's own language, so the condition follows when the slot's language changes (as
+    /// "Only without Full" did, D129).
+    Slot,
+    /// The original language of the file; the condition is skipped while it is unknown.
+    Original,
+    Code(LanguageTag),
+}
+
+impl ConditionLanguage {
+    /// The language as a slot would name it, `slot` being the language of the condition's slot.
+    pub fn resolve(&self, slot: &LanguageRef) -> LanguageRef {
+        match self {
+            ConditionLanguage::Slot => slot.clone(),
+            ConditionLanguage::Original => LanguageRef::Original,
+            ConditionLanguage::Code(tag) => LanguageRef::Code(tag.clone()),
+        }
+    }
+}
+
+/// Which kept subtitles fulfil a subtitle condition (D137).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConditionKind {
+    /// Full or SDH: both carry the dialogue.
+    FullOrSdh,
+    Full,
+    Sdh,
+    Forced,
+    Commentary,
+}
+
+impl ConditionKind {
+    pub fn matches(self, kind: SubtitleKind) -> bool {
+        match self {
+            ConditionKind::FullOrSdh => matches!(kind, SubtitleKind::Full | SubtitleKind::Sdh),
+            ConditionKind::Full => kind == SubtitleKind::Full,
+            ConditionKind::Sdh => kind == SubtitleKind::Sdh,
+            ConditionKind::Forced => kind == SubtitleKind::Forced,
+            ConditionKind::Commentary => kind == SubtitleKind::Commentary,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConditionKind::FullOrSdh => "Full or SDH",
+            ConditionKind::Full => "Full",
+            ConditionKind::Sdh => "SDH",
+            ConditionKind::Forced => "Forced",
+            ConditionKind::Commentary => "Commentary",
+        }
+    }
+}
+
+/// An audio slot keeps its tracks only while the file keeps no audio track (commentary aside) in
+/// this language (D137).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioCondition {
+    pub language: ConditionLanguage,
+}
+
+/// A subtitle slot keeps its tracks only while the file keeps no subtitle of this kind in this
+/// language (D137).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleCondition {
+    pub language: ConditionLanguage,
+    pub kind: ConditionKind,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
@@ -47,6 +121,9 @@ pub struct AudioSlot {
     /// The first kept audio track on this slot becomes the default track. At most one audio slot
     /// of a profile is the default slot (`RuleSet::checked` keeps the first).
     pub default: bool,
+    /// All must hold for the slot to keep its tracks (D137); none: always.
+    #[serde(default)]
+    pub conditions: Vec<AudioCondition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -57,10 +134,10 @@ pub struct SubtitleSlot {
     /// The first kept subtitle track on this slot becomes the default track. At most one
     /// subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
     pub default: bool,
-    /// Only for SDH: the slot keeps its tracks only while the file keeps no Full subtitle in a
-    /// language the slot covers (D129). `RuleSet::checked` clears it on other kinds.
+    /// All must hold for the slot to keep its tracks (D137); none: always. "Only without Full"
+    /// (D129) is the condition "no Full in the slot's language".
     #[serde(default)]
-    pub only_without_full: bool,
+    pub conditions: Vec<SubtitleCondition>,
 }
 
 /// Which tracks to keep, in which order, for files of certain original languages.
@@ -160,11 +237,54 @@ impl SubtitleDuplicates {
     }
 }
 
-/// Turns stored rules into the current form (D45, D92). Rules already in the current form stay as
-/// they are.
+/// Turns stored rules into the current form (D45, D92, D137). Rules already in the current form
+/// stay as they are.
 pub fn migrate_stored(rules: &mut serde_json::Value) {
     migrate_format_priority(rules);
     migrate_codec_names(rules);
+    migrate_only_without_full(rules);
+}
+
+/// Turns "Only without Full" (D129, `onlyWithoutFull`) into the slot condition "no Full in the
+/// slot's language" (D137). It only ever applied to SDH slots; on others the old check cleared it,
+/// so it goes without a condition there. A slot that already has the condition does not get it
+/// twice.
+fn migrate_only_without_full(rules: &mut serde_json::Value) {
+    let Some(profiles) = rules
+        .get_mut("profiles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let condition = serde_json::json!({ "language": "slot", "kind": "full" });
+    for profile in profiles {
+        let Some(slots) = profile
+            .get_mut("subtitles")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        for slot in slots {
+            let Some(slot) = slot.as_object_mut() else {
+                continue;
+            };
+            let Some(old) = slot.remove("onlyWithoutFull") else {
+                continue;
+            };
+            let is_sdh = slot.get("kind").and_then(serde_json::Value::as_str) == Some("sdh");
+            if old.as_bool() != Some(true) || !is_sdh {
+                continue;
+            }
+            let conditions = slot
+                .entry("conditions")
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+            if let Some(list) = conditions.as_array_mut()
+                && !list.contains(&condition)
+            {
+                list.push(condition.clone());
+            }
+        }
+    }
 }
 
 /// The names mkvmerge (v103) gives video codecs, from its codec table: a stored codec name that
@@ -409,8 +529,21 @@ impl RuleSet {
             profile.original_languages = languages;
             keep_first_default(profile.audio.iter_mut().map(|s| &mut s.default));
             keep_first_default(profile.subtitles.iter_mut().map(|s| &mut s.default));
-            for slot in &mut profile.subtitles {
-                slot.only_without_full &= slot.kind == SubtitleKind::Sdh;
+            for (i, slot) in profile.audio.iter_mut().enumerate() {
+                let what = format!("audio slot {}", i + 1);
+                for (n, condition) in slot.conditions.iter_mut().enumerate() {
+                    checked_condition_language(&mut condition.language, &what, n)
+                        .map_err(in_profile)?;
+                }
+                dedup_in_order(&mut slot.conditions);
+            }
+            for (i, slot) in profile.subtitles.iter_mut().enumerate() {
+                let what = format!("subtitle slot {}", i + 1);
+                for (n, condition) in slot.conditions.iter_mut().enumerate() {
+                    checked_condition_language(&mut condition.language, &what, n)
+                        .map_err(in_profile)?;
+                }
+                dedup_in_order(&mut slot.conditions);
             }
             let slots = profile
                 .audio
@@ -568,6 +701,37 @@ fn keep_first_default<'a>(flags: impl Iterator<Item = &'a mut bool>) {
         }
         seen |= *flag;
     }
+}
+
+/// A condition's language code in canonical form (`ger` becomes `de`); an empty or unknown code is
+/// refused, naming the slot (`what`) and the condition (`n`, from 0).
+fn checked_condition_language(
+    language: &mut ConditionLanguage,
+    what: &str,
+    n: usize,
+) -> Result<(), AppError> {
+    let ConditionLanguage::Code(tag) = language else {
+        return Ok(());
+    };
+    let what = format!("{what}, condition {}", n + 1);
+    if tag.as_str().trim().is_empty() {
+        return Err(AppError::InvalidInput(format!(
+            "{what} has no language code. Enter one, such as de, or remove the condition."
+        )));
+    }
+    *tag = LanguageTag::from_input(tag.as_str()).map_err(|e| prefixed(e, &what))?;
+    Ok(())
+}
+
+/// Drops later copies of an item, keeping the first in its place.
+fn dedup_in_order<T: PartialEq>(items: &mut Vec<T>) {
+    let mut kept: Vec<T> = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        if !kept.contains(&item) {
+            kept.push(item);
+        }
+    }
+    *items = kept;
 }
 
 /// A list of words from the editor: trimmed, duplicates (ignoring case) dropped, the first kept.
@@ -756,16 +920,29 @@ fn code(code: &'static str) -> LanguageRef {
 }
 
 fn audio(language: LanguageRef, default: bool) -> AudioSlot {
-    AudioSlot { language, default }
+    AudioSlot {
+        language,
+        default,
+        conditions: Vec::new(),
+    }
 }
 
-/// A default subtitle slot; SDH slots keep their tracks only without a Full one (D129).
+/// A default subtitle slot; SDH slots keep their tracks only without a Full one in their language
+/// (D129, as a condition since D137).
 fn subtitle(language: LanguageRef, kind: SubtitleKind, default: bool) -> SubtitleSlot {
+    let conditions = if kind == SubtitleKind::Sdh {
+        vec![SubtitleCondition {
+            language: ConditionLanguage::Slot,
+            kind: ConditionKind::Full,
+        }]
+    } else {
+        Vec::new()
+    };
     SubtitleSlot {
         language,
         kind,
         default,
-        only_without_full: kind == SubtitleKind::Sdh,
+        conditions,
     }
 }
 
@@ -865,14 +1042,24 @@ mod tests {
         assert!(json.contains(r#""video":"fileName""#), "{json}");
     }
 
+    fn no_full_in_slot_language() -> SubtitleCondition {
+        SubtitleCondition {
+            language: ConditionLanguage::Slot,
+            kind: ConditionKind::Full,
+        }
+    }
+
     #[test]
-    fn only_without_full_is_off_in_old_rules_and_only_for_sdh() {
-        // Saved before D129: the slot has no such field and keeps its tracks as before.
+    fn slots_without_conditions_keep_their_tracks_and_sdh_defaults_need_no_full() {
+        // Saved without the field (before D129 and D137): no condition, the slot keeps as before.
         let old: SubtitleSlot =
             serde_json::from_str(r#"{"language":"original","kind":"sdh","default":false}"#)
                 .unwrap();
-        assert!(!old.only_without_full);
-        // The defaults set it on every SDH slot and nowhere else.
+        assert!(old.conditions.is_empty());
+        let old: AudioSlot =
+            serde_json::from_str(r#"{"language":"original","default":true}"#).unwrap();
+        assert!(old.conditions.is_empty());
+        // The defaults: "no Full in the slot's language" on every SDH slot, nothing elsewhere.
         let defaults = RuleSet::default();
         let slots: Vec<&SubtitleSlot> = defaults
             .profiles
@@ -881,14 +1068,152 @@ mod tests {
             .collect();
         assert!(slots.iter().any(|s| s.kind == SubtitleKind::Sdh));
         for slot in slots {
-            assert_eq!(slot.only_without_full, slot.kind == SubtitleKind::Sdh);
+            let expected = if slot.kind == SubtitleKind::Sdh {
+                vec![no_full_in_slot_language()]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(slot.conditions, expected);
         }
-        // On another kind the check clears it.
+        assert!(
+            defaults
+                .profiles
+                .iter()
+                .flat_map(|p| &p.audio)
+                .all(|s| s.conditions.is_empty())
+        );
+    }
+
+    #[test]
+    fn stored_only_without_full_becomes_a_condition() {
+        let mut stored = serde_json::json!({ "profiles": [{
+            "name": "Mine",
+            "originalLanguages": [],
+            "audio": [{ "language": "original", "default": true }],
+            "subtitles": [
+                { "language": { "code": "en" }, "kind": "sdh", "default": false, "onlyWithoutFull": true },
+                { "language": "original", "kind": "sdh", "default": false, "onlyWithoutFull": false },
+                // Only SDH slots had it; the old check cleared it elsewhere.
+                { "language": { "code": "de" }, "kind": "full", "default": false, "onlyWithoutFull": true },
+                // Already migrated by hand or twice: not doubled.
+                { "language": { "code": "de" }, "kind": "sdh", "default": false, "onlyWithoutFull": true,
+                  "conditions": [{ "language": "slot", "kind": "full" }] },
+            ],
+        }]});
+        migrate_stored(&mut stored);
+        assert!(!stored.to_string().contains("onlyWithoutFull"), "{stored}");
+        let rules: RuleSet = serde_json::from_value(stored).unwrap();
+        let rules = rules.checked().unwrap();
+        let conditions: Vec<&Vec<SubtitleCondition>> = rules.profiles[0]
+            .subtitles
+            .iter()
+            .map(|s| &s.conditions)
+            .collect();
+        assert_eq!(
+            conditions,
+            [
+                &vec![no_full_in_slot_language()],
+                &vec![],
+                &vec![],
+                &vec![no_full_in_slot_language()],
+            ]
+        );
+        // Current rules stay as they are.
+        let mut current = serde_json::to_value(RuleSet::default()).unwrap();
+        let before = current.clone();
+        migrate_stored(&mut current);
+        assert_eq!(current, before);
+    }
+
+    #[test]
+    fn the_check_writes_condition_codes_in_canonical_form_once() {
         let mut rules = RuleSet::default();
-        rules.profiles[0].subtitles[0].kind = SubtitleKind::Full;
-        rules.profiles[0].subtitles[0].only_without_full = true;
+        let ger = ConditionLanguage::Code(LanguageTag::canonical("ger"));
+        rules.profiles[2].audio[1].conditions = vec![
+            AudioCondition {
+                language: ger.clone(),
+            },
+            AudioCondition {
+                language: ConditionLanguage::Code(LanguageTag::canonical("de")),
+            },
+        ];
+        rules.profiles[2].subtitles[1].conditions = vec![
+            SubtitleCondition {
+                language: ger,
+                kind: ConditionKind::FullOrSdh,
+            },
+            SubtitleCondition {
+                language: ConditionLanguage::Original,
+                kind: ConditionKind::Forced,
+            },
+        ];
         let checked = rules.checked().unwrap();
-        assert!(!checked.profiles[0].subtitles[0].only_without_full);
+        let de = ConditionLanguage::Code(LanguageTag::canonical("de"));
+        assert_eq!(
+            checked.profiles[2].audio[1].conditions,
+            [AudioCondition {
+                language: de.clone()
+            }]
+        );
+        assert_eq!(
+            checked.profiles[2].subtitles[1].conditions,
+            [
+                SubtitleCondition {
+                    language: de,
+                    kind: ConditionKind::FullOrSdh,
+                },
+                SubtitleCondition {
+                    language: ConditionLanguage::Original,
+                    kind: ConditionKind::Forced,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_check_refuses_a_condition_without_or_with_a_wrong_code() {
+        let mut rules = RuleSet::default();
+        rules.profiles[2].subtitles[1].conditions = vec![SubtitleCondition {
+            language: ConditionLanguage::Code(LanguageTag::canonical("")),
+            kind: ConditionKind::FullOrSdh,
+        }];
+        let Err(AppError::InvalidInput(message)) = rules.checked() else {
+            panic!("an empty code passed the check");
+        };
+        assert_eq!(
+            message,
+            "Profile \"Other original\": subtitle slot 2, condition 1 has no language code. \
+             Enter one, such as de, or remove the condition."
+        );
+        let mut rules = RuleSet::default();
+        rules.profiles[2].audio[0].conditions = vec![AudioCondition {
+            language: ConditionLanguage::Code(LanguageTag::canonical("German")),
+        }];
+        let Err(AppError::InvalidInput(message)) = rules.checked() else {
+            panic!("a word passed the check");
+        };
+        assert!(
+            message.starts_with("Profile \"Other original\": audio slot 1, condition 1: "),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn conditions_have_the_shapes_the_editor_sends() {
+        let mut rules = RuleSet::default();
+        rules.profiles[2].subtitles[1].conditions = vec![SubtitleCondition {
+            language: ConditionLanguage::Code(LanguageTag::canonical("de")),
+            kind: ConditionKind::FullOrSdh,
+        }];
+        let json = serde_json::to_string(&rules).unwrap();
+        assert!(
+            json.contains(r#""conditions":[{"language":"slot","kind":"full"}]"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""conditions":[{"language":{"code":"de"},"kind":"fullOrSdh"}]"#),
+            "{json}"
+        );
     }
 
     #[test]

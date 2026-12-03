@@ -857,6 +857,14 @@ export type ArchiveEntry = {
 };
 
 /**
+ *  An audio slot keeps its tracks only while the file keeps no audio track (commentary aside) in
+ *  this language (D137).
+ */
+export type AudioCondition = {
+	language: ConditionLanguage,
+};
+
+/**
  *  How long cut-out audio is kept, and while that is until the file is done, how much of it at
  *  most (D122).
  */
@@ -882,13 +890,28 @@ export type AudioKeeping_Serialize = {
 	limitGb: number,
 };
 
-export type AudioSlot = {
+export type AudioSlot = AudioSlot_Serialize | AudioSlot_Deserialize;
+
+export type AudioSlot_Deserialize = {
 	language: LanguageRef,
 	/**
 	 *  The first kept audio track on this slot becomes the default track. At most one audio slot
 	 *  of a profile is the default slot (`RuleSet::checked` keeps the first).
 	 */
 	default: boolean,
+	/**  All must hold for the slot to keep its tracks (D137); none: always. */
+	conditions?: AudioCondition[],
+};
+
+export type AudioSlot_Serialize = {
+	language: LanguageRef,
+	/**
+	 *  The first kept audio track on this slot becomes the default track. At most one audio slot
+	 *  of a profile is the default slot (`RuleSet::checked` keeps the first).
+	 */
+	default: boolean,
+	/**  All must hold for the slot to keep its tracks (D137); none: always. */
+	conditions: AudioCondition[],
 };
 
 /**
@@ -905,6 +928,21 @@ export type CodeSpan = {
  *  because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
  */
 export type ColorScheme = "default" | "warm" | "nord" | "catppuccin" | "graphite" | "high-contrast" | "everforest" | "rose-pine" | "solarized" | "tokyo-night";
+
+/**  Which kept subtitles fulfil a subtitle condition (D137). */
+export type ConditionKind = 
+/**  Full or SDH: both carry the dialogue. */
+"fullOrSdh" | "full" | "sdh" | "forced" | "commentary";
+
+/**  The language a slot condition names (D137). */
+export type ConditionLanguage = 
+/**
+ *  The slot's own language, so the condition follows when the slot's language changes (as
+ *  "Only without Full" did, D129).
+ */
+"slot" | 
+/**  The original language of the file; the condition is skipped while it is unknown. */
+"original" | { code: LanguageTag };
 
 /**  The action that comes once the countdown ends. */
 export type Countdown = {
@@ -2544,7 +2582,7 @@ export type Profile_Deserialize = {
 	 */
 	originalLanguages: LanguageTag[],
 	/**  In the order the tracks are proposed. */
-	audio: AudioSlot[],
+	audio: AudioSlot_Deserialize[],
 	subtitles: SubtitleSlot_Deserialize[],
 };
 
@@ -2562,7 +2600,7 @@ export type Profile_Serialize = {
 	 */
 	originalLanguages: LanguageTag[],
 	/**  In the order the tracks are proposed. */
-	audio: AudioSlot[],
+	audio: AudioSlot_Serialize[],
 	subtitles: SubtitleSlot_Serialize[],
 };
 
@@ -3440,6 +3478,15 @@ export type SubtitleCheck_Serialize = {
 	syncAudio: number | null,
 };
 
+/**
+ *  A subtitle slot keeps its tracks only while the file keeps no subtitle of this kind in this
+ *  language (D137).
+ */
+export type SubtitleCondition = {
+	language: ConditionLanguage,
+	kind: ConditionKind,
+};
+
 /**  Subtitles the rules remove besides those no slot takes (D25). */
 export type SubtitleDuplicates = {
 	/**  Words in a title that mark subtitles made for a dub. */
@@ -3482,10 +3529,10 @@ export type SubtitleSlot_Deserialize = {
 	 */
 	default: boolean,
 	/**
-	 *  Only for SDH: the slot keeps its tracks only while the file keeps no Full subtitle in a
-	 *  language the slot covers (D129). `RuleSet::checked` clears it on other kinds.
+	 *  All must hold for the slot to keep its tracks (D137); none: always. "Only without Full"
+	 *  (D129) is the condition "no Full in the slot's language".
 	 */
-	onlyWithoutFull?: boolean,
+	conditions?: SubtitleCondition[],
 };
 
 export type SubtitleSlot_Serialize = {
@@ -3497,10 +3544,10 @@ export type SubtitleSlot_Serialize = {
 	 */
 	default: boolean,
 	/**
-	 *  Only for SDH: the slot keeps its tracks only while the file keeps no Full subtitle in a
-	 *  language the slot covers (D129). `RuleSet::checked` clears it on other kinds.
+	 *  All must hold for the slot to keep its tracks (D137); none: always. "Only without Full"
+	 *  (D129) is the condition "no Full in the slot's language".
 	 */
-	onlyWithoutFull: boolean,
+	conditions: SubtitleCondition[],
 };
 
 /**  The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt". */

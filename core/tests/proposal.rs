@@ -203,25 +203,26 @@ fn profiles_tell_language_variants_apart() {
             audio: vec![AudioSlot {
                 language: LanguageRef::Original,
                 default: true,
+                conditions: Vec::new(),
             }],
             subtitles: vec![
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("pt-BR")),
                     kind: SubtitleKind::Full,
                     default: false,
-                    only_without_full: false,
+                    conditions: Vec::new(),
                 },
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("de")),
                     kind: SubtitleKind::Full,
                     default: false,
-                    only_without_full: false,
+                    conditions: Vec::new(),
                 },
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("zh-Hant")),
                     kind: SubtitleKind::Full,
                     default: false,
-                    only_without_full: false,
+                    conditions: Vec::new(),
                 },
             ],
         }],

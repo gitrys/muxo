@@ -1,8 +1,12 @@
 import type {
-  AudioSlot,
+  AudioCondition,
+  AudioSlot_Serialize,
+  ConditionKind,
+  ConditionLanguage,
   LanguageRef,
   Profile_Serialize,
   RuleSet_Serialize,
+  SubtitleCondition,
   SubtitleKind,
   SubtitleSlot_Serialize,
   VideoNaming,
@@ -19,6 +23,50 @@ export const SUBTITLE_KINDS: { value: SubtitleKind; label: string }[] = [
   { value: "sdh", label: "SDH" },
   { value: "commentary", label: "Commentary" },
 ];
+
+/** The kinds a subtitle condition can name (D137); `short` for the chips. */
+export const CONDITION_KINDS: { value: ConditionKind; label: string; short: string }[] = [
+  { value: "fullOrSdh", label: "Full or SDH", short: "Full/SDH" },
+  { value: "full", label: "Full", short: "Full" },
+  { value: "sdh", label: "SDH", short: "SDH" },
+  { value: "forced", label: "Forced", short: "Forced" },
+  { value: "commentary", label: "Commentary", short: "Commentary" },
+];
+
+/** "Only without Full" of D129 as a condition: no Full subtitle in the slot's own language. */
+export const NO_FULL_IN_SLOT_LANGUAGE: SubtitleCondition = { language: "slot", kind: "full" };
+
+export function newAudioCondition(): AudioCondition {
+  return { language: { code: "" } };
+}
+
+export function newSubtitleCondition(): SubtitleCondition {
+  return { language: { code: "" }, kind: "fullOrSdh" };
+}
+
+/** The code of a condition's language; `null` for "same language" and "original language". */
+export function conditionCodeOf(language: ConditionLanguage): string | null {
+  return typeof language === "object" ? language.code : null;
+}
+
+/**
+ * A condition in a few words for its chip in the slot row: "no de", "no en Full", "no de Full/SDH".
+ * "Same language" shows the slot's code ("same" while the slot takes the original language).
+ */
+export function conditionText(
+  condition: AudioCondition | SubtitleCondition,
+  slotLanguage: LanguageRef,
+): string {
+  const { language } = condition;
+  const code =
+    language === "slot"
+      ? (codeOf(slotLanguage) ?? "original")
+      : language === "original"
+        ? "original"
+        : language.code.trim() || "?";
+  const kind = "kind" in condition ? CONDITION_KINDS.find((k) => k.value === condition.kind)?.short : undefined;
+  return kind ? `no ${code} ${kind}` : `no ${code}`;
+}
 
 /** The list with the item at `index` moved by `delta` places; unchanged at the edges. */
 export function moveItem<T>(list: readonly T[], index: number, delta: -1 | 1): T[] {
@@ -145,25 +193,31 @@ export function newProfile(profiles: readonly Profile_Serialize[]): Profile_Seri
     name: newProfileName(profiles),
     preset: null,
     originalLanguages: [],
-    audio: [{ language: "original", default: true }],
+    audio: [{ language: "original", default: true, conditions: [] }],
     subtitles: [],
   };
 }
 
-export function newAudioSlot(): AudioSlot {
-  return { language: "original", default: false };
+export function newAudioSlot(): AudioSlot_Serialize {
+  return { language: "original", default: false, conditions: [] };
 }
 
 export function newSubtitleSlot(): SubtitleSlot_Serialize {
-  return { language: "original", kind: "full", default: false, onlyWithoutFull: false };
+  return { language: "original", kind: "full", default: false, conditions: [] };
 }
 
 /**
- * The slot with another kind. "Only without Full" belongs to SDH (D129): it comes on with SDH, as
- * in the default profiles, and goes with any other kind.
+ * The slot with another kind. Switched to SDH, it gets "no Full in the same language" (D129,
+ * D137) unless it has that already, as in the default profiles; other conditions stay, also when
+ * the slot leaves SDH (they show as chips in its row).
  */
 export function withSubtitleKind(slot: SubtitleSlot_Serialize, kind: SubtitleKind): SubtitleSlot_Serialize {
-  return { ...slot, kind, onlyWithoutFull: kind === "sdh" };
+  const hasNoFull = slot.conditions.some(
+    (c) => c.language === NO_FULL_IN_SLOT_LANGUAGE.language && c.kind === NO_FULL_IN_SLOT_LANGUAGE.kind,
+  );
+  const conditions =
+    kind === "sdh" && slot.kind !== "sdh" && !hasNoFull ? [...slot.conditions, NO_FULL_IN_SLOT_LANGUAGE] : slot.conditions;
+  return { ...slot, kind, conditions };
 }
 
 /** The code of a slot's language; `null` for "the original language". */

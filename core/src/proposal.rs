@@ -11,8 +11,8 @@ use crate::edits::{FileEdits, TrackChange, TrackEdits};
 use crate::language::{self, LanguageTag};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::rules::{
-    self, Keywords, LanguageCorrection, LanguageRef, Naming, Profile, RuleSet, SubtitleDuplicates,
-    SubtitleKind, VideoNaming,
+    self, ConditionKind, Keywords, LanguageCorrection, LanguageRef, Naming, Profile, RuleSet,
+    SubtitleDuplicates, SubtitleKind, VideoNaming,
 };
 
 /// The reason of every value the user set.
@@ -1640,8 +1640,8 @@ fn describe(info: &Info<'_>) -> String {
 }
 
 /// Per track: kept or not, and why ("Kept: …" / "Removed: …"). The user's choice wins; then
-/// subtitles for a dub go, then slots decide, then duplicate formats go (D25), then SDH beside a
-/// Full subtitle on slots that say so (D129).
+/// subtitles for a dub go, then slots decide, then duplicate formats go (D25), then the slots'
+/// conditions (D137, with "Only without Full" of D129 among them).
 /// `source` is the profile's link (D54), `None` only if it is not in `rules`.
 fn decide_keep(
     infos: &[Info<'_>],
@@ -1712,7 +1712,7 @@ fn decide_keep(
         .collect();
 
     remove_duplicate_formats(infos, &mut keep, &rules.subtitle_duplicates);
-    remove_sdh_beside_full(infos, &mut keep, profile, source, original);
+    apply_slot_conditions(infos, &mut keep, profile, source, original);
 
     // Never remove every audio track by rule: keep the best one the user left to the rules (most
     // channels, then file order). Removing all of them by hand stays possible.
@@ -1739,78 +1739,116 @@ fn decide_keep(
     keep
 }
 
-/// SDH kept by a slot that takes it only without Full (D129) goes when the file keeps a Full
-/// subtitle in a language the slot covers; otherwise its reason says that none is kept. A Full
-/// track counts when it is kept, by the rules or by hand, or is a subtitle file the user added
-/// (which stays anyway). Tracks the user kept by hand are left alone.
-fn remove_sdh_beside_full(
+/// The slots' conditions (D137): a track the rules keep on a slot with conditions goes when the
+/// file keeps a track one of them names; otherwise its reason lists what is not kept. All
+/// conditions look at what is kept before any of them applies, so the order of the slots does not
+/// matter: with "en only without de" and "en SDH only without en Full", both English tracks go
+/// when de is kept. A track counts when it is kept, by the rules or by hand, or is a subtitle file
+/// the user added (which stays anyway); never the track itself or one on the same slot. Audio
+/// commentary does not count. A condition on the original language is skipped while that is
+/// unknown. Tracks the user kept by hand are left alone.
+fn apply_slot_conditions(
     infos: &[Info<'_>],
     keep: &mut [Keep],
     profile: &Profile,
     source: Option<ReasonSource>,
     original: Option<&LanguageTag>,
 ) {
-    let full_kept: Vec<usize> = (0..infos.len())
-        .filter(|&j| {
-            let info = &infos[j];
-            info.track.kind == TrackKind::Subtitles
-                && matches!(info.subtitle_kind, Some((SubtitleKind::Full, _)))
-                && (keep[j].keep || !info.track.is_own())
-        })
+    let counts: Vec<bool> = infos
+        .iter()
+        .zip(keep.iter())
+        .map(|(info, k)| k.keep || !info.track.is_own())
         .collect();
     for (i, info) in infos.iter().enumerate() {
-        if info.track.kind != TrackKind::Subtitles || !keep[i].keep || keep[i].manual {
+        if !keep[i].keep || keep[i].manual {
             continue;
         }
         let Some((slot_index, _, label)) = &info.slot else {
             continue;
         };
-        let Some(slot) = profile.subtitles.get(*slot_index) else {
-            continue;
-        };
-        if !slot.only_without_full {
-            continue;
-        }
-        let Some(covered) = resolve(&slot.language, original) else {
-            continue;
+        // The conditions as (language, kind of subtitle; `None` for audio).
+        let conditions: Vec<(LanguageRef, Option<ConditionKind>)> = match info.track.kind {
+            TrackKind::Audio => match profile.audio.get(*slot_index) {
+                Some(slot) => slot
+                    .conditions
+                    .iter()
+                    .map(|c| (c.language.resolve(&slot.language), None))
+                    .collect(),
+                None => continue,
+            },
+            TrackKind::Subtitles => match profile.subtitles.get(*slot_index) {
+                Some(slot) => slot
+                    .conditions
+                    .iter()
+                    .map(|c| (c.language.resolve(&slot.language), Some(c.kind)))
+                    .collect(),
+                None => continue,
+            },
+            TrackKind::Video | TrackKind::Other => continue,
         };
         let slot_text = format!("slot {} of {}", slot_index + 1, profile.name);
-        let full = full_kept.iter().copied().find(|&j| {
-            infos[j]
-                .language
-                .as_ref()
-                .is_some_and(|l| covered.covers(l))
-        });
-        keep[i] = match full {
-            Some(j) => {
-                let language = infos[j]
+        let mut not_kept: Vec<String> = Vec::new();
+        let mut removed: Option<Keep> = None;
+        for (language, kind) in &conditions {
+            let Some(covered) = resolve(language, original) else {
+                continue;
+            };
+            let found = (0..infos.len()).find(|&j| {
+                let other = &infos[j];
+                j != i
+                    && counts[j]
+                    && other.track.kind == info.track.kind
+                    && other.slot.as_ref().map(|s| s.0) != Some(*slot_index)
+                    && other.language.as_ref().is_some_and(|l| covered.covers(l))
+                    && match kind {
+                        Some(kind) => other
+                            .subtitle_kind
+                            .as_ref()
+                            .is_some_and(|(k, _)| kind.matches(*k)),
+                        None => !other.is_commentary(),
+                    }
+            });
+            let named = slot_language(language, original);
+            if let Some(j) = found {
+                let other = &infos[j];
+                let what = match &other.subtitle_kind {
+                    Some((k, _)) => k.label(),
+                    None => "audio",
+                };
+                let language = other
                     .language
                     .as_ref()
                     .map(LanguageTag::to_string)
                     .unwrap_or_default();
-                Keep::rule(
+                removed = Some(Keep::rule(
                     false,
                     Why {
                         text: format!(
-                            "Removed: Full {language} (track {}) is kept; {slot_text} takes \
+                            "Removed: {what} {language} (track {}) is kept; {slot_text} takes \
                              {label} only without it",
-                            infos[j].track.id
+                            other.track.id
                         ),
                         source,
                     },
-                )
+                ));
+                break;
             }
-            None => Keep::rule(
+            not_kept.push(match kind {
+                Some(kind) => format!("no {} {named} is kept", kind.label()),
+                None => format!("no audio {named} is kept"),
+            });
+        }
+        if let Some(removed) = removed {
+            keep[i] = removed;
+        } else if !not_kept.is_empty() {
+            keep[i] = Keep::rule(
                 true,
                 Why {
-                    text: format!(
-                        "Kept: {slot_text} ({label}), no Full {} is kept",
-                        slot_language(&slot.language, original)
-                    ),
+                    text: format!("Kept: {slot_text} ({label}), {}", not_kept.join(", ")),
                     source,
                 },
-            ),
-        };
+            );
+        }
     }
 }
 
@@ -3634,7 +3672,7 @@ mod tests {
     fn rules_keeping_sdh() -> RuleSet {
         let mut rules = RuleSet::default();
         for slot in rules.profiles.iter_mut().flat_map(|p| &mut p.subtitles) {
-            slot.only_without_full = false;
+            slot.conditions.clear();
         }
         rules
     }
@@ -3663,6 +3701,198 @@ mod tests {
         assert!(
             !get(&p, 3).default.value,
             "Full en is not on the default slot"
+        );
+    }
+
+    // --- Slot conditions (D137) -------------------------------------------------------------------
+
+    fn de_condition() -> rules::ConditionLanguage {
+        rules::ConditionLanguage::Code(LanguageTag::canonical("de"))
+    }
+
+    /// Other original (profile 3) with English as a fall-back for German: audio slot 3 (en) and
+    /// the English Full and SDH slots (2 and 4) only without German.
+    fn other_with_english_fallback() -> RuleSet {
+        let mut rules = RuleSet::default();
+        let other = &mut rules.profiles[2];
+        other.audio.push(rules::AudioSlot {
+            language: LanguageRef::Code(LanguageTag::canonical("en")),
+            default: false,
+            conditions: vec![rules::AudioCondition {
+                language: de_condition(),
+            }],
+        });
+        let fallback = rules::SubtitleCondition {
+            language: de_condition(),
+            kind: ConditionKind::FullOrSdh,
+        };
+        other.subtitles[1].conditions.push(fallback.clone());
+        other.subtitles[3].conditions.push(fallback);
+        rules
+    }
+
+    fn propose_rules_edited(
+        tracks: &[Track],
+        rules: &RuleSet,
+        changes: &[(u32, TrackChange)],
+    ) -> Proposal {
+        propose_with(tracks, rules, None, &edited(tracks, changes), "")
+    }
+
+    #[test]
+    fn a_fallback_slot_goes_when_the_file_keeps_the_other_language() {
+        let tracks = [
+            video(),
+            original_audio(1, "ja"),
+            audio(2, "de"),
+            audio(3, "en"),
+            sub(4, "de", "Deutsch"),
+            sub(5, "en", "English"),
+            sub(6, "en", "English SDH"),
+        ];
+        let p = propose(&tracks, &other_with_english_fallback());
+        assert_eq!(kept_ids(&p), [0, 1, 2, 4]);
+        assert_eq!(
+            get(&p, 3).keep_reason,
+            "Removed: audio de (track 2) is kept; slot 3 of Other original takes audio en only \
+             without it"
+        );
+        assert_eq!(
+            get(&p, 3).keep_source,
+            Some(ReasonSource::Profile { index: 2 })
+        );
+        assert_eq!(
+            get(&p, 5).keep_reason,
+            "Removed: Full de (track 4) is kept; slot 2 of Other original takes Full en only \
+             without it"
+        );
+        // All conditions look at what was kept before any applied: English SDH goes beside the
+        // English Full track, although that goes too.
+        assert_eq!(
+            get(&p, 6).keep_reason,
+            "Removed: Full en (track 5) is kept; slot 4 of Other original takes SDH en only \
+             without it"
+        );
+    }
+
+    #[test]
+    fn a_fallback_slot_keeps_its_tracks_without_the_other_language() {
+        let tracks = [
+            video(),
+            original_audio(1, "ja"),
+            audio(2, "en"),
+            sub(3, "en", "English"),
+            sub(4, "en", "English SDH"),
+        ];
+        let p = propose(&tracks, &other_with_english_fallback());
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Kept: slot 3 of Other original (audio en), no audio de is kept"
+        );
+        assert_eq!(
+            get(&p, 3).keep_reason,
+            "Kept: slot 2 of Other original (Full en), no Full or SDH de is kept"
+        );
+        assert!(!get(&p, 4).keep, "{}", get(&p, 4).keep_reason);
+    }
+
+    #[test]
+    fn full_or_sdh_counts_both_and_full_only_full() {
+        let tracks = [
+            video(),
+            original_audio(1, "ja"),
+            sub(2, "de", "Deutsch SDH"),
+            sub(3, "en", "English"),
+        ];
+        let mut rules = other_with_english_fallback();
+        let p = propose(&tracks, &rules);
+        assert!(get(&p, 2).keep, "{}", get(&p, 2).keep_reason);
+        assert_eq!(
+            get(&p, 3).keep_reason,
+            "Removed: SDH de (track 2) is kept; slot 2 of Other original takes Full en only \
+             without it"
+        );
+        rules.profiles[2].subtitles[1].conditions[0].kind = ConditionKind::Full;
+        let p = propose(&tracks, &rules);
+        assert_eq!(
+            get(&p, 3).keep_reason,
+            "Kept: slot 2 of Other original (Full en), no Full de is kept"
+        );
+    }
+
+    #[test]
+    fn the_other_language_removed_by_hand_does_not_count() {
+        let tracks = [
+            video(),
+            original_audio(1, "ja"),
+            audio(2, "de"),
+            audio(3, "en"),
+        ];
+        let rules = other_with_english_fallback();
+        let p = propose_rules_edited(&tracks, &rules, &[(2, TrackChange::Keep(Some(false)))]);
+        assert_eq!(kept_ids(&p), [0, 1, 3]);
+        // Kept by hand, the fall-back stays beside German.
+        let p = propose_rules_edited(&tracks, &rules, &[(3, TrackChange::Keep(Some(true)))]);
+        assert_eq!(kept_ids(&p), [0, 1, 2, 3]);
+        assert_eq!(get(&p, 3).keep_reason, "Kept: set by you");
+    }
+
+    #[test]
+    fn audio_commentary_does_not_count() {
+        let mut commentary = audio(2, "de");
+        commentary.flags.commentary = true;
+        let tracks = [video(), original_audio(1, "ja"), commentary, audio(3, "en")];
+        let p = propose(&tracks, &other_with_english_fallback());
+        assert!(get(&p, 3).keep, "{}", get(&p, 3).keep_reason);
+    }
+
+    #[test]
+    fn an_added_subtitle_file_counts_for_a_condition() {
+        let tracks = [
+            video(),
+            original_audio(1, "ja"),
+            sub(2, "en", "English"),
+            added(1000, "de", "Deutsch"),
+        ];
+        let p = propose(&tracks, &other_with_english_fallback());
+        assert!(!get(&p, 2).keep, "{}", get(&p, 2).keep_reason);
+    }
+
+    #[test]
+    fn a_condition_on_the_original_language_waits_for_it() {
+        let mut rules = RuleSet::default();
+        let other = &mut rules.profiles[2];
+        other.subtitles.push(rules::SubtitleSlot {
+            language: LanguageRef::Original,
+            kind: SubtitleKind::Full,
+            default: false,
+            conditions: Vec::new(),
+        });
+        other.subtitles[1].conditions = vec![rules::SubtitleCondition {
+            language: rules::ConditionLanguage::Original,
+            kind: ConditionKind::Full,
+        }];
+        let english_and_japanese = |audio_track: Track| {
+            [
+                video(),
+                audio_track,
+                sub(2, "en", "English"),
+                sub(3, "ja", "日本語"),
+            ]
+        };
+        // Japanese original: its Full subtitle is kept, so English goes.
+        let p = propose(&english_and_japanese(original_audio(1, "ja")), &rules);
+        assert!(get(&p, 3).keep);
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Removed: Full ja (track 3) is kept; slot 2 of Other original takes Full en only \
+             without it"
+        );
+        // Original language unknown: the condition is skipped and English stays as a slot keeps it.
+        let p = propose(&english_and_japanese(audio(1, "")), &rules);
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Kept: slot 2 of Other original (Full en)"
         );
     }
 }

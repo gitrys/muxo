@@ -1,12 +1,22 @@
-import { useEffect } from "react";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Info, Plus } from "lucide-react";
-import type { LanguageRef, Profile_Serialize, RuleSet_Serialize, SubtitleKind } from "@/bindings";
+import { type ReactNode, useEffect, useState } from "react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Info, Plus, X } from "lucide-react";
+import type {
+  ConditionKind,
+  ConditionLanguage,
+  LanguageRef,
+  Profile_Serialize,
+  RuleSet_Serialize,
+  SubtitleKind,
+} from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useCollapsedProfiles } from "@/hooks/use-collapsed-profiles";
 import { LINKED_FRAME } from "@/lib/linked";
 import {
+  CONDITION_KINDS,
   SUBTITLE_KINDS,
   codeOf,
+  conditionCodeOf,
+  conditionText,
   defaultOf,
   differsFromDefault,
   foldedAfter,
@@ -14,8 +24,10 @@ import {
   hasFallback,
   isFolded,
   moveItem,
+  newAudioCondition,
   newAudioSlot,
   newProfile,
+  newSubtitleCondition,
   newSubtitleSlot,
   profileSummary,
   removeAt,
@@ -92,6 +104,176 @@ function DefaultBox({
       />
       Default
     </label>
+  );
+}
+
+/** Which slots show their conditions (D137), as "<list>-<slot>" keys: kept until Muxo restarts. */
+let openSlotKeys: readonly string[] = [];
+
+function useOpenSlots(): [readonly string[], (key: string, open: boolean) => void] {
+  const [open, setOpen] = useState(openSlotKeys);
+  const set = (key: string, on: boolean) => {
+    const rest = openSlotKeys.filter((k) => k !== key);
+    openSlotKeys = on ? [...rest, key] : rest;
+    setOpen(openSlotKeys);
+  };
+  return [open, set];
+}
+
+/** The language a condition names: the slot's own, the original language or a code. */
+function ConditionLanguageField({
+  value,
+  label,
+  disabled,
+  onChange,
+}: {
+  value: ConditionLanguage;
+  label: string;
+  disabled: boolean;
+  onChange: (value: ConditionLanguage) => void;
+}) {
+  const code = conditionCodeOf(value);
+  return (
+    <span className="flex items-center gap-1.5">
+      <select
+        aria-label={`${label}: language`}
+        className={FIELD}
+        disabled={disabled}
+        value={typeof value === "object" ? "code" : value}
+        onChange={(event) => {
+          const mode = event.target.value;
+          onChange(mode === "slot" || mode === "original" ? mode : { code: "" });
+        }}
+      >
+        <option value="slot">Same language</option>
+        <option value="original">Original language</option>
+        <option value="code">Language code</option>
+      </select>
+      {code !== null && (
+        <input
+          type="text"
+          aria-label={`${label}: language code`}
+          placeholder="e.g. de"
+          className={`${FIELD} w-20`}
+          disabled={disabled}
+          value={code}
+          onChange={(event) => onChange({ code: event.target.value })}
+        />
+      )}
+    </span>
+  );
+}
+
+/**
+ * The slot's conditions as chips, with a chevron: one button that opens and closes the list under
+ * the row (mockup C2, D137). Without conditions it says "Conditions", so there is a way in.
+ */
+function ConditionsButton({
+  texts,
+  label,
+  open,
+  controls,
+  onToggle,
+}: {
+  texts: string[];
+  label: string;
+  open: boolean;
+  controls: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={controls}
+      aria-label={`Conditions of ${label}: ${texts.length === 0 ? "none" : texts.join(", ")}`}
+      title={open ? "Close the conditions" : "Conditions: keep the tracks only if the file keeps none of these"}
+      className="flex min-w-0 flex-wrap items-center gap-1 rounded-md px-1 py-0.5 hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={onToggle}
+    >
+      {texts.length === 0 ? (
+        <span className="text-2xs text-muted-foreground">Conditions</span>
+      ) : (
+        texts.map((text, i) => (
+          <span
+            key={i}
+            className="inline-flex h-6 items-center rounded-pill border bg-card px-2.5 text-2xs font-medium text-foreground/80"
+          >
+            {text}
+          </span>
+        ))
+      )}
+      <ChevronRight
+        aria-hidden
+        className={cn("size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-90")}
+      />
+    </button>
+  );
+}
+
+/** The open list of a slot's conditions: language, the kind for subtitles, remove, add. */
+function SlotConditions({
+  id,
+  label,
+  languages,
+  disabled,
+  kindField,
+  onLanguage,
+  onRemove,
+  onAdd,
+}: {
+  id: string;
+  label: string;
+  languages: ConditionLanguage[];
+  disabled: boolean;
+  /** The kind of condition `index` (subtitles only). */
+  kindField?: (index: number, label: string) => ReactNode;
+  onLanguage: (index: number, language: ConditionLanguage) => void;
+  onRemove: (index: number) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div id={id} className="mb-1 ml-7 flex flex-col gap-1.5 rounded-md bg-muted/40 px-2.5 py-2">
+      <p className="text-2xs text-muted-foreground">
+        {languages.length === 0
+          ? "No conditions: the slot always keeps its tracks."
+          : "Keep the tracks only if the file keeps none of these:"}
+      </p>
+      {languages.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {languages.map((language, i) => {
+            const what = `condition ${i + 1} of ${label}`;
+            return (
+              <li key={i} className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-muted-foreground">no</span>
+                <ConditionLanguageField
+                  value={language}
+                  label={what}
+                  disabled={disabled}
+                  onChange={(value) => onLanguage(i, value)}
+                />
+                {kindField?.(i, what)}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  aria-label={`Remove ${what}`}
+                  title="Remove"
+                  disabled={disabled}
+                  onClick={() => onRemove(i)}
+                >
+                  <X aria-hidden />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Button size="sm" variant="outline" className="h-7 self-start px-2 text-xs" disabled={disabled} onClick={onAdd}>
+        <Plus aria-hidden />
+        Add condition
+      </Button>
+    </div>
   );
 }
 
@@ -226,6 +408,7 @@ function ProfileRows({
   disabled: boolean;
   onChange: Update<Profile_Serialize>;
 }) {
+  const [openSlots, setSlotOpen] = useOpenSlots();
   return (
     <>
       <SettingRow
@@ -244,42 +427,66 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count)."
         stacked
       >
         <ol className="flex flex-col gap-1">
           {profile.audio.map((slot, slotIndex) => {
             const label = `audio slot ${slotIndex + 1} of ${name}`;
+            const key = `${audioGroup}-${slotIndex}`;
+            const open = openSlots.includes(key);
+            const setConditions = (conditions: typeof slot.conditions) =>
+              onChange((p) => ({ ...p, audio: replaceAt(p.audio, slotIndex, { ...slot, conditions }) }));
             return (
-              <li key={slotIndex} className="flex flex-wrap items-center gap-2">
-                <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{slotIndex + 1}.</span>
-                <SlotLanguage
-                  value={slot.language}
-                  label={label}
-                  disabled={disabled}
-                  onChange={(language) =>
-                    onChange((p) => ({ ...p, audio: replaceAt(p.audio, slotIndex, { ...slot, language }) }))
-                  }
-                />
-                <DefaultBox
-                  checked={slot.default}
-                  label={label}
-                  disabled={disabled}
-                  onChange={(checked) =>
-                    onChange((p) => ({ ...p, audio: withDefaultSlot(p.audio, slotIndex, checked) }))
-                  }
-                />
-                <span className="ml-auto">
-                  <ItemActions
-                    group={audioGroup}
-                    index={slotIndex}
-                    count={profile.audio.length}
+              <li key={slotIndex} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{slotIndex + 1}.</span>
+                  <SlotLanguage
+                    value={slot.language}
                     label={label}
                     disabled={disabled}
-                    onMove={(delta) => onChange((p) => ({ ...p, audio: moveItem(p.audio, slotIndex, delta) }))}
-                    onRemove={() => onChange((p) => ({ ...p, audio: removeAt(p.audio, slotIndex) }))}
+                    onChange={(language) =>
+                      onChange((p) => ({ ...p, audio: replaceAt(p.audio, slotIndex, { ...slot, language }) }))
+                    }
                   />
-                </span>
+                  <DefaultBox
+                    checked={slot.default}
+                    label={label}
+                    disabled={disabled}
+                    onChange={(checked) =>
+                      onChange((p) => ({ ...p, audio: withDefaultSlot(p.audio, slotIndex, checked) }))
+                    }
+                  />
+                  <ConditionsButton
+                    texts={slot.conditions.map((c) => conditionText(c, slot.language))}
+                    label={label}
+                    open={open}
+                    controls={`${key}-conditions`}
+                    onToggle={() => setSlotOpen(key, !open)}
+                  />
+                  <span className="ml-auto">
+                    <ItemActions
+                      group={audioGroup}
+                      index={slotIndex}
+                      count={profile.audio.length}
+                      label={label}
+                      disabled={disabled}
+                      onMove={(delta) => onChange((p) => ({ ...p, audio: moveItem(p.audio, slotIndex, delta) }))}
+                      onRemove={() => onChange((p) => ({ ...p, audio: removeAt(p.audio, slotIndex) }))}
+                    />
+                  </span>
+                </div>
+                {open && (
+                  <SlotConditions
+                    id={`${key}-conditions`}
+                    label={label}
+                    languages={slot.conditions.map((c) => c.language)}
+                    disabled={disabled}
+                    onLanguage={(i, language) => setConditions(replaceAt(slot.conditions, i, { language }))}
+                    onRemove={(i) => setConditions(removeAt(slot.conditions, i))}
+                    onAdd={() => setConditions([...slot.conditions, newAudioCondition()])}
+                  />
+                )}
               </li>
             );
           })}
@@ -297,86 +504,114 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. An SDH slot set to Only without Full keeps its subtitles only when the file keeps no Full subtitle in that language."
+        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name; an SDH slot starts with “no Full” in its own language."
         stacked
       >
         <ol className="flex flex-col gap-1">
           {profile.subtitles.map((slot, slotIndex) => {
             const label = `subtitle slot ${slotIndex + 1} of ${name}`;
+            const key = `${subtitleGroup}-${slotIndex}`;
+            const open = openSlots.includes(key);
+            const setConditions = (conditions: typeof slot.conditions) =>
+              onChange((p) => ({ ...p, subtitles: replaceAt(p.subtitles, slotIndex, { ...slot, conditions }) }));
             return (
-              <li key={slotIndex} className="flex flex-wrap items-center gap-2">
-                <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{slotIndex + 1}.</span>
-                <SlotLanguage
-                  value={slot.language}
-                  label={label}
-                  disabled={disabled}
-                  onChange={(language) =>
-                    onChange((p) => ({ ...p, subtitles: replaceAt(p.subtitles, slotIndex, { ...slot, language }) }))
-                  }
-                />
-                <select
-                  aria-label={`${label}: kind`}
-                  className={FIELD}
-                  disabled={disabled}
-                  value={slot.kind}
-                  onChange={(event) =>
-                    onChange((p) => ({
-                      ...p,
-                      subtitles: replaceAt(p.subtitles, slotIndex, withSubtitleKind(slot, event.target.value as SubtitleKind)),
-                    }))
-                  }
-                >
-                  {SUBTITLE_KINDS.map((kind) => (
-                    <option key={kind.value} value={kind.value}>
-                      {kind.label}
-                    </option>
-                  ))}
-                </select>
-                <DefaultBox
-                  checked={slot.default}
-                  label={label}
-                  disabled={disabled}
-                  onChange={(checked) =>
-                    onChange((p) => ({ ...p, subtitles: withDefaultSlot(p.subtitles, slotIndex, checked) }))
-                  }
-                />
-                {slot.kind === "sdh" && (
-                  <label
-                    className="flex shrink-0 items-center gap-1.5 text-xs"
-                    title="Keep these SDH subtitles only when the file keeps no Full subtitle in this language"
-                  >
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      aria-label={`${label}: only without Full`}
-                      checked={slot.onlyWithoutFull}
-                      disabled={disabled}
-                      onChange={(event) =>
-                        onChange((p) => ({
-                          ...p,
-                          subtitles: replaceAt(p.subtitles, slotIndex, {
-                            ...slot,
-                            onlyWithoutFull: event.target.checked,
-                          }),
-                        }))
-                      }
-                    />
-                    Only without Full
-                  </label>
-                )}
-                <span className="ml-auto">
-                  <ItemActions
-                    group={subtitleGroup}
-                    index={slotIndex}
-                    count={profile.subtitles.length}
+              <li key={slotIndex} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{slotIndex + 1}.</span>
+                  <SlotLanguage
+                    value={slot.language}
                     label={label}
                     disabled={disabled}
-                    onMove={(delta) =>
-                      onChange((p) => ({ ...p, subtitles: moveItem(p.subtitles, slotIndex, delta) }))
+                    onChange={(language) =>
+                      onChange((p) => ({ ...p, subtitles: replaceAt(p.subtitles, slotIndex, { ...slot, language }) }))
                     }
-                    onRemove={() => onChange((p) => ({ ...p, subtitles: removeAt(p.subtitles, slotIndex) }))}
                   />
-                </span>
+                  <select
+                    aria-label={`${label}: kind`}
+                    className={FIELD}
+                    disabled={disabled}
+                    value={slot.kind}
+                    onChange={(event) =>
+                      onChange((p) => ({
+                        ...p,
+                        subtitles: replaceAt(
+                          p.subtitles,
+                          slotIndex,
+                          withSubtitleKind(slot, event.target.value as SubtitleKind),
+                        ),
+                      }))
+                    }
+                  >
+                    {SUBTITLE_KINDS.map((kind) => (
+                      <option key={kind.value} value={kind.value}>
+                        {kind.label}
+                      </option>
+                    ))}
+                  </select>
+                  <DefaultBox
+                    checked={slot.default}
+                    label={label}
+                    disabled={disabled}
+                    onChange={(checked) =>
+                      onChange((p) => ({ ...p, subtitles: withDefaultSlot(p.subtitles, slotIndex, checked) }))
+                    }
+                  />
+                  <ConditionsButton
+                    texts={slot.conditions.map((c) => conditionText(c, slot.language))}
+                    label={label}
+                    open={open}
+                    controls={`${key}-conditions`}
+                    onToggle={() => setSlotOpen(key, !open)}
+                  />
+                  <span className="ml-auto">
+                    <ItemActions
+                      group={subtitleGroup}
+                      index={slotIndex}
+                      count={profile.subtitles.length}
+                      label={label}
+                      disabled={disabled}
+                      onMove={(delta) =>
+                        onChange((p) => ({ ...p, subtitles: moveItem(p.subtitles, slotIndex, delta) }))
+                      }
+                      onRemove={() => onChange((p) => ({ ...p, subtitles: removeAt(p.subtitles, slotIndex) }))}
+                    />
+                  </span>
+                </div>
+                {open && (
+                  <SlotConditions
+                    id={`${key}-conditions`}
+                    label={label}
+                    languages={slot.conditions.map((c) => c.language)}
+                    disabled={disabled}
+                    kindField={(i, what) => (
+                      <select
+                        aria-label={`${what}: kind`}
+                        className={FIELD}
+                        disabled={disabled}
+                        value={slot.conditions[i].kind}
+                        onChange={(event) =>
+                          setConditions(
+                            replaceAt(slot.conditions, i, {
+                              ...slot.conditions[i],
+                              kind: event.target.value as ConditionKind,
+                            }),
+                          )
+                        }
+                      >
+                        {CONDITION_KINDS.map((kind) => (
+                          <option key={kind.value} value={kind.value}>
+                            {kind.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    onLanguage={(i, language) =>
+                      setConditions(replaceAt(slot.conditions, i, { ...slot.conditions[i], language }))
+                    }
+                    onRemove={(i) => setConditions(removeAt(slot.conditions, i))}
+                    onAdd={() => setConditions([...slot.conditions, newSubtitleCondition()])}
+                  />
+                )}
               </li>
             );
           })}
