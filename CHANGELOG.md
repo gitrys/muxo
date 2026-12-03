@@ -7,6 +7,11 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Expand all and Collapse all in the list:** right-click a series or season heading to open the
+  series with all its seasons, or to close its seasons so only they show.
+
 ### Fixed
 
 - **Bulk editor columns:** the episode and season columns sit close together right of the track

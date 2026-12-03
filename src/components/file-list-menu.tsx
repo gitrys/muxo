@@ -1,4 +1,16 @@
-import { Captions, FilePen, FolderOpen, Globe, RefreshCw, RotateCcw, Search, Shuffle, Trash2 } from "lucide-react";
+import {
+  Captions,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  FilePen,
+  FolderOpen,
+  Globe,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Shuffle,
+  Trash2,
+} from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
 import type { Work } from "@/lib/work";
 import { Button } from "@/components/ui/button";
@@ -30,6 +42,16 @@ export type FileMenuActions = {
   addSubtitlesToSeason: (seasonId: string) => void;
 };
 
+/** Expands or collapses the series of a heading in the list; an entry that would change nothing is off. */
+export type SeriesTreeActions = {
+  canExpand: boolean;
+  canCollapse: boolean;
+  /** Opens the series and all its seasons. */
+  expand: () => void;
+  /** Closes all its seasons and keeps the series open, so only the seasons show. */
+  collapse: () => void;
+};
+
 /**
  * The entries of the right-click menu for `files` (D52), as in the old app (`queue-row-menu.tsx`):
  * for one file adding a subtitle and showing it in its folder, then for all of them the original
@@ -41,6 +63,7 @@ export function FileListMenu({
   work,
   actions,
   season = null,
+  tree = null,
   asks,
 }: {
   files: LibraryFile_Serialize[];
@@ -50,12 +73,27 @@ export function FileListMenu({
   asks: boolean;
   /** Opened on a season heading (D60). */
   season?: string | null;
+  /** Opened on a series or season heading. */
+  tree?: SeriesTreeActions | null;
 }) {
   const menu = fileMenu(files, work);
   const paths = files.map((f) => f.path);
   const single = menu.single;
   return (
     <ContextMenuContent className="min-w-60">
+      {tree !== null && (
+        <>
+          <ContextMenuItem disabled={!tree.canExpand} onSelect={tree.expand}>
+            <ChevronsUpDown aria-hidden />
+            Expand all
+          </ContextMenuItem>
+          <ContextMenuItem disabled={!tree.canCollapse} onSelect={tree.collapse}>
+            <ChevronsDownUp aria-hidden />
+            Collapse all
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      )}
       {season !== null && (
         <>
           <ContextMenuItem onSelect={() => void afterMenuCloses().then(() => actions.addSubtitlesToSeason(season))}>

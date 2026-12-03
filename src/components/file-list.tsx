@@ -13,16 +13,19 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { FileStatus_Serialize, FileWork_Serialize, LibraryFile_Serialize } from "@/bindings";
-import { FileListMenu, type FileMenuActions } from "@/components/file-list-menu";
+import { FileListMenu, type FileMenuActions, type SeriesTreeActions } from "@/components/file-list-menu";
 import { RemuxStateLine } from "@/components/remux-status";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
 import {
   MOVIES_SECTION,
+  collapseSeasons,
   episodeCode,
+  expandSeries,
   groupFiles,
   matchesQuery,
   seasonLabel,
+  seriesOf,
   visibleOrder,
 } from "@/lib/file-groups";
 import { FILE_FILTERS, filterCounts, matchesFilter, type FileFilter } from "@/lib/file-filter";
@@ -117,6 +120,8 @@ export function FileList({
   const [menuPaths, setMenuPaths] = useState<string[] | null>(null);
   // The season heading the menu was opened on (D60): it offers adding subtitles to its episodes.
   const [menuSeason, setMenuSeason] = useState<string | null>(null);
+  // The section heading the menu was opened on: on a series or season it expands or collapses the series.
+  const [menuGroup, setMenuGroup] = useState<string | null>(null);
 
   // A drop zone for the list or one file. The frame goes where something lands: on a file only
   // when subtitles go to it; videos and folders dropped on a file go into the list, so the list
@@ -249,6 +254,7 @@ export function FileList({
       if (select) choose(path, { ctrl: false, shift: false });
       setMenuPaths(paths);
       setMenuSeason(null);
+      setMenuGroup(null);
       return;
     }
     const group = target.closest<HTMLElement>("[data-group]")?.dataset.group;
@@ -256,12 +262,23 @@ export function FileList({
     if (paths !== undefined && paths.length > 0) {
       setMenuPaths(paths);
       setMenuSeason(group !== undefined && isSeasonId(group) ? group : null);
+      setMenuGroup(group ?? null);
       return;
     }
     // No menu without files; preventDefault also keeps Radix from opening it.
     event.preventDefault();
   }
   const menuFiles = menuPaths === null ? [] : files.filter((f) => menuPaths.includes(f.path));
+  const menuShow = menuGroup === null ? undefined : seriesOf(groups, menuGroup);
+  const menuTree: SeriesTreeActions | null =
+    menuShow === undefined
+      ? null
+      : {
+          canExpand: collapsed.has(menuShow.id) || menuShow.seasons.some((season) => collapsed.has(season.id)),
+          canCollapse: collapsed.has(menuShow.id) || menuShow.seasons.some((season) => !collapsed.has(season.id)),
+          expand: () => setCollapsed((prev) => expandSeries(prev, menuShow)),
+          collapse: () => setCollapsed((prev) => collapseSeasons(prev, menuShow)),
+        };
 
   // A click on empty space in the list gives it the focus (tabIndex -1, not a Tab stop): there
   // Ctrl+A selects every file shown and Esc clears, as on a row, instead of selecting page text.
@@ -490,7 +507,16 @@ export function FileList({
           </div>
         </ContextMenuTrigger>
         {/* A file that left the list while the menu was open gets no actions. */}
-        {menuFiles.length > 0 && <FileListMenu files={menuFiles} work={work} actions={menu} season={menuSeason} asks={confirmRemoval} />}
+        {menuFiles.length > 0 && (
+          <FileListMenu
+            files={menuFiles}
+            work={work}
+            actions={menu}
+            season={menuSeason}
+            tree={menuTree}
+            asks={confirmRemoval}
+          />
+        )}
       </ContextMenu>
 
       {/* Always there with the same height, so nothing in the list moves when it changes (D38). */}

@@ -120,3 +120,24 @@ export function visibleOrder(groups: FileGroups, collapsed: ReadonlySet<string>)
   }
   return order;
 }
+
+/** Opens the series and all its seasons ("Expand all" in the list menu); other sections stay. */
+export function expandSeries(collapsed: ReadonlySet<string>, show: SeriesGroup): ReadonlySet<string> {
+  const next = new Set(collapsed);
+  next.delete(show.id);
+  for (const season of show.seasons) next.delete(season.id);
+  return next;
+}
+
+/** Closes all seasons of the series and leaves it open, so its seasons show ("Collapse all"). */
+export function collapseSeasons(collapsed: ReadonlySet<string>, show: SeriesGroup): ReadonlySet<string> {
+  const next = new Set(collapsed);
+  next.delete(show.id);
+  for (const season of show.seasons) next.add(season.id);
+  return next;
+}
+
+/** The series a section id belongs to: the series itself or the series of a season. */
+export function seriesOf(groups: FileGroups, id: string): SeriesGroup | undefined {
+  return groups.series.find((show) => show.id === id || show.seasons.some((season) => season.id === id));
+}

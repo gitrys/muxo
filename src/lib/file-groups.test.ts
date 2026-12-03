@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryFile_Serialize, SeriesInfo_Serialize } from "@/bindings";
-import { episodeCode, groupFiles, matchesQuery, seasonLabel, visibleOrder } from "./file-groups";
+import {
+  collapseSeasons,
+  episodeCode,
+  expandSeries,
+  groupFiles,
+  matchesQuery,
+  seasonLabel,
+  seriesOf,
+  visibleOrder,
+} from "./file-groups";
 
 function file(name: string, series: SeriesInfo_Serialize | null = null): LibraryFile_Serialize {
   return {
@@ -75,6 +84,29 @@ describe("groupFiles", () => {
       "/media/Show S00E01.mkv",
       "/media/show.s02e01.mkv",
     ]);
+  });
+
+  it("expands a series with all its seasons and leaves other sections alone", () => {
+    const show = groups.series[1]!;
+    const other = groups.series[0]!;
+    const before = new Set(["movies", show.id, show.seasons[0]!.id, show.seasons[2]!.id, other.seasons[0]!.id]);
+    const after = expandSeries(before, show);
+    expect([...after].sort()).toEqual(["movies", other.seasons[0]!.id].sort());
+    expect(before.has(show.id)).toBe(true);
+  });
+
+  it("collapses all seasons of a series and keeps the series open", () => {
+    const show = groups.series[1]!;
+    const after = collapseSeasons(new Set([show.id, "movies"]), show);
+    expect([...after].sort()).toEqual(["movies", ...show.seasons.map((s) => s.id)].sort());
+    expect(visibleOrder(groups, after)).toEqual(["/media/Another 1x01.mkv"]);
+  });
+
+  it("finds the series of a series or season heading", () => {
+    const show = groups.series[1]!;
+    expect(seriesOf(groups, show.id)).toBe(show);
+    expect(seriesOf(groups, show.seasons[1]!.id)).toBe(show);
+    expect(seriesOf(groups, "movies")).toBeUndefined();
   });
 });
 
