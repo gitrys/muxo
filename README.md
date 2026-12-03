@@ -1,12 +1,27 @@
 # Muxo
 
+[![Latest release](https://img.shields.io/github/v/release/gitrys/muxo)](https://github.com/gitrys/muxo/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/gitrys/muxo/total)](https://github.com/gitrys/muxo/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/github/license/gitrys/muxo)](LICENSE)
+![Platform: Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational)
+![Built with Tauri 2, Rust and React](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-orange)
+![Vibe-coded with Claude Code](https://img.shields.io/badge/vibe--coded-Claude%20Code-blueviolet)
+[![Stars](https://img.shields.io/github/stars/gitrys/muxo)](https://github.com/gitrys/muxo/stargazers)
+
 Muxo is a desktop app for Windows and Linux (Wayland) that cleans up the tracks of MKV files.
 It reads whole folders, suggests per file which audio and subtitle tracks to keep, in which order
 and with which flags, and then writes the result with MKVToolNix: a full remux with `mkvmerge`,
 or a quick in-place edit of the header with `mkvpropedit`.
 
-> **Status:** early, version 0.1. Muxo is used daily on Windows by its author. Linux has only been
+![Muxo with a film open: the suggested tracks with their order, flags and names](docs/images/main.png)
+
+> **Status:** early (0.x). Muxo is used daily on Windows by its author. Linux has only been
 > tested under WSL2 (WSLg, Wayland), not yet on a real Linux desktop.
+
+> **Vibe-coded:** Muxo is written almost entirely by an AI coding assistant (Claude Code), directed
+> and tested by its author. Every change runs through automated checks (Rust and TypeScript tests,
+> Clippy, ESLint), and the reasons behind it are recorded in [`docs/decisions.md`](docs/decisions.md).
+> Muxo is still young: keep a backup of files you care about.
 
 ## Download
 
@@ -24,21 +39,37 @@ Linux: build from source (see below).
 - **Folders and files:** add by dialog or drag and drop, all video formats `mkvmerge` reads; films
   and series grouped, search, multi-select, exclusions by folder or file name. A folder sidebar with
   favourites, watched folders, "new since last visit" and ZIP/RAR/7z archives.
+- **Seasons and series:** a season or series opens on the right with all its episodes; the bulk
+  editor keeps or removes a track in every episode, one episode or one season at once.
 - **Track analysis** with `mkvmerge -J` and `ffprobe`, several files in parallel.
 - **Suggestions by rules:** free language profiles (any number of languages, each with its own
   order of audio and subtitle kinds), keep/remove, order, flags (default, forced, hearing impaired,
   commentary, original) and track names from templates. Every suggestion can be overridden per track.
+  SDH subtitles can be kept only when there is no full subtitle in the same language.
 - **Original language from TMDB:** films and series are matched by name and year, the match can be
   corrected by hand. Without a key Muxo works with the languages in the files.
 - **Remux and quick edit** as background jobs with progress, cancel and retry; they survive a restart.
+  Remuxed files are named by a template from the TMDB title ("Das Boot (1981).mkv",
+  "Series - S01E03.mkv"), and Muxo reads each new file back to check it matches the plan.
 - **External subtitles:** add SRT files to a remux, from disk, from archives, per season, or found
   online via SubDL.
-- **Subtitles tab:** an editor for single subtitles with an mpv preview, and timing sync with
-  alass, ffsubsync or autosubsync.
-- **Tools:** Muxo finds MKVToolNix, ffmpeg, mpv, alass and 7-Zip, shows their versions and, on
-  Windows, downloads and installs MKVToolNix and ffmpeg itself (with checksum, backup and
-  rollback); alass and the Python sync engines it installs on both systems. On Linux it shows the
-  package to install for the rest.
+- **Subtitles tab:** an editor for single subtitles with an mpv preview, removing hearing-impaired
+  text (also for subtitle files without a video), and timing sync with LAPSE, alass, ffsubsync or
+  autosubsync.
+- **Tools:** Muxo finds MKVToolNix, ffmpeg, mpv, LAPSE, alass and 7-Zip, shows their versions and,
+  on Windows, downloads and installs MKVToolNix, ffmpeg and mpv itself (with checksum, backup and
+  rollback); LAPSE, alass and the Python sync engines it installs on both systems. On Linux it shows
+  the package to install for the rest.
+
+## Screenshots
+
+The screenshots show generated demo files (test pattern, test tones, made-up subtitles).
+
+| | |
+|---|---|
+| **A season with all its episodes**<br>![Season view with one episode open](docs/images/season.png) | **Bulk editor**: one track kept or removed in every episode<br>![Bulk editor matrix of tracks and episodes](docs/images/bulk-editor.png) |
+| **Subtitle sync** with LAPSE<br>![Subtitles tab with the LAPSE sync panel](docs/images/subtitle-sync.png) | **Visual sync** with mpv inside Muxo<br>![Visual sync with two scenes set in the embedded mpv](docs/images/visual-sync.png) |
+| **Language profiles** with their own order of kinds<br>![Settings, profiles](docs/images/profiles.png) | **Light and dark**, colour schemes, corners and zoom<br>![Appearance settings, dark top left and light bottom right](docs/images/theme.png) |
 
 ## Requirements
 
@@ -46,7 +77,8 @@ Linux: build from source (see below).
 |---|---|---|---|
 | [MKVToolNix](https://mkvtoolnix.download/) | reading tracks, remux, quick edit | installed by Muxo | `sudo apt install mkvtoolnix` |
 | [ffmpeg](https://ffmpeg.org/) | `ffprobe` analysis; `ffmpeg` for subtitle sync | installed by Muxo | `sudo apt install ffmpeg` |
-| [mpv](https://mpv.io/) | preview (optional) | install or set its folder | package manager |
+| [mpv](https://mpv.io/) | preview (optional) | installed by Muxo | package manager |
+| [LAPSE](https://github.com/Schwponaco-org/lapse) | subtitle sync, the default engine (optional) | installed by Muxo | installed by Muxo |
 | [alass](https://github.com/kaegi/alass) | subtitle sync (optional) | installed by Muxo | installed by Muxo |
 | Python with ffsubsync / autosubsync | subtitle sync (optional) | installed by Muxo | installed by Muxo |
 | [7-Zip](https://www.7-zip.org/) | RAR and 7z archives (optional) | install or set its folder | package manager |
@@ -72,7 +104,7 @@ Prerequisites: [Rust](https://rustup.rs/) (stable, edition 2024), Node.js with n
 ```sh
 npm install
 npm run tauri dev      # development build with hot reload
-npm run tauri build    # release build with installer
+npm run tauri build -- --no-bundle   # release build: target/release/muxo.exe, portable, no installer
 ```
 
 Checks:
