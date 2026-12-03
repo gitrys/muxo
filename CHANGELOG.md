@@ -12,6 +12,12 @@ new features, a new patch version (0.1.1) only fixes.
 - **Flags in the bulk editor:** open a row to set Default or Original for a track in every episode,
   one season or one episode at once, for example German audio as default in a whole series.
 
+### Fixed
+
+- **Batch progress:** a remux of many files counted up ("1 of 24", "2 of 24" …) and its percentage
+  rose steadily; before, each finished file dropped out of the batch ("1 of 23") and the percentage
+  started again at 0.
+
 ## [0.4.0] – 2026-12-03
 
 ### Added

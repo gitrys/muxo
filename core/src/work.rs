@@ -81,7 +81,7 @@ pub struct WorkFile {
     pub work: FileWork,
 }
 
-/// The remux jobs that run now as one batch: those added since the oldest queued or running one.
+/// The remux jobs that run now as one batch: those added since it began (see `remux_batch`).
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemuxBatch {
@@ -472,15 +472,29 @@ pub fn taskbar_percent(batch: Option<&RemuxBatch>) -> Option<u64> {
     batch.map(|batch| (batch.progress.clamp(0.0, 1.0) * 100.0).round() as u64)
 }
 
-/// The remux batch running now; `None` when no remux waits or runs.
+/// The remux batch running now; `None` when no remux waits or runs. It begins with the oldest
+/// queued or running remux and reaches back over each remux that ended after it began: that one
+/// ran alongside, so the batch began with it. Jobs are added one by one with their own times, so
+/// without this a batch of 24 dropped each file once it was done ("1 of 23", D125 addendum). A
+/// batch that ended before is no part of it. An ended job is not changed any more, so its
+/// `updated_at` is when it ended.
 fn remux_batch(jobs: &[Job]) -> Option<RemuxBatch> {
     let mut remuxes: Vec<&Job> = jobs.iter().filter(|j| j.kind == remux::JOB_KIND).collect();
     remuxes.sort_by_key(|job| std::cmp::Reverse(job.id));
-    let since = remuxes
+    let mut since = remuxes
         .iter()
         .filter(|job| is_active(job))
         .map(|job| job.created_at)
         .reduce(f64::min)?;
+    // `since` only goes back, so this ends.
+    while let Some(earlier) = remuxes
+        .iter()
+        .filter(|job| !is_active(job) && job.created_at < since && job.updated_at >= since)
+        .map(|job| job.created_at)
+        .reduce(f64::min)
+    {
+        since = earlier;
+    }
     let batch: Vec<&Job> = remuxes
         .into_iter()
         .filter(|job| job.created_at >= since)
@@ -741,7 +755,8 @@ mod tests {
             job(3, "a", JobState::Succeeded),
             job(1, "old", JobState::Succeeded),
         ];
-        // Job 3 ended inside the batch only if it was added after the oldest active job (4).
+        // Jobs 3 and 1 ended (at 3 and 1) before the oldest active job (4) was added: an earlier
+        // batch.
         let batch = work_view(&jobs, &[]).batch.unwrap();
         assert_eq!(batch.total, 2);
         assert_eq!(batch.ended, 0);
@@ -767,6 +782,48 @@ mod tests {
             work_view(&[quick(1, "a", JobState::Running)], &[]).batch,
             None
         );
+    }
+
+    #[test]
+    fn the_batch_keeps_its_ended_jobs_although_each_was_added_at_its_own_time() {
+        // One remux of three files, added at 1, 2 and 3 ms; the first ended at 10, the second runs.
+        let mut first = job(1, "a", JobState::Succeeded);
+        first.updated_at = 10.0;
+        let mut second = job(2, "b", JobState::Running);
+        second.progress = Some(0.5);
+        let batch = work_view(&[job(3, "c", JobState::Queued), second, first.clone()], &[])
+            .batch
+            .unwrap();
+        assert_eq!((batch.ended, batch.total), (1, 3));
+        assert!((batch.progress - 0.5).abs() < 1e-9);
+        assert_eq!(batch.ids, vec![3, 2, 1]);
+        assert_eq!(batch.active, vec![3, 2]);
+
+        // The second ends too: two of three, and the progress goes on instead of starting again.
+        let mut second = job(2, "b", JobState::Failed);
+        second.updated_at = 20.0;
+        let mut third = job(3, "c", JobState::Running);
+        third.progress = Some(0.0);
+        let batch = work_view(&[third, second, first], &[]).batch.unwrap();
+        assert_eq!((batch.ended, batch.total), (2, 3));
+        assert!((batch.progress - 2.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_batch_reaches_back_over_jobs_that_ran_alongside_but_not_further() {
+        // "old" ended at 1.5, before "x" was added at 2; "x" ended at 7.5, after "b" was added at
+        // 7; "b" ended at 9, after "c" (running) was added at 8.
+        let mut old = job(1, "old", JobState::Succeeded);
+        old.updated_at = 1.5;
+        let mut x = job(2, "x", JobState::Cancelled);
+        x.updated_at = 7.5;
+        let mut b = job(7, "b", JobState::Succeeded);
+        b.updated_at = 9.0;
+        let batch = work_view(&[job(8, "c", JobState::Running), b, x, old], &[])
+            .batch
+            .unwrap();
+        assert_eq!(batch.ids, vec![8, 7, 2]);
+        assert_eq!((batch.ended, batch.total), (2, 3));
     }
 
     #[test]
