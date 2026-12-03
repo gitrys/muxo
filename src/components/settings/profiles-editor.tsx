@@ -21,6 +21,7 @@ import {
   removeAt,
   replaceAt,
   withDefaultSlot,
+  withSubtitleKind,
 } from "@/lib/rule-draft";
 import { profileAnchor } from "@/lib/reason-source";
 import { cn } from "@/lib/utils";
@@ -296,7 +297,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none."
+        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. An SDH slot set to Only without Full keeps its subtitles only when the file keeps no Full subtitle in that language."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -321,7 +322,7 @@ function ProfileRows({
                   onChange={(event) =>
                     onChange((p) => ({
                       ...p,
-                      subtitles: replaceAt(p.subtitles, slotIndex, { ...slot, kind: event.target.value as SubtitleKind }),
+                      subtitles: replaceAt(p.subtitles, slotIndex, withSubtitleKind(slot, event.target.value as SubtitleKind)),
                     }))
                   }
                 >
@@ -339,6 +340,30 @@ function ProfileRows({
                     onChange((p) => ({ ...p, subtitles: withDefaultSlot(p.subtitles, slotIndex, checked) }))
                   }
                 />
+                {slot.kind === "sdh" && (
+                  <label
+                    className="flex shrink-0 items-center gap-1.5 text-xs"
+                    title="Keep these SDH subtitles only when the file keeps no Full subtitle in this language"
+                  >
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      aria-label={`${label}: only without Full`}
+                      checked={slot.onlyWithoutFull}
+                      disabled={disabled}
+                      onChange={(event) =>
+                        onChange((p) => ({
+                          ...p,
+                          subtitles: replaceAt(p.subtitles, slotIndex, {
+                            ...slot,
+                            onlyWithoutFull: event.target.checked,
+                          }),
+                        }))
+                      }
+                    />
+                    Only without Full
+                  </label>
+                )}
                 <span className="ml-auto">
                   <ItemActions
                     group={subtitleGroup}

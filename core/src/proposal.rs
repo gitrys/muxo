@@ -536,7 +536,7 @@ pub fn propose_with(
                     TrackKind::Video | TrackKind::Other => None,
                 };
             }
-            decide_keep(&infos, profile, profile_source, rules)
+            decide_keep(&infos, profile, profile_source, rules, original.as_ref())
         }
         // Without a profile the tracks stay as they are, apart from the user's changes.
         None => infos
@@ -1606,13 +1606,15 @@ fn describe(info: &Info<'_>) -> String {
 }
 
 /// Per track: kept or not, and why ("Kept: …" / "Removed: …"). The user's choice wins; then
-/// subtitles for a dub go, then slots decide, then duplicate formats go (D25).
+/// subtitles for a dub go, then slots decide, then duplicate formats go (D25), then SDH beside a
+/// Full subtitle on slots that say so (D129).
 /// `source` is the profile's link (D54), `None` only if it is not in `rules`.
 fn decide_keep(
     infos: &[Info<'_>],
     profile: &Profile,
     source: Option<ReasonSource>,
     rules: &RuleSet,
+    original: Option<&LanguageTag>,
 ) -> Vec<Keep> {
     let by_profile = |text: String| Why { text, source };
     let remove_unlisted = rules.remove_unlisted;
@@ -1676,6 +1678,7 @@ fn decide_keep(
         .collect();
 
     remove_duplicate_formats(infos, &mut keep, &rules.subtitle_duplicates);
+    remove_sdh_beside_full(infos, &mut keep, profile, source, original);
 
     // Never remove every audio track by rule: keep the best one the user left to the rules (most
     // channels, then file order). Removing all of them by hand stays possible.
@@ -1700,6 +1703,81 @@ fn decide_keep(
         }
     }
     keep
+}
+
+/// SDH kept by a slot that takes it only without Full (D129) goes when the file keeps a Full
+/// subtitle in a language the slot covers; otherwise its reason says that none is kept. A Full
+/// track counts when it is kept, by the rules or by hand, or is a subtitle file the user added
+/// (which stays anyway). Tracks the user kept by hand are left alone.
+fn remove_sdh_beside_full(
+    infos: &[Info<'_>],
+    keep: &mut [Keep],
+    profile: &Profile,
+    source: Option<ReasonSource>,
+    original: Option<&LanguageTag>,
+) {
+    let full_kept: Vec<usize> = (0..infos.len())
+        .filter(|&j| {
+            let info = &infos[j];
+            info.track.kind == TrackKind::Subtitles
+                && matches!(info.subtitle_kind, Some((SubtitleKind::Full, _)))
+                && (keep[j].keep || !info.track.is_own())
+        })
+        .collect();
+    for (i, info) in infos.iter().enumerate() {
+        if info.track.kind != TrackKind::Subtitles || !keep[i].keep || keep[i].manual {
+            continue;
+        }
+        let Some((slot_index, _, label)) = &info.slot else {
+            continue;
+        };
+        let Some(slot) = profile.subtitles.get(*slot_index) else {
+            continue;
+        };
+        if !slot.only_without_full {
+            continue;
+        }
+        let Some(covered) = resolve(&slot.language, original) else {
+            continue;
+        };
+        let slot_text = format!("slot {} of {}", slot_index + 1, profile.name);
+        let full = full_kept.iter().copied().find(|&j| {
+            infos[j]
+                .language
+                .as_ref()
+                .is_some_and(|l| covered.covers(l))
+        });
+        keep[i] = match full {
+            Some(j) => {
+                let language = infos[j]
+                    .language
+                    .as_ref()
+                    .map(LanguageTag::to_string)
+                    .unwrap_or_default();
+                Keep::rule(
+                    false,
+                    Why {
+                        text: format!(
+                            "Removed: Full {language} (track {}) is kept; {slot_text} takes \
+                             {label} only without it",
+                            infos[j].track.id
+                        ),
+                        source,
+                    },
+                )
+            }
+            None => Keep::rule(
+                true,
+                Why {
+                    text: format!(
+                        "Kept: {slot_text} ({label}), no Full {} is kept",
+                        slot_language(&slot.language, original)
+                    ),
+                    source,
+                },
+            ),
+        };
+    }
 }
 
 /// Of the subtitles the rules keep with the same proposed name and language, only one stays: the
@@ -3303,7 +3381,8 @@ mod tests {
             with_cues(sub(5, "en", "English"), 42, "HDMV PGS"),
             sub(6, "", "Deutsch"),
         ];
-        let p = propose_default(&tracks);
+        // English SDH stays beside the Full track 4 only without D129's option.
+        let p = propose(&tracks, &rules_keeping_sdh());
         let keywords = Some(ReasonSource::SubtitleKeywords);
         assert_eq!(get(&p, 2).subtitle_kind_source, keywords);
         assert_eq!(get(&p, 2).hearing_impaired.source, keywords);
@@ -3389,5 +3468,115 @@ mod tests {
 
         let p = propose_edited(&tracks, &[(1000, TrackChange::Keep(Some(false)))]);
         assert!(get(&p, 1000).keep, "only removing the file takes it away");
+    }
+
+    // --- SDH only without Full (D129) -------------------------------------------------------------
+
+    /// English original keeps subtitles of these kinds: en SDH is slot 4.
+    fn english(subs: Vec<Track>) -> Vec<Track> {
+        let mut tracks = vec![video(), original_audio(1, "en")];
+        tracks.extend(subs);
+        tracks
+    }
+
+    #[test]
+    fn sdh_goes_beside_a_kept_full_subtitle_in_its_language() {
+        let tracks = english(vec![
+            sub(2, "en-US", "English SDH"),
+            sub(3, "en-GB", "English"),
+            sub(4, "de", "Deutsch SDH"),
+        ]);
+        let p = propose_default(&tracks);
+        let sdh = get(&p, 2);
+        assert!(!sdh.keep);
+        assert_eq!(
+            sdh.keep_reason,
+            "Removed: Full en-GB (track 3) is kept; slot 4 of English original takes SDH en only \
+             without it"
+        );
+        assert_eq!(sdh.keep_source, Some(ReasonSource::Profile { index: 0 }));
+        assert!(get(&p, 3).keep);
+        // German has no Full track, so its SDH stays and says why.
+        let german = get(&p, 4);
+        assert!(german.keep);
+        assert!(
+            german.keep_reason.ends_with("no Full de is kept"),
+            "{}",
+            german.keep_reason
+        );
+    }
+
+    #[test]
+    fn sdh_stays_without_full_or_when_full_is_removed_by_hand() {
+        let alone = propose_default(&english(vec![sub(2, "en", "English SDH")]));
+        assert!(get(&alone, 2).keep, "{}", get(&alone, 2).keep_reason);
+
+        let tracks = english(vec![sub(2, "en", "English SDH"), sub(3, "en", "English")]);
+        let p = propose_edited(&tracks, &[(3, TrackChange::Keep(Some(false)))]);
+        assert!(!get(&p, 3).keep);
+        assert!(get(&p, 2).keep, "{}", get(&p, 2).keep_reason);
+    }
+
+    #[test]
+    fn sdh_kept_by_hand_stays_beside_full() {
+        let tracks = english(vec![sub(2, "en", "English SDH"), sub(3, "en", "English")]);
+        let p = propose_edited(&tracks, &[(2, TrackChange::Keep(Some(true)))]);
+        assert!(get(&p, 2).keep);
+        assert_eq!(get(&p, 2).keep_reason, "Kept: set by you");
+    }
+
+    #[test]
+    fn forced_subtitles_do_not_count_as_full() {
+        let mut forced = sub(3, "en", "English");
+        forced.flags.forced = true;
+        let p = propose_default(&english(vec![sub(2, "en", "English SDH"), forced]));
+        assert!(get(&p, 3).keep);
+        assert!(get(&p, 2).keep, "{}", get(&p, 2).keep_reason);
+    }
+
+    #[test]
+    fn an_added_full_subtitle_file_counts_as_kept() {
+        let p = propose_default(&english(vec![
+            sub(2, "en", "English SDH"),
+            added(1000, "en", "English"),
+        ]));
+        assert!(get(&p, 1000).keep);
+        assert!(!get(&p, 2).keep, "{}", get(&p, 2).keep_reason);
+    }
+
+    /// The default rules with every SDH slot keeping its tracks beside Full, as before D129.
+    fn rules_keeping_sdh() -> RuleSet {
+        let mut rules = RuleSet::default();
+        for slot in rules.profiles.iter_mut().flat_map(|p| &mut p.subtitles) {
+            slot.only_without_full = false;
+        }
+        rules
+    }
+
+    #[test]
+    fn without_the_option_sdh_stays_beside_full() {
+        let tracks = english(vec![sub(2, "en", "English SDH"), sub(3, "en", "English")]);
+        let p = propose(&tracks, &rules_keeping_sdh());
+        assert!(get(&p, 2).keep);
+        assert!(get(&p, 3).keep);
+    }
+
+    #[test]
+    fn a_removed_sdh_track_does_not_become_the_default() {
+        let mut rules = RuleSet::default();
+        let subtitles = &mut rules.profiles[0].subtitles;
+        assert_eq!(subtitles[3].kind, SubtitleKind::Sdh);
+        for slot in subtitles.iter_mut() {
+            slot.default = false;
+        }
+        subtitles[3].default = true;
+        let tracks = english(vec![sub(2, "en", "English SDH"), sub(3, "en", "English")]);
+        let p = propose(&tracks, &rules);
+        assert!(!get(&p, 2).keep);
+        assert!(!get(&p, 2).default.value);
+        assert!(
+            !get(&p, 3).default.value,
+            "Full en is not on the default slot"
+        );
     }
 }

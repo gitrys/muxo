@@ -4,7 +4,7 @@ import type {
   Profile_Serialize,
   RuleSet_Serialize,
   SubtitleKind,
-  SubtitleSlot,
+  SubtitleSlot_Serialize,
   VideoNaming,
 } from "@/bindings";
 
@@ -154,8 +154,16 @@ export function newAudioSlot(): AudioSlot {
   return { language: "original", default: false };
 }
 
-export function newSubtitleSlot(): SubtitleSlot {
-  return { language: "original", kind: "full", default: false };
+export function newSubtitleSlot(): SubtitleSlot_Serialize {
+  return { language: "original", kind: "full", default: false, onlyWithoutFull: false };
+}
+
+/**
+ * The slot with another kind. "Only without Full" belongs to SDH (D129): it comes on with SDH, as
+ * in the default profiles, and goes with any other kind.
+ */
+export function withSubtitleKind(slot: SubtitleSlot_Serialize, kind: SubtitleKind): SubtitleSlot_Serialize {
+  return { ...slot, kind, onlyWithoutFull: kind === "sdh" };
 }
 
 /** The code of a slot's language; `null` for "the original language". */

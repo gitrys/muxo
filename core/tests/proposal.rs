@@ -158,9 +158,10 @@ fn real_world_titles_get_their_kinds() {
             Some(Full)
         ]
     );
-    // English profile: Forced en, Forced de, SDH en, SDH de, Full en; Spanish goes.
-    assert_eq!(kept(&p), [0, 1, 4, 5, 3, 6, 2]);
-    assert_eq!(removed(&p), [7]);
+    // English profile: Forced en, Forced de, SDH de, Full en; Spanish goes, and SDH en goes
+    // beside the kept Full en (D129). German has no Full track, so its SDH stays.
+    assert_eq!(kept(&p), [0, 1, 4, 5, 6, 2]);
+    assert_eq!(removed(&p), [3, 7]);
     assert_eq!(defaults(&p), [0, 1, 4]);
 }
 
@@ -208,16 +209,19 @@ fn profiles_tell_language_variants_apart() {
                     language: LanguageRef::Code(tag("pt-BR")),
                     kind: SubtitleKind::Full,
                     default: false,
+                    only_without_full: false,
                 },
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("de")),
                     kind: SubtitleKind::Full,
                     default: false,
+                    only_without_full: false,
                 },
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("zh-Hant")),
                     kind: SubtitleKind::Full,
                     default: false,
+                    only_without_full: false,
                 },
             ],
         }],

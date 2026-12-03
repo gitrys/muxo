@@ -2424,7 +2424,7 @@ export type Profile_Deserialize = {
 	originalLanguages: LanguageTag[],
 	/**  In the order the tracks are proposed. */
 	audio: AudioSlot[],
-	subtitles: SubtitleSlot[],
+	subtitles: SubtitleSlot_Deserialize[],
 };
 
 /**  Which tracks to keep, in which order, for files of certain original languages. */
@@ -2442,7 +2442,7 @@ export type Profile_Serialize = {
 	originalLanguages: LanguageTag[],
 	/**  In the order the tracks are proposed. */
 	audio: AudioSlot[],
-	subtitles: SubtitleSlot[],
+	subtitles: SubtitleSlot_Serialize[],
 };
 
 export type ProgramState = ProgramState_Serialize | ProgramState_Deserialize;
@@ -3340,7 +3340,9 @@ export type SubtitleLanguage = {
 	forced: boolean,
 };
 
-export type SubtitleSlot = {
+export type SubtitleSlot = SubtitleSlot_Serialize | SubtitleSlot_Deserialize;
+
+export type SubtitleSlot_Deserialize = {
 	language: LanguageRef,
 	kind: SubtitleKind,
 	/**
@@ -3348,6 +3350,26 @@ export type SubtitleSlot = {
 	 *  subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
 	 */
 	default: boolean,
+	/**
+	 *  Only for SDH: the slot keeps its tracks only while the file keeps no Full subtitle in a
+	 *  language the slot covers (D129). `RuleSet::checked` clears it on other kinds.
+	 */
+	onlyWithoutFull?: boolean,
+};
+
+export type SubtitleSlot_Serialize = {
+	language: LanguageRef,
+	kind: SubtitleKind,
+	/**
+	 *  The first kept subtitle track on this slot becomes the default track. At most one
+	 *  subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
+	 */
+	default: boolean,
+	/**
+	 *  Only for SDH: the slot keeps its tracks only while the file keeps no Full subtitle in a
+	 *  language the slot covers (D129). `RuleSet::checked` clears it on other kinds.
+	 */
+	onlyWithoutFull: boolean,
 };
 
 /**  The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt". */

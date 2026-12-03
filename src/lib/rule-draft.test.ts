@@ -14,6 +14,7 @@ import {
   moveItem,
   newProfile,
   newProfileName,
+  newSubtitleSlot,
   nextChannelCount,
   pageChanged,
   profileSummary,
@@ -22,6 +23,7 @@ import {
   sharedFormats,
   videoChoiceOf,
   withDefaultSlot,
+  withSubtitleKind,
 } from "./rule-draft";
 
 function profile(name: string, originalLanguages: string[] = []): Profile_Serialize {
@@ -153,14 +155,24 @@ describe("folded profiles", () => {
         { language: "original", default: false },
       ],
       subtitles: [
-        { language: { code: "en" }, kind: "forced", default: true },
-        { language: { code: "de" }, kind: "full", default: false },
+        { language: { code: "en" }, kind: "forced", default: true, onlyWithoutFull: false },
+        { language: { code: "de" }, kind: "full", default: false, onlyWithoutFull: false },
       ],
     };
     expect(profileSummary(english)).toBe(
       "en · Audio: en (default), Original · 2 subtitle slots, default en Forced",
     );
     expect(profileSummary(profile("Other"))).toBe("All other languages · No audio slot · No subtitle slots");
+  });
+});
+
+describe("subtitle slot kinds", () => {
+  it("turns Only without Full on with SDH and off with any other kind", () => {
+    const full = newSubtitleSlot();
+    expect(full.onlyWithoutFull).toBe(false);
+    const sdh = withSubtitleKind(full, "sdh");
+    expect(sdh).toEqual({ ...full, kind: "sdh", onlyWithoutFull: true });
+    expect(withSubtitleKind(sdh, "forced")).toEqual({ ...full, kind: "forced", onlyWithoutFull: false });
   });
 });
 

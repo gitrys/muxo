@@ -57,6 +57,10 @@ pub struct SubtitleSlot {
     /// The first kept subtitle track on this slot becomes the default track. At most one
     /// subtitle slot of a profile is the default slot (`RuleSet::checked` keeps the first).
     pub default: bool,
+    /// Only for SDH: the slot keeps its tracks only while the file keeps no Full subtitle in a
+    /// language the slot covers (D129). `RuleSet::checked` clears it on other kinds.
+    #[serde(default)]
+    pub only_without_full: bool,
 }
 
 /// Which tracks to keep, in which order, for files of certain original languages.
@@ -405,6 +409,9 @@ impl RuleSet {
             profile.original_languages = languages;
             keep_first_default(profile.audio.iter_mut().map(|s| &mut s.default));
             keep_first_default(profile.subtitles.iter_mut().map(|s| &mut s.default));
+            for slot in &mut profile.subtitles {
+                slot.only_without_full &= slot.kind == SubtitleKind::Sdh;
+            }
             let slots = profile
                 .audio
                 .iter_mut()
@@ -752,11 +759,13 @@ fn audio(language: LanguageRef, default: bool) -> AudioSlot {
     AudioSlot { language, default }
 }
 
+/// A default subtitle slot; SDH slots keep their tracks only without a Full one (D129).
 fn subtitle(language: LanguageRef, kind: SubtitleKind, default: bool) -> SubtitleSlot {
     SubtitleSlot {
         language,
         kind,
         default,
+        only_without_full: kind == SubtitleKind::Sdh,
     }
 }
 
@@ -854,6 +863,32 @@ mod tests {
         assert!(json.contains(r#""language":{"code":"en"}"#), "{json}");
         assert!(json.contains(r#""language":"original""#), "{json}");
         assert!(json.contains(r#""video":"fileName""#), "{json}");
+    }
+
+    #[test]
+    fn only_without_full_is_off_in_old_rules_and_only_for_sdh() {
+        // Saved before D129: the slot has no such field and keeps its tracks as before.
+        let old: SubtitleSlot =
+            serde_json::from_str(r#"{"language":"original","kind":"sdh","default":false}"#)
+                .unwrap();
+        assert!(!old.only_without_full);
+        // The defaults set it on every SDH slot and nowhere else.
+        let defaults = RuleSet::default();
+        let slots: Vec<&SubtitleSlot> = defaults
+            .profiles
+            .iter()
+            .flat_map(|p| &p.subtitles)
+            .collect();
+        assert!(slots.iter().any(|s| s.kind == SubtitleKind::Sdh));
+        for slot in slots {
+            assert_eq!(slot.only_without_full, slot.kind == SubtitleKind::Sdh);
+        }
+        // On another kind the check clears it.
+        let mut rules = RuleSet::default();
+        rules.profiles[0].subtitles[0].kind = SubtitleKind::Full;
+        rules.profiles[0].subtitles[0].only_without_full = true;
+        let checked = rules.checked().unwrap();
+        assert!(!checked.profiles[0].subtitles[0].only_without_full);
     }
 
     #[test]
