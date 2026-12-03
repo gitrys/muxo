@@ -4,7 +4,11 @@ import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { currentToasts, dismissToast, subscribeToasts } from "@/lib/toasts";
 
-/** The toasts in the bottom right corner of the window (D33), newest at the bottom. */
+/**
+ * The toasts in the bottom right corner of the window (D33), newest at the bottom. The text takes
+ * the full width beside Dismiss; the action and "Copy" stand in a row below it, so a long notice
+ * is not squeezed into a narrow column. A toast without them stays one row.
+ */
 export function Toaster() {
   const toasts = useSyncExternalStore(subscribeToasts, currentToasts);
   return (
@@ -13,43 +17,53 @@ export function Toaster() {
       aria-label="Messages"
       className="pointer-events-none fixed right-4 bottom-14 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2"
     >
-      {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          role="status"
-          className="pointer-events-auto flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-sm shadow-lg"
-        >
-          {toast.tone === "warning" ? (
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          ) : (
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-          )}
-          <span className="min-w-0 flex-1 select-text break-words">{toast.text}</span>
-          {toast.action && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="-my-1 h-7 shrink-0 px-2 text-xs"
-              onClick={() => {
-                toast.action?.run();
-                dismissToast(toast.id);
-              }}
-            >
-              {toast.action.label}
-            </Button>
-          )}
-          {toast.tone === "warning" && <CopyButton text={toast.text} />}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="-my-1 size-7 shrink-0"
-            onClick={() => dismissToast(toast.id)}
-            aria-label="Dismiss"
+      {toasts.map((toast) => {
+        const copy = toast.tone === "warning";
+        return (
+          <div
+            key={toast.id}
+            role="status"
+            className="pointer-events-auto flex flex-col gap-1 rounded-lg border bg-card px-3 py-2 text-sm shadow-lg"
           >
-            <X aria-hidden />
-          </Button>
-        </div>
-      ))}
+            <div className="flex items-start gap-2.5">
+              {toast.tone === "warning" ? (
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+              ) : (
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+              )}
+              <span className="min-w-0 flex-1 select-text break-words">{toast.text}</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="-my-1 -mr-1 size-7 shrink-0"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss"
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+            {(toast.action || copy) && (
+              // Indented so the labels of the ghost buttons line up with the text above.
+              <div className="flex items-center gap-1 pl-4.5">
+                {toast.action && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 shrink-0 px-2 text-xs"
+                    onClick={() => {
+                      toast.action?.run();
+                      dismissToast(toast.id);
+                    }}
+                  >
+                    {toast.action.label}
+                  </Button>
+                )}
+                {copy && <CopyButton text={toast.text} className="my-0" />}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
