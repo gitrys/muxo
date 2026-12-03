@@ -932,6 +932,8 @@ export default function App() {
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : groupReady)}
           footer={footerView(work.view, jobs.jobs, files, lastWrite)}
           afterJobs={power.state?.afterJobs ?? "nothing"}
+          onAfterJobs={(action) => void power.setAfterJobs(action)}
+          onPowerSettings={() => jump({ tab: "settings", page: "power", anchor: PAGE_HEAD })}
           onCancel={(id) => void jobs.cancelJob(id)}
           onRetry={(id) => void jobs.retryJob(id)}
           onReveal={(path) => void remux.revealRemuxed(path)}

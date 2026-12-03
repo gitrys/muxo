@@ -10,7 +10,8 @@ import { afterJobsLabel, countdownTitle, secondsLeft } from "@/lib/power";
 /**
  * The countdown before the action after the jobs (D134): the backend counts, this shows the
  * seconds and sends "Cancel" (also Esc and the close button) or "… now". A failed action stays as
- * a notice until it is closed or the next countdown starts.
+ * a notice until it is closed or the next countdown starts; so does a choice that could not be
+ * saved.
  */
 export function PowerCountdown({ power }: { power: ReturnType<typeof usePower> }) {
   const countdown = power.state?.countdown ?? null;
@@ -21,6 +22,10 @@ export function PowerCountdown({ power }: { power: ReturnType<typeof usePower> }
       ? null
       : { key: `after-jobs:${afterError}`, text: `The action after the jobs failed: ${afterError}`, tone: "warning" },
   );
+
+  // A failed intent from outside the dialog (the footer's menu); the dialog shows its own.
+  const failed = countdown === null ? power.error : null;
+  useNotice(failed === null ? null : { key: `power:${failed}`, text: failed, tone: "warning" });
 
   if (countdown === null) return null;
   // A new countdown is a new dialog, so its clock starts fresh.

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import {
+  ChevronUp,
   CircleAlert,
   CircleCheck,
   Clock,
@@ -8,15 +9,26 @@ import {
   PencilLine,
   Power,
   RotateCcw,
+  Settings,
   Shuffle,
   X,
 } from "lucide-react";
 import type { AfterJobs, FileWork_Serialize, QuickEdit_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Activity, FooterAction, FooterRow, FooterTone, FooterView } from "@/lib/activity";
-import { afterJobsLabel } from "@/lib/power";
+import { AFTER_JOBS_CHOICES, afterJobsLabel } from "@/lib/power";
 import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
@@ -217,6 +229,8 @@ export function RemuxBar({
   scope,
   footer,
   afterJobs,
+  onAfterJobs,
+  onPowerSettings,
   onCancel,
   onRetry,
   onReveal,
@@ -232,8 +246,11 @@ export function RemuxBar({
   scope: RemuxScope;
   /** What the two rows show ([`footerView`]). */
   footer: FooterView;
-  /** What the PC does when all jobs are done (D134); shown beside the button unless "nothing". */
+  /** What the PC does when all jobs are done (D134), switched in the menu beside the button. */
   afterJobs: AfterJobs;
+  onAfterJobs: (action: AfterJobs) => void;
+  /** Opens Settings › Power. */
+  onPowerSettings: () => void;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onReveal: (path: string) => void;
@@ -282,20 +299,64 @@ export function RemuxBar({
           Change…
         </Button>
       </span>
-      {afterJobs !== "nothing" && (
-        <span
-          className="flex shrink-0 items-center gap-1 text-foreground"
-          title={`When all jobs are done after a remux: ${afterJobsLabel(afterJobs)}, after a 60 s countdown. Change it in Settings › Power.`}
-        >
-          <Power className="h-3.5 w-3.5 text-primary" aria-hidden />
-          Then: {afterJobsLabel(afterJobs)}
-        </span>
-      )}
+      <AfterJobsMenu value={afterJobs} onChange={onAfterJobs} onSettings={onPowerSettings} />
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
         {remuxButtonText(count, scope)}
       </Button>
     </footer>
+  );
+}
+
+/**
+ * What the PC does when all jobs are done (D134 addendum): always shown, quiet at "Nothing" and
+ * marked otherwise, so a chosen shutdown is seen; the menu switches it at once.
+ */
+function AfterJobsMenu({
+  value,
+  onChange,
+  onSettings,
+}: {
+  value: AfterJobs;
+  onChange: (action: AfterJobs) => void;
+  onSettings: () => void;
+}) {
+  const chosen = value !== "nothing";
+  const label = chosen ? afterJobsLabel(value) : "nothing";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={cn(
+            "h-7 shrink-0 gap-1 border px-2 text-xs whitespace-nowrap",
+            chosen ? "border-primary/60 bg-primary/15 text-foreground hover:bg-primary/25" : "border-transparent",
+          )}
+          title={`When all jobs are done after a remux: ${label}${chosen ? ", after a 60 s countdown" : ""}`}
+          aria-label={`When all jobs are done: ${label}`}
+        >
+          <Power className={chosen ? "text-primary" : undefined} aria-hidden />
+          Then: {label}
+          <ChevronUp className="size-3" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-48">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">When all jobs are done</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(next as AfterJobs)}>
+          {AFTER_JOBS_CHOICES.map((choice) => (
+            <DropdownMenuRadioItem key={choice.value} value={choice.value} className="text-xs">
+              {choice.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className="text-xs" onSelect={onSettings}>
+          <Settings aria-hidden />
+          Power settings…
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
