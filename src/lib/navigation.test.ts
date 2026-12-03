@@ -11,7 +11,14 @@ import {
   type Place,
 } from "./navigation";
 
-const file: Place = { tab: "main", view: "files", path: "/a.mkv", track: { trackId: 3, openRow: true }, dialog: null };
+const file: Place = {
+  tab: "main",
+  view: "files",
+  path: "/a.mkv",
+  track: { trackId: 3, openRow: true },
+  dialog: null,
+  group: null,
+};
 const tools: Place = { tab: "main", view: "tools", anchor: null };
 const tmdb: Place = { tab: "settings", page: "tmdb", anchor: "tmdb-key" };
 
@@ -57,6 +64,9 @@ describe("names of places", () => {
     expect(placeName(file, names)).toBe("Alien");
     expect(placeName({ ...file, path: "/gone.mkv" }, names)).toBe("Main");
     expect(placeName({ ...file, path: null }, names)).toBe("Main");
+    const groups = (id: string) => (id === "season:show:9" ? "Show · Season 09" : null);
+    expect(placeName({ ...file, group: "season:show:9" }, names, groups)).toBe("Show · Season 09");
+    expect(placeName({ ...file, group: "season:gone:1" }, names, groups)).toBe("Alien");
   });
 
   it("names the tools and the settings", () => {
@@ -81,6 +91,15 @@ describe("where the user is", () => {
   it("is the tools or the open file in Main", () => {
     expect(placeHere("main", "tools", "profiles", "/a.mkv")).toEqual(tools);
     expect(placeHere("main", "files", "profiles", "/a.mkv")).toEqual({ ...file, track: null });
+  });
+
+  it("keeps the series or season shown instead of a file (D126)", () => {
+    expect(placeHere("main", "files", "profiles", null, "season:show:9")).toEqual({
+      ...file,
+      path: null,
+      track: null,
+      group: "season:show:9",
+    });
   });
 
   it("leads back to a tab a link was followed from", () => {

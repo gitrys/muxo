@@ -143,7 +143,7 @@ export type FileActions = {
   restoreSubtitle: (path: string, trackId: number) => void;
 };
 
-type FileDetailsProps = {
+export type FileDetailsProps = {
   file: LibraryFile_Serialize | null;
   /** Where the file stands with its remux or Quick-Edit, as the backend says (D27, D83). */
   work: FileWork_Serialize | undefined;
@@ -168,6 +168,11 @@ type FileDetailsProps = {
   /** The track to show: again after a link into the settings (D54 addendum), or "Show in Main". */
   reveal: TrackReveal | null;
   onRevealed: () => void;
+  /**
+   * Inside an episode card of a series or season (D126): the card shows title, status and Remux,
+   * so the details start with the chips and the other buttons.
+   */
+  embedded?: boolean;
 };
 
 /**
@@ -190,6 +195,7 @@ export function FileDetails({
   playBlocked,
   reveal,
   onRevealed,
+  embedded = false,
 }: FileDetailsProps) {
   const [languageOpen, setLanguageOpen] = useState(false);
   // The added subtitle whose removal waits to be confirmed (D118); kept with its file.
@@ -234,11 +240,27 @@ export function FileDetails({
       actions.drop(dropPlan(items, target));
     },
   });
+  const chips = (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <OriginalLanguageChip file={file} onOpen={() => setLanguageOpen(true)} />
+      {kept?.videoFormat && (
+        <span className={INFO_CHIP} title="Video format">
+          {kept.videoFormat}
+        </span>
+      )}
+      {kept && <span className={INFO_CHIP}>{countsLabel(kept)}</span>}
+      {size !== "" && <span className={INFO_CHIP}>{size}</span>}
+      <OriginalLanguageSource file={file} />
+    </div>
+  );
   return (
-    <div ref={dropZone} className={cn("flex min-h-full flex-col", dropFrame && DROP_FRAME)}>
-      <div className="flex flex-col gap-2 border-b px-4 pt-3.5 pb-3">
+    <div ref={dropZone} className={cn("flex flex-col", !embedded && "min-h-full", dropFrame && DROP_FRAME)}>
+      <div className={cn("flex flex-col gap-2 border-b px-4", embedded ? "pt-2.5 pb-2.5" : "pt-3.5 pb-3")}>
         {/* The buttons sit in the title row only, so the chips and the path below get the full width. */}
         <div className="flex min-w-0 items-center gap-4">
+          {embedded ? (
+            <div className="min-w-0 flex-1">{chips}</div>
+          ) : (
           <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
             <h2 className="truncate text-xl font-bold tracking-tight" title={file.name}>
               {file.title.title || file.name}
@@ -264,16 +286,19 @@ export function FileDetails({
               )}
             </span>
           </div>
+          )}
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              size="sm"
-              className="shrink-0"
-              onClick={() => actions.remux(file.path)}
-              disabled={file.status.status !== "ready" || locked}
-            >
-              <Shuffle aria-hidden />
-              {work?.state === "done" ? "Remux again" : "Remux"}
-            </Button>
+            {!embedded && (
+              <Button
+                size="sm"
+                className="shrink-0"
+                onClick={() => actions.remux(file.path)}
+                disabled={file.status.status !== "ready" || locked}
+              >
+                <Shuffle aria-hidden />
+                {work?.state === "done" ? "Remux again" : "Remux"}
+              </Button>
+            )}
             {file.status.status === "ready" && (
               <QuickEditButton
                 // A new file starts without a pending question.
@@ -322,17 +347,7 @@ export function FileDetails({
             </Button>
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <OriginalLanguageChip file={file} onOpen={() => setLanguageOpen(true)} />
-          {kept?.videoFormat && (
-            <span className={INFO_CHIP} title="Video format">
-              {kept.videoFormat}
-            </span>
-          )}
-          {kept && <span className={INFO_CHIP}>{countsLabel(kept)}</span>}
-          {size !== "" && <span className={INFO_CHIP}>{size}</span>}
-          <OriginalLanguageSource file={file} />
-        </div>
+        {!embedded && chips}
         <p className="truncate font-mono text-2xs text-muted-foreground select-text" title={file.path}>
           {file.path}
         </p>

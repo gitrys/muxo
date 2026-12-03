@@ -26,6 +26,9 @@ import { useFileDrop } from "@/hooks/use-file-drop";
 import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLastWrite } from "@/hooks/use-last-write";
+import { GroupView } from "@/components/group-view";
+import { findGroup, groupFilesOf, groupTitle, readyIn } from "@/lib/group-view";
+import type { RemuxScope } from "@/lib/remux-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
 import { useSubtitleSaved } from "@/hooks/use-subtitle-saved";
@@ -95,6 +98,8 @@ export default function App() {
   const [onlineRequest, setOnlineRequest] = useState<{ path: string; seq: number } | null>(null);
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  // A series or season shown on the right instead of one file (D126).
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
   // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
   // again once back.
@@ -115,12 +120,13 @@ export default function App() {
     const kept = forgetRemoved(selectedPath, selection, removedPaths(listedFiles, files));
     if (kept.current !== selectedPath) setSelectedPath(kept.current);
     if (kept.selection !== selection) setSelection(kept.selection);
+    if (selectedGroup !== null && findGroup(files, selectedGroup) === null) setSelectedGroup(null);
   }
   // Whether the detail pane is empty now, read after an add (ta_01).
   const nothingSelected = useRef(true);
   useEffect(() => {
-    nothingSelected.current = selectedPath === null && selection.ids.size === 0;
-  }, [selectedPath, selection]);
+    nothingSelected.current = selectedPath === null && selection.ids.size === 0 && selectedGroup === null;
+  }, [selectedPath, selection, selectedGroup]);
   // After adding, the first new file is shown, unless the user already looks at one (ta_01).
   const showAdded = useCallback((first: string | null) => {
     if (first === null || !nothingSelected.current) return;
@@ -199,9 +205,19 @@ export default function App() {
   // Marks in the folder sidebar: in the list, done, already added (D55).
   const entryStatuses = useMemo(() => sidebarStatus(library.addedSubtitles, work, files), [library.addedSubtitles, work, files]);
   const isLocked = (file: LibraryFile_Serialize) => work.locked(file.path);
-  // What the remux button takes: the selected files, else every file the backend calls ready.
+  const shownGroup = view === "files" && selectedGroup !== null ? findGroup(files, selectedGroup) : null;
+  // What the remux button takes: the selected files, else the shown series or season (D126), else
+  // every file the backend calls ready.
   const remuxSelected = selection.ids.size > 1;
-  const remuxCount = remuxSelected ? selection.ids.size : work.view.ready.length;
+  const groupReady = remuxSelected || shownGroup === null ? null : readyIn(shownGroup, work.view.ready);
+  const remuxCount = remuxSelected ? selection.ids.size : (groupReady?.length ?? work.view.ready.length);
+  const remuxScope: RemuxScope = remuxSelected
+    ? "selected"
+    : shownGroup !== null
+      ? shownGroup.kind
+      : selected !== null && view === "files"
+        ? "all"
+        : "ready";
   // A drop from the folder sidebar (D43): videos and folders into the list, subtitles to the file.
   const applyDrop = (plan: DropPlan) => {
     if (plan.addPaths.length > 0) void addPaths(plan.addPaths).then(showAdded);
@@ -305,8 +321,18 @@ export default function App() {
 
   function changeSelection(path: string | null, next: MultiSelection) {
     setView("files");
+    // Esc or a click into the empty list clear a selection; a shown series or season stays then.
+    if (path !== null || next.ids.size > 0) setSelectedGroup(null);
     setSelectedPath(path);
     setSelection(next);
+  }
+
+  /** Shows a series or season on the right instead of a file (D126). */
+  function showGroup(id: string) {
+    setView("files");
+    setSelectedGroup(id);
+    setSelectedPath(null);
+    setSelection(EMPTY_SELECTION);
   }
 
   // Undo and redo across all files (D63): afterwards the (first) file it changed is shown, so the
@@ -315,19 +341,29 @@ export default function App() {
   async function stepHistory(action: HistoryAction) {
     const paths = await stepLibraryHistory(action);
     const shown = paths?.find((path) => files.some((f) => f.path === path));
-    if (shown !== undefined) changeSelection(shown, { ids: new Set(), anchor: shown });
+    // Inside a shown series or season the change is seen in its episode card (D126).
+    const inGroup = shownGroup !== null && shown !== undefined && groupFilesOf(shownGroup).some((f) => f.path === shown);
+    if (shown !== undefined && !inGroup) changeSelection(shown, { ids: new Set(), anchor: shown });
   }
   useHistoryKeys(tab === "main", (action) => void stepHistory(action));
 
   // Jumps by a link and the way back and forward (D54 addendum, D80).
   /** Where the user is now, as a place to come back to. */
   function currentPlace(): Place {
-    return placeHere(tab, view, settingsPage, selectedPath);
+    return placeHere(tab, view, settingsPage, selectedPath, selectedGroup);
   }
 
-  /** The file in Main (with a track to show again, a dialog to open again) as a place. */
-  function fromFile(path: string | null, track: TrackReveal | null, dialog: OpenDialog | null): Place {
-    return { tab: "main", view: "files", path, track, dialog };
+  /**
+   * The file in Main (with a track to show again, a dialog to open again) as a place; by default
+   * inside the series or season shown now, so the way back leads there again (D126).
+   */
+  function fromFile(
+    path: string | null,
+    track: TrackReveal | null,
+    dialog: OpenDialog | null,
+    group: string | null = selectedGroup,
+  ): Place {
+    return { tab: "main", view: "files", path, track, dialog, group };
   }
 
   /** Shows a place; a file no longer listed leaves Main as it is, a dialog of it stays closed. */
@@ -351,7 +387,9 @@ export default function App() {
     }
     setView("files");
     const listed = (path: string) => files.some((f) => f.path === path);
-    if (place.path !== null && listed(place.path)) {
+    if (place.group !== null && findGroup(files, place.group) !== null) {
+      showGroup(place.group);
+    } else if (place.path !== null && listed(place.path)) {
       changeSelection(place.path, { ids: new Set(), anchor: place.path });
       if (place.track !== null) setReveal({ path: place.path, track: place.track });
     }
@@ -387,10 +425,17 @@ export default function App() {
     backTo === undefined
       ? null
       : {
-          name: placeName(backTo, (path) => {
-            const file = files.find((f) => f.path === path);
-            return file ? file.title.title || file.name : null;
-          }),
+          name: placeName(
+            backTo,
+            (path) => {
+              const file = files.find((f) => f.path === path);
+              return file ? file.title.title || file.name : null;
+            },
+            (id) => {
+              const group = findGroup(files, id);
+              return group === null ? null : groupTitle(group);
+            },
+          ),
           onBack: goBack,
         };
 
@@ -622,6 +667,8 @@ export default function App() {
             onAddFolder={() => void library.addFolder().then(showAdded)}
             onDrop={applyDrop}
             menu={fileMenuActions}
+            selectedGroup={shownGroup === null ? null : shownGroup.id}
+            onSelectGroup={showGroup}
           />
           {syncFile !== null && syncFor !== null && syncTrack?.external && (
             <SyncDialog
@@ -764,7 +811,7 @@ export default function App() {
               assign: setAssigning,
               play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
               // Only shows the track; its row stays closed (unlike the way back from a link).
-              showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null)),
+              showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null, null)),
               openWorkingFolder: (path) => void library.openWorkingFolder(path),
               remove: (subtitles) => void library.removeSubtitles(subtitles),
               revealSaved: (path) => void library.revealLooseSaved(path),
@@ -823,6 +870,28 @@ export default function App() {
               confirmRemoval={confirmRemoval}
               onClear={() => setSelection({ ids: new Set(), anchor: selection.anchor })}
             />
+          ) : shownGroup !== null ? (
+            <GroupView
+              // Each series or season starts with its own open episodes.
+              key={shownGroup.id}
+              group={shownGroup}
+              work={work}
+              details={{
+                tmdb,
+                removedCollapsed: appearance.appearance?.removedTracks === "collapsed",
+                flagStyle: appearance.appearance?.flagStyle ?? "letters",
+                animate: appearance.appearance?.animations ?? true,
+                confirmRemoval,
+                quickLanguages,
+                analysing,
+                actions: fileActions,
+                history: library.history,
+                playBlocked: mpvMissing ? "mpv was not found" : null,
+              }}
+              onOpenGroup={showGroup}
+              onAddSubtitles={fileMenuActions.addSubtitlesToSeason}
+              onQuickEdit={(paths) => void remux.quickEdit(paths)}
+            />
           ) : (
             <FileDetails
               file={selected}
@@ -848,11 +917,10 @@ export default function App() {
         <RemuxBar
           outputDir={remux.outputDir}
           count={remuxCount}
-          selected={remuxSelected}
-          oneOpen={!remuxSelected && selected !== null && view === "files"}
+          scope={remuxScope}
           onChooseOutputDir={() => void remux.chooseOutputDir(selected?.path ?? null)}
           onOpenOutputDir={() => void remux.openOutputDir()}
-          onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : null)}
+          onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : groupReady)}
           footer={footerView(work.view, jobs.jobs, files, lastWrite)}
           onCancel={(id) => void jobs.cancelJob(id)}
           onRetry={(id) => void jobs.retryJob(id)}

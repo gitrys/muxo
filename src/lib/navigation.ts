@@ -18,7 +18,15 @@ export type OpenDialog = { kind: "language"; paths: string[] } | { kind: "sync";
  * their own state, so the tab alone is the place (D80 addendum).
  */
 export type Place =
-  | { tab: "main"; view: "files"; path: string | null; track: TrackReveal | null; dialog: OpenDialog | null }
+  | {
+      tab: "main";
+      view: "files";
+      path: string | null;
+      track: TrackReveal | null;
+      dialog: OpenDialog | null;
+      /** The series or season shown instead of one file (D126); wins over `path` while it is listed. */
+      group: string | null;
+    }
   | { tab: "main"; view: "tools"; anchor: string | null }
   | { tab: "subtitles" }
   | { tab: "online" }
@@ -37,11 +45,12 @@ export function placeHere(
   view: "files" | "tools",
   settingsPage: SettingsPage,
   selectedPath: string | null,
+  selectedGroup: string | null = null,
 ): Place {
   if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
   if (tab === "subtitles" || tab === "online") return { tab };
   if (view === "tools") return { tab: "main", view: "tools", anchor: null };
-  return { tab: "main", view: "files", path: selectedPath, track: null, dialog: null };
+  return { tab: "main", view: "files", path: selectedPath, track: null, dialog: null, group: selectedGroup };
 }
 
 /** At most this many places to go back to; the oldest goes first. */
@@ -71,13 +80,21 @@ export function wentForward(history: NavHistory, current: Place): { history: Nav
   return { history: { back: [...history.back, current], forward: history.forward.slice(0, -1) }, to };
 }
 
-/** How "Back to …" names a place; `fileName` names a listed file (`null`: no longer listed). */
-export function placeName(place: Place, fileName: (path: string) => string | null): string {
+/**
+ * How "Back to …" names a place; `fileName` names a listed file, `groupName` a listed series or
+ * season (`null`: no longer listed).
+ */
+export function placeName(
+  place: Place,
+  fileName: (path: string) => string | null,
+  groupName: (id: string) => string | null = () => null,
+): string {
   if (place.tab === "settings") return "Settings";
   if (place.tab === "subtitles") return "Subtitles";
   if (place.tab === "online") return "Online subtitles";
   if (place.view === "tools") return "Tools";
-  return (place.path !== null ? fileName(place.path) : null) ?? "Main";
+  const group = place.group !== null ? groupName(place.group) : null;
+  return group ?? (place.path !== null ? fileName(place.path) : null) ?? "Main";
 }
 
 /** The anchor of a settings page's head, framed when a link opens the page as a whole. */

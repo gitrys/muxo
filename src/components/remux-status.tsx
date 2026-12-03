@@ -15,7 +15,7 @@ import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Activity, FooterAction, FooterRow, FooterTone, FooterView } from "@/lib/activity";
-import { QUICK_EDIT_BLOCKER_TEXT } from "@/lib/remux-jobs";
+import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
 const BAR_FILL: Record<FooterTone, string> = {
@@ -210,8 +210,7 @@ function FooterRowView({
 export function RemuxBar({
   outputDir,
   count,
-  selected,
-  oneOpen,
+  scope,
   footer,
   onCancel,
   onRetry,
@@ -221,12 +220,11 @@ export function RemuxBar({
   onRemux,
 }: {
   outputDir: string | null;
-  /** Files the button remuxes: the selected ones, or all ready ones. The files to review first
-   * show in the quick filter "Review" of the file list (D41), not here. */
+  /** Files the button remuxes: the selected ones, the shown series or season (D126), or all ready
+   * ones. The files to review first show in the quick filter "Review" of the file list (D41). */
   count: number;
-  selected: boolean;
-  /** One file is open in the details, which has its own Remux: the button says "all" (ta_01). */
-  oneOpen: boolean;
+  /** What it takes, for its words ([`remuxButtonText`]). */
+  scope: RemuxScope;
   /** What the two rows show ([`footerView`]). */
   footer: FooterView;
   onCancel: (id: number) => void;
@@ -279,11 +277,7 @@ export function RemuxBar({
       </span>
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
-        {count === 0
-          ? "Nothing to remux"
-          : selected
-            ? `Remux ${count} selected`
-            : `Remux ${oneOpen ? "all " : ""}${count} ready`}
+        {remuxButtonText(count, scope)}
       </Button>
     </footer>
   );

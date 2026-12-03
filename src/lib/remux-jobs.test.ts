@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
 import {
+  remuxButtonText,
   outputDirDialogStart,
   describeQuickEditStarted,
   describeRemuxFinished,
@@ -109,5 +110,16 @@ describe("output folder dialog", () => {
     expect(outputDirDialogStart(null, "/home/me/films/a.mkv")).toBe("/home/me/films");
     expect(outputDirDialogStart(null, "a.mkv")).toBeUndefined();
     expect(outputDirDialogStart(null, null)).toBeUndefined();
+  });
+});
+
+describe("remux button", () => {
+  it("names what it takes: selection, season, series, all or ready (D126)", () => {
+    expect(remuxButtonText(3, "selected")).toBe("Remux 3 selected");
+    expect(remuxButtonText(8, "season")).toBe("Remux 8 in season");
+    expect(remuxButtonText(20, "series")).toBe("Remux 20 in series");
+    expect(remuxButtonText(26, "all")).toBe("Remux all 26 ready");
+    expect(remuxButtonText(26, "ready")).toBe("Remux 26 ready");
+    expect(remuxButtonText(0, "season")).toBe("Nothing to remux");
   });
 });

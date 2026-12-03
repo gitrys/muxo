@@ -101,3 +101,26 @@ export function outputDirDialogStart(outputDir: string | null, nearFile: string 
   // "C:\film.mkv" lies in "C:\", not in "C:".
   return nearFile.slice(0, cut).endsWith(":") ? nearFile.slice(0, cut + 1) : nearFile.slice(0, cut);
 }
+
+/**
+ * What the remux button at the bottom takes (D125, D126): the selected files, a shown series or
+ * season, or all ready files ("all" while one file is open, which has its own Remux, ta_01).
+ */
+export type RemuxScope = "selected" | "season" | "series" | "all" | "ready";
+
+/** The words on the remux button at the bottom. */
+export function remuxButtonText(count: number, scope: RemuxScope): string {
+  if (count === 0) return "Nothing to remux";
+  switch (scope) {
+    case "selected":
+      return `Remux ${count} selected`;
+    case "season":
+      return `Remux ${count} in season`;
+    case "series":
+      return `Remux ${count} in series`;
+    case "all":
+      return `Remux all ${count} ready`;
+    case "ready":
+      return `Remux ${count} ready`;
+  }
+}
