@@ -10,7 +10,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::jobs::{Job, JobState};
-use crate::platform::{self, PowerOff};
+use crate::platform::{self, Offer, PowerOff, PowerOffers};
 use crate::{quick_edit, remux};
 
 /// Keeps the system awake while the value it returns lives; [`platform::keep_awake`] in the app,
@@ -19,6 +19,10 @@ pub type Awake = Box<dyn Fn() -> Result<Box<dyn Send>, AppError> + Send + Sync>;
 
 /// Does what [`AfterJobs`] says; [`platform::power_off`] in the app, a stand-in in tests.
 pub type Act = Box<dyn Fn(PowerOff) -> Result<(), AppError> + Send + Sync>;
+
+/// What the system offers of the actions; [`platform::power_offers`] in the app, a stand-in in
+/// tests.
+pub type Offers = Box<dyn Fn() -> PowerOffers + Send + Sync>;
 
 /// Told the state after each change.
 pub type Notify = Box<dyn Fn(PowerState) + Send + Sync>;
@@ -75,7 +79,7 @@ pub struct PowerState {
     pub after_jobs: AfterJobs,
     /// The action waiting to come; `None` when none waits.
     pub countdown: Option<Countdown>,
-    /// Why the last action failed; cleared when the next countdown starts.
+    /// Why the last action failed or could not start; cleared when the next countdown starts.
     pub after_error: Option<String>,
 }
 
@@ -134,6 +138,7 @@ struct Shared {
     tick: Condvar,
     awake: Awake,
     act: Act,
+    offers: Offers,
     notify: Notify,
     wait: Duration,
 }
@@ -154,12 +159,19 @@ impl Power {
                     .map(|guard| Box::new(guard) as Box<dyn Send>)
             }),
             Box::new(platform::power_off),
+            Box::new(platform::power_offers),
             COUNTDOWN,
             notify,
         )
     }
 
-    pub fn with_parts(awake: Awake, act: Act, wait: Duration, notify: Notify) -> Power {
+    pub fn with_parts(
+        awake: Awake,
+        act: Act,
+        offers: Offers,
+        wait: Duration,
+        notify: Notify,
+    ) -> Power {
         Power {
             shared: Arc::new(Shared {
                 inner: Mutex::new(Inner {
@@ -177,6 +189,7 @@ impl Power {
                 tick: Condvar::new(),
                 awake,
                 act,
+                offers,
                 notify,
                 wait,
             }),
@@ -185,6 +198,11 @@ impl Power {
 
     pub fn state(&self) -> PowerState {
         self.shared.lock().state()
+    }
+
+    /// What the system offers of the actions now (D134 addendum 2).
+    pub fn offers(&self) -> PowerOffers {
+        (self.shared.offers)()
     }
 
     /// Takes the jobs after a change; cheap when nothing changes for the power (progress).
@@ -258,6 +276,20 @@ impl Power {
     }
 
     fn start_countdown(&self, inner: &mut Inner) {
+        // An action the system does not offer is reported now, not after the countdown, when
+        // the user has likely left (D134 addendum 2).
+        if let Some(how) = inner.after_jobs.power_off()
+            && let Offer::Unavailable { reason } = (self.shared.offers)().of(how)
+        {
+            let name = match how {
+                PowerOff::ShutDown => "Shutting down",
+                PowerOff::Hibernate => "Hibernation",
+                PowerOff::Sleep => "Sleep",
+            };
+            log::warn!("All jobs are done, but {name} is not available: {reason}");
+            inner.after_error = Some(format!("{name} is not available: {reason}"));
+            return;
+        }
         inner.generation += 1;
         let generation = inner.generation;
         let at_ms = SystemTime::now()
@@ -400,6 +432,10 @@ mod tests {
     }
 
     fn setup(fail_awake: bool, fail_act: bool, wait: Duration) -> Setup {
+        setup_offering(fail_awake, fail_act, wait, Offer::Available)
+    }
+
+    fn setup_offering(fail_awake: bool, fail_act: bool, wait: Duration, offer: Offer) -> Setup {
         let count = Arc::new(Count::default());
         let told = Arc::new(Mutex::new(Vec::new()));
         let (sent, acted) = mpsc::channel();
@@ -424,6 +460,11 @@ mod tests {
                 } else {
                     Ok(())
                 }
+            }),
+            Box::new(move || PowerOffers {
+                shut_down: offer.clone(),
+                hibernate: offer.clone(),
+                sleep: offer.clone(),
             }),
             wait,
             Box::new(move |state| for_notify.lock().unwrap().push(state)),
@@ -647,6 +688,41 @@ mod tests {
         s.power.jobs_changed(&[remux(JobState::Running)]);
         s.power.jobs_changed(&[remux(JobState::Succeeded)]);
         s.power.set_after_jobs(AfterJobs::Sleep);
+        assert_eq!(
+            s.acted.recv_timeout(LONG_ENOUGH).unwrap().0,
+            PowerOff::Sleep
+        );
+    }
+
+    #[test]
+    fn an_action_the_system_does_not_offer_starts_no_countdown_and_says_why() {
+        let s = setup_offering(
+            false,
+            false,
+            SHORT,
+            Offer::Unavailable {
+                reason: "Hibernation is turned off".to_owned(),
+            },
+        );
+        s.power.set_after_jobs(AfterJobs::Hibernate);
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        let state = s.power.state();
+        assert!(state.countdown.is_none());
+        assert_eq!(
+            state.after_error.as_deref(),
+            Some("Hibernation is not available: Hibernation is turned off")
+        );
+        assert!(!state.held);
+        assert!(s.acted.recv_timeout(NOT_IN).is_err());
+    }
+
+    #[test]
+    fn an_action_that_asks_first_still_counts_down() {
+        let s = setup_offering(false, false, SHORT, Offer::AskFirst);
+        s.power.set_after_jobs(AfterJobs::Sleep);
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
         assert_eq!(
             s.acted.recv_timeout(LONG_ENOUGH).unwrap().0,
             PowerOff::Sleep

@@ -22,6 +22,7 @@ use muxo_core::library::{
 };
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
+use muxo_core::platform::PowerOffers;
 use muxo_core::power::{AfterJobs, Power, PowerState};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::python_env;
@@ -1455,6 +1456,17 @@ async fn set_after_jobs(
     tauri::async_runtime::spawn_blocking(move || power.set_after_jobs(action))
         .await
         .map_err(|e| AppError::Internal(format!("Saving the action after the jobs failed: {e}.")))
+}
+
+/// What the system offers of the actions after the jobs now (D134 addendum 2), for greying out
+/// the ones it does not; asked each time, hibernation can be turned off while Muxo runs.
+#[tauri::command]
+#[specta::specta]
+async fn power_offers(power: State<'_, SharedPower>) -> Result<PowerOffers, AppError> {
+    let power = Arc::clone(&power);
+    tauri::async_runtime::spawn_blocking(move || power.offers())
+        .await
+        .map_err(|e| AppError::Internal(format!("Asking the system failed: {e}.")))
 }
 
 /// Stops the countdown before the action after the jobs (D134); the setting stays.
@@ -4369,6 +4381,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             power_state,
             set_keep_awake,
             set_after_jobs,
+            power_offers,
             cancel_after_jobs,
             after_jobs_now,
             mpv_in_editor,

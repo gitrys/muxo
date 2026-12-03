@@ -16,7 +16,9 @@ new features, a new patch version (0.1.1) only fixes.
   shows why.
 - **When all jobs are done:** Settings › Power can shut the PC down, hibernate or put it to sleep
   once the jobs after a remux or Quick-Edit are done, after a 60-second countdown you can cancel.
-  Switch it from the footer beside the remux button, or in Settings › Power.
+  Switch it from the footer beside the remux button, or in Settings › Power. Actions the system
+  does not offer (for example hibernation turned off) are greyed out with the reason, and Muxo checks
+  again when the jobs are done instead of failing after the countdown.
 
 ### Changed
 

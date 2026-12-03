@@ -1435,9 +1435,197 @@ pub fn power_off(how: PowerOff) -> Result<(), AppError> {
     }
 }
 
+/// Whether the system offers one of the actions after the jobs (D134 addendum 2). Says what the
+/// system allows in principle; whether the call goes through shows only when it runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum Offer {
+    Available,
+    /// Linux: polkit asks for a password first, which nobody answers once the user has left.
+    AskFirst,
+    Unavailable {
+        reason: String,
+    },
+    /// The system could not be asked; the action stays choosable.
+    Unknown {
+        reason: String,
+    },
+}
+
+/// What the system offers of [`PowerOff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerOffers {
+    pub shut_down: Offer,
+    pub hibernate: Offer,
+    pub sleep: Offer,
+}
+
+impl PowerOffers {
+    pub fn of(&self, how: PowerOff) -> &Offer {
+        match how {
+            PowerOff::ShutDown => &self.shut_down,
+            PowerOff::Hibernate => &self.hibernate,
+            PowerOff::Sleep => &self.sleep,
+        }
+    }
+}
+
+/// Whether Windows allows shutting down, hibernating and sleeping (S1 to S3).
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 has no safe way to ask which power states the PC offers; the calls take \
+              nothing and return a boolean (D134)"
+)]
+fn power_allowed() -> (bool, bool, bool) {
+    use windows_sys::Win32::System::Power::{
+        IsPwrHibernateAllowed, IsPwrShutdownAllowed, IsPwrSuspendAllowed,
+    };
+    // SAFETY: the calls take no arguments and return a boolean; they read or write no memory of
+    // Muxo's.
+    unsafe {
+        (
+            IsPwrShutdownAllowed(),
+            IsPwrHibernateAllowed(),
+            IsPwrSuspendAllowed(),
+        )
+    }
+}
+
+/// What this PC offers of [`PowerOff`] now (D134 addendum 2); hibernation can be turned off while
+/// Muxo runs, so ask again before it counts.
+#[cfg(windows)]
+pub fn power_offers() -> PowerOffers {
+    let (shut_down, hibernate, sleep) = power_allowed();
+    let offer = |allowed: bool, reason: &str| {
+        if allowed {
+            Offer::Available
+        } else {
+            Offer::Unavailable {
+                reason: reason.to_owned(),
+            }
+        }
+    };
+    PowerOffers {
+        shut_down: offer(shut_down, "Windows does not allow shutting down this PC."),
+        hibernate: offer(
+            hibernate,
+            "Hibernation is turned off on this PC (an administrator can turn it on with \
+             \"powercfg /h on\").",
+        ),
+        sleep: offer(
+            sleep,
+            "This PC has no sleep state Muxo can start (S1 to S3); Modern Standby is not started \
+             this way.",
+        ),
+    }
+}
+
+/// What this system offers of [`PowerOff`] now (D134 addendum 2), as logind answers
+/// (`busctl call … CanPowerOff`, `CanHibernate`, `CanSuspend`).
+#[cfg(not(windows))]
+pub fn power_offers() -> PowerOffers {
+    let ask = |method: &str, what: &str| -> Offer {
+        let output = run(
+            Path::new("busctl"),
+            [
+                "call",
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                method,
+            ],
+            Duration::from_secs(5),
+        );
+        match output {
+            Ok(output) if output.exit_code == Some(0) => {
+                offer_from_logind(&String::from_utf8_lossy(&output.stdout), what)
+            }
+            Ok(output) => Offer::Unknown {
+                reason: format!("logind gave no answer: {}", output.messages()),
+            },
+            Err(e) => Offer::Unknown {
+                reason: format!("logind could not be asked: {e}"),
+            },
+        }
+    };
+    PowerOffers {
+        shut_down: ask("CanPowerOff", "shut down"),
+        hibernate: ask("CanHibernate", "hibernate"),
+        sleep: ask("CanSuspend", "sleep"),
+    }
+}
+
+/// logind's answer to `Can…` as busctl prints it (`s "yes"`): yes, challenge (polkit asks
+/// first), no, na (the system cannot). `what` names the action for the reason, e.g. "sleep".
+pub fn offer_from_logind(answer: &str, what: &str) -> Offer {
+    let word = answer.split('"').nth(1).unwrap_or("").trim();
+    match word {
+        "yes" => Offer::Available,
+        "challenge" => Offer::AskFirst,
+        "no" => Offer::Unavailable {
+            reason: format!("This user may not {what} the system (logind: no)."),
+        },
+        "na" => Offer::Unavailable {
+            reason: format!("This system cannot {what} (logind: na)."),
+        },
+        _ => Offer::Unknown {
+            reason: format!("logind answered \"{}\".", answer.trim()),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logind_answers_become_offers() {
+        assert_eq!(offer_from_logind("s \"yes\"\n", "sleep"), Offer::Available);
+        assert_eq!(
+            offer_from_logind("s \"challenge\"\n", "sleep"),
+            Offer::AskFirst
+        );
+        assert_eq!(
+            offer_from_logind("s \"na\"\n", "hibernate"),
+            Offer::Unavailable {
+                reason: "This system cannot hibernate (logind: na).".to_owned()
+            }
+        );
+        assert!(matches!(
+            offer_from_logind("s \"no\"", "shut down"),
+            Offer::Unavailable { reason } if reason.contains("may not shut down")
+        ));
+        assert!(matches!(
+            offer_from_logind("", "sleep"),
+            Offer::Unknown { .. }
+        ));
+    }
+
+    /// The system answers (D134 addendum 2). What it offers depends on the PC, so this checks
+    /// only that it answers and prints it; shutting down is offered everywhere Muxo runs.
+    #[cfg(windows)]
+    #[test]
+    fn windows_says_what_it_offers() {
+        let offers = power_offers();
+        eprintln!("{offers:?}");
+        assert_eq!(offers.shut_down, Offer::Available);
+    }
+
+    /// logind answers for each action (D134 addendum 2); under WSL hibernation is "na".
+    #[cfg(not(windows))]
+    #[test]
+    fn logind_says_what_it_offers() {
+        let offers = power_offers();
+        eprintln!("{offers:?}");
+        for how in [PowerOff::ShutDown, PowerOff::Hibernate, PowerOff::Sleep] {
+            assert!(
+                !matches!(offers.of(how), Offer::Unknown { .. }),
+                "{how:?}: {offers:?}"
+            );
+        }
+    }
 
     /// Windows takes the request and the guard's thread ends when it drops (D133). Whether the
     /// system really stays awake only shows in `powercfg /requests`, which needs admin rights.

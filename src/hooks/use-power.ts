@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { type AfterJobs, commands, events, type PowerState_Serialize } from "@/bindings";
+import { useCallback, useEffect, useState } from "react";
+import { type AfterJobs, commands, events, type PowerOffers, type PowerState_Serialize } from "@/bindings";
 import { messageOf, type Outcome, unwrap } from "@/lib/backend";
 
 /**
@@ -11,6 +11,8 @@ export function usePower() {
   const [state, setState] = useState<PowerState_Serialize | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the system offers of the actions (D134 addendum 2); null until it answered.
+  const [offers, setOffers] = useState<PowerOffers | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -29,6 +31,13 @@ export function usePower() {
       })
       .catch((e: unknown) => {
         if (active) setError(`Power updates are not received: ${String(e)}`);
+      });
+    unwrap(commands.powerOffers, "The system could not be asked")
+      .then((data) => {
+        if (active) setOffers(data);
+      })
+      .catch((e: unknown) => {
+        if (active) setError(messageOf(e));
       });
     unwrap(commands.powerState, "The power settings could not be read")
       .then((data) => {
@@ -55,10 +64,22 @@ export function usePower() {
     }
   }
 
+  /**
+   * Asks the system again, e.g. when a menu with the actions opens: hibernation can change. Stays
+   * the same function across renders, so an effect can depend on it.
+   */
+  const refreshOffers = useCallback((): void => {
+    unwrap(commands.powerOffers, "The system could not be asked")
+      .then(setOffers)
+      .catch((e: unknown) => setError(messageOf(e)));
+  }, []);
+
   return {
     state,
     error,
     busy,
+    offers,
+    refreshOffers,
     setKeepAwake: (on: boolean) => send(() => commands.setKeepAwake(on), "“Keep the PC awake” could not be saved"),
     setAfterJobs: (action: AfterJobs) =>
       send(() => commands.setAfterJobs(action), "The action after the jobs could not be saved"),

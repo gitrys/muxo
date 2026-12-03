@@ -185,6 +185,11 @@ export const commands = {
 	 *  it at once, "Nothing" stops it.
 	 */
 	setAfterJobs: (action: AfterJobs, options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("set_after_jobs", { action }, options)),
+	/**
+	 *  What the system offers of the actions after the jobs now (D134 addendum 2), for greying out
+	 *  the ones it does not; asked each time, hibernation can be turned off while Muxo runs.
+	 */
+	powerOffers: (options?: InvokeOptions) => typedError<PowerOffers, AppError>(__TAURI_INVOKE("power_offers", undefined, options)),
 	/**  Stops the countdown before the action after the jobs (D134); the setting stays. */
 	cancelAfterJobs: (options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("cancel_after_jobs", undefined, options)),
 	/**
@@ -2186,6 +2191,16 @@ export type Naming = {
 	audioCodecs: ([string, string])[],
 };
 
+/**
+ *  Whether the system offers one of the actions after the jobs (D134 addendum 2). Says what the
+ *  system allows in principle; whether the call goes through shows only when it runs.
+ */
+export type Offer = { state: "available" } | 
+/**  Linux: polkit asks for a password first, which nobody answers once the user has left. */
+{ state: "askFirst" } | { state: "unavailable"; reason: string } | 
+/**  The system could not be asked; the action stays choosable. */
+{ state: "unknown"; reason: string };
+
 export type OptionChoice = {
 	value: string,
 	label: string,
@@ -2388,6 +2403,13 @@ export type PowerChanged_Deserialize = PowerState_Deserialize;
 /**  What the PC's power does, sent whenever it changes (D133). */
 export type PowerChanged_Serialize = PowerState_Serialize;
 
+/**  What the system offers of [`PowerOff`]. */
+export type PowerOffers = {
+	shutDown: Offer,
+	hibernate: Offer,
+	sleep: Offer,
+};
+
 /**  What the PC's power does now, for Settings and the countdown dialog. */
 export type PowerState = PowerState_Serialize | PowerState_Deserialize;
 
@@ -2403,7 +2425,7 @@ export type PowerState_Deserialize = {
 	afterJobs: AfterJobs,
 	/**  The action waiting to come; `None` when none waits. */
 	countdown?: Countdown | null,
-	/**  Why the last action failed; cleared when the next countdown starts. */
+	/**  Why the last action failed or could not start; cleared when the next countdown starts. */
 	afterError?: string | null,
 };
 
@@ -2419,7 +2441,7 @@ export type PowerState_Serialize = {
 	afterJobs: AfterJobs,
 	/**  The action waiting to come; `None` when none waits. */
 	countdown: Countdown | null,
-	/**  Why the last action failed; cleared when the next countdown starts. */
+	/**  Why the last action failed or could not start; cleared when the next countdown starts. */
 	afterError: string | null,
 };
 

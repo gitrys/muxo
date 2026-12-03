@@ -10,10 +10,11 @@ import {
   Power,
   RotateCcw,
   Settings,
+  TriangleAlert,
   Shuffle,
   X,
 } from "lucide-react";
-import type { AfterJobs, FileWork_Serialize, QuickEdit_Serialize } from "@/bindings";
+import type { AfterJobs, FileWork_Serialize, PowerOffers, QuickEdit_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Activity, FooterAction, FooterRow, FooterTone, FooterView } from "@/lib/activity";
-import { AFTER_JOBS_CHOICES, afterJobsLabel } from "@/lib/power";
+import { AFTER_JOBS_CHOICES, afterJobsLabel, offerNote, offerOf } from "@/lib/power";
 import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
@@ -229,7 +230,9 @@ export function RemuxBar({
   scope,
   footer,
   afterJobs,
+  powerOffers,
   onAfterJobs,
+  onPowerMenu,
   onPowerSettings,
   onCancel,
   onRetry,
@@ -248,7 +251,11 @@ export function RemuxBar({
   footer: FooterView;
   /** What the PC does when all jobs are done (D134), switched in the menu beside the button. */
   afterJobs: AfterJobs;
+  /** What the system offers of the actions; null until it answered. */
+  powerOffers: PowerOffers | null;
   onAfterJobs: (action: AfterJobs) => void;
+  /** The menu opens: ask the system again (hibernation can change while Muxo runs). */
+  onPowerMenu: () => void;
   /** Opens Settings › Power. */
   onPowerSettings: () => void;
   onCancel: (id: number) => void;
@@ -299,7 +306,13 @@ export function RemuxBar({
           Change…
         </Button>
       </span>
-      <AfterJobsMenu value={afterJobs} onChange={onAfterJobs} onSettings={onPowerSettings} />
+      <AfterJobsMenu
+        value={afterJobs}
+        offers={powerOffers}
+        onOpen={onPowerMenu}
+        onChange={onAfterJobs}
+        onSettings={onPowerSettings}
+      />
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
         {remuxButtonText(count, scope)}
@@ -314,17 +327,23 @@ export function RemuxBar({
  */
 function AfterJobsMenu({
   value,
+  offers,
+  onOpen,
   onChange,
   onSettings,
 }: {
   value: AfterJobs;
+  offers: PowerOffers | null;
+  onOpen: () => void;
   onChange: (action: AfterJobs) => void;
   onSettings: () => void;
 }) {
   const chosen = value !== "nothing";
   const label = chosen ? afterJobsLabel(value) : "nothing";
+  // A saved choice the system no longer offers stays, with a warning instead of a silent change.
+  const problem = offerNote(offerOf(offers, value));
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => open && onOpen()}>
       <DropdownMenuTrigger asChild>
         <Button
           size="sm"
@@ -333,22 +352,41 @@ function AfterJobsMenu({
             "h-7 shrink-0 gap-1 border px-2 text-xs whitespace-nowrap",
             chosen ? "border-primary/60 bg-primary/15 text-foreground hover:bg-primary/25" : "border-transparent",
           )}
-          title={`When all jobs are done after a remux: ${label}${chosen ? ", after a 60 s countdown" : ""}`}
-          aria-label={`When all jobs are done: ${label}`}
+          title={`When all jobs are done after a remux: ${label}${chosen ? ", after a 60 s countdown" : ""}${problem ? `\n${problem.text}` : ""}`}
+          aria-label={`When all jobs are done: ${label}${problem ? ` (${problem.text})` : ""}`}
         >
-          <Power className={chosen ? "text-primary" : undefined} aria-hidden />
+          {problem ? (
+            <TriangleAlert className="text-warning" aria-hidden />
+          ) : (
+            <Power className={chosen ? "text-primary" : undefined} aria-hidden />
+          )}
           Then: {label}
           <ChevronUp className="size-3" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-48">
+      <DropdownMenuContent side="top" align="end" className="w-72">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">When all jobs are done</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(next as AfterJobs)}>
-          {AFTER_JOBS_CHOICES.map((choice) => (
-            <DropdownMenuRadioItem key={choice.value} value={choice.value} className="text-xs">
-              {choice.label}
-            </DropdownMenuRadioItem>
-          ))}
+          {AFTER_JOBS_CHOICES.map((choice) => {
+            const note = offerNote(offerOf(offers, choice.value));
+            return (
+              <DropdownMenuRadioItem
+                key={choice.value}
+                value={choice.value}
+                // Greyed out, unless it is the saved choice: that one stays, with its warning.
+                disabled={note?.blocked === true && choice.value !== value}
+                className="items-start text-xs"
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span className="flex items-center gap-1.5">
+                    {choice.label}
+                    {note && <TriangleAlert className="size-3 text-warning" aria-hidden />}
+                  </span>
+                  {note && <span className="text-2xs whitespace-normal text-muted-foreground">{note.text}</span>}
+                </span>
+              </DropdownMenuRadioItem>
+            );
+          })}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem className="text-xs" onSelect={onSettings}>

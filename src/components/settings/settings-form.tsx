@@ -252,11 +252,14 @@ export function SegmentedControl<T extends string>({
   onChange,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  /** `disabled` greys out one choice (never the chosen one, so the group keeps its tab stop);
+   * `title` says why. */
+  options: { value: T; label: string; disabled?: boolean; title?: string }[];
   label: string;
   disabled?: boolean;
   onChange: (value: T) => void;
 }) {
+  const open = (o: { value: T; disabled?: boolean }) => o.value === value || !o.disabled;
   const choose = (next: T, target: HTMLElement) => {
     onChange(next);
     const buttons = target.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]");
@@ -272,8 +275,14 @@ export function SegmentedControl<T extends string>({
         if (step === 0 || disabled) return;
         event.preventDefault();
         const index = options.findIndex((o) => o.value === value);
-        const next = options[(index + step + options.length) % options.length].value;
-        choose(next, event.target as HTMLElement);
+        // The next choice that is not greyed out; the chosen one always is open, so one is found.
+        for (let i = 1; i <= options.length; i++) {
+          const next = options[(index + step * i + options.length * i) % options.length];
+          if (open(next)) {
+            if (next.value !== value) choose(next.value, event.target as HTMLElement);
+            break;
+          }
+        }
       }}
     >
       {options.map((option) => {
@@ -285,7 +294,8 @@ export function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={chosen}
             tabIndex={chosen ? 0 : -1}
-            disabled={disabled}
+            disabled={disabled || !open(option)}
+            title={option.title}
             onClick={() => onChange(option.value)}
             className={cn(
               "h-7 rounded-md px-3 text-xs outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
