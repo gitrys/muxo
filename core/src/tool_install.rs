@@ -56,6 +56,16 @@ const FFMPEG_ARCHIVE_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-rele
 const ALASS_LATEST_URL: &str = "https://api.github.com/repos/kaegi/alass/releases/latest";
 /// mpv's own releases; `latest` leaves out the pre-release of nightly builds (D115).
 const MPV_LATEST_URL: &str = "https://api.github.com/repos/mpv-player/mpv/releases/latest";
+/// LAPSE's releases (D121).
+const LAPSE_LATEST_URL: &str = "https://api.github.com/repos/Schwponaco-org/lapse/releases/latest";
+
+/// The LAPSE release archive for this system: the program with onnxruntime and the Silero model.
+/// (The bare program it also publishes lacks them and would fall back to libfvad.)
+const LAPSE_ASSET: &str = if cfg!(windows) {
+    "lapse-windows-x64.zip"
+} else {
+    "lapse-linux-amd64.tar.gz"
+};
 
 /// SHA-256 of alass releases GitHub publishes none for (assets uploaded before it computed them),
 /// taken from the downloads on 2026-11-24: (version, asset, hash).
@@ -330,7 +340,34 @@ pub fn latest_release(
             let json = transport.text(MPV_LATEST_URL)?;
             parse_mpv_latest(&json).ok_or_else(|| unreadable("release list", MPV_LATEST_URL))?
         }
+        ToolPackage::Lapse => {
+            let json = transport.text(LAPSE_LATEST_URL)?;
+            parse_lapse_latest(&json, LAPSE_ASSET)
+                .ok_or_else(|| unreadable("release list", LAPSE_LATEST_URL))?
+        }
     }
+}
+
+/// The archive `asset` of LAPSE's latest release (D121), only with GitHub's checksum.
+pub fn parse_lapse_latest(json: &str, asset: &str) -> Option<Result<Release, AppError>> {
+    let latest: GithubLatest = serde_json::from_str(json).ok()?;
+    let version = latest.tag_name.strip_prefix('v')?.to_owned();
+    if !is_version(&version) {
+        return None;
+    }
+    let file = latest.assets.into_iter().find(|a| a.name == asset)?;
+    let Some(sha256) = file.sha256() else {
+        return Some(Err(AppError::ToolFailed(format!(
+            "LAPSE {version} has no checksum to verify the download with, so Muxo does not install it."
+        ))));
+    };
+    Some(Ok(Release {
+        version,
+        archive_url: file.browser_download_url,
+        archive_name: file.name,
+        sha256,
+        binary: false,
+    }))
 }
 
 /// GitHub's answer for a repository's latest release, as far as Muxo reads it.
@@ -474,6 +511,8 @@ struct PlannedFile {
     archive_path: String,
     /// Relative to the tools root with `/`, e.g. `ffmpeg/bin/ffprobe.exe`.
     target: String,
+    /// A program (made executable on Linux), not a file it needs.
+    program: bool,
 }
 
 /// Files the installation replaced (saved in the backup) and added (removed on rollback),
@@ -485,21 +524,29 @@ struct Marker {
 }
 
 fn planned_files(spec: &InstallSpec) -> Vec<PlannedFile> {
-    spec.programs
-        .iter()
-        .map(|program| {
-            let file = platform::executable_name(program.tool.name);
-            let archive_path = if spec.archive_dir.is_empty() {
-                file.clone()
-            } else {
-                format!("{}/{file}", spec.archive_dir)
-            };
-            PlannedFile {
-                archive_path,
-                target: format!("{}/{file}", program.tool.folder),
-            }
-        })
-        .collect()
+    let in_archive = |file: &str| {
+        if spec.archive_dir.is_empty() {
+            file.to_owned()
+        } else {
+            format!("{}/{file}", spec.archive_dir)
+        }
+    };
+    let programs = spec.programs.iter().map(|program| {
+        let file = platform::executable_name(program.tool.name);
+        PlannedFile {
+            archive_path: in_archive(&file),
+            target: format!("{}/{file}", program.tool.folder),
+            program: true,
+        }
+    });
+    // Files the programs need go next to the first one (LAPSE: onnxruntime, its speech model).
+    let folder = spec.programs.first().map(|p| p.tool.folder).unwrap_or("");
+    let extras = spec.extra_files.iter().map(|file| PlannedFile {
+        archive_path: in_archive(file),
+        target: format!("{folder}/{file}"),
+        program: false,
+    });
+    programs.chain(extras).collect()
 }
 
 /// `root` joined with a relative `/`-path; refuses anything that could leave `root`.
@@ -637,7 +684,9 @@ fn install_in(spec: &InstallSpec, release: &Release, env: &InstallEnv<'_>) -> Re
             }
             let source = safe_join(&unpacked, &file.target)?;
             fs::copy(&source, &target).map_err(|e| io_error(&target, e))?;
-            platform::make_executable(&target)?;
+            if file.program {
+                platform::make_executable(&target)?;
+            }
         }
 
         (env.progress)(Some(0.97), "Testing the installed programs…");
@@ -704,9 +753,102 @@ fn sha256_of(path: &Path) -> Result<String, AppError> {
         .collect())
 }
 
-/// Copies the planned files out of the archive into `destination/<target>`. An entry matches when
-/// its name is the archive path, alone or below exactly one top folder; it must match once.
+/// Copies the planned files out of the archive (zip, or `.tar.gz` for LAPSE on Linux) into
+/// `destination/<target>`. An entry matches when its name is the archive path, alone or below
+/// exactly one top folder; it must match once.
 fn extract(
+    archive: &Path,
+    files: &[PlannedFile],
+    destination: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), AppError> {
+    let name = archive
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        extract_tar_gz(archive, files, destination, cancel)
+    } else {
+        extract_zip(archive, files, destination, cancel)
+    }
+}
+
+/// Whether the archive entry `name` is `archive_path`, alone or below exactly one top folder.
+fn entry_matches(name: &str, archive_path: &str) -> bool {
+    let name = name.replace('\\', "/");
+    let name = name.strip_prefix("./").unwrap_or(&name);
+    name == archive_path
+        || name
+            .split_once('/')
+            .is_some_and(|(_, rest)| rest == archive_path)
+}
+
+fn missing_in_archive(file: &PlannedFile) -> AppError {
+    AppError::ToolFailed(format!("The archive contains no {}.", file.archive_path))
+}
+
+fn twice_in_archive(file: &PlannedFile) -> AppError {
+    AppError::ToolFailed(format!(
+        "The archive contains {} more than once.",
+        file.archive_path
+    ))
+}
+
+/// A tar archive is read front to back once, so each planned file is written when its entry
+/// comes; a second entry for it is refused like in a zip.
+fn extract_tar_gz(
+    archive: &Path,
+    files: &[PlannedFile],
+    destination: &Path,
+    cancel: &AtomicBool,
+) -> Result<(), AppError> {
+    let unreadable = |e: io::Error| {
+        AppError::ToolFailed(format!(
+            "The archive {} could not be read: {e}.",
+            archive.display()
+        ))
+    };
+    let file = File::open(archive).map_err(|e| io_error(archive, e))?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
+    let mut taken = vec![false; files.len()];
+    for entry in tar.entries().map_err(unreadable)? {
+        check_cancel(cancel)?;
+        let mut entry = entry.map_err(unreadable)?;
+        if !matches!(
+            entry.header().entry_type(),
+            tar::EntryType::Regular | tar::EntryType::Continuous
+        ) {
+            continue;
+        }
+        let name = entry
+            .path()
+            .map_err(unreadable)?
+            .to_string_lossy()
+            .into_owned();
+        let Some(index) = files
+            .iter()
+            .position(|f| entry_matches(&name, &f.archive_path))
+        else {
+            continue;
+        };
+        if taken[index] {
+            return Err(twice_in_archive(&files[index]));
+        }
+        taken[index] = true;
+        let target = safe_join(destination, &files[index].target)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
+        }
+        let mut out = File::create(&target).map_err(|e| io_error(&target, e))?;
+        io::copy(&mut entry, &mut out).map_err(|e| io_error(&target, e))?;
+    }
+    match files.iter().zip(&taken).find(|(_, taken)| !**taken) {
+        Some((file, _)) => Err(missing_in_archive(file)),
+        None => Ok(()),
+    }
+}
+
+fn extract_zip(
     archive: &Path,
     files: &[PlannedFile],
     destination: &Path,
@@ -732,28 +874,12 @@ fn extract(
         }
         let matches: Vec<&String> = names
             .iter()
-            .filter(|name| {
-                let name = name.replace('\\', "/");
-                name == file.archive_path
-                    || name
-                        .split_once('/')
-                        .is_some_and(|(_, rest)| rest == file.archive_path)
-            })
+            .filter(|name| entry_matches(name, &file.archive_path))
             .collect();
         let entry = match matches.as_slice() {
             [single] => (*single).clone(),
-            [] => {
-                return Err(AppError::ToolFailed(format!(
-                    "The archive contains no {}.",
-                    file.archive_path
-                )));
-            }
-            _ => {
-                return Err(AppError::ToolFailed(format!(
-                    "The archive contains {} more than once.",
-                    file.archive_path
-                )));
-            }
+            [] => return Err(missing_in_archive(file)),
+            _ => return Err(twice_in_archive(file)),
         };
         let target = safe_join(destination, &file.target)?;
         if let Some(parent) = target.parent() {
@@ -1171,6 +1297,129 @@ c860a10c707cb1ee587d1464f6171842f2ada3bb6f031dfff55fec75542f0417  mkvtoolnix-64-
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].archive_path, exe);
         assert_eq!(files[0].target, format!("mpv/{exe}"));
+    }
+
+    /// GitHub's answer for LAPSE's latest release, shortened to what Muxo reads (2026-12-03).
+    fn lapse_latest(tag: &str, digest: Option<&str>) -> String {
+        let digest = digest.map_or("null".to_owned(), |d| format!("\"{d}\""));
+        format!(
+            r#"{{"tag_name":"{tag}","assets":[
+              {{"name":"lapse-linux-amd64","browser_download_url":"https://github.com/Schwponaco-org/lapse/releases/download/{tag}/lapse-linux-amd64","digest":{digest}}},
+              {{"name":"lapse-linux-amd64.tar.gz","browser_download_url":"https://github.com/Schwponaco-org/lapse/releases/download/{tag}/lapse-linux-amd64.tar.gz","digest":{digest}}},
+              {{"name":"lapse-windows-x64.zip","browser_download_url":"https://github.com/Schwponaco-org/lapse/releases/download/{tag}/lapse-windows-x64.zip","digest":{digest}}}]}}"#
+        )
+    }
+
+    #[test]
+    fn lapse_takes_its_archive_with_github_s_checksum() {
+        let hash = "61d1c9a4c2d91bcfb6cc8ce61ce520d876045d82b2cd690b757efab6e5d19401";
+        let json = lapse_latest("v2.5.1", Some(&format!("sha256:{hash}")));
+        for asset in ["lapse-windows-x64.zip", "lapse-linux-amd64.tar.gz"] {
+            let release = parse_lapse_latest(&json, asset).unwrap().unwrap();
+            assert_eq!(release.version, "2.5.1");
+            assert_eq!(release.archive_name, asset);
+            assert!(release.archive_url.ends_with(&format!("/v2.5.1/{asset}")));
+            assert_eq!(release.sha256, hash);
+            assert!(!release.binary, "an archive, with the speech model");
+            assert!(check_url(&release.archive_url).is_ok());
+        }
+        assert!(LAPSE_ASSET.ends_with(".zip") || LAPSE_ASSET.ends_with(".tar.gz"));
+        assert!(matches!(
+            parse_lapse_latest(&lapse_latest("v2.5.1", None), LAPSE_ASSET),
+            Some(Err(AppError::ToolFailed(_)))
+        ));
+        // A tag that is no version, or a missing archive.
+        assert!(parse_lapse_latest(&lapse_latest("v../x", None), LAPSE_ASSET).is_none());
+        assert!(parse_lapse_latest(&lapse_latest("2.5.1", None), LAPSE_ASSET).is_none());
+        assert!(parse_lapse_latest(&json, "lapse-macos-arm64.tar.gz").is_none());
+    }
+
+    #[test]
+    fn planned_files_of_lapse_are_its_program_and_the_files_it_needs() {
+        let files = planned_files(&tools::install_spec(ToolPackage::Lapse));
+        let exe = platform::executable_name("lapse");
+        let layout: Vec<_> = files
+            .iter()
+            .map(|f| (f.archive_path.as_str(), f.target.as_str(), f.program))
+            .collect();
+        let onnxruntime = if cfg!(windows) {
+            "onnxruntime.dll"
+        } else {
+            "libonnxruntime.so"
+        };
+        assert_eq!(
+            layout,
+            [
+                (exe.as_str(), format!("lapse/{exe}").as_str(), true),
+                (onnxruntime, format!("lapse/{onnxruntime}").as_str(), false),
+                ("silero_vad.onnx", "lapse/silero_vad.onnx", false),
+            ]
+        );
+    }
+
+    /// The Linux archive of LAPSE is a `.tar.gz` with one top folder (its package.sh), here also
+    /// with `./` before the names as some tar programs write them.
+    #[test]
+    fn a_tar_gz_gives_the_planned_files_from_below_its_top_folder() {
+        let dir = std::env::temp_dir().join(format!("muxo-test-tar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let files = planned_files(&tools::install_spec(ToolPackage::Lapse));
+        let build = |name: &str, entries: &[(String, &[u8])]| {
+            let path = dir.join(name);
+            let gz = flate2::write::GzEncoder::new(
+                File::create(&path).unwrap(),
+                flate2::Compression::fast(),
+            );
+            let mut tar = tar::Builder::new(gz);
+            for (entry, content) in entries {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(content.len() as u64);
+                header.set_mode(0o755);
+                header.set_cksum();
+                tar.append_data(&mut header, entry, *content).unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+            path
+        };
+        let top = "./lapse-linux-amd64";
+        let mut entries: Vec<(String, &[u8])> = files
+            .iter()
+            .map(|f| (format!("{top}/{}", f.archive_path), f.target.as_bytes()))
+            .collect();
+        entries.push((format!("{top}/LICENSE"), b"GPL"));
+        let archive = build("lapse.tar.gz", &entries);
+
+        let out = dir.join("out");
+        extract(&archive, &files, &out, &AtomicBool::new(false)).unwrap();
+        for file in &files {
+            let written = fs::read(out.join(&file.target)).unwrap();
+            assert_eq!(written, file.target.as_bytes());
+        }
+        assert!(
+            !out.join("lapse").join("LICENSE").exists(),
+            "only planned files"
+        );
+
+        // A file twice, or one missing: refused like in a zip.
+        let mut twice = entries.clone();
+        twice.push((format!("{top}/silero_vad.onnx"), b"again"));
+        let error = extract(
+            &build("twice.tar.gz", &twice),
+            &files,
+            &out,
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(error, Err(AppError::ToolFailed(m)) if m.contains("more than once")));
+        let missing = &entries[..1];
+        let error = extract(
+            &build("missing.tar.gz", missing),
+            &files,
+            &out,
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(error, Err(AppError::ToolFailed(m)) if m.contains("contains no")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -184,7 +184,7 @@ Alle Befehle laufen im Repository-Hauptverzeichnis (dort liegt auch der Cargo-Wo
 
 - **Installieren:** `npm install`
 - **Entwicklungsserver:** `npm run tauri dev`
-- **Tests:** `cargo test --workspace` und `npm test`. `cargo test` schreibt dabei auch `src/bindings.ts` neu. Die Tests in `core/tests/` brauchen `mkvmerge` und `ffprobe`: in `tools/mkvtoolnix/` bzw. `tools/ffmpeg/bin/`, im PATH oder über `MUXO_MKVMERGE`/`MUXO_FFPROBE` (ohne schlagen sie mit Hinweis fehl). Unter Windows braucht `core/tests/tool_install.rs` außerdem `mpv` in `tools/mpv/`, im PATH oder über `MUXO_MPV`.
+- **Tests:** `cargo test --workspace` und `npm test`. `cargo test` schreibt dabei auch `src/bindings.ts` neu. Die Tests in `core/tests/` brauchen `mkvmerge` und `ffprobe`: in `tools/mkvtoolnix/` bzw. `tools/ffmpeg/bin/`, im PATH oder über `MUXO_MKVMERGE`/`MUXO_FFPROBE` (ohne schlagen sie mit Hinweis fehl). `core/tests/tool_install.rs` braucht außerdem LAPSE mit seinen Dateien (`onnxruntime`, `silero_vad.onnx`) in `tools/lapse/` oder über `MUXO_LAPSE`, unter Windows dazu `mpv` in `tools/mpv/`, im PATH oder über `MUXO_MPV`.
 - **Welche Tests wann** (Abweichung zu Teil A, Abschnitt 5: der volle Rust-Lauf dauert Minuten):
   - Nur `src/` geändert: kein `cargo test`; `npm test`, Typecheck und Lint genügen. Ändern sich die Bindings, nur `cargo test -p muxo export_typescript_bindings`.
   - Rust geändert: die Tests der betroffenen Bereiche (z. B. `cargo test -p muxo-core --test remux_job` oder `cargo test -p muxo-core --lib work::`), dazu immer clippy und fmt.

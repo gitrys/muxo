@@ -118,6 +118,7 @@ fn spec() -> InstallSpec {
         display_name: "MKVToolNix".to_owned(),
         programs: vec![MKVMERGE],
         archive_dir: String::new(),
+        extra_files: Vec::new(),
     }
 }
 
@@ -381,6 +382,149 @@ fn mpv_installs_from_its_release_list_and_only_its_program() {
         "{error:?}"
     );
     assert_eq!(fs::read(&target).unwrap(), b"old mpv");
+}
+
+/// LAPSE (D121), on Windows and Linux: from the release query to the probe, with an archive laid
+/// out like the official one (one top folder; zip on Windows, tar.gz on Linux) around the real
+/// LAPSE and the files beside it (`tools/lapse/` or `MUXO_LAPSE`). The program, onnxruntime and the
+/// speech model are installed, nothing else; a release LAPSE does not report restores all three.
+#[test]
+fn lapse_installs_with_the_files_it_needs_and_rolls_them_back_together() {
+    let program = platform::find_tool(&tools::LAPSE, &[repo_root()]).unwrap_or_else(|e| {
+        panic!("{e} This test needs LAPSE with its files in tools/lapse/ or MUXO_LAPSE.")
+    });
+    let lapse = Program {
+        tool: tools::LAPSE,
+        style: VersionStyle::Lapse,
+    };
+    let version = tools::read_version(&lapse, &program).unwrap().unwrap();
+    let source = program.parent().unwrap();
+    let onnxruntime = if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so"
+    };
+    let needed = [
+        platform::executable_name("lapse"),
+        onnxruntime.to_owned(),
+        "silero_vad.onnx".to_owned(),
+    ];
+
+    let dir = TempDir::new("install-lapse");
+    let (name, top) = if cfg!(windows) {
+        ("lapse-windows-x64.zip", "lapse-windows-x64")
+    } else {
+        ("lapse-linux-amd64.tar.gz", "lapse-linux-amd64")
+    };
+    let mut entries: Vec<(String, Vec<u8>)> = needed
+        .iter()
+        .map(|file| {
+            (
+                format!("{top}/{file}"),
+                fs::read(source.join(file)).unwrap(),
+            )
+        })
+        .collect();
+    entries.push((format!("{top}/LICENSE"), b"GPL-3.0".to_vec()));
+    entries.push((format!("{top}/README.md"), b"readme".to_vec()));
+    let archive = dir.0.join(name);
+    if cfg!(windows) {
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (entry, content) in &entries {
+            zip.start_file(entry, options).unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap();
+    } else {
+        let gz = flate2::write::GzEncoder::new(
+            fs::File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut tar = tar::Builder::new(gz);
+        for (entry, content) in &entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            tar.append_data(&mut header, entry, content.as_slice())
+                .unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    let url =
+        format!("https://github.com/Schwponaco-org/lapse/releases/download/v{version}/{name}");
+    let mut transport = FakeTransport::default();
+    transport.texts.insert(
+        "https://api.github.com/repos/Schwponaco-org/lapse/releases/latest".to_owned(),
+        json!({
+            "tag_name": format!("v{version}"),
+            "assets": [{
+                "name": name,
+                "browser_download_url": url,
+                "digest": format!("sha256:{}", sha256_hex(&archive)),
+            }],
+        })
+        .to_string(),
+    );
+    transport.files.insert(url, archive);
+    let release = tool_install::latest_release(ToolPackage::Lapse, &transport).unwrap();
+    assert_eq!(release.version, version);
+
+    let tools_root = dir.0.join("tools");
+    let folder = tools_root.join("lapse");
+    let install = |release: &Release| {
+        tool_install::install(
+            &tools::install_spec(ToolPackage::Lapse),
+            release,
+            &InstallEnv {
+                transport: &transport,
+                tools_root: &tools_root,
+                work_dir: &dir.0.join("work"),
+                cancel: &AtomicBool::new(false),
+                progress: &|_, _| {},
+            },
+        )
+    };
+    install(&release).unwrap();
+    for file in &needed {
+        assert_eq!(
+            fs::read(folder.join(file)).unwrap(),
+            fs::read(source.join(file)).unwrap(),
+            "{file}"
+        );
+    }
+    let mut installed: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    installed.sort();
+    let mut expected = needed.to_vec();
+    expected.sort();
+    assert_eq!(installed, expected, "no LICENSE or README.md");
+    assert!(!tools_root.join("_backup").exists());
+
+    // A release the program does not report: the probe fails, all three old files come back.
+    for file in &needed {
+        fs::write(folder.join(file), format!("old {file}")).unwrap();
+    }
+    let wrong = Release {
+        version: "999.0".to_owned(),
+        ..release
+    };
+    let error = install(&wrong).unwrap_err();
+    assert!(
+        matches!(&error, AppError::ToolFailed(m) if m.contains("restored")),
+        "{error:?}"
+    );
+    for file in &needed {
+        assert_eq!(
+            fs::read_to_string(folder.join(file)).unwrap(),
+            format!("old {file}")
+        );
+    }
 }
 
 #[test]

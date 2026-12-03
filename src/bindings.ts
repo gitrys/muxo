@@ -3644,7 +3644,7 @@ export type ToolJob_Serialize = {
 };
 
 /**  A package of programs that is installed as a whole. */
-export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass" | "python" | "mpv";
+export type ToolPackage = "mkvtoolnix" | "ffmpeg" | "alass" | "python" | "mpv" | "lapse";
 
 /**  Where a tool was found. */
 export type ToolSource = 

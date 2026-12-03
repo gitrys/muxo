@@ -70,6 +70,22 @@ pub const ALASS: Tool = Tool {
     env_var: "MUXO_ALASS",
 };
 
+/// LAPSE, optional (D121): syncs subtitles to the audio. Muxo installs and updates it itself, on
+/// Windows and Linux, from its GitHub releases, with the speech model and onnxruntime it ships.
+pub const LAPSE: Tool = Tool {
+    name: "lapse",
+    folder: "lapse",
+    env_var: "MUXO_LAPSE",
+};
+
+/// The onnxruntime library LAPSE loads from its own folder for the Silero speech model; without
+/// it LAPSE falls back to a weaker detector (libfvad).
+const LAPSE_ONNXRUNTIME: &str = if cfg!(windows) {
+    "onnxruntime.dll"
+} else {
+    "libonnxruntime.so"
+};
+
 /// Python with the sync engines ffsubsync and autosubsync, optional (D69): Muxo's own environment
 /// below `tools/python/` (python-build-standalone), found by [`python_env::locate`], never one
 /// from the `PATH`, which would lack them.
@@ -105,6 +121,8 @@ pub enum ToolPackage {
     Python,
     #[serde(rename = "mpv")]
     Mpv,
+    #[serde(rename = "lapse")]
+    Lapse,
 }
 
 impl ToolPackage {
@@ -116,6 +134,7 @@ impl ToolPackage {
             ToolPackage::Alass => "alass",
             ToolPackage::Python => "python",
             ToolPackage::Mpv => "mpv",
+            ToolPackage::Lapse => "lapse",
         }
     }
 
@@ -138,6 +157,8 @@ pub enum VersionStyle {
     /// `mpv --version` prints `mpv v0.42.0 Copyright …` (release), `mpv v0.42.0-38-gbcde6b93c …`
     /// (git build) or `mpv 0.40.0 …` (Debian/Ubuntu).
     Mpv,
+    /// `lapse --version` prints only `2.5.1`.
+    Lapse,
 }
 
 impl VersionStyle {
@@ -146,7 +167,8 @@ impl VersionStyle {
             VersionStyle::MkvToolNix
             | VersionStyle::Alass
             | VersionStyle::Python
-            | VersionStyle::Mpv => "--version",
+            | VersionStyle::Mpv
+            | VersionStyle::Lapse => "--version",
             VersionStyle::Ffmpeg => "-version",
         }
     }
@@ -167,13 +189,15 @@ struct PackageInfo {
     apt_package: &'static str,
     /// Folder of the programs inside the Windows archive, below its top folder ("" or "bin").
     archive_dir: &'static str,
+    /// Other files the programs need, installed next to them (LAPSE: its speech model).
+    extra_files: &'static [&'static str],
     /// Muxo works without it (a feature needs it); missing it is no warning.
     optional: bool,
     /// Muxo installs it on Linux too (no distribution has it), not only on Windows.
     everywhere: bool,
 }
 
-const PACKAGES: [PackageInfo; 5] = [
+const PACKAGES: [PackageInfo; 6] = [
     PackageInfo {
         package: ToolPackage::MkvToolNix,
         display_name: "MKVToolNix",
@@ -189,6 +213,7 @@ const PACKAGES: [PackageInfo; 5] = [
         ],
         apt_package: "mkvtoolnix",
         archive_dir: "",
+        extra_files: &[],
         optional: false,
         everywhere: false,
     },
@@ -207,6 +232,7 @@ const PACKAGES: [PackageInfo; 5] = [
         ],
         apt_package: "ffmpeg",
         archive_dir: "bin",
+        extra_files: &[],
         optional: false,
         everywhere: false,
     },
@@ -219,6 +245,7 @@ const PACKAGES: [PackageInfo; 5] = [
         }],
         apt_package: "",
         archive_dir: "bin",
+        extra_files: &[],
         optional: true,
         everywhere: true,
     },
@@ -232,6 +259,7 @@ const PACKAGES: [PackageInfo; 5] = [
         apt_package: "",
         // Installed as a whole tree by `python_env`, not program by program.
         archive_dir: "",
+        extra_files: &[],
         optional: true,
         everywhere: true,
     },
@@ -245,8 +273,24 @@ const PACKAGES: [PackageInfo; 5] = [
         apt_package: "mpv",
         // The official Windows build is one static mpv.exe at the top of the zip (D115).
         archive_dir: "",
+        extra_files: &[],
         optional: true,
         everywhere: false,
+    },
+    PackageInfo {
+        package: ToolPackage::Lapse,
+        display_name: "LAPSE",
+        programs: &[Program {
+            tool: LAPSE,
+            style: VersionStyle::Lapse,
+        }],
+        apt_package: "",
+        // lapse-windows-x64.zip and lapse-linux-amd64.tar.gz: one top folder with the program,
+        // onnxruntime and the Silero model (its release script, package.sh, 2.5.1).
+        archive_dir: "",
+        extra_files: &[LAPSE_ONNXRUNTIME, "silero_vad.onnx"],
+        optional: true,
+        everywhere: true,
     },
 ];
 
@@ -275,6 +319,8 @@ pub struct InstallSpec {
     pub programs: Vec<Program>,
     /// Folder of the programs inside the archive, below its top folder ("" or "bin").
     pub archive_dir: String,
+    /// Other files from the same archive folder, installed next to the first program.
+    pub extra_files: Vec<String>,
 }
 
 pub fn install_spec(package: ToolPackage) -> InstallSpec {
@@ -284,6 +330,7 @@ pub fn install_spec(package: ToolPackage) -> InstallSpec {
         display_name: info.display_name.to_owned(),
         programs: info.programs.to_vec(),
         archive_dir: info.archive_dir.to_owned(),
+        extra_files: info.extra_files.iter().map(|f| (*f).to_owned()).collect(),
     }
 }
 
@@ -360,6 +407,9 @@ pub struct ToolFolders {
     /// Missing in settings saved before D115.
     #[serde(default)]
     pub mpv: Option<String>,
+    /// Missing in settings saved before D121.
+    #[serde(default)]
+    pub lapse: Option<String>,
 }
 
 impl ToolFolders {
@@ -370,6 +420,7 @@ impl ToolFolders {
             ToolPackage::Alass => self.alass.as_deref(),
             ToolPackage::Python => self.python.as_deref(),
             ToolPackage::Mpv => self.mpv.as_deref(),
+            ToolPackage::Lapse => self.lapse.as_deref(),
         }
     }
 
@@ -380,6 +431,7 @@ impl ToolFolders {
             ToolPackage::Alass => self.alass = folder,
             ToolPackage::Python => self.python = folder,
             ToolPackage::Mpv => self.mpv = folder,
+            ToolPackage::Lapse => self.lapse = folder,
         }
     }
 }
@@ -579,7 +631,11 @@ fn check_package(
         .all(|p| matches!(p.state, ProgramState::Found { .. }));
     let warning = match info.package {
         ToolPackage::MkvToolNix => mkvtoolnix_warning(&programs),
-        ToolPackage::Ffmpeg | ToolPackage::Alass | ToolPackage::Python | ToolPackage::Mpv => None,
+        ToolPackage::Ffmpeg
+        | ToolPackage::Alass
+        | ToolPackage::Python
+        | ToolPackage::Mpv
+        | ToolPackage::Lapse => None,
     };
     let hint = (!ready).then(|| match chosen {
         // Installing does not help while a folder is chosen: Muxo looks only there.
@@ -660,9 +716,11 @@ pub fn parse_version(style: VersionStyle, name: &str, output: &str) -> Option<St
         VersionStyle::Alass => format!("{name} "),
         VersionStyle::Python => "Python ".to_owned(),
         VersionStyle::Mpv => "mpv ".to_owned(),
+        // The output is the number alone.
+        VersionStyle::Lapse => String::new(),
     };
     let start = output.find(&marker)? + marker.len();
-    let rest = &output[start..];
+    let rest = output[start..].trim_start();
     // mpv writes `v0.42.0` in its own builds, `0.40.0` in Debian's.
     let rest = match style {
         VersionStyle::Mpv => rest.strip_prefix('v').unwrap_or(rest),
@@ -796,6 +854,25 @@ mod tests {
         assert!(install_hint(alass, InstallRoute::Apt).contains("tools/alass/"));
     }
 
+    /// Checked output of `lapse --version` (2.5.1, Windows build).
+    #[test]
+    fn lapse_gives_its_version_and_comes_with_its_speech_model() {
+        assert_eq!(
+            parse_version(VersionStyle::Lapse, "lapse", "2.5.1\r\n"),
+            Some("2.5.1".to_owned())
+        );
+        assert_eq!(parse_version(VersionStyle::Lapse, "lapse", "usage"), None);
+        let lapse = package_info(ToolPackage::Lapse);
+        assert!(lapse.optional && lapse.everywhere);
+        assert!(install_hint(lapse, InstallRoute::Apt).contains("tools/lapse/"));
+        let spec = install_spec(ToolPackage::Lapse);
+        assert_eq!(spec.extra_files, [LAPSE_ONNXRUNTIME, "silero_vad.onnx"]);
+        // Settings saved before D121 have no folder for it.
+        let folders: ToolFolders =
+            serde_json::from_str(r#"{"mkvtoolnix":null,"ffmpeg":null}"#).unwrap();
+        assert_eq!(folders.get(ToolPackage::Lapse), None);
+    }
+
     #[test]
     fn python_gives_its_version_and_is_never_taken_from_the_path() {
         // Checked output of python-build-standalone 3.12.16 (Windows and Linux).
@@ -888,6 +965,7 @@ mod tests {
             ToolPackage::Alass,
             ToolPackage::Python,
             ToolPackage::Mpv,
+            ToolPackage::Lapse,
         ] {
             // Exhaustive on purpose: a new ToolPackage does not compile until it is listed above.
             match package {
@@ -895,7 +973,8 @@ mod tests {
                 | ToolPackage::Ffmpeg
                 | ToolPackage::Alass
                 | ToolPackage::Python
-                | ToolPackage::Mpv => {}
+                | ToolPackage::Mpv
+                | ToolPackage::Lapse => {}
             }
             assert_eq!(package_info(package).package, package);
         }
