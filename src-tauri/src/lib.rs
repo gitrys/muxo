@@ -22,7 +22,7 @@ use muxo_core::library::{
 };
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
-use muxo_core::power::{Power, PowerState};
+use muxo_core::power::{AfterJobs, Power, PowerState};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::python_env;
 use muxo_core::quick_edit::{self, QuickEditKind};
@@ -199,6 +199,10 @@ fn apply_sidecar_subtitles(settings: &Settings, store: &SubtitleStore) {
 
 fn apply_keep_awake(settings: &Settings, power: &Power) {
     power.set_keep_awake(settings.keep_awake());
+}
+
+fn apply_after_jobs(settings: &Settings, power: &Power) {
+    power.set_after_jobs(settings.after_jobs());
 }
 
 /// Sent after every change of the file list, with the complete list.
@@ -1435,6 +1439,43 @@ async fn set_keep_awake(
     tauri::async_runtime::spawn_blocking(move || power.set_keep_awake(on))
         .await
         .map_err(|e| AppError::Internal(format!("Keeping the PC awake failed: {e}.")))
+}
+
+/// Saves what the PC does when all jobs are done after a remux (D134); a waiting countdown takes
+/// it at once, "Nothing" stops it.
+#[tauri::command]
+#[specta::specta]
+async fn set_after_jobs(
+    settings: State<'_, SharedSettings>,
+    power: State<'_, SharedPower>,
+    action: AfterJobs,
+) -> Result<PowerState, AppError> {
+    let action = lock_settings(&settings).set_after_jobs(action)?;
+    let power = Arc::clone(&power);
+    tauri::async_runtime::spawn_blocking(move || power.set_after_jobs(action))
+        .await
+        .map_err(|e| AppError::Internal(format!("Saving the action after the jobs failed: {e}.")))
+}
+
+/// Stops the countdown before the action after the jobs (D134); the setting stays.
+#[tauri::command]
+#[specta::specta]
+async fn cancel_after_jobs(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
+    let power = Arc::clone(&power);
+    tauri::async_runtime::spawn_blocking(move || power.cancel())
+        .await
+        .map_err(|e| AppError::Internal(format!("Cancelling the action failed: {e}.")))
+}
+
+/// Does the waiting action after the jobs at once (D134). Returns after it: after a sleep, once
+/// the PC is awake again; the state then carries a failure, if any.
+#[tauri::command]
+#[specta::specta]
+async fn after_jobs_now(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
+    let power = Arc::clone(&power);
+    tauri::async_runtime::spawn_blocking(move || power.act_now())
+        .await
+        .map_err(|e| AppError::Internal(format!("The action after the jobs failed: {e}.")))?
 }
 
 /// "Show mpv in the editor" (D109): the setting, and whether this system can (Windows).
@@ -4327,6 +4368,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_mpv_on_top,
             power_state,
             set_keep_awake,
+            set_after_jobs,
+            cancel_after_jobs,
+            after_jobs_now,
             mpv_in_editor,
             set_mpv_in_editor,
             subtitle_export_path,
@@ -4715,6 +4759,7 @@ pub fn run() {
             apply_zoom(handle, settings.appearance().zoom);
             restore_window(handle, settings.window());
             apply_keep_awake(&settings, &power);
+            apply_after_jobs(&settings, &power);
             app.manage(power);
             app.manage::<SharedSettings>(Mutex::new(settings));
             // After the window was put back; move events of that, if they still arrive, only save

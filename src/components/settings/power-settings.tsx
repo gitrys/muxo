@@ -1,8 +1,9 @@
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import { usePower } from "@/hooks/use-power";
-import { SettingRow, SettingsSection, Switch } from "./settings-form";
+import { AFTER_JOBS_CHOICES } from "@/lib/power";
+import { SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
-/** Settings › Power (D133): what the PC does while jobs run. */
+/** Settings › Power (D133, D134): what the PC does while jobs run and once they are done. */
 export function PowerSettings() {
   const power = usePower();
   const state = power.state;
@@ -43,6 +44,34 @@ export function PowerSettings() {
             label="Keep the PC awake while jobs run"
             disabled={power.busy}
             onChange={(on) => void power.setKeepAwake(on)}
+          />
+        </SettingRow>
+      </SettingsSection>
+      <SettingsSection title="When all jobs are done">
+        <SettingRow
+          name="Then"
+          hint={
+            <>
+              After a remux or Quick-Edit, once no job waits or runs any more (an analysis beside it is waited for).
+              Muxo counts down 60 seconds first, so you can still cancel; a new job stops the countdown. Failed jobs
+              stay in the list for the next start. The choice stays until you change it.
+              {state.afterError && (
+                <span role="alert" className="mt-1 flex items-start gap-1.5 text-destructive">
+                  <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="select-text">Last time: {state.afterError}</span>
+                </span>
+              )}
+            </>
+          }
+          disabled={power.busy}
+          onReset={state.afterJobs === "nothing" ? null : () => void power.setAfterJobs("nothing")}
+        >
+          <SegmentedControl
+            value={state.afterJobs}
+            options={AFTER_JOBS_CHOICES}
+            label="When all jobs are done"
+            disabled={power.busy}
+            onChange={(action) => void power.setAfterJobs(action)}
           />
         </SettingRow>
       </SettingsSection>

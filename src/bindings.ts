@@ -180,6 +180,18 @@ export const commands = {
 	 *  thread: under Linux taking the hold waits a moment for `systemd-inhibit`.
 	 */
 	setKeepAwake: (on: boolean, options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("set_keep_awake", { on }, options)),
+	/**
+	 *  Saves what the PC does when all jobs are done after a remux (D134); a waiting countdown takes
+	 *  it at once, "Nothing" stops it.
+	 */
+	setAfterJobs: (action: AfterJobs, options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("set_after_jobs", { action }, options)),
+	/**  Stops the countdown before the action after the jobs (D134); the setting stays. */
+	cancelAfterJobs: (options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("cancel_after_jobs", undefined, options)),
+	/**
+	 *  Does the waiting action after the jobs at once (D134). Returns after it: after a sleep, once
+	 *  the PC is awake again; the state then carries a failure, if any.
+	 */
+	afterJobsNow: (options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("after_jobs_now", undefined, options)),
 	/**  Whether mpv shows in the editor of a subtitle (D109), and whether the system can. */
 	mpvInEditor: (options?: InvokeOptions) => typedError<MpvInEditor, AppError>(__TAURI_INVOKE("mpv_in_editor", undefined, options)),
 	/**
@@ -729,6 +741,9 @@ export type AddedSubtitle = {
 	titles: string[],
 };
 
+/**  What the PC does when all jobs are done after a remux or Quick-Edit (D134). */
+export type AfterJobs = "nothing" | "shutDown" | "hibernate" | "sleep";
+
 /**
  *  Error type of every Tauri command (`Result<T, AppError>`, see AGENTS.md).
  * 
@@ -878,6 +893,13 @@ export type CodeSpan = {
  *  because the page uses them as they are, as the class `theme-<id>` (`src/themes/`).
  */
 export type ColorScheme = "default" | "warm" | "nord" | "catppuccin" | "graphite" | "high-contrast" | "everforest" | "rose-pine" | "solarized" | "tokyo-night";
+
+/**  The action that comes once the countdown ends. */
+export type Countdown = {
+	action: AfterJobs,
+	/**  When it comes, in milliseconds since 1970-01-01 UTC. */
+	atMs: number | null,
+};
 
 /**  One cue of the list. */
 export type CueRow = {
@@ -2366,10 +2388,10 @@ export type PowerChanged_Deserialize = PowerState_Deserialize;
 /**  What the PC's power does, sent whenever it changes (D133). */
 export type PowerChanged_Serialize = PowerState_Serialize;
 
-/**  What the PC's power does now, for Settings. */
+/**  What the PC's power does now, for Settings and the countdown dialog. */
 export type PowerState = PowerState_Serialize | PowerState_Deserialize;
 
-/**  What the PC's power does now, for Settings. */
+/**  What the PC's power does now, for Settings and the countdown dialog. */
 export type PowerState_Deserialize = {
 	/**  "Keep the PC awake while jobs run" is on. */
 	keepAwake: boolean,
@@ -2377,9 +2399,15 @@ export type PowerState_Deserialize = {
 	held: boolean,
 	/**  Why the PC could not be kept awake, the last time Muxo tried; cleared when it works. */
 	error?: string | null,
+	/**  What comes when all jobs are done. */
+	afterJobs: AfterJobs,
+	/**  The action waiting to come; `None` when none waits. */
+	countdown?: Countdown | null,
+	/**  Why the last action failed; cleared when the next countdown starts. */
+	afterError?: string | null,
 };
 
-/**  What the PC's power does now, for Settings. */
+/**  What the PC's power does now, for Settings and the countdown dialog. */
 export type PowerState_Serialize = {
 	/**  "Keep the PC awake while jobs run" is on. */
 	keepAwake: boolean,
@@ -2387,6 +2415,12 @@ export type PowerState_Serialize = {
 	held: boolean,
 	/**  Why the PC could not be kept awake, the last time Muxo tried; cleared when it works. */
 	error: string | null,
+	/**  What comes when all jobs are done. */
+	afterJobs: AfterJobs,
+	/**  The action waiting to come; `None` when none waits. */
+	countdown: Countdown | null,
+	/**  Why the last action failed; cleared when the next countdown starts. */
+	afterError: string | null,
 };
 
 /**  What became of one request: its job, or why it was not queued. */

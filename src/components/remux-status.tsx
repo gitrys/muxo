@@ -6,15 +6,17 @@ import {
   FolderOpen,
   LoaderCircle,
   PencilLine,
+  Power,
   RotateCcw,
   Shuffle,
   X,
 } from "lucide-react";
-import type { FileWork_Serialize, QuickEdit_Serialize } from "@/bindings";
+import type { AfterJobs, FileWork_Serialize, QuickEdit_Serialize } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Activity, FooterAction, FooterRow, FooterTone, FooterView } from "@/lib/activity";
+import { afterJobsLabel } from "@/lib/power";
 import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
@@ -214,6 +216,7 @@ export function RemuxBar({
   count,
   scope,
   footer,
+  afterJobs,
   onCancel,
   onRetry,
   onReveal,
@@ -229,6 +232,8 @@ export function RemuxBar({
   scope: RemuxScope;
   /** What the two rows show ([`footerView`]). */
   footer: FooterView;
+  /** What the PC does when all jobs are done (D134); shown beside the button unless "nothing". */
+  afterJobs: AfterJobs;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onReveal: (path: string) => void;
@@ -277,6 +282,15 @@ export function RemuxBar({
           Change…
         </Button>
       </span>
+      {afterJobs !== "nothing" && (
+        <span
+          className="flex shrink-0 items-center gap-1 text-foreground"
+          title={`When all jobs are done after a remux: ${afterJobsLabel(afterJobs)}, after a 60 s countdown. Change it in Settings › Power.`}
+        >
+          <Power className="h-3.5 w-3.5 text-primary" aria-hidden />
+          Then: {afterJobsLabel(afterJobs)}
+        </span>
+      )}
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
         <Shuffle aria-hidden />
         {remuxButtonText(count, scope)}

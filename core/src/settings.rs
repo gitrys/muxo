@@ -16,6 +16,7 @@ use crate::db::{Db, TableMigrations};
 use crate::folders::FolderSidebar;
 use crate::logging::LogLevel;
 use crate::output_name::FileNaming;
+use crate::power::AfterJobs;
 use crate::preview;
 use crate::scan::Exclusions;
 use crate::subtitles::hi::HiRules;
@@ -45,6 +46,7 @@ const PLAYBACK_SPEED: &str = "playback_speed";
 const MPV_PLACEMENT: &str = "mpv_placement";
 const MPV_ON_TOP: &str = "mpv_on_top";
 const KEEP_AWAKE: &str = "keep_awake";
+const AFTER_JOBS: &str = "after_jobs";
 const MPV_IN_EDITOR: &str = "mpv_in_editor";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
@@ -393,6 +395,8 @@ pub struct Settings {
     file_naming: FileNaming,
     /// The PC stays awake while jobs run (D133); on unless switched off.
     keep_awake: bool,
+    /// What the PC does when all jobs are done after a remux (D134); nothing until chosen.
+    after_jobs: AfterJobs,
 }
 
 impl Settings {
@@ -452,6 +456,7 @@ impl Settings {
             .map(FileNaming::checked_on_load)
             .unwrap_or_default();
         let keep_awake = read::<bool>(&db, KEEP_AWAKE)?.unwrap_or(true);
+        let after_jobs = read::<AfterJobs>(&db, AFTER_JOBS)?.unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -475,6 +480,7 @@ impl Settings {
             collapsed_profiles,
             file_naming,
             keep_awake,
+            after_jobs,
         })
     }
 
@@ -634,6 +640,17 @@ impl Settings {
         self.write(KEEP_AWAKE, &on)?;
         self.keep_awake = on;
         Ok(on)
+    }
+
+    /// What the PC does when all jobs are done after a remux (D134).
+    pub fn after_jobs(&self) -> AfterJobs {
+        self.after_jobs
+    }
+
+    pub fn set_after_jobs(&mut self, action: AfterJobs) -> Result<AfterJobs, AppError> {
+        self.write(AFTER_JOBS, &action)?;
+        self.after_jobs = action;
+        Ok(action)
     }
 
     /// Whether mpv draws into the editor of a subtitle (D109), where the system can.

@@ -420,6 +420,24 @@ fn keep_awake_is_on_by_default_and_survives_a_restart() {
 }
 
 #[test]
+fn the_action_after_the_jobs_is_nothing_by_default_and_survives_a_restart() {
+    use muxo_core::power::AfterJobs;
+    let dir = TempDir::new("settings-after-jobs");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.after_jobs(), AfterJobs::Nothing);
+    assert_eq!(Settings::in_memory().after_jobs(), AfterJobs::Nothing);
+    assert_eq!(
+        settings.set_after_jobs(AfterJobs::Hibernate).unwrap(),
+        AfterJobs::Hibernate
+    );
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().after_jobs(),
+        AfterJobs::Hibernate
+    );
+}
+
+#[test]
 fn folded_profiles_are_tidied_and_survive_a_restart() {
     let dir = TempDir::new("settings-collapsed-profiles");
     let mut settings = Settings::load(open(&dir.0)).unwrap();

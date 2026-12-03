@@ -113,7 +113,8 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     id: "power",
     group: "App",
     title: "Power",
-    description: "What the PC does while jobs run: it stays awake, so a remux does not stop halfway.",
+    description:
+      "What the PC does while jobs run and once they are done: it stays awake, and can shut down, hibernate or sleep afterwards.",
   },
   {
     id: "logging",

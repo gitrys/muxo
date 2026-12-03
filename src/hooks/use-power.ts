@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { commands, events, type PowerState_Serialize } from "@/bindings";
-import { messageOf, unwrap } from "@/lib/backend";
+import { type AfterJobs, commands, events, type PowerState_Serialize } from "@/bindings";
+import { messageOf, type Outcome, unwrap } from "@/lib/backend";
 
 /**
- * The PC's power while jobs run (D133): first the snapshot, then `PowerChanged`, and the intent
- * to switch "Keep the PC awake".
+ * The PC's power around jobs (D133, D134): first the snapshot, then `PowerChanged`, and the
+ * intents: switch "Keep the PC awake", choose the action after the jobs, cancel its countdown or
+ * do it now.
  */
 export function usePower() {
   const [state, setState] = useState<PowerState_Serialize | null>(null);
@@ -42,11 +43,11 @@ export function usePower() {
     };
   }, []);
 
-  async function setKeepAwake(on: boolean): Promise<void> {
+  async function send(call: () => Promise<Outcome<PowerState_Serialize>>, failed: string): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      setState(await unwrap(() => commands.setKeepAwake(on), "“Keep the PC awake” could not be saved"));
+      setState(await unwrap(call, failed));
     } catch (e: unknown) {
       setError(messageOf(e));
     } finally {
@@ -54,5 +55,14 @@ export function usePower() {
     }
   }
 
-  return { state, error, busy, setKeepAwake };
+  return {
+    state,
+    error,
+    busy,
+    setKeepAwake: (on: boolean) => send(() => commands.setKeepAwake(on), "“Keep the PC awake” could not be saved"),
+    setAfterJobs: (action: AfterJobs) =>
+      send(() => commands.setAfterJobs(action), "The action after the jobs could not be saved"),
+    cancelAfterJobs: () => send(commands.cancelAfterJobs, "The countdown could not be cancelled"),
+    afterJobsNow: () => send(commands.afterJobsNow, "The action after the jobs failed"),
+  };
 }

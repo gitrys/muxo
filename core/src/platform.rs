@@ -1354,6 +1354,87 @@ impl Drop for KeepAwake {
     }
 }
 
+/// What the PC does when all jobs are done (D134).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerOff {
+    ShutDown,
+    Hibernate,
+    Sleep,
+}
+
+/// Puts Windows to sleep (`hibernate` false) or into hibernation; returns after the PC wakes.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 has no safe way to put the PC to sleep; the call gets only three booleans \
+              (D134)"
+)]
+fn set_suspend_state(hibernate: bool) -> Result<(), AppError> {
+    // SAFETY: the call takes three booleans and returns one; it reads or writes no memory of
+    // Muxo's.
+    let done =
+        unsafe { windows_sys::Win32::System::Power::SetSuspendState(hibernate, false, false) };
+    if done {
+        Ok(())
+    } else {
+        Err(AppError::ToolFailed(format!(
+            "Windows did not {}: {}.",
+            if hibernate {
+                "hibernate"
+            } else {
+                "go to sleep"
+            },
+            std::io::Error::last_os_error()
+        )))
+    }
+}
+
+/// Shuts the PC down, or puts it to sleep or into hibernation (D134). Sleep and hibernation
+/// return once the PC is awake again.
+#[cfg(windows)]
+pub fn power_off(how: PowerOff) -> Result<(), AppError> {
+    match how {
+        PowerOff::Sleep => set_suspend_state(false),
+        PowerOff::Hibernate => set_suspend_state(true),
+        PowerOff::ShutDown => {
+            // From System32, not from the PATH.
+            let program = std::env::var_os("SystemRoot")
+                .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+                .join("System32")
+                .join("shutdown.exe");
+            let output = run(&program, ["/s", "/t", "0"], Duration::from_secs(60))?;
+            if output.exit_code == Some(0) {
+                Ok(())
+            } else {
+                Err(AppError::ToolFailed(format!(
+                    "Windows did not shut down: {}",
+                    output.messages()
+                )))
+            }
+        }
+    }
+}
+
+/// Shuts the PC down, or puts it to sleep or into hibernation (D134), through logind
+/// (`systemctl`); polkit decides whether the user may.
+#[cfg(not(windows))]
+pub fn power_off(how: PowerOff) -> Result<(), AppError> {
+    let verb = match how {
+        PowerOff::ShutDown => "poweroff",
+        PowerOff::Hibernate => "hibernate",
+        PowerOff::Sleep => "suspend",
+    };
+    let output = run(Path::new("systemctl"), [verb], Duration::from_secs(60))?;
+    if output.exit_code == Some(0) {
+        Ok(())
+    } else {
+        Err(AppError::ToolFailed(format!(
+            "systemctl {verb} failed: {}",
+            output.messages()
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

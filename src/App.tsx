@@ -15,6 +15,7 @@ import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { OnlineSubtitlesTab } from "@/components/online-subtitles/online-subtitles-tab";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
+import { PowerCountdown } from "@/components/power-countdown";
 import { RemuxBar } from "@/components/remux-status";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
@@ -38,6 +39,7 @@ import { SubtitlesView } from "@/components/subtitles/subtitles-view";
 import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-dialog";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { useNotice } from "@/hooks/use-notice";
+import { usePower } from "@/hooks/use-power";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
 import { useRemuxFinished } from "@/hooks/use-remux-finished";
@@ -162,6 +164,8 @@ export default function App() {
   const jobs = useJobs();
   // Where the files stand with remux and Quick-Edit, as the backend decides it (D83).
   const work = useWork();
+  // The PC's power around jobs (D133, D134): the countdown dialog and the note in the footer.
+  const power = usePower();
   useRecheckAfterInstall(jobs.jobs, tools.check);
   const rules = useRules();
   const tmdb = useTmdb();
@@ -927,6 +931,7 @@ export default function App() {
           onOpenOutputDir={() => void remux.openOutputDir()}
           onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : groupReady)}
           footer={footerView(work.view, jobs.jobs, files, lastWrite)}
+          afterJobs={power.state?.afterJobs ?? "nothing"}
           onCancel={(id) => void jobs.cancelJob(id)}
           onRetry={(id) => void jobs.retryJob(id)}
           onReveal={(path) => void remux.revealRemuxed(path)}
@@ -945,6 +950,7 @@ export default function App() {
           }}
         />
       )}
+      <PowerCountdown power={power} />
       <Toaster />
       <AppDragPreview />
     </div>

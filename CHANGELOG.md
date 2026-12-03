@@ -14,6 +14,9 @@ new features, a new patch version (0.1.1) only fixes.
 - **Keep the PC awake:** while jobs wait or run, the PC no longer goes to sleep by itself (Settings ›
   Power, on by default). On Linux this uses `systemd-inhibit`; when the system refuses, the setting
   shows why.
+- **When all jobs are done:** Settings › Power can shut the PC down, hibernate or put it to sleep
+  once the jobs after a remux or Quick-Edit are done, after a 60-second countdown you can cancel.
+  The footer shows the choice beside the remux button.
 
 ### Changed
 
