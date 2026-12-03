@@ -409,6 +409,17 @@ fn the_log_level_survives_a_restart() {
 }
 
 #[test]
+fn keep_awake_is_on_by_default_and_survives_a_restart() {
+    let dir = TempDir::new("settings-keep-awake");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.keep_awake());
+    assert!(Settings::in_memory().keep_awake());
+    assert!(!settings.set_keep_awake(false).unwrap());
+    drop(settings);
+    assert!(!Settings::load(open(&dir.0)).unwrap().keep_awake());
+}
+
+#[test]
 fn folded_profiles_are_tidied_and_survive_a_restart() {
     let dir = TempDir::new("settings-collapsed-profiles");
     let mut settings = Settings::load(open(&dir.0)).unwrap();

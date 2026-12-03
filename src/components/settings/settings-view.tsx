@@ -21,6 +21,7 @@ import { FileNamesSettings } from "./file-names-settings";
 import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { LoggingSettings } from "./logging-settings";
+import { PowerSettings } from "./power-settings";
 import { ProfilesEditor } from "./profiles-editor";
 import { SubdlSettings } from "./subdl-settings";
 import { SubtitleFilesSettings } from "./subtitle-files-settings";
@@ -44,6 +45,7 @@ type OtherPage =
   | "servers"
   | "appearance"
   | "keyboard"
+  | "power"
   | "logging"
   | "about";
 
@@ -106,6 +108,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     group: "App",
     title: "Keyboard",
     description: "The keys of the file list, the track table and the fields.",
+  },
+  {
+    id: "power",
+    group: "App",
+    title: "Power",
+    description: "What the PC does while jobs run: it stays awake, so a remux does not stop halfway.",
   },
   {
     id: "logging",
@@ -330,6 +338,8 @@ function OtherPageContent({
       return <AppearanceSettings appearance={appearance} />;
     case "keyboard":
       return <KeyboardSettings />;
+    case "power":
+      return <PowerSettings />;
     case "logging":
       return <LoggingSettings />;
     case "about":

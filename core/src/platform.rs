@@ -1232,9 +1232,170 @@ pub fn enable_child_input(_child: isize) -> bool {
     false
 }
 
+/// Keeps the system from sleeping while it lives (D133); the screen may still turn off. Dropping it
+/// lets the system sleep again.
+///
+/// Windows: a thread of its own asks with `SetThreadExecutionState`, which holds only for the
+/// thread that asked, and waits there until the guard drops. Linux: `systemd-inhibit` holds a
+/// sleep lock while `cat` reads Muxo's pipe, so the lock also ends when Muxo ends unexpectedly.
+#[derive(Debug)]
+pub struct KeepAwake {
+    #[cfg(windows)]
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    #[cfg(windows)]
+    thread: Option<thread::JoinHandle<()>>,
+    #[cfg(not(windows))]
+    child: std::process::Child,
+}
+
+/// The system's state for the calling thread (Windows); returns the state before, 0 on failure.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 has no safe way to keep the system awake; the call gets only flags (D133)"
+)]
+fn set_thread_execution_state(flags: u32) -> u32 {
+    // SAFETY: the call takes a number and returns one; it reads or writes no memory of Muxo's.
+    unsafe { windows_sys::Win32::System::Power::SetThreadExecutionState(flags) }
+}
+
+/// Keeps the system awake until the returned guard drops (D133). `why` is shown by the system
+/// where it lists who keeps it awake (Linux: `systemd-inhibit --list`).
+#[cfg(windows)]
+pub fn keep_awake(_why: &str) -> Result<KeepAwake, AppError> {
+    use std::sync::mpsc;
+    use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    let (stop, stopped) = mpsc::channel::<()>();
+    let (ready, started) = mpsc::channel::<bool>();
+    let thread = thread::Builder::new()
+        .name("muxo-keep-awake".to_owned())
+        .spawn(move || {
+            let held = set_thread_execution_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) != 0;
+            let _ = ready.send(held);
+            if held {
+                // Until the guard drops its sender.
+                let _ = stopped.recv();
+                set_thread_execution_state(ES_CONTINUOUS);
+            }
+        })
+        .map_err(|e| AppError::Internal(format!("Keeping the PC awake failed: {e}.")))?;
+    if started.recv().unwrap_or(false) {
+        Ok(KeepAwake {
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    } else {
+        let _ = thread.join();
+        Err(AppError::Internal(
+            "Windows did not take the request to keep the PC awake.".to_owned(),
+        ))
+    }
+}
+
+/// Keeps the system awake until the returned guard drops (D133). `why` is shown by the system
+/// where it lists who keeps it awake (Linux: `systemd-inhibit --list`).
+#[cfg(not(windows))]
+pub fn keep_awake(why: &str) -> Result<KeepAwake, AppError> {
+    let mut child = Command::new("systemd-inhibit")
+        .args([
+            "--what=sleep",
+            "--mode=block",
+            "--who=Muxo",
+            &format!("--why={why}"),
+            "cat",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        // Says why when it fails; nothing while the lock holds, so the pipe never fills.
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            AppError::ToolFailed(format!(
+                "systemd-inhibit could not be started ({e}); the PC may sleep while jobs run."
+            ))
+        })?;
+    // Without logind, or when polkit refuses (a session that is not the active one, as under
+    // WSL), it ends at once; a lock that holds never ends by itself.
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        if let Ok(Some(status)) = child.try_wait() {
+            let mut reason = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = stderr.read_to_string(&mut reason);
+            }
+            let reason = reason.lines().next().unwrap_or("").trim();
+            let reason = if reason.is_empty() {
+                status.to_string()
+            } else {
+                reason.to_owned()
+            };
+            return Err(AppError::ToolFailed(format!(
+                "systemd-inhibit refused ({reason}); the PC may sleep while jobs run."
+            )));
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    Ok(KeepAwake { child })
+}
+
+impl Drop for KeepAwake {
+    #[cfg(windows)]
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows takes the request and the guard's thread ends when it drops (D133). Whether the
+    /// system really stays awake only shows in `powercfg /requests`, which needs admin rights.
+    #[cfg(windows)]
+    #[test]
+    fn keep_awake_is_taken_and_let_go() {
+        let guard = keep_awake("test").unwrap();
+        assert!(guard.thread.as_ref().is_some_and(|t| !t.is_finished()));
+        drop(guard);
+        let again = keep_awake("test").unwrap();
+        drop(again);
+    }
+
+    /// Never a hold that is not one (D133): a guard means the lock shows in
+    /// `systemd-inhibit --list` until it drops; a refusal (as under WSL, where polkit asks for a
+    /// password) comes back as an error with the reason.
+    #[cfg(not(windows))]
+    #[test]
+    fn keep_awake_holds_a_sleep_lock_or_says_why_not() {
+        let listed = || {
+            let out = Command::new("systemd-inhibit")
+                .arg("--list")
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).contains("muxo-test-keep-awake")
+        };
+        match keep_awake("muxo-test-keep-awake") {
+            Ok(guard) => {
+                assert!(listed(), "the lock is listed");
+                drop(guard);
+                assert!(!listed(), "the lock is gone");
+            }
+            Err(e) => {
+                eprintln!("No sleep lock here: {e}");
+                assert!(!listed());
+                assert!(e.to_string().contains("refused"), "{e}");
+            }
+        }
+    }
 
     #[test]
     fn windows_arguments_are_quoted_as_programs_read_them_back() {

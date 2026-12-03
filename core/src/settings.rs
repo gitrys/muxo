@@ -44,6 +44,7 @@ const FOLDER_SIDEBAR: &str = "folder_sidebar";
 const PLAYBACK_SPEED: &str = "playback_speed";
 const MPV_PLACEMENT: &str = "mpv_placement";
 const MPV_ON_TOP: &str = "mpv_on_top";
+const KEEP_AWAKE: &str = "keep_awake";
 const MPV_IN_EDITOR: &str = "mpv_in_editor";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
@@ -390,6 +391,8 @@ pub struct Settings {
     collapsed_profiles: Vec<String>,
     /// How remuxed files are named (D127).
     file_naming: FileNaming,
+    /// The PC stays awake while jobs run (D133); on unless switched off.
+    keep_awake: bool,
 }
 
 impl Settings {
@@ -400,6 +403,7 @@ impl Settings {
             server_guide_open: true,
             mpv_on_top: true,
             mpv_in_editor: true,
+            keep_awake: true,
             ..Settings::default()
         }
     }
@@ -447,6 +451,7 @@ impl Settings {
         let file_naming = read::<FileNaming>(&db, FILE_NAMING)?
             .map(FileNaming::checked_on_load)
             .unwrap_or_default();
+        let keep_awake = read::<bool>(&db, KEEP_AWAKE)?.unwrap_or(true);
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -469,6 +474,7 @@ impl Settings {
             log_auto_refresh,
             collapsed_profiles,
             file_naming,
+            keep_awake,
         })
     }
 
@@ -616,6 +622,17 @@ impl Settings {
     pub fn set_mpv_on_top(&mut self, on: bool) -> Result<bool, AppError> {
         self.write(MPV_ON_TOP, &on)?;
         self.mpv_on_top = on;
+        Ok(on)
+    }
+
+    /// Whether the PC stays awake while jobs run (D133).
+    pub fn keep_awake(&self) -> bool {
+        self.keep_awake
+    }
+
+    pub fn set_keep_awake(&mut self, on: bool) -> Result<bool, AppError> {
+        self.write(KEEP_AWAKE, &on)?;
+        self.keep_awake = on;
         Ok(on)
     }
 

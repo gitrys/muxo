@@ -20,6 +20,7 @@ pub mod logging;
 pub mod mkvmerge;
 pub mod output_name;
 pub mod platform;
+pub mod power;
 pub mod preview;
 pub mod proposal;
 pub mod python_env;

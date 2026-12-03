@@ -11,6 +11,9 @@ new features, a new patch version (0.1.1) only fixes.
 
 - **Flags in the bulk editor:** open a row to set Default or Original for a track in every episode,
   one season or one episode at once, for example German audio as default in a whole series.
+- **Keep the PC awake:** while jobs wait or run, the PC no longer goes to sleep by itself (Settings ›
+  Power, on by default). On Linux this uses `systemd-inhibit`; when the system refuses, the setting
+  shows why.
 
 ### Changed
 

@@ -22,6 +22,7 @@ use muxo_core::library::{
 };
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
+use muxo_core::power::{Power, PowerState};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::python_env;
 use muxo_core::quick_edit::{self, QuickEditKind};
@@ -142,6 +143,9 @@ impl WorkSender {
 /// Saves the main window's place while it is moved or resized (D32), not only when it closes.
 struct WindowSaver(Coalescer);
 
+/// The PC's power while jobs run (D133), told of every change of the jobs.
+type SharedPower = Arc<Power>;
+
 /// The favorite folders of the sidebar (D37), shared with the background reads.
 type SharedFavorites = Arc<Mutex<Favorites>>;
 
@@ -193,6 +197,10 @@ fn apply_sidecar_subtitles(settings: &Settings, store: &SubtitleStore) {
     store.set_sidecars(settings.sidecar_subtitles());
 }
 
+fn apply_keep_awake(settings: &Settings, power: &Power) {
+    power.set_keep_awake(settings.keep_awake());
+}
+
 /// Sent after every change of the file list, with the complete list.
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct LibraryChanged(LibrarySnapshot);
@@ -208,6 +216,10 @@ pub struct WorkChanged(WorkView);
 /// Whether the servers are online, sent whenever one changes (D50).
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct ServerStatusChanged(Vec<ServerStatus>);
+
+/// What the PC's power does, sent whenever it changes (D133).
+#[derive(Debug, Clone, Serialize, Type, Event)]
+pub struct PowerChanged(PowerState);
 
 /// A file in the folder open in the sidebar changed (D57); the sidebar lists it again.
 #[derive(Debug, Clone, Serialize, Type, Event)]
@@ -1400,6 +1412,29 @@ fn set_mpv_placement(
 #[specta::specta]
 fn mpv_on_top(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
     Ok(lock_settings(&settings).mpv_on_top())
+}
+
+/// What the PC's power does now (D133); later changes arrive as `PowerChanged`.
+#[tauri::command]
+#[specta::specta]
+fn power_state(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
+    Ok(power.state())
+}
+
+/// Saves "Keep the PC awake while jobs run" (D133); it holds or lets go at once. Not on the main
+/// thread: under Linux taking the hold waits a moment for `systemd-inhibit`.
+#[tauri::command]
+#[specta::specta]
+async fn set_keep_awake(
+    settings: State<'_, SharedSettings>,
+    power: State<'_, SharedPower>,
+    on: bool,
+) -> Result<PowerState, AppError> {
+    let on = lock_settings(&settings).set_keep_awake(on)?;
+    let power = Arc::clone(&power);
+    tauri::async_runtime::spawn_blocking(move || power.set_keep_awake(on))
+        .await
+        .map_err(|e| AppError::Internal(format!("Keeping the PC awake failed: {e}.")))
 }
 
 /// "Show mpv in the editor" (D109): the setting, and whether this system can (Windows).
@@ -3901,6 +3936,8 @@ struct JobShared {
     library_sender: Arc<Coalescer>,
     /// Told of every change of the jobs (D83).
     work: SharedWork,
+    /// Keeps the PC awake while jobs run (D133).
+    power: SharedPower,
 }
 
 fn start_jobs(
@@ -3917,8 +3954,10 @@ fn start_jobs(
         subtitles,
         library_sender,
         work,
+        power,
     } = shared;
     let work_for_start = Arc::clone(&work);
+    let power_for_start = Arc::clone(&power);
     let mut analyze = AnalyzeKind::new(
         Arc::clone(&library),
         Arc::clone(&tools),
@@ -3993,13 +4032,17 @@ fn start_jobs(
     let app = app.clone();
     let manager = JobManager::start(db, kinds, move |snapshot| {
         work.jobs_changed(&snapshot);
+        power.jobs_changed(&snapshot.jobs);
         if let Err(e) = JobsChanged(snapshot).emit(&app) {
             log::warn!("Sending JobsChanged failed: {e}");
         }
     })?;
     // The jobs of the last session, in case the start reported none (D83).
     match manager.snapshot() {
-        Ok(snapshot) => work_for_start.jobs_changed(&snapshot),
+        Ok(snapshot) => {
+            work_for_start.jobs_changed(&snapshot);
+            power_for_start.jobs_changed(&snapshot.jobs);
+        }
         Err(e) => log::warn!("The jobs could not be read for the work state: {e}"),
     }
     Ok(manager)
@@ -4042,6 +4085,16 @@ fn analyse_tool_failures_again(app: &AppHandle, jobs: &Jobs, library: SharedLibr
     }
     send_library(app);
     start_analysis(app, jobs, library, files);
+}
+
+/// Sends `PowerChanged` (D133).
+fn power_notifier(app: &AppHandle) -> muxo_core::power::Notify {
+    let app = app.clone();
+    Box::new(move |state| {
+        if let Err(e) = PowerChanged(state).emit(&app) {
+            log::warn!("Sending PowerChanged failed: {e}");
+        }
+    })
 }
 
 /// For background work: reports each change of the file list, sent at a bounded rate (D36). The
@@ -4272,6 +4325,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_mpv_placement,
             mpv_on_top,
             set_mpv_on_top,
+            power_state,
+            set_keep_awake,
             mpv_in_editor,
             set_mpv_in_editor,
             subtitle_export_path,
@@ -4394,6 +4449,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             JobsChanged,
             WorkChanged,
             ServerStatusChanged,
+            PowerChanged,
             FolderChanged
         ])
         // The file dialog filters with the same endings the folder search uses (D17).
@@ -4503,6 +4559,8 @@ pub fn run() {
             // a database.
             let subdl_secrets = || Secrets::load_for("SubDL", Box::new(KeyringStore::subdl()));
             let mut subdl_client: Option<SharedSubdl> = None;
+            // Before the jobs: a job left queued by the last session can report at once (D133).
+            let power: SharedPower = Arc::new(Power::new(power_notifier(handle)));
             let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
                     let subdl = Subdl::new(
@@ -4590,6 +4648,7 @@ pub fn run() {
                             subtitles: Some(store),
                             library_sender: Arc::clone(&sender),
                             work: Arc::clone(&work),
+                            power: Arc::clone(&power),
                         },
                     );
                     (
@@ -4655,6 +4714,8 @@ pub fn run() {
             // Before it shows, so it opens at the saved zoom without a jump (D78).
             apply_zoom(handle, settings.appearance().zoom);
             restore_window(handle, settings.window());
+            apply_keep_awake(&settings, &power);
+            app.manage(power);
             app.manage::<SharedSettings>(Mutex::new(settings));
             // After the window was put back; move events of that, if they still arrive, only save
             // the same place again.

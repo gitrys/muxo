@@ -173,6 +173,13 @@ export const commands = {
 	 *  "Play" without control keeps what it started with.
 	 */
 	setMpvOnTop: (on: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_mpv_on_top", { on }, options)),
+	/**  What the PC's power does now (D133); later changes arrive as `PowerChanged`. */
+	powerState: (options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("power_state", undefined, options)),
+	/**
+	 *  Saves "Keep the PC awake while jobs run" (D133); it holds or lets go at once. Not on the main
+	 *  thread: under Linux taking the hold waits a moment for `systemd-inhibit`.
+	 */
+	setKeepAwake: (on: boolean, options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("set_keep_awake", { on }, options)),
 	/**  Whether mpv shows in the editor of a subtitle (D109), and whether the system can. */
 	mpvInEditor: (options?: InvokeOptions) => typedError<MpvInEditor, AppError>(__TAURI_INVOKE("mpv_in_editor", undefined, options)),
 	/**
@@ -590,6 +597,7 @@ export const events = {
 	folderChanged: makeEvent<FolderChanged, FolderChanged>("folder-changed"),
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
+	powerChanged: makeEvent<PowerChanged_Serialize, PowerChanged_Deserialize>("power-changed"),
 	serverStatusChanged: makeEvent<ServerStatusChanged, ServerStatusChanged>("server-status-changed"),
 	workChanged: makeEvent<WorkChanged_Serialize, WorkChanged_Deserialize>("work-changed"),
 };
@@ -2347,6 +2355,38 @@ export type PlayRequest_Serialize = {
 export type Point = {
 	from: number,
 	to: number,
+};
+
+/**  What the PC's power does, sent whenever it changes (D133). */
+export type PowerChanged = PowerChanged_Serialize | PowerChanged_Deserialize;
+
+/**  What the PC's power does, sent whenever it changes (D133). */
+export type PowerChanged_Deserialize = PowerState_Deserialize;
+
+/**  What the PC's power does, sent whenever it changes (D133). */
+export type PowerChanged_Serialize = PowerState_Serialize;
+
+/**  What the PC's power does now, for Settings. */
+export type PowerState = PowerState_Serialize | PowerState_Deserialize;
+
+/**  What the PC's power does now, for Settings. */
+export type PowerState_Deserialize = {
+	/**  "Keep the PC awake while jobs run" is on. */
+	keepAwake: boolean,
+	/**  The PC is kept awake right now. */
+	held: boolean,
+	/**  Why the PC could not be kept awake, the last time Muxo tried; cleared when it works. */
+	error?: string | null,
+};
+
+/**  What the PC's power does now, for Settings. */
+export type PowerState_Serialize = {
+	/**  "Keep the PC awake while jobs run" is on. */
+	keepAwake: boolean,
+	/**  The PC is kept awake right now. */
+	held: boolean,
+	/**  Why the PC could not be kept awake, the last time Muxo tried; cleared when it works. */
+	error: string | null,
 };
 
 /**  What became of one request: its job, or why it was not queued. */
