@@ -320,7 +320,8 @@ export const commands = {
 	explainSubtitleTitle: (title: string, keywords: Keywords, options?: InvokeOptions) => typedError<TitleKind, AppError>(__TAURI_INVOKE("explain_subtitle_title", { title, keywords }, options)),
 	/**
 	 *  The names `naming` (the editor's draft) gives the tracks of an example file: the preview
-	 *  of the rule editor, made like every proposal.
+	 *  of the rule editor, made like every proposal. `{format}` takes the saved subtitle formats
+	 *  (D130): they are set on another page.
 	 */
 	previewTrackNames: (naming: Naming, options?: InvokeOptions) => typedError<NamePreview_Serialize[], AppError>(__TAURI_INVOKE("preview_track_names", { naming }, options)),
 	/**  The folder remuxed files go to; `null` until the user chooses one (D27). */

@@ -524,7 +524,12 @@ pub fn propose_with(
         })
         .collect();
     for info in &mut infos {
-        info.rule_name = name_by_rules(info, &rules.naming, file_name);
+        let formats = &rules.subtitle_duplicates;
+        info.rule_name = name_by_rules(info, &rules.naming, Some(formats), file_name);
+        if info.track.kind == TrackKind::Subtitles {
+            info.rule_name_without_format =
+                name_by_rules(info, &rules.naming, None, file_name).map(|(name, _)| name);
+        }
     }
 
     let mut keep = match profile {
@@ -717,6 +722,10 @@ struct Info<'a> {
     /// The name the rules give the track (`None` inside: no title) and why; `None` when the
     /// file's name stays.
     rule_name: Option<(Option<String>, Why)>,
+    /// A subtitle's rule name with `{format}` left as it is (D130): the format in a name does not
+    /// make two subtitles different for `remove_duplicate_formats`. `None` when the file's name
+    /// stays.
+    rule_name_without_format: Option<Option<String>>,
 }
 
 impl<'a> Info<'a> {
@@ -764,6 +773,7 @@ impl<'a> Info<'a> {
             audio_kind,
             slot: None,
             rule_name: None,
+            rule_name_without_format: None,
         }
     }
 
@@ -876,6 +886,15 @@ impl<'a> Info<'a> {
             (Some(name), _) => (!name.is_empty()).then(|| name.clone()),
             (None, Some((name, _))) => name.clone(),
             (None, None) => self.track.name.clone(),
+        }
+    }
+
+    /// The name subtitles are compared by for duplicate formats (D25, D130): the proposed name,
+    /// but a rule name without its `{format}` filled in.
+    fn name_without_format(&self) -> Option<String> {
+        match (&self.manual.name, &self.rule_name_without_format) {
+            (None, Some(name)) => name.clone(),
+            _ => self.proposed_name(),
         }
     }
 
@@ -1069,9 +1088,12 @@ fn own_language_of(
 
 /// The name the rules give a track (D24), with the reason; `None` when the file's name stays.
 /// The language is the track's own (the user's, else the file's), never a guessed one.
+/// `{format}` of a subtitle is its format from `formats` (D130), else mkvmerge's codec name;
+/// without `formats` it stays as it is.
 fn name_by_rules(
     info: &Info<'_>,
     naming: &Naming,
+    formats: Option<&SubtitleDuplicates>,
     file_name: &str,
 ) -> Option<(Option<String>, Why)> {
     let track = info.track;
@@ -1124,9 +1146,13 @@ fn name_by_rules(
         }
         TrackKind::Subtitles => {
             let (kind, _) = info.subtitle_kind.as_ref()?;
+            let format = formats.map_or_else(
+                || "{format}".to_owned(),
+                |formats| formats.format_name(&track.codec),
+            );
             template(
                 naming.subtitles.for_kind(*kind),
-                &[("{language}", &language)],
+                &[("{language}", &language), ("{format}", &format)],
             )
         }
         TrackKind::Other => None,
@@ -1372,10 +1398,11 @@ pub struct NamePreview {
 const PREVIEW_FILE: &str = "Example Movie (2020)";
 
 /// The names `naming` gives the tracks of a small example file (MVP 3d-3, the preview of the
-/// rule editor): one video, three audio and four subtitle tracks. Made by [`propose_with`] like
-/// every proposal, with the default rules for everything but the names; the kinds of the
-/// subtitles come from flags, so the keywords do not matter here.
-pub fn preview_track_names(naming: &Naming) -> Vec<NamePreview> {
+/// rule editor): one video, three audio and five subtitle tracks, one of them in PGS for
+/// `{format}` (D130). Made by [`propose_with`] like every proposal, with the default rules for
+/// everything but the names and the subtitle `formats`; the kinds of the subtitles come from
+/// flags, so the keywords do not matter here.
+pub fn preview_track_names(naming: &Naming, formats: &SubtitleDuplicates) -> Vec<NamePreview> {
     let srt = "SubRip/SRT";
     let mut tracks = vec![
         sample_track(
@@ -1412,16 +1439,18 @@ pub fn preview_track_names(naming: &Naming) -> Vec<NamePreview> {
         ),
         sample_track(4, TrackKind::Subtitles, srt, Some("de"), None, None),
         sample_track(5, TrackKind::Subtitles, srt, Some("de"), None, None),
-        sample_track(6, TrackKind::Subtitles, srt, Some("en"), None, None),
+        sample_track(6, TrackKind::Subtitles, "HDMV PGS", Some("de"), None, None),
         sample_track(7, TrackKind::Subtitles, srt, Some("en"), None, None),
+        sample_track(8, TrackKind::Subtitles, srt, Some("en"), None, None),
     ];
     tracks[2].flags.original = true;
     tracks[3].flags.commentary = true;
     tracks[4].flags.forced = true;
-    tracks[6].flags.hearing_impaired = true;
-    tracks[7].flags.commentary = true;
+    tracks[7].flags.hearing_impaired = true;
+    tracks[8].flags.commentary = true;
     let rules = RuleSet {
         naming: naming.clone(),
+        subtitle_duplicates: formats.clone(),
         ..RuleSet::default()
     };
     let proposal = propose_with(&tracks, &rules, None, &FileEdits::default(), PREVIEW_FILE);
@@ -1430,15 +1459,19 @@ pub fn preview_track_names(naming: &Naming) -> Vec<NamePreview> {
         .filter_map(|track| {
             let proposed = proposal.tracks.iter().find(|t| t.id == track.id)?;
             Some(NamePreview {
-                track: describe_sample(track, proposed),
+                track: describe_sample(track, proposed, formats),
                 name: proposed.name.value.clone(),
             })
         })
         .collect()
 }
 
-/// "Video · English", "Audio · German · AC-3 · 6 ch", "Subtitles · English · SDH".
-fn describe_sample(track: &Track, proposed: &TrackProposal) -> String {
+/// "Video · English", "Audio · German · AC-3 · 6 ch", "Subtitles · English · SDH · SRT".
+fn describe_sample(
+    track: &Track,
+    proposed: &TrackProposal,
+    formats: &SubtitleDuplicates,
+) -> String {
     let mut parts: Vec<String> = vec![
         match track.kind {
             TrackKind::Video => "Video",
@@ -1458,6 +1491,7 @@ fn describe_sample(track: &Track, proposed: &TrackProposal) -> String {
     }
     if let Some(kind) = proposed.subtitle_kind {
         parts.push(kind.label().to_owned());
+        parts.push(formats.format_name(&track.codec));
     }
     parts.join(" · ")
 }
@@ -1790,7 +1824,7 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
         if info.track.kind != TrackKind::Subtitles || !keep[i].keep || keep[i].manual {
             continue;
         }
-        let key = (info.proposed_name(), info.own_language());
+        let key = (info.name_without_format(), info.own_language());
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, members)) => members.push(i),
             None => groups.push((key, vec![i])),
@@ -2136,7 +2170,8 @@ mod tests {
 
     #[test]
     fn the_name_preview_shows_the_default_names() {
-        let preview = preview_track_names(&RuleSet::default().naming);
+        let rules = RuleSet::default();
+        let preview = preview_track_names(&rules.naming, &rules.subtitle_duplicates);
         let rows: Vec<(&str, Option<&str>)> = preview
             .iter()
             .map(|p| (p.track.as_str(), p.name.as_deref()))
@@ -2151,11 +2186,12 @@ mod tests {
                     "Audio · English · AAC · 2 ch · commentary flag",
                     Some("English Commentary AAC 2.0")
                 ),
-                ("Subtitles · German · Forced", Some("Forced German")),
-                ("Subtitles · German · Full", Some("Full German")),
-                ("Subtitles · English · SDH", Some("SDH English")),
+                ("Subtitles · German · Forced · SRT", Some("Forced German")),
+                ("Subtitles · German · Full · SRT", Some("Full German")),
+                ("Subtitles · German · Full · PGS", Some("Full German")),
+                ("Subtitles · English · SDH · SRT", Some("SDH English")),
                 (
-                    "Subtitles · English · Commentary",
+                    "Subtitles · English · Commentary · SRT",
                     Some("Commentary English")
                 ),
             ]
@@ -2164,21 +2200,39 @@ mod tests {
 
     #[test]
     fn the_name_preview_follows_the_draft() {
+        let formats = RuleSet::default().subtitle_duplicates;
         let mut naming = RuleSet::default().naming;
         // A typo stays visible in the names, so the preview shows it before saving.
         naming.audio = "{language} {chanels}".to_owned();
         naming.video = VideoNaming::Keep;
         naming.subtitles.full = String::new();
         naming.channels.retain(|(n, _)| *n != 6);
-        let preview = preview_track_names(&naming);
+        let preview = preview_track_names(&naming, &formats);
         let name = |i: usize| preview[i].name.as_deref();
         assert_eq!(name(0), Some("Example.Movie.2020.1080p"));
         assert_eq!(name(1), Some("German {chanels}"));
         assert_eq!(name(5), None, "an empty template gives no name");
 
         naming.audio = "{codec} {channels}".to_owned();
-        let preview = preview_track_names(&naming);
+        let preview = preview_track_names(&naming, &formats);
         assert_eq!(preview[1].name.as_deref(), Some("AC3 6 ch"));
+    }
+
+    #[test]
+    fn the_name_preview_shows_the_subtitle_format() {
+        let mut formats = RuleSet::default().subtitle_duplicates;
+        // The format names are the user's (D45), not fixed ones.
+        for (codec, format) in &mut formats.formats {
+            if codec == "HDMV PGS" {
+                *format = "Blu-ray".to_owned();
+            }
+        }
+        let mut naming = RuleSet::default().naming;
+        naming.subtitles.full = "{language} ({format})".to_owned();
+        let preview = preview_track_names(&naming, &formats);
+        assert_eq!(preview[5].name.as_deref(), Some("German (SRT)"));
+        assert_eq!(preview[6].name.as_deref(), Some("German (Blu-ray)"));
+        assert_eq!(preview[6].track, "Subtitles · German · Full · Blu-ray");
     }
 
     #[test]
@@ -3237,6 +3291,38 @@ mod tests {
             get(&p, 2).keep_reason,
             "Removed: track 3 has the same name and language in a preferred format (SRT)"
         );
+    }
+
+    #[test]
+    fn the_format_placeholder_names_the_format_and_keeps_the_duplicate_check() {
+        let tracks = [
+            video(),
+            audio(1, "de"),
+            sub_in(2, "de", "Deutsch", "HDMV PGS"),
+            sub_in(3, "de", "Deutsch", "SubRip/SRT"),
+            sub_in(4, "en", "English", "S_TEXT/WEBVTT"),
+        ];
+        let mut rules = RuleSet::default();
+        rules.naming.subtitles.full = "Full {language} ({format})".to_owned();
+        // With a profile the format in the name does not make them different: SRT stays (D130).
+        let p = propose(&tracks, &rules);
+        assert_eq!(kept_ids(&p), [0, 1, 3, 4]);
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Removed: track 3 has the same name and language in a preferred format (SRT)"
+        );
+        assert_eq!(get(&p, 3).name.value.as_deref(), Some("Full German (SRT)"));
+        // A codec not in the list keeps mkvmerge's name, as in the table.
+        assert_eq!(
+            get(&p, 4).name.value.as_deref(),
+            Some("Full English (S_TEXT/WEBVTT)")
+        );
+
+        // Without a profile both stay, and the format tells them apart.
+        rules.profiles.clear();
+        let p = propose(&tracks, &rules);
+        assert_eq!(kept_ids(&p), [0, 1, 2, 3, 4]);
+        assert_eq!(get(&p, 2).name.value.as_deref(), Some("Full German (PGS)"));
     }
 
     #[test]

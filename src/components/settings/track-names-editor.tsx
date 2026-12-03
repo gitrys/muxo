@@ -8,13 +8,16 @@ import { unnamedChannels, unnamedCodecs } from "@/lib/seen-values";
 import type { RulesEditorProps } from "./list-controls";
 import { PairTable, textFrom } from "./pair-table";
 import { SeenWithoutName } from "./seen-without-name";
-import { FIELD, NumberField, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+import { FIELD, NumberField, SegmentedControl, SettingRow, SettingsSection, TemplateField } from "./settings-form";
 
 const VIDEO_CHOICES: { value: VideoChoice; label: string }[] = [
   { value: "fileName", label: "File name" },
   { value: "template", label: "Template" },
   { value: "keep", label: "Keep" },
 ];
+
+/** The placeholders of a subtitle template (`rules::SUBTITLE_PLACEHOLDERS`). */
+const SUBTITLE_PLACEHOLDERS = ["language", "format"] as const;
 
 const SUBTITLE_TEMPLATES: { key: keyof SubtitleTemplates; name: string; placeholder: string }[] = [
   { key: "forced", name: "Forced", placeholder: "e.g. Forced {language}" },
@@ -96,21 +99,20 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
 
       <SettingsSection id="subtitle-names" title="Subtitles" disabled={disabled} onReset={resetOf("subtitles")}>
         <p className="py-3 text-xs text-muted-foreground">
-          One template per kind of subtitle (see Subtitle kinds). Placeholder: {"{language}"}. Empty: such subtitles
-          get no name.
+          One template per kind of subtitle (see Subtitle kinds). Placeholders: {"{language}"}, and {"{format}"}: SRT,
+          ASS, PGS or VobSub, as named under Duplicates and dubs › Subtitle formats. Empty: such subtitles get no
+          name.
         </p>
         {SUBTITLE_TEMPLATES.map((entry) => (
           <SettingRow key={entry.key} name={entry.name}>
-            <input
-              type="text"
-              aria-label={`${entry.name} subtitle template`}
+            <TemplateField
+              label={`${entry.name} subtitle template`}
               placeholder={entry.placeholder}
-              className={`${FIELD} w-64`}
+              className="w-64"
+              placeholders={SUBTITLE_PLACEHOLDERS}
               disabled={disabled}
               value={naming.subtitles[entry.key]}
-              onChange={(event) =>
-                setNaming({ subtitles: { ...naming.subtitles, [entry.key]: event.target.value } })
-              }
+              onChange={(value) => setNaming({ subtitles: { ...naming.subtitles, [entry.key]: value } })}
             />
           </SettingRow>
         ))}

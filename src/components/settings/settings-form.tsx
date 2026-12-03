@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { LINKED_FRAME } from "@/lib/linked";
 import { digitsOf } from "@/lib/rule-draft";
@@ -296,6 +296,73 @@ export function SegmentedControl<T extends string>({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * A template field with its placeholders (without braces) as buttons that put one in at the
+ * cursor (D127, D130). `className` sets the width of the field.
+ */
+export function TemplateField({
+  label,
+  value,
+  placeholders,
+  disabled,
+  onChange,
+  className,
+  placeholder,
+  maxLength,
+}: {
+  label: string;
+  value: string;
+  placeholders: readonly string[];
+  disabled: boolean;
+  onChange: (value: string) => void;
+  className?: string;
+  placeholder?: string;
+  maxLength?: number;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const insert = (name: string) => {
+    const field = input.current;
+    const text = `{${name}}`;
+    const start = field?.selectionStart ?? value.length;
+    const end = field?.selectionEnd ?? value.length;
+    onChange(value.slice(0, start) + text + value.slice(end));
+    // The cursor after the placeholder, once the field shows the new value.
+    requestAnimationFrame(() => {
+      field?.focus();
+      field?.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <input
+        ref={input}
+        type="text"
+        spellCheck={false}
+        aria-label={label}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        className={cn(FIELD, "font-mono", className)}
+        disabled={disabled}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${label} placeholders`}>
+        {placeholders.map((name) => (
+          <button
+            key={name}
+            type="button"
+            disabled={disabled}
+            onClick={() => insert(name)}
+            className="h-6 rounded-pill border bg-muted px-2 font-mono text-2xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+          >
+            {`{${name}}`}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

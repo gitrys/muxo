@@ -500,7 +500,7 @@ impl RuleSet {
 /// The placeholders a template of each track kind may use (D24, `proposal::name_by_rules`).
 pub const VIDEO_PLACEHOLDERS: &[&str] = &["{language}"];
 pub const AUDIO_PLACEHOLDERS: &[&str] = &["{language}", "{type}", "{codec}", "{channels}"];
-pub const SUBTITLE_PLACEHOLDERS: &[&str] = &["{language}"];
+pub const SUBTITLE_PLACEHOLDERS: &[&str] = &["{language}", "{format}"];
 
 /// Refuses a `{…}` in `template` that is not one of `allowed`: it would stay in every name as
 /// it is (a typo such as `{chanels}`). Braces without a closing one are plain text.
@@ -1162,7 +1162,9 @@ mod tests {
         );
         let sub = refused(&|r| r.naming.subtitles.sdh = "SDH {codec}".to_owned());
         assert!(
-            sub.starts_with("SDH subtitle template: unknown placeholder {codec}. Use {language}."),
+            sub.starts_with(
+                "SDH subtitle template: unknown placeholder {codec}. Use {language} or {format}."
+            ),
             "{sub}"
         );
         let video = refused(&|r| r.naming.video = VideoNaming::Template("{type}".to_owned()));
@@ -1172,6 +1174,7 @@ mod tests {
         // Empty means "no name"; a lone brace is plain text; a known placeholder twice is fine.
         rules.naming.audio = String::new();
         rules.naming.subtitles.full = "Full {language} {language} {".to_owned();
+        rules.naming.subtitles.forced = "Forced {language} ({format})".to_owned();
         rules.naming.video = VideoNaming::Template("Movie } {language}".to_owned());
         assert!(rules.checked().is_ok());
     }

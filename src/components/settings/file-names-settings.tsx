@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ArrowRight, CircleAlert, Save } from "lucide-react";
 import {
   EPISODE_PLACEHOLDERS,
@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useFileNamePreview, useFileNaming } from "@/hooks/use-file-naming";
 import { cn } from "@/lib/utils";
-import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
+import { FIELD, SegmentedControl, SettingRow, SettingsSection, TemplateField } from "./settings-form";
 
 type Naming = FileNaming_Serialize;
 
@@ -129,6 +129,8 @@ export function FileNamesSettings() {
         >
           <TemplateField
             label="Film template"
+            className="w-full max-w-xl"
+            maxLength={200}
             value={shown.films}
             placeholders={FILM_PLACEHOLDERS}
             disabled={busy || off}
@@ -144,6 +146,8 @@ export function FileNamesSettings() {
         >
           <TemplateField
             label="Episode template"
+            className="w-full max-w-xl"
+            maxLength={200}
             value={shown.episodes}
             placeholders={EPISODE_PLACEHOLDERS}
             disabled={busy || off}
@@ -240,63 +244,6 @@ export function FileNamesSettings() {
             Save
           </Button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-/** A template field with its placeholders as buttons that put one in at the cursor. */
-function TemplateField({
-  label,
-  value,
-  placeholders,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  placeholders: readonly string[];
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const insert = (placeholder: string) => {
-    const field = input.current;
-    const text = `{${placeholder}}`;
-    const start = field?.selectionStart ?? value.length;
-    const end = field?.selectionEnd ?? value.length;
-    onChange(value.slice(0, start) + text + value.slice(end));
-    // The cursor after the placeholder, once the field shows the new value.
-    requestAnimationFrame(() => {
-      field?.focus();
-      field?.setSelectionRange(start + text.length, start + text.length);
-    });
-  };
-  return (
-    <div className="flex flex-col gap-2">
-      <input
-        ref={input}
-        type="text"
-        spellCheck={false}
-        aria-label={label}
-        maxLength={200}
-        className={cn(FIELD, "w-full max-w-xl font-mono")}
-        disabled={disabled}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${label} placeholders`}>
-        {placeholders.map((placeholder) => (
-          <button
-            key={placeholder}
-            type="button"
-            disabled={disabled}
-            onClick={() => insert(placeholder)}
-            className="h-6 rounded-pill border bg-muted px-2 font-mono text-2xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
-          >
-            {`{${placeholder}}`}
-          </button>
-        ))}
       </div>
     </div>
   );

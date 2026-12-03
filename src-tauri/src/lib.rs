@@ -1021,11 +1021,16 @@ fn explain_subtitle_title(title: String, keywords: Keywords) -> Result<TitleKind
 }
 
 /// The names `naming` (the editor's draft) gives the tracks of an example file: the preview
-/// of the rule editor, made like every proposal.
+/// of the rule editor, made like every proposal. `{format}` takes the saved subtitle formats
+/// (D130): they are set on another page.
 #[tauri::command]
 #[specta::specta]
-fn preview_track_names(naming: Naming) -> Result<Vec<NamePreview>, AppError> {
-    Ok(proposal::preview_track_names(&naming))
+fn preview_track_names(
+    library: State<'_, SharedLibrary>,
+    naming: Naming,
+) -> Result<Vec<NamePreview>, AppError> {
+    let formats = library::lock(&library).rules().subtitle_duplicates.clone();
+    Ok(proposal::preview_track_names(&naming, &formats))
 }
 
 /// Goes back to the default rules.
