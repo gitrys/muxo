@@ -31,8 +31,11 @@ use crate::tools::{self, ToolLocator, ToolPackage};
 
 pub const JOB_KIND: &str = "subtitle-sync";
 
-/// Cutting the audio out reads the whole file, also over a network.
-const AUDIO_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+/// Reading the length of a video from its header, for the percentage of cutting out the audio.
+const LENGTH_TIMEOUT: Duration = Duration::from_secs(60);
+/// The part of the bar for cutting out the audio; the engine fills it from there to 95 % (D123).
+/// Cutting out reads the whole file, on a network drive often the slowest part.
+const AUDIO_SHARE: f64 = 0.3;
 /// The folder of Muxo's temp folder where cut-out audio is kept for the next sync (D101).
 pub const AUDIO_CACHE: &str = "subtitle-audio";
 /// How many cut-out audio tracks are kept, the last used ones: about 115 MB per hour of film.
@@ -1079,7 +1082,7 @@ fn sync_in(
         values,
     )?;
     let name = engine.name;
-    progress(Some(0.1), &format!("Syncing with {name}…"));
+    progress(Some(AUDIO_SHARE), &format!("Syncing with {name}…"));
     let env: Vec<(&str, &std::ffi::OsStr)> = command
         .env
         .iter()
@@ -1094,7 +1097,7 @@ fn sync_in(
         |line| {
             if let Some(done) = (engine.progress)(line) {
                 progress(
-                    Some(0.1 + 0.85 * done),
+                    Some(AUDIO_SHARE + (0.95 - AUDIO_SHARE) * done),
                     &format!("Syncing with {name}… {:.0} %", done * 100.0),
                 );
             }
@@ -1201,15 +1204,21 @@ fn cut_out_audio(
     }
     progress(Some(0.0), "Cutting out the audio…");
     let ffmpeg = locator.find(&tools::FFMPEG)?;
+    let length_us = video_length_us(input.video, locator, cancel)?;
     fs::create_dir_all(input.audio_cache).map_err(|e| io(input.audio_cache, e))?;
     let part = input.audio_cache.join(format!("{key}.wav.muxo-part"));
     let map = format!("0:{}", input.audio_id);
-    let output = platform::run_cancellable(
+    // No time limit: a cancel ends it, and the percentage shows that it goes on (D123).
+    let output = platform::run_streaming_with(
         &ffmpeg,
         [
             "-nostdin".as_ref(),
             "-v".as_ref(),
             "error".as_ref(),
+            // How far it is, as `key=value` lines on stdout; errors stay alone on stderr.
+            "-nostats".as_ref(),
+            "-progress".as_ref(),
+            "pipe:1".as_ref(),
             "-y".as_ref(),
             "-i".as_ref(),
             input.video.as_os_str(),
@@ -1227,8 +1236,17 @@ fn cut_out_audio(
             "wav".as_ref(),
             part.as_os_str(),
         ],
-        AUDIO_TIMEOUT,
+        &[],
+        platform::Streams::Stdout,
         cancel,
+        |line| {
+            if let Some(done) = length_us.and_then(|length| cut_progress(line, length)) {
+                progress(
+                    Some(AUDIO_SHARE * done),
+                    &format!("Cutting out the audio… {:.0} %", done * 100.0),
+                );
+            }
+        },
     );
     let output = match output {
         Ok(output) => output,
@@ -1239,10 +1257,15 @@ fn cut_out_audio(
     };
     if output.exit_code != Some(0) || !part.is_file() {
         let _ = fs::remove_file(&part);
+        // Without the progress lines on stdout.
+        let errors = platform::ProcessOutput {
+            stdout: Vec::new(),
+            ..output
+        };
         return Err(AppError::ToolFailed(format!(
             "ffmpeg could not cut out audio track {}: {}",
             input.audio_id,
-            output.messages()
+            errors.messages()
         )));
     }
     fs::rename(&part, &wav).map_err(|e| {
@@ -1251,6 +1274,70 @@ fn cut_out_audio(
     })?;
     prune_audio(input.audio_cache, &wav, input.keep_audio);
     Ok(wav)
+}
+
+/// The length of `video` in microseconds, from its header with ffprobe, for the percentage of
+/// cutting out the audio (D123). `None` when ffprobe is missing or gives no length: the audio is
+/// cut out all the same, only without a percentage. A cancel ends the sync.
+fn video_length_us(
+    video: &Path,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<f64>, AppError> {
+    let ffprobe = match locator.find(&tools::FFPROBE) {
+        Ok(ffprobe) => ffprobe,
+        Err(e) => {
+            log::warn!("Cutting out the audio shows no percentage: {e}");
+            return Ok(None);
+        }
+    };
+    let output = platform::run_cancellable(
+        &ffprobe,
+        [
+            "-v".as_ref(),
+            "error".as_ref(),
+            "-show_entries".as_ref(),
+            "format=duration".as_ref(),
+            "-of".as_ref(),
+            "default=noprint_wrappers=1:nokey=1".as_ref(),
+            video.as_os_str(),
+        ],
+        LENGTH_TIMEOUT,
+        cancel,
+    );
+    let output = match output {
+        Ok(output) => output,
+        Err(e @ AppError::Cancelled(_)) => return Err(e),
+        Err(e) => {
+            log::warn!("Cutting out the audio shows no percentage: {e}");
+            return Ok(None);
+        }
+    };
+    let length = (output.exit_code == Some(0))
+        .then(|| parse_length_us(&String::from_utf8_lossy(&output.stdout)))
+        .flatten();
+    if length.is_none() {
+        log::warn!(
+            "Cutting out the audio shows no percentage: ffprobe gave no length for {} ({})",
+            video.display(),
+            output.messages()
+        );
+    }
+    Ok(length)
+}
+
+/// ffprobe's `format=duration` in seconds ("7253.504000") as microseconds; `None` for "N/A",
+/// nothing or no positive length.
+fn parse_length_us(text: &str) -> Option<f64> {
+    let seconds: f64 = text.trim().parse().ok()?;
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds * 1_000_000.0)
+}
+
+/// How far ffmpeg is, from its `-progress` line `out_time_us=…` and the video's length in
+/// microseconds: 0 to 1. Other lines, "N/A" and the negative times at the start give `None`.
+fn cut_progress(line: &str, length_us: f64) -> Option<f64> {
+    let done: f64 = line.trim().strip_prefix("out_time_us=")?.parse().ok()?;
+    (done.is_finite() && done >= 0.0).then(|| (done / length_us).min(1.0))
 }
 
 /// Marks cut-out audio as just used, so it is among the last ones kept.
@@ -1641,6 +1728,24 @@ impl JobKind for SyncKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ffprobe's length and ffmpeg's `-progress` lines give the percentage of cutting out (D123).
+    #[test]
+    fn cutting_out_reads_the_length_and_ffmpeg_s_progress() {
+        assert_eq!(parse_length_us("7253.504000\r\n"), Some(7_253_504_000.0));
+        assert_eq!(parse_length_us("N/A"), None);
+        assert_eq!(parse_length_us(""), None);
+        assert_eq!(parse_length_us("0.000000"), None);
+
+        let length = 10_000_000.0;
+        assert_eq!(cut_progress("out_time_us=2500000", length), Some(0.25));
+        // A last block past the header's length still means done, not more.
+        assert_eq!(cut_progress("out_time_us=10040000", length), Some(1.0));
+        assert_eq!(cut_progress("out_time_us=N/A", length), None);
+        assert_eq!(cut_progress("out_time_us=-23220", length), None);
+        assert_eq!(cut_progress("out_time=00:00:02.500000", length), None);
+        assert_eq!(cut_progress("progress=continue", length), None);
+    }
 
     #[test]
     fn alass_progress_reads_its_bar() {

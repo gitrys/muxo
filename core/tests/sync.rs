@@ -1,6 +1,6 @@
 //! Syncing an added subtitle to the audio (D68) for real: a file whose audio hums exactly during
 //! the cues (alass hears that as speech, checked with alass 2.0), a subtitle next to it shifted by
-//! 2 s, added as Muxo adds it (D34). Needs mkvmerge, ffmpeg and alass (Tools view › Install alass,
+//! 2 s, added as Muxo adds it (D34). Needs mkvmerge, ffmpeg, ffprobe and alass (Tools view › Install alass,
 //! or tools/alass/); the tests of ffsubsync and autosubsync (D69) need Muxo's Python with them
 //! (Tools view › Install Python (sync engines), or MUXO_PYTHON); those of LAPSE (D121) need LAPSE
 //! with its speech model (Tools view › Install LAPSE, or tools/lapse/).
@@ -451,6 +451,54 @@ fn the_cut_out_audio_is_kept_for_the_next_sync() {
     assert_ne!(
         muxo_core::file_cache::key(&film, 0).unwrap(),
         muxo_core::file_cache::key(&film, 1).unwrap()
+    );
+}
+
+/// Cutting out the audio shows how far ffmpeg is (D123): percentages above 0 within the first
+/// 30 % of the bar before the engine starts there; nothing goes past 95 % before the end.
+#[test]
+fn cutting_out_the_audio_shows_a_percentage() {
+    let dir = TempDir::new("sync-audio-progress");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, _) = copy_of(&tracks);
+    let said = Mutex::new(Vec::new());
+    let engine = sync::engine("alass").unwrap();
+    sync::sync(
+        engine,
+        &sync::resolved_values(engine, None),
+        &SyncInput {
+            video: &film,
+            audio_id: 0,
+            subtitle: &copy,
+            charset: None,
+            work_dir: &dir.0.join("work"),
+            audio_cache: &dir.0.join("audio-cache"),
+            keep_audio: sync::AudioKeeping::default(),
+        },
+        &locator(),
+        false,
+        None,
+        &|fraction, message| said.lock().unwrap().push((fraction, message.to_owned())),
+    )
+    .unwrap();
+    let said = said.into_inner().unwrap();
+
+    let start = said
+        .iter()
+        .position(|(_, m)| m.starts_with("Syncing with"))
+        .unwrap_or_else(|| panic!("{said:?}"));
+    assert_eq!(said[start].0, Some(0.3), "{said:?}");
+    let cutting: Vec<f64> = said[..start]
+        .iter()
+        .filter(|(_, m)| m.starts_with("Cutting out the audio… ") && m.ends_with(" %"))
+        .filter_map(|(fraction, _)| *fraction)
+        .collect();
+    assert!(!cutting.is_empty(), "{said:?}");
+    assert!(cutting.iter().all(|f| *f > 0.0 && *f <= 0.3), "{said:?}");
+    assert!(
+        said.iter()
+            .all(|(f, _)| f.is_none_or(|f| (0.0..=0.95).contains(&f))),
+        "{said:?}"
     );
 }
 
