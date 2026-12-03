@@ -225,9 +225,10 @@ function flagState(on: number, places: number): FlagState {
   return on === 0 ? "off" : "partly";
 }
 
-// Tinted like a flag that is on in the track table, so it does not read as kept or removed.
+// Filled in the accent colour, so it does not read as kept or removed; the colour alone says on or
+// off, as in the Keep row.
 const FLAG_STATE_CLASS: Record<FlagState, string> = {
-  on: "border-primary/45 bg-primary/10 text-primary",
+  on: "border-primary/70 bg-primary/35 text-foreground",
   off: "border-border text-muted-foreground",
   partly: "border-warning/60 bg-warning/20 text-warning",
 };
@@ -367,7 +368,7 @@ function MatrixCell({
       disabled={row.fixed}
       onClick={onClick}
       className={cn(
-        "relative inline-flex h-[22px] items-center justify-center rounded-sm border text-[11px] tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-[11px] tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         width,
         STATE_CLASS[state],
         row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
@@ -381,6 +382,11 @@ function MatrixCell({
   );
 }
 
+/**
+ * The width of a cell. Cells are inline boxes and carry `align-middle`: an empty one would sit on
+ * the text baseline and make its row taller than a row whose cells show text, so rows jumped when
+ * a click changed what their cells show.
+ */
 function cellWidth(season: boolean): string {
   return season ? "w-[22px]" : "w-[52px]";
 }
@@ -403,7 +409,7 @@ function EmptyCell({
       title={label}
       aria-label={label}
       className={cn(
-        "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed text-[11px] text-muted-foreground",
+        "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed align-middle text-[11px] text-muted-foreground",
         cellWidth(season),
       )}
     >
@@ -492,7 +498,7 @@ function FlagMatrixCell({
   const now = state === "partly" ? `on in ${cell.on} of ${cell.places}` : state;
   const shown = cell.manual ? `${now} (set by you)` : now;
   const label = `${title} in ${column.title}: ${shown}. Click to switch it ${state === "on" ? "off" : "on"} there`;
-  const text = season ? (state === "on" ? "●" : "") : `${cell.on}/${cell.places}`;
+  const text = season ? "" : `${cell.on}/${cell.places}`;
   return (
     <button
       type="button"
@@ -500,14 +506,21 @@ function FlagMatrixCell({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "relative inline-flex h-[22px] items-center justify-center rounded-sm border text-[11px] tabular-nums hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-[11px] tabular-nums hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         cellWidth(season),
         FLAG_STATE_CLASS[state],
       )}
     >
       {text}
       {cell.manual && (
-        <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+        // On the accent fill an accent dot would vanish.
+        <span
+          className={cn(
+            "absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full",
+            state === "off" ? "bg-primary" : "bg-foreground",
+          )}
+          aria-hidden
+        />
       )}
     </button>
   );
