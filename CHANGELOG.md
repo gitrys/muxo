@@ -7,6 +7,11 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Bulk editor columns:** the episode and season columns sit close together right of the track
+  names, as with many episodes; with a few episodes they spread over the whole width before.
+
 ## [0.5.0] – 2026-12-03
 
 ### Added

@@ -116,14 +116,17 @@ export function BulkEditor({
       {view.rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">No episode is analysed yet.</p>
       ) : (
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full border-collapse text-sm">
+        // The matrix keeps its natural width: stretched, the leftover width spread over a few
+        // narrow columns and pushed them far apart and far right.
+        <div className={cn("overflow-x-auto rounded-md border", layout === "matrix" && "w-fit max-w-full")}>
+          <table className={cn("border-collapse text-sm", layout !== "matrix" && "w-full")}>
             <thead>
               <tr className="border-b bg-muted/40 text-left text-xs font-semibold text-muted-foreground">
                 <th scope="col" className="w-12 px-2 py-1.5 font-semibold">
                   Keep
                 </th>
-                <th scope="col" className="px-2 py-1.5 font-semibold">
+                {/* Fixed in the matrix, so its columns start at the same place in every series. */}
+                <th scope="col" className={cn("px-2 py-1.5 font-semibold", layout === "matrix" && "w-80")}>
                   Track
                 </th>
                 {layout === "matrix" ? (
