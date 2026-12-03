@@ -7,6 +7,48 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-03
+
+### Added
+
+- **Season and series view:** choosing a season or series in the file list shows all its episodes
+  on the right, each as a card with its details and tracks; episodes that need review start open,
+  seasons of a series can be collapsed, and Remux at the bottom covers only that group.
+- **Bulk editor:** "Bulk edit" in the season or series view lists every track the episodes share
+  and keeps or removes it in all episodes, one episode or one season with a click; as a matrix
+  (track × episode) or compact list. Each click is one step you can undo.
+- **SDH only without Full:** an SDH subtitle slot in a profile can be set to "Only without Full",
+  so its subtitles are removed when the file keeps a Full subtitle in that language. On in the
+  default profiles; profiles you saved keep their behaviour until you tick it or reset them.
+- **File names by template:** Settings › Files › File names names remuxed files from TMDB title,
+  year, season and episode (for example "Das Boot (1981).mkv" or "Series - S01E03.mkv"), with a
+  live preview; "Keep source name" keeps the old behaviour. An existing file is never overwritten.
+- **LAPSE as sync engine:** installable from Tools with one click and the new default engine; it
+  matched far more cues than the others in a sync benchmark, also on centre or front audio.
+- **mpv with one click** on Windows: Tools installs and updates mpv from its official builds.
+- **Subtitles without a video:** subtitle files can be dropped on the Subtitles tab without a video
+  to remove hearing-impaired text; the result is saved next to the file as `name.no-hi.srt`.
+- **"Ask before removing"** (Settings › Appearance): asks before removing files from the list or
+  added subtitles everywhere, or never.
+- Right-click in the Subtitles tab acts on all selected subtitles where the entry fits.
+- Progress while the audio for a sync is cut out, and autosubsync's progress by its steps.
+
+### Changed
+
+- **Bottom bar:** a "Job" row for the running file and a "Batch" row for all of them, each with its
+  own bar; the box above the file details is gone, so the track table no longer jumps.
+- **Sync defaults** from a benchmark: "Reject implausible sync" is off, ffsubsync searches up to
+  120 s and uses the fine frame rate search. Settings you saved stay; "Reset" brings the new values.
+- A sync uses the audio track in the subtitle's language when there is one, instead of the first
+  kept audio track.
+- Cut-out sync audio is kept until the file is done (or until Muxo closes, as set in
+  Settings › Subtitle files), so syncing another subtitle of the same film starts at once.
+
+### Fixed
+
+- alass: a split penalty below 3 broke results and now falls back to the default.
+- The hint for a missing mpv no longer points at the old app's folder.
+
 ## [0.2.0] – 2026-12-02
 
 ### Added
@@ -80,7 +122,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gitrys/muxo/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gitrys/muxo/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/gitrys/muxo/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/gitrys/muxo/releases/tag/v0.1.0
