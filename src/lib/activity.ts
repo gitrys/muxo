@@ -95,8 +95,11 @@ export function tmdbStoppedNotice(view: WorkView_Serialize, onRetry: (id: number
   };
 }
 
-/** How a bar in the bottom bar looks: orange while it runs, green when done, red on failure. */
-export type FooterTone = "running" | "done" | "failed" | "idle";
+/**
+ * How a bar in the bottom bar looks: orange while it runs, green when done, amber when done but
+ * the new file differs from the plan (D131), red on failure.
+ */
+export type FooterTone = "running" | "done" | "warning" | "failed" | "idle";
 
 /** A small icon button at the end of a row in the bottom bar. */
 export type FooterAction =
@@ -179,6 +182,11 @@ export type FileNames = Pick<LibraryFile_Serialize, "path" | "name" | "remuxed">
 
 function fileName(path: string, files: FileNames): string {
   return files.find((f) => f.path === path)?.name ?? path.split(/[\\/]/).pop() ?? path;
+}
+
+/** How the remuxed file at `path` differs from the plan (D131); empty when it is as planned. */
+function differencesOf(path: string, files: FileNames): string[] {
+  return files.find((f) => f.path === path)?.remuxed?.differences ?? [];
 }
 
 const IDLE_ROW: FooterRow = { value: 0, tone: "idle", text: "", actions: [] };
@@ -266,6 +274,7 @@ function resultRows(
   const failed = ended.filter((job) => job.state === "failed" || job.state === "interrupted");
   const succeeded = ended.filter((job) => job.state === "succeeded");
   const cancelled = ended.filter((job) => job.state === "cancelled").length;
+  const differing = succeeded.filter((job) => differencesOf(job.subject ?? "", files).length > 0);
   const newest = (list: Job_Serialize[]) =>
     list.reduce((a, b) => ((b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a));
   let job: FooterRow;
@@ -281,6 +290,20 @@ function resultRows(
       actions: [
         { kind: "copy", text: error },
         { kind: "retry", job: shown.id },
+      ],
+    };
+  } else if (differing.length > 0) {
+    // Written, but not as planned (D131): the differences, whole in the tooltip and to copy.
+    const shown = newest(differing);
+    const path = shown.subject ?? "";
+    const list = differencesOf(path, files);
+    job = {
+      value: 1,
+      tone: "warning",
+      text: `Differs from the plan · ${fileName(path, files)}: ${list.join(" ")}`,
+      actions: [
+        { kind: "copy", text: list.join("\n") },
+        { kind: "reveal", path },
       ],
     };
   } else if (succeeded.length > 0) {
@@ -300,10 +323,12 @@ function resultRows(
   }
   const parts = [`${succeeded.length} of ${filesText(ended.length)} done`];
   if (failed.length > 0) parts.push(`${failed.length} failed`);
+  if (differing.length > 0) parts.push(`${differing.length} ${differing.length === 1 ? "differs" : "differ"} from the plan`);
   if (cancelled > 0) parts.push(`${cancelled} cancelled`);
   const batch: FooterRow = {
     value: succeeded.length + failed.length > 0 ? 1 : 0,
-    tone: failed.length > 0 ? "failed" : succeeded.length > 0 ? "done" : "idle",
+    tone:
+      failed.length > 0 ? "failed" : differing.length > 0 ? "warning" : succeeded.length > 0 ? "done" : "idle",
     text: parts.join(" · "),
     actions: [],
   };

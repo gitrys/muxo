@@ -341,6 +341,10 @@ pub struct Remuxed {
     pub at_ms: i64,
     /// mkvmerge's or mkvpropedit's warnings, if it wrote the file with some.
     pub warnings: Option<String>,
+    /// How the new file differs from the plan, as read after the remux (D131); empty when it is
+    /// as planned, after Quick-Edit, and in records saved before D131.
+    #[serde(default)]
+    pub differences: Vec<String>,
     /// Edited in place by Quick-Edit (D28): `output` is the file itself. Missing in records
     /// saved before MVP 5, which are all remuxes.
     #[serde(default)]

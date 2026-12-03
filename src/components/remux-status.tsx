@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 const BAR_FILL: Record<FooterTone, string> = {
   running: "bg-primary",
   done: "bg-success",
+  warning: "bg-warning",
   failed: "bg-destructive",
   idle: "bg-primary",
 };
@@ -47,6 +48,7 @@ function ProgressBar({ value, label, tone = "running" }: { value: number | null;
 const ROW_TEXT: Record<FooterTone, string> = {
   running: "text-foreground",
   done: "text-foreground",
+  warning: "text-warning",
   failed: "text-destructive",
   idle: "text-muted-foreground",
 };
@@ -186,7 +188,7 @@ function FooterRowView({
       />
       <span className="text-right text-foreground tabular-nums">{percent}</span>
       <span
-        className={cn("min-w-0 truncate", muted && row.tone !== "failed" ? "text-muted-foreground" : ROW_TEXT[row.tone])}
+        className={cn("min-w-0 truncate", muted && row.tone !== "failed" && row.tone !== "warning" ? "text-muted-foreground" : ROW_TEXT[row.tone])}
         title={row.text || undefined}
       >
         {row.text}
@@ -294,13 +296,17 @@ function lockedTitle(work: Extract<FileWork_Serialize, { state: "waiting" | "run
     : "Changes to the tracks are locked until it ends.";
 }
 
-/** A done file's line on hover: where it went, when, the warnings, and how to write it again. */
+/**
+ * A done file's line on hover: where it went, when, how it differs from the plan (D131), the
+ * warnings, and how to write it again.
+ */
 function doneTitle(work: Extract<FileWork_Serialize, { state: "done" }>): string | undefined {
   const record = work.record;
   if (record === null) return undefined;
   const lines = [
     work.inPlace ? "Edited in place" : `Remuxed to ${record.output}`,
     formatTime(record.atMs),
+    record.differences.length === 0 ? "" : `Differs from the plan:\n${record.differences.join("\n")}`,
     record.warnings === null ? "" : `${work.inPlace ? "mkvpropedit" : "mkvmerge"} warnings: ${record.warnings}`,
     "A change to the tracks takes the file out of “Done”, so it can be written again.",
   ];
@@ -349,6 +355,9 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
         <span className="flex items-center gap-1.5 text-xs text-success" title={doneTitle(work)}>
           <CircleCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {work.inPlace ? "Done · edited in place" : "Done"}
+          {work.record !== null && work.record.differences.length > 0 && (
+            <span className="text-warning">· differs from the plan</span>
+          )}
           {work.record !== null && work.record.warnings !== null && (
             <span className="text-warning">· with warnings</span>
           )}

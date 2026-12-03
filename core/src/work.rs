@@ -588,6 +588,7 @@ mod tests {
             output: "out/a.mkv".to_owned(),
             at_ms: 1,
             warnings: None,
+            differences: Vec::new(),
             in_place: false,
         }
     }

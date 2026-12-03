@@ -13,7 +13,7 @@ use muxo_core::analysis;
 use muxo_core::db::{self, Db};
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::language::LanguageTag;
-use muxo_core::library::{self, FileStatus, Library, LibraryFile};
+use muxo_core::library::{self, FileStatus, Library, LibraryFile, Remuxed};
 use muxo_core::mkvmerge::TrackKind;
 use muxo_core::proposal::Proposal;
 use muxo_core::remux::RemuxOutcome;
@@ -1422,7 +1422,17 @@ fn outcome(output: &str) -> RemuxOutcome {
     RemuxOutcome {
         output: PathBuf::from(output),
         warnings: None,
+        differences: Vec::new(),
     }
+}
+
+#[test]
+fn a_remux_record_from_before_the_check_loads_without_differences() {
+    // Saved before D131: no "differences" in the JSON.
+    let old = r#"{"output":"out/a.mkv","atMs":1,"warnings":null,"inPlace":false}"#;
+    let record: Remuxed = serde_json::from_str(old).unwrap();
+    assert!(record.differences.is_empty());
+    assert_eq!(record.output, "out/a.mkv");
 }
 
 #[test]

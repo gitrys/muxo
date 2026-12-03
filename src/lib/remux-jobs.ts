@@ -3,7 +3,10 @@ import type { Job_Serialize, LibraryFile_Serialize, QuickEditBlocker, RemuxStart
 /** What an ended remux batch did, for the message at its end (ta_01). */
 export type RemuxFinished = {
   text: string;
-  /** A file failed or was written with warnings: the message stays until closed. */
+  /**
+   * A file failed, was written with warnings or differs from the plan (D131): the message stays
+   * until closed.
+   */
   warning: boolean;
   /** At least one file was written, so "Open folder" leads to it. */
   wrote: boolean;
@@ -15,7 +18,8 @@ function nameOf(path: string, files: LibraryFile_Serialize[]): string {
 
 /**
  * One message for the ended jobs of a remux batch: how many files were written and where, which
- * failed (with the reason), which have warnings, how many were cancelled.
+ * failed (with the reason), which differ from the plan (D131), which have warnings, how many were
+ * cancelled.
  */
 export function describeRemuxFinished(
   batch: Job_Serialize[],
@@ -26,10 +30,9 @@ export function describeRemuxFinished(
   const succeeded = batch.filter((job) => job.state === "succeeded");
   const failed = batch.filter((job) => job.state === "failed" || job.state === "interrupted");
   const cancelled = batch.filter((job) => job.state === "cancelled");
-  const warned = succeeded.filter((job) => {
-    const remuxed = files.find((f) => f.path === subject(job))?.remuxed;
-    return remuxed !== null && remuxed !== undefined && remuxed.warnings !== null;
-  });
+  const remuxedOf = (job: Job_Serialize) => files.find((f) => f.path === subject(job))?.remuxed ?? null;
+  const differing = succeeded.filter((job) => (remuxedOf(job)?.differences.length ?? 0) > 0);
+  const warned = succeeded.filter((job) => (remuxedOf(job)?.warnings ?? null) !== null);
   if (succeeded.length === 0 && failed.length === 0) {
     return { text: "Remux cancelled.", warning: false, wrote: false };
   }
@@ -44,13 +47,16 @@ export function describeRemuxFinished(
     const list = failed.map((job) => `${nameOf(subject(job), files)} (${job.error ?? "no reason given"})`);
     parts.push(`Failed: ${list.join("; ")}.`);
   }
+  if (differing.length > 0) {
+    parts.push(`Differs from the plan: ${differing.map((job) => nameOf(subject(job), files)).join(", ")}.`);
+  }
   if (warned.length > 0) {
     parts.push(`With warnings: ${warned.map((job) => nameOf(subject(job), files)).join(", ")}.`);
   }
   if (cancelled.length > 0) parts.push(`Cancelled: ${cancelled.length}.`);
   return {
     text: parts.join(" "),
-    warning: failed.length > 0 || warned.length > 0,
+    warning: failed.length > 0 || differing.length > 0 || warned.length > 0,
     wrote: succeeded.length > 0,
   };
 }

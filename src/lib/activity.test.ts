@@ -118,7 +118,7 @@ function job(id: number, subject: string, state: Job_Serialize["state"], extra: 
 
 const FILES: FileNames = [
   { path: "D:/a.mkv", name: "a.mkv", remuxed: null },
-  { path: "D:/b.mkv", name: "b.mkv", remuxed: { output: "E:/b.mkv", atMs: 1, warnings: null, inPlace: false } },
+  { path: "D:/b.mkv", name: "b.mkv", remuxed: { output: "E:/b.mkv", atMs: 1, warnings: null, differences: [], inPlace: false } },
   { path: "D:/c.mkv", name: "c.mkv", remuxed: null },
 ];
 
@@ -244,6 +244,27 @@ describe("footerView", () => {
       ],
     });
     expect(shown.batch).toMatchObject({ tone: "failed", text: "1 of 3 files done · 1 failed · 1 cancelled" });
+  });
+
+  it("shows a file that differs from the plan in amber, with the differences to copy (D131)", () => {
+    const differences = ["Track 2 (audio): language should be de, the file has none.", "The file has 3 tracks, the plan 4."];
+    const files: FileNames = [
+      { path: "D:/a.mkv", name: "a.mkv", remuxed: { output: "E:/a.mkv", atMs: 1, warnings: null, differences, inPlace: false } },
+      FILES[1],
+    ];
+    const last: LastWrite = { kind: "remux", ids: [2, 1], active: false };
+    // b.mkv ended last and is as planned, but the one that differs is shown.
+    const shown = footerView(view(), [job(1, "D:/a.mkv", "succeeded"), job(2, "D:/b.mkv", "succeeded")], files, last);
+    expect(shown.job).toEqual({
+      value: 1,
+      tone: "warning",
+      text: `Differs from the plan · a.mkv: ${differences.join(" ")}`,
+      actions: [
+        { kind: "copy", text: differences.join("\n") },
+        { kind: "reveal", path: "D:/a.mkv" },
+      ],
+    });
+    expect(shown.batch).toMatchObject({ tone: "warning", text: "2 of 2 files done · 1 differs from the plan" });
   });
 
   it("names an interrupted file as interrupted", () => {

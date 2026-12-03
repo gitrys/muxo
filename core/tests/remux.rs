@@ -73,6 +73,13 @@ fn remux(source: &Path, tracks: &[Track], proposal: &Proposal, out: &Path) -> Pa
     assert!(!partial.exists(), "the partial file is renamed");
     assert_eq!(seen.last(), Some(&1.0), "progress reaches 100 %");
     assert_eq!(outcome.warnings, None);
+    // The check after the remux (D131) finds the file as planned: no false alarm.
+    assert_eq!(
+        outcome.differences,
+        Vec::<String>::new(),
+        "{}",
+        source.display()
+    );
     outcome.output
 }
 
@@ -128,6 +135,55 @@ fn a_remuxed_file_carries_the_proposal() {
         let output = mkvmerge::identify(&mkvmerge, &written).unwrap();
         assert_matches(&output, &tracks, &proposal, file);
     }
+}
+
+#[test]
+fn the_check_names_what_the_file_does_not_have() {
+    let out = TempDir::new("remux-check");
+    let mkvmerge = mkvmerge_path();
+    let source = fixture("movies/test-de-movie.mkv");
+    let tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+    let proposal = propose(&source, &tracks, &FileEdits::default());
+    let written = remux(&source, &tracks, &proposal, &out.0);
+    let output = mkvmerge::identify(&mkvmerge, &written).unwrap();
+
+    // A plan the file was not written by: the first kept audio track in French, renamed.
+    let mut other = proposal.clone();
+    let audio = other
+        .tracks
+        .iter_mut()
+        .find(|p| {
+            p.keep
+                && tracks
+                    .iter()
+                    .any(|t| t.id == p.id && t.kind == TrackKind::Audio)
+        })
+        .unwrap();
+    let id = audio.id;
+    audio.language.value = Some("fr".to_owned());
+    audio.name.value = Some("Français".to_owned());
+    let found = remux::differences(&tracks, &other, &output);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found[0].starts_with(&format!(
+            "Track {id} (audio): language should be fr, the file has "
+        )),
+        "{found:?}"
+    );
+    assert!(
+        found[1].starts_with(&format!("Track {id} (audio): name should be \"Français\"")),
+        "{found:?}"
+    );
+
+    // A track fewer in the file than in the plan.
+    assert_eq!(
+        remux::differences(&tracks, &proposal, &output[1..]),
+        [format!(
+            "The file has {} tracks, the plan {}.",
+            output.len() - 1,
+            output.len()
+        )]
+    );
 }
 
 #[test]

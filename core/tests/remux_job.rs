@@ -170,6 +170,11 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
         .remuxed
         .expect("marked as remuxed");
     assert_eq!(PathBuf::from(&remuxed.output), out.join("Film.mkv"));
+    assert_eq!(
+        remuxed.differences,
+        Vec::<String>::new(),
+        "checked as planned"
+    );
     assert!(out.join("Film.mkv").is_file());
     let names: Vec<_> = fs::read_dir(&out)
         .unwrap()

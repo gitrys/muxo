@@ -45,7 +45,7 @@ function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): L
   };
 }
 
-const done = { output: "out/a.mkv", atMs: 1, warnings: null, inPlace: false };
+const done = { output: "out/a.mkv", atMs: 1, warnings: null, differences: [], inPlace: false };
 
 
 describe("remux start message", () => {
@@ -79,6 +79,16 @@ describe("remux end message", () => {
     ];
     expect(describeRemuxFinished(ended, files, "D:/out")).toEqual({
       text: "Remuxed 2 of 4 files to D:/out. Failed: D:/m/c.mkv (disk full). With warnings: D:/m/b.mkv. Cancelled: 1.",
+      warning: true,
+      wrote: true,
+    });
+  });
+
+  it("names files that differ from the plan and keeps the message (D131)", () => {
+    const differs = { ...done, differences: ["The file has 3 tracks, the plan 4."] };
+    const ended = [job(1, "D:/m/a.mkv", "succeeded"), job(2, "D:/m/e.mkv", "succeeded")];
+    expect(describeRemuxFinished(ended, [...files, file("D:/m/e.mkv", differs)], "D:/out")).toEqual({
+      text: "Remuxed 2 files to D:/out. Differs from the plan: D:/m/e.mkv.",
       warning: true,
       wrote: true,
     });

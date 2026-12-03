@@ -14,6 +14,7 @@ use specta::Type;
 
 use crate::AppError;
 use crate::jobs::{JobContext, JobKind, JobManager};
+use crate::language::{self, LanguageTag};
 use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::output_name::{self, NameSource, OutputName};
@@ -356,6 +357,109 @@ fn messages(stdout: &[u8]) -> Option<String> {
     })
 }
 
+// --- The check after the remux (D131) ---------------------------------------------------------
+
+/// How the new file differs from the plan it was written by: the kept tracks of `proposal` in
+/// its order, each with its kind and codec, language, name and the flags its kind carries (as
+/// [`track_options`] gives them). `written` is the new file as `mkvmerge -J` reads it; `tracks`
+/// the source's. Languages are compared as tags (`ger` is `de`, `und` is none); an empty name is
+/// no name. Empty: the file is as planned. Chapters, attachments and tags are not compared: the
+/// proposal does not describe them.
+pub fn differences(tracks: &[Track], proposal: &Proposal, written: &[Track]) -> Vec<String> {
+    let kept: Vec<(&TrackProposal, &Track)> = proposal
+        .tracks
+        .iter()
+        .filter(|p| p.keep)
+        .filter_map(|p| Some((p, tracks.iter().find(|t| t.id == p.id)?)))
+        .collect();
+    // Another count shifts every track after the gap: one message says it better than many.
+    if written.len() != kept.len() {
+        return vec![format!(
+            "The file has {} tracks, the plan {}.",
+            written.len(),
+            kept.len()
+        )];
+    }
+    let mut found = Vec::new();
+    for ((proposed, source), out) in kept.iter().zip(written) {
+        let at = format!("Track {} ({})", proposed.id, kind_name(source.kind));
+        if out.kind != source.kind || out.codec != source.codec {
+            found.push(format!(
+                "{at}: the file has a track of kind {} ({}) in its place.",
+                kind_name(out.kind),
+                out.codec
+            ));
+            continue;
+        }
+        let planned = proposed
+            .language
+            .value
+            .as_deref()
+            .and_then(LanguageTag::parse);
+        let actual = language::of_track(out);
+        if planned != actual {
+            found.push(format!(
+                "{at}: language should be {}, the file has {}.",
+                language_text(planned.as_ref()),
+                language_text(actual.as_ref())
+            ));
+        }
+        let planned_name = proposed.name.value.as_deref().filter(|n| !n.is_empty());
+        let actual_name = out.name.as_deref().filter(|n| !n.is_empty());
+        if planned_name != actual_name {
+            found.push(format!(
+                "{at}: name should be {}, the file has {}.",
+                name_text(planned_name),
+                name_text(actual_name)
+            ));
+        }
+        for flag in TrackFlag::of_kind(out.kind) {
+            let planned = flag.proposed(proposed).value;
+            if planned != flag.in_file(out) {
+                found.push(format!(
+                    "{at}: {} should be {}, the file has it {}.",
+                    flag_name(flag),
+                    on_off(planned),
+                    on_off(!planned)
+                ));
+            }
+        }
+    }
+    found
+}
+
+fn kind_name(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Video => "video",
+        TrackKind::Audio => "audio",
+        TrackKind::Subtitles => "subtitles",
+        TrackKind::Other => "other",
+    }
+}
+
+fn language_text(language: Option<&LanguageTag>) -> String {
+    language.map_or_else(|| "none".to_owned(), ToString::to_string)
+}
+
+fn name_text(name: Option<&str>) -> String {
+    name.map_or_else(|| "none".to_owned(), |n| format!("\"{n}\""))
+}
+
+fn flag_name(flag: TrackFlag) -> &'static str {
+    match flag {
+        TrackFlag::Default => "the default flag",
+        TrackFlag::Forced => "the forced flag",
+        TrackFlag::HearingImpaired => "the hearing impaired flag",
+        TrackFlag::Commentary => "the commentary flag",
+        TrackFlag::Original => "the original flag",
+        TrackFlag::Enabled => "the enabled flag",
+    }
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on" } else { "off" }
+}
+
 /// What a finished remux left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemuxOutcome {
@@ -363,6 +467,9 @@ pub struct RemuxOutcome {
     pub output: PathBuf,
     /// mkvmerge's warnings (exit code 1: the file is written, but something was odd).
     pub warnings: Option<String>,
+    /// How the new file differs from the plan (D131, [`differences`]); empty when it is as
+    /// planned.
+    pub differences: Vec<String>,
 }
 
 /// One remux, start to end.
@@ -379,8 +486,9 @@ pub struct RemuxRequest<'a> {
 }
 
 /// Writes the file: into the partial file, then, if mkvmerge succeeded, renamed to a free final
-/// name ([`target_path`]). On an error or cancel the partial file is deleted and the error
-/// returned; `progress` gets 0.0 to 1.0 on the way.
+/// name ([`target_path`]), and read again to compare it with the plan (D131). On an error or
+/// cancel the partial file is deleted and the error returned; `progress` gets 0.0 to 1.0 on the
+/// way.
 pub fn remux_file(
     request: &RemuxRequest<'_>,
     cancel: Option<&AtomicBool>,
@@ -432,9 +540,15 @@ pub fn remux_file(
                     target.display()
                 ))
             })?;
+            // The new file stays whatever the check finds: it is written, and often usable.
+            let differences = match mkvmerge::identify(mkvmerge, &target) {
+                Ok(written) => differences(tracks, proposal, &written),
+                Err(e) => vec![format!("The new file could not be read to check it: {e}")],
+            };
             Ok(RemuxOutcome {
                 output: target,
                 warnings: (code == 1).then(|| messages(&output.stdout)).flatten(),
+                differences,
             })
         }
         _ => {
@@ -716,6 +830,141 @@ fn unique_tag() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mkvmerge::TrackFlags;
+    use crate::rules::RuleSet;
+
+    fn source_track(id: u32, kind: TrackKind, codec: &str, language: &str, name: &str) -> Track {
+        Track {
+            id,
+            kind,
+            codec: codec.to_owned(),
+            language: None,
+            language_ietf: Some(language.to_owned()),
+            name: (!name.is_empty()).then(|| name.to_owned()),
+            channels: (kind == TrackKind::Audio).then_some(2),
+            flags: TrackFlags {
+                default: false,
+                forced: false,
+                enabled: true,
+                hearing_impaired: false,
+                visual_impaired: false,
+                commentary: false,
+                original: false,
+            },
+            cues: None,
+            cues_estimated: false,
+            number: Some(id + 1),
+            external: None,
+        }
+    }
+
+    /// A film with video, German audio and German and English subtitles, and the default plan.
+    fn planned() -> (Vec<Track>, Proposal) {
+        let tracks = vec![
+            source_track(0, TrackKind::Video, "AVC/H.264/MPEG-4p10", "en", ""),
+            source_track(1, TrackKind::Audio, "AC-3", "de", "Deutsch"),
+            source_track(2, TrackKind::Subtitles, "SubRip/SRT", "de", "Deutsch"),
+            source_track(3, TrackKind::Subtitles, "SubRip/SRT", "en", "English"),
+        ];
+        let mut rules = RuleSet::default();
+        rules.profiles.clear();
+        let proposal = crate::proposal::propose(&tracks, &rules);
+        (tracks, proposal)
+    }
+
+    /// The new file exactly as planned, the way `mkvmerge -J` reads it.
+    fn as_planned(tracks: &[Track], proposal: &Proposal) -> Vec<Track> {
+        proposal
+            .tracks
+            .iter()
+            .filter(|p| p.keep)
+            .enumerate()
+            .map(|(i, p)| {
+                let mut t = tracks.iter().find(|t| t.id == p.id).unwrap().clone();
+                t.id = u32::try_from(i).unwrap();
+                t.language_ietf = p.language.value.clone().or_else(|| Some("und".to_owned()));
+                t.name = p.name.value.clone();
+                t.flags.default = p.default.value;
+                t.flags.forced = p.forced.value;
+                t.flags.hearing_impaired = p.hearing_impaired.value;
+                t.flags.commentary = p.commentary.value;
+                t.flags.original = p.original.value;
+                t.flags.enabled = p.enabled.value;
+                t
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_as_planned_has_no_differences() {
+        let (tracks, proposal) = planned();
+        let mut written = as_planned(&tracks, &proposal);
+        assert_eq!(written.len(), 4);
+        assert_eq!(
+            differences(&tracks, &proposal, &written),
+            Vec::<String>::new()
+        );
+        // Only written differently: the legacy code for German, and an empty name for none.
+        written[1].language_ietf = None;
+        written[1].language = Some("ger".to_owned());
+        written[0].name = Some(String::new());
+        assert_eq!(
+            differences(&tracks, &proposal, &written),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn language_name_and_flags_that_differ_are_named() {
+        let (tracks, proposal) = planned();
+        let mut written = as_planned(&tracks, &proposal);
+        let name = proposal.tracks[2].name.value.clone().unwrap();
+        written[2].language_ietf = Some("und".to_owned());
+        written[2].name = None;
+        written[3].flags.default = !written[3].flags.default;
+        let default = if written[3].flags.default {
+            "off"
+        } else {
+            "on"
+        };
+        let has = if written[3].flags.default {
+            "on"
+        } else {
+            "off"
+        };
+        assert_eq!(
+            differences(&tracks, &proposal, &written),
+            [
+                "Track 2 (subtitles): language should be de, the file has none.".to_owned(),
+                format!("Track 2 (subtitles): name should be \"{name}\", the file has none."),
+                format!(
+                    "Track 3 (subtitles): the default flag should be {default}, the file has it {has}."
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn another_count_or_order_is_named() {
+        let (tracks, proposal) = planned();
+        let mut written = as_planned(&tracks, &proposal);
+        written.pop();
+        assert_eq!(
+            differences(&tracks, &proposal, &written),
+            ["The file has 3 tracks, the plan 4."]
+        );
+
+        let mut written = as_planned(&tracks, &proposal);
+        written.swap(0, 1);
+        let found = differences(&tracks, &proposal, &written);
+        assert_eq!(
+            found,
+            [
+                "Track 0 (video): the file has a track of kind audio (AC-3) in its place.",
+                "Track 1 (audio): the file has a track of kind video (AVC/H.264/MPEG-4p10) in its place.",
+            ]
+        );
+    }
 
     #[test]
     fn progress_lines_are_read() {

@@ -37,7 +37,7 @@ function file(path: string, { ready = true, unknownLanguages = 0, blocker = "mov
     originalLanguage: null,
     seriesLanguage: null,
     notice: null,
-    remuxed: done ? { output: `${path}.out`, atMs: 1, warnings: null, inPlace: false } : null,
+    remuxed: done ? { output: `${path}.out`, atMs: 1, warnings: null, differences: [], inPlace: false } : null,
     tmdb: null,
     seriesTmdb: null,
     // As the backend says (D84): a kept track without a language needs a review.

@@ -12,6 +12,7 @@ impl Library {
                 output: outcome.output.to_string_lossy().into_owned(),
                 at_ms: now_ms(),
                 warnings: outcome.warnings.clone(),
+                differences: outcome.differences.clone(),
                 in_place: false,
             },
         )
@@ -26,6 +27,7 @@ impl Library {
                 output: path.to_owned(),
                 at_ms: now_ms(),
                 warnings,
+                differences: Vec::new(),
                 in_place: true,
             },
         )

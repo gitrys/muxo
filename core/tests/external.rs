@@ -280,6 +280,8 @@ fn the_remux_writes_the_added_subtitles_with_their_language_flags_and_text() {
         |_| {},
     )
     .unwrap();
+    // The added subtitles count in the check after the remux (D131) like the file's own.
+    assert_eq!(outcome.differences, Vec::<String>::new());
     let written = mkvmerge::identify(&mkvmerge_path(), Path::new(&outcome.output)).unwrap();
     let subtitles: Vec<&Track> = written
         .iter()

@@ -39,7 +39,7 @@ function file(
   };
 }
 
-const remuxed = { output: "out.mkv", atMs: 1, warnings: null, inPlace: false };
+const remuxed = { output: "out.mkv", atMs: 1, warnings: null, differences: [], inPlace: false };
 const video = (path: string) => ({ kind: "video", path, name: path });
 
 describe("sidebarStatus", () => {
