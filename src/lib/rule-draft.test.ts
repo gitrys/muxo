@@ -28,6 +28,7 @@ import {
   sharedFormats,
   videoChoiceOf,
   withDefaultSlot,
+  withSlotEnabled,
   withSubtitleKind,
 } from "./rule-draft";
 
@@ -92,6 +93,15 @@ describe("list changes", () => {
     expect(flags(withDefaultSlot(slots, 1, false))).toEqual([true, false, false]);
     expect(flags(slots)).toEqual([true, false, false]);
   });
+
+  it("switches a slot off and with it its Default, which stays off when it is on again (D139)", () => {
+    const slot = { default: true, enabled: true };
+    const off = withSlotEnabled(slot, false);
+    expect(off).toEqual({ default: false, enabled: false });
+    expect(withSlotEnabled(off, true)).toEqual({ default: false, enabled: true });
+    expect(withSlotEnabled({ default: false, enabled: true }, true)).toEqual({ default: false, enabled: true });
+    expect(slot).toEqual({ default: true, enabled: true });
+  });
 });
 
 describe("words and codes", () => {
@@ -116,7 +126,9 @@ describe("profiles", () => {
   it("names a new profile so it does not clash", () => {
     expect(newProfileName([profile("German original")])).toBe("New profile");
     expect(newProfileName([profile("new profile"), profile("New profile 2")])).toBe("New profile 3");
-    expect(newProfile([]).audio).toEqual([{ language: "original", default: true, conditions: [] }]);
+    expect(newProfile([]).audio).toEqual([
+      { language: "original", default: true, conditions: [], enabled: true, whenMet: "remove" },
+    ]);
   });
 
   it("finds the fallback profile", () => {
@@ -156,12 +168,12 @@ describe("folded profiles", () => {
     const english: Profile_Serialize = {
       ...profile("English original", ["en"]),
       audio: [
-        { language: { code: "en" }, default: true, conditions: [] },
-        { language: "original", default: false, conditions: [] },
+        { language: { code: "en" }, default: true, conditions: [], enabled: true, whenMet: "remove" },
+        { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove" },
       ],
       subtitles: [
-        { language: { code: "en" }, kind: "forced", default: true, conditions: [] },
-        { language: { code: "de" }, kind: "full", default: false, conditions: [] },
+        { language: { code: "en" }, kind: "forced", default: true, conditions: [], enabled: true, whenMet: "remove" },
+        { language: { code: "de" }, kind: "full", default: false, conditions: [], enabled: true, whenMet: "remove" },
       ],
     };
     expect(profileSummary(english)).toBe(

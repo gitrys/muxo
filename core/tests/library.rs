@@ -17,7 +17,7 @@ use muxo_core::library::{self, FileStatus, Library, LibraryFile, Remuxed};
 use muxo_core::mkvmerge::TrackKind;
 use muxo_core::proposal::Proposal;
 use muxo_core::remux::RemuxOutcome;
-use muxo_core::rules::{AudioSlot, LanguageRef, RuleSet};
+use muxo_core::rules::{AudioSlot, LanguageRef, RuleSet, WhenMet};
 use muxo_core::seen::SeenKind;
 use muxo_core::settings::Settings;
 use muxo_core::{AppError, mkvmerge, platform};
@@ -1183,6 +1183,8 @@ fn rules_keeping_english_audio(library: &Library, path: &Path) -> RuleSet {
         language: serde_json::from_str(r#"{"code":"eng"}"#).unwrap(),
         default: false,
         conditions: Vec::new(),
+        enabled: true,
+        when_met: WhenMet::Remove,
     });
     rules
 }

@@ -149,6 +149,11 @@ export function withDefaultSlot<T extends { default: boolean }>(slots: readonly 
   });
 }
 
+/** The slot switched on or off (D139); switched off, it is no longer the Default slot. */
+export function withSlotEnabled<T extends { default: boolean; enabled: boolean }>(slot: T, enabled: boolean): T {
+  return { ...slot, enabled, default: enabled && slot.default };
+}
+
 /**
  * The list with the entries of `input` added: split at commas, trimmed, empty parts skipped, and
  * entries already listed (ignoring case) skipped.
@@ -193,17 +198,24 @@ export function newProfile(profiles: readonly Profile_Serialize[]): Profile_Seri
     name: newProfileName(profiles),
     preset: null,
     originalLanguages: [],
-    audio: [{ language: "original", default: true, conditions: [] }],
+    audio: [{ language: "original", default: true, conditions: [], enabled: true, whenMet: "remove" }],
     subtitles: [],
   };
 }
 
 export function newAudioSlot(): AudioSlot_Serialize {
-  return { language: "original", default: false, conditions: [] };
+  return { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove" };
 }
 
 export function newSubtitleSlot(): SubtitleSlot_Serialize {
-  return { language: "original", kind: "full", default: false, conditions: [] };
+  return {
+    language: "original",
+    kind: "full",
+    default: false,
+    conditions: [],
+    enabled: true,
+    whenMet: "remove",
+  };
 }
 
 /**

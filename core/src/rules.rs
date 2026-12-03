@@ -114,6 +114,22 @@ pub struct SubtitleCondition {
     pub kind: ConditionKind,
 }
 
+/// What a slot's met condition does to its tracks (D139).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WhenMet {
+    /// They leave the file, as before D139.
+    #[default]
+    Remove,
+    /// They stay, switched off: Enabled and Default off.
+    Disable,
+}
+
+/// The default of a slot's `enabled`: on, as for rules stored before D139.
+fn on() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
@@ -124,6 +140,13 @@ pub struct AudioSlot {
     /// All must hold for the slot to keep its tracks (D137); none: always.
     #[serde(default)]
     pub conditions: Vec<AudioCondition>,
+    /// Off: the slot keeps its tracks in their place but switched off, so never the default
+    /// slot (D139).
+    #[serde(default = "on")]
+    pub enabled: bool,
+    /// What a met condition does to the slot's tracks (D139).
+    #[serde(default)]
+    pub when_met: WhenMet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -138,6 +161,13 @@ pub struct SubtitleSlot {
     /// (D129) is the condition "no Full in the slot's language".
     #[serde(default)]
     pub conditions: Vec<SubtitleCondition>,
+    /// Off: the slot keeps its tracks in their place but switched off, so never the default
+    /// slot (D139).
+    #[serde(default = "on")]
+    pub enabled: bool,
+    /// What a met condition does to the slot's tracks (D139).
+    #[serde(default)]
+    pub when_met: WhenMet,
 }
 
 /// Which tracks to keep, in which order, for files of certain original languages.
@@ -558,6 +588,13 @@ impl RuleSet {
                 }
             }
             profile.original_languages = languages;
+            // A switched-off slot is never the default slot (D139).
+            for slot in &mut profile.audio {
+                slot.default &= slot.enabled;
+            }
+            for slot in &mut profile.subtitles {
+                slot.default &= slot.enabled;
+            }
             keep_first_default(profile.audio.iter_mut().map(|s| &mut s.default));
             keep_first_default(profile.subtitles.iter_mut().map(|s| &mut s.default));
             for (i, slot) in profile.audio.iter_mut().enumerate() {
@@ -955,6 +992,8 @@ fn audio(language: LanguageRef, default: bool) -> AudioSlot {
         language,
         default,
         conditions: Vec::new(),
+        enabled: true,
+        when_met: WhenMet::Remove,
     }
 }
 
@@ -974,6 +1013,8 @@ fn subtitle(language: LanguageRef, kind: SubtitleKind, default: bool) -> Subtitl
         kind,
         default,
         conditions,
+        enabled: true,
+        when_met: WhenMet::Remove,
     }
 }
 
@@ -1245,6 +1286,54 @@ mod tests {
             json.contains(r#""conditions":[{"language":{"code":"de"},"kind":"fullOrSdh"}]"#),
             "{json}"
         );
+    }
+
+    #[test]
+    fn slots_are_on_and_remove_unless_stored_otherwise() {
+        let stored = serde_json::json!({ "profiles": [{
+            "name": "P", "originalLanguages": [],
+            "audio": [{ "language": "original", "default": true }],
+            "subtitles": [
+                { "language": "original", "kind": "full", "default": false },
+                { "language": "original", "kind": "sdh", "default": false,
+                  "enabled": false, "whenMet": "disable" },
+            ],
+        }]});
+        let rules: RuleSet = serde_json::from_value(stored).unwrap();
+        let profile = &rules.profiles[0];
+        assert!(profile.audio[0].enabled);
+        assert_eq!(profile.audio[0].when_met, WhenMet::Remove);
+        assert!(profile.subtitles[0].enabled);
+        assert!(!profile.subtitles[1].enabled);
+        assert_eq!(profile.subtitles[1].when_met, WhenMet::Disable);
+        let json = serde_json::to_value(&profile.subtitles[1]).unwrap();
+        assert_eq!(json["enabled"], false);
+        assert_eq!(json["whenMet"], "disable");
+        assert!(RuleSet::default().profiles.iter().all(|p| {
+            p.audio
+                .iter()
+                .all(|s| s.enabled && s.when_met == WhenMet::Remove)
+                && p.subtitles
+                    .iter()
+                    .all(|s| s.enabled && s.when_met == WhenMet::Remove)
+        }));
+    }
+
+    #[test]
+    fn a_switched_off_slot_is_never_the_default_slot() {
+        let mut rules = RuleSet::default();
+        let profile = &mut rules.profiles[0];
+        profile.audio[0].default = true;
+        profile.audio[0].enabled = false;
+        profile.audio[1].default = true;
+        profile.subtitles[0].default = true;
+        profile.subtitles[0].enabled = false;
+        let checked = rules.checked().unwrap();
+        let profile = &checked.profiles[0];
+        assert!(!profile.audio[0].default);
+        // The next default slot stays one, since the first no longer is.
+        assert!(profile.audio[1].default);
+        assert!(!profile.subtitles[0].default);
     }
 
     #[test]

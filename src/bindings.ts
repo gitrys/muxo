@@ -901,6 +901,13 @@ export type AudioSlot_Deserialize = {
 	default: boolean,
 	/**  All must hold for the slot to keep its tracks (D137); none: always. */
 	conditions?: AudioCondition[],
+	/**
+	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
+	 *  slot (D139).
+	 */
+	enabled?: boolean,
+	/**  What a met condition does to the slot's tracks (D139). */
+	whenMet?: WhenMet,
 };
 
 export type AudioSlot_Serialize = {
@@ -912,6 +919,13 @@ export type AudioSlot_Serialize = {
 	default: boolean,
 	/**  All must hold for the slot to keep its tracks (D137); none: always. */
 	conditions: AudioCondition[],
+	/**
+	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
+	 *  slot (D139).
+	 */
+	enabled: boolean,
+	/**  What a met condition does to the slot's tracks (D139). */
+	whenMet: WhenMet,
 };
 
 /**
@@ -3533,6 +3547,13 @@ export type SubtitleSlot_Deserialize = {
 	 *  (D129) is the condition "no Full in the slot's language".
 	 */
 	conditions?: SubtitleCondition[],
+	/**
+	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
+	 *  slot (D139).
+	 */
+	enabled?: boolean,
+	/**  What a met condition does to the slot's tracks (D139). */
+	whenMet?: WhenMet,
 };
 
 export type SubtitleSlot_Serialize = {
@@ -3548,6 +3569,13 @@ export type SubtitleSlot_Serialize = {
 	 *  (D129) is the condition "no Full in the slot's language".
 	 */
 	conditions: SubtitleCondition[],
+	/**
+	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
+	 *  slot (D139).
+	 */
+	enabled: boolean,
+	/**  What a met condition does to the slot's tracks (D139). */
+	whenMet: WhenMet,
 };
 
 /**  The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt". */
@@ -4382,6 +4410,13 @@ export type VisualLines_Serialize = {
 	fromStart: number,
 	fromEnd: number,
 };
+
+/**  What a slot's met condition does to its tracks (D139). */
+export type WhenMet = 
+/**  They leave the file, as before D139. */
+"remove" | 
+/**  They stay, switched off: Enabled and Default off. */
+"disable";
 
 /**
  *  What a file gets when TMDB gives no usable title: none found, uncertain, or not looked up in

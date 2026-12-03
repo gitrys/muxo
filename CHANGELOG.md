@@ -14,9 +14,15 @@ new features, a new patch version (0.1.1) only fixes.
 - **Switch off tracks no slot takes:** Settings › Rules › Profiles › Tracks no slot takes now offers
   Keep, Disable or Remove. Disable keeps them in the file, after the tracks the slots take, with
   Enabled and Default off; one audio track always stays on. Saved rules keep their choice.
+- **Switch off a slot, or switch off instead of remove:** each audio and subtitle slot of a profile
+  has an Enabled box. Off, the slot keeps its tracks in their place but switched off, and it is
+  never the default slot. A slot with conditions can remove its tracks or switch them off when a
+  condition is met ("If one is kept: Remove | Disable").
 
 ### Fixed
 
+- **Online subtitles with switched-off tracks:** the SubDL tab no longer counts a subtitle that
+  Muxo switches off as present, and no longer looks for the language of a switched-off slot.
 - **Bulk editor columns:** the episode and season columns sit close together right of the track
   names, as with many episodes; with a few episodes they spread over the whole width before.
 

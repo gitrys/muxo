@@ -142,8 +142,9 @@ fn label_of(file: &LibraryFile) -> String {
 }
 
 /// The subtitle languages of the profile that applies, with the kind each slot wants; the
-/// original language resolved, commentary left out, and slots left out whose condition the kept
-/// subtitles meet (D137): such a slot keeps nothing, so nothing is missing for it.
+/// original language resolved, commentary and switched-off slots left out (D139), and slots left
+/// out whose condition the kept subtitles meet (D137): such a slot keeps nothing that plays, so
+/// nothing is missing for it.
 fn wanted_languages(rules: &RuleSet, proposal: &Proposal) -> Vec<(LanguageTag, SubtitleKind)> {
     let Some(profile) = proposal
         .profile_index
@@ -156,7 +157,7 @@ fn wanted_languages(rules: &RuleSet, proposal: &Proposal) -> Vec<(LanguageTag, S
     profile
         .subtitles
         .iter()
-        .filter(|slot| slot.kind != SubtitleKind::Commentary)
+        .filter(|slot| slot.enabled && slot.kind != SubtitleKind::Commentary)
         .filter(|slot| !condition_met(slot, original, &kept))
         .filter_map(|slot| {
             let language = match &slot.language {
@@ -188,12 +189,13 @@ fn condition_met(
     })
 }
 
-/// Kept subtitle tracks with a language and the kind Muxo takes them for.
+/// Kept subtitle tracks that stay switched on, with a language and the kind Muxo takes them for.
+/// A track kept but switched off (D138, D139) plays nowhere, so it counts as missing.
 fn kept_subtitles(proposal: &Proposal) -> Vec<(LanguageTag, SubtitleKind)> {
     proposal
         .tracks
         .iter()
-        .filter(|t| t.keep)
+        .filter(|t| t.keep && t.enabled.value)
         .filter_map(|t| {
             let kind = t.subtitle_kind?;
             let language = LanguageTag::parse(t.language.value.as_deref()?)?;
@@ -251,6 +253,7 @@ fn missing_languages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mkvmerge::{Track, TrackFlags, TrackKind};
 
     fn tag(code: &str) -> LanguageTag {
         LanguageTag::parse(code).unwrap()
@@ -283,7 +286,7 @@ mod tests {
 
     #[test]
     fn a_slot_whose_condition_is_met_wants_nothing() {
-        use crate::rules::{ConditionKind, ConditionLanguage, SubtitleCondition};
+        use crate::rules::{ConditionKind, ConditionLanguage, SubtitleCondition, WhenMet};
         // English Full only without German Full or SDH (D137).
         let slot = SubtitleSlot {
             language: LanguageRef::Code(tag("en")),
@@ -293,6 +296,8 @@ mod tests {
                 language: ConditionLanguage::Code(tag("de")),
                 kind: ConditionKind::FullOrSdh,
             }],
+            enabled: true,
+            when_met: WhenMet::Remove,
         };
         assert!(condition_met(
             &slot,
@@ -316,6 +321,69 @@ mod tests {
         let kept = [(tag("ja"), SubtitleKind::Full)];
         assert!(!condition_met(&slot, None, &kept));
         assert!(condition_met(&slot, Some(&tag("ja")), &kept));
+    }
+
+    fn track(id: u32, kind: TrackKind, language: &str) -> Track {
+        Track {
+            id,
+            kind,
+            codec: if kind == TrackKind::Audio {
+                "AC-3"
+            } else {
+                "SubRip/SRT"
+            }
+            .to_owned(),
+            language: None,
+            language_ietf: Some(language.to_owned()),
+            name: None,
+            channels: (kind == TrackKind::Audio).then_some(2),
+            flags: TrackFlags {
+                default: false,
+                forced: false,
+                enabled: true,
+                hearing_impaired: false,
+                visual_impaired: false,
+                commentary: false,
+                original: kind == TrackKind::Audio,
+            },
+            cues: None,
+            cues_estimated: false,
+            number: None,
+            external: None,
+        }
+    }
+
+    #[test]
+    fn switched_off_slots_and_tracks_count_for_nothing() {
+        // English original; the English Full and SDH slots switched off (D139). The English
+        // subtitle stays in the file, switched off: it is not present, and since no English slot
+        // that plays wants a full subtitle, it is not missing either.
+        let mut rules = RuleSet::default();
+        rules.profiles[0].subtitles[3].enabled = false;
+        rules.profiles[0].subtitles[6].enabled = false;
+        let tracks = [
+            track(1, TrackKind::Audio, "en"),
+            track(2, TrackKind::Subtitles, "en"),
+            track(3, TrackKind::Subtitles, "de"),
+        ];
+        let proposal = crate::proposal::propose(&tracks, &rules);
+        let english = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
+        assert!(english.keep && !english.enabled.value);
+
+        let kept = kept_subtitles(&proposal);
+        assert_eq!(kept, [(tag("de"), SubtitleKind::Full)]);
+        let wanted = wanted_languages(&rules, &proposal);
+        assert!(
+            !wanted.iter().any(|(language, kind)| language == &tag("en")
+                && matches!(kind, SubtitleKind::Full | SubtitleKind::Sdh)),
+            "{wanted:?}"
+        );
+        assert!(wanted.contains(&(tag("de"), SubtitleKind::Full)));
+        assert!(missing_languages(&wanted, &kept).is_empty());
+
+        // With the slots on, the same track plays and counts.
+        let on = crate::proposal::propose(&tracks, &RuleSet::default());
+        assert!(kept_subtitles(&on).contains(&(tag("en"), SubtitleKind::Full)));
     }
 
     #[test]
