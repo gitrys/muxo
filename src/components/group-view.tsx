@@ -179,7 +179,13 @@ export function GroupView({
       )}
 
       {bulk ? (
-        <BulkEditor group={group} onEdit={onEditTracks} onOpenGroup={onOpenGroup} />
+        <BulkEditor
+          group={group}
+          onEdit={onEditTracks}
+          onOpenGroup={onOpenGroup}
+          removedCollapsed={details.removedCollapsed}
+          animate={details.animate}
+        />
       ) : group.kind === "season" ? (
         <ul className="flex flex-col gap-1.5 p-3">{files.map(card)}</ul>
       ) : (

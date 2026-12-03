@@ -1,6 +1,7 @@
-import { Fragment, useState } from "react";
-import { Check, ChevronRight, Minus, X } from "lucide-react";
+import { Fragment, type FocusEvent, useId, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Minus, X } from "lucide-react";
 import type { TrackEdit_Deserialize } from "@/bindings";
+import { RowMotion } from "@/components/row-motion";
 import {
   BULK_FLAG_TITLES,
   type BulkCell,
@@ -8,10 +9,13 @@ import {
   type BulkFlag,
   type BulkFlagCell,
   type BulkFlagRow,
+  type BulkHold,
   type BulkLayout,
   type BulkRow,
   bulkColumns,
+  bulkSections,
   bulkView,
+  holdOf,
   cacheBulkLayout,
   cachedBulkLayout,
   flagEdits,
@@ -28,23 +32,64 @@ import { cn } from "@/lib/utils";
  * it is as a cell per episode (a season per cell for a series), or as a count. A click keeps or
  * removes the row's tracks in every episode or in one cell; each click is one step of the history.
  * An opened row shows Default and Original below it, set the same way (D128 addendum).
+ *
+ * Rows removed in every episode stand below the others under "Removed N", which opens and closes
+ * like the group in the track table (D136). While the pointer or the focus is in the table the
+ * order holds, so a click never moves another row under the pointer; leaving it lets the rows
+ * glide to their places.
  */
 export function BulkEditor({
   group,
   onEdit,
   onOpenGroup,
+  removedCollapsed = false,
+  animate = false,
 }: {
   group: ShownGroup;
   /** Sends the changes; `text` says what they do, for a warning about left-out files. */
   onEdit: (edits: TrackEdit_Deserialize[], text: string) => void;
   /** Shows one season of a series, episode by episode. */
   onOpenGroup: (id: string) => void;
+  /** The removed rows start collapsed (setting "Removed tracks", D32). */
+  removedCollapsed?: boolean;
+  /** The setting "Animate changes" (D99). */
+  animate?: boolean;
 }) {
   const [layout, setLayout] = useState<BulkLayout>(() => cachedBulkLayout());
   // Rows opened to their flags, by key; not kept across a restart.
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // `null` follows the setting until the user toggles the group; not kept across a restart.
+  const [removedHidden, setRemovedHidden] = useState<boolean | null>(null);
+  const hideRemoved = removedHidden ?? removedCollapsed;
+  const removedGroupId = useId();
+  // The order shown while the pointer or the focus is in the table.
+  const [hold, setHold] = useState<BulkHold | null>(null);
+  const pointerInside = useRef(false);
+  const focusInside = useRef(false);
   const view = bulkView(bulkColumns(group));
+  const sections = bulkSections(view.rows, hold);
   const season = group.kind === "season";
+  const holdOrder = () => setHold((now) => now ?? holdOf(sections));
+  const releaseOrder = () => {
+    if (!pointerInside.current && !focusInside.current) setHold(null);
+  };
+  const enterPointer = () => {
+    pointerInside.current = true;
+    holdOrder();
+  };
+  const leavePointer = () => {
+    pointerInside.current = false;
+    releaseOrder();
+  };
+  const enterFocus = () => {
+    focusInside.current = true;
+    holdOrder();
+  };
+  const leaveFocus = (event: FocusEvent<HTMLElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget)) return;
+    focusInside.current = false;
+    releaseOrder();
+  };
   const choose = (next: BulkLayout) => {
     setLayout(next);
     cacheBulkLayout(next);
@@ -71,6 +116,32 @@ export function BulkEditor({
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  const renderRow = (row: BulkRow) => (
+    <Fragment key={row.key}>
+      <BulkRowView
+        row={row}
+        columns={view.columns}
+        episodes={view.episodes}
+        layout={layout}
+        season={season}
+        open={open.has(row.key)}
+        onToggle={() => toggle(row.key)}
+        onClick={send}
+      />
+      {open.has(row.key) &&
+        row.flags.map((flagRow) => (
+          <BulkFlagRowView
+            key={flagRow.flag}
+            row={row}
+            flagRow={flagRow}
+            columns={view.columns}
+            layout={layout}
+            season={season}
+            onClick={(column) => sendFlag(row, flagRow.flag, column)}
+          />
+        ))}
+    </Fragment>
+  );
 
   return (
     <div className="flex flex-col gap-2.5 p-3">
@@ -118,7 +189,15 @@ export function BulkEditor({
       ) : (
         // The matrix keeps its natural width: stretched, the leftover width spread over a few
         // narrow columns and pushed them far apart and far right.
-        <div className={cn("overflow-x-auto rounded-md border", layout === "matrix" && "w-fit max-w-full")}>
+        <RowMotion animate={animate}>
+        <div
+          className={cn("overflow-x-auto rounded-md border", layout === "matrix" && "w-fit max-w-full")}
+          onPointerEnter={enterPointer}
+          onPointerDown={enterPointer}
+          onPointerLeave={leavePointer}
+          onFocus={enterFocus}
+          onBlur={leaveFocus}
+        >
           <table className={cn("border-collapse text-sm", layout !== "matrix" && "w-full")}>
             <thead>
               <tr className="border-b bg-muted/40 text-left text-xs font-semibold text-muted-foreground">
@@ -157,35 +236,33 @@ export function BulkEditor({
               </tr>
             </thead>
             <tbody>
-              {view.rows.map((row) => (
-                <Fragment key={row.key}>
-                  <BulkRowView
-                    row={row}
-                    columns={view.columns}
-                    episodes={view.episodes}
-                    layout={layout}
-                    season={season}
-                    open={open.has(row.key)}
-                    onToggle={() => toggle(row.key)}
-                    onClick={send}
-                  />
-                  {open.has(row.key) &&
-                    row.flags.map((flagRow) => (
-                      <BulkFlagRowView
-                        key={flagRow.flag}
-                        row={row}
-                        flagRow={flagRow}
-                        columns={view.columns}
-                        layout={layout}
-                        season={season}
-                        onClick={(column) => sendFlag(row, flagRow.flag, column)}
-                      />
-                    ))}
-                </Fragment>
-              ))}
+              {sections.kept.map(renderRow)}
+              {sections.removed.length > 0 && (
+                <tr data-motion="removed-group" className={cn("bg-muted/40", !hideRemoved && "border-b")}>
+                  <td colSpan={layout === "matrix" ? 2 + view.columns.length : 3} className="px-2 py-0.5">
+                    <button
+                      type="button"
+                      aria-expanded={!hideRemoved}
+                      aria-controls={removedGroupId}
+                      onClick={() => setRemovedHidden(!hideRemoved)}
+                      className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      {hideRemoved ? (
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                      )}
+                      Removed <span className="tabular-nums opacity-70">{sections.removed.length}</span>
+                      {hideRemoved && <span className="normal-case tracking-normal font-normal">· hidden</span>}
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
+            <tbody id={removedGroupId}>{!hideRemoved && sections.removed.map(renderRow)}</tbody>
           </table>
         </div>
+        </RowMotion>
       )}
       <p className="text-xs text-muted-foreground">
         Keep changes a track in every episode that has it; a cell changes it in one{" "}
@@ -265,7 +342,7 @@ function BulkRowView({
     .join(" · ");
   const removed = row.tracks - row.kept;
   return (
-    <tr className="border-b last:border-b-0">
+    <tr data-motion={`row:${row.key}`} className="border-b last:border-b-0">
       <td className="px-2 py-1.5 align-middle">
         <button
           type="button"
@@ -443,7 +520,7 @@ function BulkFlagRowView({
   const label = `${state === "on" ? "Clear" : "Set"} ${flag} on ${title} in every episode that has it`;
   const Icon = state === "on" ? Check : state === "partly" ? Minus : null;
   return (
-    <tr className="border-b bg-muted/20 last:border-b-0">
+    <tr data-motion={`flag:${row.key}:${flagRow.flag}`} className="border-b bg-muted/20 last:border-b-0">
       <td className="px-2 py-1 align-middle">
         <button
           type="button"

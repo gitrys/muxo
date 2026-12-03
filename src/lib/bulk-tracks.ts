@@ -206,7 +206,8 @@ export function bulkColumns(group: ShownGroup): BulkColumn[] {
 
 /**
  * The rows of the bulk editor for `columns`, video first, then audio, subtitles and other tracks,
- * each kind in the order its tracks first appear.
+ * each kind in the order its tracks first appear. `bulkSections` moves the rows removed everywhere
+ * below the others for the screen.
  */
 export function bulkView(
   columns: readonly BulkColumn[],
@@ -272,6 +273,41 @@ export function bulkView(
     episodes: files.length,
     unknown: files.filter((f) => known.get(f.path) === null).length,
   };
+}
+
+/** The rows as shown: those kept somewhere, then those removed in every place they are in (D136). */
+export type BulkSections = { kept: BulkRow[]; removed: BulkRow[] };
+
+/** Where each row stood, by key, while the order is held. */
+export type BulkHold = { kept: readonly string[]; removed: readonly string[] };
+
+/** Removed in every episode that has it. */
+export function rowRemoved(row: Pick<BulkRow, "kept">): boolean {
+  return row.kept === 0;
+}
+
+/**
+ * Splits `rows` (in `bulkView`'s order) into rows kept somewhere and rows removed everywhere,
+ * each part in that order. With `hold`, every row it names stays in its part and place, so a click
+ * moves nothing under the pointer; a row it does not name goes by its state to the end of its part.
+ */
+export function bulkSections(rows: readonly BulkRow[], hold: BulkHold | null = null): BulkSections {
+  if (hold === null) {
+    return { kept: rows.filter((row) => !rowRemoved(row)), removed: rows.filter(rowRemoved) };
+  }
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  const held = new Set([...hold.kept, ...hold.removed]);
+  const place = (keys: readonly string[]) => keys.flatMap((key) => byKey.get(key) ?? []);
+  const fresh = rows.filter((row) => !held.has(row.key));
+  return {
+    kept: [...place(hold.kept), ...fresh.filter((row) => !rowRemoved(row))],
+    removed: [...place(hold.removed), ...fresh.filter(rowRemoved)],
+  };
+}
+
+/** The keys of `sections`, to hold them in place. */
+export function holdOf(sections: BulkSections): BulkHold {
+  return { kept: sections.kept.map((row) => row.key), removed: sections.removed.map((row) => row.key) };
 }
 
 /**

@@ -3,12 +3,14 @@ import type { LibraryFile_Serialize, TrackProposal_Serialize } from "@/bindings"
 import {
   type BulkTrack,
   bulkColumns,
+  bulkSections,
   bulkTracks,
   bulkView,
   cacheBulkLayout,
   cachedBulkLayout,
   flagEdits,
   flagEditsText,
+  holdOf,
   keepEdits,
   keepEditsText,
   rowTitle,
@@ -127,6 +129,44 @@ describe("bulkView", () => {
       [3, 4],
     ]);
     expect(row(series(), "Video").fixed).toBe(true);
+  });
+});
+
+describe("bulkSections", () => {
+  /** Season 9 with every track `removed` picks taken out. */
+  const removing = (removed: (t: BulkTrack) => boolean) =>
+    bulkView(bulkColumns(group("season:show:9")), (file) =>
+      tracksOf(file)?.map((t) => (removed(t) ? { ...t, keep: false } : t)) ?? null,
+    );
+  const titles = (sections: ReturnType<typeof bulkSections>) => ({
+    kept: sections.kept.map(rowTitle),
+    removed: sections.removed.map(rowTitle),
+  });
+
+  it("moves rows removed in every episode below the others, partly removed rows stay", () => {
+    const view = removing((t) => t.sort === "commentary" || t.language === "en-US");
+    expect(titles(bulkSections(view.rows))).toEqual({
+      kept: ["Video", "Audio · EN", "Subtitles · EN-GB · SDH", "Subtitles · DE · Forced"],
+      removed: ["Audio · EN · Commentary", "Subtitles · EN-US · Full"],
+    });
+  });
+
+  it("holds every row in its place while the order is held", () => {
+    const hold = holdOf(bulkSections(season().rows));
+    const view = removing((t) => t.language === "en-US");
+    expect(titles(bulkSections(view.rows, hold)).kept).toEqual(season().rows.map(rowTitle));
+    expect(titles(bulkSections(view.rows, hold)).removed).toEqual([]);
+    expect(titles(bulkSections(view.rows)).removed).toEqual(["Subtitles · EN-US · Full"]);
+  });
+
+  it("puts rows the hold does not name at the end of their part and drops rows that are gone", () => {
+    const keys = season().rows.map((r) => r.key);
+    const hold = { kept: ["gone", ...keys.slice(0, 2), ...keys.slice(3, 5)], removed: [] };
+    const view = removing((t) => t.sort === "commentary");
+    expect(titles(bulkSections(view.rows, hold))).toEqual({
+      kept: ["Video", "Audio · EN", "Subtitles · EN-US · Full", "Subtitles · EN-GB · SDH", "Subtitles · DE · Forced"],
+      removed: ["Audio · EN · Commentary"],
+    });
   });
 });
 
