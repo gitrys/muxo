@@ -7,6 +7,22 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-03
+
+### Added
+
+- **Remux check:** after a remux Muxo reads the new file and compares it with the plan (tracks,
+  order, codecs, languages, names and flags). A file that differs stays and counts as done, but
+  shows "Done · differs from the plan" with the differences in its tooltip and in the bottom bar.
+- **Subtitle format in track names:** the subtitle name templates take a `{format}` placeholder
+  (SRT, ASS, PGS, VobSub or your own name from Subtitle formats), for names like
+  "Full German (PGS)". The default templates stay as they were.
+
+### Changed
+
+- **Toasts:** the text takes the full width and the buttons ("Show tools", "Open folder", "Copy")
+  stand below it, so long notices no longer wrap after a few words. Dismiss stays top right.
+
 ## [0.3.0] – 2026-12-03
 
 ### Added
@@ -122,7 +138,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/gitrys/muxo/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/gitrys/muxo/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gitrys/muxo/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/gitrys/muxo/compare/v0.1.0...v0.1.1
