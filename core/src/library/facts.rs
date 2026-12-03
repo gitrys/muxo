@@ -247,6 +247,8 @@ mod tests {
                 year: Some(2015),
                 original_language: Some(tag("en")),
                 uncertain,
+                original_title: None,
+                local_title: None,
             }),
             at_ms: 0,
             by_hand,

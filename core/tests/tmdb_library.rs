@@ -107,6 +107,8 @@ fn found(language: &str) -> TmdbFound {
             year: Some(2010),
             original_language: LanguageTag::parse(language),
             uncertain: false,
+            original_title: None,
+            local_title: None,
         }),
         at_ms: 0,
         by_hand: false,
@@ -228,20 +230,22 @@ fn tmdb_answers_survive_a_restart() {
     assert_eq!(later.series_tmdb, Some(found("ko")));
 }
 
-/// Answers TMDB searches from a list; remembers the queries.
+/// Answers TMDB requests from a list; remembers the paths and queries.
 #[derive(Default)]
 struct Fake {
     answers: Mutex<VecDeque<String>>,
+    paths: Mutex<Vec<String>>,
     asked: Mutex<Vec<Vec<(String, String)>>>,
 }
 
 impl TmdbTransport for Fake {
     fn get(
         &self,
-        _: &str,
+        path: &str,
         query: &[(&str, String)],
         _: &ApiKey,
     ) -> Result<(u16, String), AppError> {
+        self.paths.lock().unwrap().push(path.to_owned());
         self.asked.lock().unwrap().push(
             query
                 .iter()
@@ -284,6 +288,9 @@ fn the_job_looks_up_films_and_series_and_sends_no_paths() {
     fake.answers.lock().unwrap().extend([
         r#"{"results":[{"id":27205,"title":"Inception","release_date":"2010-07-15","original_language":"en"}]}"#.to_owned(),
         r#"{"results":[{"id":9,"name":"Test Show","first_air_date":"2020-01-01","original_language":"ja"}]}"#.to_owned(),
+        // The titles for the file names (D127), in German as Settings › File names says.
+        r#"{"id":27205,"title":"Inception","original_title":"Inception","release_date":"2010-07-15","original_language":"en"}"#.to_owned(),
+        r#"{"id":9,"name":"Die Testserie","original_name":"Tesuto","first_air_date":"2020-01-01","original_language":"ja"}"#.to_owned(),
     ]);
     let tmdb_client = Arc::new(Tmdb::new(fake.clone(), Some(Arc::clone(&db))));
 
@@ -344,9 +351,41 @@ fn the_job_looks_up_films_and_series_and_sends_no_paths() {
         );
     }
 
-    // Two searches, one per film and one for the series; only titles and years were sent.
+    // The German titles were asked for and kept on the matches (D127).
+    let series_match = files
+        .iter()
+        .find(|f| f.path == key(&episodes[0]))
+        .and_then(|f| f.series_tmdb.as_ref()?.found.clone())
+        .unwrap();
+    assert_eq!(series_match.original_title.as_deref(), Some("Tesuto"));
+    let local = series_match.local_title.unwrap();
+    assert_eq!(
+        (local.language.as_str(), local.title.as_str()),
+        ("de-DE", "Die Testserie")
+    );
+    let film_match = film_file.tmdb.as_ref().unwrap().found.clone().unwrap();
+    assert_eq!(film_match.original_title.as_deref(), Some("Inception"));
+    assert_eq!(
+        film_match.local_title.map(|l| l.title),
+        Some("Inception".to_owned())
+    );
+
+    // Two searches, one per film and one for the series, then one title request each; only
+    // titles, years and the language were sent.
+    let paths = fake.paths.lock().unwrap().clone();
+    assert_eq!(paths[2..], ["/movie/27205", "/tv/9"]);
     let asked = fake.asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 2);
+    assert_eq!(asked.len(), 4);
+    for query in &asked[2..] {
+        assert_eq!(query, &[("language".to_owned(), "de-DE".to_owned())]);
+    }
+    // A second time the titles come from the cache.
+    let key_value = ApiKey::new("0123456789abcdef").unwrap();
+    let cached = tmdb_client
+        .titles(&key_value, TmdbType::Tv, 9, Some("de-DE"), tmdb::now_ms())
+        .unwrap();
+    assert_eq!(cached.title, "Die Testserie");
+    assert_eq!(fake.asked.lock().unwrap().len(), 4);
     let folder = dir.0.file_name().unwrap().to_string_lossy().into_owned();
     for query in &asked {
         for (_, value) in query {

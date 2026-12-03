@@ -96,6 +96,8 @@ export function TmdbSettings({ tmdb }: { tmdb: Tmdb }) {
       <SettingsSection title="What Muxo sends">
         <p className="py-3 text-sm text-muted-foreground">
           Muxo sends only titles and years from file names, and series names, to TMDB, never paths or other data.
+          For the file names (Settings › File names) it asks for the title of a found film or series by its TMDB
+          number, in the language chosen there.
           Answers are kept as set under “Cache and limits”, so a title is not asked again on every start.
           The original language from TMDB comes after one you set by hand and before the Original flag in the file.
           Posters in the search come straight from TMDB’s image server (image.tmdb.org): without your key or any

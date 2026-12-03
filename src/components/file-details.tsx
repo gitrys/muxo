@@ -21,6 +21,7 @@ import {
 } from "@/components/original-language-dialog";
 import { FileWorkActions, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
 import { CuesDialog } from "@/components/cues-dialog";
+import { SavedAsLine } from "@/components/saved-as-line";
 import { RemoveSubtitlesDialog } from "@/components/subtitles/remove-subtitles-dialog";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
@@ -351,6 +352,8 @@ export function FileDetails({
         <p className="truncate font-mono text-2xs text-muted-foreground select-text" title={file.path}>
           {file.path}
         </p>
+        {/* Only an analysed file can be remuxed. */}
+        {file.status.status === "ready" && <SavedAsLine file={file} />}
       </div>
       <OriginalLanguageDialog
         // Each file starts with its own scope (this file or its series) and its own search.

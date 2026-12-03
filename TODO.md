@@ -79,6 +79,7 @@
 - [x] Online-Untertitel über SubDL (Issue #12, Inventar 7.9)
   - [x] Teil 1: Key, Suche, Cache, Tab „Online subtitles“ mit Treffern und Details (D71)
   - [x] Teil 2: Download, „Add to file“ / „Save only“, Auswahl im Archiv, Kontingent (D72)
+- [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - [ ] Eigene mpv-Steuerleiste im Editor statt mpvs eigener (Wunsch des Nutzers; Mockup „MpvBar“, D109-Nachtrag): Backend beobachtet Zeit, Pause und Länge über eine dauerhafte IPC-Verbindung und meldet sie per Event; Leiste mit Play/Pause, Suchleiste, Zeit
 - [x] Erstes Release 0.1.0 für Windows (portables ZIP), `CHANGELOG.md` und Ablauf in `docs/releasing.md`

@@ -628,6 +628,8 @@ fn a_listed_file_starts_with_its_search_and_what_it_lacks() {
                 year: Some(2010),
                 original_language: LanguageTag::parse("de"),
                 uncertain: false,
+                original_title: None,
+                local_title: None,
             }),
             at_ms: 0,
             by_hand: true,

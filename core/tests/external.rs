@@ -273,6 +273,7 @@ fn the_remux_writes_the_added_subtitles_with_their_language_flags_and_text() {
             tracks: &tracks,
             proposal: &proposal,
             output_dir: &out,
+            name: "Film",
             partial: &out.join("Film.partial.mkv"),
         },
         None,

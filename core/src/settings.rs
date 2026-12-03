@@ -15,6 +15,7 @@ use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::folders::FolderSidebar;
 use crate::logging::LogLevel;
+use crate::output_name::FileNaming;
 use crate::preview;
 use crate::scan::Exclusions;
 use crate::subtitles::hi::HiRules;
@@ -53,6 +54,7 @@ const SERVER_GUIDE_OPEN: &str = "server_guide_open";
 const SUBTITLE_TOOLS: &str = "subtitle_tools";
 const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
+const FILE_NAMING: &str = "file_naming";
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
 /// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
@@ -386,6 +388,8 @@ pub struct Settings {
     log_auto_refresh: bool,
     /// The profiles folded in Settings › Profiles, by name (profile names are unique).
     collapsed_profiles: Vec<String>,
+    /// How remuxed files are named (D127).
+    file_naming: FileNaming,
 }
 
 impl Settings {
@@ -440,6 +444,9 @@ impl Settings {
         let collapsed_profiles = checked_profile_names(
             read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
         );
+        let file_naming = read::<FileNaming>(&db, FILE_NAMING)?
+            .map(FileNaming::checked_on_load)
+            .unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -461,6 +468,7 @@ impl Settings {
             subtitle_tools,
             log_auto_refresh,
             collapsed_profiles,
+            file_naming,
         })
     }
 
@@ -656,6 +664,20 @@ impl Settings {
     }
 
     /// What the HI removal removes (D66).
+    /// Settings › File names (D127).
+    pub fn file_naming(&self) -> &FileNaming {
+        &self.file_naming
+    }
+
+    /// Checks and saves Settings › File names; returns them as kept (templates trimmed). A wrong
+    /// template is refused with what is wrong, not quietly replaced.
+    pub fn set_file_naming(&mut self, naming: &FileNaming) -> Result<FileNaming, AppError> {
+        let naming = naming.checked()?;
+        self.write(FILE_NAMING, &naming)?;
+        self.file_naming = naming.clone();
+        Ok(naming)
+    }
+
     pub fn hi_rules(&self) -> &HiRules {
         &self.hi_rules
     }

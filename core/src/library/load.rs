@@ -255,6 +255,8 @@ impl Library {
                 history: history::History::default(),
                 unanalysed_new,
                 loose,
+                // The app gives Settings › File names right after loading (D127).
+                file_naming: FileNaming::default(),
             },
             to_analyze,
         ))

@@ -484,6 +484,21 @@ export const commands = {
 	setToolFolder: (tool: ToolPackage, folder: string | null, options?: InvokeOptions) => typedError<ToolsStatus_Serialize, AppError>(__TAURI_INVOKE("set_tool_folder", { tool, folder }, options)),
 	/**  How long TMDB answers are cached and how fast Muxo asks (D30). */
 	tmdbLimits: (options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("tmdb_limits", undefined, options)),
+	/**  How remuxed files are named (D127). */
+	fileNaming: (options?: InvokeOptions) => typedError<FileNaming_Serialize, AppError>(__TAURI_INVOKE("file_naming", undefined, options)),
+	defaultFileNaming: (options?: InvokeOptions) => typedError<FileNaming_Serialize, AppError>(__TAURI_INVOKE("default_file_naming", undefined, options)),
+	/**
+	 *  Checks and saves Settings › File names; they apply from the next remux on. Titles in a
+	 *  language not looked up yet are asked from TMDB right away (D127).
+	 */
+	setFileNaming: (naming: FileNaming_Deserialize, options?: InvokeOptions) => typedError<FileNaming_Serialize, AppError>(__TAURI_INVOKE("set_file_naming", { naming }, options)),
+	/**  The examples of Settings › File names named by `naming` as typed, before it is saved. */
+	previewFileNames: (naming: FileNaming_Deserialize, options?: InvokeOptions) => typedError<FileNamePreview[], AppError>(__TAURI_INVOKE("preview_file_names", { naming }, options)),
+	/**
+	 *  The name a remux of the listed file `path` would write now, and why (D127). The free name
+	 *  is looked for in the background, the server first (D114).
+	 */
+	savedAs: (path: string, options?: InvokeOptions) => typedError<SavedAs, AppError>(__TAURI_INVOKE("saved_as", { path }, options)),
 	defaultTmdbLimits: (options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("default_tmdb_limits", undefined, options)),
 	/**  Checks and saves the TMDB limits; they apply from the next request and cache read on. */
 	setTmdbLimits: (limits: TmdbLimits, options?: InvokeOptions) => typedError<TmdbLimits, AppError>(__TAURI_INVOKE("set_tmdb_limits", { limits }, options)),
@@ -574,6 +589,10 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.2.0" as const;
 
+export const EPISODE_PLACEHOLDERS = ["series","series_year","season","episode","source_name"] as const;
+
+export const FILM_PLACEHOLDERS = ["title","year","original_title","source_name"] as const;
+
 export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
 
 export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
@@ -587,6 +606,8 @@ export const SIDEBAR_WIDTHS = {"default":280,"max":560,"min":220} as const;
 export const SSH_KEY_COMMENT_PREFIX = "muxo-server-" as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
+
+export const TITLE_LANGUAGES = [{"code":"de-DE","name":"German (de-DE)"},{"code":"en-US","name":"English (en-US)"},{"code":"fr-FR","name":"French (fr-FR)"},{"code":"es-ES","name":"Spanish (es-ES)"},{"code":"it-IT","name":"Italian (it-IT)"},{"code":"original","name":"Original title"}] as const;
 
 export const TRACK_FLAGS = {"audio":["default","hearingImpaired","commentary","original","enabled"],"other":["default","original","enabled"],"subtitles":["default","forced","hearingImpaired","commentary","original","enabled"],"video":["default","original","enabled"]} as const;
 
@@ -1233,6 +1254,44 @@ export type FileFacts_Serialize = {
 	original: OriginalSource_Serialize | null,
 	/**  What each subtitle track of the analysed file allows (D85). */
 	subtitles: SubtitleCheck_Serialize[],
+};
+
+/**  One example of the preview in Settings › File names. */
+export type FileNamePreview = {
+	/**  The example's source name, with ".mkv". */
+	source: string,
+	name: OutputName,
+};
+
+/**  Settings › File names (D127). */
+export type FileNaming = FileNaming_Serialize | FileNaming_Deserialize;
+
+/**  Settings › File names (D127). */
+export type FileNaming_Deserialize = {
+	/**  Off: the remuxed file keeps the source name, as before D127. */
+	rename?: boolean,
+	films?: string,
+	episodes?: string,
+	/**  `{season}` and `{episode}` below 10 with a leading zero: S01E03, else S1E3. */
+	leadingZero?: boolean,
+	titleFrom?: TitleSource,
+	/**  One of [`TITLE_LANGUAGES`]. */
+	titleLanguage?: string,
+	withoutMatch?: WithoutMatch,
+};
+
+/**  Settings › File names (D127). */
+export type FileNaming_Serialize = {
+	/**  Off: the remuxed file keeps the source name, as before D127. */
+	rename: boolean,
+	films: string,
+	episodes: string,
+	/**  `{season}` and `{episode}` below 10 with a leading zero: S01E03, else S1E3. */
+	leadingZero: boolean,
+	titleFrom: TitleSource,
+	/**  One of [`TITLE_LANGUAGES`]. */
+	titleLanguage: string,
+	withoutMatch: WithoutMatch,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;
@@ -1904,6 +1963,13 @@ export type LibrarySnapshot_Serialize = {
 	looseSubtitles: LooseRow_Serialize[],
 };
 
+/**  A title of a film or series in one language (D127). */
+export type LocalTitle = {
+	/**  TMDB's language code, e.g. `de-DE`. */
+	language: string,
+	title: string,
+};
+
 /**  From which level on messages are written (D33). */
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
@@ -2143,6 +2209,15 @@ export type OriginalSource_Serialize = {
 	reason: string,
 	/**  Comes with an uncertain TMDB match. */
 	uncertain: boolean,
+};
+
+/**  The name a remuxed file gets, without " (2)" and ".mkv", and why. */
+export type OutputName = {
+	stem: string,
+	/**  False: the source name stays. */
+	renamed: boolean,
+	/**  One line per decision, for "Saved as" in the details. */
+	reasons: string[],
 };
 
 export type PackageStatus = PackageStatus_Serialize | PackageStatus_Deserialize;
@@ -2718,6 +2793,16 @@ export type RuleSet_Serialize = {
 
 /**  The subtitle as it was taken. */
 export type Saved = Saved_Serialize | Saved_Deserialize;
+
+/**  The name a remux of a file would write now, for "Saved as" in the details (D127). */
+export type SavedAs = {
+	/**  With ".mkv" and " (2)" if the name is taken. */
+	fileName: string,
+	/**  False: the source name stays. */
+	renamed: boolean,
+	/**  One line per decision. */
+	reasons: string[],
+};
 
 /**  The subtitle as it was taken. */
 export type Saved_Deserialize = {
@@ -3532,6 +3617,13 @@ export type TitleKind = {
 	reason: string,
 };
 
+/**  Where the title of the name comes from. */
+export type TitleSource = 
+/**  The TMDB match the file has for its original language (D29). */
+"tmdb" | 
+/**  Title and year from the file name, as for the TMDB search. */
+"fileName";
+
 /**
  *  A title to search for, with the year when the name gives one. Also the heading of the file's
  *  details (D49).
@@ -3609,6 +3701,16 @@ export type TmdbMatch_Deserialize = {
 	originalLanguage?: LanguageTag | null,
 	/**  Below the similarity of a sure match: TMDB's first result was taken (D29). */
 	uncertain: boolean,
+	/**
+	 *  The title in its own language (`original_title`, `original_name`), for the file name
+	 *  (D127). Missing in matches stored before; the lookup job fills it in.
+	 */
+	originalTitle?: string | null,
+	/**
+	 *  The title in the language of Settings › File names (D127), asked for separately: `title`
+	 *  is TMDB's default (English). `None` until the lookup job asked for it.
+	 */
+	localTitle?: LocalTitle | null,
 };
 
 /**  The film or series a file was matched with. */
@@ -3621,6 +3723,16 @@ export type TmdbMatch_Serialize = {
 	originalLanguage: LanguageTag | null,
 	/**  Below the similarity of a sure match: TMDB's first result was taken (D29). */
 	uncertain: boolean,
+	/**
+	 *  The title in its own language (`original_title`, `original_name`), for the file name
+	 *  (D127). Missing in matches stored before; the lookup job fills it in.
+	 */
+	originalTitle: string | null,
+	/**
+	 *  The title in the language of Settings › File names (D127), asked for separately: `title`
+	 *  is TMDB's default (English). `None` until the lookup job asked for it.
+	 */
+	localTitle: LocalTitle | null,
 };
 
 /**  One result of a search by the user (6b), for the list to choose from. */
@@ -4025,6 +4137,16 @@ export type VisualLines_Serialize = {
 	fromStart: number,
 	fromEnd: number,
 };
+
+/**
+ *  What a file gets when TMDB gives no usable title: none found, uncertain, or not looked up in
+ *  the chosen language yet.
+ */
+export type WithoutMatch = 
+/**  Title and year from the file name. */
+"fileName" | 
+/**  The source name, as without a template. */
+"keep";
 
 /**  Where the files stand with remux and Quick-Edit (D83), after a change of the jobs or the list. */
 export type WorkChanged = WorkChanged_Serialize | WorkChanged_Deserialize;

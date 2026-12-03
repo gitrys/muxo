@@ -63,6 +63,7 @@ fn remux(source: &Path, tracks: &[Track], proposal: &Proposal, out: &Path) -> Pa
             tracks,
             proposal,
             output_dir: out,
+            name: &source.file_stem().unwrap().to_string_lossy(),
             partial: &partial,
         },
         None,
@@ -205,6 +206,7 @@ fn a_failed_or_cancelled_remux_leaves_no_partial_file() {
         tracks: &[],
         proposal: &proposal,
         output_dir: &out,
+        name: "broken",
         partial: &partial,
     };
 

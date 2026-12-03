@@ -18,6 +18,7 @@ pub mod language;
 pub mod library;
 pub mod logging;
 pub mod mkvmerge;
+pub mod output_name;
 pub mod platform;
 pub mod preview;
 pub mod proposal;

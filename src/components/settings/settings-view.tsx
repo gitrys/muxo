@@ -17,6 +17,7 @@ import { AppearanceSettings } from "./appearance-settings";
 import { ServersSettings } from "./servers-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
 import { ExclusionsSettings } from "./exclusions-settings";
+import { FileNamesSettings } from "./file-names-settings";
 import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
 import { LoggingSettings } from "./logging-settings";
@@ -36,6 +37,7 @@ export type SettingsPage = RulePage | OtherPage;
 type OtherPage =
   | "exclusions"
   | "subtitle-files"
+  | "file-names"
   | "tmdb"
   | "subdl"
   | "tools"
@@ -59,6 +61,13 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     group: "Files",
     title: "Subtitle files",
     description: "What “without HI” removes, with a preview, and how subtitles are synced.",
+  },
+  {
+    id: "file-names",
+    group: "Files",
+    title: "File names",
+    description:
+      "What remuxed files are called: templates for films and episodes, with titles from TMDB or the file name.",
   },
   {
     id: "tmdb",
@@ -307,6 +316,8 @@ function OtherPageContent({
       return <ExclusionsSettings />;
     case "subtitle-files":
       return <SubtitleFilesSettings onShowTool={onShowTool} />;
+    case "file-names":
+      return <FileNamesSettings />;
     case "tmdb":
       return <TmdbSettings tmdb={tmdb} />;
     case "subdl":

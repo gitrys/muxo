@@ -99,6 +99,30 @@ pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
     ],
 };
 
+/// The titles of films and series by id and language (D127), so a file name asks TMDB once per
+/// film or series and language. `language` is empty for an answer without one (the original
+/// title only).
+pub const TITLES_MIGRATIONS: TableMigrations = TableMigrations {
+    table: "tmdb_titles",
+    steps: &["CREATE TABLE tmdb_titles (
+        kind TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        language TEXT NOT NULL,
+        title TEXT NOT NULL,
+        original_title TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, id, language)
+    );"],
+};
+
+/// The titles of a film or series (D127): in the language asked for (TMDB's default without
+/// one), and in its own language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Titles {
+    pub title: String,
+    pub original_title: String,
+}
+
 /// What TMDB knows a title as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +167,23 @@ pub struct TmdbMatch {
     pub original_language: Option<LanguageTag>,
     /// Below the similarity of a sure match: TMDB's first result was taken (D29).
     pub uncertain: bool,
+    /// The title in its own language (`original_title`, `original_name`), for the file name
+    /// (D127). Missing in matches stored before; the lookup job fills it in.
+    #[serde(default)]
+    pub original_title: Option<String>,
+    /// The title in the language of Settings › File names (D127), asked for separately: `title`
+    /// is TMDB's default (English). `None` until the lookup job asked for it.
+    #[serde(default)]
+    pub local_title: Option<LocalTitle>,
+}
+
+/// A title of a film or series in one language (D127).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalTitle {
+    /// TMDB's language code, e.g. `de-DE`.
+    pub language: String,
+    pub title: String,
 }
 
 impl TmdbMatch {
@@ -465,11 +506,87 @@ impl Tmdb {
     /// The film or series with this id, as TMDB has it (`/movie/{id}`, `/tv/{id}`): what a
     /// choice of the user stores, so no value comes from the frontend.
     pub fn details(&self, key: &ApiKey, kind: TmdbType, id: u32) -> Result<TmdbMatch, AppError> {
+        let result = self.fetch_details(key, kind, id, None)?;
+        Ok(to_match(kind, &result, false))
+    }
+
+    /// The titles of the film or series `id` in `language` (TMDB's code, e.g. `de-DE`; `None`
+    /// for TMDB's default) and in its own language, for the file name (D127). From the cache
+    /// while it is fresh (as long as a match); only the id and the language are sent.
+    pub fn titles(
+        &self,
+        key: &ApiKey,
+        kind: TmdbType,
+        id: u32,
+        language: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Titles, AppError> {
+        let language_key = language.unwrap_or_default();
+        if let Some(db) = &self.db {
+            let row: Option<(String, String, i64)> = db.read(|c| {
+                c.query_row(
+                    "SELECT title, original_title, fetched_at FROM tmdb_titles
+                     WHERE kind = ?1 AND id = ?2 AND language = ?3",
+                    params![kind.key(), id, language_key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+            })?;
+            if let Some((title, original_title, fetched_at)) = row
+                && now_ms - fetched_at < self.limits().max_age_ms(true)
+            {
+                return Ok(Titles {
+                    title,
+                    original_title,
+                });
+            }
+        }
+        let result = self.fetch_details(key, kind, id, language)?;
+        let found = to_match(kind, &result, false);
+        let titles = Titles {
+            original_title: found
+                .original_title
+                .clone()
+                .unwrap_or_else(|| found.title.clone()),
+            title: found.title,
+        };
+        if let Some(db) = &self.db {
+            db.write(|t| {
+                t.execute(
+                    "INSERT INTO tmdb_titles (kind, id, language, title, original_title, fetched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(kind, id, language) DO UPDATE SET title = excluded.title,
+                     original_title = excluded.original_title, fetched_at = excluded.fetched_at",
+                    params![
+                        kind.key(),
+                        id,
+                        language_key,
+                        titles.title,
+                        titles.original_title,
+                        now_ms
+                    ],
+                )
+            })?;
+        }
+        Ok(titles)
+    }
+
+    /// `/movie/{id}` or `/tv/{id}`, in `language` if given.
+    fn fetch_details(
+        &self,
+        key: &ApiKey,
+        kind: TmdbType,
+        id: u32,
+        language: Option<&str>,
+    ) -> Result<SearchResult, AppError> {
         let path = match kind {
             TmdbType::Movie => format!("/movie/{id}"),
             TmdbType::Tv => format!("/tv/{id}"),
         };
-        let (status, body) = self.request(&path, &[], key)?;
+        let query: Vec<(&str, String)> = language
+            .map(|l| vec![("language", l.to_owned())])
+            .unwrap_or_default();
+        let (status, body) = self.request(&path, &query, key)?;
         match status {
             200 => {}
             401 => return Err(rejected()),
@@ -488,10 +605,9 @@ impl Tmdb {
                 )));
             }
         }
-        let result: SearchResult = serde_json::from_str(&body).map_err(|e| {
+        serde_json::from_str(&body).map_err(|e| {
             AppError::ToolFailed(format!("TMDB sent an answer Muxo cannot read: {e}."))
-        })?;
-        Ok(to_match(kind, &result, false))
+        })
     }
 
     fn fetch_results(
@@ -650,6 +766,9 @@ struct SearchResult {
     /// Films have `title` and `release_date`, series `name` and `first_air_date`.
     title: Option<String>,
     name: Option<String>,
+    /// The title in its own language: `original_title` for films, `original_name` for series.
+    original_title: Option<String>,
+    original_name: Option<String>,
     release_date: Option<String>,
     first_air_date: Option<String>,
     original_language: Option<String>,
@@ -711,6 +830,12 @@ fn to_match(kind: TmdbType, result: &SearchResult, uncertain: bool) -> TmdbMatch
         year: date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok()),
         original_language: language_of(result),
         uncertain,
+        original_title: result
+            .original_title
+            .clone()
+            .or_else(|| result.original_name.clone())
+            .filter(|t| !t.trim().is_empty()),
+        local_title: None,
     }
 }
 
@@ -796,15 +921,20 @@ impl JobKind for TmdbLookupKind {
             )
         })?;
         let targets = library::lock(&self.library).tmdb_targets();
-        let total = targets.len();
-        for (done, (target, query)) in targets.iter().enumerate() {
-            context.check_cancelled()?;
+        // Matches found now may need their titles too, so that count is a guess until then.
+        let expected_titles = library::lock(&self.library).title_targets().len();
+        let total = targets.len() + expected_titles;
+        let report = |done: usize, total: usize| {
             if let Err(e) = context.progress(
-                Some(done as f64 / total as f64),
+                Some(done as f64 / total.max(1) as f64),
                 &format!("Looked up {done} of {total} on TMDB"),
             ) {
                 log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
+        };
+        for (done, (target, query)) in targets.iter().enumerate() {
+            context.check_cancelled()?;
+            report(done, total);
             let now = now_ms();
             let found = self.tmdb.lookup(&key, query, now)?;
             let snapshot = {
@@ -817,6 +947,41 @@ impl JobKind for TmdbLookupKind {
                         by_hand: false,
                     },
                 );
+                library.snapshot()
+            };
+            (self.notify)(snapshot);
+        }
+        // Then the titles the file names need (D127), for the matches just found too.
+        let (titles, language) = {
+            let library = library::lock(&self.library);
+            (
+                library.title_targets(),
+                library.file_naming().tmdb_language().map(str::to_owned),
+            )
+        };
+        let total = targets.len() + titles.len();
+        for (done, (target, kind, id)) in titles.iter().enumerate() {
+            context.check_cancelled()?;
+            report(targets.len() + done, total);
+            let found = match self
+                .tmdb
+                .titles(&key, *kind, *id, language.as_deref(), now_ms())
+            {
+                Ok(found) => found,
+                // TMDB no longer has it: the name takes the title from the file name.
+                Err(AppError::InvalidInput(e)) => {
+                    log::warn!("TMDB gave no titles for {} {id}: {e}", kind.key());
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let local = language.as_ref().map(|l| LocalTitle {
+                language: l.clone(),
+                title: found.title.clone(),
+            });
+            let snapshot = {
+                let mut library = library::lock(&self.library);
+                library.set_tmdb_titles(target, *id, found.original_title, local);
                 library.snapshot()
             };
             (self.notify)(snapshot);
@@ -835,7 +1000,7 @@ pub fn enqueue_lookup(
     if secrets.key().is_none() {
         return Ok(None);
     }
-    let count = library.tmdb_targets().len();
+    let count = library.tmdb_targets().len() + library.title_targets().len();
     if count == 0 {
         return Ok(None);
     }

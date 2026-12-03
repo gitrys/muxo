@@ -3,7 +3,16 @@ import type { LibraryFile_Serialize } from "@/bindings";
 import { describeMatch, matchTone, percentOf, posterUrl, tmdbOfFile, yearOf } from "./tmdb-match";
 
 const answer = (id: number) => ({
-  found: { id, type: "movie" as const, title: "T", year: null, originalLanguage: "en", uncertain: false },
+  found: {
+    id,
+    type: "movie" as const,
+    title: "T",
+    year: null,
+    originalLanguage: "en",
+    uncertain: false,
+    originalTitle: null,
+    localTitle: null,
+  },
   atMs: 0,
   byHand: false,
 });

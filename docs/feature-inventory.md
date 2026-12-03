@@ -76,7 +76,7 @@ Die Einstufungen sind am 2026-11-21 mit dem Nutzer abgestimmt. Diese Liste ist m
 | 5.5 | Sprachkorrektur: Schlüsselwörter im Titel → Sprachcode | `language-correction-card.tsx` | MVP | In 3b-2 (D25): nur bei `und`, ganze Wörter, nie Video; im Editor in 3d-2 (D26) |
 | 5.6 | Audio-Bezeichnungen: Zuordnung für Kanäle, Codec-Namen und Formate | `mapping-table-card.tsx` | MVP | Für die automatisch erzeugten Spurnamen; Kanal- und Formatnamen in 3b-1 (D24), Codec-Namen von mkvmerge statt MediaInfo; Kanal- und Codec-Namen im Editor in 3d-3, Formatnamen in 3d-2 (D26) |
 | 5.7 | Sprachcodes: Namen für ISO-639-Codes | `language-codes-card.tsx` | MVP | Englische Namen aus `isolang` in 3b-1 (D24), Region/Schrift in Klammern; nicht einstellbar (feste Liste aus `isolang`) |
-| 5.8 | Vorlagen für Spurnamen (Video, Audio, Untertitel) und Dateinamen, Titel aus dem Dateinamen | `renaming-templates-card.tsx` | MVP | Vorlagen für Video, Audio, Untertitel in 3b-1 (D24); Videotitel = Dateiname ohne Endung. Dateinamen-Vorlage und Titel aus dem Dateinamen mit Remux (MVP 4) bzw. TMDB (MVP 6). Vorlagen und Video-Regel im Editor in 3d-3, mit Vorschau und Prüfung der Platzhalter (D24, D26) |
+| 5.8 | Vorlagen für Spurnamen (Video, Audio, Untertitel) und Dateinamen, Titel aus dem Dateinamen | `renaming-templates-card.tsx` | MVP | Vorlagen für Video, Audio, Untertitel in 3b-1 (D24); Videotitel = Dateiname ohne Endung. Dateinamen-Vorlage und Titel aus dem Dateinamen mit Remux (MVP 4) bzw. TMDB (MVP 6). Vorlagen und Video-Regel im Editor in 3d-3, mit Vorschau und Prüfung der Platzhalter (D24, D26). Dateinamen-Vorlagen für Filme und Folgen, Titel von TMDB in gewählter Sprache oder aus dem Dateinamen, Settings › File names (D127) |
 
 ## 6. Remux und Quick-Edit
 

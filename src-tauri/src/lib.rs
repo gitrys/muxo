@@ -21,6 +21,7 @@ use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot,
 };
 use muxo_core::logging::{self, LogLevel};
+use muxo_core::output_name::{self, FileNamePreview, FileNaming};
 use muxo_core::proposal::{self, NamePreview, TitleKind};
 use muxo_core::python_env;
 use muxo_core::quick_edit::{self, QuickEditKind};
@@ -182,6 +183,10 @@ fn apply_tool_folders(settings: &Settings, tools: &ToolLocator) {
 
 fn apply_tmdb_limits(settings: &Settings, tmdb_client: &Tmdb) {
     tmdb_client.set_limits(settings.tmdb_limits());
+}
+
+fn apply_file_naming(settings: &Settings, library: &mut Library) {
+    library.set_file_naming(settings.file_naming().clone());
 }
 
 fn apply_sidecar_subtitles(settings: &Settings, store: &SubtitleStore) {
@@ -947,12 +952,23 @@ async fn remux_command(
             )
         })?;
     // The list only for the input; looking for a free name goes to the disk without its lock.
-    let (_, tracks, proposal) = remux::remux_input(&library::lock(&library), &path)?;
+    let (tracks, proposal, planned) = {
+        let guard = library::lock(&library);
+        let (_, tracks, proposal) = remux::remux_input(&guard, &path)?;
+        (tracks, proposal, remux::planned_name(&guard, &path)?)
+    };
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
     // The output folder and the free name are asked in the background, the server first (D114).
     run_blocking("Making the mkvmerge command", move || {
         reach::check_folder(&output_dir, offline_server_in(&app, &output_dir))?;
-        remux::command(&mkvmerge, Path::new(&path), &tracks, &proposal, &output_dir)
+        remux::command(
+            &mkvmerge,
+            Path::new(&path),
+            &tracks,
+            &proposal,
+            &output_dir,
+            &planned.stem,
+        )
     })
     .await
 }
@@ -3197,6 +3213,8 @@ async fn set_tmdb_match(
         },
     );
     send_library(&app);
+    // Its title in the language of the file names (D127).
+    start_tmdb_lookup(&app.state::<Jobs>(), &library, &secrets);
     Ok(())
 }
 
@@ -3531,6 +3549,65 @@ fn set_tmdb_limits(
     let limits = settings.set_tmdb_limits(limits)?;
     apply_tmdb_limits(settings, &tmdb_client);
     Ok(limits)
+}
+
+/// How remuxed files are named (D127).
+#[tauri::command]
+#[specta::specta]
+fn file_naming(settings: State<'_, SharedSettings>) -> Result<FileNaming, AppError> {
+    Ok(lock_settings(&settings).file_naming().clone())
+}
+
+#[tauri::command]
+#[specta::specta]
+fn default_file_naming() -> Result<FileNaming, AppError> {
+    Ok(FileNaming::default())
+}
+
+/// Checks and saves Settings › File names; they apply from the next remux on. Titles in a
+/// language not looked up yet are asked from TMDB right away (D127).
+#[tauri::command]
+#[specta::specta]
+fn set_file_naming(
+    settings: State<'_, SharedSettings>,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    secrets: State<'_, SharedSecrets>,
+    naming: FileNaming,
+) -> Result<FileNaming, AppError> {
+    let naming = lock_settings(&settings).set_file_naming(&naming)?;
+    library::lock(&library).set_file_naming(naming.clone());
+    start_tmdb_lookup(&jobs, &library, &secrets);
+    Ok(naming)
+}
+
+/// The examples of Settings › File names named by `naming` as typed, before it is saved.
+#[tauri::command]
+#[specta::specta]
+fn preview_file_names(naming: FileNaming) -> Result<Vec<FileNamePreview>, AppError> {
+    output_name::preview(&naming)
+}
+
+/// The name a remux of the listed file `path` would write now, and why (D127). The free name
+/// is looked for in the background, the server first (D114).
+#[tauri::command]
+#[specta::specta]
+async fn saved_as(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    path: String,
+) -> Result<remux::SavedAs, AppError> {
+    let planned = remux::planned_name(&library::lock(&library), &path)?;
+    let output_dir = lock_settings(&settings).output_dir().map(Path::to_path_buf);
+    run_blocking("Finding the output name", move || {
+        let free = output_dir.map(|dir| {
+            reach::check_folder(&dir, offline_server_in(&app, &dir))
+                .and_then(|()| remux::target_path(&dir, &planned.stem))
+        });
+        Ok(remux::saved_as(planned, free))
+    })
+    .await
 }
 
 /// The look of the app: theme and how removed tracks show (D32).
@@ -4240,6 +4317,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             tool_status,
             set_tool_folder,
             tmdb_limits,
+            file_naming,
+            default_file_naming,
+            set_file_naming,
+            preview_file_names,
+            saved_as,
             default_tmdb_limits,
             set_tmdb_limits,
             appearance,
@@ -4296,6 +4378,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("TRACK_FLAGS", proposal::track_flags_by_kind())
         // Known at the first paint, so the header does not shift when it arrives.
         .constant("APP_VERSION", muxo_core::app_info().version)
+        .constant("TITLE_LANGUAGES", output_name::TITLE_LANGUAGES)
+        .constant("FILM_PLACEHOLDERS", output_name::FILM_PLACEHOLDERS)
+        .constant("EPISODE_PLACEHOLDERS", output_name::EPISODE_PLACEHOLDERS)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -4394,7 +4479,7 @@ pub fn run() {
                     subdl_client = Some(Arc::new(subdl));
                     // The listed paths only when the list was read: with one that could not be,
                     // every folder of copies would look orphaned (D96).
-                    let (library, to_analyze, listed) = match Library::load(Arc::clone(&db)) {
+                    let (mut library, to_analyze, listed) = match Library::load(Arc::clone(&db)) {
                         Ok((library, to_analyze)) => {
                             let listed = (library.paths(), library.loose_paths());
                             (library, to_analyze, Some(listed))
@@ -4424,6 +4509,7 @@ pub fn run() {
                         log::error!("The servers could not be read: {e}");
                         Servers::in_memory()
                     });
+                    apply_file_naming(&settings, &mut library);
                     let library: SharedLibrary = Arc::new(Mutex::new(library));
                     let work = work_sender(handle, &library)?;
                     let sender = library_sender(handle, &library, &work)?;

@@ -619,3 +619,59 @@ fn mpv_shows_in_the_editor_until_switched_off_and_stays_so_after_a_restart() {
     assert!(!Settings::load(open(&dir.0)).unwrap().mpv_in_editor());
     assert!(Settings::in_memory().mpv_in_editor());
 }
+
+#[test]
+fn file_naming_starts_with_the_defaults_is_checked_and_survives_a_restart() {
+    use muxo_core::output_name::{FileNaming, TitleSource, WithoutMatch};
+    let dir = TempDir::new("settings-file-naming");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let defaults = settings.file_naming().clone();
+    assert_eq!(defaults, FileNaming::default());
+    assert!(defaults.rename && defaults.leading_zero);
+    assert_eq!(defaults.films, "{title} ({year})");
+    assert_eq!(defaults.episodes, "{series} - S{season}E{episode}");
+    assert_eq!(defaults.title_language, "de-DE");
+
+    let naming = FileNaming {
+        films: "  {original_title} [{year}] ".to_owned(),
+        leading_zero: false,
+        title_from: TitleSource::FileName,
+        title_language: "original".to_owned(),
+        without_match: WithoutMatch::Keep,
+        ..defaults.clone()
+    };
+    let kept = settings.set_file_naming(&naming).unwrap();
+    assert_eq!(kept.films, "{original_title} [{year}]", "trimmed");
+    // Refused with what is wrong; the kept value stays.
+    let wrong = FileNaming {
+        films: "{series} ({year})".to_owned(),
+        ..defaults.clone()
+    };
+    assert!(message(settings.set_file_naming(&wrong)).contains("{series}"));
+    let unknown = FileNaming {
+        title_language: "xx-XX".to_owned(),
+        ..defaults.clone()
+    };
+    assert!(settings.set_file_naming(&unknown).is_err());
+    assert_eq!(settings.file_naming(), &kept);
+
+    drop(settings);
+    let db = open(&dir.0);
+    assert_eq!(
+        Settings::load(Arc::clone(&db)).unwrap().file_naming(),
+        &kept
+    );
+
+    // A stored value this Muxo cannot use counts as not set.
+    db.write(|t| {
+        t.execute(
+            "UPDATE settings SET value = ?1 WHERE key = 'file_naming'",
+            [r#"{"rename":true,"films":"{nope}","episodes":"{series}"}"#],
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        Settings::load(db).unwrap().file_naming(),
+        &FileNaming::default()
+    );
+}

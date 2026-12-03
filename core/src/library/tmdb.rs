@@ -63,6 +63,57 @@ impl Library {
         }
     }
 
+    /// Settings › File names (D127) as the app gave them.
+    pub fn file_naming(&self) -> &FileNaming {
+        &self.file_naming
+    }
+
+    /// Takes Settings › File names (D127): at the start and after every save.
+    pub fn set_file_naming(&mut self, naming: FileNaming) {
+        self.file_naming = naming;
+    }
+
+    /// The matches whose titles the file names still need (D127), each film or series once:
+    /// target, type and TMDB id.
+    pub fn title_targets(&self) -> Vec<(Target, TmdbType, u32)> {
+        let mut targets: Vec<(Target, TmdbType, u32)> = Vec::new();
+        for file in &self.files {
+            let (target, found) = match &file.series {
+                Some(series) => (Target::Series(series.key.clone()), &file.series_tmdb),
+                None => (Target::File(file.path.clone()), &file.tmdb),
+            };
+            if let Some(found) = found.as_ref().and_then(|f| f.found.as_ref())
+                && self.file_naming.needs_title(found)
+                && !targets.iter().any(|(t, _, _)| *t == target)
+            {
+                targets.push((target, found.kind, found.id));
+            }
+        }
+        targets
+    }
+
+    /// Stores the titles TMDB gave for the match `id` of `target` (D127). Nothing happens when
+    /// the target has another match by now (the user chose one meanwhile) or none.
+    pub fn set_tmdb_titles(
+        &mut self,
+        target: &Target,
+        id: u32,
+        original_title: String,
+        local: Option<LocalTitle>,
+    ) {
+        let Some(mut answer) = self.tmdb_of(target).cloned() else {
+            return;
+        };
+        let Some(found) = answer.found.as_mut().filter(|f| f.id == id) else {
+            return;
+        };
+        found.original_title = Some(original_title);
+        if local.is_some() {
+            found.local_title = local;
+        }
+        self.set_tmdb(target, answer);
+    }
+
     /// The answer stored for `target`.
     fn tmdb_of(&self, target: &Target) -> Option<&TmdbFound> {
         match target {

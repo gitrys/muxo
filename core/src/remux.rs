@@ -16,6 +16,7 @@ use crate::AppError;
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
+use crate::output_name::{self, NameSource, OutputName};
 use crate::platform;
 use crate::proposal::{Proposal, TrackFlag, TrackProposal};
 use crate::tools::ToolLocator;
@@ -173,6 +174,73 @@ pub fn remux_input(
     Ok((file.name.clone(), tracks.clone(), proposal.clone()))
 }
 
+/// The name a remux of the listed file `path` gives the new file (D127), without " (2)" and
+/// ".mkv", by Settings › File names; with the reasons for "Saved as".
+pub fn planned_name(library: &Library, path: &str) -> Result<OutputName, AppError> {
+    let file = library
+        .file(path)
+        .ok_or_else(|| AppError::InvalidState(format!("{path} is no longer in the file list.")))?;
+    Ok(output_name::output_name(
+        &NameSource::of(file),
+        library.file_naming(),
+    ))
+}
+
+/// The name a remux of a file would write now, for "Saved as" in the details (D127).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAs {
+    /// With ".mkv" and " (2)" if the name is taken.
+    pub file_name: String,
+    /// False: the source name stays.
+    pub renamed: bool,
+    /// One line per decision.
+    pub reasons: Vec<String>,
+}
+
+/// "Saved as" for the `planned` name: `free` is the free path in the output folder
+/// ([`target_path`]), why it could not be looked for, or `None` without an output folder.
+pub fn saved_as(planned: OutputName, free: Option<Result<PathBuf, AppError>>) -> SavedAs {
+    let stem = if planned.stem.trim().is_empty() {
+        "output"
+    } else {
+        planned.stem.as_str()
+    };
+    let wanted = format!("{stem}.mkv");
+    let mut reasons = planned.reasons.clone();
+    let file_name = match free {
+        Some(Ok(path)) => {
+            let name = path
+                .file_name()
+                .map_or_else(|| wanted.clone(), |n| n.to_string_lossy().into_owned());
+            if name != wanted {
+                reasons.push(format!(
+                    "“{wanted}” is taken in the output folder: the next free name."
+                ));
+            }
+            name
+        }
+        Some(Err(e)) => {
+            reasons.push(format!(
+                "Whether the name is taken is looked at when the remux starts: {e}"
+            ));
+            wanted
+        }
+        None => {
+            reasons.push(
+                "No output folder yet: a taken name gets \" (2)\" when the remux starts."
+                    .to_owned(),
+            );
+            wanted
+        }
+    };
+    SavedAs {
+        file_name,
+        renamed: planned.renamed,
+        reasons,
+    }
+}
+
 /// The mkvmerge call a remux of a file would run, to look at and copy (dry run, D90).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -186,14 +254,16 @@ pub struct RemuxCommand {
     pub output: String,
 }
 
-/// The call a remux of `source` into `output_dir` would run now, with the free final name as
-/// its output ([`target_path`]). Runs nothing and writes nothing.
+/// The call a remux of `source` into `output_dir` would run now, with the free final name for
+/// `name` (from [`planned_name`]) as its output ([`target_path`]). Runs nothing and writes
+/// nothing.
 pub fn command(
     mkvmerge: &Path,
     source: &Path,
     tracks: &[Track],
     proposal: &Proposal,
     output_dir: &Path,
+    name: &str,
 ) -> Result<RemuxCommand, AppError> {
     if !output_dir.is_dir() {
         return Err(AppError::Io(format!(
@@ -201,7 +271,7 @@ pub fn command(
             output_dir.display()
         )));
     }
-    let output = target_path(output_dir, source)?;
+    let output = target_path(output_dir, name)?;
     let args: Vec<String> = arguments(tracks, proposal, source, &output)
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -215,12 +285,14 @@ pub fn command(
     })
 }
 
-/// A free name for the remuxed `source` in `output_dir`: its name with `.mkv`, else with
+/// A free name in `output_dir` for a remuxed file named `stem` (D127): `stem.mkv`, else with
 /// " (2)", " (3)" and so on. Never the source itself (it exists, so it is never free).
-pub fn target_path(output_dir: &Path, source: &Path) -> Result<PathBuf, AppError> {
-    let stem = source
-        .file_stem()
-        .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
+pub fn target_path(output_dir: &Path, stem: &str) -> Result<PathBuf, AppError> {
+    let stem = if stem.trim().is_empty() {
+        "output"
+    } else {
+        stem
+    };
     for n in 1..=9999 {
         let name = if n == 1 {
             format!("{stem}.mkv")
@@ -300,6 +372,8 @@ pub struct RemuxRequest<'a> {
     pub tracks: &'a [Track],
     pub proposal: &'a Proposal,
     pub output_dir: &'a Path,
+    /// The name of the new file without " (2)" and ".mkv" ([`planned_name`]).
+    pub name: &'a str,
     /// See [`partial_path`].
     pub partial: &'a Path,
 }
@@ -318,6 +392,7 @@ pub fn remux_file(
         tracks,
         proposal,
         output_dir,
+        name: stem,
         partial,
     } = *request;
     if !output_dir.is_dir() {
@@ -349,8 +424,7 @@ pub fn remux_file(
     );
     match output.exit_code {
         Some(code @ (0 | 1)) if partial.is_file() => {
-            let target =
-                target_path(output_dir, source).inspect_err(|_| remove_partial(partial))?;
+            let target = target_path(output_dir, stem).inspect_err(|_| remove_partial(partial))?;
             fs::rename(partial, &target).map_err(|e| {
                 remove_partial(partial);
                 AppError::Io(format!(
@@ -441,7 +515,13 @@ impl JobKind for RemuxKind {
         let params: RemuxParams = serde_json::from_value(params.clone())
             .map_err(|e| AppError::Internal(format!("Invalid remux parameters: {e}.")))?;
         // The proposal as it is now: changes are locked while the job is queued or running.
-        let (name, tracks, proposal) = remux_input(&library::lock(&self.library), &params.path)?;
+        let ((name, tracks, proposal), planned) = {
+            let library = library::lock(&self.library);
+            (
+                remux_input(&library, &params.path)?,
+                planned_name(&library, &params.path)?,
+            )
+        };
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let report = |fraction: f64, message: &str| {
             if let Err(e) = context.progress(Some(fraction), message) {
@@ -460,6 +540,7 @@ impl JobKind for RemuxKind {
                 tracks: &tracks,
                 proposal: &proposal,
                 output_dir: Path::new(&params.output_dir),
+                name: &planned.stem,
                 partial: &partial,
             },
             Some(context.cancel_flag()),

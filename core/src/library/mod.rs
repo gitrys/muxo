@@ -20,6 +20,7 @@ use crate::external::{self, ExternalSubtitle};
 use crate::ffprobe;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{Track, TrackKind};
+use crate::output_name::FileNaming;
 use crate::proposal::{self, GivenOriginal, Proposal};
 use crate::reach;
 use crate::remux::RemuxOutcome;
@@ -27,7 +28,7 @@ use crate::rules::RuleSet;
 use crate::seen::{self, SeenKind, SeenValue};
 use crate::series::{self, SeriesInfo};
 use crate::title;
-use crate::tmdb::{Query, Target, TmdbFound};
+use crate::tmdb::{LocalTitle, Query, Target, TmdbFound, TmdbType};
 
 mod done;
 mod facts;
@@ -423,6 +424,9 @@ pub struct Library {
     unanalysed_new: HashSet<String>,
     /// Subtitles in the Subtitles tab without a video (D116), in the order they were added.
     loose: Vec<LooseSubtitle>,
+    /// Settings › File names (D127), given by the app from its settings: the remux and the TMDB
+    /// lookup read them here.
+    file_naming: FileNaming,
 }
 
 impl Library {

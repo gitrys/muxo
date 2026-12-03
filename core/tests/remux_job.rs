@@ -14,7 +14,9 @@ use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::db::Db;
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
 use muxo_core::library::{self, Library};
+use muxo_core::output_name::FileNaming;
 use muxo_core::remux::{self, RemuxKind, RemuxParams};
+use muxo_core::tmdb::{LocalTitle, Target, TmdbFound, TmdbMatch, TmdbType};
 use muxo_core::{AppError, mkvmerge, platform, work};
 use serde_json::Value;
 
@@ -46,9 +48,14 @@ fn mkvmerge_path() -> PathBuf {
 
 /// A library in `dir` with `dir/media/Film.mkv` added and analysed; returns it and the file's key.
 fn library_with_film(dir: &Path) -> (Arc<Db>, Arc<Mutex<Library>>, String) {
+    library_with(dir, "Film.mkv")
+}
+
+/// A library in `dir` with a film `dir/media/<name>` added and analysed.
+fn library_with(dir: &Path, name: &str) -> (Arc<Db>, Arc<Mutex<Library>>, String) {
     let media = dir.join("media");
     fs::create_dir_all(&media).unwrap();
-    let film = media.join("Film.mkv");
+    let film = media.join(name);
     fs::copy(
         repo_root().join("tests/fixtures/movies/test-de-movie.mkv"),
         &film,
@@ -285,7 +292,15 @@ fn the_dry_run_shows_the_command_the_remux_would_run() {
     let (name, tracks, proposal) = remux::remux_input(&library::lock(&library), &film).unwrap();
     assert_eq!(name, "Film.mkv");
     let mkvmerge = mkvmerge_path();
-    let command = remux::command(&mkvmerge, Path::new(&film), &tracks, &proposal, &out).unwrap();
+    let command = remux::command(
+        &mkvmerge,
+        Path::new(&film),
+        &tracks,
+        &proposal,
+        &out,
+        "Film",
+    )
+    .unwrap();
     let target = out.join("Film (2).mkv");
     assert_eq!(PathBuf::from(&command.output), target);
     let expected: Vec<String> = remux::arguments(&tracks, &proposal, Path::new(&film), &target)
@@ -312,6 +327,7 @@ fn the_dry_run_shows_the_command_the_remux_would_run() {
         &tracks,
         &proposal,
         &dir.0.join("gone"),
+        "Film",
     );
     assert!(matches!(missing_dir, Err(AppError::Io(m)) if m.contains("does not exist")));
     assert!(matches!(
@@ -325,4 +341,110 @@ fn the_dry_run_shows_the_command_the_remux_would_run() {
         remux::remux_input(&library::lock(&library), &pending.to_string_lossy()),
         Err(AppError::InvalidState(m)) if m.contains("not analysed")
     ));
+}
+
+#[test]
+fn a_remux_names_the_file_by_the_template_and_never_overwrites() {
+    let dir = TempDir::new("remux-named");
+    let (db, library, film) =
+        library_with(&dir.0, "Das.Boot.1981.German.DL.1080p.BluRay.x264-GRP.mkv");
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+
+    // Without a TMDB match: title and year from the file name (the default).
+    let planned = remux::planned_name(&library::lock(&library), &film).unwrap();
+    assert_eq!(planned.stem, "Das Boot (1981)");
+    assert!(planned.renamed);
+
+    // With a match and its German title (D127).
+    library::lock(&library).set_tmdb(
+        &Target::File(film.clone()),
+        TmdbFound {
+            found: Some(TmdbMatch {
+                id: 387,
+                kind: TmdbType::Movie,
+                title: "Das Boot".to_owned(),
+                year: Some(1981),
+                original_language: None,
+                uncertain: false,
+                original_title: Some("Das Boot".to_owned()),
+                local_title: Some(LocalTitle {
+                    language: "de-DE".to_owned(),
+                    title: "Das Boot".to_owned(),
+                }),
+            }),
+            at_ms: 0,
+            by_hand: true,
+        },
+    );
+    let planned = remux::planned_name(&library::lock(&library), &film).unwrap();
+    assert_eq!(planned.stem, "Das Boot (1981)");
+    assert!(
+        planned
+            .reasons
+            .iter()
+            .any(|r| r.contains("German title from TMDB")),
+        "{:?}",
+        planned.reasons
+    );
+
+    // The name is taken: the remux writes "(2)" and leaves the other file alone.
+    fs::write(out.join("Das Boot (1981).mkv"), b"taken").unwrap();
+    let free = remux::target_path(&out, &planned.stem);
+    let saved = remux::saved_as(planned.clone(), Some(free));
+    assert_eq!(saved.file_name, "Das Boot (1981) (2).mkv");
+    assert!(saved.reasons.last().unwrap().contains("is taken"));
+    let without_folder = remux::saved_as(planned, None);
+    assert_eq!(without_folder.file_name, "Das Boot (1981).mkv");
+
+    let kind = RemuxKind::new(
+        Arc::clone(&library),
+        Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
+        Arc::new(|_| {}),
+    );
+    let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
+    remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &out,
+        std::slice::from_ref(&film),
+    )
+    .unwrap();
+    let snapshot = wait_for(&jobs, all_ended);
+    assert_eq!(
+        snapshot.jobs[0].state,
+        JobState::Succeeded,
+        "{:?}",
+        snapshot.jobs[0]
+    );
+    let written = out.join("Das Boot (1981) (2).mkv");
+    assert!(written.is_file());
+    assert_eq!(fs::read(out.join("Das Boot (1981).mkv")).unwrap(), b"taken");
+    let mut names: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Das Boot (1981) (2).mkv", "Das Boot (1981).mkv"],
+        "no partial file is left"
+    );
+    let remuxed = library::lock(&library)
+        .file(&film)
+        .and_then(|f| f.remuxed.clone())
+        .expect("marked as remuxed");
+    assert_eq!(PathBuf::from(&remuxed.output), written);
+    // The source is untouched.
+    assert!(Path::new(&film).is_file());
+
+    // Renaming off: the source name, as before D127.
+    library::lock(&library).set_file_naming(FileNaming {
+        rename: false,
+        ..FileNaming::default()
+    });
+    let kept = remux::planned_name(&library::lock(&library), &film).unwrap();
+    assert_eq!(kept.stem, "Das.Boot.1981.German.DL.1080p.BluRay.x264-GRP");
+    assert!(!kept.renamed);
+    jobs.shutdown();
 }
