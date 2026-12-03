@@ -4,6 +4,8 @@
 // Helpers outside #[test] functions fail the test by panicking too (D20).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+// Only the Windows tests use sockets (the network checks are Windows only).
+#[cfg(windows)]
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -30,6 +32,7 @@ impl Drop for TempDir {
 }
 
 /// A port on this computer nobody listens on (bound once, then closed).
+#[cfg(windows)]
 fn closed_port() -> u16 {
     TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .unwrap()
