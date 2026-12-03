@@ -11,7 +11,14 @@ import {
 import { FileWorkActions, QuickEditButton } from "@/components/remux-status";
 import { Button } from "@/components/ui/button";
 import { episodeCode, seasonLabel } from "@/lib/file-groups";
-import { type ShownGroup, groupCounts, groupFilesOf, groupSeasons, initiallyOpen } from "@/lib/group-view";
+import {
+  type ShownGroup,
+  groupCounts,
+  groupFilesOf,
+  groupSeasons,
+  initiallyOpen,
+  initiallyOpenSeasons,
+} from "@/lib/group-view";
 import { cn } from "@/lib/utils";
 import type { Work } from "@/lib/work";
 
@@ -42,17 +49,20 @@ export function GroupView({
 }) {
   const files = groupFilesOf(group);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => initiallyOpen(files, work));
+  // The seasons of a series that are open; a long series starts short (D126 addendum).
+  const [openSeasons, setOpenSeasons] = useState<ReadonlySet<string>>(() => initiallyOpenSeasons(group, work));
   const [languageOpen, setLanguageOpen] = useState(false);
   const counts = groupCounts(files, work);
   const quickEditable = files.filter((f) => work.quickEditable(f.path)).map((f) => f.path);
   const first = files[0];
-  const toggle = (path: string) =>
-    setOpen((before) => {
-      const next = new Set(before);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
+  const flip = (before: ReadonlySet<string>, key: string) => {
+    const next = new Set(before);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  };
+  const toggle = (path: string) => setOpen((before) => flip(before, path));
+  const toggleSeason = (id: string) => setOpenSeasons((before) => flip(before, id));
   const card = (file: LibraryFile_Serialize) => (
     <EpisodeCard
       key={file.path}
@@ -108,11 +118,22 @@ export function GroupView({
             size="sm"
             variant="ghost"
             className="h-7 shrink-0 px-2 text-xs"
-            onClick={() => setOpen(new Set(files.map((f) => f.path)))}
+            onClick={() => {
+              setOpen(new Set(files.map((f) => f.path)));
+              setOpenSeasons(new Set(groupSeasons(group).map((season) => season.id)));
+            }}
           >
             Expand all
           </Button>
-          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={() => setOpen(new Set())}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 shrink-0 px-2 text-xs"
+            onClick={() => {
+              setOpen(new Set());
+              setOpenSeasons(new Set());
+            }}
+          >
             Collapse all
           </Button>
         </div>
@@ -140,21 +161,37 @@ export function GroupView({
         <ul className="flex flex-col gap-1.5 p-3">{files.map(card)}</ul>
       ) : (
         <div className="flex flex-col gap-3 p-3">
-          {groupSeasons(group).map((season) => (
-            <section key={season.id} aria-label={seasonLabel(season.season)} className="flex flex-col gap-1.5">
-              <h3 className="text-xs font-semibold text-muted-foreground">
-                <button
-                  type="button"
-                  className="rounded-md px-1 py-0.5 hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                  title={`Show ${seasonLabel(season.season)} on its own`}
-                  onClick={() => onOpenGroup(season.id)}
-                >
-                  {seasonLabel(season.season)} <span className="font-normal tabular-nums">· {season.files.length}</span>
-                </button>
-              </h3>
-              <ul className="flex flex-col gap-1.5">{season.files.map(card)}</ul>
-            </section>
-          ))}
+          {groupSeasons(group).map((season) => {
+            const label = seasonLabel(season.season);
+            const expanded = openSeasons.has(season.id);
+            const SeasonChevron = expanded ? ChevronDown : ChevronRight;
+            return (
+              <section key={season.id} aria-label={label} className="flex flex-col gap-1.5">
+                {/* As in the file list: the chevron collapses, the name shows the season alone. */}
+                <h3 className="flex items-center text-xs font-semibold text-muted-foreground">
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? "Collapse" : "Expand"} ${label}`}
+                    title={expanded ? "Collapse" : "Expand"}
+                    onClick={() => toggleSeason(season.id)}
+                    className="flex h-6 w-5 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <SeasonChevron className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md px-1 py-0.5 hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    title={`Show ${label} on its own`}
+                    onClick={() => onOpenGroup(season.id)}
+                  >
+                    {label} <span className="font-normal tabular-nums">· {season.files.length}</span>
+                  </button>
+                </h3>
+                {expanded && <ul className="flex flex-col gap-1.5 pl-5">{season.files.map(card)}</ul>}
+              </section>
+            );
+          })}
         </div>
       )}
     </div>

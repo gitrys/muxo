@@ -61,3 +61,15 @@ export function readyIn(group: ShownGroup, ready: readonly string[]): string[] {
 export function initiallyOpen(files: File[], work: Work): Set<string> {
   return new Set(files.filter((f) => f.facts.needsReview && work.of(f.path)?.state !== "done").map((f) => f.path));
 }
+
+/**
+ * The seasons of a series open at first: those with an episode open at first ([`initiallyOpen`]),
+ * so the rest of a long series stays short.
+ */
+export function initiallyOpenSeasons(group: ShownGroup, work: Work): Set<string> {
+  return new Set(
+    groupSeasons(group)
+      .filter((season) => initiallyOpen(season.files, work).size > 0)
+      .map((season) => season.id),
+  );
+}
