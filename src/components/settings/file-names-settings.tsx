@@ -15,6 +15,9 @@ import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "./settings
 
 type Naming = FileNaming_Serialize;
 
+/** How many examples the preview shows (`output_name::preview_sources`). */
+const PREVIEW_EXAMPLES = 3;
+
 const RENAME_CHOICES: { value: "template" | "keep"; label: string }[] = [
   { value: "template", label: "Template" },
   { value: "keep", label: "Keep source name" },
@@ -67,28 +70,39 @@ export function FileNamesSettings() {
           The names three example files would get, also before saving. A remux writes the file under this name in
           the output folder.
         </p>
-        {preview.error ? (
-          <div className="pb-3">
-            <ErrorLine message={preview.error} />
-          </div>
-        ) : (
-          <ul role="status" aria-label="File name preview" className="flex flex-col gap-2 pb-3">
-            {(preview.rows ?? []).map((row) => (
-              <li key={row.source} className="flex flex-col gap-0.5">
-                <span className="truncate text-xs text-muted-foreground" title={row.source}>
-                  {row.source}
-                </span>
-                <span className="flex min-w-0 items-center gap-2 text-sm">
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className={cn("select-text truncate", row.name.renamed ? "font-medium" : "text-muted-foreground")}>
-                    {row.name.stem}.mkv
+        {/* While a template is not right (as it is mid-typing) the last names stay, dimmed, and the
+            message has a line of its own that is always there: nothing below moves. Before the
+            first answer the rows keep their place empty. */}
+        <ul
+          role="status"
+          aria-label="File name preview"
+          className={cn("flex flex-col gap-2 transition-opacity", preview.error !== null && "opacity-40")}
+        >
+          {preview.rows === null
+            ? Array.from({ length: PREVIEW_EXAMPLES }, (_, i) => (
+                <li key={i} className="flex flex-col gap-0.5" aria-hidden>
+                  <span className="text-xs">&nbsp;</span>
+                  <span className="text-sm">&nbsp;</span>
+                </li>
+              ))
+            : preview.rows.map((row) => (
+                <li key={row.source} className="flex flex-col gap-0.5">
+                  <span className="truncate text-xs text-muted-foreground" title={row.source}>
+                    {row.source}
                   </span>
-                  {!row.name.renamed && <span className="shrink-0 text-xs text-muted-foreground italic">kept</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+                  <span className="flex min-w-0 items-center gap-2 text-sm">
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className={cn("select-text truncate", row.name.renamed ? "font-medium" : "text-muted-foreground")}>
+                      {row.name.stem}.mkv
+                    </span>
+                    {!row.name.renamed && <span className="shrink-0 text-xs text-muted-foreground italic">kept</span>}
+                  </span>
+                </li>
+              ))}
+        </ul>
+        <div className="flex h-9 items-center">
+          {preview.error !== null && <ErrorLine message={preview.error} oneLine />}
+        </div>
       </SettingsSection>
 
       <SettingsSection title="Name">
@@ -288,11 +302,16 @@ function TemplateField({
   );
 }
 
-function ErrorLine({ message }: { message: string }) {
+/** A message in red; `oneLine` keeps it to one line (cut, whole in the tooltip) for a fixed place. */
+function ErrorLine({ message, oneLine = false }: { message: string; oneLine?: boolean }) {
   return (
-    <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+    <p
+      role="alert"
+      className="flex min-w-0 items-center gap-1.5 text-xs text-destructive"
+      title={oneLine ? message : undefined}
+    >
       <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      {message}
+      <span className={cn(oneLine && "truncate")}>{message}</span>
     </p>
   );
 }
