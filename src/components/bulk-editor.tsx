@@ -1,15 +1,21 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Check, ChevronRight, Minus, X } from "lucide-react";
 import type { TrackEdit_Deserialize } from "@/bindings";
 import {
+  BULK_FLAG_TITLES,
   type BulkCell,
   type BulkColumn,
+  type BulkFlag,
+  type BulkFlagCell,
+  type BulkFlagRow,
   type BulkLayout,
   type BulkRow,
   bulkColumns,
   bulkView,
   cacheBulkLayout,
   cachedBulkLayout,
+  flagEdits,
+  flagEditsText,
   keepEdits,
   keepEditsText,
   rowTitle,
@@ -21,6 +27,7 @@ import { cn } from "@/lib/utils";
  * The bulk editor of a season or series (D128): every track its episodes share as a row, where
  * it is as a cell per episode (a season per cell for a series), or as a count. A click keeps or
  * removes the row's tracks in every episode or in one cell; each click is one step of the history.
+ * An opened row shows Default and Original below it, set the same way (D128 addendum).
  */
 export function BulkEditor({
   group,
@@ -34,6 +41,8 @@ export function BulkEditor({
   onOpenGroup: (id: string) => void;
 }) {
   const [layout, setLayout] = useState<BulkLayout>(() => cachedBulkLayout());
+  // Rows opened to their flags, by key; not kept across a restart.
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const view = bulkView(bulkColumns(group));
   const season = group.kind === "season";
   const choose = (next: BulkLayout) => {
@@ -48,6 +57,20 @@ export function BulkEditor({
       keepEditsText(row, edits),
     );
   };
+  const sendFlag = (row: BulkRow, flag: BulkFlag, column: BulkColumn | null) => {
+    const edits = flagEdits(row, flag, column);
+    if (edits.length === 0) return;
+    onEdit(
+      edits.map((e) => ({ path: e.path, trackId: e.trackId, change: { flag: e.flag, value: e.value } })),
+      flagEditsText(row, edits),
+    );
+  };
+  const toggle = (key: string) =>
+    setOpen((now) => {
+      const next = new Set(now);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   return (
     <div className="flex flex-col gap-2.5 p-3">
@@ -75,6 +98,7 @@ export function BulkEditor({
             <LegendSwatch className="border-destructive/60 bg-destructive/20" label="removed" />
             <LegendSwatch className="border-warning/60 bg-warning/20" label="partly" />
             <LegendSwatch className="border-dashed" label={season ? "not in this episode" : "in no episode"} />
+            {open.size > 0 && <LegendSwatch className={FLAG_STATE_CLASS.on} label="flag on" />}
             <span className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
               set by you
@@ -131,15 +155,30 @@ export function BulkEditor({
             </thead>
             <tbody>
               {view.rows.map((row) => (
-                <BulkRowView
-                  key={row.key}
-                  row={row}
-                  columns={view.columns}
-                  episodes={view.episodes}
-                  layout={layout}
-                  season={season}
-                  onClick={send}
-                />
+                <Fragment key={row.key}>
+                  <BulkRowView
+                    row={row}
+                    columns={view.columns}
+                    episodes={view.episodes}
+                    layout={layout}
+                    season={season}
+                    open={open.has(row.key)}
+                    onToggle={() => toggle(row.key)}
+                    onClick={send}
+                  />
+                  {open.has(row.key) &&
+                    row.flags.map((flagRow) => (
+                      <BulkFlagRowView
+                        key={flagRow.flag}
+                        row={row}
+                        flagRow={flagRow}
+                        columns={view.columns}
+                        layout={layout}
+                        season={season}
+                        onClick={(column) => sendFlag(row, flagRow.flag, column)}
+                      />
+                    ))}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -148,7 +187,8 @@ export function BulkEditor({
       <p className="text-xs text-muted-foreground">
         Keep changes a track in every episode that has it; a cell changes it in one{" "}
         {season ? "episode" : "season"} only. Changes become each episode&apos;s own, as in its track table, and
-        are written with the next remux.
+        are written with the next remux. Open a row to set Default or Original the same way; Default on one track
+        clears it on the other tracks of its kind in that episode.
       </p>
     </div>
   );
@@ -177,12 +217,29 @@ const STATE_CLASS: Record<KeepState, string> = {
   partly: "border-warning/60 bg-warning/20 text-warning",
 };
 
+/** A flag on everywhere, nowhere, or in some places. */
+type FlagState = "on" | "off" | "partly";
+
+function flagState(on: number, places: number): FlagState {
+  if (places > 0 && on === places) return "on";
+  return on === 0 ? "off" : "partly";
+}
+
+// Tinted like a flag that is on in the track table, so it does not read as kept or removed.
+const FLAG_STATE_CLASS: Record<FlagState, string> = {
+  on: "border-primary/45 bg-primary/10 text-primary",
+  off: "border-border text-muted-foreground",
+  partly: "border-warning/60 bg-warning/20 text-warning",
+};
+
 function BulkRowView({
   row,
   columns,
   episodes,
   layout,
   season,
+  open,
+  onToggle,
   onClick,
 }: {
   row: BulkRow;
@@ -190,6 +247,8 @@ function BulkRowView({
   episodes: number;
   layout: BulkLayout;
   season: boolean;
+  open: boolean;
+  onToggle: () => void;
   onClick: (row: BulkRow, column: BulkColumn | null) => void;
 }) {
   const title = rowTitle(row);
@@ -220,14 +279,32 @@ function BulkRowView({
         </button>
       </td>
       <td className="max-w-80 px-2 py-1.5 align-middle">
-        <div className={cn("truncate font-semibold", state === "removed" && "text-muted-foreground line-through")}>
-          {title}
-        </div>
-        {detail !== "" && (
-          <div className="truncate text-xs text-muted-foreground" title={detail}>
-            {detail}
+        <div className="flex items-center gap-1">
+          {row.flags.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={`Flags of ${title}`}
+              title={open ? "Hide Default and Original" : "Show Default and Original"}
+              onClick={onToggle}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} aria-hidden />
+            </button>
+          ) : (
+            <span className="w-5 shrink-0" aria-hidden />
+          )}
+          <div className="min-w-0">
+            <div className={cn("truncate font-semibold", state === "removed" && "text-muted-foreground line-through")}>
+              {title}
+            </div>
+            {detail !== "" && (
+              <div className="truncate text-xs text-muted-foreground" title={detail}>
+                {detail}
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </td>
       {layout === "matrix" ? (
         columns.map((column, i) => (
@@ -269,22 +346,10 @@ function MatrixCell({
   season: boolean;
   onClick: () => void;
 }) {
-  const width = season ? "w-[22px]" : "w-[52px]";
+  const width = cellWidth(season);
   if (cell.tracks === 0) {
     const unknown = cell.unknown > 0 && cell.unknown === cell.size;
-    const label = unknown ? `${column.title}: not analysed yet` : `${title}: not in ${column.title}`;
-    return (
-      <span
-        title={label}
-        aria-label={label}
-        className={cn(
-          "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed text-[11px] text-muted-foreground",
-          width,
-        )}
-      >
-        {unknown ? "?" : season ? "" : "–"}
-      </span>
-    );
+    return <EmptyCell title={title} column={column} unknown={unknown} season={season} />;
   }
   const state = keepState(cell.kept, cell.tracks);
   const where = season ? column.title : `${column.title} (${cell.episodes} of ${cell.size} episodes)`;
@@ -306,6 +371,138 @@ function MatrixCell({
         width,
         STATE_CLASS[state],
         row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
+      )}
+    >
+      {text}
+      {cell.manual && (
+        <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+      )}
+    </button>
+  );
+}
+
+function cellWidth(season: boolean): string {
+  return season ? "w-[22px]" : "w-[52px]";
+}
+
+/** A cell where the row has no track: dashed, or "?" while the episodes are not analysed. */
+function EmptyCell({
+  title,
+  column,
+  unknown,
+  season,
+}: {
+  title: string;
+  column: BulkColumn;
+  unknown: boolean;
+  season: boolean;
+}) {
+  const label = unknown ? `${column.title}: not analysed yet` : `${title}: not in ${column.title}`;
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      className={cn(
+        "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed text-[11px] text-muted-foreground",
+        cellWidth(season),
+      )}
+    >
+      {unknown ? "?" : season ? "" : "–"}
+    </span>
+  );
+}
+
+/** One flag of an opened row: a button for every episode, then a cell per episode or season. */
+function BulkFlagRowView({
+  row,
+  flagRow,
+  columns,
+  layout,
+  season,
+  onClick,
+}: {
+  row: BulkRow;
+  flagRow: BulkFlagRow;
+  columns: BulkColumn[];
+  layout: BulkLayout;
+  season: boolean;
+  onClick: (column: BulkColumn | null) => void;
+}) {
+  const title = rowTitle(row);
+  const flag = BULK_FLAG_TITLES[flagRow.flag];
+  const state = flagState(flagRow.on, flagRow.places);
+  const label = `${state === "on" ? "Clear" : "Set"} ${flag} on ${title} in every episode that has it`;
+  const Icon = state === "on" ? Check : state === "partly" ? Minus : null;
+  return (
+    <tr className="border-b bg-muted/20 last:border-b-0">
+      <td className="px-2 py-1 align-middle">
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={() => onClick(null)}
+          className={cn(
+            "ml-2 flex h-5 w-6 items-center justify-center rounded-md border hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+            FLAG_STATE_CLASS[state],
+          )}
+        >
+          {Icon && <Icon className="h-3 w-3" aria-hidden />}
+        </button>
+      </td>
+      <td className="py-1 pr-2 pl-8 align-middle text-xs text-muted-foreground">{flag}</td>
+      {layout === "matrix" ? (
+        columns.map((column, i) => (
+          <td key={column.id} className="px-0.5 py-1 text-center align-middle">
+            <FlagMatrixCell
+              title={`${flag} of ${title}`}
+              column={column}
+              cell={flagRow.cells[i]}
+              season={season}
+              onClick={() => onClick(column)}
+            />
+          </td>
+        ))
+      ) : (
+        <td className="px-2 py-1 align-middle text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+          on in {flagRow.onEpisodes} of {row.episodes} {row.episodes === 1 ? "episode" : "episodes"}
+        </td>
+      )}
+    </tr>
+  );
+}
+
+function FlagMatrixCell({
+  title,
+  column,
+  cell,
+  season,
+  onClick,
+}: {
+  title: string;
+  column: BulkColumn;
+  cell: BulkFlagCell;
+  season: boolean;
+  onClick: () => void;
+}) {
+  if (cell.places === 0) {
+    const unknown = cell.unknown > 0 && cell.unknown === cell.size;
+    return <EmptyCell title={title} column={column} unknown={unknown} season={season} />;
+  }
+  const state = flagState(cell.on, cell.places);
+  const now = state === "partly" ? `on in ${cell.on} of ${cell.places}` : state;
+  const shown = cell.manual ? `${now} (set by you)` : now;
+  const label = `${title} in ${column.title}: ${shown}. Click to switch it ${state === "on" ? "off" : "on"} there`;
+  const text = season ? (state === "on" ? "●" : "") : `${cell.on}/${cell.places}`;
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      className={cn(
+        "relative inline-flex h-[22px] items-center justify-center rounded-sm border text-[11px] tabular-nums hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        cellWidth(season),
+        FLAG_STATE_CLASS[state],
       )}
     >
       {text}

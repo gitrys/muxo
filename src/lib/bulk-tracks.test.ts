@@ -7,6 +7,8 @@ import {
   bulkView,
   cacheBulkLayout,
   cachedBulkLayout,
+  flagEdits,
+  flagEditsText,
   keepEdits,
   keepEditsText,
   rowTitle,
@@ -34,7 +36,8 @@ function episode(season: number, ep: number): LibraryFile_Serialize {
 
 function track(id: number, kind: BulkTrack["kind"], language: string | null, rest: Partial<BulkTrack> = {}): BulkTrack {
   const sort = kind === "subtitles" ? "full" : null;
-  return { id, kind, language, sort, codec: "X", name: null, keep: true, manual: false, ...rest };
+  const flags = { default: { on: false, manual: false }, original: { on: false, manual: false } };
+  return { id, kind, language, sort, codec: "X", name: null, keep: true, manual: false, flags, ...rest };
 }
 
 const VIDEO = track(0, "video", null, { codec: "HEVC" });
@@ -164,6 +167,81 @@ describe("keepEdits", () => {
   });
 });
 
+describe("flagEdits", () => {
+  const on = (manual = false) => ({ on: true, manual });
+  const off = { on: false, manual: false };
+  const flags = (dflt: { on: boolean; manual: boolean }, original = off) => ({ default: dflt, original });
+  const ENGLISH = track(1, "audio", "en", { flags: flags(on()) });
+  const GERMAN = (id: number, rest: Partial<BulkTrack> = {}) => track(id, "audio", "de", rest);
+  /** German audio: off in E01 and E04 (which has two), set by the user in E02; E03 not analysed. */
+  const GERMAN_TRACKS: Record<string, BulkTrack[] | null> = {
+    "/tv/Show S09E01.mkv": [VIDEO, ENGLISH, GERMAN(9)],
+    "/tv/Show S09E02.mkv": [VIDEO, track(1, "audio", "en"), GERMAN(9, { flags: flags(on(true)) })],
+    "/tv/Show S09E03.mkv": null,
+    "/tv/Show S09E04.mkv": [VIDEO, ENGLISH, GERMAN(9), GERMAN(10)],
+  };
+  const german = (change: (t: BulkTrack) => BulkTrack = (t) => t) =>
+    bulkView(bulkColumns(group("season:show:9")), (file) => {
+      const tracks = GERMAN_TRACKS[file.path];
+      return tracks === null || tracks === undefined ? null : tracks.map(change);
+    });
+
+  it("shows Default per episode and Original per track under a row, none under video", () => {
+    const view = german();
+    const de = row(view, "Audio · DE");
+    expect(de.flags.map((f) => f.flag)).toEqual(["default", "original"]);
+    const dflt = de.flags[0];
+    expect([dflt.places, dflt.on, dflt.onEpisodes]).toEqual([3, 1, 1]);
+    expect(dflt.cells.map((c) => [c.places, c.on, c.manual, c.unknown])).toEqual([
+      [1, 0, false, 0],
+      [1, 1, true, 0],
+      [0, 0, false, 1],
+      [1, 0, false, 0],
+    ]);
+    expect(de.flags[1].places).toBe(4);
+    expect(row(view, "Video").flags).toEqual([]);
+  });
+
+  it("sets Default where it is off, on the first of an episode's tracks only", () => {
+    const de = row(german(), "Audio · DE");
+    const edits = flagEdits(de, "default");
+    expect(edits).toEqual([
+      { path: "/tv/Show S09E01.mkv", trackId: 9, flag: "default", value: true },
+      { path: "/tv/Show S09E04.mkv", trackId: 9, flag: "default", value: true },
+    ]);
+    expect(flagEditsText(de, edits)).toBe("Set Default on Audio · DE in 2 episodes");
+  });
+
+  it("clears a flag everywhere once it is on everywhere", () => {
+    const all = german((t) => (t.language === "de" ? { ...t, flags: flags(off, on()) } : t));
+    const de = row(all, "Audio · DE");
+    const edits = flagEdits(de, "original");
+    expect(edits.map((e) => [e.path.slice(-10), e.trackId, e.value])).toEqual([
+      ["S09E01.mkv", 9, false],
+      ["S09E02.mkv", 9, false],
+      ["S09E04.mkv", 9, false],
+      ["S09E04.mkv", 10, false],
+    ]);
+    expect(flagEditsText(de, edits)).toBe("Clear Original on Audio · DE in 3 episodes");
+    // Default counts the episode: one default track of two is enough.
+    const one = german((t) => (t.id === 9 ? { ...t, flags: flags(on()) } : t));
+    expect(flagEdits(row(one, "Audio · DE"), "default").map((e) => [e.trackId, e.value])).toEqual([
+      [9, false],
+      [9, false],
+      [9, false],
+    ]);
+  });
+
+  it("changes one cell only, and nothing for video", () => {
+    const view = german();
+    expect(flagEdits(row(view, "Audio · DE"), "default", view.columns[3])).toEqual([
+      { path: "/tv/Show S09E04.mkv", trackId: 9, flag: "default", value: true },
+    ]);
+    expect(flagEdits(row(view, "Audio · DE"), "default", view.columns[2])).toEqual([]);
+    expect(flagEdits(row(view, "Video"), "default")).toEqual([]);
+  });
+});
+
 describe("cachedBulkLayout", () => {
   it("remembers the layout and falls back to the matrix", () => {
     const saved = new Map<string, string>();
@@ -226,7 +304,7 @@ describe("bulkTracks", () => {
         { id: 4, kind: "audio", name: null },
       ],
       [
-        proposal(1, { commentary: same(true) }),
+        proposal(1, { commentary: same(true), default: { ...same(true), manual: true } }),
         proposal(2, {
           subtitleKind: "sdh",
           keep: false,
@@ -241,5 +319,6 @@ describe("bulkTracks", () => {
       [2, "en-GB", "sdh", false, true],
       [3, "en", "full", true, false],
     ]);
+    expect(tracks[0].flags).toEqual({ default: { on: true, manual: true }, original: { on: false, manual: false } });
   });
 });

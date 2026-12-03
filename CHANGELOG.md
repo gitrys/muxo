@@ -7,6 +7,11 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Flags in the bulk editor:** open a row to set Default or Original for a track in every episode,
+  one season or one episode at once, for example German audio as default in a whole series.
+
 ## [0.4.0] – 2026-12-03
 
 ### Added
