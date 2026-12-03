@@ -104,7 +104,7 @@ export function engineChoices(engines: EngineInfo_Serialize[], chosen: string | 
   return { listed, more: engines.filter((e) => !listed.includes(e)) };
 }
 
-/** An engine as a choice shows it: "alass (default)", "ffsubsync (not installed)". */
+/** An engine as a choice shows it: "LAPSE (default)", "ffsubsync (not installed)". */
 export function engineLabel(engine: EngineInfo_Serialize, isDefault: boolean): string {
   const notes = [isDefault && "default", engine.missing !== null && "not installed"].filter(Boolean);
   return notes.length === 0 ? engine.name : `${engine.name} (${notes.join(", ")})`;

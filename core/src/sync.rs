@@ -127,8 +127,11 @@ pub struct Engine {
     /// Where it prints that progress.
     pub streams: platform::Streams,
     /// The exit code with which it says its own check found no good fit, though it wrote a
-    /// result (autosubsync: 1). Treated like an implausible result.
+    /// result (autosubsync: 1, LAPSE: 3). Treated like an implausible result.
     pub doubt_exit_code: Option<i32>,
+    /// Where it writes a result it doubts: the output with this extension in place of `srt`
+    /// (LAPSE: `output.lapse-unsure.srt`); `None`: to the output itself.
+    pub doubt_extension: Option<&'static str>,
     /// Where Muxo looks for it, to tell whether it is there.
     pub program: platform::Tool,
 }
@@ -481,8 +484,94 @@ fn autosubsync_command(
     Ok(command)
 }
 
-/// The engines Muxo offers, in the order of the settings; the first is the default.
+/// LAPSE's own default for `--confidence` (D121).
+const LAPSE_CONFIDENCE: f64 = 8.0;
+
+fn lapse_options() -> Vec<EngineOption> {
+    vec![option(
+        "confidence",
+        "Confidence",
+        Some(
+            "How clearly the fit must stand out before LAPSE calls it sure; a fit below that \
+             counts as doubtful. Lower takes more fits, higher fewer.",
+        ),
+        OptionKind::Number {
+            min: 1.0,
+            max: 50.0,
+            step: 1.0,
+            default: LAPSE_CONFIDENCE,
+        },
+    )]
+}
+
+fn lapse_command(
+    input: &EngineInput<'_>,
+    values: &OptionValues,
+) -> Result<EngineCommand, AppError> {
+    let program = input.tools.find(&tools::LAPSE)?;
+    let mut args: Vec<OsString> = vec![
+        input.reference.as_os_str().to_owned(),
+        input.subtitle.as_os_str().to_owned(),
+        "--output".into(),
+        input.output.as_os_str().to_owned(),
+        // Muxo's input is a work copy: no `.bak` beside it.
+        "--no-backup".into(),
+        // Its cache belongs to the audio file by its time, which Muxo sets on every reuse (D101),
+        // so it would never be found again; without it LAPSE would write to the user's profile.
+        "--no-cache".into(),
+    ];
+    if let Some(OptionValue::Number(confidence)) = values.get("confidence")
+        && (*confidence - LAPSE_CONFIDENCE).abs() > f64::EPSILON
+    {
+        args.push("--confidence".into());
+        args.push(confidence.to_string().into());
+    }
+    Ok(EngineCommand {
+        program,
+        args,
+        env: vec![("LAPSE_PROGRESS", "1".into())],
+    })
+}
+
+/// LAPSE prints "Listening to the audio 40%" and later steps the same way, which start again at
+/// 0 % and may come twice. Listening takes about the first half of a run (D121), so it fills the
+/// bar to 60 %; the later steps hold it there.
+fn lapse_progress(line: &str) -> Option<f64> {
+    let (step, percent) = line.trim().rsplit_once(' ')?;
+    let percent: f64 = percent.strip_suffix('%')?.parse().ok()?;
+    if step.is_empty() || !(0.0..=100.0).contains(&percent) {
+        return None;
+    }
+    Some(if step == "Listening to the audio" {
+        0.6 * percent / 100.0
+    } else {
+        0.6
+    })
+}
+
+/// The engines Muxo offers, in the order of the settings; the first is the default (LAPSE since
+/// D121).
 pub const ENGINES: &[Engine] = &[
+    Engine {
+        id: "lapse",
+        name: "LAPSE",
+        license: "GPL-3.0",
+        package: ToolPackage::Lapse,
+        summary: "Finds speech with a trained model and fits the shift, a frame rate change and \
+                  parts with their own shift; says how sure it is.",
+        notes: &[
+            "Checks its own result: when it is not sure, the subtitle stays as it was, unless \
+             \"Reject implausible sync\" is off.",
+        ],
+        options: lapse_options,
+        reports_progress: true,
+        command: lapse_command,
+        progress: lapse_progress,
+        streams: platform::Streams::StdoutAndStderr,
+        doubt_exit_code: Some(3),
+        doubt_extension: Some("lapse-unsure.srt"),
+        program: tools::LAPSE,
+    },
     Engine {
         id: "alass",
         name: "alass",
@@ -497,6 +586,7 @@ pub const ENGINES: &[Engine] = &[
         progress: alass_progress,
         streams: platform::Streams::Stdout,
         doubt_exit_code: None,
+        doubt_extension: None,
         program: tools::ALASS,
     },
     Engine {
@@ -512,6 +602,7 @@ pub const ENGINES: &[Engine] = &[
         progress: ffsubsync_progress,
         streams: platform::Streams::StdoutAndStderr,
         doubt_exit_code: None,
+        doubt_extension: None,
         program: tools::PYTHON,
     },
     Engine {
@@ -530,6 +621,7 @@ pub const ENGINES: &[Engine] = &[
         progress: |_| None,
         streams: platform::Streams::Stdout,
         doubt_exit_code: Some(1),
+        doubt_extension: None,
         program: tools::PYTHON,
     },
 ];
@@ -846,7 +938,7 @@ pub struct SyncOutcome {
     pub spread_ms: Option<i64>,
     /// The cues the synced subtitle has.
     pub cues: usize,
-    /// The engine's own check found no good fit (autosubsync).
+    /// The engine's own check found no good fit (autosubsync, LAPSE).
     pub engine_doubted: bool,
     /// The cues were stretched from one frame rate to another: (the subtitle's, the video's) (D102).
     pub frame_rate: Option<(f64, f64)>,
@@ -964,18 +1056,22 @@ fn sync_in(
             }
         },
     )?;
-    let doubted = engine.doubt_exit_code.is_some()
-        && ran.exit_code == engine.doubt_exit_code
-        && synced.is_file();
-    if !doubted && (ran.exit_code != Some(0) || !synced.is_file()) {
+    let doubt_code = engine.doubt_exit_code.is_some() && ran.exit_code == engine.doubt_exit_code;
+    // A doubted result may sit beside the output (LAPSE); the work folder goes after the sync.
+    let result = match engine.doubt_extension {
+        Some(extension) if doubt_code => synced.with_extension(extension),
+        _ => synced.clone(),
+    };
+    let doubted = doubt_code && result.is_file();
+    if !doubted && (ran.exit_code != Some(0) || !result.is_file()) {
         return Err(AppError::ToolFailed(format!(
             "{name} could not sync the subtitle: {}",
-            ran.messages()
+            engine_messages(engine, &ran)
         )));
     }
 
     let text =
-        String::from_utf8_lossy(&fs::read(&synced).map_err(|e| io(&synced, e))?).into_owned();
+        String::from_utf8_lossy(&fs::read(&result).map_err(|e| io(&result, e))?).into_owned();
     let after = srt::parse(&text);
     let verdict = drift::evaluate(&cues, &after, reject_implausible);
     if !verdict.applied || (doubted && reject_implausible) {
@@ -1003,6 +1099,35 @@ fn sync_in(
         engine_doubted: doubted,
         frame_rate: verdict.frame_rate,
     })
+}
+
+/// Longest engine text taken into an error message.
+const MAX_ENGINE_MESSAGE_CHARS: usize = 500;
+
+/// What `engine` printed, for an error message: without the lines its progress reads (LAPSE
+/// prints dozens before its log), and when too long its end, where engines say what went wrong.
+fn engine_messages(engine: &Engine, ran: &platform::ProcessOutput) -> String {
+    let text = [&ran.stdout, &ran.stderr]
+        .iter()
+        .flat_map(|bytes| {
+            String::from_utf8_lossy(bytes)
+                .split(['\r', '\n'])
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && (engine.progress)(line).is_none())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let count = text.chars().count();
+    if count <= MAX_ENGINE_MESSAGE_CHARS {
+        return text;
+    }
+    let end: String = text
+        .chars()
+        .skip(count - MAX_ENGINE_MESSAGE_CHARS)
+        .collect();
+    format!("… {end}")
 }
 
 /// The audio track of `input` as mono 16 kHz WAV, which every engine reads: the one cut out by an
@@ -1441,7 +1566,8 @@ mod tests {
             ..SyncSettings::default()
         }
         .checked();
-        assert_eq!(settings.engine, "alass");
+        // An unknown engine falls back to the default, LAPSE since D121.
+        assert_eq!(settings.engine, "lapse");
         assert_eq!(settings.values(alass), resolved_values(alass, None));
     }
 
@@ -1754,6 +1880,108 @@ mod tests {
             .map(str::to_owned)
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lapse_is_the_default_and_a_saved_engine_stays() {
+        assert_eq!(ENGINES[0].id, "lapse");
+        assert_eq!(SyncSettings::default().engine, "lapse");
+        let saved: SyncSettings = serde_json::from_str(r#"{"engine":"alass"}"#).unwrap();
+        assert_eq!(saved.checked().engine, "alass");
+    }
+
+    #[test]
+    fn lapse_runs_on_the_work_copy_with_its_options() {
+        let (root, locator) = fake_tools("lapse");
+        let lapse = root.join("tools").join("lapse");
+        fs::create_dir_all(&lapse).unwrap();
+        fs::write(lapse.join(platform::executable_name("lapse")), "").unwrap();
+        let input = EngineInput {
+            reference: Path::new("audio.wav"),
+            subtitle: Path::new("input.srt"),
+            output: Path::new("output.srt"),
+            tools: &locator,
+        };
+        let engine = engine("lapse").unwrap();
+
+        // The default confidence is LAPSE's own: not passed.
+        let mut values = resolved_values(engine, None);
+        assert_eq!(values.get("confidence"), Some(&OptionValue::Number(8.0)));
+        let command = (engine.command)(&input, &values).unwrap();
+        assert!(command.program.starts_with(&lapse));
+        let files = [
+            "audio.wav",
+            "input.srt",
+            "--output",
+            "output.srt",
+            "--no-backup",
+            "--no-cache",
+        ]
+        .map(str::to_owned);
+        assert_eq!(args_of(&command), files);
+        assert!(
+            command
+                .env
+                .iter()
+                .any(|(k, v)| *k == "LAPSE_PROGRESS" && v == "1")
+        );
+
+        values.insert("confidence".to_owned(), OptionValue::Number(4.0));
+        let args = args_of(&(engine.command)(&input, &values).unwrap());
+        assert_eq!(args[..files.len()], files);
+        assert_eq!(
+            args[files.len()..],
+            ["--confidence", "4"].map(str::to_owned)
+        );
+
+        // "Unsure" and "nothing" exit with 3 and write `output.lapse-unsure.srt` instead.
+        assert_eq!(engine.doubt_exit_code, Some(3));
+        assert_eq!(
+            Path::new("work/output.srt").with_extension(engine.doubt_extension.unwrap()),
+            Path::new("work/output.lapse-unsure.srt")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lapse_progress_fills_the_bar_while_listening_and_then_holds() {
+        assert_eq!(lapse_progress("Listening to the audio 2%"), Some(0.012));
+        assert_eq!(lapse_progress("Listening to the audio 100%"), Some(0.6));
+        // Later steps start again at 0 % and may come twice: the bar does not go back.
+        assert_eq!(lapse_progress("Checking the file in slices 12%"), Some(0.6));
+        assert_eq!(lapse_progress("Looking for cuts 91%\r"), Some(0.6));
+        assert_eq!(
+            lapse_progress("Lining up 1322 cues against 1086 stretches"),
+            None
+        );
+        assert_eq!(
+            lapse_progress("Only 5 cues in a.srt, that is not enough."),
+            None
+        );
+        assert_eq!(lapse_progress("150%"), None);
+    }
+
+    #[test]
+    fn an_error_message_leaves_out_progress_and_keeps_the_end() {
+        let lapse = engine("lapse").unwrap();
+        let ran = platform::ProcessOutput {
+            exit_code: Some(1),
+            stdout: Vec::new(),
+            stderr: b"Listening to the audio 2%\r\nListening to the audio 11%\r\nCould not write \
+                      out.srt\r\n"
+                .to_vec(),
+        };
+        assert_eq!(engine_messages(lapse, &ran), "Could not write out.srt");
+
+        let long = platform::ProcessOutput {
+            exit_code: Some(1),
+            stdout: "x".repeat(800).into_bytes(),
+            stderr: b"the real error".to_vec(),
+        };
+        let message = engine_messages(lapse, &long);
+        assert!(message.starts_with("… x"), "{message}");
+        assert!(message.ends_with(" the real error"), "{message}");
+        assert_eq!(message.chars().count(), 2 + MAX_ENGINE_MESSAGE_CHARS);
     }
 
     #[test]

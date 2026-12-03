@@ -10,6 +10,7 @@ const TOOLS = [
   { name: "MKVToolNix", use: "Reads the tracks, remuxes and edits files in place.", url: "https://mkvtoolnix.download/" },
   { name: "ffmpeg", use: "ffprobe completes the analysis; ffmpeg serves the sync engines.", url: "https://ffmpeg.org/" },
   { name: "mpv", use: "Plays files and subtitles for the preview.", url: "https://mpv.io/" },
+  { name: "LAPSE", use: "Syncs subtitles to the audio (default engine).", url: "https://github.com/Schwponaco-org/lapse" },
   { name: "alass", use: "Syncs subtitles to the audio.", url: "https://github.com/kaegi/alass" },
   { name: "ffsubsync", use: "Syncs subtitles to the audio.", url: "https://github.com/smacke/ffsubsync" },
   { name: "autosubsync", use: "Syncs subtitles to the audio.", url: "https://github.com/oseiskar/autosubsync" },

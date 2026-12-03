@@ -2,7 +2,8 @@
 //! the cues (alass hears that as speech, checked with alass 2.0), a subtitle next to it shifted by
 //! 2 s, added as Muxo adds it (D34). Needs mkvmerge, ffmpeg and alass (Tools view › Install alass,
 //! or tools/alass/); the tests of ffsubsync and autosubsync (D69) need Muxo's Python with them
-//! (Tools view › Install Python (sync engines), or MUXO_PYTHON).
+//! (Tools view › Install Python (sync engines), or MUXO_PYTHON); those of LAPSE (D121) need LAPSE
+//! with its speech model (Tools view › Install LAPSE, or tools/lapse/).
 
 // Helpers outside #[test] functions fail the test by panicking too (D20).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -622,4 +623,192 @@ print("adapter ok")
         "{}",
         output.messages()
     );
+}
+
+// --- LAPSE (D121) ---------------------------------------------------------------------------------
+
+/// LAPSE in `tools/lapse/` (or `MUXO_LAPSE`), with its speech model beside it.
+fn lapse_locator() -> ToolLocator {
+    let locator = locator();
+    locator.find(&tools::LAPSE).unwrap_or_else(|e| {
+        panic!(
+            "{e} These tests need LAPSE: install it in the Tools view, or put it into tools/lapse/."
+        )
+    });
+    locator
+}
+
+/// Where the 100 cues of [`lapse_subtitle`] start, in ms: gaps of 3 to 9 s from a fixed
+/// pseudo-random sequence. Even gaps, as in [`starts`], repeat too much for LAPSE to be sure.
+fn lapse_starts() -> Vec<i64> {
+    let mut x: u64 = 1;
+    let mut start = 5000;
+    (0..100)
+        .map(|_| {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let this = start;
+            start += 3000 + ((x >> 33) % 6000) as i64;
+            this
+        })
+        .collect()
+}
+
+fn lapse_subtitle(shift: i64) -> String {
+    lapse_starts()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let s = s + shift;
+            format!(
+                "{}\n{} --> {}\nLine {} Grüße\n",
+                i + 1,
+                ts(s),
+                ts(s + 2000),
+                i + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The subtitle in sync, which [`lapse_on_the_subtitle`] gives LAPSE as its reference.
+fn lapse_reference() -> &'static Path {
+    static REFERENCE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    REFERENCE.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!(
+            "muxo-test-lapse-reference-{}.srt",
+            std::process::id()
+        ));
+        fs::write(&path, lapse_subtitle(0)).unwrap();
+        path
+    })
+}
+
+/// Muxo's LAPSE command with the subtitle in sync as reference in place of the cut-out audio: the
+/// test film only hums, and LAPSE hears no speech in a hum (see
+/// [`lapse_without_speech_fails_with_its_reason`]). A subtitle is a reference LAPSE accepts.
+fn lapse_on_the_subtitle(
+    input: &sync::EngineInput<'_>,
+    values: &sync::OptionValues,
+) -> Result<sync::EngineCommand, AppError> {
+    let mut command = (sync::engine("lapse")?.command)(input, values)?;
+    assert_eq!(command.args[0], input.reference.as_os_str());
+    command.args[0] = lapse_reference().as_os_str().to_owned();
+    Ok(command)
+}
+
+fn run_engine(
+    engine: &sync::Engine,
+    values: &sync::OptionValues,
+    film: &Path,
+    copy: &Path,
+    work: &Path,
+    reject: bool,
+) -> Result<sync::SyncOutcome, AppError> {
+    sync::sync(
+        engine,
+        values,
+        &SyncInput {
+            video: film,
+            audio_id: 0,
+            subtitle: copy,
+            charset: None,
+            work_dir: work,
+            audio_cache: &work.with_file_name("audio-cache"),
+        },
+        &lapse_locator(),
+        reject,
+        None,
+        &|_, _| {},
+    )
+}
+
+/// How far each cue of `copy` is from where it belongs.
+fn lapse_misses(copy: &Path) -> Vec<i64> {
+    srt::parse(&fs::read_to_string(copy).unwrap())
+        .iter()
+        .zip(lapse_starts())
+        .map(|(cue, s)| (drift::timestamp_ms(&cue.start) - s).abs())
+        .collect()
+}
+
+/// A fit LAPSE is sure of (exit 0) is taken; one it doubts (exit 3, the result beside the output
+/// as `output.lapse-unsure.srt`) is refused while "Reject implausible sync" is on and taken when it
+/// is off. LAPSE 2.5.1 finds −2.000 s with sigma 18: sure at its default confidence 8, unsure at
+/// 50. The option thus reaches LAPSE too.
+#[test]
+fn lapse_takes_a_sure_fit_and_a_doubted_one_only_with_the_check_off() {
+    let lapse = sync::engine("lapse").unwrap();
+    let engine = sync::Engine {
+        command: lapse_on_the_subtitle,
+        ..*lapse
+    };
+    let sure = sync::resolved_values(lapse, None);
+    let mut doubtful = sure.clone();
+    doubtful.insert("confidence".to_owned(), sync::OptionValue::Number(50.0));
+
+    let dir = TempDir::new("sync-lapse");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", lapse_subtitle(2000).as_bytes());
+    let (_, copy, _) = copy_of(&tracks);
+    let before = fs::read(&copy).unwrap();
+    let work = dir.0.join("work");
+
+    let refused = run_engine(&engine, &doubtful, &film, &copy, &work, true).unwrap();
+    assert!(!refused.applied && refused.engine_doubted, "{refused:?}");
+    assert_eq!(fs::read(&copy).unwrap(), before, "the copy stays as it was");
+    assert!(
+        !work.exists(),
+        "the work folder goes, with LAPSE's file in it"
+    );
+
+    let taken = run_engine(&engine, &doubtful, &film, &copy, &work, false).unwrap();
+    assert!(taken.applied && taken.engine_doubted, "{taken:?}");
+    assert_eq!(taken.offset_ms, Some(-2000), "{taken:?}");
+    assert!(
+        lapse_misses(&copy).iter().all(|m| *m <= 10),
+        "{:?}",
+        lapse_misses(&copy)
+    );
+
+    // Back to 2 s late, then a fit LAPSE is sure of.
+    fs::write(&copy, &before).unwrap();
+    let solid = run_engine(&engine, &sure, &film, &copy, &work, true).unwrap();
+    assert!(solid.applied && !solid.engine_doubted, "{solid:?}");
+    assert_eq!(solid.offset_ms, Some(-2000), "{solid:?}");
+    assert!(
+        lapse_misses(&copy).iter().all(|m| *m <= 10),
+        "{:?}",
+        lapse_misses(&copy)
+    );
+    assert!(fs::read_to_string(&copy).unwrap().contains("Grüße"));
+}
+
+/// Muxo's LAPSE on the cut-out audio as it is: the hum is no speech, LAPSE exits with 1 and says
+/// so. The message names that reason, not the progress lines LAPSE printed before it.
+#[test]
+fn lapse_without_speech_fails_with_its_reason() {
+    let lapse = sync::engine("lapse").unwrap();
+    let dir = TempDir::new("sync-lapse-hum");
+    let (_library, film, tracks) = added(&dir.0, "Film.en.srt", subtitle(|_| 2000).as_bytes());
+    let (_, copy, _) = copy_of(&tracks);
+    let before = fs::read(&copy).unwrap();
+    let error = run_engine(
+        lapse,
+        &sync::resolved_values(lapse, None),
+        &film,
+        &copy,
+        &dir.0.join("work"),
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, AppError::ToolFailed(m)
+            if m.starts_with("LAPSE could not sync the subtitle: ")
+                && m.contains("No speech found")
+                && !m.contains("Listening to the audio")),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&copy).unwrap(), before);
 }
