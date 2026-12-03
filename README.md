@@ -50,7 +50,9 @@ Linux: build from source (see below).
   corrected by hand. Without a key Muxo works with the languages in the files.
 - **Remux and quick edit** as background jobs with progress, cancel and retry; they survive a restart.
   Remuxed files are named by a template from the TMDB title ("Das Boot (1981).mkv",
-  "Series - S01E03.mkv"), and Muxo reads each new file back to check it matches the plan.
+  "Series - S01E03.mkv"), and Muxo reads each new file back to check it matches the plan. While
+  jobs run the PC stays awake, and when they are done Muxo can shut it down, hibernate or put it
+  to sleep.
 - **External subtitles:** add SRT files to a remux, from disk, from archives, per season, or found
   online via SubDL.
 - **Subtitles tab:** an editor for single subtitles with an mpv preview, removing hearing-impaired

@@ -7,6 +7,8 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-03
+
 ### Added
 
 - **Flags in the bulk editor:** open a row to set Default or Original for a track in every episode,
@@ -163,7 +165,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/gitrys/muxo/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gitrys/muxo/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/gitrys/muxo/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gitrys/muxo/compare/v0.1.1...v0.2.0
