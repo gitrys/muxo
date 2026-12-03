@@ -100,6 +100,8 @@ export default function App() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   // A series or season shown on the right instead of one file (D126).
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  // The bulk editor instead of the episodes (D128); stays on when another season is opened.
+  const [bulkEdit, setBulkEdit] = useState(false);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
   // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
   // again once back.
@@ -891,6 +893,9 @@ export default function App() {
               onOpenGroup={showGroup}
               onAddSubtitles={fileMenuActions.addSubtitlesToSeason}
               onQuickEdit={(paths) => void remux.quickEdit(paths)}
+              bulk={bulkEdit}
+              onBulkChange={setBulkEdit}
+              onEditTracks={(edits, text) => void library.editTracks(edits, text)}
             />
           ) : (
             <FileDetails

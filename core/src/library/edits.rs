@@ -7,15 +7,102 @@ impl Library {
     /// Applies one change of the user to track `id` of the listed, analysed file `path` and makes
     /// its proposal again.
     pub fn edit_track(&mut self, path: &str, id: u32, change: TrackChange) -> Result<(), AppError> {
-        // Typed values come from the frontend: checked here, stored in canonical form.
-        let change = match change {
-            TrackChange::Language(Some(language)) => {
-                TrackChange::Language(Some(LanguageTag::from_input(language.as_str())?))
-            }
-            TrackChange::Name(Some(name)) => TrackChange::Name(Some(checked_name(&name)?)),
-            other => other,
-        };
+        let change = checked_change(change)?;
         let before = self.before_file_change(path, "Change", Some(id));
+        self.change_track(path, id, change)?;
+        self.after_edit(path);
+        self.record(before);
+        Ok(())
+    }
+
+    /// Applies several changes of the user, to tracks of several listed files, as one step of the
+    /// history and saved together (D128): the bulk editor of a season or series. Each goes the way
+    /// of [`Library::edit_track`]; a change that cannot be made (file not analysed, track gone)
+    /// leaves its file out with the reason, the others still apply.
+    pub fn edit_tracks(&mut self, edits: &[TrackEdit]) -> EditsApplied {
+        let mut paths: Vec<String> = Vec::new();
+        for edit in edits {
+            if !paths.contains(&edit.path) {
+                paths.push(edit.path.clone());
+            }
+        }
+        // The step is named after the files that can take a change: analysed ones.
+        let ready = |path: &str| {
+            self.file(path)
+                .is_some_and(|f| matches!(f.status, FileStatus::Ready { .. }))
+        };
+        let paths: Vec<String> = paths.into_iter().filter(|p| ready(p)).collect();
+        let names: Vec<String> = paths
+            .iter()
+            .filter_map(|p| self.file(p).map(|f| f.name.clone()))
+            .collect();
+        let named: Vec<&TrackEdit> = edits.iter().filter(|e| ready(&e.path)).collect();
+        let verb = if named
+            .iter()
+            .all(|e| e.change == TrackChange::Keep(Some(false)))
+        {
+            "Remove"
+        } else if named
+            .iter()
+            .all(|e| e.change == TrackChange::Keep(Some(true)))
+        {
+            "Keep"
+        } else {
+            "Change"
+        };
+        let tracks = match named.len() {
+            1 => "1 track".to_owned(),
+            n => format!("{n} tracks"),
+        };
+        let label = format!("{verb} {tracks} · {}", history::files_words(&names));
+        let before = self.before_change(label, &paths, None);
+
+        let mut changed: Vec<String> = Vec::new();
+        let mut skipped: Vec<SkippedPath> = Vec::new();
+        for edit in edits {
+            let done = checked_change(edit.change.clone())
+                .and_then(|change| self.change_track(&edit.path, edit.track_id, change));
+            match done {
+                Ok(()) => {
+                    if !changed.contains(&edit.path) {
+                        changed.push(edit.path.clone());
+                    }
+                }
+                Err(e) => {
+                    if !skipped.iter().any(|s| s.path == edit.path) {
+                        skipped.push(SkippedPath {
+                            path: edit.path.clone(),
+                            reason: e.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        let saved: Vec<(String, Option<String>)> = changed
+            .iter()
+            .filter_map(|path| self.refresh_edited(path).map(|edits| (path.clone(), edits)))
+            .collect();
+        if !saved.is_empty() {
+            self.save(|t| {
+                for (path, edits) in &saved {
+                    t.execute(
+                        "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
+                        params![path, edits],
+                    )?;
+                }
+                Ok(())
+            });
+        }
+        self.record(before);
+        EditsApplied {
+            applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
+            skipped,
+        }
+    }
+
+    /// One change of the user to track `id` of `path`, without a step of the history and not
+    /// saved yet: the caller does both ([`Library::edit_track`], [`Library::edit_tracks`]).
+    fn change_track(&mut self, path: &str, id: u32, change: TrackChange) -> Result<(), AppError> {
         let rules = Arc::clone(&self.rules);
         let file = self.listed_mut(path)?;
         let FileStatus::Ready { tracks, proposal } = &file.status else {
@@ -58,8 +145,6 @@ impl Library {
         }
         // A flag switched off (here, or a default taken by another track) lets its keep go.
         file.edits.release_flag_keeps();
-        self.after_edit(path);
-        self.record(before);
         Ok(())
     }
 
@@ -169,14 +254,9 @@ impl Library {
     /// After the changes of a listed file changed: new proposal, notice cleared, no longer
     /// remuxed (a change by hand asks for a new remux, D27), saved.
     fn after_edit(&mut self, path: &str) {
-        let Some(file) = self.files.iter_mut().find(|f| f.path == path) else {
+        let Some(edits) = self.refresh_edited(path) else {
             return;
         };
-        file.notice = None;
-        file.remuxed = None;
-        file.tidy_order(&self.rules);
-        file.refresh_proposal(&self.rules);
-        let edits = file.edits.to_json();
         self.save(|t| {
             t.execute(
                 "UPDATE library_files SET edits = ?2, remuxed = NULL WHERE path = ?1",
@@ -184,6 +264,38 @@ impl Library {
             )
         });
     }
+
+    /// The part of [`Library::after_edit`] before saving: new proposal, notice cleared, no longer
+    /// remuxed. Returns the changes to save; `None` when `path` is not listed.
+    fn refresh_edited(&mut self, path: &str) -> Option<Option<String>> {
+        let file = self.files.iter_mut().find(|f| f.path == path)?;
+        file.notice = None;
+        file.remuxed = None;
+        file.tidy_order(&self.rules);
+        file.refresh_proposal(&self.rules);
+        Some(file.edits.to_json())
+    }
+}
+
+/// Typed values come from the frontend: checked here, stored in canonical form.
+fn checked_change(change: TrackChange) -> Result<TrackChange, AppError> {
+    Ok(match change {
+        TrackChange::Language(Some(language)) => {
+            TrackChange::Language(Some(LanguageTag::from_input(language.as_str())?))
+        }
+        TrackChange::Name(Some(name)) => TrackChange::Name(Some(checked_name(&name)?)),
+        other => other,
+    })
+}
+
+/// One change of the user to one track of a listed file, as the bulk editor sends several at once
+/// (D128).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackEdit {
+    pub path: String,
+    pub track_id: u32,
+    pub change: TrackChange,
 }
 
 /// Whether another listed file has the same tracks as the one whose changes are applied (D62).

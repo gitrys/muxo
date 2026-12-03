@@ -11,6 +11,7 @@ import {
   type LibrarySnapshot_Serialize,
   type MoveDirection,
   type TrackChange_Deserialize,
+  type TrackEdit_Deserialize,
 } from "@/bindings";
 import { mergeAdded } from "@/lib/season-subtitles";
 import { describeStepped, type HistoryAction } from "@/lib/history";
@@ -383,6 +384,23 @@ export function useLibrary() {
     }
   }, []);
 
+  /**
+   * Several changes to tracks of several files as one step of the history (D128), from the bulk
+   * editor; the new proposals arrive with `LibraryChanged`. Files left out are named in a warning
+   * after `text`, which says what was changed.
+   */
+  const editTracks = useCallback(async (edits: TrackEdit_Deserialize[], text: string) => {
+    if (edits.length === 0) return;
+    setError(null);
+    try {
+      const result = await commands.editTracks(edits);
+      if (result.status === "error") setError(result.error.message);
+      else if (result.data.skipped.length > 0) showToast(`${text}. ${describeLeftOut(result.data.skipped)}`, "warning");
+    } catch (e: unknown) {
+      setError(`Changing the tracks failed: ${String(e)}`);
+    }
+  }, []);
+
   /** Applies the changes to `source` (`changes` of them) to `targets` with the same tracks (D62). */
   const applyEdits = useCallback(async (source: string, targets: string[], changes: number) => {
     setError(null);
@@ -587,6 +605,7 @@ export function useLibrary() {
     moveTrack,
     revertEdits,
     applyEdits,
+    editTracks,
     revertAllEdits,
     playWithSubtitle,
     extractSubtitle,

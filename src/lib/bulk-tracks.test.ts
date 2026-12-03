@@ -1,0 +1,245 @@
+import { describe, expect, it } from "vitest";
+import type { LibraryFile_Serialize, TrackProposal_Serialize } from "@/bindings";
+import {
+  type BulkTrack,
+  bulkColumns,
+  bulkTracks,
+  bulkView,
+  cacheBulkLayout,
+  cachedBulkLayout,
+  keepEdits,
+  keepEditsText,
+  rowTitle,
+} from "./bulk-tracks";
+import { findGroup, type ShownGroup } from "./group-view";
+
+function episode(season: number, ep: number): LibraryFile_Serialize {
+  const name = `Show S${String(season).padStart(2, "0")}E${String(ep).padStart(2, "0")}.mkv`;
+  return {
+    path: `/tv/${name}`,
+    name,
+    status: { status: "pending" },
+    series: { name: "Show", key: "show", season, episode: ep, lastEpisode: null },
+    originalLanguage: null,
+    seriesLanguage: null,
+    notice: null,
+    remuxed: null,
+    tmdb: null,
+    seriesTmdb: null,
+    title: { title: "", year: null },
+    size: null,
+    facts: { needsReview: false, tmdbUncertain: false, original: null, subtitles: [] },
+  };
+}
+
+function track(id: number, kind: BulkTrack["kind"], language: string | null, rest: Partial<BulkTrack> = {}): BulkTrack {
+  const sort = kind === "subtitles" ? "full" : null;
+  return { id, kind, language, sort, codec: "X", name: null, keep: true, manual: false, ...rest };
+}
+
+const VIDEO = track(0, "video", null, { codec: "HEVC" });
+const EN = track(1, "audio", "en", { codec: "E-AC-3" });
+const COMMENTARY = track(2, "audio", "en", { sort: "commentary" });
+const SDH_GB = (id: number, rest: Partial<BulkTrack> = {}) =>
+  track(id, "subtitles", "en-GB", { sort: "sdh", codec: "PGS", name: "English SDH", ...rest });
+const EN_US = (id: number) => track(id, "subtitles", "en-US", { codec: "SubRip/SRT", name: "English" });
+const FORCED = (id: number) => track(id, "subtitles", "de", { sort: "forced", name: "Deutsch Forced" });
+
+/** Season 9 with four episodes, season 8 with two; E03 is not analysed yet. */
+const FILES = [episode(9, 1), episode(9, 2), episode(9, 3), episode(9, 4), episode(8, 1), episode(8, 2)];
+const TRACKS: Record<string, BulkTrack[] | null> = {
+  "/tv/Show S09E01.mkv": [VIDEO, EN, COMMENTARY, EN_US(3), SDH_GB(4), FORCED(5)],
+  "/tv/Show S09E02.mkv": [VIDEO, EN, EN_US(2), SDH_GB(3)],
+  "/tv/Show S09E03.mkv": null,
+  "/tv/Show S09E04.mkv": [VIDEO, EN, SDH_GB(2), SDH_GB(3, { name: "SDH 2", keep: false, manual: true }), FORCED(4)],
+  "/tv/Show S08E01.mkv": [VIDEO, EN, EN_US(2), SDH_GB(3)],
+  "/tv/Show S08E02.mkv": [VIDEO, EN, EN_US(2)],
+};
+const tracksOf = (file: LibraryFile_Serialize) => TRACKS[file.path] ?? null;
+
+function group(id: string): ShownGroup {
+  const found = findGroup(FILES, id);
+  if (found === null) throw new Error(`no group ${id}`);
+  return found;
+}
+
+const season = () => bulkView(bulkColumns(group("season:show:9")), tracksOf);
+const series = () => bulkView(bulkColumns(group("series:show")), tracksOf);
+const row = (view: ReturnType<typeof bulkView>, title: string) => {
+  const found = view.rows.find((r) => rowTitle(r) === title);
+  if (found === undefined) throw new Error(`no row ${title}`);
+  return found;
+};
+
+describe("bulkColumns", () => {
+  it("has one column per episode of a season", () => {
+    expect(bulkColumns(group("season:show:9")).map((c) => c.label)).toEqual(["E01", "E02", "E03", "E04"]);
+  });
+
+  it("has one column per season of a series", () => {
+    const columns = bulkColumns(group("series:show"));
+    expect(columns.map((c) => [c.label, c.title, c.files.length])).toEqual([
+      ["S08", "Season 08", 2],
+      ["S09", "Season 09", 4],
+    ]);
+  });
+});
+
+describe("bulkView", () => {
+  it("groups the tracks by kind, language with region and subtitle kind, video first", () => {
+    expect(season().rows.map(rowTitle)).toEqual([
+      "Video",
+      "Audio · EN",
+      "Audio · EN · Commentary",
+      "Subtitles · EN-US · Full",
+      "Subtitles · EN-GB · SDH",
+      "Subtitles · DE · Forced",
+    ]);
+  });
+
+  it("shows where a track is missing and which episodes are not analysed", () => {
+    const view = season();
+    expect(view.episodes).toBe(4);
+    expect(view.unknown).toBe(1);
+    const commentary = row(view, "Audio · EN · Commentary");
+    expect(commentary.episodes).toBe(1);
+    expect(commentary.cells.map((c) => c.tracks)).toEqual([1, 0, 0, 0]);
+    expect(commentary.cells.map((c) => c.unknown)).toEqual([0, 0, 1, 0]);
+    expect(row(view, "Subtitles · DE · Forced").cells.map((c) => c.tracks)).toEqual([1, 0, 0, 1]);
+  });
+
+  it("counts two tracks of the same kind in one episode in one cell", () => {
+    const sdh = row(season(), "Subtitles · EN-GB · SDH");
+    expect(sdh.cells[3]).toMatchObject({ tracks: 2, kept: 1, episodes: 1, manual: true });
+    expect(sdh.episodes).toBe(3);
+    expect(sdh.tracks).toBe(4);
+    expect(sdh.names).toEqual(["English SDH", "SDH 2"]);
+    expect(sdh.codecs).toEqual(["PGS"]);
+  });
+
+  it("counts the episodes of each season in the series view", () => {
+    const sdh = row(series(), "Subtitles · EN-GB · SDH");
+    expect(sdh.cells.map((c) => [c.episodes, c.size])).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+    expect(row(series(), "Video").fixed).toBe(true);
+  });
+});
+
+describe("keepEdits", () => {
+  it("removes a row everywhere while any of its tracks is kept, sending only what changes", () => {
+    const sdh = row(season(), "Subtitles · EN-GB · SDH");
+    const edits = keepEdits(sdh);
+    expect(edits).toEqual([
+      { path: "/tv/Show S09E01.mkv", trackId: 4, keep: false },
+      { path: "/tv/Show S09E02.mkv", trackId: 3, keep: false },
+      { path: "/tv/Show S09E04.mkv", trackId: 2, keep: false },
+    ]);
+    expect(keepEditsText(sdh, edits)).toBe("Remove Subtitles · EN-GB · SDH in 3 episodes");
+  });
+
+  it("keeps a row again once all its tracks are removed", () => {
+    const removed = bulkView(bulkColumns(group("season:show:9")), (file) =>
+      (tracksOf(file) ?? []).map((t) => (t.sort === "sdh" ? { ...t, keep: false } : t)),
+    );
+    const edits = keepEdits(row(removed, "Subtitles · EN-GB · SDH"));
+    expect(edits.every((e) => e.keep)).toBe(true);
+    expect(edits).toHaveLength(4);
+  });
+
+  it("changes one cell: an episode, or every episode of a season", () => {
+    const view = season();
+    const sdh = row(view, "Subtitles · EN-GB · SDH");
+    expect(keepEdits(sdh, view.columns[1])).toEqual([{ path: "/tv/Show S09E02.mkv", trackId: 3, keep: false }]);
+    const whole = series();
+    const s08 = keepEdits(row(whole, "Subtitles · EN-US · Full"), whole.columns[0]);
+    expect(s08.map((e) => e.path)).toEqual(["/tv/Show S08E01.mkv", "/tv/Show S08E02.mkv"]);
+  });
+
+  it("changes nothing for video or an empty cell", () => {
+    const view = season();
+    expect(keepEdits(row(view, "Video"))).toEqual([]);
+    expect(keepEdits(row(view, "Audio · EN · Commentary"), view.columns[1])).toEqual([]);
+  });
+});
+
+describe("cachedBulkLayout", () => {
+  it("remembers the layout and falls back to the matrix", () => {
+    const saved = new Map<string, string>();
+    const storage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
+    expect(cachedBulkLayout(storage)).toBe("matrix");
+    cacheBulkLayout("compact", storage);
+    expect(cachedBulkLayout(storage)).toBe("compact");
+  });
+
+  it("shows the matrix when the storage throws or is missing", () => {
+    const broken = {
+      getItem: (): string | null => {
+        throw new Error("no storage");
+      },
+      setItem: () => {
+        throw new Error("no storage");
+      },
+    };
+    expect(cachedBulkLayout(broken)).toBe("matrix");
+    expect(() => cacheBulkLayout("compact", broken)).not.toThrow();
+    expect(cachedBulkLayout(null)).toBe("matrix");
+  });
+});
+
+describe("bulkTracks", () => {
+  const same = (value: boolean) => ({ value, reason: null, source: null, manual: false });
+  function proposal(id: number, overrides: Partial<TrackProposal_Serialize> = {}): TrackProposal_Serialize {
+    return {
+      id,
+      keep: true,
+      keepReason: "Kept",
+      keepSource: null,
+      keepManual: false,
+      positionManual: false,
+      subtitleKind: null,
+      subtitleKindReason: null,
+      subtitleKindSource: null,
+      default: same(false),
+      forced: same(false),
+      hearingImpaired: same(false),
+      commentary: same(false),
+      original: same(false),
+      enabled: same(true),
+      language: { value: "en", inFile: "en", reason: null, source: null, manual: false },
+      name: { value: null, inFile: null, reason: null, source: null, manual: false },
+      codec: "AC3",
+      channels: null,
+      changes: { removed: false, position: null, moved: false, language: false, name: false, flags: [] },
+      movable: { up: false, down: false },
+      ...overrides,
+    };
+  }
+
+  it("takes the language in the file, the subtitle kind and commentary from the proposal", () => {
+    const tracks = bulkTracks(
+      [
+        { id: 1, kind: "audio", name: "Commentary" },
+        { id: 2, kind: "subtitles", name: null },
+        { id: 3, kind: "subtitles", name: null },
+        { id: 4, kind: "audio", name: null },
+      ],
+      [
+        proposal(1, { commentary: same(true) }),
+        proposal(2, {
+          subtitleKind: "sdh",
+          keep: false,
+          keepManual: true,
+          language: { value: "de", inFile: "en-GB", reason: null, source: null, manual: true },
+        }),
+        proposal(3),
+      ],
+    );
+    expect(tracks.map((t) => [t.id, t.language, t.sort, t.keep, t.manual])).toEqual([
+      [1, "en", "commentary", true, false],
+      [2, "en-GB", "sdh", false, true],
+      [3, "en", "full", true, false],
+    ]);
+  });
+});

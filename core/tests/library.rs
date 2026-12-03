@@ -1631,6 +1631,79 @@ fn an_applied_change_the_rules_give_there_anyway_is_dropped() {
     assert_eq!(edit_count(&library, &b), 0, "no change of the user's in b");
 }
 
+// --- Bulk editor (D128) ---------------------------------------------------------------------------
+
+use muxo_core::library::TrackEdit;
+
+fn remove(path: &Path, id: u32) -> TrackEdit {
+    TrackEdit {
+        path: key(path),
+        track_id: id,
+        change: TrackChange::Keep(Some(false)),
+    }
+}
+
+#[test]
+fn bulk_changes_are_one_step_saved_together_and_skip_files_without_tracks() {
+    let dir = TempDir::new("library-bulk");
+    let (mut library, a, b) = two_films(&dir.0);
+    let late = dir.0.join("media").join("late.mkv");
+    fs::copy(fixture("movies/test-de-movie.mkv"), &late).unwrap();
+    library.add_pending(vec![late.clone()]);
+    // The rules keep the German audio track (1) in both films.
+    let kept = |library: &Library, path: &Path| {
+        let track = proposal_of(library, path)
+            .tracks
+            .into_iter()
+            .find(|t| t.id == 1)
+            .unwrap();
+        (track.keep, track.keep_manual)
+    };
+    assert_eq!(kept(&library, &a), (true, false));
+
+    let outcome = library.edit_tracks(&[remove(&a, 1), remove(&b, 1), remove(&late, 1)]);
+    assert_eq!(outcome.applied, 2);
+    let skipped: Vec<&str> = outcome.skipped.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(skipped, [key(&late)]);
+    assert!(outcome.skipped[0].reason.contains("not analysed"));
+    assert_eq!(kept(&library, &a), (false, true));
+    assert_eq!(kept(&library, &b), (false, true));
+    assert_eq!(
+        library.history().undo.as_deref(),
+        Some("Remove 2 tracks · 2 files")
+    );
+
+    // One undo takes back the change in both files, one redo makes it again.
+    let stepped = library.step_history(Direction::Undo).unwrap();
+    assert_eq!(stepped.paths.len(), 2);
+    assert_eq!(edit_count(&library, &a), 0);
+    assert_eq!(edit_count(&library, &b), 0);
+    library.step_history(Direction::Redo).unwrap();
+    assert_eq!(edit_count(&library, &a), 1);
+    drop(library);
+
+    // Saved like changes by hand.
+    let (library, _) = Library::load(open(&dir.0)).unwrap();
+    assert_eq!(kept(&library, &a), (false, true));
+    assert_eq!(kept(&library, &b), (false, true));
+}
+
+#[test]
+fn a_bulk_change_the_rules_give_anyway_is_dropped_and_no_step() {
+    let dir = TempDir::new("library-bulk-given");
+    let (mut library, a, b) = two_films(&dir.0);
+    let keep = |path: &Path| TrackEdit {
+        path: key(path),
+        track_id: 1,
+        change: TrackChange::Keep(Some(true)),
+    };
+    let outcome = library.edit_tracks(&[keep(&a), keep(&b)]);
+    assert_eq!(outcome.applied, 2);
+    assert_eq!(edit_count(&library, &a), 0);
+    assert_eq!(edit_count(&library, &b), 0);
+    assert_eq!(library.history().undo, None);
+}
+
 // --- Undo and redo (D63) --------------------------------------------------------------------------
 
 use muxo_core::library::{Direction, MAX_STEPS};

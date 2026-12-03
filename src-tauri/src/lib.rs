@@ -18,7 +18,7 @@ use muxo_core::folders::{
 use muxo_core::jobs::{self, Job, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
 use muxo_core::library::{
-    self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot,
+    self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot, TrackEdit,
 };
 use muxo_core::logging::{self, LogLevel};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
@@ -1082,6 +1082,37 @@ fn apply_edits(
 ) -> Result<EditsApplied, AppError> {
     let (free, locked) = split_locked(&jobs, targets);
     let mut outcome = library::lock(&library).apply_edits(&source, &free)?;
+    outcome.skipped.extend(locked);
+    if outcome.applied > 0 {
+        send_library(&app);
+    }
+    Ok(outcome)
+}
+
+/// Applies several changes of the user to tracks of several listed files as one step of the
+/// history (D128): the bulk editor of a season or series. Files in a remux and files without the
+/// track or not analysed are left out with the reason; the new proposals arrive with
+/// `LibraryChanged`.
+#[tauri::command]
+#[specta::specta]
+fn edit_tracks(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
+    edits: Vec<TrackEdit>,
+) -> Result<EditsApplied, AppError> {
+    let mut paths: Vec<String> = Vec::new();
+    for edit in &edits {
+        if !paths.contains(&edit.path) {
+            paths.push(edit.path.clone());
+        }
+    }
+    let (free, locked) = split_locked(&jobs, paths);
+    let free_edits: Vec<TrackEdit> = edits
+        .into_iter()
+        .filter(|e| free.contains(&e.path))
+        .collect();
+    let mut outcome = library::lock(&library).edit_tracks(&free_edits);
     outcome.skipped.extend(locked);
     if outcome.applied > 0 {
         send_library(&app);
@@ -4220,6 +4251,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             revert_edits,
             same_tracks,
             apply_edits,
+            edit_tracks,
             revert_all_edits,
             undo_change,
             redo_change,

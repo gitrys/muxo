@@ -125,6 +125,13 @@ export const commands = {
 	 */
 	applyEdits: (source: string, targets: string[], options?: InvokeOptions) => typedError<EditsApplied, AppError>(__TAURI_INVOKE("apply_edits", { source, targets }, options)),
 	/**
+	 *  Applies several changes of the user to tracks of several listed files as one step of the
+	 *  history (D128): the bulk editor of a season or series. Files in a remux and files without the
+	 *  track or not analysed are left out with the reason; the new proposals arrive with
+	 *  `LibraryChanged`.
+	 */
+	editTracks: (edits: TrackEdit_Deserialize[], options?: InvokeOptions) => typedError<EditsApplied, AppError>(__TAURI_INVOKE("edit_tracks", { edits }, options)),
+	/**
 	 *  Drops the user's changes to each of `paths` as one step of the history (D63), e.g. from the
 	 *  file list's menu. Files in a remux are left out with the reason.
 	 */
@@ -3914,6 +3921,32 @@ export type TrackChanges_Serialize = {
 export type TrackCues = { kind: "ready"; cues: CueRow[] } | 
 /**  A track of the file is read out by job `job` (the whole file); ask again once it ended. */
 { kind: "reading"; job: number };
+
+/**
+ *  One change of the user to one track of a listed file, as the bulk editor sends several at once
+ *  (D128).
+ */
+export type TrackEdit = TrackEdit_Serialize | TrackEdit_Deserialize;
+
+/**
+ *  One change of the user to one track of a listed file, as the bulk editor sends several at once
+ *  (D128).
+ */
+export type TrackEdit_Deserialize = {
+	path: string,
+	trackId: number,
+	change: TrackChange_Deserialize,
+};
+
+/**
+ *  One change of the user to one track of a listed file, as the bulk editor sends several at once
+ *  (D128).
+ */
+export type TrackEdit_Serialize = {
+	path: string,
+	trackId: number,
+	change: TrackChange_Serialize,
+};
 
 /**
  *  A flag of a track (D39, D89): the one list of which flags a track carries, for the window,

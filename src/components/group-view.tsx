@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Captions, ChevronDown, ChevronRight, Shuffle } from "lucide-react";
-import type { LibraryFile_Serialize } from "@/bindings";
+import { Captions, ChevronDown, ChevronRight, Layers, Shuffle } from "lucide-react";
+import type { LibraryFile_Serialize, TrackEdit_Deserialize } from "@/bindings";
+import { BulkEditor } from "@/components/bulk-editor";
 import { FileDetails, type FileDetailsProps } from "@/components/file-details";
 import { FileLine } from "@/components/file-list";
 import {
@@ -37,6 +38,9 @@ export function GroupView({
   onOpenGroup,
   onAddSubtitles,
   onQuickEdit,
+  bulk,
+  onBulkChange,
+  onEditTracks,
 }: {
   group: ShownGroup;
   work: Work;
@@ -46,6 +50,10 @@ export function GroupView({
   /** Subtitle files for the episodes of a season, through the dialog of D60. */
   onAddSubtitles: (seasonId: string) => void;
   onQuickEdit: (paths: string[]) => void;
+  /** The bulk editor instead of the episodes (D128); kept by the window across groups. */
+  bulk: boolean;
+  onBulkChange: (on: boolean) => void;
+  onEditTracks: (edits: TrackEdit_Deserialize[], text: string) => void;
 }) {
   const files = groupFilesOf(group);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => initiallyOpen(files, work));
@@ -104,6 +112,17 @@ export function GroupView({
                 Add subtitles…
               </Button>
             )}
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={bulk}
+              title={bulk ? "Show the episodes again" : "Keep or remove tracks in all episodes at once"}
+              className={cn("shrink-0", bulk && "border-primary bg-primary/10")}
+              onClick={() => onBulkChange(!bulk)}
+            >
+              <Layers aria-hidden />
+              Bulk edit
+            </Button>
           </div>
         </div>
         {first !== undefined && (
@@ -112,31 +131,33 @@ export function GroupView({
             <OriginalLanguageSource file={first} />
           </div>
         )}
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">Episodes that need review start open.</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 shrink-0 px-2 text-xs"
-            onClick={() => {
-              setOpen(new Set(files.map((f) => f.path)));
-              setOpenSeasons(new Set(groupSeasons(group).map((season) => season.id)));
-            }}
-          >
-            Expand all
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 shrink-0 px-2 text-xs"
-            onClick={() => {
-              setOpen(new Set());
-              setOpenSeasons(new Set());
-            }}
-          >
-            Collapse all
-          </Button>
-        </div>
+        {!bulk && (
+          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate">Episodes that need review start open.</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              onClick={() => {
+                setOpen(new Set(files.map((f) => f.path)));
+                setOpenSeasons(new Set(groupSeasons(group).map((season) => season.id)));
+              }}
+            >
+              Expand all
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              onClick={() => {
+                setOpen(new Set());
+                setOpenSeasons(new Set());
+              }}
+            >
+              Collapse all
+            </Button>
+          </div>
+        )}
       </div>
 
       {first !== undefined && (
@@ -157,7 +178,9 @@ export function GroupView({
         />
       )}
 
-      {group.kind === "season" ? (
+      {bulk ? (
+        <BulkEditor group={group} onEdit={onEditTracks} onOpenGroup={onOpenGroup} />
+      ) : group.kind === "season" ? (
         <ul className="flex flex-col gap-1.5 p-3">{files.map(card)}</ul>
       ) : (
         <div className="flex flex-col gap-3 p-3">

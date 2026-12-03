@@ -35,7 +35,7 @@ mod facts;
 pub use facts::{AddedSubtitle, FileFacts, OriginalSource};
 mod edits;
 mod history;
-pub use edits::{EditsApplied, LayoutCheck};
+pub use edits::{EditsApplied, LayoutCheck, TrackEdit};
 pub use history::{Direction, HistoryState, HistoryStepped, MAX_STEPS};
 mod languages;
 mod load;
