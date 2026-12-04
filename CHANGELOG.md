@@ -17,7 +17,8 @@ new features, a new patch version (0.1.1) only fixes.
 - **Switch off a slot, or switch off instead of remove:** each audio and subtitle slot of a profile
   has an Enabled box. Off, the slot keeps its tracks in their place but switched off, and it is
   never the default slot. A slot with conditions can remove its tracks or switch them off when a
-  condition is met ("If one is kept: Remove | Disable").
+  condition is met ("If one is kept: Remove | Disable"). A switched-off slot shows pale in the
+  editor and as "(off)" in the line of a folded profile.
 
 ### Fixed
 

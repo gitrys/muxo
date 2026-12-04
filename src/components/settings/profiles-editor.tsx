@@ -69,16 +69,19 @@ function SlotLanguage({
   value,
   label,
   disabled,
+  dimmed,
   onChange,
 }: {
   value: LanguageRef;
   label: string;
   disabled: boolean;
+  /** The slot is switched off (D139): shown pale, still editable. */
+  dimmed: boolean;
   onChange: (value: LanguageRef) => void;
 }) {
   const code = codeOf(value);
   return (
-    <span className="flex items-center gap-1.5">
+    <span className={cn("flex items-center gap-1.5", dimmed && SWITCHED_OFF)}>
       <select
         aria-label={`${label}: language`}
         className={FIELD}
@@ -137,6 +140,9 @@ function SlotBox({
     </label>
   );
 }
+
+/** How the fields of a switched-off slot look (D139): pale, but still editable. */
+const SWITCHED_OFF = "opacity-60";
 
 const ENABLED_TITLE = "Off: the slot keeps its tracks in their place, but switched off (Enabled and Default off)";
 const NO_DEFAULT_TITLE = "A switched-off slot is never the Default slot";
@@ -207,12 +213,15 @@ function ConditionsButton({
   label,
   open,
   controls,
+  dimmed,
   onToggle,
 }: {
   texts: string[];
   label: string;
   open: boolean;
   controls: string;
+  /** The slot is switched off (D139): shown pale, still usable. */
+  dimmed: boolean;
   onToggle: () => void;
 }) {
   return (
@@ -222,7 +231,10 @@ function ConditionsButton({
       aria-controls={controls}
       aria-label={`Conditions of ${label}: ${texts.length === 0 ? "none" : texts.join(", ")}`}
       title={open ? "Close the conditions" : "Conditions: keep the tracks only if the file keeps none of these"}
-      className="flex min-w-0 flex-wrap items-center gap-1 rounded-md px-1 py-0.5 hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-1 rounded-md px-1 py-0.5 hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        dimmed && SWITCHED_OFF,
+      )}
       onClick={onToggle}
     >
       {texts.length === 0 ? (
@@ -487,7 +499,7 @@ function ProfileRows({
       >
         <ol className="flex flex-col gap-1">
           {profile.audio.map((slot, slotIndex) => {
-            const label = `audio slot ${slotIndex + 1} of ${name}`;
+            const label = `audio slot ${slotIndex + 1} of ${name}${slot.enabled ? "" : " (switched off)"}`;
             const key = `${audioGroup}-${slotIndex}`;
             const open = openSlots.includes(key);
             const setSlot = (next: typeof slot) =>
@@ -496,11 +508,19 @@ function ProfileRows({
             return (
               <li key={slotIndex} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{slotIndex + 1}.</span>
+                  <span
+                    className={cn(
+                      "w-5 text-right text-xs tabular-nums text-muted-foreground",
+                      !slot.enabled && SWITCHED_OFF,
+                    )}
+                  >
+                    {slotIndex + 1}.
+                  </span>
                   <SlotLanguage
                     value={slot.language}
                     label={label}
                     disabled={disabled}
+                    dimmed={!slot.enabled}
                     onChange={(language) =>
                       onChange((p) => ({ ...p, audio: replaceAt(p.audio, slotIndex, { ...slot, language }) }))
                     }
@@ -528,6 +548,7 @@ function ProfileRows({
                     label={label}
                     open={open}
                     controls={`${key}-conditions`}
+                    dimmed={!slot.enabled}
                     onToggle={() => setSlotOpen(key, !open)}
                   />
                   <span className="ml-auto">
@@ -577,7 +598,7 @@ function ProfileRows({
       >
         <ol className="flex flex-col gap-1">
           {profile.subtitles.map((slot, slotIndex) => {
-            const label = `subtitle slot ${slotIndex + 1} of ${name}`;
+            const label = `subtitle slot ${slotIndex + 1} of ${name}${slot.enabled ? "" : " (switched off)"}`;
             const key = `${subtitleGroup}-${slotIndex}`;
             const open = openSlots.includes(key);
             const setSlot = (next: typeof slot) =>
@@ -586,18 +607,26 @@ function ProfileRows({
             return (
               <li key={slotIndex} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{slotIndex + 1}.</span>
+                  <span
+                    className={cn(
+                      "w-5 text-right text-xs tabular-nums text-muted-foreground",
+                      !slot.enabled && SWITCHED_OFF,
+                    )}
+                  >
+                    {slotIndex + 1}.
+                  </span>
                   <SlotLanguage
                     value={slot.language}
                     label={label}
                     disabled={disabled}
+                    dimmed={!slot.enabled}
                     onChange={(language) =>
                       onChange((p) => ({ ...p, subtitles: replaceAt(p.subtitles, slotIndex, { ...slot, language }) }))
                     }
                   />
                   <select
                     aria-label={`${label}: kind`}
-                    className={FIELD}
+                    className={cn(FIELD, !slot.enabled && SWITCHED_OFF)}
                     disabled={disabled}
                     value={slot.kind}
                     onChange={(event) =>
@@ -640,6 +669,7 @@ function ProfileRows({
                     label={label}
                     open={open}
                     controls={`${key}-conditions`}
+                    dimmed={!slot.enabled}
                     onToggle={() => setSlotOpen(key, !open)}
                   />
                   <span className="ml-auto">

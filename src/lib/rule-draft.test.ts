@@ -181,6 +181,25 @@ describe("folded profiles", () => {
     );
     expect(profileSummary(profile("Other"))).toBe("All other languages · No audio slot · No subtitle slots");
   });
+
+  it("marks switched-off slots in the summary (D139)", () => {
+    const slot = { conditions: [], enabled: true, whenMet: "remove" as const };
+    const english: Profile_Serialize = {
+      ...profile("English original", ["en"]),
+      audio: [
+        { ...slot, language: { code: "en" }, default: true },
+        { ...slot, language: { code: "de" }, default: false, enabled: false },
+      ],
+      subtitles: [
+        { ...slot, language: { code: "en" }, kind: "forced", default: true },
+        { ...slot, language: { code: "de" }, kind: "full", default: false, enabled: false },
+        { ...slot, language: { code: "en" }, kind: "full", default: false, enabled: false },
+      ],
+    };
+    expect(profileSummary(english)).toBe(
+      "en · Audio: en (default), de (off) · 3 subtitle slots (2 off), default en Forced",
+    );
+  });
 });
 
 describe("subtitle slot kinds", () => {

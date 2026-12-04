@@ -121,19 +121,24 @@ function languageOf(language: LanguageRef): string {
 
 /**
  * One line for a folded profile: its languages, the audio slots and the subtitle slots, the
- * default slot of each marked ("en · Audio: en (default), de · 7 subtitle slots, default en Forced").
+ * default slot of each and the switched-off ones (D139) marked
+ * ("en · Audio: en (default), de (off) · 7 subtitle slots (1 off), default en Forced").
  */
 export function profileSummary(profile: Profile_Serialize): string {
   const languages = profile.originalLanguages.length === 0 ? "All other languages" : profile.originalLanguages.join(", ");
   const audio =
     profile.audio.length === 0
       ? "No audio slot"
-      : `Audio: ${profile.audio.map((s) => `${languageOf(s.language)}${s.default ? " (default)" : ""}`).join(", ")}`;
+      : `Audio: ${profile.audio
+          .map((s) => `${languageOf(s.language)}${s.default ? " (default)" : ""}${s.enabled ? "" : " (off)"}`)
+          .join(", ")}`;
   const count = profile.subtitles.length;
+  const off = profile.subtitles.filter((s) => !s.enabled).length;
   const subtitleDefault = profile.subtitles.find((s) => s.default);
   const kind = SUBTITLE_KINDS.find((k) => k.value === subtitleDefault?.kind)?.label ?? "";
   const subtitles =
     `${count === 0 ? "No" : count} subtitle slot${count === 1 ? "" : "s"}` +
+    (off > 0 ? ` (${off} off)` : "") +
     (subtitleDefault ? `, default ${languageOf(subtitleDefault.language)} ${kind}` : "");
   return [languages, audio, subtitles].join(" · ");
 }
