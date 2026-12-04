@@ -280,6 +280,12 @@ export const commands = {
 	 */
 	audioPeaks: (path: string, trackId: number, fromMs: number, toMs: number, buckets: number, options?: InvokeOptions) => typedError<Peaks, AppError>(__TAURI_INVOKE("audio_peaks", { path, trackId, fromMs, toMs, buckets }, options)),
 	/**
+	 *  The onsets of `from_ms`..`to_ms` of audio track `track_id` of `path` (up to 5 minutes), marking
+	 *  what sets in sharply in the waveforms (D143 addendum). Like [`audio_peaks`], only a track a
+	 *  measurement decoded.
+	 */
+	audioOnsets: (path: string, trackId: number, fromMs: number, toMs: number, options?: InvokeOptions) => typedError<OnsetCurve, AppError>(__TAURI_INVOKE("audio_onsets", { path, trackId, fromMs, toMs }, options)),
+	/**
 	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
 	 *  goes into the folder the request chooses (D142 addendum).
 	 */
@@ -2484,6 +2490,16 @@ export type OnTop_Serialize = {
 	on: boolean,
 	/**  Why the system does not allow it (Wayland); the pin is locked then. */
 	blocked: string | null,
+};
+
+/**
+ *  The onset curve of a stretch of a decoded track: one value every `step_ms`, the first at
+ *  `start_ms` (the middle of its frame); how strongly sound sets in there (bangs, hits, clicks).
+ */
+export type OnsetCurve = {
+	startMs: number,
+	stepMs: number,
+	values: (number | null)[],
 };
 
 export type OptionChoice = {

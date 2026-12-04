@@ -1,10 +1,10 @@
-import type { AlignPoint, AlignResult_Serialize } from "@/bindings";
+import type { AlignPoint, AlignResult_Serialize, OnsetCurve } from "@/bindings";
 import { formatOffset } from "@/lib/audio-sync";
 
 /**
- * The views of the "Audio sync" tab (D143): the waveforms of both tracks on the reference's time,
- * the second one moved by the offset, and the offset each measured window found. What they show,
- * as plain functions; the components only draw.
+ * The views of the "Audio sync" tab (D143): both tracks overlaid as waveforms on the reference's
+ * time, the second one moved by the offset, their onsets marked, and the offset each measured
+ * window found. What they show, as plain functions; the components only draw.
  */
 
 /** A stretch of the reference's time that the waveforms show. */
@@ -16,16 +16,8 @@ export const MIN_SPAN_MS = 2000;
 const SAMPLES_PER_MS = 8;
 /** The most slices one call returns (`audio_align::MAX_BUCKETS`). */
 export const MAX_BUCKETS = 4000;
-/** The slices of the whole track, read once per measurement for "Whole" and the overview. */
+/** The slices of the whole track, read once per measurement: the widest views and each track's peak. */
 export const OVERVIEW_BUCKETS = 2000;
-
-/** The zoom buttons; `null` is the whole reference. */
-export const ZOOMS: readonly { label: string; spanMs: number | null }[] = [
-  { label: "Whole", spanMs: null },
-  { label: "1 min", spanMs: 60_000 },
-  { label: "10 s", spanMs: 10_000 },
-  { label: "2 s", spanMs: MIN_SPAN_MS },
-];
 
 /** `view` kept inside the reference: at least [`MIN_SPAN_MS`] (or all of a shorter one). */
 export function clampView(view: View, durationMs: number): View {
@@ -83,6 +75,101 @@ export function toPx(ms: number, view: View, widthPx: number): number {
 /** The time of the reference at `px` in a lane `widthPx` wide showing `view`. */
 export function toMs(px: number, view: View, widthPx: number): number {
   return widthPx > 0 ? view.fromMs + (px * view.spanMs) / widthPx : view.fromMs;
+}
+
+/** Steps of the zoom slider: 0 shows the whole reference, the last one 2 s. */
+export const ZOOM_STEPS = 1000;
+
+/** The span the zoom slider at `value` shows: evenly in ratio from the whole reference to 2 s. */
+export function spanFromSlider(value: number, durationMs: number): number {
+  const widest = Math.max(1, durationMs);
+  const closest = Math.min(MIN_SPAN_MS, widest);
+  const share = Math.min(1, Math.max(0, value / ZOOM_STEPS));
+  return Math.round(widest * (closest / widest) ** share);
+}
+
+/** Where the zoom slider stands for `spanMs`. */
+export function sliderFromSpan(spanMs: number, durationMs: number): number {
+  const widest = Math.max(1, durationMs);
+  const closest = Math.min(MIN_SPAN_MS, widest);
+  if (closest >= widest) return 0;
+  const share = Math.log(Math.min(widest, Math.max(closest, spanMs)) / widest) / Math.log(closest / widest);
+  // Math.max turns the -0 of log(1) / log(x) into 0.
+  return Math.max(0, Math.round(share * ZOOM_STEPS));
+}
+
+/** The span of a view for the zoom slider: "2.5 s", "40 s", "2:00", "1:02:00". */
+export function formatSpan(spanMs: number): string {
+  if (spanMs < 10_000) return `${(spanMs / 1000).toFixed(1)} s`;
+  if (spanMs < 60_000) return `${Math.round(spanMs / 1000)} s`;
+  return formatClock(Math.round(spanMs / 1000) * 1000).replace(/\.\d+$/, "");
+}
+
+/** The height slider: each track scaled to its own loudest sample, then by this much. */
+export const MIN_HEIGHT_PERCENT = 100;
+export const MAX_HEIGHT_PERCENT = 1000;
+export const DEFAULT_HEIGHT_PERCENT = 300;
+
+/** The loudest sample of a track (from its overview), the 100 % of its waveform. */
+export function peakOf(peaks: { min: readonly (number | null)[]; max: readonly (number | null)[] }): number {
+  let peak = 0;
+  for (const v of peaks.max) if (v !== null) peak = Math.max(peak, Math.abs(v));
+  for (const v of peaks.min) if (v !== null) peak = Math.max(peak, Math.abs(v));
+  return peak;
+}
+
+/** A sample as a share of half the lane's height (-1 to 1, clipped at the edge). */
+export function scaledHeight(value: number, peak: number, percent: number): number {
+  if (peak <= 0) return 0;
+  return Math.min(1, Math.max(-1, (value / peak) * (percent / 100)));
+}
+
+/** Onsets are marked in views up to 2 minutes; beyond they would be a carpet. */
+export const ONSET_MAX_SPAN_MS = 120_000;
+/** Onsets weaker than this share of the strongest in view are left out. */
+const ONSET_FLOOR = 0.15;
+
+/**
+ * The onsets of a track to mark, one per pixel column at most: where they lie in a lane `widthPx`
+ * wide showing `view` (the track moved by `shiftMs`), and how strong, against the strongest in view.
+ */
+export function onsetMarks(
+  curve: Pick<OnsetCurve, "startMs" | "stepMs" | "values">,
+  view: View,
+  shiftMs: number,
+  widthPx: number,
+): { x: number; strength: number }[] {
+  const columns = new Map<number, number>();
+  curve.values.forEach((value, i) => {
+    // A value that is not a number (NaN) arrives as null: no onset there.
+    if (value === null || value <= 0) return;
+    const x = Math.floor(toPx(curve.startMs + i * curve.stepMs + shiftMs, view, widthPx));
+    if (x < 0 || x >= widthPx) return;
+    columns.set(x, Math.max(columns.get(x) ?? 0, value));
+  });
+  const strongest = Math.max(0, ...columns.values());
+  if (strongest <= 0) return [];
+  return [...columns]
+    .map(([x, value]) => ({ x, strength: value / strongest }))
+    .filter((mark) => mark.strength >= ONSET_FLOOR)
+    .sort((a, b) => a.x - b.x);
+}
+
+/** Ruler steps, from a tenth of a second to an hour. */
+const RULER_STEPS = [100, 200, 500, 1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000];
+
+/** The marks of the time ruler: the closest step that leaves `minGapPx` between them. */
+export function rulerTicks(view: View, widthPx: number, minGapPx = 70): { atMs: number; label: string }[] {
+  if (widthPx <= 0 || view.spanMs <= 0) return [];
+  const step = RULER_STEPS.find((s) => (s / view.spanMs) * widthPx >= minGapPx) ?? 3_600_000;
+  const ticks: { atMs: number; label: string }[] = [];
+  for (let at = Math.ceil(view.fromMs / step) * step; at <= view.fromMs + view.spanMs; at += step) {
+    const clock = formatClock(at);
+    // "12:31.000" → "12:31" for whole seconds, "12:31.200" → "12:31.2" between them.
+    const label = at % 1000 === 0 ? clock.replace(/\.\d+$/, "") : clock.replace(/(\.\d)\d\d$/, "$1");
+    ticks.push({ atMs: at, label });
+  }
+  return ticks;
 }
 
 /** The offset after dragging the second track `dxPx` of a lane `widthPx` wide to the right. */

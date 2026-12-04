@@ -2429,6 +2429,34 @@ async fn audio_peaks(
     .map_err(|e| AppError::Internal(format!("Reading the waveform failed: {e}.")))?
 }
 
+/// The onsets of `from_ms`..`to_ms` of audio track `track_id` of `path` (up to 5 minutes), marking
+/// what sets in sharply in the waveforms (D143 addendum). Like [`audio_peaks`], only a track a
+/// measurement decoded.
+#[tauri::command]
+#[specta::specta]
+async fn audio_onsets(
+    cache: State<'_, AlignCache>,
+    path: String,
+    track_id: u32,
+    from_ms: i32,
+    to_ms: i32,
+) -> Result<audio_align::OnsetCurve, AppError> {
+    let dir = cache.0.clone().ok_or_else(|| {
+        AppError::InvalidState("Without a data folder no decoded tracks are kept.".to_owned())
+    })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let pcm =
+            audio_align::cached_track(Path::new(&path), track_id, &dir)?.ok_or_else(|| {
+                AppError::InvalidState(
+                    "The decoded tracks are gone. Measure again to see them.".to_owned(),
+                )
+            })?;
+        audio_align::onsets(&pcm, i64::from(from_ms), i64::from(to_ms))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Reading the onsets failed: {e}.")))?
+}
+
 /// Lines up audio track `other_track` of `other` with `reference_track` of `reference` (D141),
 /// as a job; returns its id. Its outcome carries the offset, the speed and the windows found.
 #[tauri::command]
@@ -4606,6 +4634,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             audio_tracks,
             start_audio_align,
             audio_peaks,
+            audio_onsets,
             start_audio_merge,
             stop_subtitle_processing,
             match_subtitles,

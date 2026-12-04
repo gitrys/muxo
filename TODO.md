@@ -88,5 +88,6 @@
   - [x] Plan 1: Backend (Messen mit Tempo-Erkennung, Schreiben als neue Datei oder Ersatz, Jobs, Commands)
   - [x] Plan 2: Tab „Audio Sync“, Grundform (Dateien und Spuren wählen, Messen, Ergebnis, Versatz-Feld, Sprache/Name/Standard, Ziel, Schreiben)
   - [x] Plan 3: Ansichten (Wellenform mit Messfenstern, Verschieben mit der Maus, Versatz-Diagramm; Spektrogramm nicht umgesetzt, D143)
-  - [ ] Plan 4: Anhören über mpv (Prüfstellen mit Bild, links/rechts, A/B)
+  - [x] Plan 3b: Arbeitsfläche nach Subtitle Edit (Wellenform-Leiste unten, beide Spuren übereinander mit Deckkraft, Normierung und Höhenregler, Einsatz-Striche, Zoom- und Positionsregler, Platzhalter statt aufpoppender Abschnitte; D143 Nachtrag)
+  - [ ] Plan 4: Video im Tab und Anhören über mpv (Video rechts oben statt des großen Diagramms, Diagramm klein in „Result“; Track to add per `--audio-file` und `audio-delay`, Umschalter „Hear: Reference | Track to add“; Klick in die Welle springt und spielt, Markieren spielt den Abschnitt, Cursor folgt der Wiedergabe, Umschalter „Move track | Select“)
   - [ ] Plan 5: Stretching (Resampling oder Rubber Band, Neukodieren, Zielformat)

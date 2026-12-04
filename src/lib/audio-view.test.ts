@@ -8,14 +8,22 @@ import {
   dragOffset,
   fitLine,
   formatClock,
+  formatSpan,
   MAX_BUCKETS,
   otherRange,
+  onsetMarks,
   overviewSuffices,
   panBy,
+  peakOf,
   pointLabel,
+  rulerTicks,
+  scaledHeight,
+  sliderFromSpan,
+  spanFromSlider,
   toMs,
   toPx,
   wholeView,
+  ZOOM_STEPS,
   zoomAround,
 } from "./audio-view";
 
@@ -92,6 +100,75 @@ describe("views", () => {
     expect(dragOffset(6011, 100, 1000, 10_000)).toBe(7011);
     expect(dragOffset(6011, -3, 1000, 2000)).toBe(6005);
     expect(dragOffset(6011, 50, 0, 2000)).toBe(6011);
+  });
+});
+
+describe("waveform dock", () => {
+  const hour = 3_600_000;
+
+  it("zooms evenly in ratio from the whole track to 2 s, and back", () => {
+    expect(spanFromSlider(0, hour)).toBe(hour);
+    expect(spanFromSlider(ZOOM_STEPS, hour)).toBe(2000);
+    // Half way is the geometric middle: sqrt(3 600 000 × 2000) ≈ 84 853 ms.
+    expect(spanFromSlider(ZOOM_STEPS / 2, hour)).toBe(84_853);
+    expect(spanFromSlider(-5, hour)).toBe(hour);
+    for (const value of [0, 137, 500, 999, ZOOM_STEPS]) {
+      expect(sliderFromSpan(spanFromSlider(value, hour), hour)).toBe(value);
+    }
+    expect(sliderFromSpan(500, hour)).toBe(ZOOM_STEPS);
+    // A track no longer than 2 s has only the one view.
+    expect(spanFromSlider(700, 1500)).toBe(1500);
+    expect(sliderFromSpan(1500, 1500)).toBe(0);
+  });
+
+  it("names the span of the zoom", () => {
+    expect(formatSpan(2000)).toBe("2.0 s");
+    expect(formatSpan(9_960)).toBe("10.0 s");
+    expect(formatSpan(40_400)).toBe("40 s");
+    expect(formatSpan(84_853)).toBe("1:25");
+    expect(formatSpan(3_725_000)).toBe("1:02:05");
+  });
+
+  it("scales each track to its own loudest sample, clipped at the edge", () => {
+    expect(peakOf({ min: [null, -0.23, -0.1], max: [null, 0.2, 0.05] })).toBe(0.23);
+    expect(peakOf({ min: [null], max: [null] })).toBe(0);
+    expect(scaledHeight(0.23, 0.23, 100)).toBe(1);
+    expect(scaledHeight(-0.023, 0.23, 300)).toBeCloseTo(-0.3);
+    expect(scaledHeight(0.1, 0.23, 1000)).toBe(1);
+    expect(scaledHeight(-0.1, 0.23, 1000)).toBe(-1);
+    expect(scaledHeight(0.1, 0, 300)).toBe(0);
+  });
+
+  it("marks the onsets of a track where it lies, the strongest in view as 1", () => {
+    const curve = { startMs: 1000, stepMs: 10, values: [0, 2, 8, 1, null, 0, 4, 0.5] };
+    const view = { fromMs: 1000, spanMs: 100 };
+    // 10 px per 10 ms; values 0, null and below a share of 0.15 are left out.
+    expect(onsetMarks(curve, view, 0, 100)).toEqual([
+      { x: 10, strength: 0.25 },
+      { x: 20, strength: 1 },
+      { x: 60, strength: 0.5 },
+    ]);
+    // The second track moved by +30 ms: its onsets appear 30 px later, those past the edge drop.
+    expect(onsetMarks(curve, view, 30, 100)).toEqual([
+      { x: 40, strength: 0.25 },
+      { x: 50, strength: 1 },
+      { x: 90, strength: 0.5 },
+    ]);
+    // 20 ms per pixel: several values in one column count once, with the strongest.
+    expect(onsetMarks(curve, view, 0, 5)).toEqual([
+      { x: 0, strength: 0.25 },
+      { x: 1, strength: 1 },
+      { x: 3, strength: 0.5 },
+    ]);
+    expect(onsetMarks({ startMs: 0, stepMs: 10, values: [] }, view, 0, 100)).toEqual([]);
+  });
+
+  it("spaces the ruler to the width", () => {
+    const ticks = rulerTicks({ fromMs: 61_500, spanMs: 10_000 }, 1000);
+    expect(ticks.map((t) => t.label)).toEqual(["1:02", "1:03", "1:04", "1:05", "1:06", "1:07", "1:08", "1:09", "1:10", "1:11"]);
+    expect(rulerTicks({ fromMs: 0, spanMs: 2000 }, 1000).map((t) => t.label).slice(0, 3)).toEqual(["0:00", "0:00.2", "0:00.4"]);
+    expect(rulerTicks({ fromMs: 0, spanMs: hour }, 1000).map((t) => t.atMs).slice(0, 2)).toEqual([0, 300_000]);
+    expect(rulerTicks({ fromMs: 0, spanMs: 1000 }, 0)).toEqual([]);
   });
 });
 

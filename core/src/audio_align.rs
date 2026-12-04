@@ -776,6 +776,81 @@ pub fn peaks(pcm: &Path, from_ms: i64, to_ms: i64, buckets: u32) -> Result<Peaks
     })
 }
 
+/// The longest stretch [`onsets`] reads: closer views only, the whole film would be a carpet.
+pub const MAX_ONSET_SPAN_MS: i64 = 300_000;
+/// Read around the stretch, so the running mean of the curve has its context there too.
+const ONSET_MARGIN_MS: i64 = 600;
+
+/// The onset curve of a stretch of a decoded track: one value every `step_ms`, the first at
+/// `start_ms` (the middle of its frame); how strongly sound sets in there (bangs, hits, clicks).
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OnsetCurve {
+    pub start_ms: i32,
+    pub step_ms: u32,
+    pub values: Vec<f32>,
+}
+
+/// The onsets in `from_ms`..`to_ms` of the decoded track `pcm` (D143 addendum), for marking what
+/// sets in sharply in the waveforms: the curve the measurement lines up (D141), read with a
+/// margin and cut to the stretch. Empty where the stretch lies outside the track.
+pub fn onsets(pcm: &Path, from_ms: i64, to_ms: i64) -> Result<OnsetCurve, AppError> {
+    if to_ms <= from_ms || to_ms - from_ms > MAX_ONSET_SPAN_MS {
+        return Err(AppError::InvalidInput(format!(
+            "Onsets are read for up to {} minutes, not from {from_ms} to {to_ms} ms.",
+            MAX_ONSET_SPAN_MS / 60_000
+        )));
+    }
+    let io = |e: std::io::Error| AppError::Io(format!("{}: {e}.", pcm.display()));
+    let file = fs::File::open(pcm).map_err(io)?;
+    let total = i64::try_from(file.metadata().map_err(io)?.len() / 2).unwrap_or(i64::MAX);
+    let first = from_ms
+        .saturating_sub(ONSET_MARGIN_MS)
+        .saturating_mul(SAMPLES_PER_MS)
+        .max(0);
+    let last = to_ms
+        .saturating_add(ONSET_MARGIN_MS)
+        .saturating_mul(SAMPLES_PER_MS)
+        .min(total);
+    let empty = OnsetCurve {
+        start_ms: i32::try_from(from_ms).unwrap_or(0),
+        step_ms: HOP_MS as u32,
+        values: Vec::new(),
+    };
+    if first >= last {
+        return Ok(empty);
+    }
+    let mut reader = std::io::BufReader::new(file);
+    reader
+        .seek(SeekFrom::Start(first.unsigned_abs() * 2))
+        .map_err(io)?;
+    let mut bytes = vec![0u8; usize::try_from((last - first) * 2).unwrap_or(0)];
+    reader.read_exact(&mut bytes).map_err(io)?;
+    let samples: Vec<f64> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| f64::from(i16::from_le_bytes(*pair)) / 32768.0)
+        .collect();
+    let curve = onset_curve(&samples);
+    // Frame `k` covers samples `first + k * HOP` on, its middle half a frame later.
+    let time = |k: usize| (first + (k * HOP + FRAME / 2) as i64) / SAMPLES_PER_MS;
+    let kept: Vec<(i64, f32)> = curve
+        .iter()
+        .enumerate()
+        .map(|(k, v)| (time(k), *v as f32))
+        .filter(|(at, _)| *at >= from_ms && *at < to_ms)
+        .collect();
+    let Some((start, _)) = kept.first() else {
+        return Ok(empty);
+    };
+    Ok(OnsetCurve {
+        start_ms: i32::try_from(*start).unwrap_or(0),
+        step_ms: HOP_MS as u32,
+        values: kept.into_iter().map(|(_, v)| v).collect(),
+    })
+}
+
 // --- The job ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1235,6 +1310,64 @@ mod tests {
             peaks(&dir.join("gone.pcm"), 0, 1000, 1),
             Err(AppError::Io(_))
         ));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 3 s of silence with a burst of noise from 1.0 to 1.3 s.
+    fn burst_track(path: &Path) {
+        let mut random = Lcg(3);
+        let samples: Vec<i16> = (0..24_000)
+            .map(|i| {
+                if (8000..10_400).contains(&i) {
+                    ((random.next() - 0.5) * 20_000.0) as i16
+                } else {
+                    0
+                }
+            })
+            .collect();
+        write_pcm(path, &samples);
+    }
+
+    #[test]
+    fn onsets_are_strongest_where_a_burst_sets_in() {
+        let dir = test_dir("onsets-burst");
+        let path = dir.join("track.pcm");
+        burst_track(&path);
+        let curve = onsets(&path, 0, 3000).unwrap();
+        assert_eq!(curve.step_ms, 10);
+        // The first frame's middle lies half a frame (16 ms) in.
+        assert_eq!(curve.start_ms, 16);
+        let strongest = curve
+            .values
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| curve.start_ms + 10 * i as i32)
+            .unwrap();
+        assert!((980..=1020).contains(&strongest), "{strongest}");
+        // The same, read as a stretch around it: the margin gives the same values there.
+        let close = onsets(&path, 900, 1100).unwrap();
+        let at = |c: &OnsetCurve, ms: i32| c.values[((ms - c.start_ms) / 10) as usize];
+        assert!((at(&close, strongest) - at(&curve, strongest)).abs() < 1e-6);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn onsets_outside_the_track_are_empty_and_impossible_stretches_refused() {
+        let dir = test_dir("onsets-outside");
+        let path = dir.join("track.pcm");
+        burst_track(&path);
+        let partly = onsets(&path, -2000, 500).unwrap();
+        assert_eq!(partly.start_ms, 16);
+        let last = partly.start_ms + 10 * (partly.values.len() as i32 - 1);
+        assert!((490..500).contains(&last), "{last}");
+        assert!(onsets(&path, 5000, 6000).unwrap().values.is_empty());
+        for (from, to) in [(1000, 1000), (1000, 900), (0, MAX_ONSET_SPAN_MS + 1)] {
+            assert!(
+                matches!(onsets(&path, from, to), Err(AppError::InvalidInput(_))),
+                "{from}..{to}"
+            );
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

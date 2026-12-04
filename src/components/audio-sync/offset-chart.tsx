@@ -5,7 +5,6 @@ import { chartScale, formatClock, pointLabel, type ChartPoint } from "@/lib/audi
 import { cn } from "@/lib/utils";
 import { useWidth } from "./use-width";
 
-const HEIGHT = 120;
 const LEFT = 64;
 const RIGHT = 8;
 const TOP = 8;
@@ -24,16 +23,19 @@ function axisClock(ms: number): string {
 export function OffsetChart({
   result,
   fieldOffsetMs,
+  height,
   onPick,
 }: {
   result: AlignResult_Serialize;
   fieldOffsetMs: number | null;
+  /** In CSS pixels, axis included. */
+  height: number;
   onPick: (atMs: number) => void;
 }) {
   const [measure, width] = useWidth<HTMLDivElement>();
   const scale = chartScale(result, fieldOffsetMs);
   const plotWidth = Math.max(1, width - LEFT - RIGHT);
-  const plotHeight = HEIGHT - TOP - BOTTOM;
+  const plotHeight = height - TOP - BOTTOM;
   const x = (atMs: number) => LEFT + (atMs / scale.durationMs) * plotWidth;
   const y = (offsetMs: number) => TOP + ((scale.highMs - offsetMs) / (scale.highMs - scale.lowMs)) * plotHeight;
   const middle = (scale.lowMs + scale.highMs) / 2;
@@ -76,11 +78,11 @@ export function OffsetChart({
   return (
     <div className="flex flex-col gap-1 pb-3">
       <span className="text-xs font-medium text-muted-foreground">Offset over time</span>
-      <div ref={measure} className="w-full">
+      <div ref={measure} className="w-full" style={{ height }}>
         {width > 0 && (
           <svg
             width={width}
-            height={HEIGHT}
+            height={height}
             className="block overflow-visible text-[10px]"
             role="group"
             aria-label="Offset each measured window found, over the reference's time"
@@ -103,10 +105,10 @@ export function OffsetChart({
                 {formatOffset(Math.round(ms))}
               </text>
             ))}
-            <text x={LEFT} y={HEIGHT - 4} className="fill-muted-foreground tabular-nums">
+            <text x={LEFT} y={height - 4} className="fill-muted-foreground tabular-nums">
               0:00
             </text>
-            <text x={LEFT + plotWidth} y={HEIGHT - 4} textAnchor="end" className="fill-muted-foreground tabular-nums">
+            <text x={LEFT + plotWidth} y={height - 4} textAnchor="end" className="fill-muted-foreground tabular-nums">
               {axisClock(scale.durationMs)}
             </text>
             <g clipPath="url(#offset-chart-plot)">

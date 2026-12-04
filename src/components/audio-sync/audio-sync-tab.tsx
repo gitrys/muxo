@@ -36,7 +36,10 @@ import { messageOf, unwrap } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { FileSlot } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
-import { WaveformView } from "./waveform-view";
+import { WaveformDock } from "./waveform-dock";
+
+/** The offset chart beside the settings, in CSS pixels. */
+const CHART_HEIGHT = 280;
 
 type Loaded = { path: string; seq: number; tracks: Track_Serialize[] | null; error: string | null };
 
@@ -341,300 +344,317 @@ export function AudioSyncTab({
   const question = slots.reference === null ? "" : replaceQuestion(slots.reference);
   const warning = writeWarning(result);
 
+  const lanes =
+    result !== null && align !== null && slots.reference !== null && referenceTrack !== null && slots.other !== null && otherTrack !== null
+      ? {
+          reference: { path: slots.reference, track: referenceTrack, durationMs: result.referenceMs },
+          other: { path: slots.other, track: otherTrack, durationMs: result.otherMs },
+          seq: align.id,
+        }
+      : null;
+
   return (
-    <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable]", !active && "hidden")}>
-      <div className="flex max-w-[52rem] flex-col gap-5">
-        <header className="flex flex-col gap-1">
-          <div className="flex items-start gap-3">
-            <h2 className="min-w-0 flex-1 truncate text-xl font-bold">Audio sync</h2>
-            {back !== null && <BackButton back={back} />}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Line up an audio track from another release with a video, then add it moved by the offset. Drop files on
-            the window or choose them.
-          </p>
-          {pickError !== null && <Note text={pickError} tone="error" />}
-        </header>
-
-        <FileSlot
-          title="Reference"
-          empty="Drop a video here, or choose one. Its audio track is the one to line up with."
-          path={slots.reference}
-          loading={reference.loading}
-          error={reference.error}
-          options={reference.tracks === null ? [] : trackOptions(reference.tracks, names)}
-          track={referenceTrack}
-          next={next === "reference"}
-          disabled={writing}
-          onPick={() => void pick("reference")}
-          onTrack={(id) => slots.reference !== null && setReferenceChoice({ path: slots.reference, id })}
-        />
-        <FileSlot
-          title="Track to add"
-          empty="A video with the track, or a bare audio file (AC-3, DTS, FLAC, …)."
-          path={slots.other}
-          loading={other.loading}
-          error={other.error}
-          options={other.tracks === null ? [] : trackOptions(other.tracks, names)}
-          track={otherTrack}
-          next={next === "other"}
-          disabled={writing}
-          onPick={() => void pick("other")}
-          onTrack={(id) => slots.other !== null && setOtherChoice({ path: slots.other, id })}
-        />
-
-        <div className="flex flex-col gap-1.5">
-          <div className="flex min-h-8 flex-wrap items-center gap-3">
-            <Button size="sm" disabled={measureOff !== null} onClick={() => void measure()}>
-              <AudioWaveform aria-hidden />
-              {alignPhase !== null && alignPhase.phase !== "running" ? "Measure again" : "Measure offset"}
-            </Button>
-            {alignPhase !== null && alignPhase.phase !== "succeeded" && (
-              <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, setAlignError)} />
-            )}
-          </div>
-          {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
-          {alignError !== null && <Note text={alignError} tone="error" />}
-        </div>
-
-        {result !== null && summary !== null && (
-          <SettingsSection title="Result">
-            <div className="flex items-start gap-2.5 py-3">
-              {summary.tone === "success" ? (
-                <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
-              ) : (
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-              )}
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className={cn("text-sm font-semibold", summary.tone === "success" ? "text-success" : "text-warning")}>
-                  {summary.title}
-                </span>
-                <span className="text-xs text-muted-foreground">{summary.detail}</span>
+    // The settings and the offset chart scroll above; the waveform dock stays at the bottom (D143).
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !active && "hidden")}>
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable]">
+        <div className="grid grid-cols-1 items-start gap-x-8 gap-y-5 @min-[70rem]:grid-cols-[36rem_minmax(0,1fr)]">
+          <div className="flex min-w-0 max-w-[52rem] flex-col gap-5">
+            <header className="flex flex-col gap-1">
+              <div className="flex items-start gap-3">
+                <h2 className="min-w-0 flex-1 truncate text-xl font-bold">Audio sync</h2>
+                {back !== null && <BackButton back={back} />}
               </div>
-            </div>
-            <OffsetChart
-              result={result}
-              fieldOffsetMs={offsetMs}
-              onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
-            />
-          </SettingsSection>
-        )}
+              <p className="text-sm text-muted-foreground">
+                Line up an audio track from another release with a video, then add it moved by the offset. Drop files on
+                the window or choose them.
+              </p>
+              {pickError !== null && <Note text={pickError} tone="error" />}
+            </header>
 
-        {result !== null &&
-          view !== null &&
-          align !== null &&
-          slots.reference !== null &&
-          referenceTrack !== null &&
-          slots.other !== null &&
-          otherTrack !== null && (
-            <SettingsSection title="Tracks">
-              <WaveformView
-                reference={{ path: slots.reference, track: referenceTrack, durationMs: result.referenceMs }}
-                other={{ path: slots.other, track: otherTrack, durationMs: result.otherMs }}
-                seq={align.id}
-                points={result.points}
-                offsetMs={offsetMs ?? result.offsetMs}
-                view={view}
-                tempo={result.verdict === "tempo"}
-                disabled={writing}
-                onView={showView}
-                onOffset={(ms) => typeOffset(String(ms))}
-                onRemeasure={measureOff === null ? () => void measure() : null}
-              />
-            </SettingsSection>
-          )}
-        {result === null && alignPhase === null && measureOff === null && (
-          <Note text="Measure the offset to see both tracks as waveforms." tone="muted" />
-        )}
+            <FileSlot
+              title="Reference"
+              empty="Drop a video here, or choose one. Its audio track is the one to line up with."
+              path={slots.reference}
+              loading={reference.loading}
+              error={reference.error}
+              options={reference.tracks === null ? [] : trackOptions(reference.tracks, names)}
+              track={referenceTrack}
+              next={next === "reference"}
+              disabled={writing}
+              onPick={() => void pick("reference")}
+              onTrack={(id) => slots.reference !== null && setReferenceChoice({ path: slots.reference, id })}
+            />
+            <FileSlot
+              title="Track to add"
+              empty="A video with the track, or a bare audio file (AC-3, DTS, FLAC, …)."
+              path={slots.other}
+              loading={other.loading}
+              error={other.error}
+              options={other.tracks === null ? [] : trackOptions(other.tracks, names)}
+              track={otherTrack}
+              next={next === "other"}
+              disabled={writing}
+              onPick={() => void pick("other")}
+              onTrack={(id) => slots.other !== null && setOtherChoice({ path: slots.other, id })}
+            />
 
-        <SettingsSection title="New track">
-          <SettingRow
-            name="Offset"
-            stacked
-            hint="In milliseconds. Positive delays the added track; negative starts it earlier and cuts off what would come before the start."
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                type="text"
-                inputMode="numeric"
-                aria-label="Offset in milliseconds"
-                aria-invalid={offsetMs === null || undefined}
-                className={cn(FIELD, "w-28 text-right tabular-nums", offsetMs === null && "border-destructive")}
-                disabled={writing}
-                value={offsetShown}
-                onChange={(event) => typeOffset(event.target.value)}
-              />
-              <span className="mr-2 text-xs text-muted-foreground">ms</span>
-              {[-100, -10, 10, 100].map((step) => (
-                <Button
-                  key={step}
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2 text-xs tabular-nums"
-                  disabled={writing}
-                  aria-label={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`}
-                  onClick={() => nudge(step)}
-                >
-                  {step > 0 ? `+${step}` : `−${Math.abs(step)}`}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex min-h-8 flex-wrap items-center gap-3">
+                <Button size="sm" disabled={measureOff !== null} onClick={() => void measure()}>
+                  <AudioWaveform aria-hidden />
+                  {alignPhase !== null && alignPhase.phase !== "running" ? "Measure again" : "Measure offset"}
                 </Button>
-              ))}
-              {measured !== null && offsetMs !== measured && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  disabled={writing}
-                  onClick={() => setOffset({ text: String(measured), edited: false })}
-                >
-                  Use measured ({formatOffset(measured)})
-                </Button>
-              )}
-            </div>
-            {offsetMs === null && <Note text="Enter whole milliseconds, e.g. -1250 or 480." tone="error" />}
-          </SettingRow>
-          <SettingRow name="Language" hint="Empty keeps the track's own.">
-            <input
-              type="text"
-              spellCheck={false}
-              aria-label="Language of the new track"
-              placeholder="de, en, pt-BR"
-              maxLength={35}
-              className={cn(FIELD, "w-32 font-mono")}
-              disabled={writing}
-              value={language}
-              onChange={(event) => typeField({ language: event.target.value })}
-            />
-          </SettingRow>
-          <SettingRow name="Name" hint="Empty keeps the track's own.">
-            <input
-              type="text"
-              aria-label="Name of the new track"
-              maxLength={200}
-              className={cn(FIELD, "w-64")}
-              disabled={writing}
-              value={name}
-              onChange={(event) => typeField({ name: event.target.value })}
-            />
-          </SettingRow>
-          <SettingRow
-            name="Save as"
-            stacked
-            hint={
-              slots.reference === null
-                ? "Choose the reference first."
-                : targetText(shownTarget, folder, slots.reference, outputDir)
-            }
-          >
-            <SegmentedControl
-              label="Save as"
-              value={shownTarget}
-              disabled={writing}
-              options={[
-                { value: "newFile", label: "New file" },
-                {
-                  value: "replaceSource",
-                  label: "Replace source",
-                  disabled: notReplaceable !== null,
-                  title: notReplaceable ?? undefined,
-                },
-              ]}
-              onChange={(value) => {
-                setTarget(value);
-                setAsking(false);
-              }}
-            />
-            {shownTarget === "newFile" && (
-              <div className="flex flex-wrap items-center gap-2">
-                <SegmentedControl<FolderChoice>
-                  label="Folder of the new file"
-                  // A chosen folder shows as chosen only once there is one.
-                  value={folder?.kind ?? "chosen"}
-                  disabled={writing}
-                  options={[
-                    {
-                      value: "outputFolder",
-                      label: "Output folder",
-                      disabled: outputDir === null,
-                      title: outputDir === null ? "No output folder is set in Settings" : outputDir,
-                    },
-                    { value: "besideReference", label: "Beside the reference" },
-                    { value: "chosen", label: "Other folder…" },
-                  ]}
-                  onChange={(value) => {
-                    if (value === "chosen" && chosenFolder === null) void pickFolder();
-                    else setFolderChoice(value);
-                  }}
-                />
-                {folderChoice === "chosen" && (
-                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={writing} onClick={() => void pickFolder()}>
-                    <FolderOpen aria-hidden />
-                    Choose…
-                  </Button>
+                {alignPhase !== null && alignPhase.phase !== "succeeded" && (
+                  <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, setAlignError)} />
                 )}
               </div>
-            )}
-          </SettingRow>
-        </SettingsSection>
+              {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
+              {alignError !== null && <Note text={alignError} tone="error" />}
+            </div>
 
-        <div className="flex flex-col gap-1.5 pb-4">
-          <div className="flex min-h-8 flex-wrap items-center gap-3">
-            {askingNow ? (
-              <span
-                role="group"
-                aria-label={question}
-                className="flex shrink-0 items-center gap-2"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.stopPropagation();
-                    setAsking(false);
-                  }
-                }}
+            <SettingsSection title="Result">
+              {result !== null && summary !== null ? (
+                <div className="flex min-h-16 items-start gap-2.5 py-3">
+                  {summary.tone === "success" ? (
+                    <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+                  ) : (
+                    <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                  )}
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className={cn("text-sm font-semibold", summary.tone === "success" ? "text-success" : "text-warning")}>
+                      {summary.title}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{summary.detail}</span>
+                  </div>
+                </div>
+              ) : (
+                <p className="flex min-h-16 items-center py-3 text-xs text-muted-foreground">
+                  No measurement yet. Measure the offset to see how the tracks line up.
+                </p>
+              )}
+            </SettingsSection>
+
+            <SettingsSection title="New track">
+              <SettingRow
+                name="Offset"
+                stacked
+                hint="In milliseconds. Positive delays the added track; negative starts it earlier and cuts off what would come before the start."
               >
-                <span className="text-xs text-muted-foreground">{question}</span>
-                <Button
-                  size="sm"
-                  autoFocus
-                  onClick={() => {
-                    setAsking(false);
-                    void add();
-                  }}
-                >
-                  Replace
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-                  Cancel
-                </Button>
-              </span>
-            ) : (
-              <Button
-                size="sm"
-                disabled={writeOff !== null}
-                onClick={() => (shownTarget === "replaceSource" ? setAsking(true) : void add())}
-              >
-                <Plus aria-hidden />
-                Add track
-              </Button>
-            )}
-            {mergePhase !== null && (
-              <JobLine
-                phase={mergePhase}
-                onCancel={() => merge !== null && cancel(merge.id, setMergeError)}
-                done={
-                  merge !== null && (
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => reveal(merge.id)}>
-                      <FolderOpen aria-hidden />
-                      Show in folder
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Offset in milliseconds"
+                    aria-invalid={offsetMs === null || undefined}
+                    className={cn(FIELD, "w-28 text-right tabular-nums", offsetMs === null && "border-destructive")}
+                    disabled={writing}
+                    value={offsetShown}
+                    onChange={(event) => typeOffset(event.target.value)}
+                  />
+                  <span className="mr-2 text-xs text-muted-foreground">ms</span>
+                  {[-100, -10, 10, 100].map((step) => (
+                    <Button
+                      key={step}
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-xs tabular-nums"
+                      disabled={writing}
+                      aria-label={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`}
+                      onClick={() => nudge(step)}
+                    >
+                      {step > 0 ? `+${step}` : `−${Math.abs(step)}`}
                     </Button>
-                  )
+                  ))}
+                  {measured !== null && offsetMs !== measured && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs"
+                      disabled={writing}
+                      onClick={() => setOffset({ text: String(measured), edited: false })}
+                    >
+                      Use measured ({formatOffset(measured)})
+                    </Button>
+                  )}
+                </div>
+                {offsetMs === null && <Note text="Enter whole milliseconds, e.g. -1250 or 480." tone="error" />}
+              </SettingRow>
+              <SettingRow name="Language" hint="Empty keeps the track's own.">
+                <input
+                  type="text"
+                  spellCheck={false}
+                  aria-label="Language of the new track"
+                  placeholder="de, en, pt-BR"
+                  maxLength={35}
+                  className={cn(FIELD, "w-32 font-mono")}
+                  disabled={writing}
+                  value={language}
+                  onChange={(event) => typeField({ language: event.target.value })}
+                />
+              </SettingRow>
+              <SettingRow name="Name" hint="Empty keeps the track's own.">
+                <input
+                  type="text"
+                  aria-label="Name of the new track"
+                  maxLength={200}
+                  className={cn(FIELD, "w-64")}
+                  disabled={writing}
+                  value={name}
+                  onChange={(event) => typeField({ name: event.target.value })}
+                />
+              </SettingRow>
+              <SettingRow
+                name="Save as"
+                stacked
+                hint={
+                  slots.reference === null
+                    ? "Choose the reference first."
+                    : targetText(shownTarget, folder, slots.reference, outputDir)
                 }
+              >
+                <SegmentedControl
+                  label="Save as"
+                  value={shownTarget}
+                  disabled={writing}
+                  options={[
+                    { value: "newFile", label: "New file" },
+                    {
+                      value: "replaceSource",
+                      label: "Replace source",
+                      disabled: notReplaceable !== null,
+                      title: notReplaceable ?? undefined,
+                    },
+                  ]}
+                  onChange={(value) => {
+                    setTarget(value);
+                    setAsking(false);
+                  }}
+                />
+                {shownTarget === "newFile" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SegmentedControl<FolderChoice>
+                      label="Folder of the new file"
+                      // A chosen folder shows as chosen only once there is one.
+                      value={folder?.kind ?? "chosen"}
+                      disabled={writing}
+                      options={[
+                        {
+                          value: "outputFolder",
+                          label: "Output folder",
+                          disabled: outputDir === null,
+                          title: outputDir === null ? "No output folder is set in Settings" : outputDir,
+                        },
+                        { value: "besideReference", label: "Beside the reference" },
+                        { value: "chosen", label: "Other folder…" },
+                      ]}
+                      onChange={(value) => {
+                        if (value === "chosen" && chosenFolder === null) void pickFolder();
+                        else setFolderChoice(value);
+                      }}
+                    />
+                    {folderChoice === "chosen" && (
+                      <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={writing} onClick={() => void pickFolder()}>
+                        <FolderOpen aria-hidden />
+                        Choose…
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </SettingRow>
+            </SettingsSection>
+
+            <div className="flex flex-col gap-1.5 pb-4">
+              <div className="flex min-h-8 flex-wrap items-center gap-3">
+                {askingNow ? (
+                  <span
+                    role="group"
+                    aria-label={question}
+                    className="flex shrink-0 items-center gap-2"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.stopPropagation();
+                        setAsking(false);
+                      }
+                    }}
+                  >
+                    <span className="text-xs text-muted-foreground">{question}</span>
+                    <Button
+                      size="sm"
+                      autoFocus
+                      onClick={() => {
+                        setAsking(false);
+                        void add();
+                      }}
+                    >
+                      Replace
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+                      Cancel
+                    </Button>
+                  </span>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={writeOff !== null}
+                    onClick={() => (shownTarget === "replaceSource" ? setAsking(true) : void add())}
+                  >
+                    <Plus aria-hidden />
+                    Add track
+                  </Button>
+                )}
+                {mergePhase !== null && (
+                  <JobLine
+                    phase={mergePhase}
+                    onCancel={() => merge !== null && cancel(merge.id, setMergeError)}
+                    done={
+                      merge !== null && (
+                        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => reveal(merge.id)}>
+                          <FolderOpen aria-hidden />
+                          Show in folder
+                        </Button>
+                      )
+                    }
+                  />
+                )}
+              </div>
+              {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}
+              {warning !== null && <Note text={warning} tone="warning" />}
+              {mergeError !== null && <Note text={mergeError} tone="error" />}
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
+            {result !== null ? (
+              <OffsetChart
+                result={result}
+                fieldOffsetMs={offsetMs}
+                height={CHART_HEIGHT}
+                onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
               />
+            ) : (
+              <div className="flex flex-col gap-1 pb-3">
+                <span className="text-xs font-medium text-muted-foreground">Offset over time</span>
+                <div
+                  className="flex items-center justify-center rounded-sm border border-dashed px-4 text-center text-sm text-muted-foreground"
+                  style={{ height: CHART_HEIGHT }}
+                >
+                  The offset each measured window finds appears here.
+                </div>
+              </div>
             )}
           </div>
-          {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}
-          {warning !== null && <Note text={warning} tone="warning" />}
-          {mergeError !== null && <Note text={mergeError} tone="error" />}
         </div>
       </div>
+
+      <WaveformDock
+        lanes={lanes}
+        view={view}
+        offsetMs={offsetMs ?? result?.offsetMs ?? 0}
+        disabled={writing}
+        onView={showView}
+        onOffset={(ms) => typeOffset(String(ms))}
+        onRemeasure={measureOff === null ? () => void measure() : null}
+      />
     </div>
   );
 }
