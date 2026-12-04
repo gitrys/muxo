@@ -4,7 +4,7 @@ import { AudioWaveform, CircleAlert, CircleCheck, LoaderCircle, Plus, TriangleAl
 import { commands, type Job_Serialize, type MergeTarget, type Track_Serialize } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { useLanguageNames } from "@/components/original-language-picker";
-import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "@/components/settings/settings-form";
+import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import {
   alignResultOf,
@@ -156,7 +156,6 @@ export function AudioSyncTab({
   const [offset, setOffset] = useState({ text: "0", edited: false });
   /** Language and name as typed, for the track they were typed for. */
   const [fields, setFields] = useState<{ key: string; language: string; name: string } | null>(null);
-  const [makeDefault, setMakeDefault] = useState(true);
   const [target, setTarget] = useState<MergeTarget>("newFile");
   const [asking, setAsking] = useState(false);
   const [handledDrop, setHandledDrop] = useState<number | null>(null);
@@ -274,7 +273,6 @@ export function AudioSyncTab({
       offsetMs,
       language: keptIfEmpty(language),
       name: keptIfEmpty(name),
-      makeDefault,
       target: shownTarget,
     };
     try {
@@ -433,9 +431,6 @@ export function AudioSyncTab({
               value={name}
               onChange={(event) => typeField({ name: event.target.value })}
             />
-          </SettingRow>
-          <SettingRow name="Default track" hint="The reference's other audio tracks lose the flag.">
-            <Switch checked={makeDefault} label="Make it the default audio track" disabled={writing} onChange={setMakeDefault} />
           </SettingRow>
           <SettingRow
             name="Save as"

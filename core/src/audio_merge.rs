@@ -49,8 +49,6 @@ pub struct MergeRequest {
     pub language: Option<String>,
     /// `None` keeps the track's own name.
     pub name: Option<String>,
-    /// The new track becomes the default audio track, the reference's others lose the flag.
-    pub make_default: bool,
     pub target: MergeTarget,
 }
 
@@ -118,8 +116,10 @@ fn track_order(reference_tracks: &[Track], other_track: u32) -> String {
 }
 
 /// mkvmerge's arguments: everything of the reference as it is, then only `other_track` of the
-/// other file, moved, with its language, name and default flag, after the reference's audio
-/// tracks.
+/// other file, moved, with its language and name, after the reference's audio tracks. The new
+/// track is never the default: the reference keeps its flags, and which track is the default is
+/// for the rules of Main to decide (D142 addendum). Without the flag set, mkvmerge would take it
+/// from the other file, and a track that is the default there would make a second default.
 pub fn arguments(
     request: &MergeRequest,
     language: Option<&LanguageTag>,
@@ -133,15 +133,6 @@ pub fn arguments(
         "--track-order".into(),
         track_order(reference_tracks, request.other_track).into(),
     ];
-    if request.make_default {
-        for track in reference_tracks
-            .iter()
-            .filter(|t| t.kind == TrackKind::Audio && t.flags.default)
-        {
-            args.push("--default-track-flag".into());
-            args.push(format!("{}:0", track.id).into());
-        }
-    }
     args.push(request.reference.clone().into());
     let id = request.other_track;
     for option in [
@@ -166,10 +157,8 @@ pub fn arguments(
         args.push("--track-name".into());
         args.push(format!("{id}:{name}").into());
     }
-    if request.make_default {
-        args.push("--default-track-flag".into());
-        args.push(format!("{id}:1").into());
-    }
+    args.push("--default-track-flag".into());
+    args.push(format!("{id}:0").into());
     args.push(request.other.clone().into());
     args
 }
@@ -650,7 +639,6 @@ mod tests {
             offset_ms: -1250,
             language: Some("ger".to_owned()),
             name: Some("Deutsch".to_owned()),
-            make_default: true,
             target: MergeTarget::NewFile,
         }
     }
@@ -662,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn the_track_is_moved_named_and_made_the_default() {
+    fn the_track_is_moved_and_named_and_the_reference_keeps_its_default() {
         let reference = [
             track(0, TrackKind::Video, true),
             track(1, TrackKind::Audio, true),
@@ -683,8 +671,6 @@ mod tests {
                 "out.mkv",
                 "--track-order",
                 "0:0,0:1,0:2,1:0",
-                "--default-track-flag",
-                "1:0",
                 "ref.mkv",
                 "--no-video",
                 "--no-subtitles",
@@ -701,7 +687,7 @@ mod tests {
                 "--track-name",
                 "0:Deutsch",
                 "--default-track-flag",
-                "0:1",
+                "0:0",
                 "dub.ac3",
             ]
         );
@@ -712,7 +698,6 @@ mod tests {
         let request = MergeRequest {
             language: None,
             name: None,
-            make_default: false,
             other_track: 2,
             offset_ms: 480,
             ..request()
@@ -742,6 +727,8 @@ mod tests {
                 "2",
                 "--sync",
                 "2:480",
+                "--default-track-flag",
+                "2:0",
                 "dub.ac3",
             ]
         );

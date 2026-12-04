@@ -2291,8 +2291,6 @@ export type MergeRequest_Deserialize = {
 	language?: string | null,
 	/**  `None` keeps the track's own name. */
 	name?: string | null,
-	/**  The new track becomes the default audio track, the reference's others lose the flag. */
-	makeDefault: boolean,
 	target: MergeTarget,
 };
 
@@ -2311,8 +2309,6 @@ export type MergeRequest_Serialize = {
 	language: string | null,
 	/**  `None` keeps the track's own name. */
 	name: string | null,
-	/**  The new track becomes the default audio track, the reference's others lose the flag. */
-	makeDefault: boolean,
 	target: MergeTarget,
 };
 

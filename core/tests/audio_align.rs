@@ -192,7 +192,6 @@ fn request(
         offset_ms,
         language: Some("ger".to_owned()),
         name: Some("Deutsch".to_owned()),
-        make_default: true,
         target,
     }
 }
@@ -242,14 +241,16 @@ fn merged_lines_up(other: &str, other_track: u32, offset_ms: i32, name: &str) {
     let written = mkvmerge::identify(&mkvmerge, &outcome.output).unwrap();
     assert_eq!(written.len(), 3);
     assert!(
-        !written[1].flags.default,
-        "the reference's audio is no longer the default"
+        written[1].flags.default,
+        "the reference's audio stays the default"
     );
     let added = &written[2];
     assert_eq!(added.kind, TrackKind::Audio);
     assert_eq!(added.language_ietf.as_deref(), Some("de"));
     assert_eq!(added.name.as_deref(), Some("Deutsch"));
-    assert!(added.flags.default);
+    // Not the default, even where it was one in its own file (dub-delayed.mkv): the rules of
+    // Main decide that (D142 addendum).
+    assert!(!added.flags.default, "the added track is no default");
     // Only the partial file's name changed: nothing else is left in the folder.
     assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
 
