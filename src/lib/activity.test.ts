@@ -64,6 +64,19 @@ describe("activities", () => {
     const [silero] = activities(view({ activities: [activity("silero", { queued: true })] }));
     expect(silero).toMatchObject({ key: "silero", label: "Setting up silero", detail: "Waiting…" });
   });
+
+  it("names lining up and adding audio by count (D141)", () => {
+    const [align, merge] = activities(
+      view({
+        activities: [
+          activity("audioAlign", { title: "Line up dub.mkv with film.mkv", message: "Decoding the other track… 40 %", progress: 0.56 }),
+          activity("audioMerge", { count: 2, title: "Add audio to film.mkv", queued: true, cancel: [3, 2] }),
+        ],
+      }),
+    );
+    expect(align).toMatchObject({ key: "audioAlign", label: "Lining up audio", detail: "Decoding the other track… 40 %", progress: 0.56 });
+    expect(merge).toMatchObject({ key: "audioMerge", label: "Adding 2 audio tracks", detail: "Waiting…", cancel: [3, 2] });
+  });
 });
 
 describe("notices of stopped work", () => {

@@ -1,0 +1,454 @@
+//! Lining up two audio tracks and adding one to the other (D141) for real, with the files in
+//! tests/fixtures/align/: a soundtrack of noise bursts shared by all of them, moved by a known
+//! amount, under a "dialogue" of their own. Needs ffmpeg, ffprobe and mkvmerge (tools/, PATH or
+//! MUXO_FFMPEG / MUXO_FFPROBE / MUXO_MKVMERGE).
+
+// Helpers outside #[test] functions fail the test by panicking too (D20).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use muxo_core::AppError;
+use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict};
+use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget};
+use muxo_core::mkvmerge::{self, TrackKind};
+use muxo_core::tools::{self, ToolLocator};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn fixture(name: &str) -> String {
+    repo_root()
+        .join("tests/fixtures/align")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn locator() -> ToolLocator {
+    let locator = ToolLocator::new(vec![repo_root()]);
+    for tool in [&tools::FFMPEG, &tools::FFPROBE, &mkvmerge::TOOL] {
+        locator.find(tool).unwrap_or_else(|e| {
+            panic!("{e} These tests need ffmpeg, ffprobe and mkvmerge in tools/ or on PATH.")
+        });
+    }
+    locator
+}
+
+/// Lines up `other_track` of `other` with the English track (1) of the reference.
+fn measure(
+    cache: &Path,
+    reference: &str,
+    reference_track: u32,
+    other: &str,
+    other_track: u32,
+) -> AlignResult {
+    audio_align::align(
+        &AlignParams {
+            reference: reference.to_owned(),
+            reference_track,
+            other: other.to_owned(),
+            other_track,
+        },
+        cache,
+        &locator(),
+        None,
+        &|_, _| {},
+    )
+    .unwrap()
+}
+
+fn assert_near(found: i32, expected: i32, tolerance: i32) {
+    assert!(
+        (found - expected).abs() <= tolerance,
+        "found {found} ms, expected {expected} ± {tolerance} ms"
+    );
+}
+
+#[test]
+fn a_dub_that_starts_later_is_moved_earlier() {
+    let temp = TempDir::new("align-delayed");
+    let result = measure(
+        &temp.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("dub-delayed.mkv"),
+        1,
+    );
+    assert_eq!(result.verdict, AlignVerdict::Constant, "{result:?}");
+    assert_near(result.offset_ms, -1250, 20);
+    assert!(
+        (44_000..=45_100).contains(&result.reference_ms),
+        "{}",
+        result.reference_ms
+    );
+    assert!(result.points.iter().filter(|p| p.used).count() >= 4);
+}
+
+#[test]
+fn a_bare_audio_file_that_starts_earlier_is_delayed() {
+    let temp = TempDir::new("align-early");
+    let result = measure(
+        &temp.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("dub-early.ac3"),
+        0,
+    );
+    assert_eq!(result.verdict, AlignVerdict::Constant, "{result:?}");
+    assert_near(result.offset_ms, 480, 20);
+}
+
+#[test]
+fn a_pal_dub_runs_at_another_speed() {
+    let temp = TempDir::new("align-pal");
+    let result = measure(
+        &temp.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("dub-pal.mkv"),
+        1,
+    );
+    assert_eq!(result.verdict, AlignVerdict::Tempo, "{result:?}");
+    assert_eq!(result.frame_rates, Some((25.0, 23.976)));
+    // 0.8 s later at PAL speed: 0.834 s once stretched to the reference's speed.
+    assert_near(result.offset_ms, -834, 25);
+}
+
+#[test]
+fn unrelated_sound_is_unsure() {
+    let temp = TempDir::new("align-unrelated");
+    let result = measure(
+        &temp.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("unrelated.mka"),
+        0,
+    );
+    assert_eq!(result.verdict, AlignVerdict::Unsure, "{result:?}");
+}
+
+#[test]
+fn decoded_tracks_are_kept_and_used_again() {
+    let temp = TempDir::new("align-kept");
+    let first = measure(
+        &temp.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("dub-delayed.mkv"),
+        1,
+    );
+    let kept: Vec<_> = fs::read_dir(&temp.0)
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    // 45 s of mono 16-bit at 8 kHz.
+    for entry in &kept {
+        let len = entry.metadata().unwrap().len();
+        assert!((700_000..=730_000).contains(&len), "{len}");
+    }
+    let second = measure(
+        &temp.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("dub-delayed.mkv"),
+        1,
+    );
+    assert_eq!(first, second);
+}
+
+fn request(
+    other: &str,
+    other_track: u32,
+    offset_ms: i32,
+    reference: &str,
+    target: MergeTarget,
+) -> MergeRequest {
+    MergeRequest {
+        reference: reference.to_owned(),
+        other: other.to_owned(),
+        other_track,
+        offset_ms,
+        language: Some("ger".to_owned()),
+        name: Some("Deutsch".to_owned()),
+        make_default: true,
+        target,
+    }
+}
+
+fn params(request: MergeRequest, output_dir: &Path) -> MergeParams {
+    MergeParams {
+        request,
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        tag: "test".to_owned(),
+    }
+}
+
+fn no_trash(path: &Path) -> Result<(), String> {
+    panic!(
+        "{} went to the Recycle Bin, but nothing should",
+        path.display()
+    )
+}
+
+/// Writes the merge, then checks it: the tracks and, lined up again, the added track against the
+/// reference's: 0 when `--sync` moved it as measured.
+fn merged_lines_up(other: &str, other_track: u32, offset_ms: i32, name: &str) {
+    let temp = TempDir::new(name);
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            other,
+            other_track,
+            offset_ms,
+            &fixture("reference.mkv"),
+            MergeTarget::NewFile,
+        ),
+        &temp.0,
+    );
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome.output, temp.0.join("reference.mkv"));
+    assert_eq!(outcome.kept_original, None);
+    let written = mkvmerge::identify(&mkvmerge, &outcome.output).unwrap();
+    assert_eq!(written.len(), 3);
+    assert!(
+        !written[1].flags.default,
+        "the reference's audio is no longer the default"
+    );
+    let added = &written[2];
+    assert_eq!(added.kind, TrackKind::Audio);
+    assert_eq!(added.language_ietf.as_deref(), Some("de"));
+    assert_eq!(added.name.as_deref(), Some("Deutsch"));
+    assert!(added.flags.default);
+    // Only the partial file's name changed: nothing else is left in the folder.
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+
+    let cache = TempDir::new(&format!("{name}-cache"));
+    let output = outcome.output.to_string_lossy().into_owned();
+    let again = measure(&cache.0, &output, 1, &output, 2);
+    assert_eq!(again.verdict, AlignVerdict::Constant, "{again:?}");
+    assert_near(again.offset_ms, 0, 20);
+}
+
+#[test]
+fn a_track_moved_earlier_lines_up_in_the_new_file() {
+    merged_lines_up(&fixture("dub-delayed.mkv"), 1, -1250, "merge-earlier");
+}
+
+#[test]
+fn a_track_from_a_bare_file_moved_later_lines_up_in_the_new_file() {
+    merged_lines_up(&fixture("dub-early.ac3"), 0, 480, "merge-later");
+}
+
+#[test]
+fn replacing_the_source_puts_the_original_into_the_recycle_bin() {
+    let temp = TempDir::new("merge-replace");
+    let reference = temp.0.join("Film.mkv");
+    fs::copy(fixture("reference.mkv"), &reference).unwrap();
+    let bin = temp.0.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let trash = |path: &Path| -> Result<(), String> {
+        fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+    };
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-delayed.mkv"),
+            1,
+            -1250,
+            &reference.to_string_lossy(),
+            MergeTarget::ReplaceSource,
+        ),
+        &temp.0,
+    );
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &trash,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome.output, reference);
+    assert_eq!(outcome.kept_original, None);
+    assert_eq!(mkvmerge::identify(&mkvmerge, &reference).unwrap().len(), 3);
+    let binned: Vec<String> = fs::read_dir(&bin)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(binned, ["Film.muxo-test.original.mkv"]);
+    assert_eq!(
+        fs::read(bin.join(&binned[0])).unwrap(),
+        fs::read(fixture("reference.mkv")).unwrap()
+    );
+    // Only the file and the bin are left.
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 2);
+}
+
+#[test]
+fn an_original_the_recycle_bin_refuses_stays_beside_the_file() {
+    let temp = TempDir::new("merge-replace-kept");
+    let reference = temp.0.join("Film.mkv");
+    fs::copy(fixture("reference.mkv"), &reference).unwrap();
+    let refuse = |_: &Path| -> Result<(), String> { Err("no Recycle Bin here".to_owned()) };
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-early.ac3"),
+            0,
+            480,
+            &reference.to_string_lossy(),
+            MergeTarget::ReplaceSource,
+        ),
+        &temp.0,
+    );
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &refuse,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    let original = temp.0.join("Film.muxo-test.original.mkv");
+    assert_eq!(outcome.kept_original.as_deref(), Some(original.as_path()));
+    assert_eq!(
+        fs::read(&original).unwrap(),
+        fs::read(fixture("reference.mkv")).unwrap()
+    );
+    assert_eq!(mkvmerge::identify(&mkvmerge, &reference).unwrap().len(), 3);
+}
+
+#[test]
+fn a_cancelled_merge_leaves_nothing_behind() {
+    let temp = TempDir::new("merge-cancel");
+    let reference = temp.0.join("Film.mkv");
+    fs::copy(fixture("reference.mkv"), &reference).unwrap();
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-delayed.mkv"),
+            1,
+            -1250,
+            &reference.to_string_lossy(),
+            MergeTarget::ReplaceSource,
+        ),
+        &temp.0,
+    );
+    let cancel = AtomicBool::new(true);
+    let result = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+        },
+        Some(&cancel),
+        |_| {},
+    );
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+    assert_eq!(
+        fs::read(&reference).unwrap(),
+        fs::read(fixture("reference.mkv")).unwrap()
+    );
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_video_track_is_not_taken_as_audio() {
+    let temp = TempDir::new("merge-video-track");
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-delayed.mkv"),
+            0,
+            0,
+            &fixture("reference.mkv"),
+            MergeTarget::NewFile,
+        ),
+        &temp.0,
+    );
+    let result = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+        },
+        None,
+        |_| {},
+    );
+    assert!(
+        matches!(&result, Err(AppError::InvalidInput(m)) if m.contains("not an audio track")),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+}
+
+#[test]
+fn only_an_mkv_is_replaced() {
+    let temp = TempDir::new("merge-replace-mp4");
+    let mp4 = temp.0.join("sample.mp4");
+    fs::copy(
+        repo_root().join("tests/fixtures/edge/formats/sample.mp4"),
+        &mp4,
+    )
+    .unwrap();
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-early.ac3"),
+            0,
+            0,
+            &mp4.to_string_lossy(),
+            MergeTarget::ReplaceSource,
+        ),
+        &temp.0,
+    );
+    let result = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+        },
+        None,
+        |_| {},
+    );
+    assert!(
+        matches!(result, Err(AppError::InvalidInput(_))),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+}

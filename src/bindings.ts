@@ -259,6 +259,21 @@ export const commands = {
 	 */
 	processSubtitles: (requests: ProcessRequest_Deserialize[], options?: InvokeOptions) => typedError<ProcessQueued_Serialize[], AppError>(__TAURI_INVOKE("process_subtitles", { requests }, options)),
 	/**
+	 *  The tracks of a file for the Audio Sync tab (D141): a video, or a bare audio file, which is
+	 *  not listed in the library and is read directly.
+	 */
+	audioTracks: (path: string, options?: InvokeOptions) => typedError<Track_Serialize[], AppError>(__TAURI_INVOKE("audio_tracks", { path }, options)),
+	/**
+	 *  Lines up audio track `other_track` of `other` with `reference_track` of `reference` (D141),
+	 *  as a job; returns its id. Its outcome carries the offset, the speed and the windows found.
+	 */
+	startAudioAlign: (reference: string, referenceTrack: number, other: string, otherTrack: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_align", { reference, referenceTrack, other, otherTrack }, options)),
+	/**
+	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
+	 *  goes into the output folder of the settings, else beside the reference.
+	 */
+	startAudioMerge: (request: MergeRequest_Deserialize, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_merge", { request }, options)),
+	/**
 	 *  "Stop" of the Subtitles tab (D74): cancels the waiting processing jobs and the running one;
 	 *  returns how many. A step that already replaced the copy stays done.
 	 */
@@ -635,7 +650,7 @@ export const FILM_PLACEHOLDERS = ["title","year","original_title","source_name"]
 
 export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
 
-export const JOB_KINDS = {"analysis":"analyze-files","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+export const JOB_KINDS = {"analysis":"analyze-files","audioAlign":"audio-align","audioMerge":"audio-merge","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
 export const NEW_SERVER = {"address":"","broadcast":"255.255.255.255","checkPort":22,"mac":"","name":"","sshPort":22,"sshUser":"","suspendVia":"polkit","wolPort":9} as const;
 
@@ -664,7 +679,11 @@ export type ActivityKind = "analysis" | "tmdb" |
 /**  Subtitles saved as SRT (D65), all as one part. */
 "subtitles" | 
 /**  Subtitles synced to the audio (D68), all as one part. */
-"sync" | "silero";
+"sync" | "silero" | 
+/**  Audio tracks lined up (D141). */
+"audioAlign" | 
+/**  Audio tracks added to files (D141). */
+"audioMerge";
 
 /**  One kind of work running now. */
 export type Activity_Deserialize = {
@@ -755,6 +774,67 @@ export type AddedSubtitle = {
 
 /**  What the PC does when all jobs are done after a remux or Quick-Edit (D134). */
 export type AfterJobs = "nothing" | "shutDown" | "hibernate" | "sleep";
+
+/**  One window of the reference and where it was found. */
+export type AlignPoint = {
+	/**  The middle of the window in the reference. */
+	atMs: number,
+	/**  How far the second track has to be delayed there (before any stretching). */
+	offsetMs: number,
+	/**  How much better the best match is than the runner-up (1 = no better). */
+	confidence: number | null,
+	/**  It lies on the line the result comes from. */
+	used: boolean,
+};
+
+export type AlignResult = AlignResult_Serialize | AlignResult_Deserialize;
+
+export type AlignResult_Deserialize = {
+	verdict: AlignVerdict,
+	/**
+	 *  The delay for `mkvmerge --sync`; with [`AlignVerdict::Tempo`] the one after stretching the
+	 *  second track by `ratio`. With [`AlignVerdict::Unsure`] the best guess, or 0.
+	 */
+	offsetMs: number,
+	/**
+	 *  How much longer the second track has to become to run at the reference's speed
+	 *  (25/23.976 = 1.0427 for PAL speed-up); 1 for a constant offset.
+	 */
+	ratio: number | null,
+	/**  The frame rates (the second track's, the reference's) whose ratio `ratio` is, if any. */
+	frameRates?: [number | null, number | null] | null,
+	points: AlignPoint[],
+	referenceMs: number,
+	otherMs: number,
+};
+
+export type AlignResult_Serialize = {
+	verdict: AlignVerdict,
+	/**
+	 *  The delay for `mkvmerge --sync`; with [`AlignVerdict::Tempo`] the one after stretching the
+	 *  second track by `ratio`. With [`AlignVerdict::Unsure`] the best guess, or 0.
+	 */
+	offsetMs: number,
+	/**
+	 *  How much longer the second track has to become to run at the reference's speed
+	 *  (25/23.976 = 1.0427 for PAL speed-up); 1 for a constant offset.
+	 */
+	ratio: number | null,
+	/**  The frame rates (the second track's, the reference's) whose ratio `ratio` is, if any. */
+	frameRates: [number | null, number | null] | null,
+	points: AlignPoint[],
+	referenceMs: number,
+	otherMs: number,
+};
+
+/**  What the measurement found. */
+export type AlignVerdict = 
+/**  The second track is moved by the same amount all along. */
+"constant" | 
+/**  It runs at another speed: moving alone fits only one place (plan 5 stretches it). */
+"tempo" | 
+/**  Too few windows agree: other sound, another cut, or too little to go by. */
+"unsure";
 
 /**
  *  Error type of every Tauri command (`Result<T, AppError>`, see AGENTS.md).
@@ -1793,14 +1873,49 @@ export type Job = Job_Serialize | Job_Deserialize;
  *  for in its message, which stays the text to show. `None` for kinds with nothing to tell
  *  beyond "succeeded".
  */
-export type JobOutcome = 
+export type JobOutcome = JobOutcome_Serialize | JobOutcome_Deserialize;
+
+/**
+ *  What a succeeded job did, for the window to act on (D82): a field instead of words to look
+ *  for in its message, which stays the text to show. `None` for kinds with nothing to tell
+ *  beyond "succeeded".
+ */
+export type JobOutcome_Deserialize = 
 /**  A subtitle track saved as SRT (D65); `added` when it also became a track of the file (D66). */
 { kind: "subtitleSaved"; path: string; added: boolean } | 
 /**
  *  A sync ran, alone (D68) or after removing HI (D74); `applied` is false when its result was
  *  refused as implausible and the subtitle stayed as it was.
  */
-{ kind: "syncEnded"; applied: boolean };
+{ kind: "syncEnded"; applied: boolean } | 
+/**
+ *  Two audio tracks were lined up (D141): the offset, the speed, and where each window was
+ *  found.
+ */
+{ kind: "audioAligned"; result: AlignResult_Deserialize } | 
+/**  An audio track was added to a file (D141); `path` is the file written. */
+{ kind: "audioMerged"; path: string };
+
+/**
+ *  What a succeeded job did, for the window to act on (D82): a field instead of words to look
+ *  for in its message, which stays the text to show. `None` for kinds with nothing to tell
+ *  beyond "succeeded".
+ */
+export type JobOutcome_Serialize = 
+/**  A subtitle track saved as SRT (D65); `added` when it also became a track of the file (D66). */
+{ kind: "subtitleSaved"; path: string; added: boolean } | 
+/**
+ *  A sync ran, alone (D68) or after removing HI (D74); `applied` is false when its result was
+ *  refused as implausible and the subtitle stayed as it was.
+ */
+{ kind: "syncEnded"; applied: boolean } | 
+/**
+ *  Two audio tracks were lined up (D141): the offset, the speed, and where each window was
+ *  found.
+ */
+{ kind: "audioAligned"; result: AlignResult_Serialize } | 
+/**  An audio track was added to a file (D141); `path` is the file written. */
+{ kind: "audioMerged"; path: string };
 
 export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | 
 /**  The app stopped while the job was running; it can be retried. */
@@ -1824,7 +1939,7 @@ export type Job_Deserialize = {
 	/**  Set when the job failed. */
 	error?: string | null,
 	/**  What the job did; only for a succeeded job, and only from kinds that report one. */
-	outcome?: JobOutcome | null,
+	outcome?: JobOutcome_Deserialize | null,
 	/**  How often the job was started. */
 	attempts: number,
 	/**  Milliseconds since 1970-01-01 UTC. */
@@ -1850,7 +1965,7 @@ export type Job_Serialize = {
 	/**  Set when the job failed. */
 	error: string | null,
 	/**  What the job did; only for a succeeded job, and only from kinds that report one. */
-	outcome: JobOutcome | null,
+	outcome: JobOutcome_Serialize | null,
 	/**  How often the job was started. */
 	attempts: number,
 	/**  Milliseconds since 1970-01-01 UTC. */
@@ -2157,6 +2272,56 @@ export type LooseRow_Serialize = {
 
 /**  The mode of "Manual sync" (D104, D105): every line by the same time, or two scenes. */
 export type ManualSyncMode = "shift" | "visual";
+
+/**  What the window asks for. */
+export type MergeRequest = MergeRequest_Serialize | MergeRequest_Deserialize;
+
+/**  What the window asks for. */
+export type MergeRequest_Deserialize = {
+	reference: string,
+	/**  The file the track comes from: another video, or a bare audio file (track 0). */
+	other: string,
+	otherTrack: number,
+	/**
+	 *  How far the track is delayed (`mkvmerge --sync`); negative moves it earlier, cutting off
+	 *  what would come before the start.
+	 */
+	offsetMs: number,
+	/**  A language code as typed (`de`, `ger`, `pt-BR`); `None` keeps the track's own. */
+	language?: string | null,
+	/**  `None` keeps the track's own name. */
+	name?: string | null,
+	/**  The new track becomes the default audio track, the reference's others lose the flag. */
+	makeDefault: boolean,
+	target: MergeTarget,
+};
+
+/**  What the window asks for. */
+export type MergeRequest_Serialize = {
+	reference: string,
+	/**  The file the track comes from: another video, or a bare audio file (track 0). */
+	other: string,
+	otherTrack: number,
+	/**
+	 *  How far the track is delayed (`mkvmerge --sync`); negative moves it earlier, cutting off
+	 *  what would come before the start.
+	 */
+	offsetMs: number,
+	/**  A language code as typed (`de`, `ger`, `pt-BR`); `None` keeps the track's own. */
+	language: string | null,
+	/**  `None` keeps the track's own name. */
+	name: string | null,
+	/**  The new track becomes the default audio track, the reference's others lose the flag. */
+	makeDefault: boolean,
+	target: MergeTarget,
+};
+
+/**  Where the result goes. */
+export type MergeTarget = 
+/**  A new file named as the reference, in the output folder (else beside the reference). */
+"newFile" | 
+/**  The reference itself; the original goes to the Recycle Bin. */
+"replaceSource";
 
 /**  A language the rules want a full subtitle in, which the file lacks. */
 export type MissingLanguage = {

@@ -1,0 +1,1057 @@
+//! Lining up a second audio track with a reference track (D141): how far it has to move, and
+//! whether it runs at another speed (PAL speed-up). Both tracks are decoded to mono 8 kHz with
+//! ffmpeg; an onset curve (spectral flux, one value per 10 ms) marks bangs, hits and music cues,
+//! which a dub shares with the original while the dialogue differs. Windows of the reference are
+//! found in the second track by cross-correlation, and a line through what they found gives the
+//! offset and the speed.
+//!
+//! Offsets are what `mkvmerge --sync` takes: a positive one delays the second track.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
+
+use rustfft::num_complex::Complex;
+use rustfft::{Fft, FftPlanner};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::AppError;
+use crate::file_cache;
+use crate::jobs::{JobContext, JobKind, JobOutcome};
+use crate::subtitles::drift;
+use crate::sync::{AudioDecode, decode_audio};
+use crate::tools::ToolLocator;
+
+pub const JOB_KIND: &str = "audio-align";
+
+/// The folder of decoded tracks in Muxo's temp folder; plan 3 draws its waveform from them.
+const CACHE: &str = "align-audio";
+/// How many decoded tracks stay (the last used ones).
+const KEPT: usize = 6;
+const EXTENSION: &str = "pcm";
+
+/// Samples per second of the decoded tracks: enough for onsets, small for long films.
+pub const SAMPLE_RATE: u32 = 8000;
+/// 32 ms of samples per spectrum, one spectrum every 10 ms.
+const FRAME: usize = 256;
+const HOP: usize = 80;
+const HOP_MS: f64 = 10.0;
+/// Half the width of the running mean taken off the onset curve: 0.5 s.
+const SMOOTH: usize = 50;
+
+/// How many windows of the reference are looked for, about one a minute.
+const MIN_WINDOWS: usize = 8;
+const MAX_WINDOWS: usize = 40;
+const WINDOW_SPACING: usize = 6000;
+/// How long a window is: a tenth of the reference, 5 to 30 s.
+const MIN_WINDOW: usize = 500;
+const MAX_WINDOW: usize = 3000;
+/// How many windows decide the speed before all are looked for.
+const PROBE_WINDOWS: usize = 8;
+/// The runner-up of a window's match is at least 0.5 s away from the best one.
+const PEAK_EXCLUSION: usize = 50;
+/// A window counts when its best match is this many times as good as the runner-up.
+const MIN_CONFIDENCE: f64 = 1.3;
+/// How far (in frames, 60 ms) a window may lie off the line and still belong to it.
+const INLIER_FRAMES: f64 = 6.0;
+/// At least this many windows, and this share of the counted ones, have to lie on the line.
+const MIN_INLIERS: usize = 4;
+const INLIER_SHARE: f64 = 0.6;
+/// A line flatter than this is a constant offset: the nearest ratios of frame rates are 0.001
+/// apart (as in `drift`).
+const CONSTANT_SLOPE: f64 = 0.0002;
+/// The speeds the second track is tried at before the line finds the exact one: the same, and
+/// PAL speed-up either way (25/24 lies between 25/24 and 25/23.976, which the line tells apart).
+const SPEEDS: [f64; 3] = [1.0, 25.0 / 24.0, 24.0 / 25.0];
+
+/// What the measurement found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AlignVerdict {
+    /// The second track is moved by the same amount all along.
+    Constant,
+    /// It runs at another speed: moving alone fits only one place (plan 5 stretches it).
+    Tempo,
+    /// Too few windows agree: other sound, another cut, or too little to go by.
+    Unsure,
+}
+
+/// One window of the reference and where it was found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignPoint {
+    /// The middle of the window in the reference.
+    pub at_ms: u32,
+    /// How far the second track has to be delayed there (before any stretching).
+    pub offset_ms: i32,
+    /// How much better the best match is than the runner-up (1 = no better).
+    pub confidence: f64,
+    /// It lies on the line the result comes from.
+    pub used: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignResult {
+    pub verdict: AlignVerdict,
+    /// The delay for `mkvmerge --sync`; with [`AlignVerdict::Tempo`] the one after stretching the
+    /// second track by `ratio`. With [`AlignVerdict::Unsure`] the best guess, or 0.
+    pub offset_ms: i32,
+    /// How much longer the second track has to become to run at the reference's speed
+    /// (25/23.976 = 1.0427 for PAL speed-up); 1 for a constant offset.
+    pub ratio: f64,
+    /// The frame rates (the second track's, the reference's) whose ratio `ratio` is, if any.
+    pub frame_rates: Option<(f64, f64)>,
+    pub points: Vec<AlignPoint>,
+    pub reference_ms: u32,
+    pub other_ms: u32,
+}
+
+// --- Onset curve ---
+
+/// Builds the onset curve of samples pushed in pieces: per frame the rise of the log spectrum
+/// over the frame before (spectral flux), less its running mean.
+struct Onsets {
+    fft: Arc<dyn Fft<f64>>,
+    window: Vec<f64>,
+    buffer: Vec<f64>,
+    previous: Vec<f64>,
+    scratch: Vec<Complex<f64>>,
+    flux: Vec<f64>,
+}
+
+impl Onsets {
+    fn new() -> Self {
+        let window = (0..FRAME)
+            .map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / FRAME as f64).cos())
+            .collect();
+        Onsets {
+            fft: FftPlanner::new().plan_fft_forward(FRAME),
+            window,
+            buffer: Vec::new(),
+            previous: Vec::new(),
+            scratch: vec![Complex::default(); FRAME],
+            flux: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, samples: &[f64]) {
+        self.buffer.extend_from_slice(samples);
+        let mut start = 0;
+        while start + FRAME <= self.buffer.len() {
+            for (k, slot) in self.scratch.iter_mut().enumerate() {
+                *slot = Complex::new(self.buffer[start + k] * self.window[k], 0.0);
+            }
+            self.fft.process(&mut self.scratch);
+            let spectrum: Vec<f64> = self.scratch[1..=FRAME / 2]
+                .iter()
+                .map(|bin| (1.0 + 1000.0 * bin.norm()).ln())
+                .collect();
+            // The first frame has nothing to rise from.
+            let rise = if self.previous.is_empty() {
+                0.0
+            } else {
+                spectrum
+                    .iter()
+                    .zip(&self.previous)
+                    .map(|(now, before)| (now - before).max(0.0))
+                    .sum()
+            };
+            self.flux.push(rise);
+            self.previous = spectrum;
+            start += HOP;
+        }
+        self.buffer.drain(..start);
+    }
+
+    fn finish(self) -> Vec<f64> {
+        above_running_mean(&self.flux)
+    }
+}
+
+/// `values` less their mean over [`SMOOTH`] frames either side, at least 0: what stands out.
+fn above_running_mean(values: &[f64]) -> Vec<f64> {
+    let mut sums = Vec::with_capacity(values.len() + 1);
+    sums.push(0.0);
+    for value in values {
+        sums.push(sums[sums.len() - 1] + value);
+    }
+    (0..values.len())
+        .map(|i| {
+            let from = i.saturating_sub(SMOOTH);
+            let to = (i + SMOOTH + 1).min(values.len());
+            let mean = (sums[to] - sums[from]) / (to - from) as f64;
+            (values[i] - mean).max(0.0)
+        })
+        .collect()
+}
+
+/// The onset curve of samples (-1 to 1) at [`SAMPLE_RATE`].
+pub fn onset_curve(samples: &[f64]) -> Vec<f64> {
+    let mut onsets = Onsets::new();
+    onsets.push(samples);
+    onsets.finish()
+}
+
+/// The onset curve of a decoded track (mono 16-bit little-endian at [`SAMPLE_RATE`]), read in
+/// pieces, so only the curve is held. A cancel stops it between pieces.
+pub fn onset_curve_of(pcm: &Path, cancel: Option<&AtomicBool>) -> Result<Vec<f64>, AppError> {
+    let io = |e: std::io::Error| AppError::Io(format!("{}: {e}.", pcm.display()));
+    let mut file = fs::File::open(pcm).map_err(io)?;
+    let mut onsets = Onsets::new();
+    let mut bytes = vec![0u8; 1 << 16];
+    let mut carry: Option<u8> = None;
+    let mut samples = Vec::with_capacity(bytes.len() / 2 + 1);
+    loop {
+        check(cancel)?;
+        let read = file.read(&mut bytes).map_err(io)?;
+        if read == 0 {
+            break;
+        }
+        samples.clear();
+        let mut piece = &bytes[..read];
+        if let Some(low) = carry.take() {
+            samples.push(f64::from(i16::from_le_bytes([low, piece[0]])) / 32768.0);
+            piece = &piece[1..];
+        }
+        let (pairs, rest) = piece.as_chunks::<2>();
+        carry = rest.first().copied();
+        samples.extend(
+            pairs
+                .iter()
+                .map(|pair| f64::from(i16::from_le_bytes(*pair)) / 32768.0),
+        );
+        onsets.push(&samples);
+    }
+    Ok(onsets.finish())
+}
+
+fn check(cancel: Option<&AtomicBool>) -> Result<(), AppError> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(AppError::Cancelled("The job was cancelled.".to_owned()));
+    }
+    Ok(())
+}
+
+// --- Finding windows ---
+
+/// Where a window was found in the other curve.
+struct Found {
+    /// The frame the window starts at there, to a fraction.
+    position: f64,
+    confidence: f64,
+}
+
+/// The other curve prepared for finding many windows in it: its spectrum, and running sums for
+/// the normalized cross-correlation.
+struct Matcher {
+    len: usize,
+    size: usize,
+    spectrum: Vec<Complex<f64>>,
+    sums: Vec<f64>,
+    squares: Vec<f64>,
+    forward: Arc<dyn Fft<f64>>,
+    inverse: Arc<dyn Fft<f64>>,
+}
+
+impl Matcher {
+    fn new(planner: &mut FftPlanner<f64>, other: &[f64], window: usize) -> Self {
+        let size = (other.len() + window).next_power_of_two();
+        let forward = planner.plan_fft_forward(size);
+        let inverse = planner.plan_fft_inverse(size);
+        let mut spectrum: Vec<Complex<f64>> = other.iter().map(|v| Complex::new(*v, 0.0)).collect();
+        spectrum.resize(size, Complex::default());
+        forward.process(&mut spectrum);
+        let mut sums = Vec::with_capacity(other.len() + 1);
+        let mut squares = Vec::with_capacity(other.len() + 1);
+        sums.push(0.0);
+        squares.push(0.0);
+        for value in other {
+            sums.push(sums[sums.len() - 1] + value);
+            squares.push(squares[squares.len() - 1] + value * value);
+        }
+        Matcher {
+            len: other.len(),
+            size,
+            spectrum,
+            sums,
+            squares,
+            forward,
+            inverse,
+        }
+    }
+
+    /// Where `window` fits best, if it has anything to find and fits into the other curve.
+    fn find(&self, window: &[f64]) -> Option<Found> {
+        let m = window.len();
+        if m == 0 || m > self.len {
+            return None;
+        }
+        let mean = window.iter().sum::<f64>() / m as f64;
+        let centred: Vec<f64> = window.iter().map(|v| v - mean).collect();
+        let norm = centred.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if norm < 1e-9 {
+            return None;
+        }
+        let mut product: Vec<Complex<f64>> =
+            centred.iter().map(|v| Complex::new(*v, 0.0)).collect();
+        product.resize(self.size, Complex::default());
+        self.forward.process(&mut product);
+        for (p, x) in product.iter_mut().zip(&self.spectrum) {
+            *p = x * p.conj();
+        }
+        self.inverse.process(&mut product);
+        let scale = self.size as f64;
+        let scores: Vec<f64> = (0..=self.len - m)
+            .map(|p| {
+                let sum = self.sums[p + m] - self.sums[p];
+                let square = self.squares[p + m] - self.squares[p];
+                let spread = (square - sum * sum / m as f64).max(0.0).sqrt();
+                if spread < 1e-9 {
+                    0.0
+                } else {
+                    product[p].re / scale / (spread * norm)
+                }
+            })
+            .collect();
+        let (best, &top) = scores
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        if top <= 0.0 {
+            return None;
+        }
+        let runner_up = scores
+            .iter()
+            .enumerate()
+            .filter(|(p, _)| p.abs_diff(best) > PEAK_EXCLUSION)
+            .map(|(_, score)| *score)
+            .fold(0.0_f64, f64::max);
+        let fraction = if best > 0 && best + 1 < scores.len() {
+            let (a, b, c) = (scores[best - 1], top, scores[best + 1]);
+            let bend = a - 2.0 * b + c;
+            if bend.abs() > 1e-12 {
+                (0.5 * (a - c) / bend).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        Some(Found {
+            position: best as f64 + fraction,
+            confidence: top / runner_up.max(1e-3),
+        })
+    }
+}
+
+/// `curve` played `speed` times as slow: what lies at frame `c` lies at `c * speed` after.
+fn slowed(curve: &[f64], speed: f64) -> Vec<f64> {
+    if (speed - 1.0).abs() < f64::EPSILON {
+        return curve.to_vec();
+    }
+    let len = (curve.len() as f64 * speed).floor() as usize;
+    (0..len)
+        .map(|j| {
+            let at = j as f64 / speed;
+            let i = at.floor() as usize;
+            let next = curve.get(i + 1).copied().unwrap_or(0.0);
+            let here = curve.get(i).copied().unwrap_or(0.0);
+            here + (next - here) * (at - i as f64)
+        })
+        .collect()
+}
+
+/// Where the windows of a reference `len` frames long start, and how long they are.
+fn windows(len: usize) -> (Vec<usize>, usize) {
+    let size = (len / 10).clamp(MIN_WINDOW, MAX_WINDOW).min(len);
+    let count = (len / WINDOW_SPACING).clamp(MIN_WINDOWS, MAX_WINDOWS);
+    let room = len - size;
+    let mut starts: Vec<usize> = (0..count).map(|i| room * i / (count - 1)).collect();
+    starts.dedup();
+    (starts, size)
+}
+
+/// One window's match: the middle of the window in the reference, how far it moved in the
+/// slowed curve (frames), and how sure it is.
+#[derive(Debug, Clone, Copy)]
+struct Shift {
+    at: f64,
+    lag: f64,
+    confidence: f64,
+}
+
+fn shifts(
+    reference: &[f64],
+    matcher: &Matcher,
+    starts: &[usize],
+    size: usize,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Shift>, AppError> {
+    let mut found = Vec::with_capacity(starts.len());
+    for &start in starts {
+        check(cancel)?;
+        if let Some(hit) = matcher.find(&reference[start..start + size]) {
+            found.push(Shift {
+                at: start as f64 + size as f64 / 2.0,
+                lag: hit.position - start as f64,
+                confidence: hit.confidence,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// A line `lag = intercept + slope * at` through most of `shifts`: the pair (or single shift)
+/// with the most shifts near it wins, the flatter on a tie; then fitted to those by least
+/// squares. Returns the line and which shifts lie on it.
+fn line_through(shifts: &[Shift]) -> Option<(f64, f64, Vec<bool>)> {
+    let near = |intercept: f64, slope: f64| -> Vec<bool> {
+        shifts
+            .iter()
+            .map(|s| (s.lag - (intercept + slope * s.at)).abs() <= INLIER_FRAMES)
+            .collect()
+    };
+    let mut best: Option<(usize, f64, f64, f64)> = None;
+    let mut consider = |intercept: f64, slope: f64| {
+        let count = near(intercept, slope).iter().filter(|n| **n).count();
+        let better = match best {
+            None => true,
+            Some((most, _, _, flattest)) => {
+                count > most || (count == most && slope.abs() < flattest)
+            }
+        };
+        if better {
+            best = Some((count, intercept, slope, slope.abs()));
+        }
+    };
+    for (i, a) in shifts.iter().enumerate() {
+        consider(a.lag, 0.0);
+        for b in &shifts[i + 1..] {
+            if (b.at - a.at).abs() > f64::EPSILON {
+                let slope = (b.lag - a.lag) / (b.at - a.at);
+                consider(a.lag - slope * a.at, slope);
+            }
+        }
+    }
+    let (_, intercept, slope, _) = best?;
+    let on = near(intercept, slope);
+    let chosen: Vec<&Shift> = shifts
+        .iter()
+        .zip(&on)
+        .filter(|(_, n)| **n)
+        .map(|(s, _)| s)
+        .collect();
+    let n = chosen.len() as f64;
+    let mean_at = chosen.iter().map(|s| s.at).sum::<f64>() / n;
+    let mean_lag = chosen.iter().map(|s| s.lag).sum::<f64>() / n;
+    let spread: f64 = chosen.iter().map(|s| (s.at - mean_at).powi(2)).sum();
+    let (intercept, slope) = if spread > f64::EPSILON && chosen.len() > 1 {
+        let slope = chosen
+            .iter()
+            .map(|s| (s.at - mean_at) * (s.lag - mean_lag))
+            .sum::<f64>()
+            / spread;
+        (mean_lag - slope * mean_at, slope)
+    } else {
+        (mean_lag, 0.0)
+    };
+    Some((intercept, slope, near(intercept, slope)))
+}
+
+/// Lines up the onset curve `other` with `reference` (both one value per 10 ms).
+pub fn measure(
+    reference: &[f64],
+    other: &[f64],
+    cancel: Option<&AtomicBool>,
+) -> Result<AlignResult, AppError> {
+    if reference.len() < MIN_WINDOW || other.len() < MIN_WINDOW {
+        return Err(AppError::InvalidInput(
+            "Both tracks have to be at least 5 seconds long to be lined up.".to_owned(),
+        ));
+    }
+    let reference_ms = (reference.len() as f64 * HOP_MS) as u32;
+    let other_ms = (other.len() as f64 * HOP_MS) as u32;
+    let (starts, size) = windows(reference.len());
+    let step = starts.len().div_ceil(PROBE_WINDOWS).max(1);
+    let probes: Vec<usize> = starts.iter().step_by(step).copied().collect();
+
+    // The speed most windows are found at, sure enough; the same speed on a tie.
+    let mut planner = FftPlanner::new();
+    let mut chosen: Option<(f64, f64, Matcher)> = None;
+    for speed in SPEEDS {
+        check(cancel)?;
+        let matcher = Matcher::new(&mut planner, &slowed(other, speed), size);
+        let score: f64 = shifts(reference, &matcher, &probes, size, cancel)?
+            .iter()
+            .filter(|s| s.confidence >= MIN_CONFIDENCE)
+            .map(|s| s.confidence)
+            .sum();
+        if chosen.as_ref().is_none_or(|(best, _, _)| score > *best) {
+            chosen = Some((score, speed, matcher));
+        }
+    }
+    let Some((_, speed, matcher)) = chosen else {
+        return Err(AppError::Internal("No speed was tried.".to_owned()));
+    };
+    let all = shifts(reference, &matcher, &starts, size, cancel)?;
+    let sure: Vec<Shift> = all
+        .iter()
+        .copied()
+        .filter(|s| s.confidence >= MIN_CONFIDENCE)
+        .collect();
+    let line = line_through(&sure);
+
+    let point = |shift: &Shift, used: bool| AlignPoint {
+        at_ms: (shift.at * HOP_MS).round() as u32,
+        // The other track has the window's middle at (at + lag) / speed.
+        offset_ms: ((shift.at - (shift.at + shift.lag) / speed) * HOP_MS).round() as i32,
+        confidence: shift.confidence,
+        used,
+    };
+    let Some((intercept, slope, on)) = line else {
+        return Ok(AlignResult {
+            verdict: AlignVerdict::Unsure,
+            offset_ms: 0,
+            ratio: 1.0,
+            frame_rates: None,
+            points: all.iter().map(|s| point(s, false)).collect(),
+            reference_ms,
+            other_ms,
+        });
+    };
+    let used = on.iter().filter(|n| **n).count();
+    let agreed = used >= MIN_INLIERS && used as f64 >= INLIER_SHARE * sure.len() as f64;
+    let constant = (speed - 1.0).abs() < f64::EPSILON && slope.abs() < CONSTANT_SLOPE;
+    let (intercept, slope) = if constant {
+        let lags: Vec<f64> = sure
+            .iter()
+            .zip(&on)
+            .filter(|(_, n)| **n)
+            .map(|(s, _)| s.lag)
+            .collect();
+        (lags.iter().sum::<f64>() / lags.len().max(1) as f64, 0.0)
+    } else {
+        (intercept, slope)
+    };
+    // The slowed curve runs (1 + slope) times as slow as the reference, the other curve speed
+    // times as slow as that; stretched by `ratio`, its start lies `intercept / (1 + slope)` late.
+    let ratio = speed / (1.0 + slope);
+    let offset_ms = (-intercept / (1.0 + slope) * HOP_MS).round() as i32;
+    let verdict = if !agreed {
+        AlignVerdict::Unsure
+    } else if constant {
+        AlignVerdict::Constant
+    } else {
+        AlignVerdict::Tempo
+    };
+    let mut on_line = on.iter();
+    let points = all
+        .iter()
+        .map(|s| {
+            let used = s.confidence >= MIN_CONFIDENCE && on_line.next().copied().unwrap_or(false);
+            point(s, used && agreed)
+        })
+        .collect();
+    Ok(AlignResult {
+        verdict,
+        offset_ms,
+        ratio: if verdict == AlignVerdict::Constant {
+            1.0
+        } else {
+            ratio
+        },
+        frame_rates: (verdict == AlignVerdict::Tempo)
+            .then(|| drift::frame_rates_for(ratio))
+            .flatten(),
+        points,
+        reference_ms,
+        other_ms,
+    })
+}
+
+// --- Decoded tracks, kept ---
+
+/// The folder of decoded tracks in Muxo's temp folder `temp_dir`.
+pub fn cache_dir(temp_dir: &Path) -> PathBuf {
+    temp_dir.join(CACHE)
+}
+
+/// Track `id` of `video` decoded to mono 16-bit PCM at [`SAMPLE_RATE`]: the one decoded before if
+/// the file has not changed since, else decoded now. Written under another name and renamed when
+/// whole; beyond the [`KEPT`] last used ones, older tracks are removed.
+pub fn decoded_track(
+    video: &Path,
+    id: u32,
+    dir: &Path,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    done: &dyn Fn(f64),
+) -> Result<PathBuf, AppError> {
+    let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
+    let key = format!(
+        "{}-{}",
+        file_cache::video_key(video),
+        file_cache::key(video, id)?
+    );
+    let pcm = dir.join(format!("{key}.{EXTENSION}"));
+    if pcm.is_file() {
+        mark_used(&pcm);
+        done(1.0);
+        prune(dir, &pcm);
+        return Ok(pcm);
+    }
+    fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+    let part = dir.join(format!("{key}.{EXTENSION}.muxo-part"));
+    decode_audio(
+        &AudioDecode {
+            video,
+            audio_id: id,
+            sample_rate: SAMPLE_RATE,
+            format: "s16le",
+            output: &part,
+            on_timeline: true,
+        },
+        locator,
+        cancel,
+        done,
+    )?;
+    fs::rename(&part, &pcm).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        io(&pcm, e)
+    })?;
+    prune(dir, &pcm);
+    Ok(pcm)
+}
+
+fn is_decoded(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == EXTENSION)
+}
+
+fn mark_used(path: &Path) {
+    let touched = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(e) = touched {
+        log::warn!("{} could not be marked as used: {e}", path.display());
+    }
+}
+
+/// Removes decoded tracks in `dir` beyond the [`KEPT`] last used ones; `current` always stays.
+fn prune(dir: &Path, current: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut others: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path != current && is_decoded(path))
+        .map(|path| {
+            let used = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            (used, path)
+        })
+        .collect();
+    others.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
+    for (_, path) in others.into_iter().skip(KEPT.saturating_sub(1)) {
+        if let Err(e) = fs::remove_file(&path) {
+            log::warn!("{} could not be removed: {e}", path.display());
+        }
+    }
+}
+
+/// Removes the decoded tracks of `video` (it was replaced); returns how many.
+pub fn forget(dir: &Path, video: &Path) -> usize {
+    let prefix = format!("{}-", file_cache::video_key(video));
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let ours = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(&prefix));
+        if ours && is_decoded(&path) && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+// --- The job ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignParams {
+    pub reference: String,
+    pub reference_track: u32,
+    pub other: String,
+    pub other_track: u32,
+}
+
+/// Decodes both tracks and lines them up (D141).
+pub fn align(
+    params: &AlignParams,
+    dir: &Path,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    progress: &dyn Fn(Option<f64>, &str),
+) -> Result<AlignResult, AppError> {
+    progress(Some(0.0), "Decoding the reference track…");
+    let reference = decoded_track(
+        Path::new(&params.reference),
+        params.reference_track,
+        dir,
+        locator,
+        cancel,
+        &|done| {
+            progress(
+                Some(0.4 * done),
+                &format!("Decoding the reference track… {:.0} %", done * 100.0),
+            );
+        },
+    )?;
+    progress(Some(0.4), "Decoding the other track…");
+    let other = decoded_track(
+        Path::new(&params.other),
+        params.other_track,
+        dir,
+        locator,
+        cancel,
+        &|done| {
+            progress(
+                Some(0.4 + 0.4 * done),
+                &format!("Decoding the other track… {:.0} %", done * 100.0),
+            );
+        },
+    )?;
+    // Neither may be removed by the other's pruning while it is read: both were just used.
+    progress(Some(0.8), "Comparing the tracks…");
+    let reference = onset_curve_of(&reference, cancel)?;
+    let other = onset_curve_of(&other, cancel)?;
+    measure(&reference, &other, cancel)
+}
+
+/// A line for the job list: what was found, in the words of the result.
+pub fn message(result: &AlignResult) -> String {
+    let seconds = |ms: i32| format!("{:+.3} s", f64::from(ms) / 1000.0);
+    match result.verdict {
+        AlignVerdict::Constant => format!(
+            "The other track needs a delay of {}.",
+            seconds(result.offset_ms)
+        ),
+        AlignVerdict::Tempo => match result.frame_rates {
+            Some((from, to)) => format!(
+                "The other track runs at another speed ({from} → {to} fps); stretched, it needs a delay of {}.",
+                seconds(result.offset_ms)
+            ),
+            None => format!(
+                "The other track runs at another speed (factor {:.5}, no known frame rate pair); stretched, it needs a delay of {}.",
+                result.ratio,
+                seconds(result.offset_ms)
+            ),
+        },
+        AlignVerdict::Unsure => {
+            "No reliable offset found: the tracks may not match, or differ in cut.".to_owned()
+        }
+    }
+}
+
+pub struct AlignKind {
+    tools: Arc<ToolLocator>,
+    /// Decoded tracks go to `<temp_dir>/align-audio/`.
+    temp_dir: PathBuf,
+}
+
+impl AlignKind {
+    pub fn new(tools: Arc<ToolLocator>, temp_dir: PathBuf) -> Self {
+        AlignKind { tools, temp_dir }
+    }
+}
+
+impl JobKind for AlignKind {
+    fn kind(&self) -> &'static str {
+        JOB_KIND
+    }
+
+    fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        let params: AlignParams = serde_json::from_value(params.clone())
+            .map_err(|e| AppError::Internal(format!("Invalid align parameters: {e}.")))?;
+        context.check_cancelled()?;
+        let progress = |fraction: Option<f64>, message: &str| {
+            if let Err(e) = context.progress(fraction, message) {
+                log::warn!("Storing the progress of job {} failed: {e}", context.id());
+            }
+        };
+        let result = align(
+            &params,
+            &cache_dir(&self.temp_dir),
+            &self.tools,
+            Some(context.cancel_flag()),
+            &progress,
+        )?;
+        context.finish(&message(&result), Some(JobOutcome::AudioAligned { result }))
+    }
+
+    /// A track half decoded by a crash goes; the whole ones are renamed in one step.
+    fn recover(&self, _params: &serde_json::Value) -> Result<(), AppError> {
+        let dir = cache_dir(&self.temp_dir);
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+                if path.to_string_lossy().ends_with(".muxo-part") {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A deterministic pseudo-random number generator (no dependency for tests).
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// Times (in frames, to a fraction) of events at random, about `per_second` a second.
+    fn events(seed: u64, frames: usize, per_second: f64) -> Vec<f64> {
+        let mut random = Lcg(seed);
+        let mut events = Vec::new();
+        for frame in 0..frames {
+            if random.next() < per_second / 100.0 {
+                events.push(frame as f64 + random.next());
+            }
+        }
+        events
+    }
+
+    /// An onset curve with a small bump at every event, mapped by `map` (frames → frames).
+    fn curve(events: &[f64], frames: usize, map: impl Fn(f64) -> f64) -> Vec<f64> {
+        let mut curve = vec![0.0; frames];
+        for &event in events {
+            let at = map(event);
+            for (i, value) in curve.iter_mut().enumerate() {
+                let d = i as f64 - at;
+                if d.abs() < 4.0 {
+                    *value += (-d * d / 2.0).exp();
+                }
+            }
+        }
+        curve
+    }
+
+    /// The reference: a soundtrack plus its own dialogue.
+    fn reference(frames: usize) -> (Vec<f64>, Vec<f64>) {
+        let soundtrack = events(1, frames, 3.0);
+        let mut all = soundtrack.clone();
+        all.extend(events(2, frames, 2.0));
+        (soundtrack, curve(&all, frames, |t| t))
+    }
+
+    /// A dub of `soundtrack`: the reference's event at `t` lies at `map(t)`, plus other dialogue.
+    fn dub(soundtrack: &[f64], frames: usize, map: impl Fn(f64) -> f64 + Copy) -> Vec<f64> {
+        let mut dub = curve(soundtrack, frames, map);
+        for (value, extra) in dub
+            .iter_mut()
+            .zip(curve(&events(3, frames, 2.0), frames, |t| t))
+        {
+            *value += extra;
+        }
+        dub
+    }
+
+    #[test]
+    fn a_later_dub_is_moved_earlier() {
+        let (soundtrack, reference) = reference(12_000);
+        // Everything 1.25 s later in the dub.
+        let other = dub(&soundtrack, 12_000, |t| t + 125.0);
+        let result = measure(&reference, &other, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Constant);
+        assert!(
+            (result.offset_ms + 1250).abs() <= 10,
+            "{}",
+            result.offset_ms
+        );
+        assert!((result.ratio - 1.0).abs() < 1e-9);
+        assert!(result.points.iter().filter(|p| p.used).count() >= MIN_INLIERS);
+    }
+
+    #[test]
+    fn an_earlier_dub_is_delayed() {
+        let (soundtrack, reference) = reference(12_000);
+        let other = dub(&soundtrack, 12_000, |t| t - 48.0);
+        let result = measure(&reference, &other, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Constant);
+        assert!((result.offset_ms - 480).abs() <= 10, "{}", result.offset_ms);
+    }
+
+    #[test]
+    fn pal_speed_up_is_a_tempo_with_its_frame_rates() {
+        let (soundtrack, reference) = reference(30_000);
+        let speed = 25.0 / 23.976;
+        // Played faster, then 0.8 s later.
+        let other = dub(&soundtrack, 30_000, |t| t / speed + 80.0);
+        let result = measure(&reference, &other, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Tempo);
+        assert!((result.ratio - speed).abs() < 0.0002, "{}", result.ratio);
+        assert_eq!(result.frame_rates, Some((25.0, 23.976)));
+        // Stretched by `speed`, the 0.8 s become 0.834 s.
+        assert!((result.offset_ms + 834).abs() <= 15, "{}", result.offset_ms);
+    }
+
+    #[test]
+    fn a_slowed_down_dub_is_a_tempo_too() {
+        let (soundtrack, reference) = reference(30_000);
+        let speed = 23.976 / 25.0;
+        let other = dub(&soundtrack, 30_000, |t| t / speed - 30.0);
+        let result = measure(&reference, &other, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Tempo);
+        assert_eq!(result.frame_rates, Some((23.976, 25.0)));
+    }
+
+    #[test]
+    fn a_tenth_of_a_percent_is_found_by_the_line() {
+        // 24 → 23.976 fps over 5 minutes: 0.3 s apart at the end.
+        let (soundtrack, reference) = reference(30_000);
+        let speed = 24.0 / 23.976;
+        let other = dub(&soundtrack, 30_000, |t| t / speed + 20.0);
+        let result = measure(&reference, &other, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Tempo);
+        assert_eq!(result.frame_rates, Some((24.0, 23.976)));
+    }
+
+    #[test]
+    fn unrelated_sound_is_unsure() {
+        let (_, reference) = reference(12_000);
+        let unrelated = curve(&events(9, 12_000, 4.0), 12_000, |t| t);
+        let result = measure(&reference, &unrelated, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Unsure);
+    }
+
+    #[test]
+    fn another_cut_is_unsure() {
+        // From the middle on, the dub is 4 s further behind: a scene more.
+        let (soundtrack, reference) = reference(20_000);
+        let other = dub(&soundtrack, 20_000, |t| {
+            if t < 10_000.0 { t + 50.0 } else { t + 450.0 }
+        });
+        let result = measure(&reference, &other, None).unwrap();
+        assert_eq!(result.verdict, AlignVerdict::Unsure);
+    }
+
+    #[test]
+    fn short_tracks_are_refused() {
+        assert!(matches!(
+            measure(&[0.0; 100], &[0.0; 1000], None),
+            Err(AppError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn a_cancel_stops_the_measurement() {
+        let (soundtrack, reference) = reference(12_000);
+        let other = dub(&soundtrack, 12_000, |t| t);
+        let cancel = AtomicBool::new(true);
+        assert!(matches!(
+            measure(&reference, &other, Some(&cancel)),
+            Err(AppError::Cancelled(_))
+        ));
+    }
+
+    #[test]
+    fn the_onset_curve_rises_where_a_burst_starts() {
+        // 2 s of silence with a burst of noise from 1 s on.
+        let mut random = Lcg(5);
+        let samples: Vec<f64> = (0..16_000)
+            .map(|i| if i >= 8000 { random.next() - 0.5 } else { 0.0 })
+            .collect();
+        let curve = onset_curve(&samples);
+        let peak = curve
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i)
+            .unwrap();
+        // The frame that first reaches into the burst starts at 1 s less one frame.
+        assert!((95..=100).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn the_onset_curve_of_a_file_reads_odd_pieces() {
+        let dir = std::env::temp_dir().join(format!("muxo-test-onsets-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut random = Lcg(6);
+        let samples: Vec<i16> = (0..80_001)
+            .map(|i| {
+                if (i / 4000) % 3 == 0 {
+                    ((random.next() - 0.5) * 20_000.0) as i16
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let path = dir.join("track.pcm");
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        fs::write(&path, &bytes).unwrap();
+        let from_file = onset_curve_of(&path, None).unwrap();
+        let direct = onset_curve(
+            &samples
+                .iter()
+                .map(|s| f64::from(*s) / 32768.0)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(from_file.len(), direct.len());
+        assert!(
+            from_file
+                .iter()
+                .zip(&direct)
+                .all(|(a, b)| (a - b).abs() < 1e-9)
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn windows_cover_the_reference() {
+        let (starts, size) = windows(720_000);
+        assert_eq!(size, MAX_WINDOW);
+        assert_eq!(starts.len(), MAX_WINDOWS);
+        assert_eq!(starts[0], 0);
+        assert_eq!(starts[starts.len() - 1] + size, 720_000);
+        let (starts, size) = windows(4500);
+        assert_eq!(size, MIN_WINDOW);
+        assert_eq!(starts.len(), MIN_WINDOWS);
+    }
+
+    #[test]
+    fn messages_say_what_to_do() {
+        let result = AlignResult {
+            verdict: AlignVerdict::Constant,
+            offset_ms: -1250,
+            ratio: 1.0,
+            frame_rates: None,
+            points: Vec::new(),
+            reference_ms: 0,
+            other_ms: 0,
+        };
+        assert_eq!(
+            message(&result),
+            "The other track needs a delay of -1.250 s."
+        );
+    }
+}

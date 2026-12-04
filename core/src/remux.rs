@@ -333,7 +333,7 @@ pub fn progress_of(line: &str) -> Option<f64> {
 
 /// mkvmerge's warnings and errors (`#GUI#warning …`, `#GUI#error …`) without the prefixes, one
 /// after the other; `None` when there are none. Shortened at the end, where the cause usually is.
-fn messages(stdout: &[u8]) -> Option<String> {
+pub(crate) fn messages(stdout: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(stdout);
     let found: Vec<&str> = text
         .lines()
@@ -792,6 +792,12 @@ pub fn busy_reason(jobs: &JobManager, path: &str) -> Result<Option<&'static str>
     {
         return Ok(Some("already being edited in place"));
     }
+    if jobs
+        .find_active(crate::audio_merge::JOB_KIND, path)?
+        .is_some()
+    {
+        return Ok(Some("already getting an audio track"));
+    }
     Ok(None)
 }
 
@@ -819,11 +825,20 @@ pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError
             name()
         )));
     }
+    if jobs
+        .find_active(crate::audio_merge::JOB_KIND, path)?
+        .is_some()
+    {
+        return Err(AppError::InvalidState(format!(
+            "{} is getting an audio track. Change it after that.",
+            name()
+        )));
+    }
     Ok(())
 }
 
 /// A tag no other partial file has: the time in nanoseconds, plus a counter for calls within one.
-fn unique_tag() -> String {
+pub(crate) fn unique_tag() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let nanos = std::time::SystemTime::now()

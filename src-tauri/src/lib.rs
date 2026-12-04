@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
+use muxo_core::audio_align::{self, AlignKind, AlignParams};
+use muxo_core::audio_merge::{self, MergeKind, MergeRequest};
 use muxo_core::coalesce::Coalescer;
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
@@ -2378,6 +2380,81 @@ fn sync_subtitle(
     )
 }
 
+/// The tracks of a file for the Audio Sync tab (D141): a video, or a bare audio file, which is
+/// not listed in the library and is read directly.
+#[tauri::command]
+#[specta::specta]
+async fn audio_tracks(
+    tools: State<'_, SharedTools>,
+    path: String,
+) -> Result<Vec<mkvmerge::Track>, AppError> {
+    let tools = Arc::clone(&tools);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+        mkvmerge::identify(&mkvmerge, Path::new(&path))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Reading the tracks failed: {e}.")))?
+}
+
+/// Lines up audio track `other_track` of `other` with `reference_track` of `reference` (D141),
+/// as a job; returns its id. Its outcome carries the offset, the speed and the windows found.
+#[tauri::command]
+#[specta::specta]
+async fn start_audio_align(
+    jobs: State<'_, Jobs>,
+    tools: State<'_, SharedTools>,
+    reference: String,
+    reference_track: u32,
+    other: String,
+    other_track: u32,
+) -> Result<u32, AppError> {
+    let tools = Arc::clone(&tools);
+    let checked = (reference.clone(), other.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+        for (path, track) in [(&checked.0, reference_track), (&checked.1, other_track)] {
+            let path = Path::new(path);
+            let found = mkvmerge::identify(&mkvmerge, path)?;
+            audio_merge::check_audio(&found, track, path)?;
+        }
+        Ok::<(), AppError>(())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Reading the tracks failed: {e}.")))??;
+    let name = |path: &str| {
+        Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+    };
+    let title = format!("Line up {} with {}", name(&other), name(&reference));
+    let subject = reference.clone();
+    jobs.manager()?.enqueue(
+        audio_align::JOB_KIND,
+        &title,
+        Some(&subject),
+        &AlignParams {
+            reference,
+            reference_track,
+            other,
+            other_track,
+        },
+    )
+}
+
+/// Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
+/// goes into the output folder of the settings, else beside the reference.
+#[tauri::command]
+#[specta::specta]
+fn start_audio_merge(
+    jobs: State<'_, Jobs>,
+    settings: State<'_, SharedSettings>,
+    request: MergeRequest,
+) -> Result<u32, AppError> {
+    let output_dir = lock_settings(&settings).output_dir().map(Path::to_path_buf);
+    audio_merge::enqueue(jobs.manager()?, request, output_dir.as_deref())
+}
+
 /// Queues the rows of the Subtitles tab (D74): per added subtitle one job that removes HI and/or
 /// syncs, with the HI rules, the engine's values and the check as set now. A row that cannot be
 /// queued (in a remux, no SRT, copy missing, engine not installed, already waiting or running)
@@ -4083,7 +4160,16 @@ fn start_jobs(
     track_cues::clear(&cue_cache);
     // The audio a sync cut out is tidied in `setup`, by its setting (D122).
     let audio_cache = sync::audio_cache_dir(&data_dir.join("temp"));
+    let align_cache = audio_align::cache_dir(&data_dir.join("temp"));
     let kinds: Vec<Arc<dyn JobKind>> = vec![
+        Arc::new(AlignKind::new(Arc::clone(&tools), data_dir.join("temp"))),
+        Arc::new(MergeKind::new(
+            Arc::clone(&library),
+            Arc::clone(&tools),
+            library_notifier(&library_sender),
+            Arc::new(audio_merge::recycle),
+            vec![audio_cache.clone(), align_cache],
+        )),
         Arc::new(ToolInstallKind::new(
             Arc::new(HttpTransport::default()),
             platform::tools_root()?,
@@ -4457,6 +4543,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_sync_settings,
             sync_subtitle,
             process_subtitles,
+            audio_tracks,
+            start_audio_align,
+            start_audio_merge,
             stop_subtitle_processing,
             match_subtitles,
             subtitle_files,

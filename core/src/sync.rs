@@ -1226,60 +1226,118 @@ fn cut_out_audio(
         return Ok(wav);
     }
     progress(Some(0.0), "Cutting out the audio…");
-    let ffmpeg = locator.find(&tools::FFMPEG)?;
-    let length_us = video_length_us(input.video, locator, cancel)?;
     fs::create_dir_all(input.audio_cache).map_err(|e| io(input.audio_cache, e))?;
     let part = input.audio_cache.join(format!("{key}.wav.muxo-part"));
-    let map = format!("0:{}", input.audio_id);
+    decode_audio(
+        &AudioDecode {
+            video: input.video,
+            audio_id: input.audio_id,
+            sample_rate: 16_000,
+            // The name does not end in .wav while it is written.
+            format: "wav",
+            output: &part,
+            on_timeline: false,
+        },
+        locator,
+        cancel,
+        &|done| {
+            progress(
+                Some(AUDIO_SHARE * done),
+                &format!("Cutting out the audio… {:.0} %", done * 100.0),
+            );
+        },
+    )?;
+    fs::rename(&part, &wav).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        io(&wav, e)
+    })?;
+    prune_audio(input.audio_cache, &wav, input.keep_audio);
+    Ok(wav)
+}
+
+/// One audio track decoded to mono 16-bit PCM by [`decode_audio`].
+pub(crate) struct AudioDecode<'a> {
+    pub video: &'a Path,
+    /// mkvmerge's track ID = ffmpeg's stream index (D19); 0 for a bare audio file.
+    pub audio_id: u32,
+    pub sample_rate: u32,
+    /// ffmpeg's output format: "wav", or "s16le" for bare samples (D141).
+    pub format: &'a str,
+    pub output: &'a Path,
+    /// Sample 0 is the file's time 0: a track that starts later is preceded by silence, one
+    /// that starts before 0 is cut (D141). Off, the samples start with the track's first.
+    pub on_timeline: bool,
+}
+
+/// Decodes `decode.audio_id` of `decode.video` with ffmpeg into `decode.output`, reporting how far
+/// it is (0 to 1) when ffprobe knows the length (D123). Any failure or a cancel removes the output,
+/// so a half-written file never stays.
+pub(crate) fn decode_audio(
+    decode: &AudioDecode<'_>,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    done: &dyn Fn(f64),
+) -> Result<(), AppError> {
+    let ffmpeg = locator.find(&tools::FFMPEG)?;
+    let length_us = video_length_us(decode.video, locator, cancel)?;
+    let part = decode.output;
+    let map = format!("0:{}", decode.audio_id);
+    let rate = decode.sample_rate.to_string();
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "-nostdin".as_ref(),
+        "-v".as_ref(),
+        "error".as_ref(),
+        // How far it is, as `key=value` lines on stdout; errors stay alone on stderr.
+        "-nostats".as_ref(),
+        "-progress".as_ref(),
+        "pipe:1".as_ref(),
+        "-y".as_ref(),
+        "-i".as_ref(),
+        decode.video.as_os_str(),
+        "-map".as_ref(),
+        map.as_ref(),
+        "-vn".as_ref(),
+    ];
+    if decode.on_timeline {
+        // Pads or trims the start to the track's first timestamp; gaps are filled with silence.
+        args.extend([
+            std::ffi::OsStr::new("-af"),
+            std::ffi::OsStr::new("aresample=async=1:first_pts=0"),
+        ]);
+    }
+    args.extend::<[&std::ffi::OsStr; 9]>([
+        "-ac".as_ref(),
+        "1".as_ref(),
+        "-ar".as_ref(),
+        rate.as_ref(),
+        "-c:a".as_ref(),
+        "pcm_s16le".as_ref(),
+        "-f".as_ref(),
+        decode.format.as_ref(),
+        part.as_os_str(),
+    ]);
     // No time limit: a cancel ends it, and the percentage shows that it goes on (D123).
     let output = platform::run_streaming_with(
         &ffmpeg,
-        [
-            "-nostdin".as_ref(),
-            "-v".as_ref(),
-            "error".as_ref(),
-            // How far it is, as `key=value` lines on stdout; errors stay alone on stderr.
-            "-nostats".as_ref(),
-            "-progress".as_ref(),
-            "pipe:1".as_ref(),
-            "-y".as_ref(),
-            "-i".as_ref(),
-            input.video.as_os_str(),
-            "-map".as_ref(),
-            map.as_ref(),
-            "-vn".as_ref(),
-            "-ac".as_ref(),
-            "1".as_ref(),
-            "-ar".as_ref(),
-            "16000".as_ref(),
-            "-c:a".as_ref(),
-            "pcm_s16le".as_ref(),
-            // The name does not end in .wav while it is written.
-            "-f".as_ref(),
-            "wav".as_ref(),
-            part.as_os_str(),
-        ],
+        &args,
         &[],
         platform::Streams::Stdout,
         cancel,
         |line| {
-            if let Some(done) = length_us.and_then(|length| cut_progress(line, length)) {
-                progress(
-                    Some(AUDIO_SHARE * done),
-                    &format!("Cutting out the audio… {:.0} %", done * 100.0),
-                );
+            if let Some(fraction) = length_us.and_then(|length| cut_progress(line, length)) {
+                done(fraction);
             }
         },
     );
     let output = match output {
         Ok(output) => output,
         Err(e) => {
-            let _ = fs::remove_file(&part);
+            let _ = fs::remove_file(part);
             return Err(e);
         }
     };
     if output.exit_code != Some(0) || !part.is_file() {
-        let _ = fs::remove_file(&part);
+        let _ = fs::remove_file(part);
         // Without the progress lines on stdout.
         let errors = platform::ProcessOutput {
             stdout: Vec::new(),
@@ -1287,16 +1345,11 @@ fn cut_out_audio(
         };
         return Err(AppError::ToolFailed(format!(
             "ffmpeg could not cut out audio track {}: {}",
-            input.audio_id,
+            decode.audio_id,
             errors.messages()
         )));
     }
-    fs::rename(&part, &wav).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(&wav, e)
-    })?;
-    prune_audio(input.audio_cache, &wav, input.keep_audio);
-    Ok(wav)
+    Ok(())
 }
 
 /// The length of `video` in microseconds, from its header with ffprobe, for the percentage of

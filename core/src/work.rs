@@ -11,7 +11,10 @@ use specta::Type;
 use crate::jobs::{Job, JobState};
 use crate::library::{FileStatus, LibraryFile, Remuxed};
 use crate::proposal::QuickEditBlocker;
-use crate::{analysis, extract, python_env, quick_edit, remux, sync, tmdb, tool_install};
+use crate::{
+    analysis, audio_align, audio_merge, extract, python_env, quick_edit, remux, sync, tmdb,
+    tool_install,
+};
 
 /// Which job writes a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -145,6 +148,10 @@ pub enum ActivityKind {
     /// Subtitles synced to the audio (D68), all as one part.
     Sync,
     Silero,
+    /// Audio tracks lined up (D141).
+    AudioAlign,
+    /// Audio tracks added to files (D141).
+    AudioMerge,
 }
 
 /// One kind of work running now.
@@ -353,6 +360,8 @@ fn add_other_work(view: &mut WorkView, jobs: &[Job], files: &[LibraryFile]) {
         grouped(jobs, extract::JOB_KIND, ActivityKind::Subtitles, false),
         grouped(jobs, sync::JOB_KIND, ActivityKind::Sync, true),
         single(jobs, python_env::SILERO_JOB_KIND, ActivityKind::Silero),
+        grouped(jobs, audio_align::JOB_KIND, ActivityKind::AudioAlign, true),
+        grouped(jobs, audio_merge::JOB_KIND, ActivityKind::AudioMerge, true),
     ]
     .into_iter()
     .flatten()

@@ -1,6 +1,6 @@
 # Testdateien
 
-Kleine, echte MKV-Dateien und Untertitel-Dateien für die Tests von `core`. Alle sind synthetisch erzeugt: 5 Sekunden schwarzes Bild, stiller Ton, Text-Untertitel. Kein Filmmaterial, keine Rechtefrage.
+Kleine, echte MKV-Dateien und Untertitel-Dateien für die Tests von `core`. Alle sind synthetisch erzeugt: 5 Sekunden schwarzes Bild, stiller Ton, Text-Untertitel (außer `align/`: 45 s mit Rauschen, siehe dort). Kein Filmmaterial, keine Rechtefrage.
 
 Übernommen aus MKV Track Worker (`../_dev_trackworker/test-media/`): die drei Skripte dort sind hier in [`build-fixtures.ps1`](build-fixtures.ps1) zusammengefasst.
 
@@ -59,6 +59,20 @@ Die erzeugten Dateien sind im Git, damit die Tests ohne ffmpeg und mkvmerge lauf
 Hinweis zu den Flags: Wo das Skript kein Default-Flag setzt, setzt mkvmerge es selbst auf „ja“. Das entspricht echten Dateien und ist gewollt.
 
 Hinweis zu den Sprachcodes: Matroska speichert je Spur einen alten Code (ISO 639-2, `language`) und einen IETF-Tag (`language_ietf`). Der alte Code verliert Region und Schrift (`pt-BR` → `por`, `zh-Hant` → `chi`) und kennt manche Sprachen gar nicht: Kantonesisch (`yue`) wird dort zu `chi`, also nicht von Mandarin unterscheidbar. Geprüft mit `mkvmerge -J`. Sprachprofile müssen deshalb den IETF-Tag auswerten und den alten Code nur als Rückfall nehmen.
+
+## `align/`: Tonspuren zum Ausrichten (D141)
+
+Hier ist der Ton **nicht still**: Rauschstöße zu zufälligen Zeitpunkten (in allen Dateien dieselben, fester Seed) bilden den „Soundtrack“, dazu kommt eine leisere „Dialog-Schicht“, die je Datei anders ist, wie bei einer Synchronfassung. 45 s, Mono-AC-3 mit 64 kbps, zusammen 1,9 MB.
+
+| Datei | Prüft |
+|---|---|
+| `reference.mkv` | Referenz: Video, englische Tonspur |
+| `dub-delayed.mkv` | Synchronfassung, setzt **1,250 s später** ein |
+| `dub-early.ac3` | reine Tonspur-Datei, setzt **0,480 s früher** ein (die ersten 0,48 s des Soundtracks fehlen) |
+| `dub-pal.mkv` | **PAL-beschleunigt** (25/23,976, als 50050 Hz gelesen) und 0,800 s später |
+| `unrelated.mka` | anderer Soundtrack, nichts gemeinsam mit der Referenz |
+
+Erzeugt und auf Byte-Gleichheit geprüft (zweimal gebaut) am 2026-12-04 mit ffmpeg 9.1 und dem mkvmerge aus `tools/`; die übrigen Dateien blieben dabei byte-gleich.
 
 ## `subs/`: Untertitel zum Hinzufügen von außen
 

@@ -15,7 +15,7 @@ import type { Notice } from "@/lib/toasts";
 
 /** One running piece of work, as the bottom bar shows it. */
 export type Activity = {
-  key: "analysis" | "tmdb" | "subtitles" | "sync" | "silero";
+  key: "analysis" | "tmdb" | "subtitles" | "sync" | "silero" | "audioAlign" | "audioMerge";
   /** "Analysis", "TMDB lookup", "Syncing 2 subtitles". */
   label: string;
   /** What it does now, e.g. "Analysed 120 of 451 files"; null when nothing more is known. */
@@ -55,6 +55,22 @@ function part(activity: Activity_Serialize): Activity {
       };
     case "silero":
       return { key: "silero", label: "Setting up silero", detail: waitingOr(activity, "Starting…"), progress, cancel };
+    case "audioAlign":
+      return {
+        key: "audioAlign",
+        label: count === 1 ? "Lining up audio" : `Lining up ${count} audio tracks`,
+        detail: waitingOr(activity, activity.title),
+        progress,
+        cancel,
+      };
+    case "audioMerge":
+      return {
+        key: "audioMerge",
+        label: count === 1 ? "Adding audio" : `Adding ${count} audio tracks`,
+        detail: waitingOr(activity, activity.title),
+        progress,
+        cancel,
+      };
   }
 }
 

@@ -1,0 +1,762 @@
+//! Adding an audio track of another file to a reference file, moved by an offset (D141): with
+//! `mkvmerge --sync`, so the track is copied as it is, not encoded again. The result is a new file,
+//! or it replaces the reference: written beside it, checked, then put in its place while the
+//! original goes to the Recycle Bin.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::AppError;
+use crate::analysis::{self, AnalysisTools};
+use crate::jobs::{JobContext, JobKind, JobManager, JobOutcome, Lane};
+use crate::language::LanguageTag;
+use crate::library::{self, FileStamp, Library, LibrarySnapshot};
+use crate::mkvmerge::{self, Track, TrackKind};
+use crate::platform;
+use crate::remux;
+use crate::tools::ToolLocator;
+
+pub const JOB_KIND: &str = "audio-merge";
+
+/// Where the result goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeTarget {
+    /// A new file named as the reference, in the output folder (else beside the reference).
+    NewFile,
+    /// The reference itself; the original goes to the Recycle Bin.
+    ReplaceSource,
+}
+
+/// What the window asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeRequest {
+    pub reference: String,
+    /// The file the track comes from: another video, or a bare audio file (track 0).
+    pub other: String,
+    pub other_track: u32,
+    /// How far the track is delayed (`mkvmerge --sync`); negative moves it earlier, cutting off
+    /// what would come before the start.
+    pub offset_ms: i32,
+    /// A language code as typed (`de`, `ger`, `pt-BR`); `None` keeps the track's own.
+    pub language: Option<String>,
+    /// `None` keeps the track's own name.
+    pub name: Option<String>,
+    /// The new track becomes the default audio track, the reference's others lose the flag.
+    pub make_default: bool,
+    pub target: MergeTarget,
+}
+
+/// What a job keeps: the request, where the new file goes, and the tag of its partial file (so
+/// `recover`, which gets no job id, finds it).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeParams {
+    pub request: MergeRequest,
+    pub output_dir: String,
+    pub tag: String,
+}
+
+impl MergeParams {
+    fn partial(&self) -> PathBuf {
+        remux::partial_path(
+            Path::new(&self.output_dir),
+            Path::new(&self.request.reference),
+            &self.tag,
+        )
+    }
+
+    fn original(&self) -> PathBuf {
+        original_path(Path::new(&self.request.reference), &self.tag)
+    }
+}
+
+/// Where the reference waits while the new file takes its name: `Name.muxo-<tag>.original.mkv`.
+pub fn original_path(reference: &Path, tag: &str) -> PathBuf {
+    let stem = reference.file_stem().map_or_else(
+        || "original".to_owned(),
+        |s| s.to_string_lossy().into_owned(),
+    );
+    reference.with_file_name(format!("{stem}.muxo-{tag}.original.mkv"))
+}
+
+/// mkvmerge's arguments: everything of the reference as it is, then only `other_track` of the
+/// other file, moved, with its language, name and default flag.
+pub fn arguments(
+    request: &MergeRequest,
+    language: Option<&LanguageTag>,
+    reference_tracks: &[Track],
+    output: &Path,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["--gui-mode".into(), "-o".into(), output.into()];
+    if request.make_default {
+        for track in reference_tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio && t.flags.default)
+        {
+            args.push("--default-track-flag".into());
+            args.push(format!("{}:0", track.id).into());
+        }
+    }
+    args.push(request.reference.clone().into());
+    let id = request.other_track;
+    for option in [
+        "--no-video",
+        "--no-subtitles",
+        "--no-chapters",
+        "--no-attachments",
+        "--no-global-tags",
+        "--no-buttons",
+    ] {
+        args.push(option.into());
+    }
+    args.push("--audio-tracks".into());
+    args.push(id.to_string().into());
+    args.push("--sync".into());
+    args.push(format!("{id}:{}", request.offset_ms).into());
+    if let Some(language) = language {
+        args.push("--language".into());
+        args.push(format!("{id}:{}", language.as_str()).into());
+    }
+    if let Some(name) = request.name.as_deref() {
+        args.push("--track-name".into());
+        args.push(format!("{id}:{name}").into());
+    }
+    if request.make_default {
+        args.push("--default-track-flag".into());
+        args.push(format!("{id}:1").into());
+    }
+    args.push(request.other.clone().into());
+    args
+}
+
+/// Why the written file is not what was asked for; `None` when it is: the reference's tracks
+/// and, last, the new audio track with its language and name.
+pub fn check_written(
+    request: &MergeRequest,
+    language: Option<&LanguageTag>,
+    reference_tracks: &[Track],
+    written: &[Track],
+) -> Option<String> {
+    if written.len() != reference_tracks.len() + 1 {
+        return Some(format!(
+            "it has {} tracks instead of {}",
+            written.len(),
+            reference_tracks.len() + 1
+        ));
+    }
+    let kinds_kept = reference_tracks
+        .iter()
+        .zip(written)
+        .all(|(before, after)| before.kind == after.kind && before.codec == after.codec);
+    if !kinds_kept {
+        return Some("the tracks of the reference changed".to_owned());
+    }
+    let added = written.last()?;
+    if added.kind != TrackKind::Audio {
+        return Some("the added track is not an audio track".to_owned());
+    }
+    if let Some(wanted) = language {
+        let found = added
+            .language_ietf
+            .as_deref()
+            .or(added.language.as_deref())
+            .and_then(LanguageTag::parse);
+        if found.as_ref() != Some(wanted) {
+            return Some(format!(
+                "the added track has the language {} instead of {}",
+                found.as_ref().map_or("none", LanguageTag::as_str),
+                wanted.as_str()
+            ));
+        }
+    }
+    if let Some(name) = request.name.as_deref()
+        && added.name.as_deref().unwrap_or_default() != name
+    {
+        return Some(format!(
+            "the added track is named \"{}\" instead of \"{name}\"",
+            added.name.as_deref().unwrap_or_default()
+        ));
+    }
+    None
+}
+
+/// What a finished merge left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeOutcome {
+    /// The new file (with [`MergeTarget::ReplaceSource`] the reference's path).
+    pub output: PathBuf,
+    /// mkvmerge's warnings (exit code 1: written, but something was odd).
+    pub warnings: Option<String>,
+    /// The original, when it could not be moved to the Recycle Bin and stays beside the file.
+    pub kept_original: Option<PathBuf>,
+}
+
+/// Puts files into the Recycle Bin; tests pass their own.
+pub type Trash = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
+
+/// The Recycle Bin of the system: Windows' own, the freedesktop trash on Linux (as D58).
+pub fn recycle(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|e| e.to_string())
+}
+
+/// One merge, start to end; see [`merge`].
+pub struct Merge<'a> {
+    pub mkvmerge: &'a Path,
+    pub params: &'a MergeParams,
+    pub trash: &'a dyn Fn(&Path) -> Result<(), String>,
+}
+
+fn io(path: &Path, e: &std::io::Error) -> AppError {
+    AppError::Io(format!("{}: {e}.", path.display()))
+}
+
+/// Writes the file into the partial file, checks it ([`check_written`]) and then names it: a free
+/// name in the output folder, or the reference's (the reference renamed to
+/// [`original_path`] first, then to the Recycle Bin). Any failure before the swap deletes the
+/// partial file and leaves the reference as it was; a failed swap puts the reference back.
+pub fn merge(
+    merge: &Merge<'_>,
+    cancel: Option<&AtomicBool>,
+    mut progress: impl FnMut(f64),
+) -> Result<MergeOutcome, AppError> {
+    let Merge {
+        mkvmerge,
+        params,
+        trash,
+    } = *merge;
+    let request = &params.request;
+    let reference = Path::new(&request.reference);
+    let other = Path::new(&request.other);
+    let output_dir = Path::new(&params.output_dir);
+    let partial = params.partial();
+    let language = request
+        .language
+        .as_deref()
+        .map(LanguageTag::from_input)
+        .transpose()?;
+    if request.target == MergeTarget::ReplaceSource && !is_mkv(reference) {
+        return Err(AppError::InvalidInput(
+            "Only an MKV file can be replaced; write a new file instead.".to_owned(),
+        ));
+    }
+    if !output_dir.is_dir() {
+        return Err(AppError::Io(format!(
+            "The output folder {} does not exist. Choose another one.",
+            output_dir.display()
+        )));
+    }
+    let reference_tracks = mkvmerge::identify_cancellable(mkvmerge, reference, cancel)?;
+    let other_tracks = mkvmerge::identify_cancellable(mkvmerge, other, cancel)?;
+    check_audio(&other_tracks, request.other_track, other)?;
+
+    // A partial file of an earlier, interrupted try is replaced.
+    remux::remove_partial(&partial);
+    let args = arguments(request, language.as_ref(), &reference_tracks, &partial);
+    let output = platform::run_streaming(mkvmerge, &args, cancel, |line| {
+        if let Some(p) = remux::progress_of(line) {
+            progress(p);
+        }
+    })
+    .inspect_err(|_| remux::remove_partial(&partial))?;
+    let code = match output.exit_code {
+        Some(code @ (0 | 1)) if partial.is_file() => code,
+        _ => {
+            remux::remove_partial(&partial);
+            let reason = remux::messages(&output.stdout).unwrap_or_else(|| output.messages());
+            return Err(AppError::ToolFailed(format!(
+                "mkvmerge could not add the track: {reason}"
+            )));
+        }
+    };
+    let warnings = (code == 1)
+        .then(|| remux::messages(&output.stdout))
+        .flatten();
+
+    // Checked before it takes any name: a wrong file never replaces the reference.
+    let written = mkvmerge::identify_cancellable(mkvmerge, &partial, cancel)
+        .inspect_err(|_| remux::remove_partial(&partial))?;
+    if let Some(problem) = check_written(request, language.as_ref(), &reference_tracks, &written) {
+        remux::remove_partial(&partial);
+        return Err(AppError::ToolFailed(format!(
+            "The written file is not as asked: {problem}. Nothing was changed."
+        )));
+    }
+
+    match request.target {
+        MergeTarget::NewFile => {
+            let stem = reference
+                .file_stem()
+                .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
+            let target = remux::target_path(output_dir, &stem)
+                .inspect_err(|_| remux::remove_partial(&partial))?;
+            fs::rename(&partial, &target).map_err(|e| {
+                remux::remove_partial(&partial);
+                AppError::Io(format!(
+                    "The new file could not be named {}: {e}.",
+                    target.display()
+                ))
+            })?;
+            Ok(MergeOutcome {
+                output: target,
+                warnings,
+                kept_original: None,
+            })
+        }
+        MergeTarget::ReplaceSource => {
+            let original = params.original();
+            fs::rename(reference, &original).map_err(|e| {
+                remux::remove_partial(&partial);
+                io(reference, &e)
+            })?;
+            if let Err(e) = fs::rename(&partial, reference) {
+                return Err(match fs::rename(&original, reference) {
+                    Ok(()) => {
+                        remux::remove_partial(&partial);
+                        AppError::Io(format!(
+                            "The new file could not take the place of {}: {e}. The original is unchanged.",
+                            reference.display()
+                        ))
+                    }
+                    // Neither name could be fixed: both files stay, and the message names them.
+                    Err(back) => AppError::Io(format!(
+                        "The new file could not take the place of {} ({e}), and the original could not be put back ({back}). The original is {}, the new file {}.",
+                        reference.display(),
+                        original.display(),
+                        partial.display()
+                    )),
+                });
+            }
+            let kept_original = match trash(&original) {
+                Ok(()) => None,
+                Err(e) => {
+                    log::warn!(
+                        "{} could not be moved to the Recycle Bin: {e}",
+                        original.display()
+                    );
+                    Some(original)
+                }
+            };
+            Ok(MergeOutcome {
+                output: reference.to_path_buf(),
+                warnings,
+                kept_original,
+            })
+        }
+    }
+}
+
+fn is_mkv(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mkv"))
+}
+
+/// `id` is an audio track of `file` (its tracks `tracks`).
+pub fn check_audio(tracks: &[Track], id: u32, file: &Path) -> Result<(), AppError> {
+    let name = file.file_name().map_or_else(
+        || file.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    match tracks.iter().find(|t| t.id == id) {
+        Some(track) if track.kind == TrackKind::Audio => Ok(()),
+        Some(_) => Err(AppError::InvalidInput(format!(
+            "Track {id} of {name} is not an audio track."
+        ))),
+        None => Err(AppError::InvalidInput(format!("{name} has no track {id}."))),
+    }
+}
+
+/// Puts the reference back when the app stopped between the two renames: its name is free and
+/// the original is still there. The partial file goes.
+pub fn recover_files(params: &MergeParams) {
+    remux::remove_partial(&params.partial());
+    if params.request.target != MergeTarget::ReplaceSource {
+        return;
+    }
+    let reference = Path::new(&params.request.reference);
+    let original = params.original();
+    if original.is_file() && !reference.exists() {
+        match fs::rename(&original, reference) {
+            Ok(()) => log::info!("{} was put back after a stop.", reference.display()),
+            Err(e) => log::warn!(
+                "{} could not be put back after a stop: {e}",
+                reference.display()
+            ),
+        }
+    }
+}
+
+/// Queues a merge: refused while the reference waits for or is in a remux, Quick-Edit or merge.
+/// `output_dir` is the folder chosen in the settings; without one a new file goes beside the
+/// reference.
+pub fn enqueue(
+    jobs: &JobManager,
+    request: MergeRequest,
+    output_dir: Option<&Path>,
+) -> Result<u32, AppError> {
+    remux::ensure_not_remuxing(jobs, &request.reference)?;
+    if let Some(language) = request.language.as_deref() {
+        LanguageTag::from_input(language)?;
+    }
+    let reference = Path::new(&request.reference);
+    if !reference.is_file() {
+        return Err(AppError::Io(format!(
+            "{} was not found.",
+            reference.display()
+        )));
+    }
+    if !Path::new(&request.other).is_file() {
+        return Err(AppError::Io(format!("{} was not found.", request.other)));
+    }
+    if request.target == MergeTarget::ReplaceSource && !is_mkv(reference) {
+        return Err(AppError::InvalidInput(
+            "Only an MKV file can be replaced; write a new file instead.".to_owned(),
+        ));
+    }
+    let beside = reference.parent().unwrap_or(Path::new("."));
+    let output_dir = match request.target {
+        MergeTarget::NewFile => output_dir.unwrap_or(beside),
+        // On the same drive, so the swap is a rename.
+        MergeTarget::ReplaceSource => beside,
+    };
+    let name = file_name(reference);
+    let title = format!("Add audio to {name}");
+    let params = MergeParams {
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        tag: remux::unique_tag(),
+        request,
+    };
+    let subject = params.request.reference.clone();
+    jobs.enqueue(JOB_KIND, &title, Some(&subject), &params)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The `audio-merge` job kind.
+pub struct MergeKind {
+    library: Arc<Mutex<Library>>,
+    tools: Arc<ToolLocator>,
+    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    trash: Arc<Trash>,
+    /// The audio a sync cut out (D122) and the tracks decoded for lining up (D141): a replaced
+    /// file's go.
+    audio_caches: Vec<PathBuf>,
+}
+
+impl MergeKind {
+    pub fn new(
+        library: Arc<Mutex<Library>>,
+        tools: Arc<ToolLocator>,
+        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        trash: Arc<Trash>,
+        audio_caches: Vec<PathBuf>,
+    ) -> Self {
+        MergeKind {
+            library,
+            tools,
+            notify,
+            trash,
+            audio_caches,
+        }
+    }
+}
+
+impl JobKind for MergeKind {
+    fn kind(&self) -> &'static str {
+        JOB_KIND
+    }
+
+    /// It writes the user's files: one after the other, as remuxes (D132).
+    fn lane(&self) -> Lane {
+        Lane::Write
+    }
+
+    fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        let params: MergeParams = serde_json::from_value(params.clone())
+            .map_err(|e| AppError::Internal(format!("Invalid merge parameters: {e}.")))?;
+        context.check_cancelled()?;
+        let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
+        let reference = PathBuf::from(&params.request.reference);
+        let name = file_name(&reference);
+        let report = |fraction: f64, message: &str| {
+            if let Err(e) = context.progress(Some(fraction), message) {
+                log::warn!("Storing the progress of job {} failed: {e}", context.id());
+            }
+        };
+        report(0.0, &format!("Adding the audio track to {name}…"));
+        let mut last_percent = 0;
+        let outcome = merge(
+            &Merge {
+                mkvmerge: &mkvmerge,
+                params: &params,
+                trash: self.trash.as_ref(),
+            },
+            Some(context.cancel_flag()),
+            // Every report writes the database: once per percent is enough.
+            |fraction| {
+                let percent = (fraction * 100.0).round() as u32;
+                if percent != last_percent {
+                    last_percent = percent;
+                    report(
+                        fraction,
+                        &format!("Adding the audio track to {name}… {percent} %"),
+                    );
+                }
+            },
+        )?;
+
+        if params.request.target == MergeTarget::ReplaceSource {
+            // The file changed: what was kept of its audio is stale.
+            for dir in &self.audio_caches {
+                crate::sync::forget_audio(dir, &reference);
+                crate::audio_align::forget(dir, &reference);
+            }
+            let listed = library::lock(&self.library)
+                .file(&params.request.reference)
+                .is_some();
+            if listed {
+                // Analysed again, so its tracks and proposal show the new track.
+                let tools = AnalysisTools::find(&self.tools);
+                let stamp = FileStamp::of(&reference);
+                let result = analysis::analyze_file(&tools, &reference, None);
+                let snapshot = {
+                    let mut library = library::lock(&self.library);
+                    library.set_result(&reference, result, stamp);
+                    library.snapshot()
+                };
+                (self.notify)(snapshot);
+            }
+        }
+
+        let mut message = match params.request.target {
+            MergeTarget::NewFile => format!("Saved as {}.", file_name(&outcome.output)),
+            MergeTarget::ReplaceSource => format!("{name} now has the new audio track."),
+        };
+        if let Some(original) = &outcome.kept_original {
+            message.push_str(&format!(
+                " The original could not be moved to the Recycle Bin and stays as {}.",
+                file_name(original)
+            ));
+        }
+        if let Some(warnings) = &outcome.warnings {
+            message.push_str(&format!(" mkvmerge warned: {warnings}"));
+        }
+        context.finish(
+            &message,
+            Some(JobOutcome::AudioMerged {
+                path: outcome.output.to_string_lossy().into_owned(),
+            }),
+        )
+    }
+
+    /// The app stopped during the merge: the partial file goes, and a reference caught between
+    /// the two renames is put back.
+    fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
+        if let Ok(params) = serde_json::from_value::<MergeParams>(params.clone()) {
+            recover_files(&params);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mkvmerge::TrackFlags;
+
+    fn track(id: u32, kind: TrackKind, default: bool) -> Track {
+        Track {
+            id,
+            kind,
+            codec: "AC-3".to_owned(),
+            language: Some("eng".to_owned()),
+            language_ietf: Some("en".to_owned()),
+            name: None,
+            channels: Some(2),
+            flags: TrackFlags {
+                default,
+                forced: false,
+                enabled: true,
+                hearing_impaired: false,
+                visual_impaired: false,
+                commentary: false,
+                original: false,
+            },
+            cues: None,
+            cues_estimated: false,
+            number: None,
+            external: None,
+        }
+    }
+
+    fn request() -> MergeRequest {
+        MergeRequest {
+            reference: "ref.mkv".to_owned(),
+            other: "dub.ac3".to_owned(),
+            other_track: 0,
+            offset_ms: -1250,
+            language: Some("ger".to_owned()),
+            name: Some("Deutsch".to_owned()),
+            make_default: true,
+            target: MergeTarget::NewFile,
+        }
+    }
+
+    fn strings(args: &[OsString]) -> Vec<String> {
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_track_is_moved_named_and_made_the_default() {
+        let reference = [
+            track(0, TrackKind::Video, true),
+            track(1, TrackKind::Audio, true),
+            track(2, TrackKind::Audio, false),
+        ];
+        let language = LanguageTag::parse("ger");
+        let args = strings(&arguments(
+            &request(),
+            language.as_ref(),
+            &reference,
+            Path::new("out.mkv"),
+        ));
+        assert_eq!(
+            args,
+            [
+                "--gui-mode",
+                "-o",
+                "out.mkv",
+                "--default-track-flag",
+                "1:0",
+                "ref.mkv",
+                "--no-video",
+                "--no-subtitles",
+                "--no-chapters",
+                "--no-attachments",
+                "--no-global-tags",
+                "--no-buttons",
+                "--audio-tracks",
+                "0",
+                "--sync",
+                "0:-1250",
+                "--language",
+                "0:de",
+                "--track-name",
+                "0:Deutsch",
+                "--default-track-flag",
+                "0:1",
+                "dub.ac3",
+            ]
+        );
+    }
+
+    #[test]
+    fn without_choices_the_track_keeps_its_own() {
+        let request = MergeRequest {
+            language: None,
+            name: None,
+            make_default: false,
+            other_track: 2,
+            offset_ms: 480,
+            ..request()
+        };
+        let args = strings(&arguments(
+            &request,
+            None,
+            &[track(1, TrackKind::Audio, true)],
+            Path::new("out.mkv"),
+        ));
+        assert_eq!(
+            args,
+            [
+                "--gui-mode",
+                "-o",
+                "out.mkv",
+                "ref.mkv",
+                "--no-video",
+                "--no-subtitles",
+                "--no-chapters",
+                "--no-attachments",
+                "--no-global-tags",
+                "--no-buttons",
+                "--audio-tracks",
+                "2",
+                "--sync",
+                "2:480",
+                "dub.ac3",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_written_file_without_the_new_track_is_refused() {
+        let reference = [
+            track(0, TrackKind::Video, true),
+            track(1, TrackKind::Audio, true),
+        ];
+        let language = LanguageTag::parse("ger");
+        assert!(check_written(&request(), language.as_ref(), &reference, &reference).is_some());
+        let mut added = track(2, TrackKind::Audio, true);
+        added.language = Some("ger".to_owned());
+        added.language_ietf = Some("de".to_owned());
+        added.name = Some("Deutsch".to_owned());
+        let mut written = reference.to_vec();
+        written.push(added.clone());
+        assert_eq!(
+            check_written(&request(), language.as_ref(), &reference, &written),
+            None
+        );
+        added.name = Some("German".to_owned());
+        written[2] = added;
+        assert!(
+            check_written(&request(), language.as_ref(), &reference, &written)
+                .is_some_and(|p| p.contains("named"))
+        );
+    }
+
+    #[test]
+    fn the_original_waits_under_a_name_of_its_own() {
+        assert_eq!(
+            original_path(Path::new("/films/Film (2020).mkv"), "1a2b"),
+            Path::new("/films/Film (2020).muxo-1a2b.original.mkv")
+        );
+    }
+
+    #[test]
+    fn a_stop_between_the_renames_puts_the_reference_back() {
+        let dir =
+            std::env::temp_dir().join(format!("muxo-test-merge-recover-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let reference = dir.join("film.mkv");
+        let params = MergeParams {
+            request: MergeRequest {
+                reference: reference.to_string_lossy().into_owned(),
+                target: MergeTarget::ReplaceSource,
+                ..request()
+            },
+            output_dir: dir.to_string_lossy().into_owned(),
+            tag: "t1".to_owned(),
+        };
+        fs::write(params.original(), b"original").unwrap();
+        fs::write(params.partial(), b"partial").unwrap();
+        recover_files(&params);
+        assert_eq!(fs::read(&reference).unwrap(), b"original");
+        assert!(!params.original().exists());
+        assert!(!params.partial().exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

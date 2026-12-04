@@ -5,6 +5,7 @@
 #   edge/    edge cases (other original language, wrong tags, codecs, flags, attachment + chapters,
 #            real-world titles, many languages, non-ASCII name, series, broken files)
 #   subs/    sidecar subtitles for "add external subtitles"
+#   align/   non-silent audio tracks with known offsets, for lining up two tracks (D141)
 #
 # Output is byte-identical for the same ffmpeg and mkvmerge versions (ffmpeg -bitexact, mkvmerge
 # --deterministic), so re-running does not change the committed files.
@@ -29,7 +30,7 @@ $Work     = Join-Path $Root ".work"
 $Seed     = "muxo-fixtures"
 
 if ($Clean) {
-  foreach ($dir in @($Work, $Movies, $Edge, $Subs)) {
+  foreach ($dir in @($Work, $Movies, $Edge, $Subs, (Join-Path $Root "align"))) {
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
   }
 }
@@ -449,6 +450,60 @@ if ($bitmapInputs.Count -gt 0) {
   if (Test-Path $bitmapOut) { Remove-Item $bitmapOut }
   Write-Warning "No bitmap subtitle sources in $Sources (*.sup, or *.idx with *.sub): bitmap-subs.mkv skipped."
 }
+
+# ===== align/: audio tracks to line up (D141) =====
+#
+# Not silence: a "soundtrack" of noise bursts at random moments (the same in every file) plus a quieter
+# "dialogue" layer that differs per file, as a dub differs from the original. Each copy of the
+# soundtrack is moved by a known amount, so the tests know the offset to expect. 45 s, mono AC-3.
+
+$AlignLength = 45
+$alignVideo = Join-Path $Work "black-45.h264"
+Invoke-Ffmpeg $alignVideo @("-f", "lavfi", "-i", "color=c=black:s=320x180:d=$AlignLength", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-t", "$AlignLength")
+
+# $Shift: filters that move (and maybe speed up) the soundtrack; $LayerSeed: the file's own dialogue.
+# The moments come from random(0), whose state starts at 0 in every file: it is set to the seed on the
+# first frame, else the dialogue of every file would burst at the same moments.
+function New-AlignAudio([string]$Out, [string]$Shift, [int]$LayerSeed, [int]$SoundtrackSeed = 11) {
+  $soundtrack = "[0]volume='st(1,if(eq(n,0),st(0,$SoundtrackSeed),0));if(gt(random(0),0.93),1,0.03)':eval=frame"
+  if ($Shift) { $soundtrack += ",$Shift" }
+  $layer = "[1]volume='st(1,if(eq(n,0),st(0,$LayerSeed),0));if(gt(random(0),0.6),1,0.3)':eval=frame,lowpass=f=3000"
+  Invoke-Ffmpeg $Out @(
+    "-f", "lavfi", "-i", "anoisesrc=seed=$($SoundtrackSeed):r=48000:a=0.8:d=$($AlignLength + 5)",
+    "-f", "lavfi", "-i", "anoisesrc=seed=$($LayerSeed):r=48000:a=0.25:d=$($AlignLength + 5)",
+    "-filter_complex", "$soundtrack[s];$layer[l];[s][l]amix=inputs=2:normalize=0,atrim=0:$AlignLength[a]",
+    "-map", "[a]", "-ac", "1", "-c:a", "ac3", "-b:a", "64k")
+  return $Out
+}
+
+$Align = Join-Path $Root "align"
+New-Item -ItemType Directory -Force -Path $Align | Out-Null
+$alignRef     = New-AlignAudio (Join-Path $Work "align-reference.ac3") "" 21
+# The dub starts 1.25 s later than the reference.
+$alignDelayed = New-AlignAudio (Join-Path $Work "align-delayed.ac3") "adelay=delays=1250:all=1" 22
+# PAL speed-up: played 25/23.976 times as fast (48000 * 25 / 23.976 = 50050 Hz read as 48000), then 0.8 s later.
+$alignPal     = New-AlignAudio (Join-Path $Work "align-pal.ac3") "asetrate=50050,aresample=48000,adelay=delays=800:all=1" 23
+
+Invoke-Mkv (Join-Path $Align "reference.mkv") @(
+  "--language", "0:und", $alignVideo,
+  "--language", "0:eng", "--track-name", "0:English", $alignRef
+)
+Invoke-Mkv (Join-Path $Align "dub-delayed.mkv") @(
+  "--language", "0:und", $alignVideo,
+  "--language", "0:ger", "--track-name", "0:Deutsch", $alignDelayed
+)
+Invoke-Mkv (Join-Path $Align "dub-pal.mkv") @(
+  "--language", "0:und", $alignVideo,
+  "--language", "0:ger", "--track-name", "0:Deutsch", $alignPal
+)
+# A bare audio file whose dub starts 0.48 s earlier: the first 0.48 s of the soundtrack are missing.
+$alignEarly = Join-Path $Align "dub-early.ac3"
+Write-Host ">> $($alignEarly.Substring($Root.Length + 1))"
+New-AlignAudio $alignEarly "atrim=start=0.48,asetpts=PTS-STARTPTS" 24 | Out-Null
+# Nothing in common with the reference: another soundtrack.
+Invoke-Mkv (Join-Path $Align "unrelated.mka") @(
+  "--language", "0:ger", "--track-name", "0:Fremd", (New-AlignAudio (Join-Path $Work "align-unrelated.ac3") "" 25 -SoundtrackSeed 12)
+)
 
 # ===== subs/: sidecar subtitles =====
 

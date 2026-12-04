@@ -36,6 +36,8 @@ pub struct JobKinds {
     pub subtitle_sync: &'static str,
     pub silero_install: &'static str,
     pub subtitle_process: &'static str,
+    pub audio_align: &'static str,
+    pub audio_merge: &'static str,
 }
 
 pub const JOB_KINDS: JobKinds = JobKinds {
@@ -48,6 +50,8 @@ pub const JOB_KINDS: JobKinds = JobKinds {
     subtitle_sync: crate::sync::JOB_KIND,
     silero_install: crate::python_env::SILERO_JOB_KIND,
     subtitle_process: crate::subtitle_process::JOB_KIND,
+    audio_align: crate::audio_align::JOB_KIND,
+    audio_merge: crate::audio_merge::JOB_KIND,
 };
 
 // A panicking job must fail on its own instead of ending the app, which needs unwinding:
@@ -100,7 +104,7 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
 /// What a succeeded job did, for the window to act on (D82): a field instead of words to look
 /// for in its message, which stays the text to show. `None` for kinds with nothing to tell
 /// beyond "succeeded".
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JobOutcome {
     /// A subtitle track saved as SRT (D65); `added` when it also became a track of the file (D66).
@@ -108,6 +112,13 @@ pub enum JobOutcome {
     /// A sync ran, alone (D68) or after removing HI (D74); `applied` is false when its result was
     /// refused as implausible and the subtitle stayed as it was.
     SyncEnded { applied: bool },
+    /// Two audio tracks were lined up (D141): the offset, the speed, and where each window was
+    /// found.
+    AudioAligned {
+        result: crate::audio_align::AlignResult,
+    },
+    /// An audio track was added to a file (D141); `path` is the file written.
+    AudioMerged { path: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
