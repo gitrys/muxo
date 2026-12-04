@@ -8,7 +8,7 @@
 //! Offsets are what `mkvmerge --sync` takes: a positive one delays the second track.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -593,11 +593,7 @@ pub fn decoded_track(
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
-    let key = format!(
-        "{}-{}",
-        file_cache::video_key(video),
-        file_cache::key(video, id)?
-    );
+    let key = cache_key(video, id)?;
     let pcm = dir.join(format!("{key}.{EXTENSION}"));
     if pcm.is_file() {
         mark_used(&pcm);
@@ -626,6 +622,22 @@ pub fn decoded_track(
     })?;
     prune(dir, &pcm);
     Ok(pcm)
+}
+
+/// The name of track `id` of `video` in the folder of decoded tracks: it changes with the file.
+fn cache_key(video: &Path, id: u32) -> Result<String, AppError> {
+    Ok(format!(
+        "{}-{}",
+        file_cache::video_key(video),
+        file_cache::key(video, id)?
+    ))
+}
+
+/// Track `id` of `video` as decoded before, if it is still kept and the file has not changed
+/// since; decodes nothing (the view of D143 draws only what a measurement decoded).
+pub fn cached_track(video: &Path, id: u32, dir: &Path) -> Result<Option<PathBuf>, AppError> {
+    let pcm = dir.join(format!("{}.{EXTENSION}", cache_key(video, id)?));
+    Ok(pcm.is_file().then_some(pcm))
 }
 
 fn is_decoded(path: &Path) -> bool {
@@ -682,6 +694,86 @@ pub fn forget(dir: &Path, video: &Path) -> usize {
         }
     }
     removed
+}
+
+// --- Peaks for the view (D143) ---
+
+/// The most buckets one call of [`peaks`] returns: more than a wide window has pixels.
+pub const MAX_BUCKETS: u32 = 4000;
+const SAMPLES_PER_MS: i64 = SAMPLE_RATE as i64 / 1000;
+
+/// The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track;
+/// `None` where the slice lies before its start or after its end.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Peaks {
+    pub min: Vec<Option<f32>>,
+    pub max: Vec<Option<f32>>,
+    /// How long the whole track is.
+    pub duration_ms: u32,
+}
+
+/// The peaks of `from_ms`..`to_ms` of the decoded track `pcm`, in `buckets` equal slices. Only
+/// that stretch is read. Each slice holds at least one sample, so the stretch has to be at least
+/// `buckets` samples long.
+pub fn peaks(pcm: &Path, from_ms: i64, to_ms: i64, buckets: u32) -> Result<Peaks, AppError> {
+    if buckets == 0 || buckets > MAX_BUCKETS {
+        return Err(AppError::InvalidInput(format!(
+            "The view asks for {buckets} slices; 1 to {MAX_BUCKETS} are possible."
+        )));
+    }
+    let length = to_ms.saturating_sub(from_ms).saturating_mul(SAMPLES_PER_MS);
+    if length < i64::from(buckets) {
+        return Err(AppError::InvalidInput(format!(
+            "The view from {from_ms} to {to_ms} ms is too short for {buckets} slices."
+        )));
+    }
+    let io = |e: std::io::Error| AppError::Io(format!("{}: {e}.", pcm.display()));
+    let file = fs::File::open(pcm).map_err(io)?;
+    let total = i64::try_from(file.metadata().map_err(io)?.len() / 2).unwrap_or(i64::MAX);
+    let duration_ms = u32::try_from(total / SAMPLES_PER_MS).unwrap_or(u32::MAX);
+    let count = buckets as usize;
+    let mut low: Vec<Option<i16>> = vec![None; count];
+    let mut high: Vec<Option<i16>> = vec![None; count];
+
+    let start = from_ms.saturating_mul(SAMPLES_PER_MS);
+    let first = start.max(0);
+    let last = start.saturating_add(length).min(total);
+    if first < last {
+        let mut reader = std::io::BufReader::with_capacity(1 << 16, file);
+        reader
+            .seek(SeekFrom::Start(first.unsigned_abs() * 2))
+            .map_err(io)?;
+        let mut bytes = vec![0u8; 1 << 16];
+        let mut at = first;
+        while at < last {
+            let want = usize::try_from((last - at) * 2)
+                .unwrap_or(usize::MAX)
+                .min(bytes.len());
+            reader.read_exact(&mut bytes[..want]).map_err(io)?;
+            for pair in bytes[..want].as_chunks::<2>().0 {
+                let sample = i16::from_le_bytes(*pair);
+                // The slice of sample `at`: whole numbers, so every sample lands in exactly one.
+                let slot = usize::try_from((at - start) * i64::from(buckets) / length)
+                    .unwrap_or(0)
+                    .min(count - 1);
+                low[slot] = Some(low[slot].map_or(sample, |l| l.min(sample)));
+                high[slot] = Some(high[slot].map_or(sample, |h| h.max(sample)));
+                at += 1;
+            }
+        }
+    }
+    let scale = |values: Vec<Option<i16>>| {
+        values
+            .into_iter()
+            .map(|v| v.map(|s| f32::from(s) / 32768.0))
+            .collect()
+    };
+    Ok(Peaks {
+        min: scale(low),
+        max: scale(high),
+        duration_ms,
+    })
 }
 
 // --- The job ---
@@ -1053,5 +1145,112 @@ mod tests {
             message(&result),
             "The other track needs a delay of -1.250 s."
         );
+    }
+
+    /// A folder of its own for test `name`, emptied.
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_pcm(path: &Path, samples: &[i16]) {
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn scaled(values: &[i16]) -> Vec<Option<f32>> {
+        values
+            .iter()
+            .map(|v| Some(f32::from(*v) / 32768.0))
+            .collect()
+    }
+
+    #[test]
+    fn peaks_are_the_lowest_and_highest_sample_of_each_slice() {
+        let dir = test_dir("peaks-slices");
+        let path = dir.join("track.pcm");
+        let samples: Vec<i16> = (0..16_000).map(|i| i as i16).collect();
+        write_pcm(&path, &samples);
+        let peaks = peaks(&path, 0, 2000, 4).unwrap();
+        assert_eq!(peaks.min, scaled(&[0, 4000, 8000, 12_000]));
+        assert_eq!(peaks.max, scaled(&[3999, 7999, 11_999, 15_999]));
+        assert_eq!(peaks.duration_ms, 2000);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn peaks_of_uneven_slices_take_every_sample_once() {
+        let dir = test_dir("peaks-uneven");
+        let path = dir.join("track.pcm");
+        let mut samples = vec![0i16; 8000];
+        // 8000 samples in 3 slices: the second one starts at sample 2667.
+        samples[2666] = -30_000;
+        samples[2667] = 30_000;
+        write_pcm(&path, &samples);
+        let peaks = peaks(&path, 0, 1000, 3).unwrap();
+        assert_eq!(peaks.min, scaled(&[-30_000, 0, 0]));
+        assert_eq!(peaks.max, scaled(&[0, 30_000, 0]));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn peaks_before_the_start_and_after_the_end_are_empty() {
+        let dir = test_dir("peaks-outside");
+        let path = dir.join("track.pcm");
+        write_pcm(&path, &[100; 8000]);
+        let partly = peaks(&path, -500, 1500, 4).unwrap();
+        let some = Some(100.0 / 32768.0);
+        assert_eq!(partly.min, vec![None, some, some, None]);
+        assert_eq!(partly.max, vec![None, some, some, None]);
+        assert_eq!(partly.duration_ms, 1000);
+        let beyond = peaks(&path, 5000, 6000, 10).unwrap();
+        assert!(beyond.min.iter().chain(&beyond.max).all(Option::is_none));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn peaks_refuse_impossible_slices() {
+        let dir = test_dir("peaks-refused");
+        let path = dir.join("track.pcm");
+        write_pcm(&path, &[0; 8000]);
+        for (from, to, buckets) in [
+            (0, 1000, 0),
+            (0, 1000, MAX_BUCKETS + 1),
+            (500, 500, 1),
+            (500, 400, 1),
+            // 1 ms holds 8 samples, not 9 slices.
+            (0, 1, 9),
+        ] {
+            assert!(
+                matches!(
+                    peaks(&path, from, to, buckets),
+                    Err(AppError::InvalidInput(_))
+                ),
+                "{from}..{to} in {buckets}"
+            );
+        }
+        assert!(matches!(
+            peaks(&dir.join("gone.pcm"), 0, 1000, 1),
+            Err(AppError::Io(_))
+        ));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cached_track_is_found_only_while_its_file_is_unchanged() {
+        let dir = test_dir("cached-track");
+        let video = dir.join("film.mkv");
+        fs::write(&video, b"video").unwrap();
+        assert_eq!(cached_track(&video, 1, &dir).unwrap(), None);
+        let pcm = dir.join(format!("{}.{EXTENSION}", cache_key(&video, 1).unwrap()));
+        write_pcm(&pcm, &[0; 8]);
+        assert_eq!(cached_track(&video, 1, &dir).unwrap(), Some(pcm));
+        assert_eq!(cached_track(&video, 2, &dir).unwrap(), None);
+        // Another size is another file: what was decoded no longer fits.
+        fs::write(&video, b"video, replaced").unwrap();
+        assert_eq!(cached_track(&video, 1, &dir).unwrap(), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

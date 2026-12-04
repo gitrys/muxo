@@ -274,8 +274,14 @@ export const commands = {
 	 */
 	startAudioAlign: (reference: string, referenceTrack: number, other: string, otherTrack: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_align", { reference, referenceTrack, other, otherTrack }, options)),
 	/**
+	 *  The peaks of `from_ms`..`to_ms` of audio track `track_id` of `path` in `buckets` slices, for
+	 *  the waveform of the Audio sync tab (D143). Only a track a measurement decoded is drawn;
+	 *  nothing is decoded here.
+	 */
+	audioPeaks: (path: string, trackId: number, fromMs: number, toMs: number, buckets: number, options?: InvokeOptions) => typedError<Peaks, AppError>(__TAURI_INVOKE("audio_peaks", { path, trackId, fromMs, toMs, buckets }, options)),
+	/**
 	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
-	 *  goes into the output folder of the settings, else beside the reference.
+	 *  goes into the folder the request chooses (D142 addendum).
 	 */
 	startAudioMerge: (request: MergeRequest_Deserialize, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_merge", { request }, options)),
 	/**
@@ -2622,6 +2628,17 @@ export type PathActions_Deserialize = {
 export type PathActions_Serialize = {
 	path: string,
 	actions: FileActions_Serialize,
+};
+
+/**
+ *  The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track;
+ *  `None` where the slice lies before its start or after its end.
+ */
+export type Peaks = {
+	min: (number | null)[],
+	max: (number | null)[],
+	/**  How long the whole track is. */
+	durationMs: number,
 };
 
 /**

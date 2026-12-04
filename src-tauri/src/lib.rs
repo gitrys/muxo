@@ -2397,6 +2397,38 @@ async fn audio_tracks(
     .map_err(|e| AppError::Internal(format!("Reading the tracks failed: {e}.")))?
 }
 
+/// Where the tracks decoded for lining up are kept (D141); `None` without a data folder.
+struct AlignCache(Option<PathBuf>);
+
+/// The peaks of `from_ms`..`to_ms` of audio track `track_id` of `path` in `buckets` slices, for
+/// the waveform of the Audio sync tab (D143). Only a track a measurement decoded is drawn;
+/// nothing is decoded here.
+#[tauri::command]
+#[specta::specta]
+async fn audio_peaks(
+    cache: State<'_, AlignCache>,
+    path: String,
+    track_id: u32,
+    from_ms: i32,
+    to_ms: i32,
+    buckets: u32,
+) -> Result<audio_align::Peaks, AppError> {
+    let dir = cache.0.clone().ok_or_else(|| {
+        AppError::InvalidState("Without a data folder no decoded tracks are kept.".to_owned())
+    })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let pcm =
+            audio_align::cached_track(Path::new(&path), track_id, &dir)?.ok_or_else(|| {
+                AppError::InvalidState(
+                    "The decoded tracks are gone. Measure again to see them.".to_owned(),
+                )
+            })?;
+        audio_align::peaks(&pcm, i64::from(from_ms), i64::from(to_ms), buckets)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Reading the waveform failed: {e}.")))?
+}
+
 /// Lines up audio track `other_track` of `other` with `reference_track` of `reference` (D141),
 /// as a job; returns its id. Its outcome carries the offset, the speed and the windows found.
 #[tauri::command]
@@ -2443,7 +2475,7 @@ async fn start_audio_align(
 }
 
 /// Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
-/// goes into the output folder of the settings, else beside the reference.
+/// goes into the folder the request chooses (D142 addendum).
 #[tauri::command]
 #[specta::specta]
 fn start_audio_merge(
@@ -4573,6 +4605,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             process_subtitles,
             audio_tracks,
             start_audio_align,
+            audio_peaks,
             start_audio_merge,
             stop_subtitle_processing,
             match_subtitles,
@@ -4782,6 +4815,7 @@ pub fn run() {
             // The copies of added subtitles go to the data folder (D34); none without one.
             let mut subtitle_store: Option<Arc<SubtitleStore>> = None;
             let mut cue_cache: Option<PathBuf> = None;
+            let mut align_cache: Option<PathBuf> = None;
             let mut subtitle_previews: Option<PathBuf> = None;
             // The favorite folders of the sidebar (D37); in memory only without a database.
             let mut favorites = Favorites::in_memory();
@@ -4865,6 +4899,7 @@ pub fn run() {
                     );
                     subtitle_store = Some(Arc::clone(&store));
                     cue_cache = Some(data_dir.join("temp").join(CUE_CACHE));
+                    align_cache = Some(audio_align::cache_dir(&data_dir.join("temp")));
                     // Previews of moved cues are not kept across starts (D104).
                     let previews = data_dir.join("temp").join(SUBTITLE_PREVIEWS);
                     file_cache::clear(&previews, "subtitle previews");
@@ -4914,6 +4949,7 @@ pub fn run() {
             app.manage(LastToolUpdates::default());
             app.manage(Subtitles(subtitle_store));
             app.manage(CueCache(cue_cache));
+            app.manage(AlignCache(align_cache));
             // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.
             app.manage(CueMpv {

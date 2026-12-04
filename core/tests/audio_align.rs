@@ -178,6 +178,36 @@ fn decoded_tracks_are_kept_and_used_again() {
     assert_eq!(first, second);
 }
 
+#[test]
+fn the_view_draws_the_tracks_a_measurement_decoded() {
+    let temp = TempDir::new("align-peaks");
+    let (reference, other) = (fixture("reference.mkv"), fixture("dub-delayed.mkv"));
+    let reference_path = Path::new(&reference);
+    assert_eq!(
+        audio_align::cached_track(reference_path, 1, &temp.0).unwrap(),
+        None
+    );
+    let result = measure(&temp.0, &reference, 1, &other, 1);
+    let pcm = audio_align::cached_track(reference_path, 1, &temp.0)
+        .unwrap()
+        .expect("the reference is kept");
+    assert!(
+        audio_align::cached_track(Path::new(&other), 1, &temp.0)
+            .unwrap()
+            .is_some()
+    );
+    let whole = audio_align::peaks(&pcm, 0, i64::from(result.reference_ms), 450).unwrap();
+    assert!(
+        whole.duration_ms.abs_diff(result.reference_ms) <= 100,
+        "{whole:?}"
+    );
+    let drawn = whole.max.iter().flatten().count();
+    assert!(drawn >= 440, "{drawn} of 450 slices drawn");
+    // The noise bursts reach well above silence.
+    let loudest = whole.max.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
+    assert!(loudest > 0.1, "{loudest}");
+}
+
 fn request(
     other: &str,
     other_track: u32,

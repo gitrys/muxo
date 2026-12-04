@@ -31,9 +31,12 @@ import {
   type Slot,
   type Slots,
 } from "@/lib/audio-sync";
+import { centerOn, wholeView, type View } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { FileSlot } from "./file-slot";
+import { OffsetChart } from "./offset-chart";
+import { WaveformView } from "./waveform-view";
 
 type Loaded = { path: string; seq: number; tracks: Track_Serialize[] | null; error: string | null };
 
@@ -166,6 +169,8 @@ export function AudioSyncTab({
   const [folderChoice, setFolderChoice] = useState<FolderChoice>("outputFolder");
   const [chosenFolder, setChosenFolder] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  /** Where the waveforms look, for the measurement it was set for (D143). */
+  const [viewState, setViewState] = useState<{ id: number; view: View } | null>(null);
   const [handledDrop, setHandledDrop] = useState<number | null>(null);
 
   const mergeJob = useOwnJob(jobs, merge?.id ?? null);
@@ -193,6 +198,14 @@ export function AudioSyncTab({
   const offsetMs = parseOffset(offsetShown);
   const typeOffset = (text: string) => setOffset({ text, edited: true });
   const nudge = (step: number) => typeOffset(String((offsetMs ?? 0) + step));
+  // A new measurement starts with the whole reference in view.
+  const view =
+    result === null || align === null
+      ? null
+      : viewState !== null && viewState.id === align.id
+        ? viewState.view
+        : wholeView(result.referenceMs);
+  const showView = (next: View) => align !== null && setViewState({ id: align.id, view: next });
 
   const otherKey = slots.other !== null && otherTrack !== null ? JSON.stringify([slots.other, otherTrack]) : "";
   const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
@@ -399,7 +412,39 @@ export function AudioSyncTab({
                 <span className="text-xs text-muted-foreground">{summary.detail}</span>
               </div>
             </div>
+            <OffsetChart
+              result={result}
+              fieldOffsetMs={offsetMs}
+              onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
+            />
           </SettingsSection>
+        )}
+
+        {result !== null &&
+          view !== null &&
+          align !== null &&
+          slots.reference !== null &&
+          referenceTrack !== null &&
+          slots.other !== null &&
+          otherTrack !== null && (
+            <SettingsSection title="Tracks">
+              <WaveformView
+                reference={{ path: slots.reference, track: referenceTrack, durationMs: result.referenceMs }}
+                other={{ path: slots.other, track: otherTrack, durationMs: result.otherMs }}
+                seq={align.id}
+                points={result.points}
+                offsetMs={offsetMs ?? result.offsetMs}
+                view={view}
+                tempo={result.verdict === "tempo"}
+                disabled={writing}
+                onView={showView}
+                onOffset={(ms) => typeOffset(String(ms))}
+                onRemeasure={measureOff === null ? () => void measure() : null}
+              />
+            </SettingsSection>
+          )}
+        {result === null && alignPhase === null && measureOff === null && (
+          <Note text="Measure the offset to see both tracks as waveforms." tone="muted" />
         )}
 
         <SettingsSection title="New track">

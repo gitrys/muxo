@@ -1,0 +1,173 @@
+import type { AlignPoint, AlignResult_Serialize } from "@/bindings";
+import { formatOffset } from "@/lib/audio-sync";
+
+/**
+ * The views of the "Audio sync" tab (D143): the waveforms of both tracks on the reference's time,
+ * the second one moved by the offset, and the offset each measured window found. What they show,
+ * as plain functions; the components only draw.
+ */
+
+/** A stretch of the reference's time that the waveforms show. */
+export type View = { fromMs: number; spanMs: number };
+
+/** The closest view: 2 s, so every slice of a wide window still holds a sample. */
+export const MIN_SPAN_MS = 2000;
+/** Samples per millisecond of the decoded tracks (`audio_align::SAMPLE_RATE`, 8 kHz). */
+const SAMPLES_PER_MS = 8;
+/** The most slices one call returns (`audio_align::MAX_BUCKETS`). */
+export const MAX_BUCKETS = 4000;
+/** The slices of the whole track, read once per measurement for "Whole" and the overview. */
+export const OVERVIEW_BUCKETS = 2000;
+
+/** The zoom buttons; `null` is the whole reference. */
+export const ZOOMS: readonly { label: string; spanMs: number | null }[] = [
+  { label: "Whole", spanMs: null },
+  { label: "1 min", spanMs: 60_000 },
+  { label: "10 s", spanMs: 10_000 },
+  { label: "2 s", spanMs: MIN_SPAN_MS },
+];
+
+/** `view` kept inside the reference: at least [`MIN_SPAN_MS`] (or all of a shorter one). */
+export function clampView(view: View, durationMs: number): View {
+  const duration = Math.max(1, durationMs);
+  const spanMs = Math.round(Math.min(duration, Math.max(Math.min(MIN_SPAN_MS, duration), view.spanMs)));
+  const fromMs = Math.round(Math.min(duration - spanMs, Math.max(0, view.fromMs)));
+  return { fromMs, spanMs };
+}
+
+export function wholeView(durationMs: number): View {
+  return clampView({ fromMs: 0, spanMs: durationMs }, durationMs);
+}
+
+/** `spanMs` around `atMs` (`null`: the whole reference). */
+export function centerOn(atMs: number, spanMs: number | null, durationMs: number): View {
+  if (spanMs === null) return wholeView(durationMs);
+  return clampView({ fromMs: atMs - spanMs / 2, spanMs }, durationMs);
+}
+
+/** `factor` times the span, `atMs` staying where it is on the screen. */
+export function zoomAround(view: View, atMs: number, factor: number, durationMs: number): View {
+  const spanMs = view.spanMs * factor;
+  const share = view.spanMs > 0 ? (atMs - view.fromMs) / view.spanMs : 0.5;
+  return clampView({ fromMs: atMs - share * spanMs, spanMs }, durationMs);
+}
+
+/** Moved by `share` of its span (negative: earlier). */
+export function panBy(view: View, share: number, durationMs: number): View {
+  return clampView({ fromMs: view.fromMs + share * view.spanMs, spanMs: view.spanMs }, durationMs);
+}
+
+/**
+ * The stretch of the second track under `view`: a positive offset delays it (as `mkvmerge
+ * --sync`), so the reference's time `t` shows its time `t − offset`.
+ */
+export function otherRange(view: View, offsetMs: number): { fromMs: number; toMs: number } {
+  return { fromMs: view.fromMs - offsetMs, toMs: view.fromMs + view.spanMs - offsetMs };
+}
+
+/** How many slices a lane `widthPx` device pixels wide asks for: a sample in each at least. */
+export function bucketsFor(widthPx: number, spanMs: number): number {
+  return Math.max(1, Math.min(Math.floor(widthPx), MAX_BUCKETS, Math.floor(spanMs * SAMPLES_PER_MS)));
+}
+
+/** The overview is fine enough when its slices are no wider than the ones asked for. */
+export function overviewSuffices(spanMs: number, buckets: number, durationMs: number): boolean {
+  return spanMs / buckets >= durationMs / OVERVIEW_BUCKETS;
+}
+
+/** Where time `ms` of the reference lies in a lane `widthPx` wide showing `view`. */
+export function toPx(ms: number, view: View, widthPx: number): number {
+  return ((ms - view.fromMs) * widthPx) / view.spanMs;
+}
+
+/** The time of the reference at `px` in a lane `widthPx` wide showing `view`. */
+export function toMs(px: number, view: View, widthPx: number): number {
+  return widthPx > 0 ? view.fromMs + (px * view.spanMs) / widthPx : view.fromMs;
+}
+
+/** The offset after dragging the second track `dxPx` of a lane `widthPx` wide to the right. */
+export function dragOffset(startOffsetMs: number, dxPx: number, widthPx: number, spanMs: number): number {
+  if (widthPx <= 0) return startOffsetMs;
+  return Math.round(startOffsetMs + (dxPx * spanMs) / widthPx);
+}
+
+/** "12:31.200", or "1:02:31.200" past an hour. */
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.round(ms));
+  const hours = Math.floor(total / 3_600_000);
+  const minutes = Math.floor(total / 60_000) % 60;
+  const seconds = Math.floor(total / 1000) % 60;
+  const millis = total % 1000;
+  const tail = `${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${tail}` : `${minutes}:${tail}`;
+}
+
+/** A measured window counts once its best match is clearly better (`MIN_CONFIDENCE` in D141). */
+const MIN_CONFIDENCE = 1.3;
+
+function sure(point: AlignPoint): boolean {
+  // An infinite confidence (no runner-up at all) arrives as null.
+  return point.confidence === null || point.confidence >= MIN_CONFIDENCE;
+}
+
+/** "12:30.000 · +6.010 s · on the line" for a point of the chart. */
+export function pointLabel(point: AlignPoint): string {
+  const state = point.used ? "on the line" : sure(point) ? "off the line" : "unsure";
+  return `${formatClock(point.atMs)} · ${formatOffset(point.offsetMs)} · ${state}`;
+}
+
+/** The line through `points` by least squares: the offset at 0 and its rise per millisecond. */
+export function fitLine(points: readonly AlignPoint[]): { atZeroMs: number; slope: number } | null {
+  if (points.length === 0) return null;
+  const n = points.length;
+  const meanAt = points.reduce((s, p) => s + p.atMs, 0) / n;
+  const meanOffset = points.reduce((s, p) => s + p.offsetMs, 0) / n;
+  const spread = points.reduce((s, p) => s + (p.atMs - meanAt) ** 2, 0);
+  if (n < 2 || spread === 0) return { atZeroMs: meanOffset, slope: 0 };
+  const slope = points.reduce((s, p) => s + (p.atMs - meanAt) * (p.offsetMs - meanOffset), 0) / spread;
+  return { atZeroMs: meanOffset - slope * meanAt, slope };
+}
+
+export type ChartPoint = AlignPoint & { sure: boolean; clipped: "above" | "below" | null };
+
+/** What the offset chart shows: its range, the points (outliers held at the edge) and lines. */
+export type ChartScale = {
+  lowMs: number;
+  highMs: number;
+  durationMs: number;
+  points: ChartPoint[];
+  /** The line the result comes from, at the start and the end; none when it is unsure. */
+  line: { startMs: number; endMs: number } | null;
+  /** The offset in the field, when it lies in the range. */
+  fieldMs: number | null;
+};
+
+/** The least range of the chart: 0.2 s, so a constant offset is not drawn as noise. */
+const MIN_RANGE_MS = 200;
+
+export function chartScale(result: AlignResult_Serialize, fieldOffsetMs: number | null): ChartScale {
+  const used = result.points.filter((p) => p.used);
+  const sureOnes = result.points.filter(sure);
+  const basis = used.length > 0 ? used : sureOnes.length > 0 ? sureOnes : result.points;
+  const offsets = basis.map((p) => p.offsetMs);
+  let lowMs = offsets.length > 0 ? Math.min(...offsets) : result.offsetMs;
+  let highMs = offsets.length > 0 ? Math.max(...offsets) : result.offsetMs;
+  const pad = Math.max((highMs - lowMs) * 0.15, MIN_RANGE_MS / 2 - (highMs - lowMs) / 2, 20);
+  lowMs = Math.floor(lowMs - pad);
+  highMs = Math.ceil(highMs + pad);
+  const durationMs = Math.max(1, result.referenceMs);
+
+  let line: ChartScale["line"] = null;
+  if (result.verdict === "constant") line = { startMs: result.offsetMs, endMs: result.offsetMs };
+  else if (result.verdict === "tempo") {
+    const fit = fitLine(used);
+    if (fit !== null) line = { startMs: fit.atZeroMs, endMs: fit.atZeroMs + fit.slope * durationMs };
+  }
+  const points = result.points.map((p) => ({
+    ...p,
+    sure: sure(p),
+    clipped: p.offsetMs > highMs ? ("above" as const) : p.offsetMs < lowMs ? ("below" as const) : null,
+  }));
+  const fieldMs = fieldOffsetMs !== null && fieldOffsetMs >= lowMs && fieldOffsetMs <= highMs ? fieldOffsetMs : null;
+  return { lowMs, highMs, durationMs, points, line, fieldMs };
+}
