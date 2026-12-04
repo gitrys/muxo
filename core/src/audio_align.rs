@@ -698,8 +698,9 @@ pub fn forget(dir: &Path, video: &Path) -> usize {
 
 // --- Peaks for the view (D143) ---
 
-/// The most buckets one call of [`peaks`] returns: more than a wide window has pixels.
-pub const MAX_BUCKETS: u32 = 4000;
+/// The most buckets one call of [`peaks`] returns: three widths of a wide window, as the view
+/// loads a width on each side of what it shows.
+pub const MAX_BUCKETS: u32 = 12_000;
 const SAMPLES_PER_MS: i64 = SAMPLE_RATE as i64 / 1000;
 
 /// The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track;
@@ -776,8 +777,9 @@ pub fn peaks(pcm: &Path, from_ms: i64, to_ms: i64, buckets: u32) -> Result<Peaks
     })
 }
 
-/// The longest stretch [`onsets`] reads: closer views only, the whole film would be a carpet.
-pub const MAX_ONSET_SPAN_MS: i64 = 300_000;
+/// The longest stretch [`onsets`] reads: closer views only (up to 2 min, with as much again on
+/// each side), the whole film would be a carpet.
+pub const MAX_ONSET_SPAN_MS: i64 = 360_000;
 /// Read around the stretch, so the running mean of the curve has its context there too.
 const ONSET_MARGIN_MS: i64 = 600;
 

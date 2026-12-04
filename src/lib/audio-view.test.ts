@@ -5,6 +5,7 @@ import {
   centerOn,
   chartScale,
   clampView,
+  covers,
   dragOffset,
   fitLine,
   formatClock,
@@ -12,9 +13,12 @@ import {
   MAX_BUCKETS,
   otherRange,
   onsetMarks,
+  onsetsLoad,
   overviewSuffices,
   panBy,
   peakOf,
+  peaksLoad,
+  peaksServe,
   pointLabel,
   rulerTicks,
   scaledHeight,
@@ -23,6 +27,7 @@ import {
   toMs,
   toPx,
   wholeView,
+  widen,
   ZOOM_STEPS,
   zoomAround,
 } from "./audio-view";
@@ -76,7 +81,7 @@ describe("views", () => {
 
   it("asks for a slice a pixel, a sample each at least", () => {
     expect(bucketsFor(800.7, 10_000)).toBe(800);
-    expect(bucketsFor(9000, 3_600_000)).toBe(MAX_BUCKETS);
+    expect(bucketsFor(20_000, 3_600_000)).toBe(MAX_BUCKETS);
     expect(bucketsFor(800, 50)).toBe(400);
     expect(bucketsFor(0, 10_000)).toBe(1);
   });
@@ -105,6 +110,30 @@ describe("views", () => {
 
 describe("waveform dock", () => {
   const hour = 3_600_000;
+
+  it("loads a length on each side and keeps it while scrolling, dragging and zooming a little", () => {
+    const wanted = { fromMs: 60_000, toMs: 70_000 };
+    expect(widen(wanted)).toEqual({ fromMs: 50_000, toMs: 80_000 });
+    expect(covers({ fromMs: 50_000, toMs: 80_000 }, { fromMs: 69_000, toMs: 79_000 })).toBe(true);
+    expect(covers({ fromMs: 50_000, toMs: 80_000 }, { fromMs: 71_000, toMs: 81_000 })).toBe(false);
+    // Slices as wide as asked for: three times as many over three times the length.
+    const loaded = peaksLoad(wanted, 2000);
+    expect(loaded).toEqual({ fromMs: 50_000, toMs: 80_000, buckets: 6000 });
+    expect(peaksServe(loaded, wanted, 2000)).toBe(true);
+    // A fifth further (a wheel step) and a drag of half a view: no new request.
+    expect(peaksServe(loaded, { fromMs: 62_000, toMs: 72_000 }, 2000)).toBe(true);
+    expect(peaksServe(loaded, { fromMs: 55_000, toMs: 65_000 }, 2000)).toBe(true);
+    // Past the loaded stretch, or zoomed in more than twice: a new request.
+    expect(peaksServe(loaded, { fromMs: 75_000, toMs: 85_000 }, 2000)).toBe(false);
+    expect(peaksServe(loaded, { fromMs: 62_000, toMs: 66_000 }, 2000)).toBe(false);
+    // Zoomed out a little, still inside: served by the slices there are.
+    expect(peaksServe(loaded, { fromMs: 55_000, toMs: 75_000 }, 2000)).toBe(true);
+    // At most MAX_BUCKETS, and never more slices than samples.
+    expect(peaksLoad({ fromMs: 0, toMs: 100_000 }, 5000).buckets).toBe(MAX_BUCKETS);
+    expect(peaksLoad({ fromMs: 0, toMs: 100 }, 800).buckets).toBe(2400);    // Onsets: widened the same, but no longer than one call reads.
+    expect(onsetsLoad(wanted)).toEqual({ fromMs: 50_000, toMs: 80_000 });
+    expect(onsetsLoad({ fromMs: 600_000, toMs: 720_001 })).toEqual({ fromMs: 480_001, toMs: 840_000 });
+  });
 
   it("zooms evenly in ratio from the whole track to 2 s, and back", () => {
     expect(spanFromSlider(0, hour)).toBe(hour);

@@ -13,13 +13,17 @@ import {
   formatSpan,
   MAX_HEIGHT_PERCENT,
   MIN_HEIGHT_PERCENT,
+  covers,
   ONSET_MAX_SPAN_MS,
   onsetMarks,
+  onsetsLoad,
   otherRange,
   OVERVIEW_BUCKETS,
   overviewSuffices,
   panBy,
   peakOf,
+  peaksLoad,
+  peaksServe,
   rulerTicks,
   scaledHeight,
   sliderFromSpan,
@@ -28,6 +32,8 @@ import {
   toPx,
   ZOOM_STEPS,
   zoomAround,
+  type Load,
+  type Span,
   type View,
 } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
@@ -39,8 +45,6 @@ export type Lane = { path: string; track: number; durationMs: number };
 /** The two tracks of a measurement; `seq` names the measurement whose decoded tracks are drawn. */
 export type DockLanes = { reference: Lane; other: Lane; seq: number };
 
-/** A stretch of a track's own time. */
-type Span = { fromMs: number; toMs: number };
 /** Peaks of a stretch of a lane, drawn by their own time so stale ones still sit right. */
 type Drawn = { lane: string; span: Span; min: (number | null)[]; max: (number | null)[] };
 /** Onsets of a stretch of a lane, in its own time. */
@@ -50,7 +54,10 @@ type DrawnOnsets = { lane: string; curve: OnsetCurve };
 const CANVAS_HEIGHT = 168;
 const ONSET_ZONE = 12;
 const RULER_HEIGHT = 16;
-/** Closer peaks and onsets are asked for once the view stood still this long (a drag moves it). */
+/**
+ * Closer peaks and onsets are asked for once the view stood still this long, so a fast drag past
+ * the loaded stretch asks once, not on every step.
+ */
 const SETTLE_MS = 120;
 /** One wheel step moves the view by this share of its span, or zooms by this factor. */
 const WHEEL_SHARE = 0.2;
@@ -61,14 +68,15 @@ function laneKey(lane: Lane, seq: number): string {
 }
 
 /**
- * The peaks of `span` of `lane` in `buckets` slices (none while `span` is null), asked for after
- * `delayMs`; only the answer for the latest request counts. The last peaks of this lane stay to
- * be drawn while newer ones load.
+ * The peaks of `load` of `lane` (none while `load` is null), asked for after `delayMs`; only the
+ * answer for the latest request counts. The last peaks of this lane stay to be drawn while newer
+ * ones load.
  */
-function usePeaks(lane: Lane, seq: number, span: Span | null, buckets: number, delayMs: number) {
+function usePeaks(lane: Lane, seq: number, load: Load | null, delayMs: number) {
   const which = laneKey(lane, seq);
-  const fromMs = span === null ? null : Math.floor(span.fromMs);
-  const toMs = span === null ? null : Math.ceil(span.toMs);
+  const fromMs = load?.fromMs ?? null;
+  const toMs = load?.toMs ?? null;
+  const buckets = load?.buckets ?? 0;
   const key = JSON.stringify([which, fromMs, toMs, buckets]);
   const [loaded, setLoaded] = useState<{ key: string; error: string | null } | null>(null);
   const [drawn, setDrawn] = useState<Drawn | null>(null);
@@ -92,35 +100,67 @@ function usePeaks(lane: Lane, seq: number, span: Span | null, buckets: number, d
   const done = loaded?.key === key;
   return {
     drawn: drawn?.lane === which ? drawn : null,
-    loading: span !== null && !done,
+    loading: load !== null && !done,
     error: done ? loaded.error : null,
   };
 }
 
 /**
- * The peaks a lane shows (the closer ones when the view needs them, the overview meanwhile) and
- * its loudest sample, from the overview: the 100 % of its height.
+ * The stretch a lane loads for `wanted`: kept while `serves` says it still does, otherwise
+ * `make(wanted)` (null while nothing is wanted). Changed during rendering, guarded, so the
+ * request goes out in the same commit.
+ */
+function useLoadTarget<T>(which: string, wanted: Span | null, serves: (loaded: T) => boolean, make: () => T): T | null {
+  const [target, setTarget] = useState<{ which: string; load: T } | null>(null);
+  if (wanted === null) return null;
+  if (target !== null && target.which === which && serves(target.load)) return target.load;
+  // A fresh target always serves what it was made for, so this sets once per change.
+  setTarget({ which, load: make() });
+  return null;
+}
+
+/**
+ * The peaks a lane shows, in its own time: the overview of the whole track, and the closer ones
+ * when the view needs them (loaded with a view's length on each side, D143 addendum); and its
+ * loudest sample, from the overview: the 100 % of its height.
  */
 function useLanePeaks(lane: Lane, seq: number, span: Span, spanMs: number, widthPx: number) {
+  const which = laneKey(lane, seq);
   const buckets = bucketsFor(widthPx, spanMs);
   const overviewBuckets = Math.max(1, Math.min(OVERVIEW_BUCKETS, Math.floor(lane.durationMs * 8)));
   const shown = widthPx > 0;
-  const overview = usePeaks(lane, seq, shown ? { fromMs: 0, toMs: lane.durationMs } : null, overviewBuckets, 0);
+  const overview = usePeaks(lane, seq, shown ? { fromMs: 0, toMs: lane.durationMs, buckets: overviewBuckets } : null, 0);
   const closer = shown && !overviewSuffices(spanMs, buckets, lane.durationMs);
-  const detail = usePeaks(lane, seq, closer ? span : null, buckets, SETTLE_MS);
+  const load = useLoadTarget(
+    which,
+    closer ? span : null,
+    (loaded: Load) => peaksServe(loaded, span, buckets),
+    () => peaksLoad(span, buckets),
+  );
+  const detail = usePeaks(lane, seq, load, SETTLE_MS);
   return {
-    drawn: (closer ? detail.drawn : null) ?? overview.drawn,
+    overview: overview.drawn,
+    detail: closer ? detail.drawn : null,
     peak: overview.drawn === null ? 0 : peakOf(overview.drawn),
     loading: overview.loading || detail.loading,
     error: overview.error ?? detail.error,
   };
 }
 
-/** The onsets of `span` of `lane` (none while `span` is null), asked for once the view settled. */
+/**
+ * The onsets of `span` of `lane` (none while `span` is null), loaded with a view's length on each
+ * side and asked for anew once the view left that.
+ */
 function useOnsets(lane: Lane, seq: number, span: Span | null) {
   const which = laneKey(lane, seq);
-  const fromMs = span === null ? null : Math.floor(span.fromMs);
-  const toMs = span === null ? null : Math.ceil(span.toMs);
+  const load = useLoadTarget(
+    which,
+    span,
+    (loaded: Span) => span !== null && covers(loaded, span),
+    () => (span === null ? { fromMs: 0, toMs: 0 } : onsetsLoad(span)),
+  );
+  const fromMs = load?.fromMs ?? null;
+  const toMs = load?.toMs ?? null;
   const key = JSON.stringify([which, fromMs, toMs]);
   const [loaded, setLoaded] = useState<{ key: string; error: string | null } | null>(null);
   const [drawn, setDrawn] = useState<DrawnOnsets | null>(null);
@@ -145,7 +185,7 @@ function useOnsets(lane: Lane, seq: number, span: Span | null) {
   return {
     // Beyond the closest views the marks are not drawn at all, not even the last ones.
     curve: span !== null && drawn?.lane === which ? drawn.curve : null,
-    loading: span !== null && !done,
+    loading: load !== null && !done,
     error: done ? loaded.error : null,
   };
 }
@@ -166,9 +206,13 @@ function useSchemeStamp(): number {
   return stamp;
 }
 
-/** One track to draw: its peaks moved by `shiftMs`, its colour and opacity, its onsets. */
+/**
+ * One track to draw: its peaks moved by `shiftMs` (the closer ones, and the overview wherever they
+ * do not reach yet), its colour and opacity, its onsets.
+ */
 type Layer = {
-  drawn: Drawn | null;
+  overview: Drawn | null;
+  detail: Drawn | null;
   peak: number;
   shiftMs: number;
   color: string;
@@ -197,24 +241,31 @@ function drawDock(canvas: HTMLCanvasElement, widthCss: number, layers: readonly 
   context.fillStyle = token("--border");
   context.fillRect(0, Math.floor(middle), width, line);
 
-  for (const layer of layers) {
-    if (layer.drawn === null) continue;
-    const { drawn } = layer;
-    context.globalAlpha = layer.alpha;
-    context.fillStyle = layer.color;
+  /** Draws `drawn` of `layer`, leaving out the slices that lie wholly within `skip`. */
+  const drawPeaks = (layer: Layer, drawn: Drawn, skip: Span | null) => {
     const count = drawn.max.length;
     const length = drawn.span.toMs - drawn.span.fromMs;
     for (let i = 0; i < count; i++) {
       const high = drawn.max[i];
       const low = drawn.min[i];
       if (high === null || high === undefined || low === null || low === undefined) continue;
-      const x0 = toPx(drawn.span.fromMs + (length * i) / count + layer.shiftMs, view, width);
-      const x1 = toPx(drawn.span.fromMs + (length * (i + 1)) / count + layer.shiftMs, view, width);
+      const startMs = drawn.span.fromMs + (length * i) / count;
+      const endMs = drawn.span.fromMs + (length * (i + 1)) / count;
+      if (skip !== null && startMs >= skip.fromMs && endMs <= skip.toMs) continue;
+      const x0 = toPx(startMs + layer.shiftMs, view, width);
+      const x1 = toPx(endMs + layer.shiftMs, view, width);
       if (x1 < 0 || x0 > width) continue;
       const top = middle - scaledHeight(high, layer.peak, percent) * half;
       const bottom = middle - scaledHeight(low, layer.peak, percent) * half;
       context.fillRect(Math.floor(x0), top, Math.max(1, Math.ceil(x1) - Math.floor(x0)), Math.max(1, bottom - top));
     }
+  };
+  for (const layer of layers) {
+    context.globalAlpha = layer.alpha;
+    context.fillStyle = layer.color;
+    // The overview fills where the closer peaks do not reach yet (after zooming out or a jump).
+    if (layer.overview !== null) drawPeaks(layer, layer.overview, layer.detail?.span ?? null);
+    if (layer.detail !== null) drawPeaks(layer, layer.detail, null);
   }
   context.globalAlpha = 1;
 
@@ -248,11 +299,14 @@ type Drag = { pointer: number; x: number; spanMs: number; offsetMs: number };
 function Slider({
   name,
   nameClass,
+  grow,
   shown,
   ...input
 }: {
   name: string;
   nameClass?: string;
+  /** Takes the room the row has left. */
+  grow?: boolean;
   shown?: ReactNode;
   min: number;
   max: number;
@@ -264,7 +318,7 @@ function Slider({
   onValue: (value: number) => void;
 }) {
   return (
-    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+    <label className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", grow && "min-w-48 flex-1")}>
       <span className={nameClass}>{name}</span>
       <input
         type="range"
@@ -349,7 +403,8 @@ export function WaveformDock({
       <Slider
         name="Position"
         label="Place in the reference"
-        className="w-36 accent-primary"
+        grow
+        className="min-w-0 flex-1 accent-primary"
         min={0}
         max={ready ? Math.max(0, durationMs - view.spanMs) : 0}
         step={ready ? Math.max(1, Math.round(view.spanMs / 20)) : 1}
@@ -489,7 +544,8 @@ function MeasuredWaves({
       width,
       [
         {
-          drawn: referencePeaks.drawn,
+          overview: referencePeaks.overview,
+          detail: referencePeaks.detail,
           peak: referencePeaks.peak,
           shiftMs: 0,
           color: token("--category-audio"),
@@ -498,7 +554,8 @@ function MeasuredWaves({
           onsetEdge: "top",
         },
         {
-          drawn: otherPeaks.drawn,
+          overview: otherPeaks.overview,
+          detail: otherPeaks.detail,
           peak: otherPeaks.peak,
           shiftMs: offsetMs,
           color: token("--waveform-added"),
@@ -511,9 +568,11 @@ function MeasuredWaves({
       look.percent,
     );
   }, [
-    referencePeaks.drawn,
+    referencePeaks.overview,
+    referencePeaks.detail,
     referencePeaks.peak,
-    otherPeaks.drawn,
+    otherPeaks.overview,
+    otherPeaks.detail,
     otherPeaks.peak,
     referenceOnsets.curve,
     otherOnsets.curve,

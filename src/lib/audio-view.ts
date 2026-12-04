@@ -15,7 +15,7 @@ export const MIN_SPAN_MS = 2000;
 /** Samples per millisecond of the decoded tracks (`audio_align::SAMPLE_RATE`, 8 kHz). */
 const SAMPLES_PER_MS = 8;
 /** The most slices one call returns (`audio_align::MAX_BUCKETS`). */
-export const MAX_BUCKETS = 4000;
+export const MAX_BUCKETS = 12_000;
 /** The slices of the whole track, read once per measurement: the widest views and each track's peak. */
 export const OVERVIEW_BUCKETS = 2000;
 
@@ -67,6 +67,46 @@ export function overviewSuffices(spanMs: number, buckets: number, durationMs: nu
   return spanMs / buckets >= durationMs / OVERVIEW_BUCKETS;
 }
 
+/** A stretch of a track's own time. */
+export type Span = { fromMs: number; toMs: number };
+/** Peaks asked for: a stretch and its slices. */
+export type Load = Span & { buckets: number };
+
+/**
+ * What to load for `wanted` (a track's stretch in view): it and its length again on each side, so
+ * scrolling and dragging within that need no new request.
+ */
+export function widen(wanted: Span): Span {
+  const length = wanted.toMs - wanted.fromMs;
+  return { fromMs: Math.floor(wanted.fromMs - length), toMs: Math.ceil(wanted.toMs + length) };
+}
+
+/** `loaded` holds all of `wanted`. */
+export function covers(loaded: Span, wanted: Span): boolean {
+  return loaded.fromMs <= wanted.fromMs && loaded.toMs >= wanted.toMs;
+}
+
+/** The peaks to load for `wanted` shown in `buckets` slices: widened, with slices as wide. */
+export function peaksLoad(wanted: Span, buckets: number): Load {
+  const span = widen(wanted);
+  const length = span.toMs - span.fromMs;
+  const share = wanted.toMs > wanted.fromMs ? length / (wanted.toMs - wanted.fromMs) : 1;
+  const wide = Math.min(MAX_BUCKETS, Math.round(buckets * share), Math.floor(length * SAMPLES_PER_MS));
+  return { ...span, buckets: Math.max(1, wide) };
+}
+
+/**
+ * `loaded` still serves `wanted` in `buckets` slices: it holds it, and its slices are between half
+ * and twice as wide as a new load's (closer zoom asks anew, a little zoom does not).
+ */
+export function peaksServe(loaded: Load, wanted: Span, buckets: number): boolean {
+  if (!covers(loaded, wanted)) return false;
+  const next = peaksLoad(wanted, buckets);
+  const loadedWidth = (loaded.toMs - loaded.fromMs) / loaded.buckets;
+  const nextWidth = (next.toMs - next.fromMs) / next.buckets;
+  return loadedWidth <= nextWidth * 2 && loadedWidth >= nextWidth / 2;
+}
+
 /** Where time `ms` of the reference lies in a lane `widthPx` wide showing `view`. */
 export function toPx(ms: number, view: View, widthPx: number): number {
   return ((ms - view.fromMs) * widthPx) / view.spanMs;
@@ -107,7 +147,7 @@ export function formatSpan(spanMs: number): string {
 
 /** The height slider: each track scaled to its own loudest sample, then by this much. */
 export const MIN_HEIGHT_PERCENT = 100;
-export const MAX_HEIGHT_PERCENT = 1000;
+export const MAX_HEIGHT_PERCENT = 500;
 export const DEFAULT_HEIGHT_PERCENT = 300;
 
 /** The loudest sample of a track (from its overview), the 100 % of its waveform. */
@@ -126,6 +166,17 @@ export function scaledHeight(value: number, peak: number, percent: number): numb
 
 /** Onsets are marked in views up to 2 minutes; beyond they would be a carpet. */
 export const ONSET_MAX_SPAN_MS = 120_000;
+/** The longest stretch of onsets one call reads (`audio_align::MAX_ONSET_SPAN_MS`). */
+export const ONSET_MAX_LOAD_MS = 360_000;
+
+/** The onsets to load for `wanted`: widened like peaks, but never past what one call reads. */
+export function onsetsLoad(wanted: Span): Span {
+  const span = widen(wanted);
+  const excess = span.toMs - span.fromMs - ONSET_MAX_LOAD_MS;
+  if (excess <= 0) return span;
+  const cut = Math.ceil(excess / 2);
+  return { fromMs: span.fromMs + cut, toMs: span.toMs - cut };
+}
 /** Onsets weaker than this share of the strongest in view are left out. */
 const ONSET_FLOOR = 0.15;
 
