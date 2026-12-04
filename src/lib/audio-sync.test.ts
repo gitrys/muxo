@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AlignResult_Serialize, Job_Serialize, Track_Serialize } from "@/bindings";
+import type { AlignResult_Serialize, Job_Serialize, SpeechLane, Track_Serialize } from "@/bindings";
 import {
   alignResultOf,
   channelsLabel,
@@ -9,6 +9,7 @@ import {
   folderOf,
   formatOffset,
   jobPhase,
+  IMAGE_SUBTITLE,
   keptIfEmpty,
   measureBlocker,
   newFileFolder,
@@ -19,8 +20,14 @@ import {
   replaceBlocker,
   replaceQuestion,
   resultSummary,
+  speechFor,
+  laneLabel,
+  speechChanged,
+  speechOptions,
+  speechSources,
   targetText,
   trackOptions,
+  withItem,
   writeBlocker,
   writeWarning,
 } from "./audio-sync";
@@ -83,6 +90,7 @@ function result(extra: Partial<AlignResult_Serialize> = {}): AlignResult_Seriali
     ],
     referenceMs: 45_000,
     otherMs: 46_250,
+    speech: [],
     ...extra,
   };
 }
@@ -253,6 +261,65 @@ describe("resultSummary", () => {
   it("calls an unsure measurement no offset to go by", () => {
     const unsure = resultSummary(result({ verdict: "unsure" }));
     expect(unsure).toMatchObject({ tone: "warning", title: "No reliable offset", adopt: false });
+    expect(unsure.detail).toContain("differ in cut");
+  });
+});
+
+describe("speech", () => {
+  const subtitle = (id: number, extra: Partial<Track_Serialize>) =>
+    track(id, { kind: "subtitles", codec: "SubRip/SRT", channels: null, ...extra });
+  const tracks = [
+    track(1),
+    subtitle(2, { cues: 1412, name: "Deutsch" }),
+    subtitle(3, { codec: "HDMV PGS", language: "nor", languageIetf: null, cues: 980, cuesEstimated: true }),
+    subtitle(4, { language: "eng", languageIetf: "en", flags: { ...track(4).flags, forced: true } }),
+  ];
+
+  it("offers the subtitle tracks numbered among them, image subtitles blocked", () => {
+    expect(speechOptions(tracks, names)).toEqual([
+      { id: 2, label: "1 · German · SubRip/SRT · 1,412 lines · “Deutsch”", short: "German", blocked: null },
+      { id: 3, label: "2 · nor · HDMV PGS · ~980 lines", short: "nor", blocked: IMAGE_SUBTITLE },
+      { id: 4, label: "3 · English · SubRip/SRT · forced", short: "English · forced", blocked: null },
+    ]);
+  });
+
+  it("keeps a choice only for the file it was made for, and sends usable tracks and files", () => {
+    const options = speechOptions(tracks, names);
+    const choice = { path: "/a.mkv", tracks: [2, 3, 9], files: ["/a.de.srt"] };
+    expect(speechFor(choice, "/b.mkv")).toEqual({ path: "/b.mkv", tracks: [], files: [] });
+    expect(speechFor(choice, null)).toBeNull();
+    expect(speechSources(speechFor(choice, "/a.mkv"), options)).toEqual([
+      { kind: "track", id: 2 },
+      { kind: "file", path: "/a.de.srt" },
+    ]);
+    expect(speechSources(null, options)).toEqual([]);
+  });
+
+  it("adds an item once and takes it out again", () => {
+    expect(withItem([2], 4, true)).toEqual([2, 4]);
+    expect(withItem([2, 4], 2, true)).toEqual([4, 2]);
+    expect(withItem([2, 4], 2, false)).toEqual([4]);
+  });
+
+  it("names a lane by its track's language, or its file", () => {
+    const options = speechOptions(tracks, names);
+    const lane = (source: SpeechLane["source"]): SpeechLane => ({ side: "reference", source, lines: [] });
+    expect(laneLabel(lane({ kind: "track", id: 4 }), options)).toBe("English · forced");
+    expect(laneLabel(lane({ kind: "track", id: 9 }), options)).toBe("Track 9");
+    expect(laneLabel(lane({ kind: "file", path: "C:\\subs\\a.de.srt" }), options)).toBe("a.de.srt");
+  });
+
+  it("notices when the subtitles chosen are not those the measurement read", () => {
+    const read = result({
+      speech: [
+        { side: "reference", source: { kind: "track", id: 2 }, lines: [[1000, 2000]] },
+        { side: "other", source: { kind: "file", path: "/b.srt" }, lines: [] },
+      ],
+    });
+    const same = { reference: [{ kind: "track", id: 2 }], other: [{ kind: "file", path: "/b.srt" }] } as const;
+    expect(speechChanged(read, { reference: [...same.reference], other: [...same.other] })).toBe(false);
+    expect(speechChanged(read, { reference: [], other: [...same.other] })).toBe(true);
+    expect(speechChanged(result(), { reference: [], other: [] })).toBe(false);
   });
 });
 

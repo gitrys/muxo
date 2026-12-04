@@ -62,7 +62,7 @@ Hinweis zu den Sprachcodes: Matroska speichert je Spur einen alten Code (ISO 639
 
 ## `align/`: Tonspuren zum Ausrichten (D141)
 
-Hier ist der Ton **nicht still**: Rauschstöße zu zufälligen Zeitpunkten (in allen Dateien dieselben, fester Seed) bilden den „Soundtrack“, dazu kommt eine leisere „Dialog-Schicht“, die je Datei anders ist, wie bei einer Synchronfassung. 45 s, Mono-AC-3 mit 64 kbps, zusammen 1,9 MB.
+Hier ist der Ton **nicht still**: Rauschstöße zu zufälligen Zeitpunkten (in allen Dateien dieselben, fester Seed) bilden den „Soundtrack“, dazu kommt eine leisere „Dialog-Schicht“, die je Datei anders ist, wie bei einer Synchronfassung. 45 s, Mono-AC-3 mit 64 kbps, zusammen 2,7 MB. Bei den `speech-*`-Dateien wechselt der Dialog alle 100 ms die Lautstärke wie Silben; ein Test prüft, dass ihre Untertitelzeiten auf der Zeit der dekodierten Spur liegen.
 
 | Datei | Prüft |
 |---|---|
@@ -71,8 +71,11 @@ Hier ist der Ton **nicht still**: Rauschstöße zu zufälligen Zeitpunkten (in a
 | `dub-early.ac3` | reine Tonspur-Datei, setzt **0,480 s früher** ein (die ersten 0,48 s des Soundtracks fehlen) |
 | `dub-pal.mkv` | **PAL-beschleunigt** (25/23,976, als 50050 Hz gelesen) und 0,800 s später |
 | `unrelated.mka` | anderer Soundtrack, nichts gemeinsam mit der Referenz |
+| `speech-reference.mkv` | Sprechstellen (D144): lauter „Dialog“ nur in sieben bekannten Abschnitten über einem leiseren gemeinsamen Soundtrack, dazu eine SRT-Spur (ID 2) mit genau diesen Abschnitten |
+| `speech-dub.mkv` | dasselbe mit eigenem Dialog, als Ganzes **0,900 s später**, die SRT-Spur (ID 2) auf der eigenen Zeit |
+| `speech-dub.srt` | die SRT von `speech-dub.mkv` als eigene Datei |
 
-Erzeugt und auf Byte-Gleichheit geprüft (zweimal gebaut) am 2026-12-04 mit ffmpeg 9.1 und dem mkvmerge aus `tools/`; die übrigen Dateien blieben dabei byte-gleich.
+Erzeugt und auf Byte-Gleichheit geprüft (zweimal gebaut) am 2026-12-04 mit ffmpeg 9.1 und dem mkvmerge aus `tools/`; die übrigen Dateien blieben dabei byte-gleich. Die `speech-*`-Dateien kamen am selben Tag dazu, ebenso zweimal gebaut und byte-gleich; die älteren blieben unverändert.
 
 ## `subs/`: Untertitel zum Hinzufügen von außen
 

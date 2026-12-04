@@ -14,6 +14,7 @@ import {
   formatOffset,
   jobPhase,
   keptIfEmpty,
+  laneLabel,
   measureBlocker,
   newFileFolder,
   nextDropSlot,
@@ -22,19 +23,25 @@ import {
   replaceBlocker,
   replaceQuestion,
   resultSummary,
+  speechChanged,
+  speechFor,
+  speechOptions,
+  speechSources,
   targetText,
   trackOptions,
+  withItem,
   writeBlocker,
   writeWarning,
   type FolderChoice,
   type JobPhase,
   type Slot,
   type Slots,
+  type SpeechChoice,
 } from "@/lib/audio-sync";
 import { centerOn, wholeView, type View } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
 import { cn } from "@/lib/utils";
-import { FileSlot } from "./file-slot";
+import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
 import { WaveformDock } from "./waveform-dock";
 
@@ -175,6 +182,8 @@ export function AudioSyncTab({
   /** Where the waveforms look, for the measurement it was set for (D143). */
   const [viewState, setViewState] = useState<{ id: number; view: View } | null>(null);
   const [handledDrop, setHandledDrop] = useState<number | null>(null);
+  /** The subtitles that tell where someone speaks, per file (D144). */
+  const [speechChoice, setSpeechChoice] = useState<Record<Slot, SpeechChoice | null>>({ reference: null, other: null });
 
   const mergeJob = useOwnJob(jobs, merge?.id ?? null);
   const mergePhase = merge === null ? null : jobPhase(mergeJob, "Adding the track");
@@ -184,6 +193,18 @@ export function AudioSyncTab({
   const other = useAudioTracks(slots.other, 0);
   const referenceTrack = chosenTrack(reference.tracks, referenceChoice, slots.reference);
   const otherTrack = chosenTrack(other.tracks, otherChoice, slots.other);
+  const speechTracks = {
+    reference: reference.tracks === null ? [] : speechOptions(reference.tracks, names),
+    other: other.tracks === null ? [] : speechOptions(other.tracks, names),
+  };
+  const speechNow = {
+    reference: speechFor(speechChoice.reference, slots.reference),
+    other: speechFor(speechChoice.other, slots.other),
+  };
+  const sources = {
+    reference: speechSources(speechNow.reference, speechTracks.reference),
+    other: speechSources(speechNow.other, speechTracks.other),
+  };
 
   // The measurement counts only for the files and tracks it was made for.
   const alignKey =
@@ -267,6 +288,44 @@ export function AudioSyncTab({
     setAlignError(null);
   }
 
+  /** Changes the subtitles chosen for the file in `slot`. */
+  function changeSpeech(slot: Slot, change: (choice: SpeechChoice) => SpeechChoice) {
+    const now = speechNow[slot];
+    if (now !== null) setSpeechChoice((before) => ({ ...before, [slot]: change(now) }));
+  }
+
+  /** Adds SRT files timed to the file in `slot` to where someone speaks in it. */
+  async function addSpeechFiles(slot: Slot) {
+    setPickError(null);
+    let selected: string | string[] | null;
+    try {
+      selected = await open({
+        multiple: true,
+        directory: false,
+        title: slot === "reference" ? "Subtitles of the reference" : "Subtitles of the track to add",
+        filters: [{ name: "SRT subtitles", extensions: ["srt"] }],
+      });
+    } catch (e: unknown) {
+      setPickError(`The dialog could not be opened: ${messageOf(e)}`);
+      return;
+    }
+    if (selected === null) return;
+    const paths = typeof selected === "string" ? [selected] : selected;
+    changeSpeech(slot, (choice) => ({ ...choice, files: paths.reduce((files, path) => withItem(files, path, true), choice.files) }));
+  }
+
+  /** What "Speech from" of `slot` shows and changes. */
+  function speechPick(slot: Slot): SpeechPick {
+    return {
+      options: speechTracks[slot],
+      tracks: speechNow[slot]?.tracks ?? [],
+      files: speechNow[slot]?.files ?? [],
+      onTrack: (id, on) => changeSpeech(slot, (choice) => ({ ...choice, tracks: withItem(choice.tracks, id, on) })),
+      onAddFile: () => void addSpeechFiles(slot),
+      onRemoveFile: (path) => changeSpeech(slot, (choice) => ({ ...choice, files: withItem(choice.files, path, false) })),
+    };
+  }
+
   /** Asks for the folder of a new file; it is used once one was chosen. */
   async function pickFolder() {
     setMergeError(null);
@@ -303,12 +362,16 @@ export function AudioSyncTab({
     setAlignError(null);
     // A measurement still running for files chosen before is no longer wanted.
     if (align !== null && (anyAlignJob?.state === "queued" || anyAlignJob?.state === "running")) cancel(align.id, setAlignError);
-    const [ref, refTrack, add, addTrack] = [slots.reference, referenceTrack, slots.other, otherTrack];
+    const request = {
+      reference: slots.reference,
+      referenceTrack,
+      other: slots.other,
+      otherTrack,
+      referenceSpeech: sources.reference,
+      otherSpeech: sources.other,
+    };
     try {
-      const id = await unwrap(
-        () => commands.startAudioAlign(ref, refTrack, add, addTrack),
-        "Measuring could not start",
-      );
+      const id = await unwrap(() => commands.startAudioAlign(request), "Measuring could not start");
       setAlign({ id, key: alignKey });
     } catch (e: unknown) {
       setAlignError(messageOf(e));
@@ -350,6 +413,11 @@ export function AudioSyncTab({
           reference: { path: slots.reference, track: referenceTrack, durationMs: result.referenceMs },
           other: { path: slots.other, track: otherTrack, durationMs: result.otherMs },
           seq: align.id,
+          speech: result.speech.map((lane) => ({
+            side: lane.side,
+            label: laneLabel(lane, speechTracks[lane.side]),
+            lines: lane.lines,
+          })),
         }
       : null;
 
@@ -381,6 +449,7 @@ export function AudioSyncTab({
               track={referenceTrack}
               next={next === "reference"}
               disabled={writing}
+              speech={speechPick("reference")}
               onPick={() => void pick("reference")}
               onTrack={(id) => slots.reference !== null && setReferenceChoice({ path: slots.reference, id })}
             />
@@ -394,6 +463,7 @@ export function AudioSyncTab({
               track={otherTrack}
               next={next === "other"}
               disabled={writing}
+              speech={speechPick("other")}
               onPick={() => void pick("other")}
               onTrack={(id) => slots.other !== null && setOtherChoice({ path: slots.other, id })}
             />
@@ -409,6 +479,9 @@ export function AudioSyncTab({
                 )}
               </div>
               {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
+              {result !== null && !measuring && speechChanged(result, sources) && (
+                <Note text="The subtitles under “Speech from” changed: measure again to see their lines." tone="muted" />
+              )}
               {alignError !== null && <Note text={alignError} tone="error" />}
             </div>
 

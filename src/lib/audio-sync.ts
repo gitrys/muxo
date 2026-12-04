@@ -1,9 +1,13 @@
 import {
+  TEXT_SUBTITLE_CODECS,
   VIDEO_EXTENSIONS,
   type AlignResult_Serialize,
   type Job_Serialize,
   type MergeTarget,
   type NewFileFolder,
+  type SpeechLane,
+  type SpeechSide,
+  type SpeechSource,
   type Track_Serialize,
 } from "@/bindings";
 import { fileName } from "@/components/season-subtitles-dialog";
@@ -91,6 +95,85 @@ export function trackOptions(tracks: readonly Track_Serialize[], names: Readonly
       ];
       return { id: track.id, label: parts.filter((p) => p !== null && p !== "").join(" · ") };
     });
+}
+
+/** A subtitle track as a source of speech (D144); `blocked` says why it cannot be one. */
+export type SpeechOption = { id: number; label: string; short: string; blocked: string | null };
+
+/** Why an image subtitle cannot tell where someone speaks. */
+export const IMAGE_SUBTITLE = "An image subtitle: speech is read from text subtitles only.";
+
+/**
+ * The subtitle tracks of a file as sources of speech, numbered among the subtitle tracks:
+ * "1 · German · SubRip/SRT · 412 lines · forced · “Deutsch”". Image subtitles are offered but
+ * blocked.
+ */
+export function speechOptions(tracks: readonly Track_Serialize[], names: ReadonlyMap<string, string>): SpeechOption[] {
+  return tracks
+    .filter((t) => t.kind === "subtitles")
+    .map((track, index) => {
+      const code = track.languageIetf ?? track.language;
+      const lines = track.cues === null ? null : `${track.cuesEstimated ? "~" : ""}${track.cues.toLocaleString("en")} lines`;
+      const parts = [
+        String(index + 1),
+        code === null ? null : languageLabel(names, code),
+        track.codec,
+        lines,
+        track.flags.forced ? "forced" : null,
+        track.name ? `“${track.name}”` : null,
+      ];
+      const text = TEXT_SUBTITLE_CODECS.some((codec) => codec.toLowerCase() === track.codec.toLowerCase());
+      return {
+        id: track.id,
+        label: parts.filter((p) => p !== null && p !== "").join(" · "),
+        short: [code === null ? `Subtitle ${index + 1}` : languageLabel(names, code), track.flags.forced ? "forced" : null]
+          .filter((p) => p !== null)
+          .join(" · "),
+        blocked: text ? null : IMAGE_SUBTITLE,
+      };
+    });
+}
+
+/** The sources of speech chosen for one file: they count only while that file is chosen. */
+export type SpeechChoice = { path: string; tracks: number[]; files: string[] };
+
+/** The choice for the file at `path`, empty if it was made for another file. */
+export function speechFor(choice: SpeechChoice | null, path: string | null): SpeechChoice | null {
+  if (path === null) return null;
+  return choice !== null && choice.path === path ? choice : { path, tracks: [], files: [] };
+}
+
+/** The sources as the request sends them; only tracks the file has, as text subtitles. */
+export function speechSources(choice: SpeechChoice | null, options: readonly SpeechOption[]): SpeechSource[] {
+  if (choice === null) return [];
+  const usable = new Set(options.filter((o) => o.blocked === null).map((o) => o.id));
+  return [
+    ...choice.tracks.filter((id) => usable.has(id)).map((id): SpeechSource => ({ kind: "track", id })),
+    ...choice.files.map((path): SpeechSource => ({ kind: "file", path })),
+  ];
+}
+
+/** `list` with `item` in it (once) or without it. */
+export function withItem<T>(list: readonly T[], item: T, on: boolean): T[] {
+  const without = list.filter((x) => x !== item);
+  return on ? [...without, item] : without;
+}
+
+/** True when the subtitles chosen now are not those the measurement read (D144): its lines are shown until measured again. */
+export function speechChanged(
+  result: AlignResult_Serialize,
+  now: { reference: readonly SpeechSource[]; other: readonly SpeechSource[] },
+): boolean {
+  const read = (side: SpeechSide) => JSON.stringify(result.speech.filter((lane) => lane.side === side).map((lane) => lane.source));
+  return read("reference") !== JSON.stringify(now.reference) || read("other") !== JSON.stringify(now.other);
+}
+
+/** The name of a lane in the dock: the subtitle track's language, or the file's name. */
+export function laneLabel(lane: SpeechLane, options: readonly SpeechOption[]): string {
+  if (lane.source.kind === "file") return fileName(lane.source.path);
+  const id = lane.source.id;
+  const option = options.find((o) => o.id === id);
+  return option === undefined ? `Track ${id}` : option.short;
 }
 
 /** The track a file starts with: its default audio track, else its first; `null` without audio. */

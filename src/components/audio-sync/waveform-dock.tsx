@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
-import { commands, type OnsetCurve } from "@/bindings";
+import { commands, type OnsetCurve, type SpeechSide } from "@/bindings";
 import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import { formatOffset } from "@/lib/audio-sync";
@@ -14,6 +14,9 @@ import {
   envelope,
   formatClock,
   formatSpan,
+  inLines,
+  joinLines,
+  lineBars,
   MAX_HEIGHT_PERCENT,
   MIN_HEIGHT_PERCENT,
   covers,
@@ -30,13 +33,16 @@ import {
   rulerTicks,
   scaledHeight,
   sliderFromSpan,
+  SPEECH_ROW_HEIGHT,
   spanFromSlider,
   toMs,
   toPx,
   ZOOM_STEPS,
   zoomAround,
+  type Line,
   type Load,
   type Span,
+  type SpeechMode,
   type View,
 } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
@@ -45,8 +51,13 @@ import { useWidth } from "./use-width";
 
 /** An audio track of a measurement: its file, its id and how long it is. */
 export type Lane = { path: string; track: number; durationMs: number };
-/** The two tracks of a measurement; `seq` names the measurement whose decoded tracks are drawn. */
-export type DockLanes = { reference: Lane; other: Lane; seq: number };
+/** The lines of one subtitle source of a measurement, on the time of its own file (D144). */
+export type DockSpeech = { side: SpeechSide; label: string; lines: readonly Line[] };
+/**
+ * The two tracks of a measurement and the subtitle lines it read; `seq` names the measurement
+ * whose decoded tracks are drawn.
+ */
+export type DockLanes = { reference: Lane; other: Lane; seq: number; speech: readonly DockSpeech[] };
 
 /**
  * Peaks of a stretch of a lane, drawn by their own time so stale ones still sit right; with its
@@ -65,7 +76,10 @@ type Fill = "filled" | "outline";
 /** Onsets of a stretch of a lane, in its own time. */
 type DrawnOnsets = { lane: string; curve: OnsetCurve };
 
-/** The canvas: onsets of the reference at the top, of the track to add above the ruler. */
+/**
+ * The canvas: rows of subtitle lines of the reference at the top, then its onsets; onsets of the
+ * track to add and its rows of lines above the ruler. Each row adds `SPEECH_ROW_HEIGHT`.
+ */
 const CANVAS_HEIGHT = 168;
 const ONSET_ZONE = 12;
 const RULER_HEIGHT = 16;
@@ -79,6 +93,15 @@ const WHEEL_SHARE = 0.2;
 const WHEEL_ZOOM = 1.25;
 /** Behind the envelope the peaks are drawn this faint, as a share of the track's opacity. */
 const FAINT_PEAKS = 0.22;
+/** How strongly speech grayed out still shows, as a share of the track's opacity. */
+const GRAYED = 0.35;
+
+const NO_SPEECH: readonly DockSpeech[] = [];
+
+/** How high the canvas is with `rows` rows of subtitle lines. */
+function canvasHeight(rows: number): number {
+  return CANVAS_HEIGHT + rows * SPEECH_ROW_HEIGHT;
+}
 
 function laneKey(lane: Lane, seq: number): string {
   return JSON.stringify([lane.path, lane.track, seq]);
@@ -245,31 +268,44 @@ type Layer = {
   alpha: number;
   onsets: OnsetCurve | null;
   onsetEdge: "top" | "bottom";
+  /** Where someone speaks in the track's own time, grayed out; `null` when nothing is. */
+  speech: readonly Line[] | null;
 };
 
-/** Draws both tracks over each other on the reference's time of `view`, their onsets and the ruler. */
+/** A row of subtitle lines: on the time of its file, moved by `shiftMs`, in its track's colour. */
+type Row = { label: string; lines: readonly Line[]; shiftMs: number; color: string };
+
+/**
+ * Draws both tracks over each other on the reference's time of `view`, their onsets, the rows of
+ * subtitle lines (the reference's at the top, the track to add's at the bottom) and the ruler.
+ */
 function drawDock(
   canvas: HTMLCanvasElement,
   widthCss: number,
   layers: readonly Layer[],
+  rows: { top: readonly Row[]; bottom: readonly Row[] },
   view: View,
   percent: number,
   shape: Shape,
 ) {
   const ratio = window.devicePixelRatio || 1;
   const width = Math.max(1, Math.round(widthCss * ratio));
-  const height = Math.round(CANVAS_HEIGHT * ratio);
+  const height = Math.round(canvasHeight(rows.top.length + rows.bottom.length) * ratio);
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext("2d");
   if (context === null) return;
   context.clearRect(0, 0, width, height);
   const zone = ONSET_ZONE * ratio;
+  const rowHeight = SPEECH_ROW_HEIGHT * ratio;
   const rulerTop = height - RULER_HEIGHT * ratio;
-  // The waves fill what the onset zones leave between them.
-  const middle = rulerTop / 2;
-  const half = rulerTop / 2 - zone;
+  const waveTop = rows.top.length * rowHeight;
+  const waveBottom = rulerTop - rows.bottom.length * rowHeight;
+  // The waves fill what the rows and onset zones leave between them.
+  const middle = (waveTop + waveBottom) / 2;
+  const half = (waveBottom - waveTop) / 2 - zone;
   const line = Math.max(1, Math.round(ratio / 2));
+  const gray = token("--muted-foreground");
 
   context.fillStyle = token("--border");
   context.fillRect(0, Math.floor(middle), width, line);
@@ -281,9 +317,10 @@ function drawDock(
   const drawPeaks = (layer: Layer, drawn: Drawn, skip: Span | null) => {
     const count = drawn.max.length;
     const length = drawn.span.toMs - drawn.span.fromMs;
-    const top = new Path2D();
-    const bottom = new Path2D();
+    // Outlines in two sets: the track's own colour, and gray where someone speaks.
+    const paths = { plain: [new Path2D(), new Path2D()], grayed: [new Path2D(), new Path2D()] };
     let joined = false;
+    let wasGrayed = false;
     for (let i = 0; i < count; i++) {
       const high = drawn.max[i];
       const low = drawn.min[i];
@@ -306,12 +343,16 @@ function drawDock(
       }
       const left = Math.floor(x0);
       const wide = Math.max(1, Math.ceil(x1) - left);
+      const grayed = layer.speech !== null && inLines(layer.speech, (startMs + endMs) / 2);
+      if (grayed !== wasGrayed) joined = false;
+      wasGrayed = grayed;
       const peakTop = middle - scaledHeight(high, layer.peak, percent) * half;
       const peakBottom = middle - scaledHeight(low, layer.peak, percent) * half;
       const reach = scaledHeight((loud ?? 0) * ENVELOPE_GAIN, layer.peak, percent) * half;
       const [upper, lower] = shape === "envelope" ? [middle - reach, middle + reach] : [peakTop, peakBottom];
       if (layer.outline) {
         const x = (x0 + x1) / 2;
+        const [top, bottom] = grayed ? paths.grayed : paths.plain;
         if (joined) {
           top.lineTo(x, upper);
           bottom.lineTo(x, lower);
@@ -322,16 +363,25 @@ function drawDock(
         joined = true;
         continue;
       }
+      const alpha = grayed ? layer.alpha * GRAYED : layer.alpha;
+      context.fillStyle = grayed ? gray : layer.color;
       if (shape === "envelope") {
-        context.globalAlpha = layer.alpha * FAINT_PEAKS;
+        context.globalAlpha = alpha * FAINT_PEAKS;
         context.fillRect(left, peakTop, wide, Math.max(1, peakBottom - peakTop));
-        context.globalAlpha = layer.alpha;
       }
+      context.globalAlpha = alpha;
       context.fillRect(left, upper, wide, Math.max(1, lower - upper));
     }
     if (layer.outline) {
-      context.stroke(top);
-      context.stroke(bottom);
+      for (const [set, color, alpha] of [
+        [paths.plain, layer.color, layer.alpha],
+        [paths.grayed, gray, layer.alpha * GRAYED],
+      ] as const) {
+        context.strokeStyle = color;
+        context.globalAlpha = alpha;
+        context.stroke(set[0]);
+        context.stroke(set[1]);
+      }
     }
   };
   for (const layer of layers) {
@@ -349,12 +399,41 @@ function drawDock(
   const markWidth = Math.max(1, Math.round(2 * ratio));
   for (const layer of layers) {
     if (layer.onsets === null) continue;
-    context.fillStyle = layer.color;
     for (const mark of onsetMarks(layer.onsets, view, layer.shiftMs, width)) {
       const size = Math.max(ratio, mark.strength * (zone - ratio));
-      context.fillRect(mark.x, layer.onsetEdge === "top" ? 0 : rulerTop - size, markWidth, size);
+      const grayed = layer.speech !== null && inLines(layer.speech, toMs(mark.x, view, width) - layer.shiftMs);
+      context.fillStyle = grayed ? gray : layer.color;
+      context.globalAlpha = grayed ? GRAYED : 1;
+      context.fillRect(mark.x, layer.onsetEdge === "top" ? waveTop : waveBottom - size, markWidth, size);
     }
   }
+  context.globalAlpha = 1;
+
+  // Rows of subtitle lines: a bar per line with an edge where it starts, the source's name right.
+  context.font = `bold ${9 * ratio}px ${getComputedStyle(canvas).fontFamily}`;
+  context.textBaseline = "middle";
+  const drawRow = (row: Row, top: number) => {
+    context.globalAlpha = 1;
+    context.fillStyle = token("--muted");
+    context.fillRect(0, top + ratio, width, rowHeight - 2 * ratio);
+    const edge = Math.max(1, Math.round(2 * ratio));
+    for (const bar of lineBars(row.lines, view, row.shiftMs, width, edge)) {
+      context.fillStyle = row.color;
+      context.globalAlpha = 0.35;
+      context.fillRect(bar.x, top + 3 * ratio, bar.width, rowHeight - 6 * ratio);
+      context.globalAlpha = 1;
+      context.fillRect(bar.x, top + 3 * ratio, edge, rowHeight - 6 * ratio);
+    }
+    const tagWidth = context.measureText(row.label).width + 8 * ratio;
+    context.fillStyle = token("--background");
+    context.globalAlpha = 0.85;
+    context.fillRect(width - tagWidth - 2 * ratio, top + 2 * ratio, tagWidth, rowHeight - 4 * ratio);
+    context.globalAlpha = 1;
+    context.fillStyle = row.color;
+    context.fillText(row.label, width - tagWidth + 2 * ratio, top + rowHeight / 2);
+  };
+  rows.top.forEach((row, i) => drawRow(row, i * rowHeight));
+  rows.bottom.forEach((row, i) => drawRow(row, waveBottom + i * rowHeight));
 
   context.fillStyle = token("--border");
   context.fillRect(0, rulerTop, width, line);
@@ -446,7 +525,10 @@ export function WaveformDock({
   // The envelope and an outlined track to add keep the two apart at close views (D143 addendum).
   const [shape, setShape] = useState<Shape>("envelope");
   const [fill, setFill] = useState<Fill>("outline");
-  const look = { percent, referenceAlpha, otherAlpha, shape, fill };
+  // Where someone speaks, by the subtitles the measurement read (D144).
+  const [speech, setSpeech] = useState<SpeechMode>("gray");
+  const look = { percent, referenceAlpha, otherAlpha, shape, fill, speech };
+  const noSpeech = lanes === null || lanes.speech.length === 0;
 
   const durationMs = lanes?.reference.durationMs ?? 0;
   const ready = lanes !== null && view !== null;
@@ -542,6 +624,23 @@ export function WaveformDock({
           onChange={setFill}
         />
       </span>
+      <span
+        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        title={noSpeech ? "Choose subtitles under “Speech from” and measure to see where someone speaks" : undefined}
+      >
+        Speech
+        <SegmentedControl<SpeechMode>
+          label="Speech in the waveforms"
+          value={speech}
+          disabled={off || noSpeech}
+          options={[
+            { value: "gray", label: "Gray out", title: "The waves gray where someone speaks, with the subtitle lines" },
+            { value: "mark", label: "Mark", title: "Only the subtitle lines" },
+            { value: "off", label: "Off" },
+          ]}
+          onChange={setSpeech}
+        />
+      </span>
       <span className="ml-auto flex items-center gap-1.5">
         <span className="flex w-4 justify-center">
           {loading && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" aria-label="Loading the waveforms" />}
@@ -619,13 +718,23 @@ function MeasuredWaves({
   view: View;
   offsetMs: number;
   disabled: boolean;
-  look: { percent: number; referenceAlpha: number; otherAlpha: number; shape: Shape; fill: Fill };
+  look: { percent: number; referenceAlpha: number; otherAlpha: number; shape: Shape; fill: Fill; speech: SpeechMode };
   onView: (view: View) => void;
   onOffset: (offsetMs: number) => void;
   onRemeasure: (() => void) | null;
   controls: (loading: boolean) => ReactNode;
 }) {
-  const { reference, other, seq } = lanes;
+  const { reference, other, seq, speech } = lanes;
+  const shownSpeech = look.speech === "off" ? NO_SPEECH : speech;
+  const rowCount = shownSpeech.length;
+  // Gray out by all sources of a side together, in the track's own time.
+  const [referenceSpeech, otherSpeech] = useMemo(
+    () =>
+      (["reference", "other"] as const).map((side) =>
+        joinLines(speech.filter((s) => s.side === side).map((s) => s.lines)),
+      ),
+    [speech],
+  );
   const [measure, width] = useWidth<HTMLDivElement>();
   const area = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -645,6 +754,8 @@ function MeasuredWaves({
 
   useEffect(() => {
     if (canvas.current === null || width <= 0) return;
+    const grayed = look.speech === "gray";
+    const row = (shiftMs: number, color: string) => (s: DockSpeech): Row => ({ label: s.label, lines: s.lines, shiftMs, color });
     drawDock(
       canvas.current,
       width,
@@ -659,6 +770,7 @@ function MeasuredWaves({
           alpha: look.referenceAlpha / 100,
           onsets: referenceOnsets.curve,
           onsetEdge: "top",
+          speech: grayed && referenceSpeech.length > 0 ? referenceSpeech : null,
         },
         {
           overview: otherPeaks.overview,
@@ -670,8 +782,13 @@ function MeasuredWaves({
           alpha: look.otherAlpha / 100,
           onsets: otherOnsets.curve,
           onsetEdge: "bottom",
+          speech: grayed && otherSpeech.length > 0 ? otherSpeech : null,
         },
       ],
+      {
+        top: shownSpeech.filter((s) => s.side === "reference").map(row(0, token("--category-audio"))),
+        bottom: shownSpeech.filter((s) => s.side === "other").map(row(offsetMs, token("--waveform-added"))),
+      },
       view,
       look.percent,
       look.shape,
@@ -692,6 +809,10 @@ function MeasuredWaves({
     look.otherAlpha,
     look.shape,
     look.fill,
+    look.speech,
+    shownSpeech,
+    referenceSpeech,
+    otherSpeech,
     width,
     stamp,
   ]);
@@ -747,12 +868,12 @@ function MeasuredWaves({
         }}
         // The border sits here, so the canvas is exactly as wide as measured.
         className="relative rounded-sm border bg-background"
-        style={{ height: CANVAS_HEIGHT + 2 }}
+        style={{ height: canvasHeight(rowCount) + 2 }}
       >
         <canvas
           ref={canvas}
           role="img"
-          aria-label={`Waveforms of the reference and of the track to add, moved by ${formatOffset(offsetMs)}, from ${rangeText}`}
+          aria-label={`Waveforms of the reference and of the track to add, moved by ${formatOffset(offsetMs)}, from ${rangeText}${rowCount > 0 ? `, with ${rowCount} rows of subtitle lines` : ""}`}
           className={cn(
             "absolute inset-0 block h-full w-full rounded-sm",
             disabled ? "cursor-not-allowed" : dragging ? "cursor-grabbing" : "cursor-ew-resize",

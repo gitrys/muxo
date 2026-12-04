@@ -89,5 +89,6 @@
   - [x] Plan 2: Tab „Audio Sync“, Grundform (Dateien und Spuren wählen, Messen, Ergebnis, Versatz-Feld, Sprache/Name/Standard, Ziel, Schreiben)
   - [x] Plan 3: Ansichten (Wellenform mit Messfenstern, Verschieben mit der Maus, Versatz-Diagramm; Spektrogramm nicht umgesetzt, D143)
   - [x] Plan 3b: Arbeitsfläche nach Subtitle Edit (Wellenform-Leiste unten, beide Spuren übereinander mit Deckkraft, Normierung und Höhenregler, Einsatz-Striche, Zoom- und Positionsregler, Platzhalter statt aufpoppender Abschnitte; D143 Nachtrag)
+  - [x] Plan 3e/3f: Sprechstellen aus Untertiteln (Quellen je Datei: Untertitelspuren oder SRT-Datei) in der Wellenform-Leiste, Zeilen je Quelle, Umschalter „Speech: Gray out | Mark | Off“; Weglassen beim Messen gemessen und verworfen (D144)
   - [ ] Plan 4: Video im Tab und Anhören über mpv (Video rechts oben statt des großen Diagramms, Diagramm klein in „Result“; Track to add per `--audio-file` und `audio-delay`, Umschalter „Hear: Reference | Track to add“; Klick in die Welle springt und spielt, Markieren spielt den Abschnitt, Cursor folgt der Wiedergabe, Umschalter „Move track | Select“)
   - [ ] Plan 5: Stretching (Resampling oder Rubber Band, Neukodieren, Zielformat)

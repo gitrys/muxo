@@ -341,3 +341,58 @@ export function chartScale(result: AlignResult_Serialize, fieldOffsetMs: number 
   const fieldMs = fieldOffsetMs !== null && fieldOffsetMs >= lowMs && fieldOffsetMs <= highMs ? fieldOffsetMs : null;
   return { lowMs, highMs, durationMs, points, line, fieldMs };
 }
+
+// --- Speech in the dock (D144) ---
+
+/** Speech in the dock: grayed out in the waves with its lines shown, only the lines, or nothing. */
+export type SpeechMode = "gray" | "mark" | "off";
+/** The height of one row of subtitle lines, in CSS pixels. */
+export const SPEECH_ROW_HEIGHT = 14;
+
+/** A line of a subtitle: start and end in ms. */
+export type Line = readonly [number, number];
+
+/** The lines of several sources as one sorted list, overlapping ones joined. */
+export function joinLines(lists: readonly (readonly Line[])[]): Line[] {
+  const sorted = lists.flat().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const joined: [number, number][] = [];
+  for (const [start, end] of sorted) {
+    const last = joined[joined.length - 1] as [number, number] | undefined;
+    if (last !== undefined && start < last[1]) last[1] = Math.max(last[1], end);
+    else joined.push([start, end]);
+  }
+  return joined;
+}
+
+/** True when `ms` lies within one of `lines` (sorted, not overlapping; the end does not count). */
+export function inLines(lines: readonly Line[], ms: number): boolean {
+  let low = 0;
+  let high = lines.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (lines[middle][1] <= ms) low = middle + 1;
+    else high = middle;
+  }
+  return low < lines.length && lines[low][0] <= ms;
+}
+
+/**
+ * The bars of `lines` (their own time, moved by `shiftMs`) that show in `view` on a canvas `widthPx`
+ * wide, in pixels; at least `minPx` wide, so a short line still shows.
+ */
+export function lineBars(
+  lines: readonly Line[],
+  view: View,
+  shiftMs: number,
+  widthPx: number,
+  minPx = 2,
+): { x: number; width: number }[] {
+  const bars: { x: number; width: number }[] = [];
+  for (const [start, end] of lines) {
+    const x0 = toPx(start + shiftMs, view, widthPx);
+    const x1 = toPx(end + shiftMs, view, widthPx);
+    if (x1 < 0 || x0 > widthPx) continue;
+    bars.push({ x: x0, width: Math.max(minPx, x1 - x0) });
+  }
+  return bars;
+}

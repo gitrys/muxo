@@ -20,11 +20,15 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
+use crate::extract::ExtractTools;
 use crate::file_cache;
 use crate::jobs::{JobContext, JobKind, JobOutcome};
+use crate::mkvmerge;
+use crate::speech::{self, SpeechLane, SpeechSide, SpeechSource};
 use crate::subtitles::drift;
 use crate::sync::{AudioDecode, decode_audio};
-use crate::tools::ToolLocator;
+use crate::tools::{self, ToolLocator};
+use crate::track_cues;
 
 pub const JOB_KIND: &str = "audio-align";
 
@@ -109,6 +113,10 @@ pub struct AlignResult {
     pub points: Vec<AlignPoint>,
     pub reference_ms: u32,
     pub other_ms: u32,
+    /// Where someone speaks by the subtitles chosen, per source, for the waveform dock (D144);
+    /// the measurement does not use it. Missing in results saved before.
+    #[serde(default)]
+    pub speech: Vec<SpeechLane>,
 }
 
 // --- Onset curve ---
@@ -522,6 +530,7 @@ pub fn measure(
             points: all.iter().map(|s| point(s, false)).collect(),
             reference_ms,
             other_ms,
+            speech: Vec::new(),
         });
     };
     let used = on.iter().filter(|n| **n).count();
@@ -571,6 +580,7 @@ pub fn measure(
         points,
         reference_ms,
         other_ms,
+        speech: Vec::new(),
     })
 }
 
@@ -867,19 +877,49 @@ pub fn onsets(pcm: &Path, from_ms: i64, to_ms: i64) -> Result<OnsetCurve, AppErr
 
 // --- The job ---
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What one measurement lines up: also what "Measure offset" asks for.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AlignParams {
     pub reference: String,
     pub reference_track: u32,
     pub other: String,
     pub other_track: u32,
+    /// Subtitles that tell where someone speaks in the reference, to show (D144); none in jobs
+    /// saved before.
+    #[serde(default)]
+    pub reference_speech: Vec<SpeechSource>,
+    /// The same for the other file, on its own time.
+    #[serde(default)]
+    pub other_speech: Vec<SpeechSource>,
 }
 
-/// Decodes both tracks and lines them up (D141).
+/// The lines of `sources` for `video`, one lane each.
+fn lanes_of(
+    video: &Path,
+    side: SpeechSide,
+    sources: &[SpeechSource],
+    cue_cache: &Path,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<SpeechLane>, AppError> {
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tracks = mkvmerge::identify_cancellable(&locator.find(&mkvmerge::TOOL)?, video, cancel)?;
+    let tools = ExtractTools {
+        ffmpeg: locator.find(&tools::FFMPEG)?,
+        ffprobe: locator.find(&tools::FFPROBE)?,
+    };
+    speech::lanes(video, side, &tracks, sources, &tools, cue_cache, cancel)
+}
+
+/// Decodes both tracks and lines them up (D141); reads where someone speaks by the subtitles
+/// chosen (D144), those of a track kept in `cue_cache` (D97).
 pub fn align(
     params: &AlignParams,
     dir: &Path,
+    cue_cache: &Path,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
     progress: &dyn Fn(Option<f64>, &str),
@@ -912,11 +952,37 @@ pub fn align(
             );
         },
     )?;
+    let reading = !params.reference_speech.is_empty() || !params.other_speech.is_empty();
+    if reading {
+        progress(Some(0.8), "Reading subtitles…");
+    }
+    let mut speech = lanes_of(
+        Path::new(&params.reference),
+        SpeechSide::Reference,
+        &params.reference_speech,
+        cue_cache,
+        locator,
+        cancel,
+    )?;
+    speech.extend(lanes_of(
+        Path::new(&params.other),
+        SpeechSide::Other,
+        &params.other_speech,
+        cue_cache,
+        locator,
+        cancel,
+    )?);
     // Neither may be removed by the other's pruning while it is read: both were just used.
-    progress(Some(0.8), "Comparing the tracks…");
+    progress(
+        Some(if reading { 0.85 } else { 0.8 }),
+        "Comparing the tracks…",
+    );
     let reference = onset_curve_of(&reference, cancel)?;
     let other = onset_curve_of(&other, cancel)?;
-    measure(&reference, &other, cancel)
+    Ok(AlignResult {
+        speech,
+        ..measure(&reference, &other, cancel)?
+    })
 }
 
 /// A line for the job list: what was found, in the words of the result.
@@ -973,6 +1039,7 @@ impl JobKind for AlignKind {
         let result = align(
             &params,
             &cache_dir(&self.temp_dir),
+            &track_cues::cache_dir(&self.temp_dir),
             &self.tools,
             Some(context.cancel_flag()),
             &progress,
@@ -1229,6 +1296,7 @@ mod tests {
             points: Vec::new(),
             reference_ms: 0,
             other_ms: 0,
+            speech: Vec::new(),
         };
         assert_eq!(
             message(&result),

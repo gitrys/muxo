@@ -2217,3 +2217,38 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Tests:** Unit (`mean_squares_are_the_loudness_of_each_slice`: Rechteckwelle, ungleiche Scheiben, außerhalb der Spur), Integration prüft das Feld, `audio-view.test.ts` (`envelope`: Fensterbreite, Ränder, `null`). Zeichnen nur im e2e-Eintrag.
 
 ---
+
+## D144 – Audio Sync: Sprechstellen aus Untertiteln zeigen, nicht weglassen (Wunsch des Nutzers)
+
+**Kontext:** Original und Synchronfassung unterscheiden sich vor allem dort, wo gesprochen wird. Die Untertitel sagen, wann das ist. Die Idee war, diese Stellen beim Messen (D141) wegzulassen und sie in der Wellenform-Leiste (D143) zu zeigen.
+
+**Entscheidung:** Muxo zeigt die Sprechstellen in der Leiste, misst aber wie bisher. Das Weglassen beim Messen wurde gebaut, an einer echten Folge gemessen und verworfen.
+
+- **Quellen:** In beiden Dateifeldern steht „Speech from“: die Untertitelspuren der Datei zum Ankreuzen (Bilduntertitel gesperrt mit Grund) und „Add file…“ für `.srt`.
+  - **Eine Regel:** Jede Quelle gilt auf der Zeit der Datei, für die sie gewählt ist. So gehen zwei Spuren der Referenz, je eine von beiden oder zwei des Track to add.
+  - Die Auswahl gilt nur für die Datei, für die sie gemacht wurde, und nur, solange Muxo läuft.
+- **Lesen:** Der Mess-Job liest die Quellen in einer eigenen Stufe („Reading subtitles…“) und liefert die Zeilen je Quelle mit dem Ergebnis (`AlignResult.speech`, `#[serde(default)]`).
+  - Eine Untertitelspur kommt aus dem Cue-Cache (D97) oder wird per ffmpeg dorthin geschrieben. „View cues…“ hat sie danach sofort.
+  - Zeilen ohne Text oder ohne lesbare Zeiten fallen weg; überlappende werden zusammengelegt.
+  - Die Zeilen gehören wie die dekodierten Spuren zu einer Messung. Ändert sich die Auswahl, sagt ein Hinweis „measure again“.
+- **Zeitbasis:** `[VERIFIED]` Eine per ffmpeg herausgenommene SRT liegt auf der Zeit der dekodierten Spur: Anfänge und Enden der „Dialog“-Abschnitte der Testdateien `speech-*` innerhalb ±50 ms (`subtitle_lines_lie_on_the_time_of_the_decoded_track`).
+- **Leiste (Plan 3f):** Je Quelle eine Zeile mit den Untertitelzeilen als Balken, rechts ihr Name (Sprache oder Dateiname). Die Zeilen der Referenz stehen oben fest, die des Track to add unten und wandern mit dem Versatz.
+  - Umschalter „Speech: Gray out | Mark | Off“, Start „Gray out“. Gray out dämpft jede Spur und ihre Einsatz-Striche dort grau, wo in ihrer eigenen Zeit gesprochen wird, mit allen Quellen der Seite zusammen. Mark zeigt nur die Zeilen.
+
+**Verworfen: Weglassen beim Messen.** Gebaut als maskierte normalisierte Kreuzkorrelation (nach Padfield, sechs FFT-Korrelationen je Fenster), mit 200 ms Rand je Zeile und einem Fenster nur ab 25 % ohne Sprache.
+- Im erfundenen Täuschungsfall fand sie den richtigen Versatz, wo die normale Messung der Sprache folgte.
+- An der Folge „Home for Christmas S01E01“ (WEB-DL gegen TiG-Release, Release-Build, Untertitel der Referenz Deutsch + Norwegisch, der Fassung Deutsch) brachte sie nichts:
+
+| Paar | ohne Weglassen | mit Weglassen |
+|---|---|---|
+| Deutsch ↔ Norwegisch | +6,011 s, 21 von 28 Fenstern auf der Linie, Sicherheit 2,09 | +6,010 s, 7 von 8, Sicherheit 2,71–2,88 |
+| Englisch ↔ Norwegisch | +6,031 s, 13 von 28, 1,95 | +6,031 s, 7 von 8, 2,04–2,22 |
+| Deutsch ↔ Deutsch | +6,010 s, 27 von 28, 5,41 | +6,010 s, 7 von 8, 3,37–3,39 |
+
+- Der Versatz blieb gleich, und die normale Messung lag schon richtig. Mit Rand galten 75–77 % der Folge als Sprache, so fielen 20 von 29 Fenstern weg. Die Messzeit stieg von 0,21 auf 0,45 s.
+- `[INFERRED]` Die Einsatzkurve (D141) folgt Geräuschen und Musik, die auch bei viel Dialog überwiegen; die Sprache stört sie weniger als angenommen. Ohne einen Fall, in dem die normale Messung scheitert und das Weglassen hilft, lohnt der Aufwand nicht.
+- Der Code liegt nicht im Repository. Taucht ein solcher Fall auf, wäre er neu zu messen.
+
+**Tests:** Unit (`speech`: Zeilen sortiert und zusammengelegt, fehlerhafte Zeilen, Quellen prüfen), Integration (Zeitbasis; Zeilen aus Spur und SRT-Datei je auf der eigenen Zeit im Ergebnis; Spur im Cue-Cache; Tonspur als Quelle abgelehnt), `audio-sync.test.ts` (Quellen, Name der Zeile, geänderte Auswahl), `audio-view.test.ts` (`joinLines`, `inLines`, `lineBars`). Zeichnen und Bedienen nur im e2e-Eintrag.
+
+---

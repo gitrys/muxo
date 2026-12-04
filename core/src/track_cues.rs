@@ -39,6 +39,12 @@ pub fn cues_blocked(tracks: &[Track], id: u32) -> Option<String> {
     }
 }
 
+/// The cache of cues read out of files in Muxo's temp folder `temp_dir`; lining up audio tracks
+/// keeps the subtitles it reads there too (D144).
+pub fn cache_dir(temp_dir: &Path) -> PathBuf {
+    temp_dir.join("subtitle-cues")
+}
+
 /// Where the cues of track `id` of `video` are kept: named by the path, the track, and the file's
 /// size and time of change, so a changed file is read again.
 pub fn cache_path(cache_dir: &Path, video: &Path, id: u32) -> Result<PathBuf, AppError> {

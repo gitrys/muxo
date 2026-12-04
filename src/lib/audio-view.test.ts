@@ -11,6 +11,9 @@ import {
   fitLine,
   formatClock,
   formatSpan,
+  inLines,
+  joinLines,
+  lineBars,
   MAX_BUCKETS,
   otherRange,
   onsetMarks,
@@ -46,6 +49,7 @@ function result(extra: Partial<AlignResult_Serialize> = {}): AlignResult_Seriali
     points: [point(60_000, 6010), point(120_000, 6012), point(180_000, 6011)],
     referenceMs: 1_680_000,
     otherMs: 1_690_000,
+    speech: [],
     ...extra,
   };
 }
@@ -279,5 +283,66 @@ describe("offset chart", () => {
     expect(unsure.line).toBeNull();
     // Without agreeing points the sure ones set the range.
     expect(unsure.points.map((p) => p.clipped)).toEqual(["below", null]);
+  });
+});
+
+describe("speech lines", () => {
+  it("joins the lines of several sources into one sorted list, overlapping ones as one", () => {
+    expect(
+      joinLines([
+        [
+          [5000, 7000],
+          [20_000, 21_000],
+        ],
+        [
+          [6000, 8000],
+          [8000, 9000],
+          [1000, 2000],
+        ],
+      ]),
+    ).toEqual([
+      [1000, 2000],
+      [5000, 8000],
+      [8000, 9000],
+      [20_000, 21_000],
+    ]);
+    expect(joinLines([])).toEqual([]);
+  });
+
+  it("finds whether a moment lies within a line, the end not counting", () => {
+    const lines = joinLines([
+      [
+        [1000, 2000],
+        [5000, 8000],
+      ],
+    ]);
+    expect([999, 1000, 1999, 2000, 4999, 5000, 7999, 8000, 9000].map((ms) => inLines(lines, ms))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(inLines([], 0)).toBe(false);
+  });
+
+  it("places the lines that show as bars, moved by the offset and at least two pixels wide", () => {
+    const view = { fromMs: 10_000, spanMs: 10_000 };
+    const lines: [number, number][] = [
+      [0, 5000],
+      [9000, 12_000],
+      [15_000, 15_001],
+      [30_000, 31_000],
+    ];
+    expect(lineBars(lines, view, 0, 1000)).toEqual([
+      { x: -100, width: 300 },
+      { x: 500, width: 2 },
+    ]);
+    // Moved 1 s later: the first bar starts on the left edge.
+    expect(lineBars(lines, view, 1000, 1000)[0]).toEqual({ x: 0, width: 300 });
   });
 });

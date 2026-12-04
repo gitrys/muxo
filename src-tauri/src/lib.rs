@@ -39,6 +39,7 @@ use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{self, Appearance, MpvPlacement, Settings, Theme};
+use muxo_core::speech;
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
 };
@@ -1878,8 +1879,6 @@ async fn hi_preview_of(
     .await
 }
 
-/// The cache of cues read out of files, under Muxo's temporary folder (D97).
-const CUE_CACHE: &str = "subtitle-cues";
 /// Previews of moved cues for mpv (D104), below the temp folder.
 const SUBTITLE_PREVIEWS: &str = "subtitle-preview";
 
@@ -2457,26 +2456,35 @@ async fn audio_onsets(
     .map_err(|e| AppError::Internal(format!("Reading the onsets failed: {e}.")))?
 }
 
-/// Lines up audio track `other_track` of `other` with `reference_track` of `reference` (D141),
-/// as a job; returns its id. Its outcome carries the offset, the speed and the windows found.
+/// Lines up audio track `otherTrack` of `other` with `referenceTrack` of `reference` (D141), as
+/// a job; returns its id. Its outcome carries the offset, the speed and the windows found, and the
+/// lines of the subtitles `referenceSpeech` and `otherSpeech` (each timed to its own file) for the
+/// waveform dock (D144); a source that cannot give them is refused with the reason.
 #[tauri::command]
 #[specta::specta]
 async fn start_audio_align(
     jobs: State<'_, Jobs>,
     tools: State<'_, SharedTools>,
-    reference: String,
-    reference_track: u32,
-    other: String,
-    other_track: u32,
+    request: AlignParams,
 ) -> Result<u32, AppError> {
     let tools = Arc::clone(&tools);
-    let checked = (reference.clone(), other.clone());
+    let checked = request.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mkvmerge = tools.find(&mkvmerge::TOOL)?;
-        for (path, track) in [(&checked.0, reference_track), (&checked.1, other_track)] {
+        for (path, track, speech) in [
+            (
+                &checked.reference,
+                checked.reference_track,
+                &checked.reference_speech,
+            ),
+            (&checked.other, checked.other_track, &checked.other_speech),
+        ] {
             let path = Path::new(path);
             let found = mkvmerge::identify(&mkvmerge, path)?;
             audio_merge::check_audio(&found, track, path)?;
+            for source in speech {
+                speech::check(&found, source)?;
+            }
         }
         Ok::<(), AppError>(())
     })
@@ -2487,19 +2495,14 @@ async fn start_audio_align(
             .file_name()
             .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
     };
-    let title = format!("Line up {} with {}", name(&other), name(&reference));
-    let subject = reference.clone();
-    jobs.manager()?.enqueue(
-        audio_align::JOB_KIND,
-        &title,
-        Some(&subject),
-        &AlignParams {
-            reference,
-            reference_track,
-            other,
-            other_track,
-        },
-    )
+    let title = format!(
+        "Line up {} with {}",
+        name(&request.other),
+        name(&request.reference)
+    );
+    let subject = request.reference.clone();
+    jobs.manager()?
+        .enqueue(audio_align::JOB_KIND, &title, Some(&subject), &request)
 }
 
 /// Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
@@ -4243,7 +4246,7 @@ fn start_jobs(
         analyze = analyze.with_subtitles(store);
     }
     // Cues read in an earlier run are not kept across starts (D97).
-    let cue_cache = data_dir.join("temp").join(CUE_CACHE);
+    let cue_cache = track_cues::cache_dir(&data_dir.join("temp"));
     track_cues::clear(&cue_cache);
     // The audio a sync cut out is tidied in `setup`, by its setting (D122).
     let audio_cache = sync::audio_cache_dir(&data_dir.join("temp"));
@@ -4751,6 +4754,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
         // The subtitle file dialog offers the formats Muxo adds (D34).
         .constant("SUBTITLE_EXTENSIONS", sidecar::SUBTITLE_EXTENSIONS)
+        // Speech for lining up audio comes from text subtitles only (D144).
+        .constant("TEXT_SUBTITLE_CODECS", extract::TEXT_SUBTITLE_CODECS)
         // The window finds its jobs by these names (ta_06 B2).
         .constant("JOB_KINDS", jobs::JOB_KINDS)
         // The zoom the backend accepts and the name of Muxo's key on a server (D86).
@@ -4927,7 +4932,7 @@ pub fn run() {
                         open_videos.as_deref(),
                     );
                     subtitle_store = Some(Arc::clone(&store));
-                    cue_cache = Some(data_dir.join("temp").join(CUE_CACHE));
+                    cue_cache = Some(track_cues::cache_dir(&data_dir.join("temp")));
                     align_cache = Some(audio_align::cache_dir(&data_dir.join("temp")));
                     // Previews of moved cues are not kept across starts (D104).
                     let previews = data_dir.join("temp").join(SUBTITLE_PREVIEWS);

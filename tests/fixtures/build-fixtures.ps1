@@ -505,6 +505,53 @@ Invoke-Mkv (Join-Path $Align "unrelated.mka") @(
   "--language", "0:ger", "--track-name", "0:Fremd", (New-AlignAudio (Join-Path $Work "align-unrelated.ac3") "" 25 -SoundtrackSeed 12)
 )
 
+# Speech only while someone speaks (D144): loud "dialogue" of the file's own in known lines (scene time,
+# seconds), over a quieter shared soundtrack, each file with an SRT of those lines. The dub is moved as a
+# whole, its lines with it. The dialogue changes its level every 100 ms like syllables; its frames are
+# 100 ms long, so the lines start and end on those steps.
+$SpeechLines = @(@(2.0, 5.5), @(8.0, 11.0), @(14.5, 18.0), @(21.0, 23.5), @(26.0, 30.0), @(33.0, 35.5), @(38.0, 41.5))
+
+function New-SpeechAudio([string]$Out, [double]$Delay, [int]$DialogueSeed) {
+  $inLine = ($SpeechLines | ForEach-Object { "between(t,$($_[0] - 0.05),$($_[1] - 0.05))" }) -join "+"
+  $soundtrack = "[0]volume='st(1,if(eq(n,0),st(0,11),0));if(gt(random(0),0.93),1,0.03)':eval=frame"
+  $dialogue = "[1]volume='st(1,if(eq(n,0),st(0,$DialogueSeed),0));if($inLine,0.6+0.4*random(0),0)':eval=frame,lowpass=f=3000"
+  $mix = "[s][d]amix=inputs=2:normalize=0"
+  if ($Delay -gt 0) { $mix += ",adelay=delays=$([int]($Delay * 1000)):all=1" }
+  Invoke-Ffmpeg $Out @(
+    "-f", "lavfi", "-i", "anoisesrc=seed=11:r=48000:a=0.5:d=$($AlignLength + 5)",
+    "-f", "lavfi", "-i", "anoisesrc=seed=$($DialogueSeed):r=48000:a=0.6:d=$($AlignLength + 5):nb_samples=4800",
+    "-filter_complex", "$soundtrack[s];$dialogue[d];$mix,atrim=0:$AlignLength[a]",
+    "-map", "[a]", "-ac", "1", "-c:a", "ac3", "-b:a", "64k")
+  return $Out
+}
+
+function Write-SpeechSrt([string]$Path, [double]$Delay, [string]$Text) {
+  $lines = @()
+  for ($i = 0; $i -lt $SpeechLines.Count; $i++) {
+    $start = [TimeSpan]::FromSeconds($SpeechLines[$i][0] + $Delay).ToString("hh\:mm\:ss\,fff")
+    $end   = [TimeSpan]::FromSeconds($SpeechLines[$i][1] + $Delay).ToString("hh\:mm\:ss\,fff")
+    $lines += @("$($i + 1)", "$start --> $end", "$Text $($i + 1)", "")
+  }
+  Write-TextFile $Path $lines
+}
+
+$speechRefSrt = Join-Path $Work "speech-reference.srt"
+Write-SpeechSrt $speechRefSrt 0 "Line"
+Invoke-Mkv (Join-Path $Align "speech-reference.mkv") @(
+  "--language", "0:und", $alignVideo,
+  "--language", "0:eng", "--track-name", "0:English", (New-SpeechAudio (Join-Path $Work "speech-reference.ac3") 0 31),
+  "--language", "0:eng", "--track-name", "0:English", $speechRefSrt
+)
+# The dub starts 0.9 s later; its subtitle is also there as a file of its own.
+$speechDubSrt = Join-Path $Align "speech-dub.srt"
+Write-Host ">> $($speechDubSrt.Substring($Root.Length + 1))"
+Write-SpeechSrt $speechDubSrt 0.9 "Zeile"
+Invoke-Mkv (Join-Path $Align "speech-dub.mkv") @(
+  "--language", "0:und", $alignVideo,
+  "--language", "0:ger", "--track-name", "0:Deutsch", (New-SpeechAudio (Join-Path $Work "speech-dub.ac3") 0.9 32),
+  "--language", "0:ger", "--track-name", "0:Deutsch", $speechDubSrt
+)
+
 # ===== subs/: sidecar subtitles =====
 
 $sidecars = [ordered]@{

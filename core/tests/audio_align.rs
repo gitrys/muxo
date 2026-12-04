@@ -13,8 +13,12 @@ use std::sync::atomic::AtomicBool;
 use muxo_core::AppError;
 use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict};
 use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder};
+use muxo_core::extract::{self, ExtractTools};
 use muxo_core::mkvmerge::{self, TrackKind};
+use muxo_core::speech::{SpeechLane, SpeechSide, SpeechSource};
+use muxo_core::subtitles::{drift, srt};
 use muxo_core::tools::{self, ToolLocator};
+use muxo_core::track_cues;
 
 struct TempDir(PathBuf);
 
@@ -63,19 +67,30 @@ fn measure(
     other: &str,
     other_track: u32,
 ) -> AlignResult {
-    audio_align::align(
+    align(
+        cache,
         &AlignParams {
             reference: reference.to_owned(),
             reference_track,
             other: other.to_owned(),
             other_track,
+            reference_speech: Vec::new(),
+            other_speech: Vec::new(),
         },
+    )
+    .unwrap()
+}
+
+/// Measures as asked, with the cues kept in `cache/cues`.
+fn align(cache: &Path, params: &AlignParams) -> Result<AlignResult, AppError> {
+    audio_align::align(
+        params,
         cache,
+        &cache.join("cues"),
         &locator(),
         None,
         &|_, _| {},
     )
-    .unwrap()
 }
 
 fn assert_near(found: i32, expected: i32, tolerance: i32) {
@@ -629,4 +644,137 @@ fn only_an_mkv_is_replaced() {
         "{result:?}"
     );
     assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+}
+
+/// The lines of subtitle track `id` of `video` as ffmpeg takes them out, in ms.
+fn subtitle_lines(dir: &Path, video: &str, id: u32) -> Vec<(i64, i64)> {
+    let locator = locator();
+    let video = Path::new(video);
+    let tracks = mkvmerge::identify(&locator.find(&mkvmerge::TOOL).unwrap(), video).unwrap();
+    let tools = ExtractTools {
+        ffmpeg: locator.find(&tools::FFMPEG).unwrap(),
+        ffprobe: locator.find(&tools::FFPROBE).unwrap(),
+    };
+    let target = dir.join(format!("track-{id}.srt"));
+    extract::extract(&tools, video, &tracks, id, &target, None, None).unwrap();
+    srt::parse(&fs::read_to_string(&target).unwrap())
+        .iter()
+        .map(|cue| {
+            (
+                drift::timestamp_ms(&cue.start),
+                drift::timestamp_ms(&cue.end),
+            )
+        })
+        .collect()
+}
+
+/// A subtitle track taken out with ffmpeg lies on the time of the decoded audio track (D144):
+/// the loud dialogue of the speech fixtures sets in where their lines start and stops where they
+/// end, to 50 ms.
+#[test]
+fn subtitle_lines_lie_on_the_time_of_the_decoded_track() {
+    let temp = TempDir::new("align-speech-time");
+    for name in ["speech-reference.mkv", "speech-dub.mkv"] {
+        let video = fixture(name);
+        let lines = subtitle_lines(&temp.0, &video, 2);
+        assert_eq!(lines.len(), 7, "{name}: {lines:?}");
+        let pcm =
+            audio_align::decoded_track(Path::new(&video), 1, &temp.0, &locator(), None, &|_| {})
+                .unwrap();
+        // The loudness of every 10 ms, summed over 100 ms from `from` on.
+        let loudness = audio_align::peaks(&pcm, 0, 45_000, 4500)
+            .unwrap()
+            .mean_square;
+        let tenth = |from: i64| -> f64 {
+            (from / 10..from / 10 + 10)
+                .filter_map(|i| usize::try_from(i).ok().and_then(|i| loudness.get(i)))
+                .flatten()
+                .map(|v| f64::from(*v))
+                .sum()
+        };
+        // How much louder it gets at the starts (or quieter at the ends), moved by `shift`.
+        let rise = |shift: i64, starts: bool| -> f64 {
+            lines
+                .iter()
+                .map(|(start, end)| {
+                    if starts {
+                        tenth(start + shift) - tenth(start + shift - 100)
+                    } else {
+                        tenth(end + shift - 100) - tenth(end + shift)
+                    }
+                })
+                .sum()
+        };
+        for starts in [true, false] {
+            let best = (-300..=300)
+                .step_by(10)
+                .max_by(|a, b| rise(*a, starts).total_cmp(&rise(*b, starts)))
+                .unwrap();
+            assert!(
+                best.abs() <= 50,
+                "{name}: the dialogue {} {best} ms off the lines",
+                if starts { "starts" } else { "ends" }
+            );
+        }
+    }
+}
+
+/// Where someone speaks comes with the measurement, per source on its own file's time (D144):
+/// the reference's own track and the dub's SRT file. The measurement itself stays as it was.
+#[test]
+fn the_lines_of_each_source_come_with_the_measurement() {
+    let temp = TempDir::new("align-speech");
+    let params = |other_speech: Vec<SpeechSource>| AlignParams {
+        reference: fixture("speech-reference.mkv"),
+        reference_track: 1,
+        other: fixture("speech-dub.mkv"),
+        other_track: 1,
+        reference_speech: vec![SpeechSource::Track { id: 2 }],
+        other_speech,
+    };
+    let dub_srt = SpeechSource::File {
+        path: fixture("speech-dub.srt"),
+    };
+    let result = align(&temp.0, &params(vec![dub_srt.clone()])).unwrap();
+    assert_eq!(result.verdict, AlignVerdict::Constant, "{result:?}");
+    assert_near(result.offset_ms, -900, 20);
+    let scene = [
+        (2_000, 5_500),
+        (8_000, 11_000),
+        (14_500, 18_000),
+        (21_000, 23_500),
+        (26_000, 30_000),
+        (33_000, 35_500),
+        (38_000, 41_500),
+    ];
+    assert_eq!(
+        result.speech,
+        vec![
+            SpeechLane {
+                side: SpeechSide::Reference,
+                source: SpeechSource::Track { id: 2 },
+                lines: scene.to_vec(),
+            },
+            SpeechLane {
+                side: SpeechSide::Other,
+                source: dub_srt,
+                lines: scene.iter().map(|(a, b)| (a + 900, b + 900)).collect(),
+            },
+        ]
+    );
+    // The track read stays in the cache of cues, for "View cues…".
+    let cached = track_cues::cache_path(
+        &temp.0.join("cues"),
+        Path::new(&fixture("speech-reference.mkv")),
+        2,
+    )
+    .unwrap();
+    assert!(cached.is_file(), "{}", cached.display());
+
+    // The audio track is no subtitle.
+    let refused = align(&temp.0, &params(vec![SpeechSource::Track { id: 1 }]));
+    assert!(
+        matches!(&refused, Err(AppError::InvalidInput(m)) if m.contains("no subtitle track")),
+        "{refused:?}"
+    );
 }

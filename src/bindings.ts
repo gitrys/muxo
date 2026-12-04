@@ -269,10 +269,12 @@ export const commands = {
 	 */
 	audioTracks: (path: string, options?: InvokeOptions) => typedError<Track_Serialize[], AppError>(__TAURI_INVOKE("audio_tracks", { path }, options)),
 	/**
-	 *  Lines up audio track `other_track` of `other` with `reference_track` of `reference` (D141),
-	 *  as a job; returns its id. Its outcome carries the offset, the speed and the windows found.
+	 *  Lines up audio track `otherTrack` of `other` with `referenceTrack` of `reference` (D141), as
+	 *  a job; returns its id. Its outcome carries the offset, the speed and the windows found, and the
+	 *  lines of the subtitles `referenceSpeech` and `otherSpeech` (each timed to its own file) for the
+	 *  waveform dock (D144); a source that cannot give them is refused with the reason.
 	 */
-	startAudioAlign: (reference: string, referenceTrack: number, other: string, otherTrack: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_align", { reference, referenceTrack, other, otherTrack }, options)),
+	startAudioAlign: (request: AlignParams_Deserialize, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_align", { request }, options)),
 	/**
 	 *  The peaks of `from_ms`..`to_ms` of audio track `track_id` of `path` in `buckets` slices, for
 	 *  the waveform of the Audio sync tab (D143). Only a track a measurement decoded is drawn;
@@ -679,6 +681,8 @@ export const SSH_KEY_COMMENT_PREFIX = "muxo-server-" as const;
 
 export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
 
+export const TEXT_SUBTITLE_CODECS = ["SubRip/SRT","SubStationAlpha","WebVTT","Timed Text"] as const;
+
 export const TITLE_LANGUAGES = [{"code":"de-DE","name":"German (de-DE)"},{"code":"en-US","name":"English (en-US)"},{"code":"fr-FR","name":"French (fr-FR)"},{"code":"es-ES","name":"Spanish (es-ES)"},{"code":"it-IT","name":"Italian (it-IT)"},{"code":"original","name":"Original title"}] as const;
 
 export const TRACK_FLAGS = {"audio":["default","hearingImpaired","commentary","original","enabled"],"other":["default","original","enabled"],"subtitles":["default","forced","hearingImpaired","commentary","original","enabled"],"video":["default","original","enabled"]} as const;
@@ -792,6 +796,39 @@ export type AddedSubtitle = {
 /**  What the PC does when all jobs are done after a remux or Quick-Edit (D134). */
 export type AfterJobs = "nothing" | "shutDown" | "hibernate" | "sleep";
 
+/**  What one measurement lines up: also what "Measure offset" asks for. */
+export type AlignParams = AlignParams_Serialize | AlignParams_Deserialize;
+
+/**  What one measurement lines up: also what "Measure offset" asks for. */
+export type AlignParams_Deserialize = {
+	reference: string,
+	referenceTrack: number,
+	other: string,
+	otherTrack: number,
+	/**
+	 *  Subtitles that tell where someone speaks in the reference, to show (D144); none in jobs
+	 *  saved before.
+	 */
+	referenceSpeech?: SpeechSource[],
+	/**  The same for the other file, on its own time. */
+	otherSpeech?: SpeechSource[],
+};
+
+/**  What one measurement lines up: also what "Measure offset" asks for. */
+export type AlignParams_Serialize = {
+	reference: string,
+	referenceTrack: number,
+	other: string,
+	otherTrack: number,
+	/**
+	 *  Subtitles that tell where someone speaks in the reference, to show (D144); none in jobs
+	 *  saved before.
+	 */
+	referenceSpeech: SpeechSource[],
+	/**  The same for the other file, on its own time. */
+	otherSpeech: SpeechSource[],
+};
+
 /**  One window of the reference and where it was found. */
 export type AlignPoint = {
 	/**  The middle of the window in the reference. */
@@ -823,6 +860,11 @@ export type AlignResult_Deserialize = {
 	points: AlignPoint[],
 	referenceMs: number,
 	otherMs: number,
+	/**
+	 *  Where someone speaks by the subtitles chosen, per source, for the waveform dock (D144);
+	 *  the measurement does not use it. Missing in results saved before.
+	 */
+	speech?: SpeechLane[],
 };
 
 export type AlignResult_Serialize = {
@@ -842,6 +884,11 @@ export type AlignResult_Serialize = {
 	points: AlignPoint[],
 	referenceMs: number,
 	otherMs: number,
+	/**
+	 *  Where someone speaks by the subtitles chosen, per source, for the waveform dock (D144);
+	 *  the measurement does not use it. Missing in results saved before.
+	 */
+	speech: SpeechLane[],
 };
 
 /**  What the measurement found. */
@@ -3394,6 +3441,24 @@ export type SortMode =
 "name" | 
 /**  Folders first, then the most recently changed file first. */
 "newest";
+
+/**  The lines of one source, on the time of its own file. */
+export type SpeechLane = {
+	side: SpeechSide,
+	source: SpeechSource,
+	/**  Start and end of each line in ms, sorted, overlapping ones joined. */
+	lines: ([number, number])[],
+};
+
+/**  Which file of the Audio sync tab a lane belongs to. */
+export type SpeechSide = "reference" | "other";
+
+/**  Where the speech of one file comes from. */
+export type SpeechSource = 
+/**  A text subtitle track of the file, by mkvmerge's id. */
+{ kind: "track"; id: number } | 
+/**  An SRT file timed to the file. */
+{ kind: "file"; path: string };
 
 /**  The servers after a setup, and the host key the server showed ("SHA256:…"). */
 export type SshSetUp = {
