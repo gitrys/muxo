@@ -264,6 +264,23 @@ function ConditionsButton({
 }
 
 /**
+ * The sentence over a slot's conditions. A switched-off slot keeps its tracks off whatever the
+ * conditions say (D139): they can only remove them, so with Disable they change nothing.
+ */
+function conditionsIntro(any: boolean, enabled: boolean, whenMet: WhenMet): string {
+  if (!enabled) {
+    if (!any) return "No conditions: the slot keeps its tracks, switched off.";
+    return whenMet === "disable"
+      ? "The slot is switched off, so its tracks stay off and these conditions change nothing. Switch the slot on to use them."
+      : "The slot is switched off, so its tracks stay off. If the file keeps one of these, they are removed:";
+  }
+  if (!any) return "No conditions: the slot always keeps its tracks.";
+  return whenMet === "disable"
+    ? "Keep the tracks switched on only if the file keeps none of these:"
+    : "Keep the tracks only if the file keeps none of these:";
+}
+
+/**
  * The open list of a slot's conditions: language, the kind for subtitles, remove, add; with
  * conditions, also what a met one does to the slot's tracks (D139).
  */
@@ -272,6 +289,7 @@ function SlotConditions({
   label,
   languages,
   whenMet,
+  enabled,
   disabled,
   kindField,
   onLanguage,
@@ -283,6 +301,8 @@ function SlotConditions({
   label: string;
   languages: ConditionLanguage[];
   whenMet: WhenMet;
+  /** The slot's Enabled: switched off, its tracks stay off whatever the conditions say. */
+  enabled: boolean;
   disabled: boolean;
   /** The kind of condition `index` (subtitles only). */
   kindField?: (index: number, label: string) => ReactNode;
@@ -293,13 +313,7 @@ function SlotConditions({
 }) {
   return (
     <div id={id} className="mb-1 ml-7 flex flex-col gap-1.5 rounded-md bg-muted/40 px-2.5 py-2">
-      <p className="text-2xs text-muted-foreground">
-        {languages.length === 0
-          ? "No conditions: the slot always keeps its tracks."
-          : whenMet === "disable"
-            ? "Keep the tracks switched on only if the file keeps none of these:"
-            : "Keep the tracks only if the file keeps none of these:"}
-      </p>
+      <p className="text-2xs text-muted-foreground">{conditionsIntro(languages.length > 0, enabled, whenMet)}</p>
       {languages.length > 0 && (
         <ul className="flex flex-col gap-1">
           {languages.map((language, i) => {
@@ -500,7 +514,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. A slot with Enabled off keeps its tracks in their place, but switched off, and is never the Default slot. One audio track always stays on."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. Conditions can only switch tracks off or remove them, never on. A slot with Enabled off keeps its tracks in their place, but switched off, and is never the Default slot. One audio track always stays on."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -575,6 +589,7 @@ function ProfileRows({
                     label={label}
                     languages={slot.conditions.map((c) => c.language)}
                     whenMet={slot.whenMet}
+                    enabled={slot.enabled}
                     disabled={disabled}
                     onWhenMet={(whenMet) => setSlot({ ...slot, whenMet })}
                     onLanguage={(i, language) => setConditions(replaceAt(slot.conditions, i, { language }))}
@@ -599,7 +614,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them or switches them off; an SDH slot starts with “no Full” in its own language. A slot with Enabled off keeps its subtitles in their place, but switched off, and is never the Default slot."
+        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them or switches them off; an SDH slot starts with “no Full” in its own language. Conditions can only switch tracks off or remove them, never on. A slot with Enabled off keeps its subtitles in their place, but switched off, and is never the Default slot."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -698,6 +713,7 @@ function ProfileRows({
                     label={label}
                     languages={slot.conditions.map((c) => c.language)}
                     whenMet={slot.whenMet}
+                    enabled={slot.enabled}
                     disabled={disabled}
                     onWhenMet={(whenMet) => setSlot({ ...slot, whenMet })}
                     kindField={(i, what) => (
