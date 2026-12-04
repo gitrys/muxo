@@ -206,6 +206,14 @@ fn the_view_draws_the_tracks_a_measurement_decoded() {
     // The noise bursts reach well above silence.
     let loudest = whole.max.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
     assert!(loudest > 0.1, "{loudest}");
+    // Their loudness too, slice by slice where there are samples.
+    assert_eq!(whole.mean_square.len(), 450);
+    let loudness = whole
+        .mean_square
+        .iter()
+        .flatten()
+        .fold(0.0f32, |a, b| a.max(*b));
+    assert!(loudness > 0.001, "{loudness}");
     // The bursts set in sharply: the onsets mark them.
     let onsets = audio_align::onsets(&pcm, 10_000, 30_000).unwrap();
     assert!(

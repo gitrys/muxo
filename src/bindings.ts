@@ -2647,12 +2647,14 @@ export type PathActions_Serialize = {
 };
 
 /**
- *  The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track;
- *  `None` where the slice lies before its start or after its end.
+ *  The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track, and the
+ *  mean of their squares (loudness: the view averages it over neighbouring slices for the
+ *  envelope, then takes the root); `None` where the slice lies before its start or after its end.
  */
 export type Peaks = {
 	min: (number | null)[],
 	max: (number | null)[],
+	meanSquare: (number | null)[],
 	/**  How long the whole track is. */
 	durationMs: number,
 };

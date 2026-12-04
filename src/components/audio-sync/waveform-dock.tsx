@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { commands, type OnsetCurve } from "@/bindings";
+import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import { formatOffset } from "@/lib/audio-sync";
 import {
@@ -9,6 +10,8 @@ import {
   clampView,
   DEFAULT_HEIGHT_PERCENT,
   dragOffset,
+  ENVELOPE_GAIN,
+  envelope,
   formatClock,
   formatSpan,
   MAX_HEIGHT_PERCENT,
@@ -45,8 +48,20 @@ export type Lane = { path: string; track: number; durationMs: number };
 /** The two tracks of a measurement; `seq` names the measurement whose decoded tracks are drawn. */
 export type DockLanes = { reference: Lane; other: Lane; seq: number };
 
-/** Peaks of a stretch of a lane, drawn by their own time so stale ones still sit right. */
-type Drawn = { lane: string; span: Span; min: (number | null)[]; max: (number | null)[] };
+/**
+ * Peaks of a stretch of a lane, drawn by their own time so stale ones still sit right; with its
+ * envelope, worked out once when they arrive.
+ */
+type Drawn = {
+  lane: string;
+  span: Span;
+  min: (number | null)[];
+  max: (number | null)[];
+  envelope: (number | null)[];
+};
+/** How the waves are drawn: their loudness or their peaks; the track to add filled or outlined. */
+type Shape = "envelope" | "peaks";
+type Fill = "filled" | "outline";
 /** Onsets of a stretch of a lane, in its own time. */
 type DrawnOnsets = { lane: string; curve: OnsetCurve };
 
@@ -62,6 +77,8 @@ const SETTLE_MS = 120;
 /** One wheel step moves the view by this share of its span, or zooms by this factor. */
 const WHEEL_SHARE = 0.2;
 const WHEEL_ZOOM = 1.25;
+/** Behind the envelope the peaks are drawn this faint, as a share of the track's opacity. */
+const FAINT_PEAKS = 0.22;
 
 function laneKey(lane: Lane, seq: number): string {
   return JSON.stringify([lane.path, lane.track, seq]);
@@ -87,7 +104,14 @@ function usePeaks(lane: Lane, seq: number, load: Load | null, delayMs: number) {
       unwrap(() => commands.audioPeaks(lane.path, lane.track, fromMs, toMs, buckets), "The waveform could not be read")
         .then((peaks) => {
           if (!current) return;
-          setDrawn({ lane: which, span: { fromMs, toMs }, min: peaks.min, max: peaks.max });
+          const sliceMs = (toMs - fromMs) / Math.max(1, peaks.max.length);
+          setDrawn({
+            lane: which,
+            span: { fromMs, toMs },
+            min: peaks.min,
+            max: peaks.max,
+            envelope: envelope(peaks.meanSquare, sliceMs),
+          });
           setLoaded({ key, error: null });
         })
         .catch((e: unknown) => current && setLoaded({ key, error: messageOf(e) }));
@@ -213,6 +237,8 @@ function useSchemeStamp(): number {
 type Layer = {
   overview: Drawn | null;
   detail: Drawn | null;
+  /** Only the contour, so the track below shows through. */
+  outline: boolean;
   peak: number;
   shiftMs: number;
   color: string;
@@ -222,7 +248,14 @@ type Layer = {
 };
 
 /** Draws both tracks over each other on the reference's time of `view`, their onsets and the ruler. */
-function drawDock(canvas: HTMLCanvasElement, widthCss: number, layers: readonly Layer[], view: View, percent: number) {
+function drawDock(
+  canvas: HTMLCanvasElement,
+  widthCss: number,
+  layers: readonly Layer[],
+  view: View,
+  percent: number,
+  shape: Shape,
+) {
   const ratio = window.devicePixelRatio || 1;
   const width = Math.max(1, Math.round(widthCss * ratio));
   const height = Math.round(CANVAS_HEIGHT * ratio);
@@ -241,28 +274,72 @@ function drawDock(canvas: HTMLCanvasElement, widthCss: number, layers: readonly 
   context.fillStyle = token("--border");
   context.fillRect(0, Math.floor(middle), width, line);
 
-  /** Draws `drawn` of `layer`, leaving out the slices that lie wholly within `skip`. */
+  /**
+   * Draws `drawn` of `layer`, leaving out the slices that lie wholly within `skip`: filled, the
+   * envelope over faint peaks or the peaks alone; outlined, only the contour of either.
+   */
   const drawPeaks = (layer: Layer, drawn: Drawn, skip: Span | null) => {
     const count = drawn.max.length;
     const length = drawn.span.toMs - drawn.span.fromMs;
+    const top = new Path2D();
+    const bottom = new Path2D();
+    let joined = false;
     for (let i = 0; i < count; i++) {
       const high = drawn.max[i];
       const low = drawn.min[i];
-      if (high === null || high === undefined || low === null || low === undefined) continue;
+      const loud = drawn.envelope[i];
       const startMs = drawn.span.fromMs + (length * i) / count;
       const endMs = drawn.span.fromMs + (length * (i + 1)) / count;
-      if (skip !== null && startMs >= skip.fromMs && endMs <= skip.toMs) continue;
       const x0 = toPx(startMs + layer.shiftMs, view, width);
       const x1 = toPx(endMs + layer.shiftMs, view, width);
-      if (x1 < 0 || x0 > width) continue;
-      const top = middle - scaledHeight(high, layer.peak, percent) * half;
-      const bottom = middle - scaledHeight(low, layer.peak, percent) * half;
-      context.fillRect(Math.floor(x0), top, Math.max(1, Math.ceil(x1) - Math.floor(x0)), Math.max(1, bottom - top));
+      if (
+        high === null ||
+        high === undefined ||
+        low === null ||
+        low === undefined ||
+        (skip !== null && startMs >= skip.fromMs && endMs <= skip.toMs) ||
+        x1 < 0 ||
+        x0 > width
+      ) {
+        joined = false;
+        continue;
+      }
+      const left = Math.floor(x0);
+      const wide = Math.max(1, Math.ceil(x1) - left);
+      const peakTop = middle - scaledHeight(high, layer.peak, percent) * half;
+      const peakBottom = middle - scaledHeight(low, layer.peak, percent) * half;
+      const reach = scaledHeight((loud ?? 0) * ENVELOPE_GAIN, layer.peak, percent) * half;
+      const [upper, lower] = shape === "envelope" ? [middle - reach, middle + reach] : [peakTop, peakBottom];
+      if (layer.outline) {
+        const x = (x0 + x1) / 2;
+        if (joined) {
+          top.lineTo(x, upper);
+          bottom.lineTo(x, lower);
+        } else {
+          top.moveTo(x, upper);
+          bottom.moveTo(x, lower);
+        }
+        joined = true;
+        continue;
+      }
+      if (shape === "envelope") {
+        context.globalAlpha = layer.alpha * FAINT_PEAKS;
+        context.fillRect(left, peakTop, wide, Math.max(1, peakBottom - peakTop));
+        context.globalAlpha = layer.alpha;
+      }
+      context.fillRect(left, upper, wide, Math.max(1, lower - upper));
+    }
+    if (layer.outline) {
+      context.stroke(top);
+      context.stroke(bottom);
     }
   };
   for (const layer of layers) {
     context.globalAlpha = layer.alpha;
     context.fillStyle = layer.color;
+    context.strokeStyle = layer.color;
+    context.lineWidth = 1.5 * ratio;
+    context.lineJoin = "round";
     // The overview fills where the closer peaks do not reach yet (after zooming out or a jump).
     if (layer.overview !== null) drawPeaks(layer, layer.overview, layer.detail?.span ?? null);
     if (layer.detail !== null) drawPeaks(layer, layer.detail, null);
@@ -366,7 +443,10 @@ export function WaveformDock({
   const [percent, setPercent] = useState(DEFAULT_HEIGHT_PERCENT);
   const [referenceAlpha, setReferenceAlpha] = useState(90);
   const [otherAlpha, setOtherAlpha] = useState(60);
-  const look = { percent, referenceAlpha, otherAlpha };
+  // The envelope and an outlined track to add keep the two apart at close views (D143 addendum).
+  const [shape, setShape] = useState<Shape>("envelope");
+  const [fill, setFill] = useState<Fill>("outline");
+  const look = { percent, referenceAlpha, otherAlpha, shape, fill };
 
   const durationMs = lanes?.reference.durationMs ?? 0;
   const ready = lanes !== null && view !== null;
@@ -436,6 +516,32 @@ export function WaveformDock({
         disabled={off}
         onValue={setOtherAlpha}
       />
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        Shape
+        <SegmentedControl<Shape>
+          label="Shape of the waveforms"
+          value={shape}
+          disabled={off}
+          options={[
+            { value: "envelope", label: "Envelope", title: "Loudness over 10 ms, the peaks faint behind it" },
+            { value: "peaks", label: "Peaks", title: "Lowest and highest sample of each column" },
+          ]}
+          onChange={setShape}
+        />
+      </span>
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="text-waveform-added">Track to add</span>
+        <SegmentedControl<Fill>
+          label="Track to add drawn as"
+          value={fill}
+          disabled={off}
+          options={[
+            { value: "filled", label: "Filled" },
+            { value: "outline", label: "Outline", title: "Only its contour, so the reference shows through" },
+          ]}
+          onChange={setFill}
+        />
+      </span>
       <span className="ml-auto flex items-center gap-1.5">
         <span className="flex w-4 justify-center">
           {loading && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" aria-label="Loading the waveforms" />}
@@ -513,7 +619,7 @@ function MeasuredWaves({
   view: View;
   offsetMs: number;
   disabled: boolean;
-  look: { percent: number; referenceAlpha: number; otherAlpha: number };
+  look: { percent: number; referenceAlpha: number; otherAlpha: number; shape: Shape; fill: Fill };
   onView: (view: View) => void;
   onOffset: (offsetMs: number) => void;
   onRemeasure: (() => void) | null;
@@ -547,6 +653,7 @@ function MeasuredWaves({
           overview: referencePeaks.overview,
           detail: referencePeaks.detail,
           peak: referencePeaks.peak,
+          outline: false,
           shiftMs: 0,
           color: token("--category-audio"),
           alpha: look.referenceAlpha / 100,
@@ -557,6 +664,7 @@ function MeasuredWaves({
           overview: otherPeaks.overview,
           detail: otherPeaks.detail,
           peak: otherPeaks.peak,
+          outline: look.fill === "outline",
           shiftMs: offsetMs,
           color: token("--waveform-added"),
           alpha: look.otherAlpha / 100,
@@ -566,6 +674,7 @@ function MeasuredWaves({
       ],
       view,
       look.percent,
+      look.shape,
     );
   }, [
     referencePeaks.overview,
@@ -581,6 +690,8 @@ function MeasuredWaves({
     look.percent,
     look.referenceAlpha,
     look.otherAlpha,
+    look.shape,
+    look.fill,
     width,
     stamp,
   ]);

@@ -7,6 +7,7 @@ import {
   clampView,
   covers,
   dragOffset,
+  envelope,
   fitLine,
   formatClock,
   formatSpan,
@@ -166,6 +167,22 @@ describe("waveform dock", () => {
     expect(scaledHeight(0.1, 0.23, 1000)).toBe(1);
     expect(scaledHeight(-0.1, 0.23, 1000)).toBe(-1);
     expect(scaledHeight(0.1, 0, 300)).toBe(0);
+  });
+
+  it("draws the envelope as the loudness over at least 10 ms", () => {
+    // Slices of 10 ms or more stand alone.
+    expect(envelope([0.25, 0, null], 10)).toEqual([0.5, 0, null]);
+    // 4 ms slices: three together make 12 ms; outside the track is not counted.
+    const shown = envelope([0.25, 0, 0, 0.25, null], 4);
+    expect(shown[0]).toBeCloseTo(Math.sqrt(0.125));
+    expect(shown[1]).toBeCloseTo(Math.sqrt(0.25 / 3));
+    expect(shown[2]).toBeCloseTo(Math.sqrt(0.25 / 3));
+    expect(shown[3]).toBeCloseTo(Math.sqrt(0.125));
+    expect(shown[4]).toBeNull();
+    // 1 ms slices: eleven together.
+    const fine = envelope([...Array<number>(5).fill(0), 1.1, ...Array<number>(5).fill(0)], 1);
+    expect(fine[5]).toBeCloseTo(Math.sqrt(0.1));
+    expect(envelope([], 4)).toEqual([]);
   });
 
   it("marks the onsets of a track where it lies, the strongest in view as 1", () => {

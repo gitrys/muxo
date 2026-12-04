@@ -703,13 +703,15 @@ pub fn forget(dir: &Path, video: &Path) -> usize {
 pub const MAX_BUCKETS: u32 = 12_000;
 const SAMPLES_PER_MS: i64 = SAMPLE_RATE as i64 / 1000;
 
-/// The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track;
-/// `None` where the slice lies before its start or after its end.
+/// The lowest and highest sample (-1 to 1) of each slice of a stretch of a decoded track, and the
+/// mean of their squares (loudness: the view averages it over neighbouring slices for the
+/// envelope, then takes the root); `None` where the slice lies before its start or after its end.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Peaks {
     pub min: Vec<Option<f32>>,
     pub max: Vec<Option<f32>>,
+    pub mean_square: Vec<Option<f32>>,
     /// How long the whole track is.
     pub duration_ms: u32,
 }
@@ -736,6 +738,8 @@ pub fn peaks(pcm: &Path, from_ms: i64, to_ms: i64, buckets: u32) -> Result<Peaks
     let count = buckets as usize;
     let mut low: Vec<Option<i16>> = vec![None; count];
     let mut high: Vec<Option<i16>> = vec![None; count];
+    let mut squares = vec![0f64; count];
+    let mut samples = vec![0u32; count];
 
     let start = from_ms.saturating_mul(SAMPLES_PER_MS);
     let first = start.max(0);
@@ -760,6 +764,9 @@ pub fn peaks(pcm: &Path, from_ms: i64, to_ms: i64, buckets: u32) -> Result<Peaks
                     .min(count - 1);
                 low[slot] = Some(low[slot].map_or(sample, |l| l.min(sample)));
                 high[slot] = Some(high[slot].map_or(sample, |h| h.max(sample)));
+                let value = f64::from(sample) / 32768.0;
+                squares[slot] += value * value;
+                samples[slot] += 1;
                 at += 1;
             }
         }
@@ -773,6 +780,11 @@ pub fn peaks(pcm: &Path, from_ms: i64, to_ms: i64, buckets: u32) -> Result<Peaks
     Ok(Peaks {
         min: scale(low),
         max: scale(high),
+        mean_square: squares
+            .iter()
+            .zip(&samples)
+            .map(|(sum, n)| (*n > 0).then(|| (sum / f64::from(*n)) as f32))
+            .collect(),
         duration_ms,
     })
 }
@@ -1254,6 +1266,31 @@ mod tests {
         assert_eq!(peaks.min, scaled(&[0, 4000, 8000, 12_000]));
         assert_eq!(peaks.max, scaled(&[3999, 7999, 11_999, 15_999]));
         assert_eq!(peaks.duration_ms, 2000);
+        assert_eq!(peaks.mean_square.len(), 4);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mean_squares_are_the_loudness_of_each_slice() {
+        let dir = test_dir("peaks-mean-square");
+        let path = dir.join("track.pcm");
+        // A square wave at half scale, then silence: 2000 samples of each.
+        let mut samples: Vec<i16> = (0..2000)
+            .map(|i| if i % 2 == 0 { 16_384 } else { -16_384 })
+            .collect();
+        samples.extend([0i16; 2000]);
+        write_pcm(&path, &samples);
+        let halves = peaks(&path, 0, 500, 2).unwrap();
+        assert_eq!(halves.mean_square, vec![Some(0.25), Some(0.0)]);
+        // 4000 samples in 3 slices (1334, 1333, 1333): the middle one is 666 loud ones of 1333.
+        let uneven = peaks(&path, 0, 500, 3).unwrap();
+        let middle = uneven.mean_square[1].unwrap();
+        assert!((middle - 0.25 * 666.0 / 1333.0).abs() < 1e-6, "{middle}");
+        // Outside the track nothing, as for min and max.
+        let partly = peaks(&path, -500, 500, 4).unwrap();
+        assert_eq!(partly.mean_square[0], None);
+        assert_eq!(partly.mean_square[1], None);
+        assert_eq!(partly.mean_square[2], Some(0.25));
         fs::remove_dir_all(&dir).unwrap();
     }
 

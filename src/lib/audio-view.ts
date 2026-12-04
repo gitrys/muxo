@@ -164,6 +164,38 @@ export function scaledHeight(value: number, peak: number, percent: number): numb
   return Math.min(1, Math.max(-1, (value / peak) * (percent / 100)));
 }
 
+/** The envelope averages loudness over at least this long, longer than a low voice's period. */
+export const ENVELOPE_WINDOW_MS = 10;
+/** The envelope against the loudest sample: a pure tone reaches the same height as its peaks. */
+export const ENVELOPE_GAIN = Math.SQRT2;
+
+/**
+ * The envelope of a track: per slice the root of the mean square over as many neighbouring slices
+ * as cover `windowMs` (each slice alone when it is that long already). Slices without samples
+ * (`null`, outside the track) stay `null` and are not counted for their neighbours.
+ */
+export function envelope(
+  meanSquare: readonly (number | null)[],
+  sliceMs: number,
+  windowMs = ENVELOPE_WINDOW_MS,
+): (number | null)[] {
+  const reach = sliceMs >= windowMs || sliceMs <= 0 ? 0 : Math.ceil((windowMs / sliceMs - 1) / 2);
+  // Running sums, so each slice costs the same however wide the window.
+  const sums = [0];
+  const counts = [0];
+  meanSquare.forEach((value, i) => {
+    sums.push((sums[i] ?? 0) + (value ?? 0));
+    counts.push((counts[i] ?? 0) + (value === null ? 0 : 1));
+  });
+  return meanSquare.map((value, i) => {
+    if (value === null) return null;
+    const from = Math.max(0, i - reach);
+    const to = Math.min(meanSquare.length, i + reach + 1);
+    const n = (counts[to] ?? 0) - (counts[from] ?? 0);
+    return n > 0 ? Math.sqrt(Math.max(0, ((sums[to] ?? 0) - (sums[from] ?? 0)) / n)) : null;
+  });
+}
+
 /** Onsets are marked in views up to 2 minutes; beyond they would be a carpet. */
 export const ONSET_MAX_SPAN_MS = 120_000;
 /** The longest stretch of onsets one call reads (`audio_align::MAX_ONSET_SPAN_MS`). */

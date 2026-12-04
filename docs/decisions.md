@@ -2208,5 +2208,12 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Dev-Build:** Ein optimiertes `rustfft` im Dev-Profil war vorgesehen, falls die Einsätze für 10 s im Debug-Build über 50 ms kosten; mit 27 ms entfällt es.
   - **Position und Höhe:** Der Positionsregler nimmt den freien Platz der Zeile (mindestens 12rem). „Height“ reicht bis 500 % statt 1000 %, Start 300 %.
   - **Tests:** `audio-view.test.ts` (Ladebereich, Rand, Bedienen beim Blättern, Ziehen und Zoomen, Obergrenzen). Zeichnen und Nachladen in der App nur im e2e-Eintrag.
+- **Nachtrag 2026-12-04, Hüllkurve und Umriss (Plan 3d):** Bei 10 s Ansicht war die Welle ein Gewirr: Min/Max je Pixelspalte zeigt bei etwa 4 ms je Spalte fast jede Schwingung, und zwei solche Wellen übereinander verdecken sich. In der Skizze (`tmp/audio-sync-speech-mockup.html`, nicht im Git) verglichen und so gewählt:
+  - **„Shape: Envelope | Peaks“**, Start „Envelope“: die Lautstärke (Wurzel des mittleren Quadrats) über mindestens 10 ms kräftig, die Spitzen blass dahinter (22 % der Deckkraft); „Peaks“ wie bisher. Weichzeichnen in der Zeit wurde verworfen, weil es die Kanten verschiebt, an denen ausgerichtet wird.
+  - **„Track to add: Filled | Outline“**, Start „Outline“: die orange Spur nur als Kontur (oben und unten eine Linie), die Referenz bleibt sichtbar.
+  - **Backend:** `Peaks.mean_square` je Scheibe, im selben Lesedurchgang wie Min/Max. Mittleres Quadrat statt fertiger Lautstärke, damit die Oberfläche gleich breite Nachbarscheiben richtig zusammenfassen kann.
+  - **Oberfläche:** `envelope(meanSquare, sliceMs)` mittelt über so viele Nachbarscheiben, dass das Fenster 10 ms erreicht (Scheiben ab 10 ms bleiben für sich), einmal beim Eintreffen der Spitzen. Ein Fenster von 10 ms ist länger als die Schwingung tiefer Stimmen (4–10 ms), so zappelt die Hüllkurve nicht. Am Rand der Ansicht sind Nachbarn da, weil mit Rand geladen wird (Plan 3c). Die Höhe folgt demselben lautesten Sample wie die Spitzen, mal √2, so dass ein reiner Ton in beiden Formen gleich hoch ist.
+  - Beide Umschalter sind `SegmentedControl` (Pfeiltasten), ihr Zustand bleibt wie Höhe und Deckkraft nur in der Leiste und wird nicht gespeichert.
+  - **Tests:** Unit (`mean_squares_are_the_loudness_of_each_slice`: Rechteckwelle, ungleiche Scheiben, außerhalb der Spur), Integration prüft das Feld, `audio-view.test.ts` (`envelope`: Fensterbreite, Ränder, `null`). Zeichnen nur im e2e-Eintrag.
 
 ---
