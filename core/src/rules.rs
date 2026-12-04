@@ -200,6 +200,10 @@ pub struct Keywords {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ForcedByCues {
+    /// Whether the rule applies (D140). Rules stored before the switch existed have it on; before,
+    /// 0 % turned the rule off (`migrate_stored` turns that into this).
+    #[serde(default = "on")]
+    pub enabled: bool,
     /// At most this share of the longest subtitle's entries, in percent.
     pub max_percent: u32,
     /// The longest subtitle needs at least this many entries, so short clips prove nothing.
@@ -280,13 +284,33 @@ impl SubtitleDuplicates {
     }
 }
 
-/// Turns stored rules into the current form (D45, D92, D137). Rules already in the current form
-/// stay as they are.
+/// Turns stored rules into the current form (D45, D92, D137, D140). Rules already in the current
+/// form stay as they are.
 pub fn migrate_stored(rules: &mut serde_json::Value) {
     migrate_format_priority(rules);
     migrate_codec_names(rules);
     migrate_only_without_full(rules);
     migrate_remove_unlisted(rules);
+    migrate_cues_off(rules);
+}
+
+/// Turns "0 %", which switched the cue rule off before it had a switch, into the switch off with
+/// the default share (D140), so switching it on again gives a share that does something.
+fn migrate_cues_off(rules: &mut serde_json::Value) {
+    let Some(cues) = rules
+        .get_mut("forcedByCues")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if cues.get("maxPercent").and_then(serde_json::Value::as_u64) != Some(0) {
+        return;
+    }
+    cues.insert("enabled".to_owned(), serde_json::Value::Bool(false));
+    cues.insert(
+        "maxPercent".to_owned(),
+        serde_json::Value::from(RuleSet::default().forced_by_cues.max_percent),
+    );
 }
 
 /// Turns the switch `removeUnlisted` into `unlisted` (D138): on was `remove`, off was `keep`. A
@@ -646,10 +670,11 @@ impl RuleSet {
             "Commentary keywords",
         )?;
 
-        if self.forced_by_cues.max_percent > 100 {
+        let share = self.forced_by_cues.max_percent;
+        if !(1..=100).contains(&share) {
             return Err(AppError::InvalidInput(format!(
-                "Forced by cue count: the share must be between 0 and 100 %, not {} %.",
-                self.forced_by_cues.max_percent
+                "Forced by cue count: the share must be between 1 and 100 %, not {share} %. To \
+                 turn the rule off, use its switch."
             )));
         }
 
@@ -899,6 +924,7 @@ impl Default for RuleSet {
                 ]),
             },
             forced_by_cues: ForcedByCues {
+                enabled: true,
                 max_percent: 20,
                 min_reference: 100,
             },
@@ -1614,12 +1640,46 @@ mod tests {
                 .push(("vobsub".to_owned(), "VOB".to_owned()));
         });
         assert!(twice.contains("\"vobsub\" is listed twice"), "{twice}");
-        // 0 % turns the cue rule off and is allowed, as is 100 %.
-        for percent in [0, 100] {
+        // The switch turns the cue rule off (D140), so 0 % is refused and points there.
+        let zero = refused(&|r| r.forced_by_cues.max_percent = 0);
+        assert!(zero.contains("0 %") && zero.contains("switch"), "{zero}");
+        for percent in [1, 100] {
             let mut rules = RuleSet::default();
             rules.forced_by_cues.max_percent = percent;
             assert!(rules.checked().is_ok());
         }
+    }
+
+    #[test]
+    fn a_cue_rule_off_by_zero_percent_becomes_the_switch_off() {
+        let read = |mut stored: serde_json::Value| {
+            migrate_stored(&mut stored);
+            serde_json::from_value::<RuleSet>(stored)
+                .unwrap()
+                .checked()
+                .unwrap()
+                .forced_by_cues
+        };
+        // Before the switch (D140), 0 % turned the rule off: now off, with the default share.
+        let off =
+            read(serde_json::json!({ "forcedByCues": { "maxPercent": 0, "minReference": 150 } }));
+        assert_eq!(
+            off,
+            ForcedByCues {
+                enabled: false,
+                max_percent: 20,
+                min_reference: 150
+            }
+        );
+        // Any other share was on and stays as it was.
+        let on =
+            read(serde_json::json!({ "forcedByCues": { "maxPercent": 30, "minReference": 100 } }));
+        assert!(on.enabled && on.max_percent == 30, "{on:?}");
+        // Switched off with a share stays off; a second run changes nothing.
+        let stored = serde_json::json!({ "forcedByCues": { "enabled": false, "maxPercent": 30, "minReference": 100 } });
+        let mut again = stored.clone();
+        migrate_stored(&mut again);
+        assert_eq!(again, stored);
     }
 
     #[test]

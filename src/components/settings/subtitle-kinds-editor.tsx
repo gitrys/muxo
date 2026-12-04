@@ -5,7 +5,7 @@ import { useTitleCheck } from "@/hooks/use-title-check";
 import { SUBTITLE_KINDS, samePart } from "@/lib/rule-draft";
 import { ChipList } from "./chip-list";
 import type { RulesEditorProps } from "./list-controls";
-import { FIELD, NumberField, SettingRow, SettingsSection } from "./settings-form";
+import { FIELD, NumberField, SettingRow, SettingsSection, Switch } from "./settings-form";
 
 const KEYWORD_LISTS: { key: keyof Keywords; name: string; hint: string; placeholder: string }[] = [
   {
@@ -85,15 +85,26 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
           likely forced. This applies after the forced flag and the forced keywords.
         </p>
         <SettingRow
+          name="Detect forced subtitles by cue count"
+          hint="Off: only the forced flag and the forced keywords make a subtitle forced."
+        >
+          <Switch
+            checked={cues.enabled}
+            label="Detect forced subtitles by cue count"
+            disabled={disabled}
+            onChange={(enabled) => onChange((r) => ({ ...r, forcedByCues: { ...r.forcedByCues, enabled } }))}
+          />
+        </SettingRow>
+        <SettingRow
           name="At most this share of the longest subtitle"
-          hint="Fewer cues than this share make a subtitle forced. 0 % turns the rule off."
+          hint="Fewer cues than this share make a subtitle forced."
         >
           <span className="flex items-center gap-1.5 text-xs">
             <NumberField
               value={cues.maxPercent}
               label="At most this share of the longest subtitle, in percent"
               maxLength={3}
-              disabled={disabled}
+              disabled={disabled || !cues.enabled}
               onChange={(maxPercent) => onChange((r) => ({ ...r, forcedByCues: { ...r.forcedByCues, maxPercent } }))}
             />
             %
@@ -108,7 +119,7 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
               value={cues.minReference}
               label="Longest subtitle has at least this many cues"
               maxLength={6}
-              disabled={disabled}
+              disabled={disabled || !cues.enabled}
               onChange={(minReference) =>
                 onChange((r) => ({ ...r, forcedByCues: { ...r.forcedByCues, minReference } }))
               }

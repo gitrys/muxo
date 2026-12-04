@@ -41,7 +41,7 @@ function rules(profiles: Profile_Serialize[]): RuleSet_Serialize {
     profiles,
     unlisted: "remove",
     keywords: { forced: [], sdh: [], commentary: [] },
-    forcedByCues: { maxPercent: 20, minReference: 100 },
+    forcedByCues: { enabled: true, maxPercent: 20, minReference: 100 },
     naming: {
       video: "fileName",
       audio: "",
@@ -261,7 +261,7 @@ describe("settings pages", () => {
     const keywords = { ...saved, keywords: { ...saved.keywords, sdh: ["cc"] } };
     expect(pageChanged("subtitle-kinds", keywords, saved)).toBe(true);
     expect(pageChanged("profiles", keywords, saved)).toBe(false);
-    const cues = { ...saved, forcedByCues: { maxPercent: 30, minReference: 100 } };
+    const cues = { ...saved, forcedByCues: { enabled: true, maxPercent: 30, minReference: 100 } };
     expect(pageChanged("subtitle-kinds", cues, saved)).toBe(true);
     const corrections = { ...saved, languageCorrections: [{ language: "en", keywords: ["eng"] }] };
     expect(pageChanged("language-correction", corrections, saved)).toBe(true);

@@ -1552,6 +1552,9 @@ fn cue_text(track: &Track, value: u32) -> String {
 /// Subtitles with far fewer entries than the longest one of their group, with the reason.
 fn forced_by_cues(tracks: &[Track], rules: &RuleSet, edits: &FileEdits) -> HashMap<u32, String> {
     let rule = rules.forced_by_cues;
+    if !rule.enabled {
+        return HashMap::new();
+    }
     let subtitles: Vec<(&Track, (LanguageTag, String), u32)> = tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Subtitles)
@@ -2540,6 +2543,22 @@ mod tests {
             Some("42 vs. 1450 cues in the longest en HDMV PGS subtitle (track 2)")
         );
         assert_eq!(get(&p, 2).subtitle_kind, Some(SubtitleKind::Full));
+    }
+
+    #[test]
+    fn the_cue_rule_switched_off_suggests_nothing() {
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            with_cues(sub(2, "en", "English"), 1450, "HDMV PGS"),
+            with_cues(sub(3, "en", "English"), 42, "HDMV PGS"),
+        ];
+        let mut rules = RuleSet::default();
+        rules.forced_by_cues.enabled = false;
+        let p = propose(&tracks, &rules);
+        let short = get(&p, 3);
+        assert_eq!(short.subtitle_kind, Some(SubtitleKind::Full));
+        assert!(!short.forced.value, "{short:?}");
     }
 
     #[test]

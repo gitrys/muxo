@@ -422,7 +422,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 **Nachtrag 3d-2 (2026-11-22): Schlüsselwörter, Cue-Regel, Sprachkorrektur, Duplikate im Editor**
 
 - Settings › Rules hat vier Seiten: Profiles, Subtitle kinds (Schlüsselwörter, Forced nach Cue-Zahl), Language correction, Duplicates and dubs (Dub-Wörter, Format-Priorität, Formatnamen). Ein Entwurf für alle Seiten, ein „Save rules“; ein Punkt an der Seite zeigt ungespeicherte Änderungen dort. Die gewählte Seite bleibt beim Tab-Wechsel.
-- `RuleSet::checked` prüft zusätzlich: Wortlisten (Schlüsselwörter, Dub-Wörter, Format-Priorität, Wörter der Sprachkorrektur) getrimmt, leere Einträge abgelehnt, Doppelte ohne Groß-/Kleinschreibung entfernt; eine Sprachkorrektur ohne Wort abgelehnt (passt auf nichts); `max_percent` 0–100 (0 schaltet die Cue-Regel ab); Formatnamen mit Codec und Name, ein Codec höchstens einmal (sonst gälte stillschweigend nur die erste Zeile). Meldungen nennen den Abschnitt („Language correction 3: …“).
+- `RuleSet::checked` prüft zusätzlich: Wortlisten (Schlüsselwörter, Dub-Wörter, Format-Priorität, Wörter der Sprachkorrektur) getrimmt, leere Einträge abgelehnt, Doppelte ohne Groß-/Kleinschreibung entfernt; eine Sprachkorrektur ohne Wort abgelehnt (passt auf nichts); `max_percent` 0–100 (0 schaltet die Cue-Regel ab; seit D140 1–100, abgeschaltet wird über `enabled`); Formatnamen mit Codec und Name, ein Codec höchstens einmal (sonst gälte stillschweigend nur die erste Zeile). Meldungen nennen den Abschnitt („Language correction 3: …“).
 - **Reset je Abschnitt** wie der Reset je Profil: Punkt „Changed from default“ und „Reset“ im Abschnittskopf, auch bei Listen (abweichend vom Style-Guide der alten App, aus demselben Grund: ein Fehler in einem Teil soll nicht alles kosten).
 - **Chip-Listen** nehmen mehrere Einträge auf einmal, durch Kommas getrennt, getippt oder eingefügt („sdh, cc, hearing impaired“ → drei Chips).
 - **Testfeld für Titel** auf „Subtitle kinds“: Der Command `explain_subtitle_title(title, keywords)` ruft dieselbe Funktion `subtitle_kind` auf wie die Vorschläge (Untertitel ohne Flags, Cue-Hinweis und Änderung), mit den Schlüsselwörtern des Entwurfs. Ein Test stellt sicher, dass er dasselbe sagt wie `propose`. So sind Reihenfolge (Forced vor SDH vor Commentary) und „ganze Wörter“ sichtbar, ohne die Logik in TypeScript zu wiederholen.
@@ -2113,3 +2113,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nicht gewählt:** Ein dritter Wert „Keep“ für erfüllte Bedingungen: Dann wäre die Bedingung wirkungslos; eine Bedingung zu entfernen tut dasselbe. Abgeschaltete Slots im Editor sperren statt abblenden: Man soll sie weiter bearbeiten können, um sie später wieder einzuschalten.
 - **Offen:** Wie Player abgeschaltete Spuren zeigen, ist weiter ungeprüft (siehe D138).
 - **Folgen:** Tests: `rules.rs` (Standardwerte beim Laden, kein Default auf abgeschaltetem Slot), `proposal.rs` (Platz und Reihenfolge, kein Default, Disable bei Bedingung, Default von Hand, Schutz für Ton, Bedingungen ignorieren abgeschaltete Spuren, Grund bei Slot mit Bedingung), `library::subdl` (abgeschaltete Slots und Spuren zählen nicht), `rule-draft.test.ts` (`withSlotEnabled`, `profileSummary`); den Editor prüft der Eintrag in `docs/e2e-pending.md`.
+
+## D140 – Schalter für „Forced by cue count“ (Wunsch des Nutzers)
+
+*2026-12-04*
+
+- **Anlass:** Der Nutzer wollte die Cue-Regel (D25, Nachtrag 3d-2) ein- und ausschalten können. Bisher schaltete nur „0 %“ sie ab; der eingestellte Anteil ging dabei verloren.
+- **Entscheidung:**
+  - **Regel:** `ForcedByCues.enabled` (Standard an, fehlt in gespeicherten Regeln → an). Aus: `forced_by_cues` liefert keine Hinweise; Flag und Schlüsselwörter machen einen Untertitel weiter Forced.
+  - **Migration:** Gespeichertes `maxPercent: 0` wird beim Laden (`rules::migrate_stored`) zu `enabled: false` mit dem Standardanteil 20 %, damit Einschalten etwas bewirkt. Andere Werte bleiben, wie sie waren.
+  - **Prüfung:** `RuleSet::checked` lässt nur noch 1–100 % zu; die Meldung zu 0 % verweist auf den Schalter. Geprüft wird auch bei ausgeschalteter Regel (die Felder sind dann gesperrt, der Wert bleibt gültig).
+  - **Editor:** Erste Zeile im Abschnitt „Forced by cue count“: „Detect forced subtitles by cue count“ mit Schalter. Aus: beide Zahlenfelder gesperrt. „Reset“ des Abschnitts setzt den Schalter mit zurück.
+- **Nicht gewählt:** 0 % weiter erlauben: wäre ein zweiter, wirkungsloser Weg zu „aus“.
+- **Folgen:** Tests: `rules.rs` (Migration von 0 %, 0 % abgelehnt), `proposal.rs` (ausgeschaltete Regel schlägt nichts vor), `rule-draft.test.ts` (Fixtures).

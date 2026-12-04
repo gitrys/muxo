@@ -1603,7 +1603,28 @@ export type FolderSidebar_Serialize = {
 };
 
 /**  A subtitle with far fewer entries than the longest one it is compared with is likely forced. */
-export type ForcedByCues = {
+export type ForcedByCues = ForcedByCues_Serialize | ForcedByCues_Deserialize;
+
+/**  A subtitle with far fewer entries than the longest one it is compared with is likely forced. */
+export type ForcedByCues_Deserialize = {
+	/**
+	 *  Whether the rule applies (D140). Rules stored before the switch existed have it on; before,
+	 *  0 % turned the rule off (`migrate_stored` turns that into this).
+	 */
+	enabled?: boolean,
+	/**  At most this share of the longest subtitle's entries, in percent. */
+	maxPercent: number,
+	/**  The longest subtitle needs at least this many entries, so short clips prove nothing. */
+	minReference: number,
+};
+
+/**  A subtitle with far fewer entries than the longest one it is compared with is likely forced. */
+export type ForcedByCues_Serialize = {
+	/**
+	 *  Whether the rule applies (D140). Rules stored before the switch existed have it on; before,
+	 *  0 % turned the rule off (`migrate_stored` turns that into this).
+	 */
+	enabled: boolean,
 	/**  At most this share of the longest subtitle's entries, in percent. */
 	maxPercent: number,
 	/**  The longest subtitle needs at least this many entries, so short clips prove nothing. */
@@ -2952,7 +2973,7 @@ export type RuleSet_Deserialize = {
 	/**  What happens to audio and subtitle tracks that match no slot of the profile (D138). */
 	unlisted?: Unlisted,
 	keywords?: Keywords,
-	forcedByCues?: ForcedByCues,
+	forcedByCues?: ForcedByCues_Deserialize,
 	naming?: Naming,
 	/**
 	 *  Languages for audio and subtitle tracks without one, from words in the title (D25); the
@@ -2971,7 +2992,7 @@ export type RuleSet_Serialize = {
 	/**  What happens to audio and subtitle tracks that match no slot of the profile (D138). */
 	unlisted: Unlisted,
 	keywords: Keywords,
-	forcedByCues: ForcedByCues,
+	forcedByCues: ForcedByCues_Serialize,
 	naming: Naming,
 	/**
 	 *  Languages for audio and subtitle tracks without one, from words in the title (D25); the
