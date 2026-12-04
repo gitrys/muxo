@@ -92,7 +92,10 @@ function SlotLanguage({
         <option value="original">Original language</option>
         <option value="code">Language code</option>
       </select>
-      {code !== null && (
+      {code === null ? (
+        // Holds the code field's place, so the fields after it line up from row to row.
+        <span aria-hidden className="w-20 shrink-0" />
+      ) : (
         <input
           type="text"
           aria-label={`${label}: language code`}
@@ -189,7 +192,10 @@ function ConditionLanguageField({
         <option value="original">Original language</option>
         <option value="code">Language code</option>
       </select>
-      {code !== null && (
+      {code === null ? (
+        // Holds the code field's place, so the fields after it line up from row to row.
+        <span aria-hidden className="w-20 shrink-0" />
+      ) : (
         <input
           type="text"
           aria-label={`${label}: language code`}

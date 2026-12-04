@@ -24,6 +24,9 @@ new features, a new patch version (0.1.1) only fixes.
 
 - **Online subtitles with switched-off tracks:** the SubDL tab no longer counts a subtitle that
   Muxo switches off as present, and no longer looks for the language of a switched-off slot.
+- **Profile slots line up:** in Settings › Rules › Profiles the kind, Enabled, Default and
+  Conditions of every slot sit under each other, also where a slot uses the original language and
+  has no code field; the same in the conditions of a slot.
 - **Bulk editor columns:** the episode and season columns sit close together right of the track
   names, as with many episodes; with a few episodes they spread over the whole width before.
 
