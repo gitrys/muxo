@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from "react";
-import { EASING, FADE_MS, MOVE_MS, motionRows, rowShifts, rowTops, systemReducesMotion, type RowTops } from "@/lib/row-motion";
+import { appear, glide, motionRows, rowShifts, rowTops, systemReducesMotion, type RowTops } from "@/lib/row-motion";
 
 interface RowMotionProps {
   /** The setting "Animate changes" (D99); the system's "reduce motion" switches it off as well. */
@@ -9,7 +9,7 @@ interface RowMotionProps {
 
 /**
  * Lets the rows inside (elements with `data-motion`) glide to their new place after a change and
- * fades new rows in (D99), the FLIP way: where each row was is read just before React changes the
+ * fades and opens new rows (D99), the FLIP way: where each row was is read just before React changes the
  * page, where it is just after; each row starts where it was and glides to where it is.
  *
  * A class because only `getSnapshotBeforeUpdate` reads the page before the change; an effect
@@ -39,17 +39,13 @@ export class RowMotion extends Component<RowMotionProps> {
     for (const [key, shift] of moved) {
       const row = rows.get(key);
       if (!row) continue;
-      this.running.push(
-        row.animate([{ transform: `translateY(${shift}px)` }, { transform: "translateY(0)" }], {
-          duration: MOVE_MS,
-          easing: EASING,
-        }),
-      );
+      const { keyframes, options } = glide(shift);
+      this.running.push(row.animate(keyframes, options));
     }
     for (const key of added) {
-      // Only the start: the end is the row's own opacity (a removed track stays dimmed).
-      const animation = rows.get(key)?.animate([{ opacity: 0, offset: 0 }], { duration: FADE_MS, easing: EASING });
-      if (animation) this.running.push(animation);
+      const row = rows.get(key);
+      if (!row) continue;
+      for (const { keyframes, options } of appear()) this.running.push(row.animate(keyframes, options));
     }
   }
 

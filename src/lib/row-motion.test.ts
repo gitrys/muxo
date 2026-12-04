@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rowShifts } from "./row-motion";
+import { appear, glide, rowShifts } from "./row-motion";
 
 const tops = (entries: [string, number][]) => new Map(entries);
 
@@ -37,5 +37,21 @@ describe("rowShifts", () => {
     const before = tops([["track-1", 100], ["why-1", 148], ["track-2", 220]]);
     const after = tops([["track-1", 100], ["track-2", 148]]);
     expect(rowShifts(before, after)).toEqual({ moved: [["track-2", 72]], added: [] });
+  });
+});
+
+describe("appear", () => {
+  it("opens a new row as fast as the rows below glide away", () => {
+    // The rows below a new row (e.g. an opened "Why") glide down by its height. Its lower edge
+    // keeps pace with them only if it opens with the same duration and curve; before, it only
+    // faded in (150 ms) while they glided over it (200 ms).
+    const open = appear().find((a) => a.keyframes.some((k) => "clipPath" in k));
+    expect(open?.keyframes).toEqual([{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0)" }]);
+    expect(open?.options).toEqual(glide(48).options);
+  });
+
+  it("fades in to the row's own opacity", () => {
+    const fade = appear().find((a) => a.keyframes.some((k) => "opacity" in k));
+    expect(fade?.keyframes).toEqual([{ opacity: 0, offset: 0 }]);
   });
 });

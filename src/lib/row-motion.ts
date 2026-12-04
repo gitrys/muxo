@@ -10,6 +10,36 @@ export const MOVE_MS = 200;
 export const FADE_MS = 150;
 /** Fast at first, slow at the end: the row arrives softly. */
 export const EASING = "cubic-bezier(0.2, 0, 0, 1)";
+/** One Web Animations call: the keyframes and their timing. */
+export interface RowAnimation {
+  keyframes: Keyframe[];
+  options: KeyframeAnimationOptions;
+}
+
+/** A row that moves `shift` px down (+) or up (−) from where it was to where it is. */
+export function glide(shift: number): RowAnimation {
+  return {
+    keyframes: [{ transform: `translateY(${shift}px)` }, { transform: "translateY(0)" }],
+    options: { duration: MOVE_MS, easing: EASING },
+  };
+}
+
+/**
+ * A new row: it fades in, only the start given, so the end is the row's own opacity (a removed
+ * track stays dimmed). It also opens from the top with the duration and curve of `glide`, so its
+ * lower edge moves exactly with the row below, which glides down by its height; the rows below
+ * never pass over it (D99 addendum).
+ */
+export function appear(): RowAnimation[] {
+  return [
+    { keyframes: [{ opacity: 0, offset: 0 }], options: { duration: FADE_MS, easing: EASING } },
+    {
+      keyframes: [{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0)" }],
+      options: { duration: MOVE_MS, easing: EASING },
+    },
+  ];
+}
+
 /** Shifts smaller than this (sub-pixel rounding) do not move. */
 const MIN_SHIFT = 1;
 
