@@ -11,6 +11,7 @@ import {
   jobPhase,
   keptIfEmpty,
   measureBlocker,
+  newFileFolder,
   nextDropSlot,
   parseOffset,
   pickFilters,
@@ -256,17 +257,29 @@ describe("resultSummary", () => {
 });
 
 describe("target", () => {
-  it("names the new file in the output folder, else beside the reference", () => {
-    expect(targetText("newFile", "D:\\Films\\Film (2020).mp4", "E:\\Remux")).toBe(
+  it("names the new file and its folder for each choice", () => {
+    expect(targetText("newFile", { kind: "outputFolder" }, "D:\\Films\\Film (2020).mp4", "E:\\Remux")).toBe(
       "Writes Film (2020).mkv to E:\\Remux; if that name is taken, Film (2020) (2).mkv and so on.",
     );
-    expect(targetText("newFile", "/films/Film.mkv", null)).toBe(
-      "Writes Film.mkv to /films (beside the reference; no output folder is set); if that name is taken, Film (2).mkv and so on.",
+    expect(targetText("newFile", { kind: "besideReference" }, "/films/Film.mkv", "/out")).toBe(
+      "Writes Film.merged.mkv to /films; if that name is taken, Film.merged (2).mkv and so on.",
     );
-    expect(targetText("replaceSource", "/films/Film.mkv", null)).toBe(
+    expect(targetText("newFile", { kind: "chosen", path: "/elsewhere" }, "/films/Film.mkv", null)).toBe(
+      "Writes Film.mkv to /elsewhere; if that name is taken, Film (2).mkv and so on.",
+    );
+    expect(targetText("newFile", null, "/films/Film.mkv", null)).toBe("Choose the folder for the new file.");
+    expect(targetText("replaceSource", { kind: "outputFolder" }, "/films/Film.mkv", null)).toBe(
       "Replaces Film.mkv; the original goes to the Recycle Bin.",
     );
     expect(replaceQuestion("C:\\Films\\Film.mkv")).toBe("Replace Film.mkv? The original goes to the Recycle Bin.");
+  });
+
+  it("takes the output folder only while one is set, and a chosen folder once there is one", () => {
+    expect(newFileFolder("outputFolder", "/out", null)).toEqual({ kind: "outputFolder" });
+    expect(newFileFolder("outputFolder", null, null)).toEqual({ kind: "besideReference" });
+    expect(newFileFolder("besideReference", "/out", "/x")).toEqual({ kind: "besideReference" });
+    expect(newFileFolder("chosen", "/out", "/x")).toEqual({ kind: "chosen", path: "/x" });
+    expect(newFileFolder("chosen", "/out", null)).toBeNull();
   });
 
   it("finds the folder of Windows and Linux paths, keeping a root's separator", () => {
@@ -295,11 +308,21 @@ describe("blockers", () => {
   });
 
   it("lets writing start without a measurement, but with a valid offset", () => {
-    const write = { reference: "/a.mkv", other: "/b.ac3", otherTrack: 0, offset: 0, writing: false };
+    const write = {
+      reference: "/a.mkv",
+      other: "/b.ac3",
+      otherTrack: 0,
+      offset: 0,
+      target: "newFile" as const,
+      folder: { kind: "outputFolder" as const },
+      writing: false,
+    };
     expect(writeBlocker(write)).toBeNull();
     expect(writeBlocker({ ...write, offset: null })).toMatch(/milliseconds/);
     expect(writeBlocker({ ...write, other: null })).toBe("Choose the track to add first");
     expect(writeBlocker({ ...write, writing: true })).toBe("The track is being added");
+    expect(writeBlocker({ ...write, folder: null })).toBe("Choose the folder for the new file");
+    expect(writeBlocker({ ...write, folder: null, target: "replaceSource" })).toBeNull();
   });
 
   it("sends an empty language or name as the track's own", () => {

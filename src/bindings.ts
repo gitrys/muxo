@@ -221,6 +221,11 @@ export const commands = {
 	 *  such a job wrote are shown, never one the window names.
 	 */
 	revealSavedSubtitle: (jobId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_saved_subtitle", { jobId }, options)),
+	/**
+	 *  Shows the file a finished `audio-merge` job wrote (D142 addendum) in the file manager. Only
+	 *  paths such a job wrote are shown, never one the window names.
+	 */
+	revealAudioMerged: (jobId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_audio_merged", { jobId }, options)),
 	/**  What the HI removal removes (D66). */
 	hiRules: (options?: InvokeOptions) => typedError<HiRules_Serialize, AppError>(__TAURI_INVOKE("hi_rules", undefined, options)),
 	/**  The default HI rules, for "Reset". */
@@ -2292,6 +2297,8 @@ export type MergeRequest_Deserialize = {
 	/**  `None` keeps the track's own name. */
 	name?: string | null,
 	target: MergeTarget,
+	/**  Where a new file goes; unused when the reference is replaced. */
+	folder?: NewFileFolder,
 };
 
 /**  What the window asks for. */
@@ -2310,11 +2317,13 @@ export type MergeRequest_Serialize = {
 	/**  `None` keeps the track's own name. */
 	name: string | null,
 	target: MergeTarget,
+	/**  Where a new file goes; unused when the reference is replaced. */
+	folder: NewFileFolder,
 };
 
 /**  Where the result goes. */
 export type MergeTarget = 
-/**  A new file named as the reference, in the output folder (else beside the reference). */
+/**  A new file named as the reference, in the folder of [`NewFileFolder`]. */
 "newFile" | 
 /**  The reference itself; the original goes to the Recycle Bin. */
 "replaceSource";
@@ -2431,6 +2440,18 @@ export type Naming = {
 	 */
 	audioCodecs: ([string, string])[],
 };
+
+/**
+ *  The folder of a new file (D142 addendum). Requests saved before it have none: they had their
+ *  folder chosen already (`MergeParams::output_dir`) and named the file as the reference.
+ */
+export type NewFileFolder = 
+/**  The output folder of the settings; refused when none is set. */
+{ kind: "outputFolder" } | 
+/**  The reference's folder, as `Name.merged.mkv`, so the name is not the reference's own. */
+{ kind: "besideReference" } | 
+/**  A folder the user chose. */
+{ kind: "chosen"; path: string };
 
 /**
  *  Whether the system offers one of the actions after the jobs (D134 addendum 2). Says what the

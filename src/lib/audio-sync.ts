@@ -3,6 +3,7 @@ import {
   type AlignResult_Serialize,
   type Job_Serialize,
   type MergeTarget,
+  type NewFileFolder,
   type Track_Serialize,
 } from "@/bindings";
 import { fileName } from "@/components/season-subtitles-dialog";
@@ -238,12 +239,32 @@ export function replaceBlocker(reference: string | null): string | null {
   return /\.mkv$/i.test(reference) ? null : "Only an MKV file can be replaced; choose “New file”.";
 }
 
-/** Where "Add track" writes, as the line under the choice says it. */
-export function targetText(target: MergeTarget, reference: string, outputDir: string | null): string {
+export type FolderChoice = NewFileFolder["kind"];
+
+/**
+ * The folder of a new file as the request sends it (D142 addendum): the output folder only while
+ * one is set (else beside the reference, as the choice then shows), a chosen folder only once one
+ * was chosen (`null` until then).
+ */
+export function newFileFolder(choice: FolderChoice, outputDir: string | null, chosen: string | null): NewFileFolder | null {
+  if (choice === "outputFolder") return outputDir === null ? { kind: "besideReference" } : { kind: "outputFolder" };
+  if (choice === "chosen") return chosen === null ? null : { kind: "chosen", path: chosen };
+  return { kind: "besideReference" };
+}
+
+/** Where "Add track" writes, as the line under the choice says it; names as the backend gives them. */
+export function targetText(
+  target: MergeTarget,
+  folder: NewFileFolder | null,
+  reference: string,
+  outputDir: string | null,
+): string {
   const name = fileName(reference);
   if (target === "replaceSource") return `Replaces ${name}; the original goes to the Recycle Bin.`;
-  const stem = stemOf(name);
-  const where = outputDir ?? `${folderOf(reference)} (beside the reference; no output folder is set)`;
+  if (folder === null) return "Choose the folder for the new file.";
+  const stem = folder.kind === "besideReference" ? `${stemOf(name)}.merged` : stemOf(name);
+  const where =
+    folder.kind === "chosen" ? folder.path : folder.kind === "besideReference" ? folderOf(reference) : (outputDir ?? "the output folder");
   return `Writes ${stem}.mkv to ${where}; if that name is taken, ${stem} (2).mkv and so on.`;
 }
 
@@ -274,6 +295,8 @@ export function writeBlocker(state: {
   other: string | null;
   otherTrack: number | null;
   offset: number | null;
+  target: MergeTarget;
+  folder: NewFileFolder | null;
   writing: boolean;
 }): string | null {
   if (state.writing) return "The track is being added";
@@ -281,6 +304,7 @@ export function writeBlocker(state: {
   if (state.other === null) return "Choose the track to add first";
   if (state.otherTrack === null) return "Choose the audio track to add";
   if (state.offset === null) return "Enter the offset in whole milliseconds, e.g. -1250";
+  if (state.target === "newFile" && state.folder === null) return "Choose the folder for the new file";
   return null;
 }
 

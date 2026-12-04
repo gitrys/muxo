@@ -2685,6 +2685,33 @@ async fn reveal_saved_subtitle(
     reveal_checked(app, PathBuf::from(saved)).await
 }
 
+/// Shows the file a finished `audio-merge` job wrote (D142 addendum) in the file manager. Only
+/// paths such a job wrote are shown, never one the window names.
+#[tauri::command]
+#[specta::specta]
+async fn reveal_audio_merged(
+    app: AppHandle,
+    jobs: State<'_, Jobs>,
+    job_id: u32,
+) -> Result<(), AppError> {
+    let snapshot = jobs.manager()?.snapshot()?;
+    let written = snapshot
+        .jobs
+        .iter()
+        .find(|job| job.id == job_id && job.state == jobs::JobState::Succeeded)
+        .and_then(|job| match &job.outcome {
+            Some(jobs::JobOutcome::AudioMerged { path }) => Some(path.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            AppError::InvalidState(
+                "This job wrote no file to show. It may be too old; Muxo keeps only the newest jobs."
+                    .to_owned(),
+            )
+        })?;
+    reveal_checked(app, PathBuf::from(written)).await
+}
+
 /// Shows a listed file in the system's file manager.
 #[tauri::command]
 #[specta::specta]
@@ -4532,6 +4559,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             subtitle_export_path,
             extract_subtitle,
             reveal_saved_subtitle,
+            reveal_audio_merged,
             hi_rules,
             default_hi_rules,
             set_hi_rules,

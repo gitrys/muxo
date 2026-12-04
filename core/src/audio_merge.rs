@@ -28,10 +28,24 @@ pub const JOB_KIND: &str = "audio-merge";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MergeTarget {
-    /// A new file named as the reference, in the output folder (else beside the reference).
+    /// A new file named as the reference, in the folder of [`NewFileFolder`].
     NewFile,
     /// The reference itself; the original goes to the Recycle Bin.
     ReplaceSource,
+}
+
+/// The folder of a new file (D142 addendum). Requests saved before it have none: they had their
+/// folder chosen already (`MergeParams::output_dir`) and named the file as the reference.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum NewFileFolder {
+    /// The output folder of the settings; refused when none is set.
+    #[default]
+    OutputFolder,
+    /// The reference's folder, as `Name.merged.mkv`, so the name is not the reference's own.
+    BesideReference,
+    /// A folder the user chose.
+    Chosen { path: String },
 }
 
 /// What the window asks for.
@@ -50,6 +64,9 @@ pub struct MergeRequest {
     /// `None` keeps the track's own name.
     pub name: Option<String>,
     pub target: MergeTarget,
+    /// Where a new file goes; unused when the reference is replaced.
+    #[serde(default)]
+    pub folder: NewFileFolder,
 }
 
 /// What a job keeps: the request, where the new file goes, and the tag of its partial file (so
@@ -322,10 +339,7 @@ pub fn merge(
 
     match request.target {
         MergeTarget::NewFile => {
-            let stem = reference
-                .file_stem()
-                .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
-            let target = remux::target_path(output_dir, &stem)
+            let target = remux::target_path(output_dir, &new_file_stem(request))
                 .inspect_err(|_| remux::remove_partial(&partial))?;
             fs::rename(&partial, &target).map_err(|e| {
                 remux::remove_partial(&partial);
@@ -383,6 +397,18 @@ pub fn merge(
     }
 }
 
+/// The name of a new file without `.mkv`: the reference's, with `.merged` beside it.
+pub fn new_file_stem(request: &MergeRequest) -> String {
+    let stem = Path::new(&request.reference)
+        .file_stem()
+        .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
+    if request.folder == NewFileFolder::BesideReference {
+        format!("{stem}.merged")
+    } else {
+        stem
+    }
+}
+
 fn is_mkv(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("mkv"))
@@ -423,9 +449,41 @@ pub fn recover_files(params: &MergeParams) {
     }
 }
 
+/// The folder the result is written in: the reference's when it is replaced (on the same drive,
+/// so the swap is a rename), else the one of [`NewFileFolder`]. `output_dir` is the output folder
+/// of the settings.
+pub fn destination(request: &MergeRequest, output_dir: Option<&Path>) -> Result<PathBuf, AppError> {
+    let beside = Path::new(&request.reference)
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    if request.target == MergeTarget::ReplaceSource {
+        return Ok(beside);
+    }
+    match &request.folder {
+        NewFileFolder::OutputFolder => output_dir.map(Path::to_path_buf).ok_or_else(|| {
+            AppError::InvalidInput(
+                "No output folder is set in Settings. Save beside the reference or in another folder."
+                    .to_owned(),
+            )
+        }),
+        NewFileFolder::BesideReference => Ok(beside),
+        NewFileFolder::Chosen { path } => {
+            let folder = PathBuf::from(path);
+            if folder.is_dir() {
+                Ok(folder)
+            } else {
+                Err(AppError::Io(format!(
+                    "The folder {} was not found. Choose another one.",
+                    folder.display()
+                )))
+            }
+        }
+    }
+}
+
 /// Queues a merge: refused while the reference waits for or is in a remux, Quick-Edit or merge.
-/// `output_dir` is the folder chosen in the settings; without one a new file goes beside the
-/// reference.
+/// `output_dir` is the output folder of the settings ([`destination`]).
 pub fn enqueue(
     jobs: &JobManager,
     request: MergeRequest,
@@ -450,12 +508,7 @@ pub fn enqueue(
             "Only an MKV file can be replaced; write a new file instead.".to_owned(),
         ));
     }
-    let beside = reference.parent().unwrap_or(Path::new("."));
-    let output_dir = match request.target {
-        MergeTarget::NewFile => output_dir.unwrap_or(beside),
-        // On the same drive, so the swap is a rename.
-        MergeTarget::ReplaceSource => beside,
-    };
+    let output_dir = destination(&request, output_dir)?;
     let name = file_name(reference);
     let title = format!("Add audio to {name}");
     let params = MergeParams {
@@ -472,6 +525,29 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+/// What the window says once a merge succeeded: where the new file is, or that the reference has
+/// the track, then an original left behind and mkvmerge's warnings.
+pub fn finished_message(target: MergeTarget, outcome: &MergeOutcome) -> String {
+    let file = file_name(&outcome.output);
+    let mut message = match target {
+        MergeTarget::NewFile => format!(
+            "Saved as {file} in {}.",
+            outcome.output.parent().unwrap_or(Path::new(".")).display()
+        ),
+        MergeTarget::ReplaceSource => format!("{file} now has the new audio track."),
+    };
+    if let Some(original) = &outcome.kept_original {
+        message.push_str(&format!(
+            " The original could not be moved to the Recycle Bin and stays as {}.",
+            file_name(original)
+        ));
+    }
+    if let Some(warnings) = &outcome.warnings {
+        message.push_str(&format!(" mkvmerge warned: {warnings}"));
+    }
+    message
 }
 
 /// The `audio-merge` job kind.
@@ -570,21 +646,8 @@ impl JobKind for MergeKind {
             }
         }
 
-        let mut message = match params.request.target {
-            MergeTarget::NewFile => format!("Saved as {}.", file_name(&outcome.output)),
-            MergeTarget::ReplaceSource => format!("{name} now has the new audio track."),
-        };
-        if let Some(original) = &outcome.kept_original {
-            message.push_str(&format!(
-                " The original could not be moved to the Recycle Bin and stays as {}.",
-                file_name(original)
-            ));
-        }
-        if let Some(warnings) = &outcome.warnings {
-            message.push_str(&format!(" mkvmerge warned: {warnings}"));
-        }
         context.finish(
-            &message,
+            &finished_message(params.request.target, &outcome),
             Some(JobOutcome::AudioMerged {
                 path: outcome.output.to_string_lossy().into_owned(),
             }),
@@ -640,6 +703,7 @@ mod tests {
             language: Some("ger".to_owned()),
             name: Some("Deutsch".to_owned()),
             target: MergeTarget::NewFile,
+            folder: NewFileFolder::OutputFolder,
         }
     }
 
@@ -810,6 +874,102 @@ mod tests {
         assert_eq!(
             check_written(&request(), language.as_ref(), &reference, &last).as_deref(),
             Some("the tracks of the reference changed")
+        );
+    }
+
+    #[test]
+    fn a_new_file_beside_the_reference_is_named_merged() {
+        let beside = MergeRequest {
+            reference: "/films/Film (2020).mkv".to_owned(),
+            folder: NewFileFolder::BesideReference,
+            ..request()
+        };
+        assert_eq!(new_file_stem(&beside), "Film (2020).merged");
+        let elsewhere = MergeRequest {
+            folder: NewFileFolder::OutputFolder,
+            ..beside.clone()
+        };
+        assert_eq!(new_file_stem(&elsewhere), "Film (2020)");
+    }
+
+    #[test]
+    fn the_folder_comes_from_the_choice() {
+        let dir =
+            std::env::temp_dir().join(format!("muxo-test-merge-folder-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let reference = dir.join("film.mkv");
+        let base = MergeRequest {
+            reference: reference.to_string_lossy().into_owned(),
+            ..request()
+        };
+        let output = Path::new("/out");
+        assert_eq!(destination(&base, Some(output)).unwrap(), output);
+        // No output folder: refused, never written somewhere else.
+        assert!(matches!(
+            destination(&base, None),
+            Err(AppError::InvalidInput(_))
+        ));
+        let beside = MergeRequest {
+            folder: NewFileFolder::BesideReference,
+            ..base.clone()
+        };
+        assert_eq!(destination(&beside, Some(output)).unwrap(), dir);
+        let chosen = MergeRequest {
+            folder: NewFileFolder::Chosen {
+                path: dir.to_string_lossy().into_owned(),
+            },
+            ..base.clone()
+        };
+        assert_eq!(destination(&chosen, None).unwrap(), dir);
+        let missing = MergeRequest {
+            folder: NewFileFolder::Chosen {
+                path: dir.join("gone").to_string_lossy().into_owned(),
+            },
+            ..base.clone()
+        };
+        assert!(matches!(destination(&missing, None), Err(AppError::Io(_))));
+        // Replacing writes beside the reference, whatever the choice for a new file.
+        let replace = MergeRequest {
+            target: MergeTarget::ReplaceSource,
+            ..base
+        };
+        assert_eq!(destination(&replace, Some(output)).unwrap(), dir);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_saved_request_without_a_folder_reads_as_the_output_folder() {
+        let old = serde_json::json!({
+            "reference": "/films/a.mkv",
+            "other": "/films/b.ac3",
+            "otherTrack": 0,
+            "offsetMs": 0,
+            "language": null,
+            "name": null,
+            "makeDefault": true,
+            "target": "newFile"
+        });
+        let request: MergeRequest = serde_json::from_value(old).unwrap();
+        assert_eq!(request.folder, NewFileFolder::OutputFolder);
+    }
+
+    #[test]
+    fn the_message_says_where_the_new_file_is() {
+        let outcome = MergeOutcome {
+            output: PathBuf::from("/out/Film.mkv"),
+            warnings: None,
+            kept_original: None,
+        };
+        let expected = format!("Saved as Film.mkv in {}.", Path::new("/out").display());
+        assert_eq!(finished_message(MergeTarget::NewFile, &outcome), expected);
+        let replaced = MergeOutcome {
+            kept_original: Some(PathBuf::from("/films/Film.muxo-t.original.mkv")),
+            warnings: Some("odd timestamps".to_owned()),
+            ..outcome
+        };
+        assert_eq!(
+            finished_message(MergeTarget::ReplaceSource, &replaced),
+            "Film.mkv now has the new audio track. The original could not be moved to the Recycle Bin and stays as Film.muxo-t.original.mkv. mkvmerge warned: odd timestamps"
         );
     }
 

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AudioWaveform, CircleAlert, CircleCheck, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
+import { AudioWaveform, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
 import { commands, type Job_Serialize, type MergeTarget, type Track_Serialize } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { useLanguageNames } from "@/components/original-language-picker";
@@ -15,6 +15,7 @@ import {
   jobPhase,
   keptIfEmpty,
   measureBlocker,
+  newFileFolder,
   nextDropSlot,
   parseOffset,
   pickFilters,
@@ -25,6 +26,7 @@ import {
   trackOptions,
   writeBlocker,
   writeWarning,
+  type FolderChoice,
   type JobPhase,
   type Slot,
   type Slots,
@@ -67,8 +69,8 @@ function useOwnJob(jobs: readonly Job_Serialize[], id: number | null): Job_Seria
   return listed ?? (ended !== null && ended.id === id ? ended : undefined);
 }
 
-/** The line beside a button while its job runs or once it ended. */
-function JobLine({ phase, onCancel }: { phase: JobPhase; onCancel: () => void }) {
+/** The line beside a button while its job runs or once it ended; `done` follows a success. */
+function JobLine({ phase, onCancel, done }: { phase: JobPhase; onCancel: () => void; done?: ReactNode }) {
   if (phase.phase === "running") {
     return (
       <span className="flex min-w-0 items-center gap-2">
@@ -90,12 +92,15 @@ function JobLine({ phase, onCancel }: { phase: JobPhase; onCancel: () => void })
   const ok = phase.phase === "succeeded";
   const Icon = ok ? CircleCheck : CircleAlert;
   return (
-    <span
-      role={ok ? "status" : "alert"}
-      className={cn("flex min-w-0 items-start gap-1.5 text-xs", ok ? "text-success" : "text-destructive")}
-    >
-      <Icon className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span className="select-text">{phase.text}</span>
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <span
+        role={ok ? "status" : "alert"}
+        className={cn("flex min-w-0 items-start gap-1.5 text-xs", ok ? "text-success" : "text-destructive")}
+      >
+        <Icon className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="select-text">{phase.text}</span>
+      </span>
+      {ok && done}
     </span>
   );
 }
@@ -157,6 +162,9 @@ export function AudioSyncTab({
   /** Language and name as typed, for the track they were typed for. */
   const [fields, setFields] = useState<{ key: string; language: string; name: string } | null>(null);
   const [target, setTarget] = useState<MergeTarget>("newFile");
+  /** The folder of a new file (D142 addendum); the one chosen stays while Muxo runs. */
+  const [folderChoice, setFolderChoice] = useState<FolderChoice>("outputFolder");
+  const [chosenFolder, setChosenFolder] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [handledDrop, setHandledDrop] = useState<number | null>(null);
 
@@ -213,11 +221,14 @@ export function AudioSyncTab({
     otherTrack,
     measuring,
   });
+  const folder = newFileFolder(folderChoice, outputDir, chosenFolder);
   const writeOff = writeBlocker({
     reference: slots.reference,
     other: slots.other,
     otherTrack,
     offset: offsetMs,
+    target: shownTarget,
+    folder,
     writing,
   });
 
@@ -238,6 +249,32 @@ export function AudioSyncTab({
     if (typeof selected !== "string") return;
     setSlots((before) => ({ ...before, [slot]: selected }));
     setAlignError(null);
+  }
+
+  /** Asks for the folder of a new file; it is used once one was chosen. */
+  async function pickFolder() {
+    setMergeError(null);
+    let selected: string | string[] | null;
+    try {
+      selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Choose the folder for the new file",
+        defaultPath: chosenFolder ?? undefined,
+      });
+    } catch (e: unknown) {
+      setMergeError(`The dialog could not be opened: ${messageOf(e)}`);
+      return;
+    }
+    if (typeof selected !== "string") return;
+    setChosenFolder(selected);
+    setFolderChoice("chosen");
+  }
+
+  function reveal(id: number) {
+    unwrap(() => commands.revealAudioMerged(id), "The folder could not be opened").catch((e: unknown) =>
+      setMergeError(messageOf(e)),
+    );
   }
 
   function cancel(id: number, show: (message: string) => void) {
@@ -274,6 +311,8 @@ export function AudioSyncTab({
       language: keptIfEmpty(language),
       name: keptIfEmpty(name),
       target: shownTarget,
+      // Unused when the reference is replaced.
+      folder: folder ?? { kind: "outputFolder" as const },
     };
     try {
       const id = await unwrap(() => commands.startAudioMerge(request), "Adding the track could not start");
@@ -435,7 +474,11 @@ export function AudioSyncTab({
           <SettingRow
             name="Save as"
             stacked
-            hint={slots.reference === null ? "Choose the reference first." : targetText(shownTarget, slots.reference, outputDir)}
+            hint={
+              slots.reference === null
+                ? "Choose the reference first."
+                : targetText(shownTarget, folder, slots.reference, outputDir)
+            }
           >
             <SegmentedControl
               label="Save as"
@@ -455,6 +498,36 @@ export function AudioSyncTab({
                 setAsking(false);
               }}
             />
+            {shownTarget === "newFile" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <SegmentedControl<FolderChoice>
+                  label="Folder of the new file"
+                  // A chosen folder shows as chosen only once there is one.
+                  value={folder?.kind ?? "chosen"}
+                  disabled={writing}
+                  options={[
+                    {
+                      value: "outputFolder",
+                      label: "Output folder",
+                      disabled: outputDir === null,
+                      title: outputDir === null ? "No output folder is set in Settings" : outputDir,
+                    },
+                    { value: "besideReference", label: "Beside the reference" },
+                    { value: "chosen", label: "Other folder…" },
+                  ]}
+                  onChange={(value) => {
+                    if (value === "chosen" && chosenFolder === null) void pickFolder();
+                    else setFolderChoice(value);
+                  }}
+                />
+                {folderChoice === "chosen" && (
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={writing} onClick={() => void pickFolder()}>
+                    <FolderOpen aria-hidden />
+                    Choose…
+                  </Button>
+                )}
+              </div>
+            )}
           </SettingRow>
         </SettingsSection>
 
@@ -498,7 +571,18 @@ export function AudioSyncTab({
               </Button>
             )}
             {mergePhase !== null && (
-              <JobLine phase={mergePhase} onCancel={() => merge !== null && cancel(merge.id, setMergeError)} />
+              <JobLine
+                phase={mergePhase}
+                onCancel={() => merge !== null && cancel(merge.id, setMergeError)}
+                done={
+                  merge !== null && (
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => reveal(merge.id)}>
+                      <FolderOpen aria-hidden />
+                      Show in folder
+                    </Button>
+                  )
+                }
+              />
             )}
           </div>
           {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}

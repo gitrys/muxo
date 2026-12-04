@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use muxo_core::AppError;
 use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict};
-use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget};
+use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder};
 use muxo_core::mkvmerge::{self, TrackKind};
 use muxo_core::tools::{self, ToolLocator};
 
@@ -193,6 +193,7 @@ fn request(
         language: Some("ger".to_owned()),
         name: Some("Deutsch".to_owned()),
         target,
+        folder: NewFileFolder::OutputFolder,
     }
 }
 
@@ -269,6 +270,74 @@ fn a_track_moved_earlier_lines_up_in_the_new_file() {
 #[test]
 fn a_track_from_a_bare_file_moved_later_lines_up_in_the_new_file() {
     merged_lines_up(&fixture("dub-early.ac3"), 0, 480, "merge-later");
+}
+
+/// Writes `dub-early.ac3` into a copy of the reference in `dir` (so nothing lands in
+/// tests/fixtures), as a new file in the folder `destination` picks for `folder`; returns the
+/// new file and the message the window shows.
+fn merged_into(dir: &Path, folder: NewFileFolder) -> (PathBuf, String) {
+    let reference = dir.join("reference.mkv");
+    fs::copy(fixture("reference.mkv"), &reference).unwrap();
+    let request = MergeRequest {
+        folder,
+        ..request(
+            &fixture("dub-early.ac3"),
+            0,
+            480,
+            &reference.to_string_lossy(),
+            MergeTarget::NewFile,
+        )
+    };
+    let output_dir = audio_merge::destination(&request, None).unwrap();
+    let params = params(request, &output_dir);
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    let message = audio_merge::finished_message(MergeTarget::NewFile, &outcome);
+    (outcome.output, message)
+}
+
+#[test]
+fn a_new_file_beside_the_reference_is_named_merged() {
+    let temp = TempDir::new("merge-beside");
+    let (output, message) = merged_into(&temp.0, NewFileFolder::BesideReference);
+    assert_eq!(output, temp.0.join("reference.merged.mkv"));
+    assert!(
+        temp.0.join("reference.mkv").is_file(),
+        "the reference stays"
+    );
+    assert_eq!(
+        message,
+        format!("Saved as reference.merged.mkv in {}.", temp.0.display())
+    );
+    assert_eq!(
+        mkvmerge::identify(&locator().find(&mkvmerge::TOOL).unwrap(), &output)
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn a_new_file_goes_into_the_chosen_folder() {
+    let temp = TempDir::new("merge-chosen");
+    let chosen = temp.0.join("chosen");
+    fs::create_dir_all(&chosen).unwrap();
+    let (output, _) = merged_into(
+        &temp.0,
+        NewFileFolder::Chosen {
+            path: chosen.to_string_lossy().into_owned(),
+        },
+    );
+    assert_eq!(output, chosen.join("reference.mkv"));
 }
 
 /// A reference with subtitles after its audio, as nearly every real file has: the new track goes
