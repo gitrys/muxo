@@ -7,7 +7,7 @@ import { MoreEnginesLink } from "@/components/settings/sync-settings";
 import { audioChoices, engineChoices, engineLabel } from "@/lib/subtitle-sync";
 import { cn } from "@/lib/utils";
 
-const SELECT =
+export const SELECT =
   "h-8 w-full rounded-md border bg-background px-2 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 /**

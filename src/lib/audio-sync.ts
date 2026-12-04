@@ -1,0 +1,291 @@
+import {
+  VIDEO_EXTENSIONS,
+  type AlignResult_Serialize,
+  type Job_Serialize,
+  type MergeTarget,
+  type Track_Serialize,
+} from "@/bindings";
+import { fileName } from "@/components/season-subtitles-dialog";
+import { languageLabel } from "@/lib/language-dialog";
+
+/**
+ * The "Audio sync" tab (D141, D142): lining up a second audio track with a reference and adding
+ * it, moved by the offset. What the tab shows and allows, as plain functions; the component only
+ * holds the state.
+ */
+
+/** Bare audio files that can be the track to add (each is one track, id 0, for mkvmerge). */
+export const AUDIO_EXTENSIONS = [
+  "ac3",
+  "eac3",
+  "ec3",
+  "dts",
+  "thd",
+  "truehd",
+  "flac",
+  "aac",
+  "m4a",
+  "mp3",
+  "ogg",
+  "opus",
+  "wav",
+  "mka",
+] as const;
+
+export type Slot = "reference" | "other";
+
+/** What the file dialog of a slot offers: the reference is a video, the track to add either. */
+export function pickFilters(slot: Slot): { name: string; extensions: string[] }[] {
+  const videos = [...VIDEO_EXTENSIONS];
+  if (slot === "reference") return [{ name: "Videos", extensions: videos }];
+  const audio = [...AUDIO_EXTENSIONS];
+  return [
+    { name: "Videos and audio files", extensions: [...new Set([...videos, ...audio])] },
+    { name: "Audio files", extensions: audio },
+    { name: "Videos", extensions: videos },
+  ];
+}
+
+export type Slots = { reference: string | null; other: string | null };
+
+/**
+ * Where dropped files go (the drop has no position): two or more fill both slots in the order
+ * given; one fills the reference while it is empty, else it becomes the track to add.
+ */
+export function dropInto(slots: Slots, paths: readonly string[]): Slots {
+  if (paths.length === 0) return slots;
+  if (paths.length >= 2) return { reference: paths[0], other: paths[1] };
+  return slots.reference === null ? { ...slots, reference: paths[0] } : { ...slots, other: paths[0] };
+}
+
+/** The slot the next single drop fills, for the hint line. */
+export function nextDropSlot(slots: Slots): Slot {
+  return slots.reference === null ? "reference" : "other";
+}
+
+/** Channels as people say them: 2 → "2.0", 6 → "5.1"; `null` when unknown. */
+export function channelsLabel(channels: number | null): string | null {
+  if (channels === null) return null;
+  const named: Record<number, string> = { 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" };
+  return named[channels] ?? `${channels} ch`;
+}
+
+export type TrackOption = { id: number; label: string };
+
+/**
+ * The audio tracks of a file for the track choice, numbered among the audio tracks as the track
+ * table does: "1 · German · AC-3 · 5.1 · “Deutsch”".
+ */
+export function trackOptions(tracks: readonly Track_Serialize[], names: ReadonlyMap<string, string>): TrackOption[] {
+  return tracks
+    .filter((t) => t.kind === "audio")
+    .map((track, index) => {
+      const code = track.languageIetf ?? track.language;
+      const parts = [
+        String(index + 1),
+        code === null ? null : languageLabel(names, code),
+        track.codec,
+        channelsLabel(track.channels),
+        track.name ? `“${track.name}”` : null,
+      ];
+      return { id: track.id, label: parts.filter((p) => p !== null && p !== "").join(" · ") };
+    });
+}
+
+/** The track a file starts with: its default audio track, else its first; `null` without audio. */
+export function preferredTrack(tracks: readonly Track_Serialize[]): number | null {
+  const audio = tracks.filter((t) => t.kind === "audio");
+  return (audio.find((t) => t.flags.default) ?? audio[0])?.id ?? null;
+}
+
+/**
+ * The track in use: the one chosen for this file while the file still has it (a file read anew
+ * after "Replace source" keeps the choice), else `preferredTrack`; `null` while the tracks are
+ * not read.
+ */
+export function chosenTrack(
+  tracks: readonly Track_Serialize[] | null,
+  choice: { path: string; id: number } | null,
+  path: string | null,
+): number | null {
+  if (tracks === null) return null;
+  const kept = choice !== null && choice.path === path && tracks.some((t) => t.kind === "audio" && t.id === choice.id);
+  return kept ? choice.id : preferredTrack(tracks);
+}
+
+/** Language and name the new track starts with: the chosen track's own (IETF before ISO 639-2). */
+export function defaultsFor(track: Track_Serialize | undefined): { language: string; name: string } {
+  return { language: track?.languageIetf ?? track?.language ?? "", name: track?.name ?? "" };
+}
+
+/** The most milliseconds the field takes (10 hours), far beyond any real offset. */
+const MAX_OFFSET_MS = 36_000_000;
+
+/** An offset as typed, in whole milliseconds with an optional sign; `null` if it is none. */
+export function parseOffset(text: string): number | null {
+  const match = /^\s*([+\-−]?)\s*(\d{1,8})\s*$/.exec(text);
+  if (match === null) return null;
+  const value = Number(match[2]) * (match[1] === "-" || match[1] === "−" ? -1 : 1);
+  if (Math.abs(value) > MAX_OFFSET_MS) return null;
+  // No "-0".
+  return value === 0 ? 0 : value;
+}
+
+/** An offset in seconds for reading: "−1.250 s", "+0.480 s", "0.000 s". */
+export function formatOffset(ms: number): string {
+  const sign = ms < 0 ? "−" : ms > 0 ? "+" : "";
+  return `${sign}${(Math.abs(ms) / 1000).toFixed(3)} s`;
+}
+
+/** Where a job of the tab stands, for the line beside its button. */
+export type JobPhase =
+  | { phase: "running"; text: string; percent: number | null }
+  | { phase: "succeeded"; text: string }
+  | { phase: "ended"; text: string };
+
+/**
+ * The state of the tab's job `job`; `undefined` (not in the list yet, right after starting) counts
+ * as waiting. `what` names the work in the messages: "Measuring", "Adding the track".
+ */
+export function jobPhase(job: Job_Serialize | undefined, what: string): JobPhase {
+  if (job === undefined || job.state === "queued") return { phase: "running", text: "Waiting…", percent: null };
+  switch (job.state) {
+    case "running":
+      return {
+        phase: "running",
+        text: job.message ?? `${what}…`,
+        percent: job.progress === null ? null : Math.round(job.progress * 100),
+      };
+    case "succeeded":
+      return { phase: "succeeded", text: job.message ?? "Done." };
+    case "failed":
+      return { phase: "ended", text: `${what} failed: ${job.error ?? job.message ?? "unknown error"}` };
+    case "cancelled":
+      return { phase: "ended", text: `${what} was cancelled.` };
+    case "interrupted":
+      return { phase: "ended", text: `${what} stopped when Muxo closed.` };
+  }
+}
+
+/** The measurement a succeeded job reports; `null` for any other job or state. */
+export function alignResultOf(job: Job_Serialize | undefined): AlignResult_Serialize | null {
+  return job?.state === "succeeded" && job.outcome?.kind === "audioAligned" ? job.outcome.result : null;
+}
+
+/** A frame rate as written on discs: 25, 23.976, 24. */
+function fps(rate: number | null): string | null {
+  return rate === null ? null : String(Number(rate.toFixed(3)));
+}
+
+/**
+ * What a measurement says (D142): its tone, a title, a detail line, and whether its offset fills
+ * the offset field. Only a constant offset does: with another speed the offset belongs to the
+ * stretched track (plan 5), and an unsure one is no offset to go by.
+ */
+export function resultSummary(result: AlignResult_Serialize): {
+  tone: "success" | "warning";
+  title: string;
+  detail: string;
+  adopt: boolean;
+} {
+  const agree = `${result.points.filter((p) => p.used).length} of ${result.points.length} windows agree`;
+  switch (result.verdict) {
+    case "constant":
+      return { tone: "success", title: `Constant offset: ${formatOffset(result.offsetMs)}`, detail: agree, adopt: true };
+    case "tempo": {
+      const [other, reference] = result.frameRates ?? [null, null];
+      const rates = fps(other) !== null && fps(reference) !== null ? ` (${fps(other)} → ${fps(reference)} fps)` : "";
+      const factor = rates === "" && result.ratio !== null ? ` (×${result.ratio.toFixed(4)})` : "";
+      return {
+        tone: "warning",
+        title: `Runs at another speed${rates}${factor}`,
+        detail: `${agree}. Moved alone it fits only one place; stretching comes in a later version.`,
+        adopt: false,
+      };
+    }
+    case "unsure":
+      return {
+        tone: "warning",
+        title: "No reliable offset",
+        detail: `${agree}. The tracks may not match, or they differ in cut.`,
+        adopt: false,
+      };
+  }
+}
+
+/** The warning beside "Add track" when the measurement found another speed. */
+export function writeWarning(result: AlignResult_Serialize | null): string | null {
+  return result?.verdict === "tempo" ? "The tracks run at different speeds: moved alone, they drift apart." : null;
+}
+
+/** The file's name without its last extension. */
+function stemOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/** The folder of a path (Windows or Linux), without the trailing separator. */
+export function folderOf(path: string): string {
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const folder = path.slice(0, cut);
+  // A root keeps its separator: "/", "C:\".
+  return folder === "" || /^[A-Za-z]:$/.test(folder) ? path.slice(0, cut + 1) : folder;
+}
+
+/** Only a Matroska file can be replaced (the backend writes MKV); why not, or `null`. */
+export function replaceBlocker(reference: string | null): string | null {
+  if (reference === null) return null;
+  return /\.mkv$/i.test(reference) ? null : "Only an MKV file can be replaced; choose “New file”.";
+}
+
+/** Where "Add track" writes, as the line under the choice says it. */
+export function targetText(target: MergeTarget, reference: string, outputDir: string | null): string {
+  const name = fileName(reference);
+  if (target === "replaceSource") return `Replaces ${name}; the original goes to the Recycle Bin.`;
+  const stem = stemOf(name);
+  const where = outputDir ?? `${folderOf(reference)} (beside the reference; no output folder is set)`;
+  return `Writes ${stem}.mkv to ${where}; if that name is taken, ${stem} (2).mkv and so on.`;
+}
+
+/** The question before replacing the reference. */
+export function replaceQuestion(reference: string): string {
+  return `Replace ${fileName(reference)}? The original goes to the Recycle Bin.`;
+}
+
+/** What "Measure offset" needs, and why it is off; `null` when it can start. */
+export function measureBlocker(state: {
+  reference: string | null;
+  referenceTrack: number | null;
+  other: string | null;
+  otherTrack: number | null;
+  measuring: boolean;
+}): string | null {
+  if (state.measuring) return "The offset is being measured";
+  if (state.reference === null) return "Choose the reference file first";
+  if (state.referenceTrack === null) return "Choose an audio track of the reference";
+  if (state.other === null) return "Choose the track to add first";
+  if (state.otherTrack === null) return "Choose the audio track to add";
+  return null;
+}
+
+/** What "Add track" needs, and why it is off; `null` when it can start. */
+export function writeBlocker(state: {
+  reference: string | null;
+  other: string | null;
+  otherTrack: number | null;
+  offset: number | null;
+  writing: boolean;
+}): string | null {
+  if (state.writing) return "The track is being added";
+  if (state.reference === null) return "Choose the reference file first";
+  if (state.other === null) return "Choose the track to add first";
+  if (state.otherTrack === null) return "Choose the audio track to add";
+  if (state.offset === null) return "Enter the offset in whole milliseconds, e.g. -1250";
+  return null;
+}
+
+/** A field as the request sends it: empty means the track keeps its own value. */
+export function keptIfEmpty(text: string): string | null {
+  const trimmed = text.trim();
+  return trimmed === "" ? null : trimmed;
+}

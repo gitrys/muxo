@@ -13,6 +13,7 @@ import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { SyncDialog } from "@/components/sync-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
 import { OnlineSubtitlesTab } from "@/components/online-subtitles/online-subtitles-tab";
+import { AudioSyncTab } from "@/components/audio-sync/audio-sync-tab";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { PowerCountdown } from "@/components/power-countdown";
@@ -99,6 +100,8 @@ export default function App() {
   const [tab, setTab] = useState<AppTab>("main");
   /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
   const [onlineRequest, setOnlineRequest] = useState<{ path: string; seq: number } | null>(null);
+  /** Files dropped on the Audio sync tab (D142), counted so a repeat counts too. */
+  const [audioDrop, setAudioDrop] = useState<{ paths: string[]; seq: number } | null>(null);
   const [view, setView] = useState<"files" | "tools">("files");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   // A series or season shown on the right instead of one file (D126).
@@ -148,9 +151,14 @@ export default function App() {
     tabRef.current = tab;
   }, [tab]);
   // Dropped files are shown where they land: in the file list of Main; on the Subtitles tab
-  // subtitle files and folders of them go to the dialog that assigns them to videos.
+  // subtitle files and folders of them go to the dialog that assigns them to videos; on the Audio
+  // sync tab they fill its next slot (D142).
   const addDropped = useCallback(
     (paths: string[]) => {
+      if (tabRef.current === "audio") {
+        setAudioDrop((before) => ({ paths, seq: (before?.seq ?? 0) + 1 }));
+        return;
+      }
       if (tabRef.current === "subtitles") {
         void subtitleFilesIn(paths).then((found) => found !== null && found.length > 0 && setAssigning(found));
         return;
@@ -382,7 +390,7 @@ export default function App() {
       return;
     }
     // These tabs keep their own state; showing them is enough.
-    if (place.tab === "subtitles" || place.tab === "online") {
+    if (place.tab === "subtitles" || place.tab === "online" || place.tab === "audio") {
       setTab(place.tab);
       return;
     }
@@ -514,7 +522,11 @@ export default function App() {
         >
           <span className="flex items-center gap-2 text-base font-semibold text-primary">
             <FolderPlus className="h-5 w-5" />
-            {tab === "subtitles" ? "Drop subtitle files or folders to add them to videos" : "Drop files or folders to add them"}
+            {tab === "subtitles"
+              ? "Drop subtitle files or folders to add them to videos"
+              : tab === "audio"
+                ? "Drop a video or audio file to fill the next slot"
+                : "Drop files or folders to add them"}
           </span>
         </div>
       )}
@@ -645,13 +657,18 @@ export default function App() {
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
         {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in
-            Settings and on Online subtitles, which has its own list of files. On the Subtitles tab its
-            subtitles and folders are dragged into the tab (D74). */}
+            Settings, on Online subtitles, which has its own list of files, and on Audio sync (D142). On
+            the Subtitles tab its subtitles and folders are dragged into the tab (D74). */}
         {folders.sidebar.open ? (
-          <FolderSidebar state={folders} targets={sidebarTargets} hidden={tab === "settings" || tab === "online"} />
+          <FolderSidebar
+            state={folders}
+            targets={sidebarTargets}
+            hidden={tab === "settings" || tab === "online" || tab === "audio"}
+          />
         ) : (
           tab !== "settings" &&
-          tab !== "online" && (
+          tab !== "online" &&
+          tab !== "audio" && (
             <FolderRail favorites={folders.favorites} onExpand={() => folders.setOpen(true)} onOpenFavorite={folders.openOn} />
           )
         )}
@@ -788,14 +805,23 @@ export default function App() {
           onOpenSettings={() => jump({ tab: "settings", page: "subdl", anchor: SUBDL_KEY })}
           back={tab === "online" ? back : null}
         />
+        {/* Hidden, not unmounted, outside its tab: files, measurement and fields stay (D142). */}
+        <AudioSyncTab
+          active={tab === "audio"}
+          jobs={jobs.jobs}
+          outputDir={remux.outputDir}
+          dropped={audioDrop}
+          back={tab === "audio" ? back : null}
+        />
         <main
           // `relative`: absolutely placed content (the `sr-only` texts of the track table) is placed
           // and clipped in here; else it took the page as its box and made the whole window scroll.
-          // Hidden on the Online subtitles tab, which shows itself beside it (D71).
+          // Hidden on the Online subtitles and Audio sync tabs, which show themselves beside it (D71,
+          // D142).
           className={cn(
             "relative min-w-0 flex-1",
             tab === "subtitles" ? "flex flex-col overflow-hidden" : "overflow-auto",
-            tab === "online" && "hidden",
+            (tab === "online" || tab === "audio") && "hidden",
           )}
           aria-label={
             tab === "settings" ? "Settings" : tab === "subtitles" ? "Subtitles" : view === "tools" ? "Tools" : "File details"

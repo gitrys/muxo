@@ -77,6 +77,7 @@ describe("names of places", () => {
   it("names the Subtitles and Online subtitles tabs", () => {
     expect(placeName({ tab: "subtitles" }, names)).toBe("Subtitles");
     expect(placeName({ tab: "online" }, names)).toBe("Online subtitles");
+    expect(placeName({ tab: "audio" }, names)).toBe("Audio sync");
   });
 });
 
@@ -85,6 +86,7 @@ describe("where the user is", () => {
     // Main showed the tools before the user went to another tab.
     expect(placeHere("subtitles", "tools", "profiles", "/a.mkv")).toEqual({ tab: "subtitles" });
     expect(placeHere("online", "tools", "profiles", "/a.mkv")).toEqual({ tab: "online" });
+    expect(placeHere("audio", "tools", "profiles", "/a.mkv")).toEqual({ tab: "audio" });
     expect(placeHere("settings", "tools", "tmdb", "/a.mkv")).toEqual({ tab: "settings", page: "tmdb", anchor: null });
   });
 

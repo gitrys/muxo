@@ -1,0 +1,309 @@
+import { describe, expect, it } from "vitest";
+import type { AlignResult_Serialize, Job_Serialize, Track_Serialize } from "@/bindings";
+import {
+  alignResultOf,
+  channelsLabel,
+  chosenTrack,
+  defaultsFor,
+  dropInto,
+  folderOf,
+  formatOffset,
+  jobPhase,
+  keptIfEmpty,
+  measureBlocker,
+  nextDropSlot,
+  parseOffset,
+  pickFilters,
+  preferredTrack,
+  replaceBlocker,
+  replaceQuestion,
+  resultSummary,
+  targetText,
+  trackOptions,
+  writeBlocker,
+  writeWarning,
+} from "./audio-sync";
+
+function track(id: number, extra: Partial<Track_Serialize> = {}): Track_Serialize {
+  return {
+    id,
+    kind: "audio",
+    codec: "AC-3",
+    language: "ger",
+    languageIetf: "de",
+    name: null,
+    channels: 6,
+    flags: {
+      default: false,
+      forced: false,
+      enabled: true,
+      hearingImpaired: false,
+      visualImpaired: false,
+      commentary: false,
+      original: false,
+    },
+    cues: null,
+    cuesEstimated: false,
+    number: id + 1,
+    external: null,
+    ...extra,
+  };
+}
+
+function job(state: Job_Serialize["state"], extra: Partial<Job_Serialize> = {}): Job_Serialize {
+  return {
+    id: 7,
+    kind: "audio-align",
+    title: "Line up audio",
+    subject: "/films/a.mkv",
+    track: null,
+    state,
+    progress: null,
+    message: null,
+    error: null,
+    outcome: null,
+    attempts: 1,
+    createdAt: null,
+    updatedAt: null,
+    ...extra,
+  };
+}
+
+function result(extra: Partial<AlignResult_Serialize> = {}): AlignResult_Serialize {
+  return {
+    verdict: "constant",
+    offsetMs: -1250,
+    ratio: 1,
+    frameRates: null,
+    points: [
+      { atMs: 1000, offsetMs: -1250, confidence: 3, used: true },
+      { atMs: 2000, offsetMs: -1250, confidence: 3, used: true },
+      { atMs: 3000, offsetMs: 400, confidence: 1.1, used: false },
+    ],
+    referenceMs: 45_000,
+    otherMs: 46_250,
+    ...extra,
+  };
+}
+
+const names = new Map([
+  ["de", "German"],
+  ["en", "English"],
+]);
+
+describe("dropInto", () => {
+  it("fills the reference first, then the track to add, and replaces that one afterwards", () => {
+    const empty = { reference: null, other: null };
+    const one = dropInto(empty, ["/a.mkv"]);
+    expect(one).toEqual({ reference: "/a.mkv", other: null });
+    const two = dropInto(one, ["/b.ac3"]);
+    expect(two).toEqual({ reference: "/a.mkv", other: "/b.ac3" });
+    expect(dropInto(two, ["/c.mkv"])).toEqual({ reference: "/a.mkv", other: "/c.mkv" });
+  });
+
+  it("fills both slots in order from two files, and ignores an empty drop", () => {
+    const full = { reference: "/a.mkv", other: "/b.ac3" };
+    expect(dropInto(full, ["/x.mkv", "/y.mka", "/z.mkv"])).toEqual({ reference: "/x.mkv", other: "/y.mka" });
+    expect(dropInto(full, [])).toBe(full);
+  });
+
+  it("names the slot the next drop fills", () => {
+    expect(nextDropSlot({ reference: null, other: "/b.ac3" })).toBe("reference");
+    expect(nextDropSlot({ reference: "/a.mkv", other: null })).toBe("other");
+  });
+});
+
+describe("pickFilters", () => {
+  it("offers videos for the reference and videos or audio files for the track to add", () => {
+    expect(pickFilters("reference").map((f) => f.name)).toEqual(["Videos"]);
+    const [both, audio] = pickFilters("other");
+    expect(both.extensions).toContain("mkv");
+    expect(both.extensions).toContain("ac3");
+    // mka is in both lists, once in the combined one.
+    expect(both.extensions.filter((e) => e === "mka")).toHaveLength(1);
+    expect(audio.extensions).toEqual(expect.arrayContaining(["dts", "flac", "eac3", "thd"]));
+  });
+});
+
+describe("tracks", () => {
+  it("labels audio tracks numbered among the audio tracks, with language, codec, channels and name", () => {
+    const tracks = [
+      track(0, { kind: "video", codec: "AVC" }),
+      track(1, { languageIetf: "en", language: "eng", name: "English" }),
+      track(2, { codec: "E-AC-3", channels: 2 }),
+      track(3, { language: null, languageIetf: null, channels: null }),
+    ];
+    expect(trackOptions(tracks, names)).toEqual([
+      { id: 1, label: "1 · English · AC-3 · 5.1 · “English”" },
+      { id: 2, label: "2 · German · E-AC-3 · 2.0" },
+      { id: 3, label: "3 · AC-3" },
+    ]);
+  });
+
+  it("says unusual channel counts as they are", () => {
+    expect(channelsLabel(1)).toBe("1.0");
+    expect(channelsLabel(8)).toBe("7.1");
+    expect(channelsLabel(3)).toBe("3 ch");
+    expect(channelsLabel(null)).toBeNull();
+  });
+
+  it("starts with the default audio track, else the first, and none without audio", () => {
+    const flagged = track(2);
+    flagged.flags = { ...flagged.flags, default: true };
+    expect(preferredTrack([track(0, { kind: "video" }), track(1), flagged])).toBe(2);
+    expect(preferredTrack([track(0, { kind: "video" }), track(1), track(2)])).toBe(1);
+    expect(preferredTrack([track(0, { kind: "video" })])).toBeNull();
+  });
+
+  it("keeps the track chosen for this file while it has it, else falls back to the preferred one", () => {
+    const tracks = [track(0, { kind: "video" }), track(1), track(2)];
+    expect(chosenTrack(tracks, { path: "/a.mkv", id: 2 }, "/a.mkv")).toBe(2);
+    // Another file, or a track it no longer has (or one that is no audio track).
+    expect(chosenTrack(tracks, { path: "/b.mkv", id: 2 }, "/a.mkv")).toBe(1);
+    expect(chosenTrack(tracks, { path: "/a.mkv", id: 5 }, "/a.mkv")).toBe(1);
+    expect(chosenTrack(tracks, { path: "/a.mkv", id: 0 }, "/a.mkv")).toBe(1);
+    expect(chosenTrack(null, { path: "/a.mkv", id: 2 }, "/a.mkv")).toBeNull();
+  });
+
+  it("prefills language (IETF first) and name from the chosen track", () => {
+    expect(defaultsFor(track(1, { name: "Deutsch" }))).toEqual({ language: "de", name: "Deutsch" });
+    expect(defaultsFor(track(1, { languageIetf: null }))).toEqual({ language: "ger", name: "" });
+    expect(defaultsFor(undefined)).toEqual({ language: "", name: "" });
+  });
+});
+
+describe("offset", () => {
+  it("reads whole milliseconds with a sign, also the typographic minus", () => {
+    expect(parseOffset("-1250")).toBe(-1250);
+    expect(parseOffset(" +480 ")).toBe(480);
+    expect(parseOffset("−834")).toBe(-834);
+    expect(parseOffset("0")).toBe(0);
+    expect(parseOffset("-0")).toBe(0);
+  });
+
+  it("refuses anything else", () => {
+    for (const text of ["", "-", "1.5", "12ms", "1e3", "999999999", "36000001"]) expect(parseOffset(text)).toBeNull();
+    expect(parseOffset("36000000")).toBe(36_000_000);
+  });
+
+  it("shows seconds with a sign", () => {
+    expect(formatOffset(-1250)).toBe("−1.250 s");
+    expect(formatOffset(480)).toBe("+0.480 s");
+    expect(formatOffset(0)).toBe("0.000 s");
+  });
+});
+
+describe("jobPhase", () => {
+  it("waits until the job is listed or while it is queued", () => {
+    expect(jobPhase(undefined, "Measuring")).toEqual({ phase: "running", text: "Waiting…", percent: null });
+    expect(jobPhase(job("queued"), "Measuring").phase).toBe("running");
+  });
+
+  it("shows the job's message and percent while it runs", () => {
+    expect(jobPhase(job("running", { message: "Decoding the reference…", progress: 0.404 }), "Measuring")).toEqual({
+      phase: "running",
+      text: "Decoding the reference…",
+      percent: 40,
+    });
+    expect(jobPhase(job("running"), "Measuring").text).toBe("Measuring…");
+  });
+
+  it("says how it ended", () => {
+    expect(jobPhase(job("succeeded", { message: "Saved as a.mkv." }), "Adding the track")).toEqual({
+      phase: "succeeded",
+      text: "Saved as a.mkv.",
+    });
+    expect(jobPhase(job("failed", { error: "no audio" }), "Measuring").text).toBe("Measuring failed: no audio");
+    expect(jobPhase(job("cancelled"), "Measuring").text).toBe("Measuring was cancelled.");
+    expect(jobPhase(job("interrupted"), "Measuring").text).toBe("Measuring stopped when Muxo closed.");
+  });
+
+  it("takes the measurement only from a succeeded alignment", () => {
+    const outcome = { kind: "audioAligned" as const, result: result() };
+    expect(alignResultOf(job("succeeded", { outcome }))?.offsetMs).toBe(-1250);
+    expect(alignResultOf(job("succeeded", { outcome: { kind: "audioMerged", path: "/a.mkv" } }))).toBeNull();
+    expect(alignResultOf(job("running"))).toBeNull();
+    expect(alignResultOf(undefined)).toBeNull();
+  });
+});
+
+describe("resultSummary", () => {
+  it("takes a constant offset into the field", () => {
+    expect(resultSummary(result())).toEqual({
+      tone: "success",
+      title: "Constant offset: −1.250 s",
+      detail: "2 of 3 windows agree",
+      adopt: true,
+    });
+    expect(writeWarning(result())).toBeNull();
+  });
+
+  it("warns about another speed with the frame rates, and does not take its offset", () => {
+    const pal = resultSummary(result({ verdict: "tempo", ratio: 1.0427, frameRates: [25, 23.976023976] }));
+    expect(pal.tone).toBe("warning");
+    expect(pal.title).toBe("Runs at another speed (25 → 23.976 fps)");
+    expect(pal.adopt).toBe(false);
+    expect(resultSummary(result({ verdict: "tempo", ratio: 1.01, frameRates: null })).title).toBe(
+      "Runs at another speed (×1.0100)",
+    );
+    expect(writeWarning(result({ verdict: "tempo" }))).not.toBeNull();
+  });
+
+  it("calls an unsure measurement no offset to go by", () => {
+    const unsure = resultSummary(result({ verdict: "unsure" }));
+    expect(unsure).toMatchObject({ tone: "warning", title: "No reliable offset", adopt: false });
+  });
+});
+
+describe("target", () => {
+  it("names the new file in the output folder, else beside the reference", () => {
+    expect(targetText("newFile", "D:\\Films\\Film (2020).mp4", "E:\\Remux")).toBe(
+      "Writes Film (2020).mkv to E:\\Remux; if that name is taken, Film (2020) (2).mkv and so on.",
+    );
+    expect(targetText("newFile", "/films/Film.mkv", null)).toBe(
+      "Writes Film.mkv to /films (beside the reference; no output folder is set); if that name is taken, Film (2).mkv and so on.",
+    );
+    expect(targetText("replaceSource", "/films/Film.mkv", null)).toBe(
+      "Replaces Film.mkv; the original goes to the Recycle Bin.",
+    );
+    expect(replaceQuestion("C:\\Films\\Film.mkv")).toBe("Replace Film.mkv? The original goes to the Recycle Bin.");
+  });
+
+  it("finds the folder of Windows and Linux paths, keeping a root's separator", () => {
+    expect(folderOf("C:\\Films\\a.mkv")).toBe("C:\\Films");
+    expect(folderOf("C:\\a.mkv")).toBe("C:\\");
+    expect(folderOf("/a.mkv")).toBe("/");
+    expect(folderOf("/films/a.mkv")).toBe("/films");
+  });
+
+  it("replaces only an MKV file", () => {
+    expect(replaceBlocker("/films/a.MKV")).toBeNull();
+    expect(replaceBlocker("/films/a.mp4")).not.toBeNull();
+    expect(replaceBlocker(null)).toBeNull();
+  });
+});
+
+describe("blockers", () => {
+  const ready = { reference: "/a.mkv", referenceTrack: 1, other: "/b.ac3", otherTrack: 0, measuring: false };
+
+  it("lets measuring start only with both tracks chosen and nothing measuring", () => {
+    expect(measureBlocker(ready)).toBeNull();
+    expect(measureBlocker({ ...ready, reference: null })).toBe("Choose the reference file first");
+    expect(measureBlocker({ ...ready, referenceTrack: null })).toBe("Choose an audio track of the reference");
+    expect(measureBlocker({ ...ready, otherTrack: null })).toBe("Choose the audio track to add");
+    expect(measureBlocker({ ...ready, measuring: true })).toBe("The offset is being measured");
+  });
+
+  it("lets writing start without a measurement, but with a valid offset", () => {
+    const write = { reference: "/a.mkv", other: "/b.ac3", otherTrack: 0, offset: 0, writing: false };
+    expect(writeBlocker(write)).toBeNull();
+    expect(writeBlocker({ ...write, offset: null })).toMatch(/milliseconds/);
+    expect(writeBlocker({ ...write, other: null })).toBe("Choose the track to add first");
+    expect(writeBlocker({ ...write, writing: true })).toBe("The track is being added");
+  });
+
+  it("sends an empty language or name as the track's own", () => {
+    expect(keptIfEmpty("  ")).toBeNull();
+    expect(keptIfEmpty(" de ")).toBe("de");
+  });
+});

@@ -1,0 +1,513 @@
+import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { AudioWaveform, CircleAlert, CircleCheck, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
+import { commands, type Job_Serialize, type MergeTarget, type Track_Serialize } from "@/bindings";
+import { BackButton, type BackTarget } from "@/components/back-button";
+import { useLanguageNames } from "@/components/original-language-picker";
+import { FIELD, SegmentedControl, SettingRow, SettingsSection, Switch } from "@/components/settings/settings-form";
+import { Button } from "@/components/ui/button";
+import {
+  alignResultOf,
+  chosenTrack,
+  defaultsFor,
+  dropInto,
+  formatOffset,
+  jobPhase,
+  keptIfEmpty,
+  measureBlocker,
+  nextDropSlot,
+  parseOffset,
+  pickFilters,
+  replaceBlocker,
+  replaceQuestion,
+  resultSummary,
+  targetText,
+  trackOptions,
+  writeBlocker,
+  writeWarning,
+  type JobPhase,
+  type Slot,
+  type Slots,
+} from "@/lib/audio-sync";
+import { messageOf, unwrap } from "@/lib/backend";
+import { cn } from "@/lib/utils";
+import { FileSlot } from "./file-slot";
+
+type Loaded = { path: string; seq: number; tracks: Track_Serialize[] | null; error: string | null };
+
+/**
+ * The tracks of `path`, read by the backend; again when `seq` changes (after the file was
+ * replaced). Only the answer for the current path and `seq` counts.
+ */
+function useAudioTracks(path: string | null, seq: number) {
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  useEffect(() => {
+    if (path === null) return;
+    let current = true;
+    unwrap(() => commands.audioTracks(path), "The tracks could not be read")
+      .then((tracks) => current && setLoaded({ path, seq, tracks, error: null }))
+      .catch((e: unknown) => current && setLoaded({ path, seq, tracks: null, error: messageOf(e) }));
+    return () => {
+      current = false;
+    };
+  }, [path, seq]);
+  const fresh = loaded !== null && loaded.path === path && loaded.seq === seq ? loaded : null;
+  return { loading: path !== null && fresh === null, tracks: fresh?.tracks ?? null, error: fresh?.error ?? null };
+}
+
+/**
+ * The tab's job `id` from the backend's list. An ended one stays known here, since the backend
+ * keeps only the newest jobs and may drop it from the list later.
+ */
+function useOwnJob(jobs: readonly Job_Serialize[], id: number | null): Job_Serialize | undefined {
+  const [ended, setEnded] = useState<Job_Serialize | null>(null);
+  const listed = id === null ? undefined : jobs.find((j) => j.id === id);
+  const over = listed !== undefined && listed.state !== "queued" && listed.state !== "running";
+  if (over && (ended?.id !== listed.id || ended.state !== listed.state)) setEnded(listed);
+  return listed ?? (ended !== null && ended.id === id ? ended : undefined);
+}
+
+/** The line beside a button while its job runs or once it ended. */
+function JobLine({ phase, onCancel }: { phase: JobPhase; onCancel: () => void }) {
+  if (phase.phase === "running") {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <span role="status" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+          <span className="truncate">{phase.text}</span>
+          {phase.percent !== null && <span className="tabular-nums">{phase.percent} %</span>}
+        </span>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
+          <X aria-hidden />
+          Cancel
+        </Button>
+      </span>
+    );
+  }
+  const ok = phase.phase === "succeeded";
+  const Icon = ok ? CircleCheck : CircleAlert;
+  return (
+    <span
+      role={ok ? "status" : "alert"}
+      className={cn("flex min-w-0 items-start gap-1.5 text-xs", ok ? "text-success" : "text-destructive")}
+    >
+      <Icon className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="select-text">{phase.text}</span>
+    </span>
+  );
+}
+
+/** A message under a row: why a button is off, or what went wrong starting it. */
+function Note({ text, tone }: { text: string; tone: "muted" | "warning" | "error" }) {
+  const Icon = tone === "error" ? CircleAlert : TriangleAlert;
+  return (
+    <p
+      role={tone === "error" ? "alert" : undefined}
+      className={cn(
+        "flex items-start gap-1.5 text-xs",
+        tone === "muted" && "text-muted-foreground",
+        tone === "warning" && "text-warning",
+        tone === "error" && "text-destructive",
+      )}
+    >
+      {tone !== "muted" && <Icon className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />}
+      <span className="select-text">{text}</span>
+    </p>
+  );
+}
+
+/**
+ * The "Audio sync" tab (D141, D142): a reference file and its audio track, a second track from
+ * another video or a bare audio file, the measured offset, and adding the track moved by it, as a
+ * new file or in place of the reference. Measuring and writing run as jobs in the backend; their
+ * progress stands beside the buttons, since the bottom bar shows only on Main.
+ *
+ * `dropped`: files dropped on the window while the tab is shown, counted so a repeat counts too.
+ * Hidden, not unmounted, outside its tab: files, measurement and fields stay.
+ */
+export function AudioSyncTab({
+  active,
+  jobs,
+  outputDir,
+  dropped,
+  back,
+}: {
+  active: boolean;
+  jobs: readonly Job_Serialize[];
+  /** The output folder of the settings; `null`: beside the reference. */
+  outputDir: string | null;
+  dropped: { paths: string[]; seq: number } | null;
+  back: BackTarget | null;
+}) {
+  const { names } = useLanguageNames();
+  const [slots, setSlots] = useState<Slots>({ reference: null, other: null });
+  const [referenceChoice, setReferenceChoice] = useState<{ path: string; id: number } | null>(null);
+  const [otherChoice, setOtherChoice] = useState<{ path: string; id: number } | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  /** The measurement started, and the files and tracks it is for. */
+  const [align, setAlign] = useState<{ id: number; key: string } | null>(null);
+  const [alignError, setAlignError] = useState<string | null>(null);
+  const [merge, setMerge] = useState<{ id: number; target: MergeTarget } | null>(null);
+  const [mergeError, setMergeError] = useState<string | null>(null);
+  /** As typed; `edited` once changed by hand, so a measurement no longer fills it. */
+  const [offset, setOffset] = useState({ text: "0", edited: false });
+  /** Language and name as typed, for the track they were typed for. */
+  const [fields, setFields] = useState<{ key: string; language: string; name: string } | null>(null);
+  const [makeDefault, setMakeDefault] = useState(true);
+  const [target, setTarget] = useState<MergeTarget>("newFile");
+  const [asking, setAsking] = useState(false);
+  const [handledDrop, setHandledDrop] = useState<number | null>(null);
+
+  const mergeJob = useOwnJob(jobs, merge?.id ?? null);
+  const mergePhase = merge === null ? null : jobPhase(mergeJob, "Adding the track");
+  // After "Replace source" the reference has one track more: read it anew.
+  const referenceSeq = merge?.target === "replaceSource" && mergeJob?.state === "succeeded" ? merge.id : 0;
+  const reference = useAudioTracks(slots.reference, referenceSeq);
+  const other = useAudioTracks(slots.other, 0);
+  const referenceTrack = chosenTrack(reference.tracks, referenceChoice, slots.reference);
+  const otherTrack = chosenTrack(other.tracks, otherChoice, slots.other);
+
+  // The measurement counts only for the files and tracks it was made for.
+  const alignKey =
+    slots.reference !== null && referenceTrack !== null && slots.other !== null && otherTrack !== null
+      ? JSON.stringify([slots.reference, referenceTrack, slots.other, otherTrack])
+      : null;
+  const anyAlignJob = useOwnJob(jobs, align?.id ?? null);
+  const alignJob = align !== null && align.key === alignKey ? anyAlignJob : undefined;
+  const alignPhase = align !== null && align.key === alignKey ? jobPhase(alignJob, "Measuring") : null;
+  const result = alignResultOf(alignJob);
+  const summary = result === null ? null : resultSummary(result);
+  const measured = result !== null && summary?.adopt ? result.offsetMs : null;
+
+  const offsetShown = !offset.edited && measured !== null ? String(measured) : offset.text;
+  const offsetMs = parseOffset(offsetShown);
+  const typeOffset = (text: string) => setOffset({ text, edited: true });
+  const nudge = (step: number) => typeOffset(String((offsetMs ?? 0) + step));
+
+  const otherKey = slots.other !== null && otherTrack !== null ? JSON.stringify([slots.other, otherTrack]) : "";
+  const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
+  const language = fields?.key === otherKey ? fields.language : defaults.language;
+  const name = fields?.key === otherKey ? fields.name : defaults.name;
+  const typeField = (change: { language?: string; name?: string }) =>
+    setFields({ key: otherKey, language, name, ...change });
+
+  const notReplaceable = replaceBlocker(slots.reference);
+  const shownTarget: MergeTarget = notReplaceable === null ? target : "newFile";
+  const measuring = alignPhase?.phase === "running";
+  const writing = mergePhase?.phase === "running";
+  // A drop while the tab is shown fills the next slot (D142); while a track is added the files
+  // stay, as "Choose…" is off then.
+  if (dropped !== null && dropped.seq !== handledDrop) {
+    setHandledDrop(dropped.seq);
+    if (!writing) {
+      setSlots(dropInto(slots, dropped.paths));
+      setAlignError(null);
+    }
+  }
+  const measureOff = measureBlocker({
+    reference: slots.reference,
+    referenceTrack,
+    other: slots.other,
+    otherTrack,
+    measuring,
+  });
+  const writeOff = writeBlocker({
+    reference: slots.reference,
+    other: slots.other,
+    otherTrack,
+    offset: offsetMs,
+    writing,
+  });
+
+  async function pick(slot: Slot) {
+    setPickError(null);
+    let selected: string | string[] | null;
+    try {
+      selected = await open({
+        multiple: false,
+        directory: false,
+        title: slot === "reference" ? "Choose the reference" : "Choose the track to add",
+        filters: pickFilters(slot),
+      });
+    } catch (e: unknown) {
+      setPickError(`The dialog could not be opened: ${messageOf(e)}`);
+      return;
+    }
+    if (typeof selected !== "string") return;
+    setSlots((before) => ({ ...before, [slot]: selected }));
+    setAlignError(null);
+  }
+
+  function cancel(id: number, show: (message: string) => void) {
+    unwrap(() => commands.cancelJob(id), "Cancelling was not sent").catch((e: unknown) => show(messageOf(e)));
+  }
+
+  async function measure() {
+    if (alignKey === null || slots.reference === null || referenceTrack === null || slots.other === null || otherTrack === null)
+      return;
+    setAlignError(null);
+    // A measurement still running for files chosen before is no longer wanted.
+    if (align !== null && (anyAlignJob?.state === "queued" || anyAlignJob?.state === "running")) cancel(align.id, setAlignError);
+    const [ref, refTrack, add, addTrack] = [slots.reference, referenceTrack, slots.other, otherTrack];
+    try {
+      const id = await unwrap(
+        () => commands.startAudioAlign(ref, refTrack, add, addTrack),
+        "Measuring could not start",
+      );
+      setAlign({ id, key: alignKey });
+    } catch (e: unknown) {
+      setAlignError(messageOf(e));
+    }
+  }
+
+  async function add() {
+    if (writeOff !== null || slots.reference === null || slots.other === null || otherTrack === null || offsetMs === null)
+      return;
+    setMergeError(null);
+    const request = {
+      reference: slots.reference,
+      other: slots.other,
+      otherTrack,
+      offsetMs,
+      language: keptIfEmpty(language),
+      name: keptIfEmpty(name),
+      makeDefault,
+      target: shownTarget,
+    };
+    try {
+      const id = await unwrap(() => commands.startAudioMerge(request), "Adding the track could not start");
+      setMerge({ id, target: request.target });
+    } catch (e: unknown) {
+      setMergeError(messageOf(e));
+    }
+  }
+
+  // The question stands only while the reference can still be replaced.
+  const askingNow = asking && shownTarget === "replaceSource";
+  const next = nextDropSlot(slots);
+  const question = slots.reference === null ? "" : replaceQuestion(slots.reference);
+  const warning = writeWarning(result);
+
+  return (
+    <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable]", !active && "hidden")}>
+      <div className="flex max-w-[52rem] flex-col gap-5">
+        <header className="flex flex-col gap-1">
+          <div className="flex items-start gap-3">
+            <h2 className="min-w-0 flex-1 truncate text-xl font-bold">Audio sync</h2>
+            {back !== null && <BackButton back={back} />}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Line up an audio track from another release with a video, then add it moved by the offset. Drop files on
+            the window or choose them.
+          </p>
+          {pickError !== null && <Note text={pickError} tone="error" />}
+        </header>
+
+        <FileSlot
+          title="Reference"
+          empty="Drop a video here, or choose one. Its audio track is the one to line up with."
+          path={slots.reference}
+          loading={reference.loading}
+          error={reference.error}
+          options={reference.tracks === null ? [] : trackOptions(reference.tracks, names)}
+          track={referenceTrack}
+          next={next === "reference"}
+          disabled={writing}
+          onPick={() => void pick("reference")}
+          onTrack={(id) => slots.reference !== null && setReferenceChoice({ path: slots.reference, id })}
+        />
+        <FileSlot
+          title="Track to add"
+          empty="A video with the track, or a bare audio file (AC-3, DTS, FLAC, …)."
+          path={slots.other}
+          loading={other.loading}
+          error={other.error}
+          options={other.tracks === null ? [] : trackOptions(other.tracks, names)}
+          track={otherTrack}
+          next={next === "other"}
+          disabled={writing}
+          onPick={() => void pick("other")}
+          onTrack={(id) => slots.other !== null && setOtherChoice({ path: slots.other, id })}
+        />
+
+        <div className="flex flex-col gap-1.5">
+          <div className="flex min-h-8 flex-wrap items-center gap-3">
+            <Button size="sm" disabled={measureOff !== null} onClick={() => void measure()}>
+              <AudioWaveform aria-hidden />
+              {alignPhase !== null && alignPhase.phase !== "running" ? "Measure again" : "Measure offset"}
+            </Button>
+            {alignPhase !== null && alignPhase.phase !== "succeeded" && (
+              <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, setAlignError)} />
+            )}
+          </div>
+          {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
+          {alignError !== null && <Note text={alignError} tone="error" />}
+        </div>
+
+        {result !== null && summary !== null && (
+          <SettingsSection title="Result">
+            <div className="flex items-start gap-2.5 py-3">
+              {summary.tone === "success" ? (
+                <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+              ) : (
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+              )}
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className={cn("text-sm font-semibold", summary.tone === "success" ? "text-success" : "text-warning")}>
+                  {summary.title}
+                </span>
+                <span className="text-xs text-muted-foreground">{summary.detail}</span>
+              </div>
+            </div>
+          </SettingsSection>
+        )}
+
+        <SettingsSection title="New track">
+          <SettingRow
+            name="Offset"
+            stacked
+            hint="In milliseconds. Positive delays the added track; negative starts it earlier and cuts off what would come before the start."
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="Offset in milliseconds"
+                aria-invalid={offsetMs === null || undefined}
+                className={cn(FIELD, "w-28 text-right tabular-nums", offsetMs === null && "border-destructive")}
+                disabled={writing}
+                value={offsetShown}
+                onChange={(event) => typeOffset(event.target.value)}
+              />
+              <span className="mr-2 text-xs text-muted-foreground">ms</span>
+              {[-100, -10, 10, 100].map((step) => (
+                <Button
+                  key={step}
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs tabular-nums"
+                  disabled={writing}
+                  aria-label={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`}
+                  onClick={() => nudge(step)}
+                >
+                  {step > 0 ? `+${step}` : `−${Math.abs(step)}`}
+                </Button>
+              ))}
+              {measured !== null && offsetMs !== measured && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  disabled={writing}
+                  onClick={() => setOffset({ text: String(measured), edited: false })}
+                >
+                  Use measured ({formatOffset(measured)})
+                </Button>
+              )}
+            </div>
+            {offsetMs === null && <Note text="Enter whole milliseconds, e.g. -1250 or 480." tone="error" />}
+          </SettingRow>
+          <SettingRow name="Language" hint="Empty keeps the track's own.">
+            <input
+              type="text"
+              spellCheck={false}
+              aria-label="Language of the new track"
+              placeholder="de, en, pt-BR"
+              maxLength={35}
+              className={cn(FIELD, "w-32 font-mono")}
+              disabled={writing}
+              value={language}
+              onChange={(event) => typeField({ language: event.target.value })}
+            />
+          </SettingRow>
+          <SettingRow name="Name" hint="Empty keeps the track's own.">
+            <input
+              type="text"
+              aria-label="Name of the new track"
+              maxLength={200}
+              className={cn(FIELD, "w-64")}
+              disabled={writing}
+              value={name}
+              onChange={(event) => typeField({ name: event.target.value })}
+            />
+          </SettingRow>
+          <SettingRow name="Default track" hint="The reference's other audio tracks lose the flag.">
+            <Switch checked={makeDefault} label="Make it the default audio track" disabled={writing} onChange={setMakeDefault} />
+          </SettingRow>
+          <SettingRow
+            name="Save as"
+            stacked
+            hint={slots.reference === null ? "Choose the reference first." : targetText(shownTarget, slots.reference, outputDir)}
+          >
+            <SegmentedControl
+              label="Save as"
+              value={shownTarget}
+              disabled={writing}
+              options={[
+                { value: "newFile", label: "New file" },
+                {
+                  value: "replaceSource",
+                  label: "Replace source",
+                  disabled: notReplaceable !== null,
+                  title: notReplaceable ?? undefined,
+                },
+              ]}
+              onChange={(value) => {
+                setTarget(value);
+                setAsking(false);
+              }}
+            />
+          </SettingRow>
+        </SettingsSection>
+
+        <div className="flex flex-col gap-1.5 pb-4">
+          <div className="flex min-h-8 flex-wrap items-center gap-3">
+            {askingNow ? (
+              <span
+                role="group"
+                aria-label={question}
+                className="flex shrink-0 items-center gap-2"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.stopPropagation();
+                    setAsking(false);
+                  }
+                }}
+              >
+                <span className="text-xs text-muted-foreground">{question}</span>
+                <Button
+                  size="sm"
+                  autoFocus
+                  onClick={() => {
+                    setAsking(false);
+                    void add();
+                  }}
+                >
+                  Replace
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+                  Cancel
+                </Button>
+              </span>
+            ) : (
+              <Button
+                size="sm"
+                disabled={writeOff !== null}
+                onClick={() => (shownTarget === "replaceSource" ? setAsking(true) : void add())}
+              >
+                <Plus aria-hidden />
+                Add track
+              </Button>
+            )}
+            {mergePhase !== null && (
+              <JobLine phase={mergePhase} onCancel={() => merge !== null && cancel(merge.id, setMergeError)} />
+            )}
+          </div>
+          {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}
+          {warning !== null && <Note text={warning} tone="warning" />}
+          {mergeError !== null && <Note text={mergeError} tone="error" />}
+        </div>
+      </div>
+    </div>
+  );
+}

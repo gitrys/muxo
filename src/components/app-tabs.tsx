@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
-export type AppTab = "main" | "subtitles" | "online" | "settings";
+export type AppTab = "main" | "subtitles" | "online" | "audio" | "settings";
 
 // In the order of the old app.
 const TABS: { id: AppTab; label: string }[] = [
@@ -10,6 +10,8 @@ const TABS: { id: AppTab; label: string }[] = [
   { id: "subtitles", label: "Subtitles" },
   // Searching and downloading subtitles on SubDL (D71).
   { id: "online", label: "Online subtitles" },
+  // Lining up a second audio track with a reference and adding it (D141, D142).
+  { id: "audio", label: "Audio sync" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -23,7 +25,7 @@ export function tabId(tab: AppTab): string {
 /**
  * The app's main tabs (style guide "Haupt-Tabs", as in the old app): Main with the file list and
  * the track table, Subtitles with the added subtitles (D74), Online subtitles from SubDL (D71),
- * Settings full width. ← / → move between tabs, the active one is the only tab stop.
+ * Audio sync (D142), Settings full width. ← / → move between tabs, the active one is the only tab stop.
  * `settingsChanged` marks unsaved rules on the Settings tab.
  */
 export function AppTabs({

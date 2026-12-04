@@ -84,9 +84,9 @@
 - [ ] Eigene mpv-Steuerleiste im Editor statt mpvs eigener (Wunsch des Nutzers; Mockup „MpvBar“, D109-Nachtrag): Backend beobachtet Zeit, Pause und Länge über eine dauerhafte IPC-Verbindung und meldet sie per Event; Leiste mit Play/Pause, Suchleiste, Zeit
 - [x] Erstes Release 0.1.0 für Windows (portables ZIP), `CHANGELOG.md` und Ablauf in `docs/releasing.md`
 - [ ] Changelog ab 0.2.0 aus den Commit-Nachrichten erzeugen (`git-cliff`), nicht von Hand pflegen
-- [ ] Audio Sync (Wunsch des Nutzers, D141): zweite Tonspur messen, ausrichten und einmuxen
+- [ ] Audio Sync (Wunsch des Nutzers, D141, D142): zweite Tonspur messen, ausrichten und einmuxen
   - [x] Plan 1: Backend (Messen mit Tempo-Erkennung, Schreiben als neue Datei oder Ersatz, Jobs, Commands)
-  - [ ] Plan 2: Tab „Audio Sync“, Grundform (Dateien und Spuren wählen, Messen, Ergebnis, Versatz-Feld, Sprache/Name/Standard, Ziel, Schreiben)
+  - [x] Plan 2: Tab „Audio Sync“, Grundform (Dateien und Spuren wählen, Messen, Ergebnis, Versatz-Feld, Sprache/Name/Standard, Ziel, Schreiben)
   - [ ] Plan 3: Ansichten (Spektrogramm/Wellenform, markierte Ereignisse, Verschieben mit der Maus, Versatz-Diagramm)
   - [ ] Plan 4: Anhören über mpv (Prüfstellen mit Bild, links/rechts, A/B)
   - [ ] Plan 5: Stretching (Resampling oder Rubber Band, Neukodieren, Zielformat)

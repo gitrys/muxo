@@ -14,8 +14,8 @@ export type OpenDialog = { kind: "language"; paths: string[] } | { kind: "sync";
 
 /**
  * A place in the app. `anchor` is the section a link opens (framed for a moment); `track` the row
- * shown and framed in the track table, open or not. The Subtitles and Online subtitles tabs keep
- * their own state, so the tab alone is the place (D80 addendum).
+ * shown and framed in the track table, open or not. The Subtitles, Online subtitles and Audio sync
+ * tabs keep their own state, so the tab alone is the place (D80 addendum).
  */
 export type Place =
   | {
@@ -30,6 +30,7 @@ export type Place =
   | { tab: "main"; view: "tools"; anchor: string | null }
   | { tab: "subtitles" }
   | { tab: "online" }
+  | { tab: "audio" }
   | { tab: "settings"; page: SettingsPage; anchor: string | null };
 
 export type NavHistory = { back: Place[]; forward: Place[] };
@@ -48,7 +49,7 @@ export function placeHere(
   selectedGroup: string | null = null,
 ): Place {
   if (tab === "settings") return { tab: "settings", page: settingsPage, anchor: null };
-  if (tab === "subtitles" || tab === "online") return { tab };
+  if (tab === "subtitles" || tab === "online" || tab === "audio") return { tab };
   if (view === "tools") return { tab: "main", view: "tools", anchor: null };
   return { tab: "main", view: "files", path: selectedPath, track: null, dialog: null, group: selectedGroup };
 }
@@ -92,6 +93,7 @@ export function placeName(
   if (place.tab === "settings") return "Settings";
   if (place.tab === "subtitles") return "Subtitles";
   if (place.tab === "online") return "Online subtitles";
+  if (place.tab === "audio") return "Audio sync";
   if (place.view === "tools") return "Tools";
   const group = place.group !== null ? groupName(place.group) : null;
   return group ?? (place.path !== null ? fileName(place.path) : null) ?? "Main";
