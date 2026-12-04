@@ -252,7 +252,7 @@ pub struct LanguageCorrection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleDuplicates {
-    /// Words in a title that mark subtitles made for a dub.
+    /// Words in a title that remove a subtitle ("Remove by title"), e.g. ones made for a dub.
     pub dub_keywords: Vec<String>,
     /// The subtitle formats (D45, gitrys/muxo#26), best first: mkvmerge's codec name → the format
     /// the track table shows. Of kept subtitles with the same name and language only the one in
@@ -679,8 +679,10 @@ impl RuleSet {
         }
 
         let duplicates = &mut self.subtitle_duplicates;
-        duplicates.dub_keywords =
-            checked_words(std::mem::take(&mut duplicates.dub_keywords), "Dub keywords")?;
+        duplicates.dub_keywords = checked_words(
+            std::mem::take(&mut duplicates.dub_keywords),
+            "Words that remove a subtitle",
+        )?;
         checked_codec_pairs(&mut duplicates.formats, "Subtitle formats", "format")?;
 
         let naming = &mut self.naming;
@@ -1621,7 +1623,7 @@ mod tests {
         let empty = refused(&|r| r.keywords.forced.push("  ".to_owned()));
         assert!(empty.starts_with("Forced keywords:"), "{empty}");
         let dub = refused(&|r| r.subtitle_duplicates.dub_keywords.push(String::new()));
-        assert!(dub.starts_with("Dub keywords:"), "{dub}");
+        assert!(dub.starts_with("Words that remove a subtitle:"), "{dub}");
         let none = refused(&|r| r.language_corrections[1].keywords.clear());
         assert!(none.starts_with("Language correction 2 (de)"), "{none}");
         let code = refused(&|r| r.language_corrections[2].language = LanguageTag::canonical("x1"));

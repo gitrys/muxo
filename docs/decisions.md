@@ -395,6 +395,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - mkvmerge meldet ASS und SSA beide als „SubStationAlpha“; Muxo zählt beide als ASS. Getrennt ginge es nur mit der Codec-ID in der Analyse.
   - Zwei verschiedene Untertitel gleicher Sprache und Art (z. B. zwei deutsche Full-SRT aus verschiedenen Quellen) heißen nach den Vorlagen gleich, also bleibt nur der erste – wie in der alten App. Wer beide will, behält den zweiten von Hand.
   - „HDMV PGS“ und „VobSub“ als mkvmerge-Namen sind nicht mit Testdateien belegt (PGS lässt sich nicht synthetisch erzeugen).
+- **Nachtrag 2026-12-04 (Dub-Filter allgemein benannt, Wunsch des Nutzers):** Die Regel tut nichts Dub-Spezifisches, sie entfernt Untertitel mit einem Wort aus der Liste im Titel. Deshalb heißt der Abschnitt jetzt „Remove by title“, die Zeile „Words that remove a subtitle“ (nicht nur „Keywords“, das gibt es schon auf „Subtitle kinds“), die Seite „Subtitle removal“ statt „Duplicates and dubs“; der Hinweis nennt Dub-Untertitel als Beispiel. Die Begründung in der Spurtabelle lautet nur noch „Removed: title contains "…"“, die Meldung beim Speichern „Words that remove a subtitle: …“. Interne Namen (`dubKeywords`, `ReasonSource::DubSubtitles`, Sprungziel `dub-subtitles`) bleiben, damit gespeicherte Regeln ohne Migration gelten.
 
 ## D26 – Regeln speichern und bearbeiten (MVP 3d-1)
 

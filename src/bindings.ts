@@ -2804,7 +2804,7 @@ export type ReasonSource =
 { kind: "forcedByCues" } | 
 /**  A word in the title names the language (D25). */
 { kind: "languageCorrection" } | 
-/**  Subtitles for a dub are removed (D25). */
+/**  Subtitles with a word from "Remove by title" in the title are removed (D25). */
 { kind: "dubSubtitles" } | 
 /**  Of subtitles alike, the preferred format stays (D25). */
 { kind: "subtitleFormats" } | 
@@ -3524,7 +3524,7 @@ export type SubtitleCondition = {
 
 /**  Subtitles the rules remove besides those no slot takes (D25). */
 export type SubtitleDuplicates = {
-	/**  Words in a title that mark subtitles made for a dub. */
+	/**  Words in a title that remove a subtitle ("Remove by title"), e.g. ones made for a dub. */
 	dubKeywords: string[],
 	/**
 	 *  The subtitle formats (D45, gitrys/muxo#26), best first: mkvmerge's codec name → the format

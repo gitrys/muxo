@@ -292,9 +292,9 @@ export const RULE_PAGES: { id: RulePage; title: string; description: string }[] 
   },
   {
     id: "duplicates",
-    title: "Duplicates and dubs",
+    title: "Subtitle removal",
     description:
-      "Subtitles the rules remove besides those no slot takes: subtitles made for a dub, and the same subtitle in a worse format.",
+      "Subtitles the rules remove besides those no slot takes: subtitles with certain words in the title, and the same subtitle in a worse format.",
   },
   {
     id: "track-names",

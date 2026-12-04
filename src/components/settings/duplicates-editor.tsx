@@ -9,7 +9,7 @@ import { PairTable, textFrom } from "./pair-table";
 import { SeenWithoutName } from "./seen-without-name";
 import { SettingRow, SettingsSection } from "./settings-form";
 
-/** Dub keywords (D25) and the subtitle formats, best first (D45), for duplicate subtitles. */
+/** Words that remove a subtitle (D25) and the subtitle formats, best first (D45), for duplicate subtitles. */
 export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesEditorProps) {
   const duplicates = rules.subtitleDuplicates;
   // Subtitle codecs seen in analysed files, for "Seen without a name" (D46).
@@ -24,15 +24,15 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection id="dub-subtitles" title="Subtitles for a dub" disabled={disabled} onReset={resetOf("dubKeywords")}>
+      <SettingsSection id="dub-subtitles" title="Remove by title" disabled={disabled} onReset={resetOf("dubKeywords")}>
         <SettingRow
-          name="Dub keywords"
-          hint="Subtitles with one of these words in the title (as a whole word, ignoring case) are removed, unless you keep them by hand."
+          name="Words that remove a subtitle"
+          hint="Subtitles with one of these words in the title (as a whole word, ignoring case) are removed, unless you keep them by hand. E.g. subtitles made for a dub (“dubbed”), which follow the dubbed audio instead of translating the original."
           stacked
         >
           <ChipList
             values={duplicates.dubKeywords}
-            label="dub keywords"
+            label="words that remove a subtitle"
             placeholder="Add, e.g. dubbed"
             emptyText="No keywords: no subtitle is removed for this"
             disabled={disabled}

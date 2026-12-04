@@ -15,7 +15,7 @@ const SECTIONS: Record<Exclude<ReasonSource["kind"], "profile" | "originalLangua
   subtitleKeywords: ["subtitle-kinds", "subtitle-keywords", "Keywords in the title"],
   forcedByCues: ["subtitle-kinds", "forced-by-cues", "Forced by cue count"],
   languageCorrection: ["language-correction", "language-corrections", "Rules, first match wins"],
-  dubSubtitles: ["duplicates", "dub-subtitles", "Subtitles for a dub"],
+  dubSubtitles: ["duplicates", "dub-subtitles", "Remove by title"],
   subtitleFormats: ["duplicates", "subtitle-formats", "Subtitle formats"],
   videoName: ["track-names", "video-name", "Video track"],
   audioNames: ["track-names", "audio-names", "Audio tracks"],

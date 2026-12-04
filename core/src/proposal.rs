@@ -36,7 +36,7 @@ pub enum ReasonSource {
     ForcedByCues,
     /// A word in the title names the language (D25).
     LanguageCorrection,
-    /// Subtitles for a dub are removed (D25).
+    /// Subtitles with a word from "Remove by title" in the title are removed (D25).
     DubSubtitles,
     /// Of subtitles alike, the preferred format stays (D25).
     SubtitleFormats,
@@ -1719,7 +1719,7 @@ fn decide_keep(
                     return Keep::rule(
                         false,
                         Why::new(
-                            format!("Removed: title contains \"{k}\" (subtitles for a dub)"),
+                            format!("Removed: title contains \"{k}\""),
                             ReasonSource::DubSubtitles,
                         ),
                     );
@@ -3545,10 +3545,7 @@ mod tests {
     fn subtitles_for_a_dub_are_removed_unless_kept_by_hand() {
         let tracks = [video(), audio(1, "de"), sub(2, "de", "Deutsch (Dubbed)")];
         let p = propose_default(&tracks);
-        assert_eq!(
-            get(&p, 2).keep_reason,
-            "Removed: title contains \"dubbed\" (subtitles for a dub)"
-        );
+        assert_eq!(get(&p, 2).keep_reason, "Removed: title contains \"dubbed\"");
         let p = propose_edited(&tracks, &[(2, TrackChange::Keep(Some(true)))]);
         assert!(get(&p, 2).keep);
     }
