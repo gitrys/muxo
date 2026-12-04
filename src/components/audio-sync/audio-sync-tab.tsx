@@ -75,7 +75,10 @@ function JobLine({ phase, onCancel }: { phase: JobPhase; onCancel: () => void })
         <span role="status" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
           <span className="truncate">{phase.text}</span>
-          {phase.percent !== null && <span className="tabular-nums">{phase.percent} %</span>}
+          {/* The long message is cut short; the percent stays whole beside it. */}
+          {phase.percent !== null && (
+            <span className="shrink-0 whitespace-nowrap tabular-nums">{phase.percent} %</span>
+          )}
         </span>
         <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
           <X aria-hidden />

@@ -87,15 +87,52 @@ pub fn original_path(reference: &Path, tag: &str) -> PathBuf {
     reference.with_file_name(format!("{stem}.muxo-{tag}.original.mkv"))
 }
 
+/// Where the new track goes among the reference's tracks: after its last audio track, else after
+/// its last video track, else first. mkvmerge on its own puts it there too, before the
+/// subtitles, but `--track-order` sets it, so the check of the written file knows where to look
+/// (D142 addendum).
+pub fn new_track_place(reference_tracks: &[Track]) -> usize {
+    let after = |kind: TrackKind| {
+        reference_tracks
+            .iter()
+            .rposition(|t| t.kind == kind)
+            .map(|i| i + 1)
+    };
+    after(TrackKind::Audio)
+        .or_else(|| after(TrackKind::Video))
+        .unwrap_or(0)
+}
+
+/// `--track-order`'s value: the reference's tracks (file 0) in their order, `other_track` (file 1)
+/// at [`new_track_place`].
+fn track_order(reference_tracks: &[Track], other_track: u32) -> String {
+    let mut order: Vec<String> = reference_tracks
+        .iter()
+        .map(|t| format!("0:{}", t.id))
+        .collect();
+    order.insert(
+        new_track_place(reference_tracks),
+        format!("1:{other_track}"),
+    );
+    order.join(",")
+}
+
 /// mkvmerge's arguments: everything of the reference as it is, then only `other_track` of the
-/// other file, moved, with its language, name and default flag.
+/// other file, moved, with its language, name and default flag, after the reference's audio
+/// tracks.
 pub fn arguments(
     request: &MergeRequest,
     language: Option<&LanguageTag>,
     reference_tracks: &[Track],
     output: &Path,
 ) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec!["--gui-mode".into(), "-o".into(), output.into()];
+    let mut args: Vec<OsString> = vec![
+        "--gui-mode".into(),
+        "-o".into(),
+        output.into(),
+        "--track-order".into(),
+        track_order(reference_tracks, request.other_track).into(),
+    ];
     if request.make_default {
         for track in reference_tracks
             .iter()
@@ -137,8 +174,8 @@ pub fn arguments(
     args
 }
 
-/// Why the written file is not what was asked for; `None` when it is: the reference's tracks
-/// and, last, the new audio track with its language and name.
+/// Why the written file is not what was asked for; `None` when it is: the reference's tracks in
+/// their order, with the new audio track and its language and name at [`new_track_place`].
 pub fn check_written(
     request: &MergeRequest,
     language: Option<&LanguageTag>,
@@ -152,14 +189,18 @@ pub fn check_written(
             reference_tracks.len() + 1
         ));
     }
+    let place = new_track_place(reference_tracks);
+    let (before, rest) = written.split_at(place);
+    let Some((added, after)) = rest.split_first() else {
+        return Some("the added track is missing".to_owned());
+    };
     let kinds_kept = reference_tracks
         .iter()
-        .zip(written)
-        .all(|(before, after)| before.kind == after.kind && before.codec == after.codec);
+        .zip(before.iter().chain(after))
+        .all(|(was, now)| was.kind == now.kind && was.codec == now.codec);
     if !kinds_kept {
         return Some("the tracks of the reference changed".to_owned());
     }
-    let added = written.last()?;
     if added.kind != TrackKind::Audio {
         return Some("the added track is not an audio track".to_owned());
     }
@@ -640,6 +681,8 @@ mod tests {
                 "--gui-mode",
                 "-o",
                 "out.mkv",
+                "--track-order",
+                "0:0,0:1,0:2,1:0",
                 "--default-track-flag",
                 "1:0",
                 "ref.mkv",
@@ -686,6 +729,8 @@ mod tests {
                 "--gui-mode",
                 "-o",
                 "out.mkv",
+                "--track-order",
+                "0:1,1:2",
                 "ref.mkv",
                 "--no-video",
                 "--no-subtitles",
@@ -725,6 +770,59 @@ mod tests {
         assert!(
             check_written(&request(), language.as_ref(), &reference, &written)
                 .is_some_and(|p| p.contains("named"))
+        );
+    }
+
+    #[test]
+    fn the_new_track_goes_after_the_last_audio_track() {
+        use TrackKind::{Audio, Subtitles, Video};
+        let of = |kinds: &[TrackKind]| -> Vec<Track> {
+            kinds
+                .iter()
+                .enumerate()
+                .map(|(i, kind)| track(u32::try_from(i).unwrap(), *kind, false))
+                .collect()
+        };
+        assert_eq!(new_track_place(&of(&[Video, Audio, Audio, Subtitles])), 3);
+        // Audio after subtitles (rare): still after the last audio track.
+        assert_eq!(
+            new_track_place(&of(&[Video, Audio, Subtitles, Audio, Subtitles])),
+            4
+        );
+        assert_eq!(new_track_place(&of(&[Video, Subtitles])), 1);
+        assert_eq!(new_track_place(&of(&[Subtitles])), 0);
+        assert_eq!(
+            track_order(&of(&[Video, Audio, Subtitles, Subtitles]), 2),
+            "0:0,0:1,1:2,0:2,0:3"
+        );
+    }
+
+    #[test]
+    fn the_check_looks_for_the_new_track_before_the_subtitles() {
+        let reference = [
+            track(0, TrackKind::Video, true),
+            track(1, TrackKind::Audio, true),
+            track(2, TrackKind::Subtitles, false),
+            track(3, TrackKind::Subtitles, false),
+        ];
+        let language = LanguageTag::parse("ger");
+        let mut added = track(9, TrackKind::Audio, true);
+        added.language = Some("ger".to_owned());
+        added.language_ietf = Some("de".to_owned());
+        added.name = Some("Deutsch".to_owned());
+        // Where mkvmerge puts it with `--track-order` (and on its own): the file is as asked.
+        let mut written = reference.to_vec();
+        written.insert(2, added.clone());
+        assert_eq!(
+            check_written(&request(), language.as_ref(), &reference, &written),
+            None
+        );
+        // Last, behind the subtitles: not where it was asked to go.
+        let mut last = reference.to_vec();
+        last.push(added);
+        assert_eq!(
+            check_written(&request(), language.as_ref(), &reference, &last).as_deref(),
+            Some("the tracks of the reference changed")
         );
     }
 

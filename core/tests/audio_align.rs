@@ -270,6 +270,68 @@ fn a_track_from_a_bare_file_moved_later_lines_up_in_the_new_file() {
     merged_lines_up(&fixture("dub-early.ac3"), 0, 480, "merge-later");
 }
 
+/// A reference with subtitles after its audio, as nearly every real file has: the new track goes
+/// after the reference's audio tracks, before the subtitles, and the check of the written file
+/// looks for it there (D142 addendum). Before, mkvmerge put it there on its own while the check
+/// expected it last, and refused every such file.
+#[test]
+fn the_new_track_goes_after_the_audio_tracks_of_a_reference_with_subtitles() {
+    let temp = TempDir::new("merge-subtitles");
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let reference = repo_root()
+        .join("tests/fixtures/edge/anime-ja.mkv")
+        .to_string_lossy()
+        .into_owned();
+    let before = mkvmerge::identify(&mkvmerge, Path::new(&reference)).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-early.ac3"),
+            0,
+            480,
+            &reference,
+            MergeTarget::NewFile,
+        ),
+        &temp.0,
+    );
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    let written = mkvmerge::identify(&mkvmerge, &outcome.output).unwrap();
+    let kinds: Vec<TrackKind> = written.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            TrackKind::Video,
+            TrackKind::Audio,
+            TrackKind::Audio,
+            TrackKind::Audio,
+            TrackKind::Subtitles,
+            TrackKind::Subtitles,
+            TrackKind::Subtitles,
+        ]
+    );
+    let added = &written[3];
+    assert_eq!(added.codec, "AC-3");
+    assert_eq!(added.language_ietf.as_deref(), Some("de"));
+    assert_eq!(added.name.as_deref(), Some("Deutsch"));
+    // The reference's tracks keep their order around it.
+    let kept: Vec<&mkvmerge::Track> = written[..3].iter().chain(&written[4..]).collect();
+    assert_eq!(kept.len(), before.len());
+    for (was, now) in before.iter().zip(kept) {
+        assert_eq!(
+            (was.kind, &was.codec, &was.language),
+            (now.kind, &now.codec, &now.language)
+        );
+    }
+}
+
 #[test]
 fn replacing_the_source_puts_the_original_into_the_recycle_bin() {
     let temp = TempDir::new("merge-replace");
