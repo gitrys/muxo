@@ -151,6 +151,10 @@ export const commands = {
 	serverGuideOpen: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("server_guide_open", undefined, options)),
 	/**  Opens or folds in the SSH setup guide; kept for the next start. */
 	setServerGuideOpen: (open: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_server_guide_open", { open }, options)),
+	/**  Which "Speech from" of the Audio sync tab is open (D145). */
+	speechFromOpen: (options?: InvokeOptions) => typedError<SpeechFromOpen_Serialize, AppError>(__TAURI_INVOKE("speech_from_open", undefined, options)),
+	/**  Opens or folds in "Speech from" of the Audio sync tab; kept for the next start. */
+	setSpeechFromOpen: (open: SpeechFromOpen_Deserialize, options?: InvokeOptions) => typedError<SpeechFromOpen_Serialize, AppError>(__TAURI_INVOKE("set_speech_from_open", { open }, options)),
 	/**  The tools panel of the Subtitles tab: open or not, and its tab (D93). */
 	subtitleTools: (options?: InvokeOptions) => typedError<SubtitleTools_Serialize, AppError>(__TAURI_INVOKE("subtitle_tools", undefined, options)),
 	/**  Opens, closes or switches the tools panel; kept for the next start. */
@@ -3441,6 +3445,30 @@ export type SortMode =
 "name" | 
 /**  Folders first, then the most recently changed file first. */
 "newest";
+
+/**
+ *  Which "Speech from" of the Audio sync tab is open (D145): of the reference, of the track to
+ *  add. Folded in until opened; kept for the next start.
+ */
+export type SpeechFromOpen = SpeechFromOpen_Serialize | SpeechFromOpen_Deserialize;
+
+/**
+ *  Which "Speech from" of the Audio sync tab is open (D145): of the reference, of the track to
+ *  add. Folded in until opened; kept for the next start.
+ */
+export type SpeechFromOpen_Deserialize = {
+	reference?: boolean,
+	other?: boolean,
+};
+
+/**
+ *  Which "Speech from" of the Audio sync tab is open (D145): of the reference, of the track to
+ *  add. Folded in until opened; kept for the next start.
+ */
+export type SpeechFromOpen_Serialize = {
+	reference: boolean,
+	other: boolean,
+};
 
 /**  The lines of one source, on the time of its own file. */
 export type SpeechLane = {

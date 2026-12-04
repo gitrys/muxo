@@ -255,10 +255,22 @@ export function rulerTicks(view: View, widthPx: number, minGapPx = 70): { atMs: 
   return ticks;
 }
 
-/** The offset after dragging the second track `dxPx` of a lane `widthPx` wide to the right. */
-export function dragOffset(startOffsetMs: number, dxPx: number, widthPx: number, spanMs: number): number {
-  if (widthPx <= 0) return startOffsetMs;
-  return Math.round(startOffsetMs + (dxPx * spanMs) / widthPx);
+/**
+ * The range of the "Shift" slider (D145): the measured offset ± what the dock shows, so the track
+ * to add can be pushed across the whole view either way; finer steps with the ± buttons.
+ */
+export function shiftRange(measuredMs: number, spanMs: number): { min: number; max: number } {
+  const center = Math.round(measuredMs);
+  const reach = Math.max(1, Math.round(spanMs));
+  return { min: center - reach, max: center + reach };
+}
+
+/** A marked stretch of the reference (D145): from `aMs` to `bMs` in either order, inside the file. */
+export function markOf(aMs: number, bMs: number, durationMs: number): Span {
+  const clamp = (ms: number) => Math.round(Math.min(Math.max(0, durationMs), Math.max(0, ms)));
+  const a = clamp(aMs);
+  const b = clamp(bMs);
+  return { fromMs: Math.min(a, b), toMs: Math.max(a, b) };
 }
 
 /** "12:31.200", or "1:02:31.200" past an hour. */
@@ -364,8 +376,8 @@ export function joinLines(lists: readonly (readonly Line[])[]): Line[] {
   return joined;
 }
 
-/** True when `ms` lies within one of `lines` (sorted, not overlapping; the end does not count). */
-export function inLines(lines: readonly Line[], ms: number): boolean {
+/** The one of `lines` (sorted, not overlapping) that `ms` lies within, the end not counting; else `null`. */
+export function lineAt(lines: readonly Line[], ms: number): Line | null {
   let low = 0;
   let high = lines.length;
   while (low < high) {
@@ -373,7 +385,32 @@ export function inLines(lines: readonly Line[], ms: number): boolean {
     if (lines[middle][1] <= ms) low = middle + 1;
     else high = middle;
   }
-  return low < lines.length && lines[low][0] <= ms;
+  return low < lines.length && lines[low][0] <= ms ? lines[low] : null;
+}
+
+/** True when `ms` lies within one of `lines` (sorted, not overlapping; the end does not count). */
+export function inLines(lines: readonly Line[], ms: number): boolean {
+  return lineAt(lines, ms) !== null;
+}
+
+/**
+ * The row of subtitle lines at `y` (CSS pixels) of a dock `heightPx` high, with `top` rows above
+ * the waves and `bottom` rows below them, over a ruler `rulerPx` high (D145); `null` off the rows.
+ */
+export function rowAt(
+  y: number,
+  top: number,
+  bottom: number,
+  heightPx: number,
+  rulerPx: number,
+): { side: "top" | "bottom"; index: number } | null {
+  if (y >= 0 && y < top * SPEECH_ROW_HEIGHT) return { side: "top", index: Math.floor(y / SPEECH_ROW_HEIGHT) };
+  const rulerTop = heightPx - rulerPx;
+  const rowsTop = rulerTop - bottom * SPEECH_ROW_HEIGHT;
+  if (bottom > 0 && y >= rowsTop && y < rulerTop) {
+    return { side: "bottom", index: Math.floor((y - rowsTop) / SPEECH_ROW_HEIGHT) };
+  }
+  return null;
 }
 
 /**

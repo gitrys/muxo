@@ -9,14 +9,15 @@ import {
   centerOn,
   clampView,
   DEFAULT_HEIGHT_PERCENT,
-  dragOffset,
   ENVELOPE_GAIN,
   envelope,
   formatClock,
   formatSpan,
   inLines,
   joinLines,
+  lineAt,
   lineBars,
+  markOf,
   MAX_HEIGHT_PERCENT,
   MIN_HEIGHT_PERCENT,
   covers,
@@ -30,8 +31,10 @@ import {
   peakOf,
   peaksLoad,
   peaksServe,
+  rowAt,
   rulerTicks,
   scaledHeight,
+  shiftRange,
   sliderFromSpan,
   SPEECH_ROW_HEIGHT,
   spanFromSlider,
@@ -75,6 +78,11 @@ type Shape = "envelope" | "peaks";
 type Fill = "filled" | "outline";
 /** Onsets of a stretch of a lane, in its own time. */
 type DrawnOnsets = { lane: string; curve: OnsetCurve };
+/**
+ * What the mouse set in the waves (D145): a marked stretch and the line where playing starts, both
+ * on the reference's time. Played from in plan 4b; until then they only show.
+ */
+type Marking = { mark: Span | null; cursorMs: number | null };
 
 /**
  * The canvas: rows of subtitle lines of the reference at the top, then its onsets; onsets of the
@@ -95,8 +103,13 @@ const WHEEL_ZOOM = 1.25;
 const FAINT_PEAKS = 0.22;
 /** How strongly speech grayed out still shows, as a share of the track's opacity. */
 const GRAYED = 0.35;
+/** How far the mouse moves before a press marks instead of clicking, in CSS pixels. */
+const MARK_MIN_PX = 4;
+/** The marked stretch shows this strongly over the waves. */
+const MARKED = 0.18;
 
 const NO_SPEECH: readonly DockSpeech[] = [];
+const NOTHING_MARKED: Marking = { mark: null, cursorMs: null };
 
 /** How high the canvas is with `rows` rows of subtitle lines. */
 function canvasHeight(rows: number): number {
@@ -277,7 +290,8 @@ type Row = { label: string; lines: readonly Line[]; shiftMs: number; color: stri
 
 /**
  * Draws both tracks over each other on the reference's time of `view`, their onsets, the rows of
- * subtitle lines (the reference's at the top, the track to add's at the bottom) and the ruler.
+ * subtitle lines (the reference's at the top, the track to add's at the bottom), the ruler, and
+ * what the mouse set: the marked stretch under the waves, its edges, its length and the line on top.
  */
 function drawDock(
   canvas: HTMLCanvasElement,
@@ -287,6 +301,7 @@ function drawDock(
   view: View,
   percent: number,
   shape: Shape,
+  marking: Marking,
 ) {
   const ratio = window.devicePixelRatio || 1;
   const width = Math.max(1, Math.round(widthCss * ratio));
@@ -306,6 +321,17 @@ function drawDock(
   const half = (waveBottom - waveTop) / 2 - zone;
   const line = Math.max(1, Math.round(ratio / 2));
   const gray = token("--muted-foreground");
+
+  const marked =
+    marking.mark === null
+      ? null
+      : { x0: Math.round(toPx(marking.mark.fromMs, view, width)), x1: Math.round(toPx(marking.mark.toMs, view, width)) };
+  if (marked !== null) {
+    context.fillStyle = token("--primary");
+    context.globalAlpha = MARKED;
+    context.fillRect(marked.x0, 0, Math.max(line, marked.x1 - marked.x0), rulerTop);
+    context.globalAlpha = 1;
+  }
 
   context.fillStyle = token("--border");
   context.fillRect(0, Math.floor(middle), width, line);
@@ -447,9 +473,40 @@ function drawDock(
     context.fillStyle = label;
     context.fillText(tick.label, x + 3 * ratio, height - ratio);
   }
+
+  // The marked stretch: its edges and, at its start, how long it is.
+  if (marked !== null && marking.mark !== null) {
+    const primary = token("--primary");
+    context.fillStyle = primary;
+    context.fillRect(marked.x0, 0, line, rulerTop);
+    context.fillRect(marked.x1 - line, 0, line, rulerTop);
+    const text = `${((marking.mark.toMs - marking.mark.fromMs) / 1000).toFixed(3)} s`;
+    context.textBaseline = "middle";
+    const tagWidth = context.measureText(text).width + 8 * ratio;
+    const tagHeight = 14 * ratio;
+    context.fillRect(marked.x0, 0, tagWidth, tagHeight);
+    context.fillStyle = token("--primary-foreground");
+    context.fillText(text, marked.x0 + 4 * ratio, tagHeight / 2);
+  }
+  // Where playing starts: a line over the waves with a mark on the ruler.
+  if (marking.cursorMs !== null) {
+    const x = Math.round(toPx(marking.cursorMs, view, width));
+    if (x >= 0 && x <= width) {
+      const reach = 5 * ratio;
+      context.fillStyle = token("--foreground");
+      context.fillRect(x, 0, line, rulerTop);
+      context.beginPath();
+      context.moveTo(x - reach, rulerTop);
+      context.lineTo(x + line + reach, rulerTop);
+      context.lineTo(x + line / 2, rulerTop - 6 * ratio);
+      context.closePath();
+      context.fill();
+    }
+  }
 }
 
-type Drag = { pointer: number; x: number; spanMs: number; offsetMs: number };
+/** A press in the waves: where it began; once it moved far enough, it marks. */
+type Press = { pointer: number; x: number; atMs: number; marking: boolean };
 
 /** A labelled slider of the dock. */
 function Slider({
@@ -474,7 +531,9 @@ function Slider({
   onValue: (value: number) => void;
 }) {
   return (
-    <label className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", grow && "min-w-48 flex-1")}>
+    <label
+      className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", grow && "min-w-48 flex-1 @min-[76rem]:min-w-0")}
+    >
       <span className={nameClass}>{name}</span>
       <input
         type="range"
@@ -496,13 +555,15 @@ function Slider({
  * The waveform dock of the "Audio sync" tab (D143): the reference and the track to add over each
  * other on the reference's time, the second one moved by `offsetMs`, each scaled to its own
  * loudest sample and with its own opacity; their onsets as marks at the top and the bottom.
- * Dragging moves the track to add like typing the offset; the wheel looks around, Ctrl+wheel
- * zooms around the mouse. Before a measurement it holds its place with a note.
+ * Dragging marks a stretch, a click sets the line where playing starts (D145); "Shift" and the ±
+ * buttons move the track to add like typing the offset. The wheel looks around, Ctrl+wheel zooms
+ * around the mouse. Before a measurement it holds its place with a note.
  */
 export function WaveformDock({
   lanes,
   view,
   offsetMs,
+  measuredMs,
   disabled,
   onView,
   onOffset,
@@ -512,6 +573,8 @@ export function WaveformDock({
   /** Where the dock looks; `null` before a measurement. */
   view: View | null;
   offsetMs: number;
+  /** The measured offset, the middle of "Shift"; `null` before a measurement. */
+  measuredMs: number | null;
   /** Moving the track is off (while it is written). */
   disabled: boolean;
   onView: (view: View) => void;
@@ -530,14 +593,22 @@ export function WaveformDock({
   const look = { percent, referenceAlpha, otherAlpha, shape, fill, speech };
   const noSpeech = lanes === null || lanes.speech.length === 0;
 
+  // What the mouse set, for the measurement it was set in: a new one starts unmarked.
+  const [markingOf, setMarkingOf] = useState<(Marking & { seq: number }) | null>(null);
+  const marking = lanes !== null && markingOf?.seq === lanes.seq ? markingOf : NOTHING_MARKED;
+
   const durationMs = lanes?.reference.durationMs ?? 0;
   const ready = lanes !== null && view !== null;
   const off = !ready;
+  const shift = ready ? shiftRange(measuredMs ?? offsetMs, view.spanMs) : { min: 0, max: 0 };
 
+  // Two rows once there is room (D145): Height over Zoom, Position over Shift, the two opacities,
+  // the two ways of drawing, Speech, and the offset; narrower, they wrap as one row.
   const controls = (loading: boolean) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 @min-[76rem]:grid @min-[76rem]:grid-cols-[auto_minmax(6rem,1fr)_auto_auto_auto_auto] @min-[76rem]:gap-x-3">
       <Slider
         name="Height"
+        nameClass="w-11"
         label="Height of the waveforms"
         className="w-20 accent-primary"
         min={MIN_HEIGHT_PERCENT}
@@ -549,21 +620,8 @@ export function WaveformDock({
         onValue={setPercent}
       />
       <Slider
-        name="Zoom"
-        label="Zoom"
-        className="w-24 accent-primary"
-        min={0}
-        max={ZOOM_STEPS}
-        step={1}
-        value={ready ? sliderFromSpan(view.spanMs, durationMs) : 0}
-        disabled={off}
-        shown={ready ? formatSpan(view.spanMs) : "–"}
-        onValue={(value) =>
-          ready && onView(centerOn(view.fromMs + view.spanMs / 2, spanFromSlider(value, durationMs), durationMs))
-        }
-      />
-      <Slider
         name="Position"
+        nameClass="w-12"
         label="Place in the reference"
         grow
         className="min-w-0 flex-1 accent-primary"
@@ -576,7 +634,7 @@ export function WaveformDock({
       />
       <Slider
         name="Reference"
-        nameClass="text-category-audio"
+        nameClass="w-18 text-category-audio"
         label="Opacity of the reference"
         className="w-16 accent-category-audio"
         min={0}
@@ -586,20 +644,8 @@ export function WaveformDock({
         disabled={off}
         onValue={setReferenceAlpha}
       />
-      <Slider
-        name="Track to add"
-        nameClass="text-waveform-added"
-        label="Opacity of the track to add"
-        className="w-16 accent-waveform-added"
-        min={0}
-        max={100}
-        step={5}
-        value={otherAlpha}
-        disabled={off}
-        onValue={setOtherAlpha}
-      />
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        Shape
+        <span className="w-18">Shape</span>
         <SegmentedControl<Shape>
           label="Shape of the waveforms"
           value={shape}
@@ -611,24 +657,11 @@ export function WaveformDock({
           onChange={setShape}
         />
       </span>
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="text-waveform-added">Track to add</span>
-        <SegmentedControl<Fill>
-          label="Track to add drawn as"
-          value={fill}
-          disabled={off}
-          options={[
-            { value: "filled", label: "Filled" },
-            { value: "outline", label: "Outline", title: "Only its contour, so the reference shows through" },
-          ]}
-          onChange={setFill}
-        />
-      </span>
       <span
         className="flex items-center gap-1.5 text-xs text-muted-foreground"
         title={noSpeech ? "Choose subtitles under “Speech from” and measure to see where someone speaks" : undefined}
       >
-        Speech
+        <span className="w-12">Speech</span>
         <SegmentedControl<SpeechMode>
           label="Speech in the waveforms"
           value={speech}
@@ -655,20 +688,73 @@ export function WaveformDock({
           <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
         ))}
       </span>
+      <Slider
+        name="Zoom"
+        nameClass="w-11"
+        label="Zoom"
+        className="w-20 accent-primary"
+        min={0}
+        max={ZOOM_STEPS}
+        step={1}
+        value={ready ? sliderFromSpan(view.spanMs, durationMs) : 0}
+        disabled={off}
+        shown={ready ? formatSpan(view.spanMs) : "–"}
+        onValue={(value) =>
+          ready && onView(centerOn(view.fromMs + view.spanMs / 2, spanFromSlider(value, durationMs), durationMs))
+        }
+      />
+      <Slider
+        name="Shift"
+        nameClass="w-12"
+        label="Shift of the track to add, around the measured offset"
+        grow
+        className="min-w-0 flex-1 accent-waveform-added"
+        min={shift.min}
+        max={shift.max}
+        step={10}
+        value={offsetMs}
+        disabled={off || disabled}
+        onValue={onOffset}
+      />
+      <Slider
+        name="Track to add"
+        nameClass="w-18 text-waveform-added"
+        label="Opacity of the track to add"
+        className="w-16 accent-waveform-added"
+        min={0}
+        max={100}
+        step={5}
+        value={otherAlpha}
+        disabled={off}
+        onValue={setOtherAlpha}
+      />
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="w-18 text-waveform-added">Track to add</span>
+        <SegmentedControl<Fill>
+          label="Track to add drawn as"
+          value={fill}
+          disabled={off}
+          options={[
+            { value: "filled", label: "Filled" },
+            { value: "outline", label: "Outline", title: "Only its contour, so the reference shows through" },
+          ]}
+          onChange={setFill}
+        />
+      </span>
     </div>
   );
 
   return (
-    <section aria-label="Waveforms" className="flex shrink-0 flex-col gap-2 border-t bg-card px-6 py-3">
+    <section aria-label="Waveforms" className="@container flex shrink-0 flex-col gap-2 border-t bg-card px-6 py-3">
       {ready ? (
         <MeasuredWaves
           lanes={lanes}
           view={view}
           offsetMs={offsetMs}
-          disabled={disabled}
           look={look}
+          marking={marking}
           onView={onView}
-          onOffset={onOffset}
+          onMarking={(next) => setMarkingOf({ ...next, seq: lanes.seq })}
           onRemeasure={onRemeasure}
           controls={controls}
         />
@@ -707,26 +793,29 @@ function MeasuredWaves({
   lanes,
   view,
   offsetMs,
-  disabled,
   look,
+  marking,
   onView,
-  onOffset,
+  onMarking,
   onRemeasure,
   controls,
 }: {
   lanes: DockLanes;
   view: View;
   offsetMs: number;
-  disabled: boolean;
   look: { percent: number; referenceAlpha: number; otherAlpha: number; shape: Shape; fill: Fill; speech: SpeechMode };
+  marking: Marking;
   onView: (view: View) => void;
-  onOffset: (offsetMs: number) => void;
+  onMarking: (marking: Marking) => void;
   onRemeasure: (() => void) | null;
   controls: (loading: boolean) => ReactNode;
 }) {
   const { reference, other, seq, speech } = lanes;
   const shownSpeech = look.speech === "off" ? NO_SPEECH : speech;
   const rowCount = shownSpeech.length;
+  // The rows as drawn: the reference's at the top, the track to add's at the bottom.
+  const topSpeech = useMemo(() => shownSpeech.filter((s) => s.side === "reference"), [shownSpeech]);
+  const bottomSpeech = useMemo(() => shownSpeech.filter((s) => s.side === "other"), [shownSpeech]);
   // Gray out by all sources of a side together, in the track's own time.
   const [referenceSpeech, otherSpeech] = useMemo(
     () =>
@@ -738,8 +827,7 @@ function MeasuredWaves({
   const [measure, width] = useWidth<HTMLDivElement>();
   const area = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
-  const drag = useRef<Drag | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const press = useRef<Press | null>(null);
   const stamp = useSchemeStamp();
   const durationMs = reference.durationMs;
   const pixels = width * (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
@@ -786,12 +874,13 @@ function MeasuredWaves({
         },
       ],
       {
-        top: shownSpeech.filter((s) => s.side === "reference").map(row(0, token("--category-audio"))),
-        bottom: shownSpeech.filter((s) => s.side === "other").map(row(offsetMs, token("--waveform-added"))),
+        top: topSpeech.map(row(0, token("--category-audio"))),
+        bottom: bottomSpeech.map(row(offsetMs, token("--waveform-added"))),
       },
       view,
       look.percent,
       look.shape,
+      marking,
     );
   }, [
     referencePeaks.overview,
@@ -810,9 +899,11 @@ function MeasuredWaves({
     look.shape,
     look.fill,
     look.speech,
-    shownSpeech,
+    topSpeech,
+    bottomSpeech,
     referenceSpeech,
     otherSpeech,
+    marking,
     width,
     stamp,
   ]);
@@ -836,23 +927,53 @@ function MeasuredWaves({
     return () => element.removeEventListener("wheel", wheel);
   }, [view, durationMs, onView]);
 
+  /** The reference's time under the mouse. */
+  function timeAt(event: PointerEvent<HTMLCanvasElement>): number {
+    const box = event.currentTarget.getBoundingClientRect();
+    return toMs(event.clientX - box.left, view, box.width);
+  }
+
+  // A press marks once the mouse moved far enough; else it is a click (D145). Marking leaves the
+  // offset alone, so it works while the track is written too.
   function down(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button !== 0 || disabled) return;
+    if (event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { pointer: event.pointerId, x: event.clientX, spanMs: view.spanMs, offsetMs };
-    setDragging(true);
+    press.current = { pointer: event.pointerId, x: event.clientX, atMs: timeAt(event), marking: false };
   }
 
   function move(event: PointerEvent<HTMLCanvasElement>) {
-    const start = drag.current;
+    const start = press.current;
     if (start === null || start.pointer !== event.pointerId) return;
-    onOffset(dragOffset(start.offsetMs, event.clientX - start.x, width, start.spanMs));
+    if (!start.marking && Math.abs(event.clientX - start.x) < MARK_MIN_PX) return;
+    start.marking = true;
+    const mark = markOf(start.atMs, timeAt(event), durationMs);
+    onMarking({ mark, cursorMs: mark.fromMs });
   }
 
+  // A click on a line of subtitles marks that line; elsewhere it sets the line where playing starts.
   function up(event: PointerEvent<HTMLCanvasElement>) {
-    if (drag.current?.pointer !== event.pointerId) return;
-    drag.current = null;
-    setDragging(false);
+    const start = press.current;
+    if (start === null || start.pointer !== event.pointerId) return;
+    press.current = null;
+    if (start.marking) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const row = rowAt(event.clientY - box.top, topSpeech.length, bottomSpeech.length, box.height, RULER_HEIGHT);
+    if (row !== null) {
+      const shiftMs = row.side === "top" ? 0 : offsetMs;
+      const rows = row.side === "top" ? topSpeech : bottomSpeech;
+      const line = lineAt(rows[row.index]?.lines ?? [], start.atMs - shiftMs);
+      if (line !== null) {
+        const mark = markOf(line[0] + shiftMs, line[1] + shiftMs, durationMs);
+        onMarking({ mark, cursorMs: mark.fromMs });
+        return;
+      }
+    }
+    onMarking({ mark: null, cursorMs: Math.round(Math.min(durationMs, Math.max(0, start.atMs))) });
+  }
+
+  // A press the system took away (the window lost the mouse) sets nothing.
+  function cancel(event: PointerEvent<HTMLCanvasElement>) {
+    if (press.current?.pointer === event.pointerId) press.current = null;
   }
 
   const error = referencePeaks.error ?? otherPeaks.error ?? referenceOnsets.error ?? otherOnsets.error;
@@ -873,15 +994,12 @@ function MeasuredWaves({
         <canvas
           ref={canvas}
           role="img"
-          aria-label={`Waveforms of the reference and of the track to add, moved by ${formatOffset(offsetMs)}, from ${rangeText}${rowCount > 0 ? `, with ${rowCount} rows of subtitle lines` : ""}`}
-          className={cn(
-            "absolute inset-0 block h-full w-full rounded-sm",
-            disabled ? "cursor-not-allowed" : dragging ? "cursor-grabbing" : "cursor-ew-resize",
-          )}
+          aria-label={`Waveforms of the reference and of the track to add, moved by ${formatOffset(offsetMs)}, from ${rangeText}${rowCount > 0 ? `, with ${rowCount} rows of subtitle lines` : ""}${marking.mark !== null ? `, marked ${formatClock(marking.mark.fromMs)} – ${formatClock(marking.mark.toMs)}` : ""}`}
+          className="absolute inset-0 block h-full w-full cursor-text rounded-sm"
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
-          onPointerCancel={up}
+          onPointerCancel={cancel}
         />
         {view.spanMs > ONSET_MAX_SPAN_MS && (
           <span className="pointer-events-none absolute top-1 right-2 text-xs text-muted-foreground">

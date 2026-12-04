@@ -38,7 +38,7 @@ use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
-use muxo_core::settings::{self, Appearance, MpvPlacement, Settings, Theme};
+use muxo_core::settings::{self, Appearance, MpvPlacement, Settings, SpeechFromOpen, Theme};
 use muxo_core::speech;
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
@@ -1265,6 +1265,23 @@ fn set_server_guide_open(
     open: bool,
 ) -> Result<bool, AppError> {
     lock_settings(&settings).set_server_guide_open(open)
+}
+
+/// Which "Speech from" of the Audio sync tab is open (D145).
+#[tauri::command]
+#[specta::specta]
+fn speech_from_open(settings: State<'_, SharedSettings>) -> Result<SpeechFromOpen, AppError> {
+    Ok(lock_settings(&settings).speech_from_open())
+}
+
+/// Opens or folds in "Speech from" of the Audio sync tab; kept for the next start.
+#[tauri::command]
+#[specta::specta]
+fn set_speech_from_open(
+    settings: State<'_, SharedSettings>,
+    open: SpeechFromOpen,
+) -> Result<SpeechFromOpen, AppError> {
+    lock_settings(&settings).set_speech_from_open(open)
 }
 
 /// mpv's playback speed (D64); 1 is normal speed.
@@ -4603,6 +4620,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_playback_speed,
             server_guide_open,
             set_server_guide_open,
+            speech_from_open,
+            set_speech_from_open,
             subtitle_tools,
             set_subtitle_tools,
             hi_rule_count,

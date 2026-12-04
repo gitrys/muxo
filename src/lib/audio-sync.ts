@@ -176,6 +176,20 @@ export function laneLabel(lane: SpeechLane, options: readonly SpeechOption[]): s
   return option === undefined ? `Track ${id}` : option.short;
 }
 
+/**
+ * What "Speech from" holds while folded in (D145): the chosen subtitle tracks the file has as text
+ * subtitles, in its order, then the files' names; "None" without any.
+ */
+export function speechSummary(
+  options: readonly SpeechOption[],
+  tracks: readonly number[],
+  files: readonly string[],
+): string {
+  const chosen = options.filter((o) => o.blocked === null && tracks.includes(o.id)).map((o) => o.short);
+  const all = [...chosen, ...files.map(fileName)];
+  return all.length === 0 ? "None" : all.join(", ");
+}
+
 /** The track a file starts with: its default audio track, else its first; `null` without audio. */
 export function preferredTrack(tracks: readonly Track_Serialize[]): number | null {
   const audio = tracks.filter((t) => t.kind === "audio");

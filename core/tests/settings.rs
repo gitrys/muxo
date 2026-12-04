@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use muxo_core::db::Db;
 use muxo_core::settings::{
-    ManualSyncMode, MpvPlacement, Settings, SubtitleTools, SubtitleToolsTab,
+    ManualSyncMode, MpvPlacement, Settings, SpeechFromOpen, SubtitleTools, SubtitleToolsTab,
 };
 use muxo_core::tmdb::TmdbLimits;
 use muxo_core::tools::ToolPackage;
@@ -494,6 +494,56 @@ fn the_server_guide_is_open_until_folded_in_and_stays_so_after_a_restart() {
     drop(settings);
     assert!(Settings::load(open(&dir.0)).unwrap().server_guide_open());
     assert!(Settings::in_memory().server_guide_open());
+}
+
+#[test]
+fn speech_from_is_folded_in_until_opened_and_stays_so_after_a_restart() {
+    let dir = TempDir::new("settings-speech-from");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let closed = SpeechFromOpen {
+        reference: false,
+        other: false,
+    };
+    assert_eq!(
+        settings.speech_from_open(),
+        closed,
+        "folded in until opened"
+    );
+    let reference_open = SpeechFromOpen {
+        reference: true,
+        other: false,
+    };
+    assert_eq!(
+        settings.set_speech_from_open(reference_open).unwrap(),
+        reference_open
+    );
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().speech_from_open(),
+        reference_open,
+        "each side as it was after a restart"
+    );
+    assert_eq!(Settings::in_memory().speech_from_open(), closed);
+}
+
+#[test]
+fn a_saved_speech_from_without_a_side_reads_that_side_as_folded_in() {
+    let dir = TempDir::new("settings-speech-from-partial");
+    let db = open(&dir.0);
+    db.write(|c| {
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('audio_sync_speech_open', ?1)",
+            [r#"{"other":true}"#],
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        Settings::load(db).unwrap().speech_from_open(),
+        SpeechFromOpen {
+            reference: false,
+            other: true,
+        }
+    );
 }
 
 #[test]

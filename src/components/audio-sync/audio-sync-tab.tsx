@@ -4,6 +4,7 @@ import { AudioWaveform, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Plus
 import { commands, type Job_Serialize, type MergeTarget, type Track_Serialize } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { useLanguageNames } from "@/components/original-language-picker";
+import { useBackendValue } from "@/hooks/use-backend-value";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import {
@@ -184,6 +185,8 @@ export function AudioSyncTab({
   const [handledDrop, setHandledDrop] = useState<number | null>(null);
   /** The subtitles that tell where someone speaks, per file (D144). */
   const [speechChoice, setSpeechChoice] = useState<Record<Slot, SpeechChoice | null>>({ reference: null, other: null });
+  /** Which "Speech from" is unfolded, kept for the next start (D145); folded in until read. */
+  const speechOpen = useBackendValue(commands.speechFromOpen, "Whether “Speech from” is open");
 
   const mergeJob = useOwnJob(jobs, merge?.id ?? null);
   const mergePhase = merge === null ? null : jobPhase(mergeJob, "Adding the track");
@@ -323,6 +326,12 @@ export function AudioSyncTab({
       onTrack: (id, on) => changeSpeech(slot, (choice) => ({ ...choice, tracks: withItem(choice.tracks, id, on) })),
       onAddFile: () => void addSpeechFiles(slot),
       onRemoveFile: (path) => changeSpeech(slot, (choice) => ({ ...choice, files: withItem(choice.files, path, false) })),
+      open: speechOpen.value?.[slot] ?? false,
+      openError: speechOpen.error,
+      onOpen: (open) => {
+        const now = speechOpen.value ?? { reference: false, other: false };
+        void speechOpen.save(() => commands.setSpeechFromOpen({ ...now, [slot]: open }));
+      },
     };
   }
 
@@ -723,6 +732,7 @@ export function AudioSyncTab({
         lanes={lanes}
         view={view}
         offsetMs={offsetMs ?? result?.offsetMs ?? 0}
+        measuredMs={result?.offsetMs ?? null}
         disabled={writing}
         onView={showView}
         onOffset={(ms) => typeOffset(String(ms))}

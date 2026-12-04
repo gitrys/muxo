@@ -6,14 +6,15 @@ import {
   chartScale,
   clampView,
   covers,
-  dragOffset,
   envelope,
   fitLine,
   formatClock,
   formatSpan,
   inLines,
   joinLines,
+  lineAt,
   lineBars,
+  markOf,
   MAX_BUCKETS,
   otherRange,
   onsetMarks,
@@ -24,8 +25,10 @@ import {
   peaksLoad,
   peaksServe,
   pointLabel,
+  rowAt,
   rulerTicks,
   scaledHeight,
+  shiftRange,
   sliderFromSpan,
   spanFromSlider,
   toMs,
@@ -105,11 +108,16 @@ describe("views", () => {
     expect(toMs(400, view, 0)).toBe(10_000);
   });
 
-  it("turns a drag into whole milliseconds", () => {
-    // 100 px of 1000 px showing 10 s: 1 s later.
-    expect(dragOffset(6011, 100, 1000, 10_000)).toBe(7011);
-    expect(dragOffset(6011, -3, 1000, 2000)).toBe(6005);
-    expect(dragOffset(6011, 50, 0, 2000)).toBe(6011);
+  it("lets Shift reach as far either way as the dock shows, around the measured offset", () => {
+    expect(shiftRange(6011, 10_000)).toEqual({ min: -3989, max: 16_011 });
+    expect(shiftRange(-250.4, 2000)).toEqual({ min: -2250, max: 1750 });
+    expect(shiftRange(0, 0)).toEqual({ min: -1, max: 1 });
+  });
+
+  it("orders a marked stretch and keeps it inside the file", () => {
+    expect(markOf(5000, 2000.4, 60_000)).toEqual({ fromMs: 2000, toMs: 5000 });
+    expect(markOf(-300, 1000, 60_000)).toEqual({ fromMs: 0, toMs: 1000 });
+    expect(markOf(59_000, 70_000, 60_000)).toEqual({ fromMs: 59_000, toMs: 60_000 });
   });
 });
 
@@ -344,5 +352,31 @@ describe("speech lines", () => {
     ]);
     // Moved 1 s later: the first bar starts on the left edge.
     expect(lineBars(lines, view, 1000, 1000)[0]).toEqual({ x: 0, width: 300 });
+  });
+
+  it("finds the line a moment lies within, the end not counting", () => {
+    const lines: [number, number][] = [
+      [1000, 2000],
+      [5000, 8000],
+    ];
+    expect(lineAt(lines, 1000)).toEqual([1000, 2000]);
+    expect(lineAt(lines, 7999)).toEqual([5000, 8000]);
+    expect(lineAt(lines, 2000)).toBeNull();
+    expect(lineAt(lines, 999)).toBeNull();
+    expect(lineAt([], 0)).toBeNull();
+  });
+
+  it("finds the row of lines under the mouse: the top rows, the bottom rows above the ruler", () => {
+    // Two rows at the top, one at the bottom, 14 px each; 200 px high with a 16 px ruler.
+    expect(rowAt(0, 2, 1, 200, 16)).toEqual({ side: "top", index: 0 });
+    expect(rowAt(27, 2, 1, 200, 16)).toEqual({ side: "top", index: 1 });
+    expect(rowAt(28, 2, 1, 200, 16)).toBeNull();
+    expect(rowAt(169, 2, 1, 200, 16)).toBeNull();
+    expect(rowAt(170, 2, 1, 200, 16)).toEqual({ side: "bottom", index: 0 });
+    expect(rowAt(183, 2, 1, 200, 16)).toEqual({ side: "bottom", index: 0 });
+    // The ruler is no row.
+    expect(rowAt(184, 2, 1, 200, 16)).toBeNull();
+    expect(rowAt(5, 0, 0, 200, 16)).toBeNull();
+    expect(rowAt(180, 0, 0, 200, 16)).toBeNull();
   });
 });

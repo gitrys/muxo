@@ -25,6 +25,7 @@ import {
   speechChanged,
   speechOptions,
   speechSources,
+  speechSummary,
   targetText,
   trackOptions,
   withItem,
@@ -307,6 +308,14 @@ describe("speech", () => {
     expect(laneLabel(lane({ kind: "track", id: 4 }), options)).toBe("English · forced");
     expect(laneLabel(lane({ kind: "track", id: 9 }), options)).toBe("Track 9");
     expect(laneLabel(lane({ kind: "file", path: "C:\\subs\\a.de.srt" }), options)).toBe("a.de.srt");
+  });
+
+  it("sums up the chosen sources while folded in: usable tracks in the file's order, then files", () => {
+    const options = speechOptions(tracks, names);
+    // Picked in another order, an image subtitle and a track the file lacks among them.
+    expect(speechSummary(options, [4, 3, 2, 9], ["C:\\subs\\a.de.srt"])).toBe("German, English · forced, a.de.srt");
+    expect(speechSummary(options, [3], [])).toBe("None");
+    expect(speechSummary([], [], [])).toBe("None");
   });
 
   it("notices when the subtitles chosen are not those the measurement read", () => {

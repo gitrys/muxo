@@ -58,6 +58,7 @@ const SUBTITLE_TOOLS: &str = "subtitle_tools";
 const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 const FILE_NAMING: &str = "file_naming";
+const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
 /// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
@@ -361,6 +362,15 @@ impl Appearance {
     }
 }
 
+/// Which "Speech from" of the Audio sync tab is open (D145): of the reference, of the track to
+/// add. Folded in until opened; kept for the next start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SpeechFromOpen {
+    pub reference: bool,
+    pub other: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Settings {
     db: Option<Arc<Db>>,
@@ -397,6 +407,7 @@ pub struct Settings {
     keep_awake: bool,
     /// What the PC does when all jobs are done after a remux (D134); nothing until chosen.
     after_jobs: AfterJobs,
+    speech_from_open: SpeechFromOpen,
 }
 
 impl Settings {
@@ -457,6 +468,7 @@ impl Settings {
             .unwrap_or_default();
         let keep_awake = read::<bool>(&db, KEEP_AWAKE)?.unwrap_or(true);
         let after_jobs = read::<AfterJobs>(&db, AFTER_JOBS)?.unwrap_or_default();
+        let speech_from_open = read::<SpeechFromOpen>(&db, SPEECH_FROM_OPEN)?.unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -481,6 +493,7 @@ impl Settings {
             file_naming,
             keep_awake,
             after_jobs,
+            speech_from_open,
         })
     }
 
@@ -672,6 +685,20 @@ impl Settings {
     pub fn set_server_guide_open(&mut self, open: bool) -> Result<bool, AppError> {
         self.write(SERVER_GUIDE_OPEN, &open)?;
         self.server_guide_open = open;
+        Ok(open)
+    }
+
+    /// Which "Speech from" of the Audio sync tab is open (D145).
+    pub fn speech_from_open(&self) -> SpeechFromOpen {
+        self.speech_from_open
+    }
+
+    pub fn set_speech_from_open(
+        &mut self,
+        open: SpeechFromOpen,
+    ) -> Result<SpeechFromOpen, AppError> {
+        self.write(SPEECH_FROM_OPEN, &open)?;
+        self.speech_from_open = open;
         Ok(open)
     }
 

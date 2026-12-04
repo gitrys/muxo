@@ -1,9 +1,10 @@
-import { CircleAlert, FileText, FolderOpen, LoaderCircle, Plus, X } from "lucide-react";
+import { useId } from "react";
+import { ChevronRight, CircleAlert, FileText, FolderOpen, LoaderCircle, Plus, X } from "lucide-react";
 import { fileName } from "@/components/season-subtitles-dialog";
 import { SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { SELECT } from "@/components/sync-dialog";
 import { Button } from "@/components/ui/button";
-import type { SpeechOption, TrackOption } from "@/lib/audio-sync";
+import { speechSummary, type SpeechOption, type TrackOption } from "@/lib/audio-sync";
 import { cn } from "@/lib/utils";
 
 /** The subtitles that tell where someone speaks in the file (D144), and changing them. */
@@ -14,17 +15,54 @@ export type SpeechPick = {
   onTrack: (id: number, on: boolean) => void;
   onAddFile: () => void;
   onRemoveFile: (path: string) => void;
+  /** Unfolded; kept for the next start (D145). */
+  open: boolean;
+  /** Folding in or out could not be read or saved. */
+  openError: string | null;
+  onOpen: (open: boolean) => void;
 };
 
-/** "Speech from": the file's subtitle tracks to tick, and SRT files timed to it. */
+/**
+ * "Speech from": the file's subtitle tracks to tick, and SRT files timed to it. It folds in and
+ * out (D145); folded in, it says what is chosen.
+ */
 function SpeechFrom({ title, speech, disabled }: { title: string; speech: SpeechPick; disabled: boolean }) {
+  const bodyId = useId();
   return (
-    <SettingRow
-      name="Speech from"
-      stacked
-      hint="Subtitles on this file's time that tell where someone speaks; measuring can leave that out."
-    >
-      <div className="flex flex-col gap-1.5">
+    <div data-setting="Speech from" className="flex flex-col gap-2 py-3">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <button
+          type="button"
+          aria-expanded={speech.open}
+          aria-controls={bodyId}
+          title={speech.open ? "Collapse" : "Expand"}
+          onClick={() => speech.onOpen(!speech.open)}
+          className="-mx-1 flex min-w-0 items-center gap-1.5 self-start rounded-md px-1 text-left text-sm font-medium hover:text-foreground/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight
+            className={cn("h-4 w-4 shrink-0 motion-safe:transition-transform", speech.open && "rotate-90")}
+            aria-hidden
+          />
+          Speech from
+          {!speech.open && (
+            <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
+              · {speechSummary(speech.options, speech.tracks, speech.files)}
+            </span>
+          )}
+        </button>
+        {speech.open && (
+          <span className="pl-5.5 text-xs text-muted-foreground">
+            Subtitles on this file's time that show where someone speaks in the waveforms.
+          </span>
+        )}
+        {speech.openError !== null && (
+          <span role="alert" className="flex items-start gap-1.5 pl-5.5 text-xs text-destructive">
+            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="select-text">{speech.openError}</span>
+          </span>
+        )}
+      </div>
+      <div id={bodyId} hidden={!speech.open} className="flex flex-col gap-1.5 pl-5.5">
         {speech.options.length === 0 && speech.files.length === 0 && (
           <span className="text-xs text-muted-foreground">This file has no subtitle tracks; add an SRT file.</span>
         )}
@@ -69,7 +107,7 @@ function SpeechFrom({ title, speech, disabled }: { title: string; speech: Speech
           </Button>
         </div>
       </div>
-    </SettingRow>
+    </div>
   );
 }
 
