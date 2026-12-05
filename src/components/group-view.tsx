@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Captions, ChevronDown, ChevronRight, Layers, Shuffle } from "lucide-react";
+import { Captions, ChevronDown, ChevronRight, Layers, List, Shuffle } from "lucide-react";
 import type { LibraryFile_Serialize, TrackEdit_Deserialize } from "@/bindings";
 import { BulkEditor } from "@/components/bulk-editor";
 import { FileDetails, type FileDetailsProps } from "@/components/file-details";
@@ -27,9 +27,10 @@ import type { Work } from "@/lib/work";
 type SharedDetails = Omit<FileDetailsProps, "file" | "work" | "reveal" | "onRevealed" | "embedded">;
 
 /**
- * A series or season on the right (D126): a head for all its episodes, then each episode as a
- * card to open, with its details and tracks as one open file shows them. Episodes that need
- * review start open. A series lists its seasons one after another.
+ * A series or season on the right (D126): a head for all its episodes, then the bulk editor
+ * (the default, D128 addendum) or each episode as a card to open, with its details and tracks as
+ * one open file shows them. Episodes that need review start open. A series lists its seasons one
+ * after another.
  */
 export function GroupView({
   group,
@@ -112,17 +113,29 @@ export function GroupView({
                 Add subtitles…
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="outline"
-              aria-pressed={bulk}
-              title={bulk ? "Show the episodes again" : "Keep or remove tracks in all episodes at once"}
-              className={cn("shrink-0", bulk && "border-primary bg-primary/10")}
-              onClick={() => onBulkChange(!bulk)}
-            >
-              <Layers aria-hidden />
-              Bulk edit
-            </Button>
+            {/* Which view is on, always in sight (D128 addendum): the style guide's segment switch. */}
+            <div role="group" aria-label="View" className="inline-flex shrink-0 rounded-lg bg-muted p-0.5">
+              {([false, true] as const).map((on) => {
+                const Icon = on ? Layers : List;
+                const active = bulk === on;
+                return (
+                  <button
+                    key={String(on)}
+                    type="button"
+                    aria-pressed={active}
+                    title={on ? "Keep or remove tracks in all episodes at once" : "Each episode with its tracks"}
+                    onClick={() => onBulkChange(on)}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                      active ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Icon className={cn("h-3.5 w-3.5", active && on && "text-primary")} aria-hidden />
+                    {on ? "Bulk edit" : "Episodes"}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
         {first !== undefined && (

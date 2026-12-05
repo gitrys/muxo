@@ -106,8 +106,9 @@ export default function App() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   // A series or season shown on the right instead of one file (D126).
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
-  // The bulk editor instead of the episodes (D128); stays on when another season is opened.
-  const [bulkEdit, setBulkEdit] = useState(false);
+  // The bulk editor instead of the episodes (D128), the default for a series or season (D128
+  // addendum); the choice stays while Muxo runs, also when another season is opened.
+  const [bulkEdit, setBulkEdit] = useState(true);
   const [selection, setSelection] = useState<MultiSelection>(EMPTY_SELECTION);
   // The links followed, to go back and forward through (D54 addendum, D80), and the track to show
   // again once back.
