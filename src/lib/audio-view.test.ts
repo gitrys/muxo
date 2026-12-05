@@ -34,6 +34,8 @@ import {
   toMs,
   toPx,
   wholeView,
+  startView,
+  keptZoom,
   widen,
   ZOOM_STEPS,
   zoomAround,
@@ -393,5 +395,19 @@ describe("followCursor", () => {
 
   it("leaves a line the user scrolled away from", () => {
     expect(followCursor(view, 50_000, 50_100, 600_000)).toBeNull();
+  });
+});
+
+describe("kept zoom (D148)", () => {
+  it("starts a measurement with the kept width from the start, or all of the reference", () => {
+    expect(startView(600_000, null)).toEqual({ fromMs: 0, spanMs: 600_000 });
+    expect(startView(600_000, 10_000)).toEqual({ fromMs: 0, spanMs: 10_000 });
+    expect(startView(8000, 10_000)).toEqual({ fromMs: 0, spanMs: 8000 });
+    expect(startView(600_000, 500)).toEqual({ fromMs: 0, spanMs: 2000 });
+  });
+
+  it("keeps the width of a view, and nothing for the whole reference", () => {
+    expect(keptZoom({ fromMs: 30_000, spanMs: 10_000.4 }, 600_000)).toBe(10_000);
+    expect(keptZoom({ fromMs: 0, spanMs: 600_000 }, 600_000)).toBeNull();
   });
 });

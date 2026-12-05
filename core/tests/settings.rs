@@ -8,9 +8,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use muxo_core::audio_play::Hear;
 use muxo_core::db::Db;
 use muxo_core::settings::{
-    ManualSyncMode, MpvPlacement, Settings, SpeechFromOpen, SubtitleTools, SubtitleToolsTab,
+    AudioSyncLook, ManualSyncMode, MpvPlacement, Settings, SpeechFromOpen, SpeechMode,
+    SubtitleTools, SubtitleToolsTab, WaveFill, WaveShape,
 };
 use muxo_core::tmdb::TmdbLimits;
 use muxo_core::tools::ToolPackage;
@@ -544,6 +546,118 @@ fn a_saved_speech_from_without_a_side_reads_that_side_as_folded_in() {
             other: true,
         }
     );
+}
+
+/// Writes `value` as the stored look of the Audio sync dock and loads the settings.
+fn look_stored_as(dir: &Path, value: &str) -> AudioSyncLook {
+    let db = open(dir);
+    db.write(|c| {
+        c.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('audio_sync_look', ?1)",
+            [value],
+        )
+    })
+    .unwrap();
+    Settings::load(db).unwrap().audio_sync_look()
+}
+
+#[test]
+fn the_audio_sync_dock_keeps_its_look_across_a_restart() {
+    let dir = TempDir::new("settings-audio-sync-look");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let defaults = AudioSyncLook {
+        height_percent: 300,
+        reference_alpha: 90,
+        other_alpha: 60,
+        shape: WaveShape::Envelope,
+        fill: WaveFill::Outline,
+        speech: SpeechMode::Gray,
+        hear: Hear::Both,
+        looped: true,
+        zoom_ms: None,
+    };
+    assert_eq!(
+        settings.audio_sync_look(),
+        defaults,
+        "the defaults until changed"
+    );
+    assert_eq!(Settings::in_memory().audio_sync_look(), defaults);
+    let changed = AudioSyncLook {
+        height_percent: 180,
+        reference_alpha: 40,
+        other_alpha: 100,
+        shape: WaveShape::Peaks,
+        fill: WaveFill::Filled,
+        speech: SpeechMode::Off,
+        hear: Hear::TrackToAdd,
+        looped: false,
+        zoom_ms: Some(10_000),
+    };
+    assert_eq!(settings.set_audio_sync_look(changed).unwrap(), changed);
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().audio_sync_look(),
+        changed,
+        "all of it after a restart"
+    );
+}
+
+#[test]
+fn the_look_of_the_audio_sync_dock_is_kept_inside_its_limits_when_saved_and_loaded() {
+    let dir = TempDir::new("settings-audio-sync-look-limits");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let wild = AudioSyncLook {
+        height_percent: 9999,
+        reference_alpha: 250,
+        other_alpha: 101,
+        zoom_ms: Some(5),
+        ..AudioSyncLook::default()
+    };
+    let saved = settings.set_audio_sync_look(wild).unwrap();
+    assert_eq!(
+        (
+            saved.height_percent,
+            saved.reference_alpha,
+            saved.other_alpha,
+            saved.zoom_ms
+        ),
+        (500, 100, 100, Some(2000))
+    );
+    drop(settings);
+    let low = look_stored_as(&dir.0, r#"{"heightPercent":37,"otherAlpha":0}"#);
+    assert_eq!(
+        (low.height_percent, low.other_alpha),
+        (100, 0),
+        "height raised to 100"
+    );
+    let between = look_stored_as(&dir.0, r#"{"heightPercent":234}"#);
+    assert_eq!(between.height_percent, 230, "on a step of 10");
+}
+
+#[test]
+fn a_stored_look_with_a_field_missing_or_unreadable_gives_the_defaults_for_it_or_all() {
+    let dir = TempDir::new("settings-audio-sync-look-stored");
+    let partial = look_stored_as(&dir.0, r#"{"zoomMs":30000,"hear":"reference"}"#);
+    assert_eq!(
+        partial,
+        AudioSyncLook {
+            zoom_ms: Some(30_000),
+            hear: Hear::Reference,
+            ..AudioSyncLook::default()
+        },
+        "a missing field has its default"
+    );
+    for unreadable in [
+        r#"{"shape":"wiggly"}"#,
+        r#"{"heightPercent":-5}"#,
+        r#""a string""#,
+    ] {
+        assert_eq!(
+            look_stored_as(&dir.0, unreadable),
+            AudioSyncLook::default(),
+            "{unreadable} starts Muxo with the defaults"
+        );
+    }
 }
 
 #[test]

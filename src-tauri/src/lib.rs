@@ -40,7 +40,9 @@ use muxo_core::seen::SeenValue;
 use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
-use muxo_core::settings::{self, Appearance, MpvPlacement, Settings, SpeechFromOpen, Theme};
+use muxo_core::settings::{
+    self, Appearance, AudioSyncLook, MpvPlacement, Settings, SpeechFromOpen, Theme,
+};
 use muxo_core::speech;
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
@@ -1294,6 +1296,23 @@ fn set_speech_from_open(
     open: SpeechFromOpen,
 ) -> Result<SpeechFromOpen, AppError> {
     lock_settings(&settings).set_speech_from_open(open)
+}
+
+/// What the waveform dock of Audio sync keeps for the next measurement and start (D148).
+#[tauri::command]
+#[specta::specta]
+fn audio_sync_look(settings: State<'_, SharedSettings>) -> Result<AudioSyncLook, AppError> {
+    Ok(lock_settings(&settings).audio_sync_look())
+}
+
+/// Keeps the look of the waveform dock, inside its limits; the value as saved comes back.
+#[tauri::command]
+#[specta::specta]
+fn set_audio_sync_look(
+    settings: State<'_, SharedSettings>,
+    look: AudioSyncLook,
+) -> Result<AudioSyncLook, AppError> {
+    lock_settings(&settings).set_audio_sync_look(look)
 }
 
 /// mpv's playback speed (D64); 1 is normal speed.
@@ -4985,6 +5004,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_server_guide_open,
             speech_from_open,
             set_speech_from_open,
+            audio_sync_look,
+            set_audio_sync_look,
             subtitle_tools,
             set_subtitle_tools,
             hi_rule_count,

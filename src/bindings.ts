@@ -155,6 +155,10 @@ export const commands = {
 	speechFromOpen: (options?: InvokeOptions) => typedError<SpeechFromOpen_Serialize, AppError>(__TAURI_INVOKE("speech_from_open", undefined, options)),
 	/**  Opens or folds in "Speech from" of the Audio sync tab; kept for the next start. */
 	setSpeechFromOpen: (open: SpeechFromOpen_Deserialize, options?: InvokeOptions) => typedError<SpeechFromOpen_Serialize, AppError>(__TAURI_INVOKE("set_speech_from_open", { open }, options)),
+	/**  What the waveform dock of Audio sync keeps for the next measurement and start (D148). */
+	audioSyncLook: (options?: InvokeOptions) => typedError<AudioSyncLook_Serialize, AppError>(__TAURI_INVOKE("audio_sync_look", undefined, options)),
+	/**  Keeps the look of the waveform dock, inside its limits; the value as saved comes back. */
+	setAudioSyncLook: (look: AudioSyncLook_Deserialize, options?: InvokeOptions) => typedError<AudioSyncLook_Serialize, AppError>(__TAURI_INVOKE("set_audio_sync_look", { look }, options)),
 	/**  The tools panel of the Subtitles tab: open or not, and its tab (D93). */
 	subtitleTools: (options?: InvokeOptions) => typedError<SubtitleTools_Serialize, AppError>(__TAURI_INVOKE("subtitle_tools", undefined, options)),
 	/**  Opens, closes or switches the tools panel; kept for the next start. */
@@ -1115,6 +1119,50 @@ export type AudioSlot_Serialize = {
 	enabled: boolean,
 	/**  What a met condition does to the slot's tracks (D139). */
 	whenMet: WhenMet,
+};
+
+/**
+ *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
+ *  look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+ */
+export type AudioSyncLook = AudioSyncLook_Serialize | AudioSyncLook_Deserialize;
+
+/**
+ *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
+ *  look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+ */
+export type AudioSyncLook_Deserialize = {
+	/**  Height of the waves in percent, 100–500 in steps of 10. */
+	heightPercent?: number,
+	/**  Opacity of the reference and of the track to add, 0–100. */
+	referenceAlpha?: number,
+	otherAlpha?: number,
+	shape?: WaveShape,
+	fill?: WaveFill,
+	speech?: SpeechMode,
+	hear?: Hear,
+	looped?: boolean,
+	/**  The width of the view in ms, at least 2 s; `None` shows the whole reference. */
+	zoomMs?: number | null,
+};
+
+/**
+ *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
+ *  look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+ */
+export type AudioSyncLook_Serialize = {
+	/**  Height of the waves in percent, 100–500 in steps of 10. */
+	heightPercent: number,
+	/**  Opacity of the reference and of the track to add, 0–100. */
+	referenceAlpha: number,
+	otherAlpha: number,
+	shape: WaveShape,
+	fill: WaveFill,
+	speech: SpeechMode,
+	hear: Hear,
+	looped: boolean,
+	/**  The width of the view in ms, at least 2 s; `None` shows the whole reference. */
+	zoomMs: number | null,
 };
 
 /**
@@ -3563,6 +3611,9 @@ export type SpeechLane = {
 	lines: ([number, number])[],
 };
 
+/**  Where someone speaks, in the waves (D144): grayed out with the subtitle lines, only the lines, or off. */
+export type SpeechMode = "gray" | "mark" | "off";
+
 /**  Which file of the Audio sync tab a lane belongs to. */
 export type SpeechSide = "reference" | "other";
 
@@ -4833,6 +4884,12 @@ export type VisualLines_Serialize = {
 	fromStart: number,
 	fromEnd: number,
 };
+
+/**  How the track to add is drawn over the reference (D143 addendum). */
+export type WaveFill = "filled" | "outline";
+
+/**  How the waves of the Audio sync dock are drawn (D143 addendum): an envelope or the peaks. */
+export type WaveShape = "envelope" | "peaks";
 
 /**  What a slot's met condition does to its tracks (D139). */
 export type WhenMet = 

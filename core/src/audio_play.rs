@@ -14,7 +14,7 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use specta::Type;
 
@@ -30,7 +30,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(2);
 const OUT_OF_STEP_S: f64 = 0.5;
 
 /// What is heard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Hear {
     Reference,

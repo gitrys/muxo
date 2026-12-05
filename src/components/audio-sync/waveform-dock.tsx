@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Keyboard, LoaderCircle, Pause, Play } from "lucide-react";
-import { commands, type Hear, type OnsetCurve, type SpeechSide } from "@/bindings";
+import {
+  commands,
+  type AudioSyncLook_Serialize,
+  type Hear,
+  type OnsetCurve,
+  type SpeechSide,
+  type WaveFill,
+  type WaveShape,
+} from "@/bindings";
 import { KeyLines } from "@/components/settings/keyboard-settings";
 import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
@@ -11,7 +19,6 @@ import {
   bucketsFor,
   centerOn,
   clampView,
-  DEFAULT_HEIGHT_PERCENT,
   ENVELOPE_GAIN,
   envelope,
   formatClock,
@@ -92,8 +99,8 @@ type Drawn = {
   envelope: (number | null)[];
 };
 /** How the waves are drawn: their loudness or their peaks; the track to add filled or outlined. */
-type Shape = "envelope" | "peaks";
-type Fill = "filled" | "outline";
+type Shape = WaveShape;
+type Fill = WaveFill;
 /** Onsets of a stretch of a lane, in its own time. */
 type DrawnOnsets = { lane: string; curve: OnsetCurve };
 
@@ -578,6 +585,8 @@ export function WaveformDock({
   offsetMs,
   disabled,
   marking,
+  kept,
+  onKeep,
   player,
   onView,
   onOffset,
@@ -592,6 +601,9 @@ export function WaveformDock({
   disabled: boolean;
   /** What the mouse set, for this measurement (the tab keeps it, as it plays from it). */
   marking: Marking;
+  /** The look the tab keeps (D148), and a change of it. */
+  kept: AudioSyncLook_Serialize;
+  onKeep: (change: Partial<AudioSyncLook_Serialize>) => void;
   player: DockPlayer;
   onView: (view: View) => void;
   onOffset: (offsetMs: number) => void;
@@ -599,14 +611,15 @@ export function WaveformDock({
   /** Measures again, when the decoded tracks are gone; `null` while that is not possible. */
   onRemeasure: (() => void) | null;
 }) {
-  const [percent, setPercent] = useState(DEFAULT_HEIGHT_PERCENT);
-  const [referenceAlpha, setReferenceAlpha] = useState(90);
-  const [otherAlpha, setOtherAlpha] = useState(60);
-  // The envelope and an outlined track to add keep the two apart at close views (D143 addendum).
-  const [shape, setShape] = useState<Shape>("envelope");
-  const [fill, setFill] = useState<Fill>("outline");
-  // Where someone speaks, by the subtitles the measurement read (D144).
-  const [speech, setSpeech] = useState<SpeechMode>("gray");
+  // Kept for the next measurement and start by the tab (D148). The envelope and an outlined track
+  // to add keep the two apart at close views (D143 addendum); speech by the subtitles (D144).
+  const { heightPercent: percent, referenceAlpha, otherAlpha, shape, fill, speech } = kept;
+  const setPercent = (heightPercent: number) => onKeep({ heightPercent });
+  const setReferenceAlpha = (alpha: number) => onKeep({ referenceAlpha: alpha });
+  const setOtherAlpha = (alpha: number) => onKeep({ otherAlpha: alpha });
+  const setShape = (next: Shape) => onKeep({ shape: next });
+  const setFill = (next: Fill) => onKeep({ fill: next });
+  const setSpeech = (next: SpeechMode) => onKeep({ speech: next });
   const look = { percent, referenceAlpha, otherAlpha, shape, fill, speech };
   const noSpeech = lanes === null || lanes.speech.length === 0;
 

@@ -2357,3 +2357,20 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 **Tests:** `shortcuts.test.ts` (Zeichen mit Shift/AltGr, Ctrl/Alt allein, jede Taste genau einmal in Legende und Übersicht), `audio-sync.test.ts` (Textfeld, Dialog, schon genommene Taste, Space/Pfeile auf Knopf, Haken, Schieber, Umschalter, Tab; Wiederholen), `preview.rs` (Argument für A). Das Bedienen in der App prüft der e2e-Eintrag.
 
 ---
+
+## D148 – Audio Sync: Die Leiste merkt sich ihre Einstellungen (Wunsch des Nutzers)
+
+**Kontext:** Der Nutzer will, dass Muxo Zoom, Height, die Deckkräfte und den Rest der Wellenform-Leiste behält. Bis dahin hielt die Leiste ihr Aussehen nur im Speicher (Grundwerte nach jedem Start), Hear und Loop galten nur bis zum Neustart, und jede neue Messung begann mit der ganzen Referenz.
+
+**Entscheidung:**
+- **Gemerkt** (`AudioSyncLook` in `core/src/settings.rs`, Tabelle `settings`, Schlüssel `audio_sync_look`, wie „Speech from“ in D145): Height (Grundwert 300 %), Deckkraft Reference (90) und Track to add (60), Shape (Envelope), Track to add Filled/Outline (Outline), Speech (Gray out), Hear (Both), Loop (an), Zoom als Breite der Ansicht (`zoomMs`; `null` ganze Spur).
+- **Nicht gemerkt**, weil es zur Datei gehört: Position, Versatz, Markierung, Strich.
+- **Zoom:** Eine neue Messung beginnt mit der gemerkten Breite ab dem Anfang der Referenz (`startView`); ist die Referenz kürzer, mit der ganzen. Gemerkt wird jede neue Breite (Schieber, Strg+Mausrad, Klick ins Diagramm), Blättern ändert sie nicht (`keptZoom`). Ganz herausgezoomt heißt wieder ganze Spur.
+- **Dieselbe Prüfung beim Laden und Speichern** (`AudioSyncLook::checked`): Height auf 100–500 in 10er-Schritten, Deckkräfte bis 100, Zoom mindestens 2 s. Fehlende Felder bekommen ihren Grundwert (`serde(default)`); Unlesbares (unbekannte Form, negative Höhe, kein Objekt) ergibt die Grundwerte statt eines Startfehlers.
+- **Shape, Fill, Speech** sind jetzt Rust-Enums (`WaveShape`, `WaveFill`, `SpeechMode`), die TS-Typen kommen aus den Bindings; `Hear` kann jetzt auch gespeichert werden (`Serialize`).
+- **Oberfläche:** Der Tab hält den Wert (gelesen mit `useBackendValue`, bis dahin `DEFAULT_LOOK`), die Leiste meldet Änderungen per `onKeep`. Jede Änderung wirkt sofort; gespeichert wird 0,5 s nach der letzten, damit ein gezogener Schieber nicht bei jedem Schritt schreibt. Die Antwort des Backends wird nicht übernommen, sonst überschriebe sie eine Änderung, die während des Speicherns kam. Ein Fehler beim Lesen oder Speichern steht unter der Leiste.
+- **Bekannt:** Wird Muxo binnen 0,5 s nach der letzten Änderung geschlossen, fehlt diese.
+
+**Tests:** `core/tests/settings.rs` (Grundwerte, nach Neustart erhalten, Grenzen beim Speichern und Laden, fehlende Felder, Unlesbares), `audio-view.test.ts` (`startView`, `keptZoom`). Bedienen und Neustart in der App prüft der e2e-Eintrag.
+
+---

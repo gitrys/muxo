@@ -5,6 +5,7 @@ import {
   commands,
   events,
   type AudioPlayChanged_Deserialize,
+  type AudioSyncLook_Serialize,
   type AudioWish_Deserialize,
   type Hear,
   type Job_Serialize,
@@ -57,13 +58,25 @@ import {
   type Slots,
   type SpeechChoice,
 } from "@/lib/audio-sync";
-import { centerOn, followCursor, NOTHING_MARKED, wholeView, type Marking, type View } from "@/lib/audio-view";
+import {
+  centerOn,
+  DEFAULT_LOOK,
+  followCursor,
+  keptZoom,
+  NOTHING_MARKED,
+  startView,
+  type Marking,
+  type View,
+} from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
 import { offsetKeyOf, type AudioSyncAction } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
 import { WaveformDock } from "./waveform-dock";
+
+/** How long the look of the dock waits after the last change before it is saved (D148). */
+const LOOK_SAVE_DELAY_MS = 500;
 
 /** The offset chart under the video, in CSS pixels. */
 const CHART_HEIGHT = 160;
@@ -227,9 +240,27 @@ export function AudioSyncTab({
   const speechOpen = useBackendValue(commands.speechFromOpen, "Whether “Speech from” is open");
   /** What the mouse set in the waves, for the measurement it was set in (D145); played from (D146). */
   const [markingState, setMarkingState] = useState<(Marking & { seq: number }) | null>(null);
-  /** What is heard and whether a marked stretch loops (D146); they stay for the next files. */
-  const [hear, setHear] = useState<Hear>("both");
-  const [loop, setLoop] = useState(true);
+  /** The look of the dock, what is heard and whether a mark loops (D146), and the zoom: kept for the
+   * next measurement and start (D148). */
+  const storedLook = useBackendValue(commands.audioSyncLook, "The look of the waveforms");
+  const [changedLook, setChangedLook] = useState<AudioSyncLook_Serialize | null>(null);
+  const [lookError, setLookError] = useState<string | null>(null);
+  const lookSave = useRef<number | undefined>(undefined);
+  const look = changedLook ?? storedLook.value ?? DEFAULT_LOOK;
+  const { hear, looped: loop } = look;
+  /** A change counts at once; it is saved half a second after the last one, not at each step of a slider. */
+  const keepLook = (change: Partial<AudioSyncLook_Serialize>) => {
+    const next = { ...look, ...change };
+    setChangedLook(next);
+    window.clearTimeout(lookSave.current);
+    lookSave.current = window.setTimeout(() => {
+      unwrap(() => commands.setAudioSyncLook(next), "The look of the waveforms could not be saved")
+        .then(() => setLookError(null))
+        .catch((e: unknown) => setLookError(messageOf(e)));
+    }, LOOK_SAVE_DELAY_MS);
+  };
+  const setHear = (next: Hear) => keepLook({ hear: next });
+  const setLoop = (next: boolean) => keepLook({ looped: next });
   /** The two mpv as last answered or heard of: for which files, and whether they play. */
   const [player, setPlayer] = useState<{ key: string; playing: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
@@ -285,8 +316,14 @@ export function AudioSyncTab({
       ? null
       : viewState !== null && viewState.id === align.id
         ? viewState.view
-        : wholeView(result.referenceMs);
-  const showView = (next: View) => align !== null && setViewState({ id: align.id, view: next });
+        : startView(result.referenceMs, look.zoomMs);
+  const showView = (next: View) => {
+    if (align === null || result === null) return;
+    setViewState({ id: align.id, view: next });
+    // Zoomed (slider, Ctrl+wheel, a point of the chart): the width stays for the next measurement.
+    const zoomMs = keptZoom(next, result.referenceMs);
+    if (view !== null && next.spanMs !== view.spanMs && zoomMs !== look.zoomMs) keepLook({ zoomMs });
+  };
 
   const otherKey = slots.other !== null && otherTrack !== null ? JSON.stringify([slots.other, otherTrack]) : "";
   const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
@@ -966,13 +1003,15 @@ export function AudioSyncTab({
         offsetMs={offsetMs ?? result?.offsetMs ?? 0}
         disabled={writing}
         marking={marking}
+        kept={look}
+        onKeep={keepLook}
         player={{
           hear,
           loop,
           playing,
           starting,
           off: playOff,
-          error: playError,
+          error: playError ?? lookError ?? storedLook.error,
           onHear: setHear,
           onLoop: setLoop,
           onPlay: playOrPause,

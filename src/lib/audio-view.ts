@@ -1,4 +1,4 @@
-import type { AlignPoint, AlignResult_Serialize, OnsetCurve } from "@/bindings";
+import type { AlignPoint, AlignResult_Serialize, AudioSyncLook_Serialize, OnsetCurve, SpeechMode } from "@/bindings";
 import { formatOffset } from "@/lib/audio-sync";
 
 /**
@@ -29,6 +29,17 @@ export function clampView(view: View, durationMs: number): View {
 
 export function wholeView(durationMs: number): View {
   return clampView({ fromMs: 0, spanMs: durationMs }, durationMs);
+}
+
+/** Where a new measurement starts (D148): the kept width from the start, or all of the reference. */
+export function startView(durationMs: number, zoomMs: number | null): View {
+  if (zoomMs === null || zoomMs >= durationMs) return wholeView(durationMs);
+  return clampView({ fromMs: 0, spanMs: zoomMs }, durationMs);
+}
+
+/** The width a view keeps for the next measurement (D148): `null` when it shows all of the reference. */
+export function keptZoom(view: View, durationMs: number): number | null {
+  return view.spanMs >= durationMs ? null : Math.round(view.spanMs);
 }
 
 /** `spanMs` around `atMs` (`null`: the whole reference). */
@@ -149,6 +160,19 @@ export function formatSpan(spanMs: number): string {
 export const MIN_HEIGHT_PERCENT = 100;
 export const MAX_HEIGHT_PERCENT = 500;
 export const DEFAULT_HEIGHT_PERCENT = 300;
+
+/** What the dock shows until the kept look is read (`AudioSyncLook::default` in the backend, D148). */
+export const DEFAULT_LOOK: AudioSyncLook_Serialize = {
+  heightPercent: DEFAULT_HEIGHT_PERCENT,
+  referenceAlpha: 90,
+  otherAlpha: 60,
+  shape: "envelope",
+  fill: "outline",
+  speech: "gray",
+  hear: "both",
+  looped: true,
+  zoomMs: null,
+};
 
 /** The loudest sample of a track (from its overview), the 100 % of its waveform. */
 export function peakOf(peaks: { min: readonly (number | null)[]; max: readonly (number | null)[] }): number {
@@ -368,7 +392,7 @@ export function chartScale(result: AlignResult_Serialize, fieldOffsetMs: number 
 // --- Speech in the dock (D144) ---
 
 /** Speech in the dock: grayed out in the waves with its lines shown, only the lines, or nothing. */
-export type SpeechMode = "gray" | "mark" | "off";
+export type { SpeechMode };
 /** The height of one row of subtitle lines, in CSS pixels. */
 export const SPEECH_ROW_HEIGHT = 14;
 

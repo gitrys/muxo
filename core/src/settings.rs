@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
+use crate::audio_play::Hear;
 use crate::db::{Db, TableMigrations};
 use crate::folders::FolderSidebar;
 use crate::logging::LogLevel;
@@ -59,6 +60,7 @@ const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 const FILE_NAMING: &str = "file_naming";
 const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
+const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
 /// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
@@ -371,6 +373,96 @@ pub struct SpeechFromOpen {
     pub other: bool,
 }
 
+/// How the waves of the Audio sync dock are drawn (D143 addendum): an envelope or the peaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WaveShape {
+    #[default]
+    Envelope,
+    Peaks,
+}
+
+/// How the track to add is drawn over the reference (D143 addendum).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WaveFill {
+    Filled,
+    #[default]
+    Outline,
+}
+
+/// Where someone speaks, in the waves (D144): grayed out with the subtitle lines, only the lines, or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeechMode {
+    #[default]
+    Gray,
+    Mark,
+    Off,
+}
+
+const LOOK_HEIGHT_MIN: u16 = 100;
+const LOOK_HEIGHT_MAX: u16 = 500;
+/// The closest view of the dock, in ms (`MIN_SPAN_MS` in `audio-view.ts`).
+const LOOK_ZOOM_MIN_MS: u32 = 2000;
+
+/// What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
+/// look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AudioSyncLook {
+    /// Height of the waves in percent, 100–500 in steps of 10.
+    pub height_percent: u16,
+    /// Opacity of the reference and of the track to add, 0–100.
+    pub reference_alpha: u8,
+    pub other_alpha: u8,
+    pub shape: WaveShape,
+    pub fill: WaveFill,
+    pub speech: SpeechMode,
+    pub hear: Hear,
+    pub looped: bool,
+    /// The width of the view in ms, at least 2 s; `None` shows the whole reference.
+    pub zoom_ms: Option<u32>,
+}
+
+impl Default for AudioSyncLook {
+    fn default() -> Self {
+        AudioSyncLook {
+            height_percent: 300,
+            reference_alpha: 90,
+            other_alpha: 60,
+            shape: WaveShape::default(),
+            fill: WaveFill::default(),
+            speech: SpeechMode::default(),
+            hear: Hear::default(),
+            looped: true,
+            zoom_ms: None,
+        }
+    }
+}
+
+impl AudioSyncLook {
+    /// Inside its limits, the same when loading and saving: the height on a step of 10 between
+    /// 100 and 500, opacities up to 100, a view of at least 2 s.
+    pub fn checked(self) -> Self {
+        let height = self.height_percent.clamp(LOOK_HEIGHT_MIN, LOOK_HEIGHT_MAX);
+        AudioSyncLook {
+            height_percent: (height + 5) / 10 * 10,
+            reference_alpha: self.reference_alpha.min(100),
+            other_alpha: self.other_alpha.min(100),
+            zoom_ms: self.zoom_ms.map(|ms| ms.max(LOOK_ZOOM_MIN_MS)),
+            ..self
+        }
+    }
+
+    /// A stored value: what cannot be read (an unknown shape, a negative height) gives the defaults.
+    fn from_stored(stored: serde_json::Value) -> Self {
+        serde_json::from_value::<AudioSyncLook>(stored)
+            .unwrap_or_default()
+            .checked()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Settings {
     db: Option<Arc<Db>>,
@@ -408,6 +500,7 @@ pub struct Settings {
     /// What the PC does when all jobs are done after a remux (D134); nothing until chosen.
     after_jobs: AfterJobs,
     speech_from_open: SpeechFromOpen,
+    audio_sync_look: AudioSyncLook,
 }
 
 impl Settings {
@@ -469,6 +562,9 @@ impl Settings {
         let keep_awake = read::<bool>(&db, KEEP_AWAKE)?.unwrap_or(true);
         let after_jobs = read::<AfterJobs>(&db, AFTER_JOBS)?.unwrap_or_default();
         let speech_from_open = read::<SpeechFromOpen>(&db, SPEECH_FROM_OPEN)?.unwrap_or_default();
+        let audio_sync_look = read::<serde_json::Value>(&db, AUDIO_SYNC_LOOK)?
+            .map(AudioSyncLook::from_stored)
+            .unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -494,6 +590,7 @@ impl Settings {
             keep_awake,
             after_jobs,
             speech_from_open,
+            audio_sync_look,
         })
     }
 
@@ -700,6 +797,19 @@ impl Settings {
         self.write(SPEECH_FROM_OPEN, &open)?;
         self.speech_from_open = open;
         Ok(open)
+    }
+
+    /// What the waveform dock of Audio sync keeps (D148).
+    pub fn audio_sync_look(&self) -> AudioSyncLook {
+        self.audio_sync_look
+    }
+
+    /// Saved inside its limits; the value as saved comes back.
+    pub fn set_audio_sync_look(&mut self, look: AudioSyncLook) -> Result<AudioSyncLook, AppError> {
+        let look = look.checked();
+        self.write(AUDIO_SYNC_LOOK, &look)?;
+        self.audio_sync_look = look;
+        Ok(look)
     }
 
     /// The tools panel of the Subtitles tab (D93).
