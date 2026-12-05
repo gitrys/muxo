@@ -2439,3 +2439,41 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - Ablauf in der App: e2e-Eintrag.
 
 ---
+
+## D151 – Audio Sync: Häkchen und „Add tracks to N files“ (Wunsch des Nutzers, Plan 2b von 2)
+
+**Kontext:** Mit D150 gibt es die Liste der Folgen, geschrieben wurde aber nur je Folge in der Einzelansicht. Der Nutzer will die geprüften Folgen einer Staffel auf einmal schreiben.
+
+**Entscheidung:**
+- **Häkchen je Zeile:**
+  - `PairState.checked`; `null` heißt automatisch (`isChecked`). Automatisch angehakt ist eine Zeile, wenn sie vollständig ist, ihre Konfidenz grün ist (D150) und ihre Spur noch nicht geschrieben wurde. Ein Klick setzt den Wert fest.
+  - Im Spaltenkopf ein Häkchen für alle bzw. keine, halb gesetzt bei einem Teil. Dafür liegen `TriBox` und `CHECKBOX` jetzt in `components/tri-box.tsx` (vorher nur im Untertitel-Tab, unverändert).
+  - In der Einzelansicht steht ab zwei Zeilen „Checked“ vor „Add track“, für dieselbe Zeile.
+- **Gemeinsame Felder:**
+  - In der Liste gibt es eine Leiste „New tracks“ mit Language, Name (Platzhalter „each track's own“) und „Save as“ samt Ordner. Ziel und Ordner sind schon seit D150 für alle Zeilen dieselben; ihre Wahl ist jetzt ein Helfer (`saveAs`), den Einzelansicht und Liste teilen.
+  - Sprache und Name einer Zeile: was in ihrer Einzelansicht getippt wurde, sonst der Wert der Liste (wenn nicht leer), sonst der der Spur (`factsOf`, Argument `shared`).
+- **„Add tracks to N files“:**
+  - N zählt die angehakten Zeilen, die geschrieben werden können (`batchOf`); daneben steht „12 ticked · 10 ready“.
+  - Der Knopf reiht je Zeile einen Merge-Job ein, in der Reihenfolge der Liste. Die Jobs laufen nacheinander in der Lane „Write“ (D132). Der Knopf ist gesperrt, solange er sie anlegt.
+  - Bei „Replace source“ fragt er erst in der Leiste: „Replace N references? The originals go to the Recycle Bin.“, mit „Replace“/„Cancel“; Esc bricht ab.
+- **Strenger als die Einzelansicht (`batchBlocker`):** Eine angehakte Zeile wird ausgelassen, wenn
+  - ihre Spur schon geschrieben wurde („Already written; add it again in the episode“),
+  - `writeBlocker` sie sperrt (Datei, Spur, Versatz, Ordner, läuft gerade),
+  - ihr Versatz weder gemessen und übernommen noch von Hand getippt ist („Measure first or type the offset“). Sonst würde das „0“ einer neuen Zeile geschrieben.
+  - bei „Replace source“ ihre Referenz kein MKV ist. Die Einzelansicht wechselt dann still auf „New file“; im Stapel wäre das zu unauffällig.
+  - Den Grund zeigt die Statusspalte gelb, solange nichts für die Zeile läuft oder lief (`shownStatus`).
+- **„Stop“** bricht jetzt auch die wartenden und laufenden Schreibjobs der Liste ab. Ein abgebrochener Merge löscht seine Teildatei, die Referenz bleibt (`audio_merge.rs`).
+- **Status:** Ein Job, der gar nicht starten konnte, zeigt seine Meldung in der Statusspalte (vorher nur in der Einzelansicht).
+- **Offset-Spalte:** „—“ statt „0“, solange der Versatz weder gemessen noch getippt ist.
+- **Bleibt:** „Add track“ in der Einzelansicht schreibt diese eine Folge wie bisher (im Plan „Add this one now“; der Name bleibt).
+
+**Tests:** `audio-batch.test.ts`
+- Häkchen automatisch und fest
+- Vorrang von Sprache und Name
+- alle Gründe von `batchBlocker`
+- `shownStatus`, `batchOf`
+- Fehler beim Start
+
+Der Ablauf in der App: e2e-Eintrag.
+
+---

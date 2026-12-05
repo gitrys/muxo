@@ -90,44 +90,14 @@ import { StatusCell } from "./status-cell";
 import { SubtitleEditor } from "./subtitle-editor";
 import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
+import { CHECKBOX, TriBox } from "@/components/tri-box";
 
 /** Why a subtitle without a video has no Timing tab (D116): its lines are checked against the film. */
 const NO_VIDEO_TIMING = "Timing needs a video to check the lines against; add the subtitle to a video for that.";
 
-const CHECKBOX = "size-4 accent-primary disabled:cursor-not-allowed disabled:opacity-60";
 const HEAD = "px-2 py-2 text-left text-2xs font-semibold uppercase tracking-wider text-muted-foreground";
 
 type Column = "selected" | "hi" | "sync";
-
-/** A native checkbox that can show "some" (the column headers). */
-function TriBox({
-  state,
-  label,
-  disabled,
-  onChange,
-}: {
-  state: boolean | "indeterminate";
-  label: string;
-  disabled?: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.indeterminate = state === "indeterminate";
-  }, [state]);
-  return (
-    <input
-      ref={ref}
-      type="checkbox"
-      className={CHECKBOX}
-      aria-label={label}
-      title={label}
-      checked={state === true}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.checked)}
-    />
-  );
-}
 
 /**
  * Opens the HI preview of a row (D75); a dot in the warning colour when the current rules would

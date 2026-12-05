@@ -3,17 +3,27 @@
  * paired by episode, each pair with the state the single view had for its one pair. Pure parts;
  * the tab holds the pairs and asks the backend to pair new files (`pair_audio_files`).
  */
-import type { AlignResult_Serialize, FilePair_Serialize, Job_Serialize, MergeTarget, SpeechSource, Track_Serialize } from "@/bindings";
+import type {
+  AlignResult_Serialize,
+  FilePair_Serialize,
+  Job_Serialize,
+  MergeTarget,
+  NewFileFolder,
+  SpeechSource,
+  Track_Serialize,
+} from "@/bindings";
 import {
   alignResultOf,
   chosenTrack,
   defaultsFor,
   jobPhase,
   parseOffset,
+  replaceBlocker,
   resultSummary,
   speechFor,
   speechOptions,
   speechSources,
+  writeBlocker,
   type JobPhase,
   type Slot,
   type SpeechChoice,
@@ -40,6 +50,8 @@ export type PairState = {
   speechChoice: Record<Slot, SpeechChoice | null>;
   /** What the mouse set in the waves, for the measurement it was set in (D145). */
   markingState: (Marking & { seq: number }) | null;
+  /** Ticked for "Add tracks to N files" (D151); `null`: as the measurement suggests. */
+  checked: boolean | null;
 };
 
 export const FRESH_STATE: PairState = {
@@ -54,6 +66,7 @@ export const FRESH_STATE: PairState = {
   viewState: null,
   speechChoice: { reference: null, other: null },
   markingState: null,
+  checked: null,
 };
 
 /** A row of the list. `id` stays while files are added or chosen, so its state stays with it. */
@@ -210,6 +223,10 @@ export type PairFacts = {
   offsetMs: number | null;
   mergeJob: Job_Serialize | undefined;
   mergePhase: JobPhase | null;
+  /** The offset was measured and taken over, or typed by hand: not the "0" a row starts with. */
+  offsetChosen: boolean;
+  /** Its track was added. */
+  written: boolean;
   /** Language and name typed count for this file and track. */
   otherKey: string;
   language: string;
@@ -221,6 +238,8 @@ export function factsOf(
   tracksOf: (path: string | null) => TrackLoad,
   jobOf: (id: number | null) => Job_Serialize | undefined,
   names: ReadonlyMap<string, string>,
+  /** Language and name typed in the list for all rows (D151); empty: each track's own. */
+  shared: { language: string; name: string },
 ): PairFacts {
   const s = pair.state;
   const reference = tracksOf(pair.reference);
@@ -254,6 +273,8 @@ export function factsOf(
   const otherKey = pair.other !== null && otherTrack !== null ? JSON.stringify([pair.other, otherTrack]) : "";
   const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
   const typed = s.fields?.key === otherKey ? s.fields : null;
+  const mergePhase = s.merge === null ? null : jobPhase(mergeJob, "Adding the track");
+  const sharedOr = (value: string, own: string) => (value.trim() === "" ? own : value);
   return {
     reference,
     other,
@@ -269,11 +290,14 @@ export function factsOf(
     measured,
     offsetShown,
     offsetMs: parseOffset(offsetShown),
+    offsetChosen: s.offset.edited || measured !== null,
+    written: mergePhase?.phase === "succeeded",
     mergeJob,
-    mergePhase: s.merge === null ? null : jobPhase(mergeJob, "Adding the track"),
+    mergePhase,
     otherKey,
-    language: typed?.language ?? defaults.language,
-    name: typed?.name ?? defaults.name,
+    // Typed in the episode, else typed in the list, else the track's own.
+    language: typed?.language ?? sharedOr(shared.language, defaults.language),
+    name: typed?.name ?? sharedOr(shared.name, defaults.name),
   };
 }
 
@@ -286,6 +310,12 @@ export function wantsMeasuring(facts: PairFacts): boolean {
 /** Whether the pair's measurement waits or runs (for "Stop"). */
 export function measuringNow(facts: PairFacts): boolean {
   const state = facts.anyAlignJob?.state;
+  return state === "queued" || state === "running";
+}
+
+/** Whether the pair's track is being added or waits to be (for "Stop"). */
+export function writingNow(facts: PairFacts): boolean {
+  const state = facts.mergeJob?.state;
   return state === "queued" || state === "running";
 }
 
@@ -327,17 +357,73 @@ export function confidenceOf(result: AlignResult_Serialize): Confidence {
 }
 
 /** The status column: what runs or ran for the pair, the newest first. */
-export function statusOf(pair: Pair, facts: PairFacts): { text: string; tone: "muted" | "success" | "error" } {
+export function statusOf(pair: Pair, facts: PairFacts): { text: string; tone: "muted" | "success" | "warning" | "error" } {
   if (!complete(pair)) return { text: "Missing a file", tone: "muted" };
   const merge = facts.mergePhase;
+  // A job that could not start leaves no phase, only its message.
+  if (merge === null && pair.state.mergeError !== null) return { text: pair.state.mergeError, tone: "error" };
   if (merge !== null) {
     if (merge.phase === "succeeded") return { text: "Written", tone: "success" };
     if (merge.phase === "running") return { text: merge.text, tone: "muted" };
     return { text: merge.text, tone: "error" };
   }
   const align = facts.alignPhase;
+  if (align === null && pair.state.alignError !== null) return { text: pair.state.alignError, tone: "error" };
   if (align === null) return { text: "Not measured", tone: "muted" };
   if (align.phase === "running") return { text: align.percent === null ? align.text : `${align.text} ${align.percent} %`, tone: "muted" };
   if (align.phase === "ended") return { text: align.text, tone: "error" };
   return { text: "Measured", tone: "muted" };
+}
+
+/** Whether the row is ticked: as set by hand, else when its offset is sure and its track not added yet. */
+export function isChecked(pair: Pair, facts: PairFacts): boolean {
+  if (pair.state.checked !== null) return pair.state.checked;
+  return complete(pair) && !facts.written && facts.result !== null && confidenceOf(facts.result).tone === "success";
+}
+
+/**
+ * Why "Add tracks to N files" leaves a row out (D151); `null` when it writes it. Stricter than the
+ * single view: the offset must be measured or typed, and "Replace source" does not fall back to a
+ * new file for a reference that is no MKV.
+ */
+export function batchBlocker(
+  pair: Pair,
+  facts: PairFacts,
+  target: MergeTarget,
+  folder: NewFileFolder | null,
+): string | null {
+  if (facts.written) return "Already written; add it again in the episode";
+  const off = writeBlocker({
+    reference: pair.reference,
+    other: pair.other,
+    otherTrack: facts.otherTrack,
+    offset: facts.offsetMs,
+    target,
+    folder,
+    writing: facts.mergePhase?.phase === "running",
+  });
+  if (off !== null) return off;
+  if (!facts.offsetChosen) return "Measure first or type the offset";
+  return target === "replaceSource" ? replaceBlocker(pair.reference) : null;
+}
+
+/** The status a row shows: why a ticked row is left out, unless something runs or ran for it. */
+export function shownStatus(
+  pair: Pair,
+  facts: PairFacts,
+  blocked: string | null,
+): { text: string; tone: "muted" | "success" | "warning" | "error" } {
+  const status = statusOf(pair, facts);
+  const running = facts.mergePhase?.phase === "running" || facts.alignPhase?.phase === "running";
+  return blocked !== null && status.tone === "muted" && !running ? { text: blocked, tone: "warning" } : status;
+}
+
+/** The rows ticked, and of those the ones "Add tracks to N files" writes, in the order of the list. */
+export function batchOf<R extends { pair: Pair; facts: PairFacts }>(
+  rows: readonly R[],
+  target: MergeTarget,
+  folder: NewFileFolder | null,
+): { ticked: R[]; ready: R[] } {
+  const ticked = rows.filter((r) => isChecked(r.pair, r.facts));
+  return { ticked, ready: ticked.filter((r) => batchBlocker(r.pair, r.facts, target, folder) === null) };
 }

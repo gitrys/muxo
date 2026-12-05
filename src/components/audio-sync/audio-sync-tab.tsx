@@ -77,6 +77,9 @@ import {
   factsOf,
   fileName,
   hasFiles,
+  batchBlocker,
+  batchOf,
+  isChecked,
   measuringNow,
   neighbour,
   pairingInput,
@@ -84,6 +87,7 @@ import {
   withFile,
   withoutGroup,
   withPairing,
+  writingNow,
   type Pair,
   type PairFacts,
   type PairState,
@@ -93,6 +97,7 @@ import { messageOf, unwrap } from "@/lib/backend";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { offsetKeyOf, type AudioSyncAction } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { CHECKBOX } from "@/components/tri-box";
 import { AudioBatchList, type BatchRow } from "./audio-batch-list";
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
@@ -293,6 +298,11 @@ export function AudioSyncTab({
   const [openId, setOpenId] = useState<number | null>(null);
   /** "Measure all" is starting its jobs; a second click would start some twice. */
   const [startingAll, setStartingAll] = useState(false);
+  /** "Add tracks to N files" is starting its jobs (D151), or asks before replacing the references. */
+  const [startingWrite, setStartingWrite] = useState(false);
+  const [askingAll, setAskingAll] = useState(false);
+  /** Language and name typed in the list for every row (D151); empty: each track's own. */
+  const [shared, setShared] = useState({ language: "", name: "" });
   const [pickError, setPickError] = useState<string | null>(null);
   const [target, setTarget] = useState<MergeTarget>("newFile");
   /** The folder of a new file (D142 addendum); the one chosen stays while Muxo runs. */
@@ -350,13 +360,13 @@ export function AudioSyncTab({
   }
   const tracksOf = useTrackCache(wanted);
 
-  const rows: BatchRow[] = pairs.filter(hasFiles).map((p) => ({ pair: p, facts: factsOf(p, tracksOf, jobOf, names) }));
+  const rows: BatchRow[] = pairs.filter(hasFiles).map((p) => ({ pair: p, facts: factsOf(p, tracksOf, jobOf, names, shared) }));
   const listing = rows.length >= 2;
   const openRow = listing ? (rows.find((r) => r.pair.id === openId) ?? null) : null;
   // The single view: the open row, or the one pair there is; the list shows when neither.
   const pair = listing ? (openRow?.pair ?? PLACEHOLDER) : pairs[0];
   const showList = listing && openRow === null;
-  const facts = factsOf(pair, tracksOf, jobOf, names);
+  const facts = factsOf(pair, tracksOf, jobOf, names, shared);
   const { referenceTrack, otherTrack, speechTracks, speechNow, sources, alignKey, alignPhase, result, measured } = facts;
   const { offsetShown, offsetMs, mergePhase, otherKey, language, name } = facts;
   const { reference, other } = facts;
@@ -549,7 +559,9 @@ export function AudioSyncTab({
 
   /** Asks for the folder of a new file; it is used once one was chosen. */
   async function pickFolder() {
-    patchOpen({ mergeError: null });
+    // In the list no episode is open: the message shows under its buttons.
+    const showError = (message: string) => (showList ? setPickError(message) : patchOpen({ mergeError: message }));
+    if (!showList) patchOpen({ mergeError: null });
     let selected: string | string[] | null;
     try {
       selected = await open({
@@ -559,7 +571,7 @@ export function AudioSyncTab({
         defaultPath: chosenFolder ?? undefined,
       });
     } catch (e: unknown) {
-      patchOpen({ mergeError: `The dialog could not be opened: ${messageOf(e)}` });
+      showError(`The dialog could not be opened: ${messageOf(e)}`);
       return;
     }
     if (typeof selected !== "string") return;
@@ -617,26 +629,29 @@ export function AudioSyncTab({
     }
   }
 
+  /** Cancels the measurements and the tracks being added of the list that wait or run (D151). */
   function stopAll() {
     for (const { pair: p, facts: f } of rows) {
       const job = p.state.align;
       if (job !== null && measuringNow(f)) cancel(job.id, (message) => patch(p.id, () => ({ alignError: message })));
+      const writeJob = p.state.merge;
+      if (writeJob !== null && writingNow(f)) cancel(writeJob.id, (message) => patch(p.id, () => ({ mergeError: message })));
     }
   }
 
-  async function add() {
-    if (writeOff !== null || slots.reference === null || slots.other === null || otherTrack === null || offsetMs === null)
-      return;
-    const id = pair.id;
+  /** Adds the track of row `p` (with what follows from it, `f`) as `mergeTarget` says. */
+  async function startMerge(p: Pair, f: PairFacts, mergeTarget: MergeTarget) {
+    if (p.reference === null || p.other === null || f.otherTrack === null || f.offsetMs === null) return;
+    const id = p.id;
     patch(id, () => ({ mergeError: null }));
     const request = {
-      reference: slots.reference,
-      other: slots.other,
-      otherTrack,
-      offsetMs,
-      language: keptIfEmpty(language),
-      name: keptIfEmpty(name),
-      target: shownTarget,
+      reference: p.reference,
+      other: p.other,
+      otherTrack: f.otherTrack,
+      offsetMs: f.offsetMs,
+      language: keptIfEmpty(f.language),
+      name: keptIfEmpty(f.name),
+      target: mergeTarget,
       // Unused when the reference is replaced.
       folder: folder ?? { kind: "outputFolder" as const },
     };
@@ -645,6 +660,22 @@ export function AudioSyncTab({
       patch(id, () => ({ merge: { id: job, target: request.target } }));
     } catch (e: unknown) {
       patch(id, () => ({ mergeError: messageOf(e) }));
+    }
+  }
+
+  async function add() {
+    if (writeOff === null) await startMerge(pair, facts, shownTarget);
+  }
+
+  // "Add tracks to N files" (D151): the ticked rows ready to write, one job each, in list order.
+  const batch = batchOf(rows, target, folder);
+  async function addAll() {
+    setAskingAll(false);
+    setStartingWrite(true);
+    try {
+      for (const { pair: p, facts: f } of batch.ready) await startMerge(p, f, target);
+    } finally {
+      setStartingWrite(false);
     }
   }
 
@@ -874,6 +905,60 @@ export function AudioSyncTab({
     },
   };
 
+  /** "Save as" and the folder of a new file: the same for every row, in an episode and in the list (D151). */
+  const saveAs = (shown: MergeTarget, blocked: string | null, disabled: boolean, onTarget: () => void) => (
+    <>
+      <SegmentedControl
+        label="Save as"
+        value={shown}
+        disabled={disabled}
+        options={[
+          { value: "newFile", label: "New file" },
+          {
+            value: "replaceSource",
+            label: "Replace source",
+            disabled: blocked !== null,
+            title: blocked ?? undefined,
+          },
+        ]}
+        onChange={(value) => {
+          setTarget(value);
+          onTarget();
+        }}
+      />
+      {shown === "newFile" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl<FolderChoice>
+            label="Folder of the new file"
+            // A chosen folder shows as chosen only once there is one.
+            value={folder?.kind ?? "chosen"}
+            disabled={disabled}
+            options={[
+              {
+                value: "outputFolder",
+                label: "Output folder",
+                disabled: outputDir === null,
+                title: outputDir === null ? "No output folder is set in Settings" : outputDir,
+              },
+              { value: "besideReference", label: "Beside the reference" },
+              { value: "chosen", label: "Other folder…" },
+            ]}
+            onChange={(value) => {
+              if (value === "chosen" && chosenFolder === null) void pickFolder();
+              else setFolderChoice(value);
+            }}
+          />
+          {folderChoice === "chosen" && (
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={disabled} onClick={() => void pickFolder()}>
+              <FolderOpen aria-hidden />
+              Choose…
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   const title = (
     <header className="flex flex-col gap-1">
       <div className="flex items-start gap-3">
@@ -897,20 +982,101 @@ export function AudioSyncTab({
         : rows.some((r) => r.facts.alignKey !== null)
           ? "Every pair is measured or being measured."
           : "No pair has both files with an audio track yet.";
+    const ready = batch.ready.length;
+    const addAllOff = startingWrite
+      ? "Starting…"
+      : ready === 0
+        ? "Tick measured episodes; their tracks are added from here"
+        : target === "newFile" && folder === null
+          ? "Choose the folder for the new files"
+          : null;
+    const writeBar = (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
+        <span className="text-xs font-semibold">New tracks</span>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Language
+          <input
+            type="text"
+            spellCheck={false}
+            placeholder="each track's own"
+            maxLength={35}
+            className={cn(FIELD, "w-36 font-mono")}
+            value={shared.language}
+            onChange={(event) => setShared({ ...shared, language: event.target.value })}
+          />
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Name
+          <input
+            type="text"
+            placeholder="each track's own"
+            maxLength={200}
+            className={cn(FIELD, "w-48")}
+            value={shared.name}
+            onChange={(event) => setShared({ ...shared, name: event.target.value })}
+          />
+        </label>
+        {saveAs(target, null, writingAny, () => setAskingAll(false))}
+        <span className="flex-1" />
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {batch.ticked.length} ticked · {ready} ready
+        </span>
+        {askingAll && target === "replaceSource" ? (
+          <span
+            role="group"
+            aria-label="Replace the references"
+            className="flex items-center gap-2"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setAskingAll(false);
+              }
+            }}
+          >
+            <span className="text-xs text-muted-foreground">
+              Replace {ready} {ready === 1 ? "reference" : "references"}? The originals go to the Recycle Bin.
+            </span>
+            <Button size="sm" autoFocus onClick={() => void addAll()}>
+              Replace
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAskingAll(false)}>
+              Cancel
+            </Button>
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            disabled={addAllOff !== null}
+            title={addAllOff ?? "Adds the tracks of the ticked episodes, one after the other"}
+            onClick={() => (target === "replaceSource" ? setAskingAll(true) : void addAll())}
+          >
+            <Plus aria-hidden />
+            Add tracks to {ready} {ready === 1 ? "file" : "files"}
+          </Button>
+        )}
+      </div>
+    );
     return (
       <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !active && "hidden")}>
         <AudioBatchList
           header={title}
           rows={rows}
           error={pickError}
+          writeBar={writeBar}
+          checkedOf={(row) => isChecked(row.pair, row.facts)}
+          blockedOf={(row) => batchBlocker(row.pair, row.facts, target, folder)}
           measureAllOff={measureAllOff}
-          measuringAny={rows.some((r) => measuringNow(r.facts))}
+          busyAny={rows.some((r) => measuringNow(r.facts) || writingNow(r.facts))}
           clearOff={writingAny ? "A track is being added; wait for it to end." : null}
           onAdd={(slot) => void pickMany(slot)}
           onClear={clearGroup}
           onMeasureAll={() => void measureAll()}
           onStop={stopAll}
           onOpen={setOpenId}
+          onTick={(id, on) => patch(id, () => ({ checked: on }))}
+          onTickAll={(on) =>
+            setPairs((before) => before.map((p) => (hasFiles(p) ? { ...p, state: { ...p.state, checked: on } } : p)))
+          }
         />
       </div>
     );
@@ -1119,54 +1285,7 @@ export function AudioSyncTab({
                     : targetText(shownTarget, folder, slots.reference, outputDir)
                 }
               >
-                <SegmentedControl
-                  label="Save as"
-                  value={shownTarget}
-                  disabled={writing}
-                  options={[
-                    { value: "newFile", label: "New file" },
-                    {
-                      value: "replaceSource",
-                      label: "Replace source",
-                      disabled: notReplaceable !== null,
-                      title: notReplaceable ?? undefined,
-                    },
-                  ]}
-                  onChange={(value) => {
-                    setTarget(value);
-                    setAsking(false);
-                  }}
-                />
-                {shownTarget === "newFile" && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SegmentedControl<FolderChoice>
-                      label="Folder of the new file"
-                      // A chosen folder shows as chosen only once there is one.
-                      value={folder?.kind ?? "chosen"}
-                      disabled={writing}
-                      options={[
-                        {
-                          value: "outputFolder",
-                          label: "Output folder",
-                          disabled: outputDir === null,
-                          title: outputDir === null ? "No output folder is set in Settings" : outputDir,
-                        },
-                        { value: "besideReference", label: "Beside the reference" },
-                        { value: "chosen", label: "Other folder…" },
-                      ]}
-                      onChange={(value) => {
-                        if (value === "chosen" && chosenFolder === null) void pickFolder();
-                        else setFolderChoice(value);
-                      }}
-                    />
-                    {folderChoice === "chosen" && (
-                      <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={writing} onClick={() => void pickFolder()}>
-                        <FolderOpen aria-hidden />
-                        Choose…
-                      </Button>
-                    )}
-                  </div>
-                )}
+                {saveAs(shownTarget, notReplaceable, writing, () => setAsking(false))}
               </SettingRow>
             </SettingsSection>
 
@@ -1228,6 +1347,20 @@ export function AudioSyncTab({
               {trackSummary}
             </span>
           </span>
+          {episode >= 0 && (
+            <label
+              className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+              title="Ticked episodes are added with “Add tracks to N files” in the list"
+            >
+              <input
+                type="checkbox"
+                className={CHECKBOX}
+                checked={isChecked(pair, facts)}
+                onChange={(event) => patchOpen({ checked: event.target.checked })}
+              />
+              Checked
+            </label>
+          )}
           {askingNow ? (
             <span
               role="group"

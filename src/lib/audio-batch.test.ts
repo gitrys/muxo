@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { AlignResult_Serialize, Job_Serialize, Track_Serialize } from "@/bindings";
 import {
+  batchBlocker,
+  batchOf,
   confidenceOf,
   dropGroup,
   emptyPair,
   factsOf,
   FRESH_STATE,
+  isChecked,
   measuringNow,
   neighbour,
   pairingInput,
+  shownStatus,
   statusOf,
   wantsMeasuring,
   withFile,
@@ -84,6 +88,8 @@ function job(id: number, state: Job_Serialize["state"], extra: Partial<Job_Seria
     ...extra,
   };
 }
+
+const NONE = { language: "", name: "" };
 
 const loaded: (path: string | null) => TrackLoad = (path) =>
   path === null ? { loading: false, tracks: null, error: null } : { loading: false, tracks: [audio(1)], error: null };
@@ -217,34 +223,122 @@ describe("factsOf, wantsMeasuring, statusOf", () => {
 
   it("takes the measured offset until it is typed over", () => {
     const jobs = (id: number | null) => (id === 3 ? job(3, "succeeded", { outcome }) : undefined);
-    const facts = factsOf(measured, loaded, jobs, new Map());
+    const facts = factsOf(measured, loaded, jobs, new Map(), NONE);
     expect(facts.offsetMs).toBe(1000);
     expect(wantsMeasuring(facts)).toBe(false);
     expect(statusOf(measured, facts)).toEqual({ text: "Measured", tone: "muted" });
     const typed = { ...measured, state: { ...measured.state, offset: { text: "-20", edited: true } } };
-    expect(factsOf(typed, loaded, jobs, new Map()).offsetMs).toBe(-20);
+    expect(factsOf(typed, loaded, jobs, new Map(), NONE).offsetMs).toBe(-20);
   });
 
   it("measures a pair not measured, or whose measurement failed, but not one waiting or missing a file", () => {
     const none = () => undefined;
-    expect(wantsMeasuring(factsOf(complete, loaded, none, new Map()))).toBe(true);
+    expect(wantsMeasuring(factsOf(complete, loaded, none, new Map(), NONE))).toBe(true);
     const failed = (id: number | null) => (id === 3 ? job(3, "failed", { error: "boom" }) : undefined);
-    const failedFacts = factsOf(measured, loaded, failed, new Map());
+    const failedFacts = factsOf(measured, loaded, failed, new Map(), NONE);
     expect(wantsMeasuring(failedFacts)).toBe(true);
     expect(statusOf(measured, failedFacts)).toEqual({ text: "Measuring failed: boom", tone: "error" });
     const waiting = (id: number | null) => (id === 3 ? job(3, "queued") : undefined);
-    const waitingFacts = factsOf(measured, loaded, waiting, new Map());
+    const waitingFacts = factsOf(measured, loaded, waiting, new Map(), NONE);
     expect(wantsMeasuring(waitingFacts)).toBe(false);
     expect(measuringNow(waitingFacts)).toBe(true);
     const half = pair(2, "/b.mkv", null);
-    expect(wantsMeasuring(factsOf(half, loaded, none, new Map()))).toBe(false);
-    expect(statusOf(half, factsOf(half, loaded, none, new Map())).text).toBe("Missing a file");
+    expect(wantsMeasuring(factsOf(half, loaded, none, new Map(), NONE))).toBe(false);
+    expect(statusOf(half, factsOf(half, loaded, none, new Map(), NONE)).text).toBe("Missing a file");
+  });
+
+  it("shows why a job could not start", () => {
+    const failed = { ...complete, state: { ...FRESH_STATE, alignError: "Measuring could not start: busy" } };
+    expect(statusOf(failed, factsOf(failed, loaded, () => undefined, new Map(), NONE))).toEqual({
+      text: "Measuring could not start: busy",
+      tone: "error",
+    });
   });
 
   it("shows the track added as written", () => {
     const written = { ...measured, state: { ...measured.state, merge: { id: 4, target: "newFile" as const } } };
     const jobs = (id: number | null) =>
       id === 3 ? job(3, "succeeded", { outcome }) : id === 4 ? job(4, "succeeded", { kind: "audio-merge" }) : undefined;
-    expect(statusOf(written, factsOf(written, loaded, jobs, new Map()))).toEqual({ text: "Written", tone: "success" });
+    expect(statusOf(written, factsOf(written, loaded, jobs, new Map(), NONE))).toEqual({ text: "Written", tone: "success" });
+  });
+});
+
+describe("ticks and writing many (D151)", () => {
+  const sure = { kind: "audioAligned" as const, result: result([[1000, true], [1000, true]]) };
+  // Constant but few windows agree: taken over, as in the single view, yet not ticked by itself.
+  const doubtful = { kind: "audioAligned" as const, result: result([[1000, true], [400, false], [300, false]]) };
+  // No offset to take over: the row keeps its "0".
+  const unsure = { kind: "audioAligned" as const, result: result([[0, false]], { verdict: "unsure", offsetMs: 0 }) };
+  const row = (extra: Partial<Pair["state"]> = {}, reference = "/a.mkv"): Pair => ({
+    ...pair(1, reference, "/a.mka"),
+    state: { ...FRESH_STATE, align: { id: 3, key: JSON.stringify([reference, 1, "/a.mka", 1]) }, ...extra },
+  });
+  const measuredAs = (outcome: typeof sure, merge?: Job_Serialize["state"]) => (id: number | null) =>
+    id === 3 ? job(3, "succeeded", { outcome }) : id === 4 && merge !== undefined ? job(4, merge) : undefined;
+  const folder = { kind: "outputFolder" as const };
+
+  it("ticks a sure row by itself, not a doubtful, unmeasured or written one, and keeps a tick set by hand", () => {
+    expect(isChecked(row(), factsOf(row(), loaded, measuredAs(sure), new Map(), NONE))).toBe(true);
+    expect(isChecked(row(), factsOf(row(), loaded, measuredAs(doubtful), new Map(), NONE))).toBe(false);
+    expect(isChecked(pair(1, "/a.mkv", "/a.mka"), factsOf(pair(1, "/a.mkv", "/a.mka"), loaded, () => undefined, new Map(), NONE))).toBe(false);
+    const written = row({ merge: { id: 4, target: "newFile" } });
+    expect(isChecked(written, factsOf(written, loaded, measuredAs(sure, "succeeded"), new Map(), NONE))).toBe(false);
+    const off = row({ checked: false });
+    expect(isChecked(off, factsOf(off, loaded, measuredAs(sure), new Map(), NONE))).toBe(false);
+    const on = row({ checked: true });
+    expect(isChecked(on, factsOf(on, loaded, measuredAs(doubtful), new Map(), NONE))).toBe(true);
+  });
+
+  it("takes language and name typed in the episode, else in the list, else the track's own", () => {
+    const facts = (p: Pair, shared: { language: string; name: string }) => factsOf(p, loaded, () => undefined, new Map(), shared);
+    expect(facts(row(), NONE)).toMatchObject({ language: "de", name: "Deutsch" });
+    expect(facts(row(), { language: "en", name: " " })).toMatchObject({ language: "en", name: "Deutsch" });
+    const typed = row({ fields: { key: JSON.stringify(["/a.mka", 1]), language: "", name: "Mine" } });
+    expect(facts(typed, { language: "en", name: "All" })).toMatchObject({ language: "", name: "Mine" });
+  });
+
+  it("leaves out rows not measured, written, not replaceable or not ready, with the reason", () => {
+    const blocker = (p: Pair, jobs: (id: number | null) => Job_Serialize | undefined, target: "newFile" | "replaceSource" = "newFile") =>
+      batchBlocker(p, factsOf(p, loaded, jobs, new Map(), NONE), target, folder);
+    expect(blocker(row(), measuredAs(sure))).toBeNull();
+    expect(blocker(row(), measuredAs(doubtful))).toBeNull();
+    expect(blocker(row(), measuredAs(unsure))).toBe("Measure first or type the offset");
+    expect(blocker(pair(1, "/a.mkv", "/a.mka"), () => undefined)).toBe("Measure first or type the offset");
+    const typed = row({ offset: { text: "120", edited: true } });
+    expect(blocker(typed, measuredAs(unsure))).toBeNull();
+    const written = row({ merge: { id: 4, target: "newFile" } });
+    expect(blocker(written, measuredAs(sure, "succeeded"))).toBe("Already written; add it again in the episode");
+    expect(blocker(written, measuredAs(sure, "running"))).toBe("The track is being added");
+    const mp4 = row({}, "/a.mp4");
+    expect(blocker(mp4, measuredAs(sure), "replaceSource")).toBe("Only an MKV file can be replaced; choose “New file”.");
+    expect(blocker(mp4, measuredAs(sure), "newFile")).toBeNull();
+    const half = pair(2, "/b.mkv", null);
+    expect(blocker(half, () => undefined)).toBe("Choose the track to add first");
+    const noFolder = batchBlocker(row(), factsOf(row(), loaded, measuredAs(sure), new Map(), NONE), "newFile", null);
+    expect(noFolder).toBe("Choose the folder for the new file");
+  });
+
+  it("shows why a ticked row is left out, unless something runs or ran", () => {
+    const facts = factsOf(row(), loaded, measuredAs(unsure), new Map(), NONE);
+    expect(shownStatus(row(), facts, "Measure first or type the offset")).toEqual({
+      text: "Measure first or type the offset",
+      tone: "warning",
+    });
+    expect(shownStatus(row(), facts, null)).toEqual({ text: "Measured", tone: "muted" });
+    const running = factsOf(row(), loaded, (id) => (id === 3 ? job(3, "running") : undefined), new Map(), NONE);
+    expect(shownStatus(row(), running, "Measure first or type the offset").tone).toBe("muted");
+  });
+
+  it("counts the ticked rows and writes only the ready ones, in the order of the list", () => {
+    const first = { ...row(), id: 1 };
+    const second = { ...row({ checked: true }), id: 2 };
+    const third = { ...row({ checked: false }), id: 3 };
+    const rows = [first, second, third].map((p, i) => ({
+      pair: p,
+      facts: factsOf(p, loaded, i === 1 ? measuredAs(unsure) : measuredAs(sure), new Map(), NONE),
+    }));
+    const { ticked, ready } = batchOf(rows, "newFile", folder);
+    expect(ticked.map((r) => r.pair.id)).toEqual([1, 2]);
+    expect(ready.map((r) => r.pair.id)).toEqual([1]);
   });
 });
