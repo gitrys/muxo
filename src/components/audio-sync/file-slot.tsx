@@ -128,6 +128,7 @@ export function FileSlot({
   speech,
   onPick,
   onTrack,
+  followAll,
 }: {
   title: string;
   /** The line while no file is chosen. */
@@ -143,6 +144,11 @@ export function FileSlot({
   speech: SpeechPick;
   onPick: () => void;
   onTrack: (id: number) => void;
+  /**
+   * In an episode of the list (D152): the track follows the choice for all episodes unless one is
+   * chosen here; `kindMissing`: the file has no track of the kind chosen for all.
+   */
+  followAll?: { on: boolean; kindMissing: boolean; onFollow: () => void };
 }) {
   const readTracks = path !== null && !loading && error === null;
   return (
@@ -183,19 +189,31 @@ export function FileSlot({
               This file has no audio track.
             </span>
           ) : (
-            <select
-              aria-label={`Audio track of the ${title.toLowerCase()}`}
-              className={cn(SELECT, "w-[26rem] max-w-full")}
-              disabled={disabled}
-              value={track ?? ""}
-              onChange={(event) => onTrack(Number(event.target.value))}
-            >
-              {options.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            <span className="flex flex-col gap-1">
+              <select
+                aria-label={`Audio track of the ${title.toLowerCase()}`}
+                className={cn(SELECT, "w-[26rem] max-w-full")}
+                disabled={disabled}
+                value={followAll?.on ? "all" : (track ?? "")}
+                onChange={(event) =>
+                  event.target.value === "all" ? followAll?.onFollow() : onTrack(Number(event.target.value))
+                }
+              >
+                {followAll !== undefined && (
+                  <option value="all">
+                    As for all episodes ({options.find((option) => option.id === track)?.label ?? "none"})
+                  </option>
+                )}
+                {options.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              {followAll?.on && followAll.kindMissing && (
+                <span className="text-xs text-warning">No track of the kind chosen for all here; the default is used.</span>
+              )}
+            </span>
           )}
         </SettingRow>
       )}

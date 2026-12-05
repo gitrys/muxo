@@ -185,21 +185,6 @@ export function preferredTrack(tracks: readonly Track_Serialize[]): number | nul
   return (audio.find((t) => t.flags.default) ?? audio[0])?.id ?? null;
 }
 
-/**
- * The track in use: the one chosen for this file while the file still has it (a file read anew
- * after "Replace source" keeps the choice), else `preferredTrack`; `null` while the tracks are
- * not read.
- */
-export function chosenTrack(
-  tracks: readonly Track_Serialize[] | null,
-  choice: { path: string; id: number } | null,
-  path: string | null,
-): number | null {
-  if (tracks === null) return null;
-  const kept = choice !== null && choice.path === path && tracks.some((t) => t.kind === "audio" && t.id === choice.id);
-  return kept ? choice.id : preferredTrack(tracks);
-}
-
 /** Language and name the new track starts with: the chosen track's own (IETF before ISO 639-2). */
 export function defaultsFor(track: Track_Serialize | undefined): { language: string; name: string } {
   return { language: track?.languageIetf ?? track?.language ?? "", name: track?.name ?? "" };

@@ -2477,3 +2477,19 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 Der Ablauf in der App: e2e-Eintrag.
 
 ---
+
+## D152 – Audio Sync: Spurwahl für alle Folgen und je Folge (Wunsch des Nutzers)
+
+**Kontext:** In der Liste (D150/D151) misst jede Zeile mit der Default-Spur der Referenz und der Datei zum Hinzufügen. Eine andere Spur ließ sich nur in der Einzelansicht wählen, Folge für Folge. Der Nutzer will die Spur für alle Folgen auf einmal wählen und trotzdem eine einzelne Folge abweichen lassen können.
+
+**Entscheidung:**
+- **Art einer Spur** (`trackKind`): Sprache (IETF, sonst ISO 639-2), Codec, Kanäle, Kommentar, Audiodeskription. Der Name zählt nicht, er weicht zwischen Releases oft ab. Die ID zählt nicht, weil sie je Datei verschieden sein kann. Der Codec zählt anders als im Bulk-Editor (D128), weil die Spur zum Hinzufügen auch geschrieben wird.
+- **Leiste „Measure with“** über „New tracks“: zwei Auswahlboxen „Reference track“ und „Track to add“ mit „Default track of each file“ und den gefundenen Arten („German · AC-3 · 5.1 — 12 of 12 files“, häufigste oben, `kindsOf`). Die Wahl gilt, solange Muxo läuft (`Shared.referenceKind`/`otherKind`).
+- **Vorrang je Zeile** (`trackUse` in `factsOf`): in der Folge gewählte Spur > erste Spur der gewählten Art in dieser Datei > Default-Spur (`preferredTrack`). `chosenTrack` entfällt.
+- **Abweichung je Folge:** Unter dem Dateinamen jeder Zeile steht eine kleine Auswahlbox mit der Spur, die gilt. Eine Spur wählen gilt nur für diese Folge (dieselbe Wahl wie in der Einzelansicht) und bleibt, wenn sich die Wahl für alle ändert; die Box ist dann blau umrandet. „As for all“ nimmt die Abweichung zurück. Die Einzelansicht hat ab zwei Zeilen dieselbe Option „As for all episodes“.
+- **Fehlende Art:** Die Zeile misst mit der Default-Spur und zeigt gelb „No such track here; default used“. Fehlt sie bei der Spur zum Hinzufügen, lässt „Add tracks to N files“ die Zeile aus (`batchBlocker`), damit keine falsche Spur geschrieben wird.
+- **Wechsel der Wahl:** Messungen, die für die alten Spuren warten oder laufen, werden abgebrochen (`cancelStale`), auch beim Wechsel in der Einzelansicht. Fertige Messungen gelten wieder, wenn die Wahl zurückgestellt wird.
+
+**Tests:** `audio-batch.test.ts`: `trackKind`, `kindsOf`, Vorrang Folge > Art > Default, Zurücknehmen, fehlende Art, `batchBlocker`. Der Ablauf in der App: e2e-Eintrag.
+
+---

@@ -2,13 +2,17 @@ import type { ReactNode } from "react";
 import { AudioWaveform, ChevronRight, CircleAlert, CircleCheck, LoaderCircle, Plus, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CHECKBOX, TriBox } from "@/components/tri-box";
-import { confidenceOf, fileName, shownStatus, type Pair, type PairFacts } from "@/lib/audio-batch";
-import { formatOffset, type Slot } from "@/lib/audio-sync";
+import { SELECT } from "@/components/sync-dialog";
+import { confidenceOf, fileName, shownStatus, type Pair, type PairFacts, type TrackUse } from "@/lib/audio-batch";
+import { formatOffset, type Slot, type TrackOption } from "@/lib/audio-sync";
 import { cn } from "@/lib/utils";
 
 const HEAD = "px-2 py-2 text-left text-2xs font-semibold uppercase tracking-wider text-muted-foreground";
 
 export type BatchRow = { pair: Pair; facts: PairFacts };
+
+/** The audio tracks of one file of a row and the one in use (D152). */
+export type TrackPick = { options: readonly TrackOption[]; use: TrackUse; loading: boolean; error: string | null };
 
 /**
  * The list of Audio sync (D150): the references and the files whose tracks are added, paired by
@@ -18,9 +22,11 @@ export function AudioBatchList({
   header,
   rows,
   error,
+  measureBar,
   writeBar,
   checkedOf,
   blockedOf,
+  trackPickOf,
   measureAllOff,
   busyAny,
   clearOff,
@@ -31,16 +37,20 @@ export function AudioBatchList({
   onOpen,
   onTick,
   onTickAll,
+  onTrack,
 }: {
   /** The tab's title, back button and description. */
   header: ReactNode;
   rows: readonly BatchRow[];
   error: string | null;
+  /** The kind of track every row measures with (D152). */
+  measureBar: ReactNode;
   /** Language, name and target for every row and "Add tracks to N files" (D151). */
   writeBar: ReactNode;
   checkedOf: (row: BatchRow) => boolean;
   /** Why "Add tracks to N files" leaves the row out; `null` when it writes it. */
   blockedOf: (row: BatchRow) => string | null;
+  trackPickOf: (row: BatchRow, slot: Slot) => TrackPick;
   /** Why "Measure all" is off; `null` when there is something to measure. */
   measureAllOff: string | null;
   /** A measurement or a track being added of the list waits or runs. */
@@ -54,6 +64,8 @@ export function AudioBatchList({
   onOpen: (id: number) => void;
   onTick: (id: number, on: boolean) => void;
   onTickAll: (on: boolean) => void;
+  /** A track chosen for one episode, or `null`: as for all episodes (D152). */
+  onTrack: (id: number, slot: Slot, track: number | null) => void;
 }) {
   const tickedCount = rows.filter(checkedOf).length;
   const allTicked = tickedCount === 0 ? false : tickedCount === rows.length ? true : "indeterminate";
@@ -117,6 +129,7 @@ export function AudioBatchList({
             Measure all
           </Button>
         </div>
+        {measureBar}
         {writeBar}
         {error !== null && (
           <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
@@ -164,7 +177,7 @@ export function AudioBatchList({
                   key={pair.id}
                   // A double-click on the row, not on its box or button, opens it (as in the Subtitles tab, D108).
                   onDoubleClick={(e) => {
-                    if (!(e.target instanceof Element) || e.target.closest("button, input") === null) onOpen(pair.id);
+                    if (!(e.target instanceof Element) || e.target.closest("button, input, select") === null) onOpen(pair.id);
                   }}
                   className="border-b hover:bg-muted/50"
                 >
@@ -180,10 +193,20 @@ export function AudioBatchList({
                   </td>
                   <td className="px-2 py-1.5 font-mono text-2xs tabular-nums">{pair.code ?? `#${index + 1}`}</td>
                   <td className="min-w-0 px-2 py-1.5">
-                    <FileCell path={pair.reference} />
+                    <FileCell
+                      path={pair.reference}
+                      label="reference"
+                      pick={trackPickOf(row, "reference")}
+                      onTrack={(track) => onTrack(pair.id, "reference", track)}
+                    />
                   </td>
                   <td className="min-w-0 px-2 py-1.5">
-                    <FileCell path={pair.other} />
+                    <FileCell
+                      path={pair.other}
+                      label="track to add"
+                      pick={trackPickOf(row, "other")}
+                      onTrack={(track) => onTrack(pair.id, "other", track)}
+                    />
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums">
                     {pair.reference === null || pair.other === null
@@ -222,7 +245,18 @@ export function AudioBatchList({
   );
 }
 
-function FileCell({ path }: { path: string | null }) {
+/** A file of a row with the audio track it uses; another can be chosen for this episode (D152). */
+function FileCell({
+  path,
+  label,
+  pick,
+  onTrack,
+}: {
+  path: string | null;
+  label: string;
+  pick: TrackPick;
+  onTrack: (track: number | null) => void;
+}) {
   if (path === null) {
     return (
       <span className="flex items-center gap-1 text-warning">
@@ -231,9 +265,42 @@ function FileCell({ path }: { path: string | null }) {
       </span>
     );
   }
+  const inUse = pick.options.find((option) => option.id === pick.use.id)?.label ?? "none";
   return (
-    <span className="block truncate font-mono text-2xs" title={path}>
-      {fileName(path)}
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="block truncate font-mono text-2xs" title={path}>
+        {fileName(path)}
+      </span>
+      {pick.loading ? (
+        <span className="text-2xs text-muted-foreground">Reading the tracks…</span>
+      ) : pick.error !== null ? (
+        <span className="truncate text-2xs text-destructive" title={pick.error}>
+          {pick.error}
+        </span>
+      ) : pick.options.length === 0 ? (
+        <span className="text-2xs text-destructive">No audio track</span>
+      ) : (
+        <select
+          aria-label={`Audio track of the ${label} of ${fileName(path)}`}
+          title={pick.use.own ? `Chosen for this episode: ${inUse}` : `As for all episodes: ${inUse}`}
+          className={cn(SELECT, "h-6 px-1 text-2xs", pick.use.own && "border-primary font-medium")}
+          value={pick.use.own ? String(pick.use.id) : "all"}
+          onChange={(e) => onTrack(e.target.value === "all" ? null : Number(e.target.value))}
+        >
+          <option value="all">As for all: {pick.use.own ? "back to the choice for all" : inUse}</option>
+          {pick.options.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      )}
+      {!pick.use.own && pick.use.kindMissing && (
+        <span className="flex items-center gap-1 text-2xs text-warning">
+          <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden />
+          No such track here; default used
+        </span>
+      )}
     </span>
   );
 }

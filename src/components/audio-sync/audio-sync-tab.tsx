@@ -80,8 +80,10 @@ import {
   batchBlocker,
   batchOf,
   isChecked,
+  kindsOf,
   measuringNow,
   neighbour,
+  NOTHING_SHARED,
   pairingInput,
   wantsMeasuring,
   withFile,
@@ -91,14 +93,16 @@ import {
   type Pair,
   type PairFacts,
   type PairState,
+  type Shared,
   type TrackLoad,
 } from "@/lib/audio-batch";
+import { SELECT } from "@/components/sync-dialog";
 import { messageOf, unwrap } from "@/lib/backend";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { offsetKeyOf, type AudioSyncAction } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { CHECKBOX } from "@/components/tri-box";
-import { AudioBatchList, type BatchRow } from "./audio-batch-list";
+import { AudioBatchList, type BatchRow, type TrackPick } from "./audio-batch-list";
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
 import { WaveformDock } from "./waveform-dock";
@@ -301,8 +305,11 @@ export function AudioSyncTab({
   /** "Add tracks to N files" is starting its jobs (D151), or asks before replacing the references. */
   const [startingWrite, setStartingWrite] = useState(false);
   const [askingAll, setAskingAll] = useState(false);
-  /** Language and name typed in the list for every row (D151); empty: each track's own. */
-  const [shared, setShared] = useState({ language: "", name: "" });
+  /**
+   * Language and name typed in the list for every row (D151; empty: each track's own) and the kind of
+   * track every row measures with (D152; null: each file's default track).
+   */
+  const [shared, setShared] = useState<Shared>(NOTHING_SHARED);
   const [pickError, setPickError] = useState<string | null>(null);
   const [target, setTarget] = useState<MergeTarget>("newFile");
   /** The folder of a new file (D142 addendum); the one chosen stays while Muxo runs. */
@@ -511,6 +518,47 @@ export function AudioSyncTab({
     const id = nextId.current++;
     setPairs((before) => withoutGroup(before, slot, () => id));
     setOpenId(null);
+  }
+
+  /**
+   * Cancels the measurements waiting or running for tracks a row no longer uses once `change` and
+   * `nextShared` apply (D152); a later "Measure all" measures the new ones.
+   */
+  function cancelStale(nextShared: Shared, change: (p: Pair) => Pair) {
+    for (const { pair: p, facts: f } of rows) {
+      const job = p.state.align;
+      if (job === null || !measuringNow(f)) continue;
+      if (factsOf(change(p), tracksOf, jobOf, names, nextShared).alignKey !== f.alignKey) cancel(job.id, setPickError);
+    }
+  }
+
+  /** The kind of track every row measures with on one side; `null`: each file's default track (D152). */
+  function setKind(slot: Slot, kind: string | null) {
+    const next: Shared = slot === "reference" ? { ...shared, referenceKind: kind } : { ...shared, otherKind: kind };
+    cancelStale(next, (p) => p);
+    setShared(next);
+  }
+
+  /** A track chosen for one episode, or `null` to follow the choice for all episodes again (D152). */
+  function setRowTrack(id: number, slot: Slot, track: number | null) {
+    const row = rows.find((r) => r.pair.id === id);
+    const path = row?.pair[slot] ?? null;
+    if (path === null) return;
+    const field = slot === "reference" ? "referenceChoice" : "otherChoice";
+    const choice = track === null ? null : { path, id: track };
+    cancelStale(shared, (p) => (p.id === id ? { ...p, state: { ...p.state, [field]: choice } } : p));
+    patch(id, () => ({ [field]: choice }));
+  }
+
+  /** The audio tracks of one file of a row and the one it uses, for the list (D152). */
+  function trackPickOf(row: BatchRow, slot: Slot): TrackPick {
+    const load = row.facts[slot];
+    return {
+      options: load.tracks === null ? [] : trackOptions(load.tracks, names),
+      use: slot === "reference" ? row.facts.referenceUse : row.facts.otherUse,
+      loading: load.loading,
+      error: load.error,
+    };
   }
 
   /** Changes the subtitles chosen for the file in `slot`. */
@@ -990,6 +1038,40 @@ export function AudioSyncTab({
         : target === "newFile" && folder === null
           ? "Choose the folder for the new files"
           : null;
+    const kindSelect = (slot: Slot, label: string) => {
+      const lists = rows.map((r) => r.facts[slot].tracks);
+      const kinds = kindsOf(lists, names);
+      const files = lists.filter((tracks) => tracks !== null).length;
+      const chosen = slot === "reference" ? shared.referenceKind : shared.otherKind;
+      return (
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {label}
+          <select
+            className={cn(SELECT, "h-7 w-auto max-w-[22rem] text-xs")}
+            value={chosen ?? ""}
+            onChange={(event) => setKind(slot, event.target.value === "" ? null : event.target.value)}
+          >
+            <option value="">Default track of each file</option>
+            {kinds.map((kind) => (
+              <option key={kind.key} value={kind.key}>
+                {kind.label} — {kind.files} of {files} files
+              </option>
+            ))}
+            {chosen !== null && !kinds.some((kind) => kind.key === chosen) && (
+              <option value={chosen}>In none of these files</option>
+            )}
+          </select>
+        </label>
+      );
+    };
+    const measureBar = (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
+        <span className="text-xs font-semibold">Measure with</span>
+        {kindSelect("reference", "Reference track")}
+        {kindSelect("other", "Track to add")}
+        <span className="text-2xs text-muted-foreground">An episode can use another track: choose it in its row.</span>
+      </div>
+    );
     const writeBar = (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
         <span className="text-xs font-semibold">New tracks</span>
@@ -1062,9 +1144,11 @@ export function AudioSyncTab({
           header={title}
           rows={rows}
           error={pickError}
+          measureBar={measureBar}
           writeBar={writeBar}
           checkedOf={(row) => isChecked(row.pair, row.facts)}
           blockedOf={(row) => batchBlocker(row.pair, row.facts, target, folder)}
+          trackPickOf={trackPickOf}
           measureAllOff={measureAllOff}
           busyAny={rows.some((r) => measuringNow(r.facts) || writingNow(r.facts))}
           clearOff={writingAny ? "A track is being added; wait for it to end." : null}
@@ -1077,6 +1161,7 @@ export function AudioSyncTab({
           onTickAll={(on) =>
             setPairs((before) => before.map((p) => (hasFiles(p) ? { ...p, state: { ...p.state, checked: on } } : p)))
           }
+          onTrack={setRowTrack}
         />
       </div>
     );
@@ -1149,7 +1234,16 @@ export function AudioSyncTab({
               disabled={writing}
               speech={speechPick("reference")}
               onPick={() => void pick("reference")}
-              onTrack={(id) => slots.reference !== null && patchOpen({ referenceChoice: { path: slots.reference, id } })}
+              onTrack={(id) => setRowTrack(pair.id, "reference", id)}
+              followAll={
+                listing
+                  ? {
+                      on: !facts.referenceUse.own,
+                      kindMissing: facts.referenceUse.kindMissing,
+                      onFollow: () => setRowTrack(pair.id, "reference", null),
+                    }
+                  : undefined
+              }
             />
             <FileSlot
               title="Track to add"
@@ -1163,7 +1257,16 @@ export function AudioSyncTab({
               disabled={writing}
               speech={speechPick("other")}
               onPick={() => void pick("other")}
-              onTrack={(id) => slots.other !== null && patchOpen({ otherChoice: { path: slots.other, id } })}
+              onTrack={(id) => setRowTrack(pair.id, "other", id)}
+              followAll={
+                listing
+                  ? {
+                      on: !facts.otherUse.own,
+                      kindMissing: facts.otherUse.kindMissing,
+                      onFollow: () => setRowTrack(pair.id, "other", null),
+                    }
+                  : undefined
+              }
             />
 
             <div className="flex flex-col gap-1.5">

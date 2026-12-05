@@ -9,16 +9,22 @@ import {
   factsOf,
   FRESH_STATE,
   isChecked,
+  kindLabel,
+  kindsOf,
   measuringNow,
   neighbour,
+  NOTHING_SHARED,
   pairingInput,
   shownStatus,
   statusOf,
+  trackKind,
+  trackUse,
   wantsMeasuring,
   withFile,
   withoutGroup,
   withPairing,
   type Pair,
+  type Shared,
   type TrackLoad,
 } from "./audio-batch";
 
@@ -89,7 +95,7 @@ function job(id: number, state: Job_Serialize["state"], extra: Partial<Job_Seria
   };
 }
 
-const NONE = { language: "", name: "" };
+const NONE = NOTHING_SHARED;
 
 const loaded: (path: string | null) => TrackLoad = (path) =>
   path === null ? { loading: false, tracks: null, error: null } : { loading: false, tracks: [audio(1)], error: null };
@@ -290,7 +296,8 @@ describe("ticks and writing many (D151)", () => {
   });
 
   it("takes language and name typed in the episode, else in the list, else the track's own", () => {
-    const facts = (p: Pair, shared: { language: string; name: string }) => factsOf(p, loaded, () => undefined, new Map(), shared);
+    const facts = (p: Pair, shared: Partial<Shared>) =>
+      factsOf(p, loaded, () => undefined, new Map(), { ...NONE, ...shared });
     expect(facts(row(), NONE)).toMatchObject({ language: "de", name: "Deutsch" });
     expect(facts(row(), { language: "en", name: " " })).toMatchObject({ language: "en", name: "Deutsch" });
     const typed = row({ fields: { key: JSON.stringify(["/a.mka", 1]), language: "", name: "Mine" } });
@@ -340,5 +347,61 @@ describe("ticks and writing many (D151)", () => {
     const { ticked, ready } = batchOf(rows, "newFile", folder);
     expect(ticked.map((r) => r.pair.id)).toEqual([1, 2]);
     expect(ready.map((r) => r.pair.id)).toEqual([1]);
+  });
+});
+
+describe("the track used for measuring and adding (D152)", () => {
+  const german = (id: number, extra: Partial<Track_Serialize> = {}): Track_Serialize => ({ ...audio(id), ...extra });
+  const english = (id: number) => german(id, { language: "eng", languageIetf: "en", codec: "DTS" });
+  const flagged = (track: Track_Serialize): Track_Serialize => ({ ...track, flags: { ...track.flags, default: true } });
+  const names = new Map([
+    ["de", "German"],
+    ["en", "English"],
+  ]);
+
+  it("counts language, codec, channels and flags as the kind, not the name", () => {
+    expect(trackKind(german(1, { name: "Deutsch" }))).toBe(trackKind(german(7, { name: "German DD" })));
+    expect(trackKind(german(1))).not.toBe(trackKind(german(1, { codec: "DTS" })));
+    expect(trackKind(german(1))).not.toBe(trackKind(german(1, { channels: 2 })));
+    const commentary = german(1);
+    commentary.flags = { ...commentary.flags, commentary: true };
+    expect(trackKind(german(1))).not.toBe(trackKind(commentary));
+    expect(kindLabel(commentary, names)).toBe("German · AC-3 · 5.1 · commentary");
+  });
+
+  it("lists the kinds of one side, the most common first, each file counted once", () => {
+    const kinds = kindsOf([[german(1), english(2)], [german(1), german(3)], [english(1)], null], names);
+    expect(kinds.map((k) => [k.label, k.files])).toEqual([
+      ["English · DTS · 5.1", 2],
+      ["German · AC-3 · 5.1", 2],
+    ]);
+  });
+
+  it("takes the track chosen in the episode, else the kind chosen for all, else the default", () => {
+    const tracks = [german(0, { kind: "video" }), flagged(english(1)), german(2)];
+    const kind = trackKind(german(9));
+    expect(trackUse(tracks, null, "/a.mkv", null)).toEqual({ id: 1, own: false, kindMissing: false });
+    expect(trackUse(tracks, null, "/a.mkv", kind)).toEqual({ id: 2, own: false, kindMissing: false });
+    expect(trackUse(tracks, { path: "/a.mkv", id: 1 }, "/a.mkv", kind)).toEqual({ id: 1, own: true, kindMissing: false });
+    // A choice for another file, or a track the file no longer has (or no audio track), does not count.
+    expect(trackUse(tracks, { path: "/b.mkv", id: 2 }, "/a.mkv", null).id).toBe(1);
+    expect(trackUse(tracks, { path: "/a.mkv", id: 5 }, "/a.mkv", null).id).toBe(1);
+    expect(trackUse(tracks, { path: "/a.mkv", id: 0 }, "/a.mkv", null).id).toBe(1);
+    expect(trackUse(null, { path: "/a.mkv", id: 2 }, "/a.mkv", kind)).toEqual({ id: null, own: false, kindMissing: false });
+  });
+
+  it("falls back to the default track where the kind is missing, and does not add that track", () => {
+    const missing = trackKind(german(1, { codec: "FLAC" }));
+    expect(trackUse([german(1), german(2)], null, "/a.mka", missing)).toEqual({ id: 1, own: false, kindMissing: true });
+    const p = { ...pair(1, "/a.mkv", "/a.mka"), state: { ...FRESH_STATE, offset: { text: "120", edited: true } } };
+    const facts = factsOf(p, loaded, () => undefined, new Map(), { ...NONE, otherKind: missing });
+    expect(facts.otherUse.kindMissing).toBe(true);
+    expect(batchBlocker(p, facts, "newFile", { kind: "outputFolder" })).toBe(
+      "No track of the kind chosen for all; choose one for this episode",
+    );
+    // A track chosen for the episode counts again.
+    const own = { ...p, state: { ...p.state, otherChoice: { path: "/a.mka", id: 1 } } };
+    const ownFacts = factsOf(own, loaded, () => undefined, new Map(), { ...NONE, otherKind: missing });
+    expect(batchBlocker(own, ownFacts, "newFile", { kind: "outputFolder" })).toBeNull();
   });
 });

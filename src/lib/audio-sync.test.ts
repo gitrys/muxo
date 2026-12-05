@@ -4,7 +4,6 @@ import {
   alignResultOf,
   audioSyncKeyAction,
   channelsLabel,
-  chosenTrack,
   defaultsFor,
   folderOf,
   formatOffset,
@@ -148,16 +147,6 @@ describe("tracks", () => {
     expect(preferredTrack([track(0, { kind: "video" }), track(1), flagged])).toBe(2);
     expect(preferredTrack([track(0, { kind: "video" }), track(1), track(2)])).toBe(1);
     expect(preferredTrack([track(0, { kind: "video" })])).toBeNull();
-  });
-
-  it("keeps the track chosen for this file while it has it, else falls back to the preferred one", () => {
-    const tracks = [track(0, { kind: "video" }), track(1), track(2)];
-    expect(chosenTrack(tracks, { path: "/a.mkv", id: 2 }, "/a.mkv")).toBe(2);
-    // Another file, or a track it no longer has (or one that is no audio track).
-    expect(chosenTrack(tracks, { path: "/b.mkv", id: 2 }, "/a.mkv")).toBe(1);
-    expect(chosenTrack(tracks, { path: "/a.mkv", id: 5 }, "/a.mkv")).toBe(1);
-    expect(chosenTrack(tracks, { path: "/a.mkv", id: 0 }, "/a.mkv")).toBe(1);
-    expect(chosenTrack(null, { path: "/a.mkv", id: 2 }, "/a.mkv")).toBeNull();
   });
 
   it("prefills language (IETF first) and name from the chosen track", () => {

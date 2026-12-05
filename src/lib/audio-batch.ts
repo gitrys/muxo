@@ -14,10 +14,11 @@ import type {
 } from "@/bindings";
 import {
   alignResultOf,
-  chosenTrack,
+  channelsLabel,
   defaultsFor,
   jobPhase,
   parseOffset,
+  preferredTrack,
   replaceBlocker,
   resultSummary,
   speechFor,
@@ -30,6 +31,7 @@ import {
   type SpeechOption,
 } from "@/lib/audio-sync";
 import type { Marking, View } from "@/lib/audio-view";
+import { languageLabel } from "@/lib/language-dialog";
 
 /** What the single view keeps for one pair: as typed, chosen and started there. */
 export type PairState = {
@@ -202,12 +204,89 @@ export function neighbour(pairs: readonly Pair[], id: number, step: 1 | -1): num
 /** The tracks of one file as read, or being read. */
 export type TrackLoad = { loading: boolean; tracks: Track_Serialize[] | null; error: string | null };
 
+/** The language, codec, channels and flags that make two audio tracks of different files "the same" (D152). */
+export function trackKind(track: Track_Serialize): string {
+  const language = track.languageIetf ?? track.language ?? "";
+  return JSON.stringify([language, track.codec, track.channels, track.flags.commentary, track.flags.visualImpaired]);
+}
+
+/** "German · AC-3 · 5.1 · commentary". */
+export function kindLabel(track: Track_Serialize, names: ReadonlyMap<string, string>): string {
+  const code = track.languageIetf ?? track.language;
+  return [
+    code === null ? "Unknown language" : languageLabel(names, code),
+    track.codec,
+    channelsLabel(track.channels),
+    track.flags.commentary ? "commentary" : null,
+    track.flags.visualImpaired ? "audio description" : null,
+  ]
+    .filter((part) => part !== null && part !== "")
+    .join(" · ");
+}
+
+export type TrackKindOption = { key: string; label: string; files: number };
+
+/**
+ * The kinds of audio track the files of one side have, the most common first: what "Measure with"
+ * offers for all rows (D152). `files`: how many of the files read have one.
+ */
+export function kindsOf(trackLists: readonly (readonly Track_Serialize[] | null)[], names: ReadonlyMap<string, string>): TrackKindOption[] {
+  const found = new Map<string, TrackKindOption>();
+  for (const tracks of trackLists) {
+    if (tracks === null) continue;
+    const seen = new Set<string>();
+    for (const track of tracks) {
+      if (track.kind !== "audio") continue;
+      const key = trackKind(track);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const before = found.get(key);
+      found.set(key, { key, label: before?.label ?? kindLabel(track, names), files: (before?.files ?? 0) + 1 });
+    }
+  }
+  return [...found.values()].sort((a, b) => b.files - a.files || a.label.localeCompare(b.label));
+}
+
+/** The track a row takes for one file, and why: chosen for the episode, of the kind chosen for all, or the default. */
+export type TrackUse = { id: number | null; own: boolean; kindMissing: boolean };
+
+/**
+ * The track in use for `path` (D152): the one chosen in the episode while the file has it, else
+ * the first of the kind chosen for all, else the default track (`preferredTrack`).
+ */
+export function trackUse(
+  tracks: readonly Track_Serialize[] | null,
+  choice: { path: string; id: number } | null,
+  path: string | null,
+  kind: string | null,
+): TrackUse {
+  if (tracks === null) return { id: null, own: false, kindMissing: false };
+  const audio = tracks.filter((t) => t.kind === "audio");
+  if (choice !== null && choice.path === path && audio.some((t) => t.id === choice.id)) {
+    return { id: choice.id, own: true, kindMissing: false };
+  }
+  if (kind !== null) {
+    const found = audio.find((t) => trackKind(t) === kind);
+    if (found !== undefined) return { id: found.id, own: false, kindMissing: false };
+    return { id: preferredTrack(tracks), own: false, kindMissing: true };
+  }
+  return { id: preferredTrack(tracks), own: false, kindMissing: false };
+}
+
+/** What is chosen in the list for all rows: language and name (D151), the kind of track per side (D152). */
+export type Shared = { language: string; name: string; referenceKind: string | null; otherKind: string | null };
+
+export const NOTHING_SHARED: Shared = { language: "", name: "", referenceKind: null, otherKind: null };
+
 /** What follows from a pair's state, the tracks of its files and the jobs: the same for its row and the single view. */
 export type PairFacts = {
   reference: TrackLoad;
   other: TrackLoad;
   referenceTrack: number | null;
   otherTrack: number | null;
+  /** How the track of each file was chosen (D152). */
+  referenceUse: TrackUse;
+  otherUse: TrackUse;
   speechTracks: Record<Slot, SpeechOption[]>;
   speechNow: Record<Slot, SpeechChoice | null>;
   sources: Record<Slot, SpeechSource[]>;
@@ -238,14 +317,16 @@ export function factsOf(
   tracksOf: (path: string | null) => TrackLoad,
   jobOf: (id: number | null) => Job_Serialize | undefined,
   names: ReadonlyMap<string, string>,
-  /** Language and name typed in the list for all rows (D151); empty: each track's own. */
-  shared: { language: string; name: string },
+  /** Chosen in the list for all rows (D151, D152); empty or `null`: each track's own, the default track. */
+  shared: Shared,
 ): PairFacts {
   const s = pair.state;
   const reference = tracksOf(pair.reference);
   const other = tracksOf(pair.other);
-  const referenceTrack = chosenTrack(reference.tracks, s.referenceChoice, pair.reference);
-  const otherTrack = chosenTrack(other.tracks, s.otherChoice, pair.other);
+  const referenceUse = trackUse(reference.tracks, s.referenceChoice, pair.reference, shared.referenceKind);
+  const otherUse = trackUse(other.tracks, s.otherChoice, pair.other, shared.otherKind);
+  const referenceTrack = referenceUse.id;
+  const otherTrack = otherUse.id;
   const speechTracks = {
     reference: reference.tracks === null ? [] : speechOptions(reference.tracks, names),
     other: other.tracks === null ? [] : speechOptions(other.tracks, names),
@@ -280,6 +361,8 @@ export function factsOf(
     other,
     referenceTrack,
     otherTrack,
+    referenceUse,
+    otherUse,
     speechTracks,
     speechNow,
     sources,
@@ -403,6 +486,8 @@ export function batchBlocker(
     writing: facts.mergePhase?.phase === "running",
   });
   if (off !== null) return off;
+  // Not a track of another kind than chosen for all: choose one for this episode.
+  if (facts.otherUse.kindMissing) return "No track of the kind chosen for all; choose one for this episode";
   if (!facts.offsetChosen) return "Measure first or type the offset";
   return target === "replaceSource" ? replaceBlocker(pair.reference) : null;
 }
