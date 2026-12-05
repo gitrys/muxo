@@ -1105,13 +1105,13 @@ export function AudioSyncTab({
         : target === "newFile" && folder === null
           ? "Choose the folder for the new files"
           : null;
-    const kindSelect = (slot: Slot, label: string) => {
+    const kindSelect = (slot: Slot, label: string, title: string) => {
       const lists = rows.map((r) => r.facts[slot].tracks);
       const kinds = kindsOf(lists, names);
       const files = lists.filter((tracks) => tracks !== null).length;
       const chosen = slot === "reference" ? shared.referenceKind : shared.otherKind;
       return (
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title={title}>
           {label}
           <select
             className={cn(SELECT, "h-7 w-auto max-w-[22rem] text-xs")}
@@ -1131,30 +1131,25 @@ export function AudioSyncTab({
         </label>
       );
     };
-    const measureBar = (
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
-        <span className="text-xs font-semibold">Measure with</span>
-        {kindSelect("reference", "Reference track")}
-        {kindSelect("other", "Track to add")}
-        <span className="text-2xs text-muted-foreground">An episode can use another track: choose it in its row.</span>
-      </div>
-    );
     const addKinds = kindsOf(rows.map((r) => r.facts.other.tracks), names);
     const addFiles = rows.filter((r) => r.facts.other.tracks !== null).length;
-    const writeBar = (
+    // Which track each row measures with and which it adds, side by side (D152, D156).
+    const trackBar = (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
-        <span className="text-xs font-semibold">New tracks</span>
+        <span className="text-xs font-semibold">Tracks</span>
+        {kindSelect("reference", "Reference track", "The track of the reference the other file is lined up with")}
+        {kindSelect("other", "Sync against", "The track of the file to add that is measured against the reference track")}
         <label
           className="flex items-center gap-1.5 text-xs text-muted-foreground"
-          title="The track added; the offset measured with the other track holds for the whole file"
+          title="The track added to the reference; the offset measured with “Sync against” holds for the whole file"
         >
-          Track
+          Track to add
           <select
             className={cn(SELECT, "h-7 w-auto max-w-[22rem] text-xs")}
             value={shared.addKind ?? ""}
             onChange={(event) => setAddKind(event.target.value === "" ? null : event.target.value)}
           >
-            <option value="">As measured</option>
+            <option value="">Same as Sync against</option>
             {addKinds.map((kind) => (
               <option key={kind.key} value={kind.key}>
                 {kind.label} — {kind.files} of {addFiles} files
@@ -1165,6 +1160,14 @@ export function AudioSyncTab({
             )}
           </select>
         </label>
+        <span className="text-2xs text-muted-foreground">
+          An episode can use other tracks: choose them in its row or in the episode.
+        </span>
+      </div>
+    );
+    const writeBar = (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
+        <span className="text-xs font-semibold">New tracks</span>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           Language
           <input
@@ -1234,7 +1237,7 @@ export function AudioSyncTab({
           header={title}
           rows={rows}
           error={pickError}
-          measureBar={measureBar}
+          trackBar={trackBar}
           writeBar={writeBar}
           checkedOf={(row) => isChecked(row.pair, row.facts)}
           blockedOf={(row) => batchBlocker(row.pair, row.facts, target, folder)}

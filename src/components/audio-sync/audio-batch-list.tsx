@@ -30,7 +30,7 @@ export function AudioBatchList({
   header,
   rows,
   error,
-  measureBar,
+  trackBar,
   writeBar,
   checkedOf,
   blockedOf,
@@ -51,9 +51,9 @@ export function AudioBatchList({
   header: ReactNode;
   rows: readonly BatchRow[];
   error: string | null;
-  /** The kind of track every row measures with (D152). */
-  measureBar: ReactNode;
-  /** Language, name and target for every row and "Add tracks to N files" (D151). */
+  /** The tracks every row measures with and adds (D152, D156). */
+  trackBar: ReactNode;
+  /** Language, name and target of the new tracks and "Add tracks to N files" (D151). */
   writeBar: ReactNode;
   checkedOf: (row: BatchRow) => boolean;
   /** Why "Add tracks to N files" leaves the row out; `null` when it writes it. */
@@ -137,7 +137,7 @@ export function AudioBatchList({
             Measure all
           </Button>
         </div>
-        {measureBar}
+        {trackBar}
         {writeBar}
         {error !== null && (
           <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
