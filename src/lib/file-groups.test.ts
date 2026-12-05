@@ -5,6 +5,7 @@ import {
   episodeCode,
   expandSeries,
   groupFiles,
+  keptCollapsed,
   matchesQuery,
   seasonLabel,
   seriesOf,
@@ -107,6 +108,36 @@ describe("groupFiles", () => {
     expect(seriesOf(groups, show.id)).toBe(show);
     expect(seriesOf(groups, show.seasons[1]!.id)).toBe(show);
     expect(seriesOf(groups, "movies")).toBeUndefined();
+  });
+});
+
+describe("keptCollapsed", () => {
+  const all = groupFiles([
+    file("Movie.mkv"),
+    episode("Show S01E01.mkv", "Show", 1, 1),
+    episode("Show S02E01.mkv", "Show", 2, 1),
+    episode("Another 1x01.mkv", "Another", 1, 1),
+  ]);
+
+  it("keeps the movies and the series and seasons that exist", () => {
+    const collapsed = new Set(["movies", "series:show", "season:show:2", "series:another"]);
+    expect(keptCollapsed(collapsed, all)).toEqual(["movies", "series:show", "season:show:2", "series:another"]);
+  });
+
+  it("drops series and seasons that are gone, and keeps the movies without movies", () => {
+    const collapsed = new Set(["movies", "series:gone", "season:gone:1", "season:show:3", "season:show:1"]);
+    expect(keptCollapsed(collapsed, groupFiles([episode("Show S01E01.mkv", "Show", 1, 1)]))).toEqual([
+      "movies",
+      "season:show:1",
+    ]);
+  });
+
+  it("keeps sections hidden by a search or filter, since all files are passed", () => {
+    // Only "Another" is shown, but "Show" is still in the list.
+    const shown = groupFiles([episode("Another 1x01.mkv", "Another", 1, 1)]);
+    const collapsed = new Set(["season:show:2", "series:another"]);
+    expect(keptCollapsed(collapsed, shown)).toEqual(["series:another"]);
+    expect(keptCollapsed(collapsed, all)).toEqual(["season:show:2", "series:another"]);
   });
 });
 

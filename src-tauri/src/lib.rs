@@ -3694,6 +3694,23 @@ fn set_collapsed_profiles(
     lock_settings(&settings).set_collapsed_profiles(names)
 }
 
+/// The collapsed sections of the file list, by id (D160).
+#[tauri::command]
+#[specta::specta]
+fn collapsed_groups(settings: State<'_, SharedSettings>) -> Result<Vec<String>, AppError> {
+    Ok(lock_settings(&settings).collapsed_groups().to_vec())
+}
+
+/// Saves them; returns them as kept (trimmed, each once).
+#[tauri::command]
+#[specta::specta]
+fn set_collapsed_groups(
+    settings: State<'_, SharedSettings>,
+    ids: Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    lock_settings(&settings).set_collapsed_groups(ids)
+}
+
 /// Runs `work` on a background thread: for anything that touches a disk that may hang.
 async fn run_blocking<T: Send + 'static>(
     what: &str,
@@ -5090,6 +5107,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_folder_sidebar,
             collapsed_profiles,
             set_collapsed_profiles,
+            collapsed_groups,
+            set_collapsed_groups,
             reveal_file,
             tool_status,
             set_tool_folder,

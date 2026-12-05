@@ -59,6 +59,7 @@ const SERVER_GUIDE_OPEN: &str = "server_guide_open";
 const SUBTITLE_TOOLS: &str = "subtitle_tools";
 const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
+const COLLAPSED_GROUPS: &str = "collapsed_groups";
 const FILE_NAMING: &str = "file_naming";
 const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
@@ -509,6 +510,9 @@ pub struct Settings {
     log_auto_refresh: bool,
     /// The profiles folded in Settings › Profiles, by name (profile names are unique).
     collapsed_profiles: Vec<String>,
+    /// The sections of the file list that are collapsed, by id (`movies`, `series:…`,
+    /// `season:…:N`, D160).
+    collapsed_groups: Vec<String>,
     /// How remuxed files are named (D127).
     file_naming: FileNaming,
     /// The PC stays awake while jobs run (D133); on unless switched off.
@@ -574,6 +578,8 @@ impl Settings {
         let collapsed_profiles = checked_profile_names(
             read::<Vec<String>>(&db, COLLAPSED_PROFILES)?.unwrap_or_default(),
         );
+        let collapsed_groups =
+            checked_group_ids(read::<Vec<String>>(&db, COLLAPSED_GROUPS)?.unwrap_or_default());
         let file_naming = read::<FileNaming>(&db, FILE_NAMING)?
             .map(FileNaming::checked_on_load)
             .unwrap_or_default();
@@ -605,6 +611,7 @@ impl Settings {
             subtitle_tools,
             log_auto_refresh,
             collapsed_profiles,
+            collapsed_groups,
             file_naming,
             keep_awake,
             after_jobs,
@@ -946,6 +953,20 @@ impl Settings {
         Ok(names)
     }
 
+    /// The collapsed sections of the file list, by id (D160).
+    pub fn collapsed_groups(&self) -> &[String] {
+        &self.collapsed_groups
+    }
+
+    /// Saves them as kept: trimmed, without empty ids and doubles. Which ids still name a section
+    /// only the window knows; it sends only those (D160).
+    pub fn set_collapsed_groups(&mut self, ids: Vec<String>) -> Result<Vec<String>, AppError> {
+        let ids = checked_group_ids(ids);
+        self.write(COLLAPSED_GROUPS, &ids)?;
+        self.collapsed_groups = ids.clone();
+        Ok(ids)
+    }
+
     /// Saves one setting; without a database only the memory changes.
     fn write(&self, key: &str, value: &impl Serialize) -> Result<(), AppError> {
         let Some(db) = &self.db else {
@@ -973,6 +994,18 @@ fn checked_profile_names(names: Vec<String>) -> Vec<String> {
         let name = name.trim();
         if !name.is_empty() && !kept.iter().any(|k| k.to_lowercase() == name.to_lowercase()) {
             kept.push(name.to_owned());
+        }
+    }
+    kept
+}
+
+/// Section ids are made by the window from lower-case keys, so doubles are exact matches.
+fn checked_group_ids(ids: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for id in ids {
+        let id = id.trim();
+        if !id.is_empty() && !kept.iter().any(|k| k == id) {
+            kept.push(id.to_owned());
         }
     }
     kept

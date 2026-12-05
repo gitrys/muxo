@@ -503,6 +503,35 @@ fn folded_profiles_are_tidied_and_survive_a_restart() {
 }
 
 #[test]
+fn collapsed_groups_are_tidied_and_survive_a_restart() {
+    let dir = TempDir::new("settings-collapsed-groups");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(
+        settings.collapsed_groups().is_empty(),
+        "all open until collapsed"
+    );
+    let ids = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let kept = settings
+        .set_collapsed_groups(ids(&[
+            "series:home for christmas",
+            " season:home for christmas:2 ",
+            "",
+            "series:home for christmas",
+            "movies",
+        ]))
+        .unwrap();
+    let expected = ids(&[
+        "series:home for christmas",
+        "season:home for christmas:2",
+        "movies",
+    ]);
+    assert_eq!(kept, expected);
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.collapsed_groups(), expected);
+}
+
+#[test]
 fn the_playback_speed_is_checked_and_survives_a_restart() {
     let dir = TempDir::new("settings-speed");
     let mut settings = Settings::load(open(&dir.0)).unwrap();

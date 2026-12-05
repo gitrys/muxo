@@ -567,6 +567,10 @@ export const commands = {
 	collapsedProfiles: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_profiles", undefined, options)),
 	/**  Saves them; returns them as kept (trimmed, each once). */
 	setCollapsedProfiles: (names: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_profiles", { names }, options)),
+	/**  The collapsed sections of the file list, by id (D160). */
+	collapsedGroups: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_groups", undefined, options)),
+	/**  Saves them; returns them as kept (trimmed, each once). */
+	setCollapsedGroups: (ids: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_groups", { ids }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**

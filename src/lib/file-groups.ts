@@ -137,6 +137,20 @@ export function collapseSeasons(collapsed: ReadonlySet<string>, show: SeriesGrou
   return next;
 }
 
+/**
+ * The collapsed ids worth keeping (D160): the movies and the series and seasons that exist. Pass
+ * the groups of all files, not only the shown ones, so sections hidden by the search, a filter or
+ * "Hide done" keep their state.
+ */
+export function keptCollapsed(collapsed: ReadonlySet<string>, all: FileGroups): string[] {
+  const existing = new Set<string>([MOVIES_SECTION]);
+  for (const show of all.series) {
+    existing.add(show.id);
+    for (const season of show.seasons) existing.add(season.id);
+  }
+  return [...collapsed].filter((id) => existing.has(id));
+}
+
 /** The series a section id belongs to: the series itself or the series of a season. */
 export function seriesOf(groups: FileGroups, id: string): SeriesGroup | undefined {
   return groups.series.find((show) => show.id === id || show.seasons.some((season) => season.id === id));

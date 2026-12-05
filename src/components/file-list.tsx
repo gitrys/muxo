@@ -16,6 +16,7 @@ import type { FileStatus_Serialize, FileWork_Serialize, LibraryFile_Serialize } 
 import { FileListMenu, type FileMenuActions, type SeriesTreeActions } from "@/components/file-list-menu";
 import { RemuxStateLine } from "@/components/remux-status";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { Button } from "@/components/ui/button";
 import {
   MOVIES_SECTION,
@@ -110,7 +111,8 @@ export function FileList({
   onSelectGroup,
 }: FileListProps) {
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // Kept across starts (D160).
+  const { collapsed, ready: collapsedRead, set: storeCollapsed } = useCollapsedGroups();
   // The file the first Delete press was on and how many files it would remove.
   const [armed, setArmed] = useState<{ path: string; count: number } | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
@@ -155,6 +157,10 @@ export function FileList({
     [searched, filter, work],
   );
   const groups = useMemo(() => groupFiles(shown), [shown]);
+  // The sections of all files, hidden ones too: their collapsed state is kept when saving (D160).
+  const allGroups = useMemo(() => groupFiles(files), [files]);
+  const setCollapsed = (change: (prev: ReadonlySet<string>) => ReadonlySet<string>) =>
+    storeCollapsed(change(collapsed), allGroups);
   const searching = query.trim() !== "";
   const status = listStatus({
     total: files.length,
@@ -455,7 +461,8 @@ export function FileList({
                 </p>
               ))}
 
-            {groups.movies.length > 0 && (
+            {/* The sections wait for the saved collapsed state, so they do not open and shut. */}
+            {collapsedRead && groups.movies.length > 0 && (
               <section aria-label="Movies" className="mb-2">
                 <SectionHeader
                   group={MOVIES_SECTION}
@@ -470,7 +477,7 @@ export function FileList({
               </section>
             )}
 
-            {groups.series.map((show) => (
+            {(collapsedRead ? groups.series : []).map((show) => (
               <section key={show.id} aria-label={show.name} className="mb-2">
                 <SectionHeader
                   group={show.id}

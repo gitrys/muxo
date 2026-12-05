@@ -2665,3 +2665,19 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `cue-compare.test.ts` (gleiche Spuren, eingeschobene Cues mit Lücke an der richtigen Stelle, fester Versatz, wachsender Versatz, anderer Text und andere Zeit, Tags und Groß-/Kleinschreibung, leere Spuren, Texte der Zusammenfassung, Filter, `defaultPartner`, `compareTracks`, `compareBlocked`), `cues.rs` (`end_ms`). Laufzeit gemessen: 3000 × 3000 Cues in 125 ms (Vitest, einmaliger Lauf). Dialog und Menü: e2e-Eintrag.
 
 ---
+
+## D160 – Klappzustand der Dateiliste bleibt über Neustarts (Wunsch des Nutzers)
+
+*2026-12-06*
+
+**Kontext:** Serien und Staffeln der Dateiliste (und „Movies“) ließen sich auf- und zuklappen, der Zustand war aber nur React-State in `FileList`. Nach jedem Neustart war wieder alles aufgeklappt.
+
+**Entscheidung:**
+- **Gespeichert wie die gefalteten Profile (D79):** im Backend unter `settings`-Schlüssel `collapsed_groups`, als Liste der Abschnitts-IDs (`movies`, `series:<key>`, `season:<key>:<n>`; `key` ist der kleingeschriebene Serienname, `series::key_of`). Commands `collapsed_groups`/`set_collapsed_groups`; beim Laden und Speichern getrimmt, ohne leere und doppelte IDs. Hook `use-collapsed-groups.ts`: ein Klick zeigt sich sofort, die Listen werden nacheinander gespeichert. Gilt für Klick auf die Überschrift und für „Expand all“/„Collapse all“ im Menü einer Serie.
+- **Verschwundene Gruppen:** Gespeichert werden nur IDs, die es unter **allen** Dateien der Liste gibt, dazu immer `movies` (`keptCollapsed` in `file-groups.ts`). Damit bleibt die Liste auf die vorhandenen Abschnitte begrenzt; IDs entfernter Serien fallen beim nächsten Umklappen heraus. Abschnitte, die nur Suche, Filter oder „Hide done“ ausblenden, behalten ihren Zustand. Folge: Wird eine Serie aus der Liste genommen und danach etwas umgeklappt, ist sie beim erneuten Hinzufügen wieder offen.
+- **Kein Aufspringen beim Start:** Bis der gespeicherte Zustand gelesen ist, zeigt die Liste keine Abschnitte (das Backend antwortet aus dem Speicher). Kann er nicht gelesen oder gespeichert werden, kommt eine Warnung als Toast; die Liste klappt für diesen Lauf trotzdem.
+- **Nicht gewählt:** `localStorage` (wie `cachedBulkLayout`): Daten gehören nach SQLite, und `localStorage` dient hier sonst nur dem ersten Anstrich (D32, D37). Eine feste Obergrenze: das Aufräumen auf vorhandene Abschnitte begrenzt die Liste schon.
+
+**Tests:** `core/tests/settings.rs` (`collapsed_groups_are_tidied_and_survive_a_restart`), `file-groups.test.ts` (`keptCollapsed`: behält vorhandene und `movies`, entfernt verschwundene, behält per Suche oder Filter ausgeblendete). Neustart in der App: e2e-Eintrag.
+
+---
