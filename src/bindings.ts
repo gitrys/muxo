@@ -1278,6 +1278,8 @@ export type CueRow = {
 	/**  As written ("00:01:02,500"). */
 	start: string,
 	startMs: number,
+	/**  When it ends; for comparing two tracks (D159). */
+	endMs: number,
 	text: string,
 };
 

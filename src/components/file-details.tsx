@@ -20,13 +20,15 @@ import {
   SelectionLanguageChip,
 } from "@/components/original-language-dialog";
 import { FileWorkActions, QuickEditButton, RemuxStateLine } from "@/components/remux-status";
-import { CuesDialog } from "@/components/cues-dialog";
+import { CompareCuesDialog } from "@/components/compare-cues-dialog";
+import { CuesDialog, trackLabel } from "@/components/cues-dialog";
 import { SavedAsLine } from "@/components/saved-as-line";
 import { RemoveSubtitlesDialog } from "@/components/subtitles/remove-subtitles-dialog";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import { appDropZoneRef } from "@/lib/app-drag";
+import { compareTracks } from "@/lib/cue-compare";
 import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan } from "@/lib/drop-plan";
 import { countsLabel, keptTracks } from "@/lib/file-heading";
 import { formatSize } from "@/lib/folder-sidebar";
@@ -481,6 +483,8 @@ function FileContent({
 }: FileContentProps) {
   // The track whose cues are shown (D97), if any.
   const [cuesOf, setCuesOf] = useState<{ path: string; trackId: number } | null>(null);
+  // The track whose cues are compared with another (D159), if any.
+  const [compareOf, setCompareOf] = useState<{ path: string; trackId: number } | null>(null);
   switch (file.status.status) {
     case "missing":
       return (
@@ -524,6 +528,11 @@ function FileContent({
       );
     case "ready": {
       const cuesTrack = cuesOf?.path === file.path ? file.status.tracks.find((t) => t.id === cuesOf.trackId) : undefined;
+      const comparable =
+        compareOf?.path === file.path
+          ? compareTracks(file.status.tracks, file.status.proposal.tracks, file.facts.subtitles, trackLabel)
+          : [];
+      const compareFirst = comparable.find((t) => t.id === compareOf?.trackId);
       return (
         <>
           <TrackTable
@@ -545,6 +554,7 @@ function FileContent({
             onSync={onSync}
             onOpenWorkingFolder={onOpenWorkingFolder}
             onViewCues={(trackId) => setCuesOf({ path: file.path, trackId })}
+            onCompareCues={(trackId) => setCompareOf({ path: file.path, trackId })}
             onLink={onLink}
             locked={locked}
             removedCollapsed={removedCollapsed}
@@ -564,6 +574,16 @@ function FileContent({
               fileName={file.name}
               track={cuesTrack}
               onClose={() => setCuesOf(null)}
+            />
+          )}
+          {compareFirst && comparable.length > 1 && (
+            <CompareCuesDialog
+              key={`${file.path}:${compareFirst.id}`}
+              path={file.path}
+              fileName={file.name}
+              tracks={comparable}
+              first={compareFirst}
+              onClose={() => setCompareOf(null)}
             />
           )}
         </>

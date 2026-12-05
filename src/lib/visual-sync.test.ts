@@ -9,6 +9,7 @@ const cue = (index: number, startMs: number, text = `Cue ${index}`): CueRow => (
   index,
   start: srtTime(startMs),
   startMs,
+  endMs: startMs + 2_000,
   text,
 });
 const cues = [cue(1, 46_250, "Hallo."), cue(212, 1_409_160, "BEN!\nICH BRAUCHE SIE!"), cue(1544, 5_180_520, "ALLES OKAY!")];

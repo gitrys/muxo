@@ -2645,3 +2645,23 @@ Anhören in der App: e2e-Eintrag.
 **Nachtrag 2026-12-05 (Wunsch des Nutzers):** Eine Zeile je Sprache statt je Code, wie die Sprachkorrektur darüber: links die Sprache (`no`), rechts die Codes, die als sie gelten (`nb`, `nn`), als Chips. `LanguageMapping { language, codes }`; `LanguageTag::mapped` nimmt die erste Zeile mit einem Code, der die Sprache abdeckt, und gibt neben dem Tag den getroffenen Code für den Grund („nb counts as no“). Standard: `no` ← `nb`, `nn`; `he` ← `iw`; `id` ← `in`; `yi` ← `ji`. Prüfung: Sprache und Codes gültig, doppelte Codes einer Zeile zusammengelegt, keine Zeile ohne Code, kein Code gleich der eigenen Sprache, kein Code in zwei Zeilen, keine Kette (die Sprache einer Zeile ist kein Code), Profilprüfung wie oben. Gespeicherte Zeilen der ersten Form (`{from, to}`) fasst `rules::migrate_language_mappings` beim Laden nach Zielsprache zusammen, in der Reihenfolge ihres ersten Auftretens. Verhalten sonst unverändert. Tests: `language.rs` (mehrere Codes je Zeile), `rules.rs` (Prüfung neu, Zusammenlegen, Migration der ersten Form).
 
 ---
+
+## D159 – Cues zweier Untertitelspuren vergleichen (Wunsch des Nutzers)
+
+*2026-12-05*
+
+**Kontext:** Eine Datei hatte zwei „Full English“ (554 und 406 Cues); welche die bessere ist, ließ sich nicht sehen. „View cues…“ (D97) zeigt nur eine Spur, und zwei Listen nebeneinander laufen auseinander, sobald eine Spur Cues hat, die der anderen fehlen.
+
+**Entscheidung:**
+- **Aufruf:** „Compare cues…“ im Menü einer Untertitelspur (Rechtsklick und ⋯), unter „View cues…“. A ist diese Spur, B wählt der Dialog; vorbelegt ist eine andere Spur gleicher vorgeschlagener Sprache und Sorte, sonst gleicher Sprache, sonst die erste andere (`defaultPartner`). Gesperrt mit dem Grund von „View cues…“ oder wenn keine andere Spur der Datei lesbar ist (`compareBlocked`). Ein Eintrag mit Auswahl im Dialog statt eines Untermenüs: Das Menü kennt keine Untermenüs, und B lässt sich so wechseln.
+- **Laden:** wie „View cues…“, je Spur (`useTrackCues`, aus `CuesDialog` herausgelöst; `CuesLoading` zeigt Lesen, Abbrechen und Fehler). Eine Spur der Datei liest ein Job aus der ganzen Datei, danach der Cache. `CueRow` hat dafür jetzt `endMs`.
+- **Timing zuerst** (`cueTimingModel`): Für je 40 Cues von A stimmt jeder Abstand zu einem Cue von B im Fenster ±10 min für sein 100-ms-Fach und die Nachbarn; das Fach, auf das sich mindestens ein Drittel einigt, gibt den Versatz dieses Abschnitts. Eine robuste Gerade (Theil–Sen) durch die Abschnitte gibt festen Versatz und Zunahme; unter 300 ms über die Datei gilt er als fest.
+- **Zuordnung wie ein Text-Diff** (`compareCues`): dynamische Programmierung über A × B, Reihenfolge bleibt. Zwei Cues dürfen ein Paar sein, wenn sie sich nach Abzug des Timings überlappen oder höchstens 1,5 s auseinander beginnen; ähnlicher Text (Dice über Buchstabenpaare) gibt den Ausschlag. Ohne Partner bekommt ein Cue eine eigene Zeile mit Lücke daneben; solche Zeilen stehen nach Zeit. Status: gleich (Text gleich ohne Tags, Groß-/Kleinschreibung und doppelte Leerzeichen), anderer Text, andere Zeit (über 200 ms nach Abzug des Timings, mit „+0.7 s“), nur A, nur B.
+- **Dialog** (`compare-cues-dialog.tsx`): oben A und B mit Cue-Zahl, die Zählung („380 same · 12 different text · 162 only in A“) und das Timing („B is 0.5 s later“, „B drifts from … to … over 48 min“, „Same timing“); Textfilter und „Only differences“. Tabelle: Status als Wort (nicht nur Farbe), Nummer und Zeit A, Text A, Nummer und Zeit B, Text B; Farben über die Tokens `warning` und `primary`.
+- **Nicht gewählt:** Mehrfachauswahl von Zeilen in der Spurtabelle (gibt es nicht; neue Bedienlogik und Tasten). Das Rechnen im Backend: es ist eine Ansicht auf zwei Cue-Listen, die das Frontend schon hat, ohne Zustand (wie `visual-sync.ts`). Große Bildratenunterschiede (25 zu 23,976): Spuren einer Datei laufen zum selben Bild, das kommt kaum vor; ein Abschnitt mit stark wachsendem Versatz findet dann keinen gemeinsamen Versatz und zählt nicht.
+- **Kein Inventar-Eintrag:** Das Inventar führt Funktionen der alten App; dies ist neu (wie „View cues…“, D97).
+- **Später, eigener Plan:** „Keep A, remove B“ aus dem Dialog; Vergleich über zwei Dateien.
+
+**Tests:** `cue-compare.test.ts` (gleiche Spuren, eingeschobene Cues mit Lücke an der richtigen Stelle, fester Versatz, wachsender Versatz, anderer Text und andere Zeit, Tags und Groß-/Kleinschreibung, leere Spuren, Texte der Zusammenfassung, Filter, `defaultPartner`, `compareTracks`, `compareBlocked`), `cues.rs` (`end_ms`). Laufzeit gemessen: 3000 × 3000 Cues in 125 ms (Vitest, einmaliger Lauf). Dialog und Menü: e2e-Eintrag.
+
+---

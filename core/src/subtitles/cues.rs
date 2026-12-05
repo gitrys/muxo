@@ -22,6 +22,8 @@ pub struct CueRow {
     /// As written ("00:01:02,500").
     pub start: String,
     pub start_ms: u32,
+    /// When it ends; for comparing two tracks (D159).
+    pub end_ms: u32,
     pub text: String,
 }
 
@@ -76,6 +78,7 @@ pub fn cue_rows(content: &str) -> Vec<CueRow> {
         .map(|(i, cue)| CueRow {
             index: count(i + 1),
             start_ms: ms(&cue.start),
+            end_ms: ms(&cue.end),
             start: cue.start,
             text: cue.text,
         })
@@ -114,12 +117,13 @@ mod tests {
                        4\n00:03:00,000 --> 00:03:01,000\n♪ [music] ♪\n";
 
     #[test]
-    fn the_rows_have_their_number_and_start() {
+    fn the_rows_have_their_number_start_and_end() {
         let rows = cue_rows(SRT);
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[1].index, 2);
         assert_eq!(rows[1].start, "00:01:02,500");
         assert_eq!(rows[1].start_ms, 62_500);
+        assert_eq!(rows[1].end_ms, 64_000);
         assert_eq!(rows[1].text, "Plain line");
     }
 

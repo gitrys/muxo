@@ -3,7 +3,7 @@ import type { CueRow } from "@/bindings";
 import { CueCache, NO_CUES, noCues } from "./cue-cache";
 import type { BatchRow } from "./subtitle-batch";
 
-const cue = (index: number, startMs: number): CueRow => ({ index, start: "", startMs, text: `line ${index}` });
+const cue = (index: number, startMs: number): CueRow => ({ index, start: "", startMs, endMs: startMs + 2_000, text: `line ${index}` });
 
 /** A reader whose answers the test gives, in any order. */
 function reader() {

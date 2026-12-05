@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Info,
   Link2,
+  GitCompareArrows,
   ListOrdered,
   Pencil,
   Play,
@@ -45,12 +46,14 @@ import type {
   SubtitleCheck_Serialize,
   Track_Serialize,
 } from "@/bindings";
+import { trackLabel } from "@/components/cues-dialog";
 import { RowMotion } from "@/components/row-motion";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
+import { compareBlocked as compareBlockedFor, compareTracks } from "@/lib/cue-compare";
 import { LINKED_FRAME, markLinked, revealedStart, type TrackReveal } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
@@ -141,6 +144,8 @@ type TrackTableProps = {
   onOpenWorkingFolder?: () => void;
   /** Shows the cues of a subtitle track in a dialog (D97). */
   onViewCues?: (trackId: number) => void;
+  /** Compares the cues of a subtitle track with another of the file in a dialog (D159). */
+  onCompareCues?: (trackId: number) => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -197,6 +202,7 @@ export function TrackTable({
   onSync,
   onOpenWorkingFolder,
   onViewCues,
+  onCompareCues,
   history,
   onHistory,
   locked = false,
@@ -218,6 +224,7 @@ export function TrackTable({
   const hideRemoved = removedHidden ?? removedCollapsed;
   const removedGroupId = useId();
   const byId = new Map(tracks.map((track) => [track.id, track]));
+  const comparable = compareTracks(tracks, proposal.tracks, subtitleChecks, trackLabel);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
 
@@ -276,6 +283,12 @@ export function TrackTable({
         onSync={onSync && (() => onSync(p.id))}
         onOpenWorkingFolder={onOpenWorkingFolder}
         onViewCues={onViewCues && (() => onViewCues(p.id))}
+        onCompareCues={onCompareCues && (() => onCompareCues(p.id))}
+        compareBlocked={compareBlockedFor(
+          p.id,
+          subtitleChecks.find((c) => c.track === p.id)?.cuesBlocked ?? null,
+          comparable,
+        )}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -683,7 +696,12 @@ function restoreItem(restore: RestoreEntry): MenuEntry {
 }
 
 /** "View cues…" of a subtitle track (D97), blocked with the backend's reason. */
-type CuesEntry = { blocked: string | null; onSelect: () => void };
+type CuesEntry = {
+  blocked: string | null;
+  onSelect: () => void;
+  /** "Compare cues…" (D159), when the table offers it. */
+  compare?: { blocked: string | null; onSelect: () => void };
+};
 
 /**
  * "View cues…" below a line, to check whether Muxo took a track for forced, SDH or commentary
@@ -694,8 +712,24 @@ function cuesEntries(cues: CuesEntry | undefined, shown: string | null): MenuEnt
   return [
     { kind: "separator", key: "cues-line" },
     { kind: "item", key: "cues", label: "View cues…", icon: ListOrdered, blocked: cues.blocked, onSelect: cues.onSelect },
+    ...(cues.compare
+      ? [
+          {
+            kind: "item" as const,
+            key: "compare-cues",
+            label: "Compare cues…",
+            icon: GitCompareArrows,
+            blocked: cues.compare.blocked,
+            onSelect: cues.compare.onSelect,
+          },
+        ]
+      : []),
     ...(cues.blocked !== null && cues.blocked !== shown
       ? [{ kind: "note" as const, key: "cues-why", text: cues.blocked }]
+      : []),
+    // Its own reason only when the line above does not give it already.
+    ...(cues.compare?.blocked != null && cues.compare.blocked !== cues.blocked && cues.compare.blocked !== shown
+      ? [{ kind: "note" as const, key: "compare-why", text: cues.compare.blocked }]
       : []),
   ];
 }
@@ -767,6 +801,9 @@ type TrackRowProps = {
   onOpenWorkingFolder?: () => void;
   /** Shows the cues of this subtitle track (D97). */
   onViewCues?: () => void;
+  /** Compares its cues with another subtitle track (D159), blocked with this reason. */
+  onCompareCues?: () => void;
+  compareBlocked?: string | null;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -796,6 +833,8 @@ function TrackRow({
   onSync,
   onOpenWorkingFolder,
   onViewCues,
+  onCompareCues,
+  compareBlocked = null,
   profileName,
   onOpenSource,
   onLink,
@@ -806,7 +845,11 @@ function TrackRow({
   const Icon = kind.icon;
   const reasonsId = `track-reasons-${track.id}`;
   const changes = rows.filter((line) => line.changed).map((line) => line.label);
-  const cues: CuesEntry | undefined = onViewCues && { blocked: check?.cuesBlocked ?? null, onSelect: onViewCues };
+  const cues: CuesEntry | undefined = onViewCues && {
+    blocked: check?.cuesBlocked ?? null,
+    onSelect: onViewCues,
+    compare: onCompareCues && { blocked: compareBlocked, onSelect: onCompareCues },
+  };
   // The subtitle's menu, for "⋯" and a right-click on the row (D94); other tracks have none.
   const menu =
     track.kind !== "subtitles"

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { CueRow } from "@/bindings";
 import { parseShift, playLabel, shiftSamples, shiftText, srtTime } from "./manual-sync";
 
-const cue = (index: number, startMs: number): CueRow => ({ index, start: srtTime(startMs), startMs, text: `Cue ${index}` });
+const cue = (index: number, startMs: number): CueRow => ({
+  index,
+  start: srtTime(startMs),
+  startMs,
+  endMs: startMs + 2_000,
+  text: `Cue ${index}`,
+});
 
 describe("srtTime", () => {
   it("writes SRT times and stops at zero", () => {
