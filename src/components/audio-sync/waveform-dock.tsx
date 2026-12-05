@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { LoaderCircle, Pause, Play } from "lucide-react";
+import { Keyboard, LoaderCircle, Pause, Play } from "lucide-react";
 import { commands, type Hear, type OnsetCurve, type SpeechSide } from "@/bindings";
+import { KeyLines } from "@/components/settings/keyboard-settings";
 import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AUDIO_SYNC_LINES, offsetKeyOf } from "@/lib/shortcuts";
 import { formatOffset } from "@/lib/audio-sync";
 import {
   bucketsFor,
@@ -718,7 +721,8 @@ export function WaveformDock({
           size="sm"
           className="w-32"
           disabled={player.off !== null || player.starting}
-          title={player.off ?? undefined}
+          title={player.off ?? "Play or pause (Space)"}
+          aria-keyshortcuts="Space"
           onClick={player.onPlay}
         >
           {player.starting ? (
@@ -732,10 +736,13 @@ export function WaveformDock({
         </Button>
         <label
           className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", marking.mark === null && "opacity-50")}
-          title={marking.mark === null ? "Mark a stretch in the waves to loop it" : "Play the marked stretch again and again"}
+          title={
+            marking.mark === null ? "Mark a stretch in the waves to loop it" : "Play the marked stretch again and again (L)"
+          }
         >
           <input
             type="checkbox"
+            aria-keyshortcuts="L"
             className="size-4 accent-primary"
             checked={player.loop}
             disabled={off || marking.mark === null}
@@ -750,9 +757,9 @@ export function WaveformDock({
             value={player.hear}
             disabled={off}
             options={[
-              { value: "reference", label: "Reference" },
-              { value: "trackToAdd", label: "Track to add", title: "Moved by the offset" },
-              { value: "both", label: "Both", title: "Both together: in step, they sound as one" },
+              { value: "reference", label: "Reference", title: "Only the reference (1)" },
+              { value: "trackToAdd", label: "Track to add", title: "Moved by the offset (2)" },
+              { value: "both", label: "Both", title: "Both together: in step, they sound as one (3)" },
             ]}
             onChange={player.onHear}
           />
@@ -783,6 +790,26 @@ export function WaveformDock({
           onChange={setFill}
         />
       </span>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-7 px-2 text-xs @min-[76rem]:col-start-6 @min-[76rem]:justify-self-end"
+            title="The keys of this tab"
+          >
+            <Keyboard aria-hidden />
+            Keys
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent side="top" align="end" className="flex w-[30rem] flex-col gap-2">
+          <KeyLines lines={AUDIO_SYNC_LINES} />
+          <p className="text-xs text-muted-foreground">
+            Not while typing in a field. Space and the arrows stay with a focused button, slider or switch. Should
+            mpv&apos;s picture have the focus, click beside it first.
+          </p>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 
@@ -821,13 +848,17 @@ export function WaveformDock({
 }
 
 function Nudge({ step, disabled, onClick }: { step: number; disabled: boolean; onClick: () => void }) {
+  const label = `${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`;
+  const key = offsetKeyOf(step);
   return (
     <Button
       size="sm"
       variant="outline"
       className="h-7 px-2 text-xs tabular-nums"
       disabled={disabled}
-      aria-label={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`}
+      aria-label={label}
+      title={key === null ? undefined : `${label} (key ${key})`}
+      aria-keyshortcuts={key ?? undefined}
       onClick={onClick}
     >
       {step > 0 ? `+${step}` : `−${Math.abs(step)}`}

@@ -2274,7 +2274,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **„Speech from“** klappt auf und zu, zugeklappt mit dem, was gewählt ist („German, English · forced, a.de.srt“ oder „None“).
   - Gespeichert im Backend je Datei-Feld (`settings`, Schlüssel `audio_sync_speech_open`, `SpeechFromOpen { reference, other }`), wie die SSH-Anleitung (D51). Fehlt eine Seite im gespeicherten Wert, ist sie zu. Bis der Wert gelesen ist, ist beides zu.
   - Der Hinweis sagt jetzt, dass die Untertitel die Sprechstellen in der Leiste zeigen; „measuring can leave that out“ stimmte seit D144 nicht mehr.
-- **Keine Tastatur zum Markieren:** Markieren und Strich gehen nur mit der Maus; per Tastatur bleiben „Shift“ und die ±-Knöpfe. Keine neuen Tastenkürzel.
+- **Keine Tastatur zum Markieren:** Markieren und Strich gehen nur mit der Maus; per Tastatur bleiben „Shift“ und die ±-Knöpfe. Keine neuen Tastenkürzel. *Tasten seit D147.*
 
 **Umsetzung:** `src/lib/audio-view.ts` (`shiftRange`, `markOf`, `lineAt`, `rowAt`; `dragOffset` entfällt), `src/lib/audio-sync.ts` (`speechSummary`), `waveform-dock.tsx`, `file-slot.tsx`, `audio-sync-tab.tsx`, `core/src/settings.rs`, Commands `speech_from_open`/`set_speech_from_open`.
 
@@ -2297,7 +2297,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **B lädt die mpv-Konfiguration des Nutzers wie A**, damit beide auf demselben Gerät mit denselben Einstellungen spielen; nur Bild, Untertitel, Fenster und Tasten sind abgeschaltet. Das Abspieltempo aus den Einstellungen gilt hier nicht.
 - **Ein A für beide Tabs:** Muxo hat ein gesteuertes, sichtbares mpv (`CueMpv`). `Shown.audio_sync` sagt, wer es gestartet hat; übernimmt der Editor, startet A neu und B endet. Eingehängt wie in D109 (Nachtrag dort); der Schalter heißt jetzt „Show mpv inside Muxo“.
 - **B endet**, wenn A weg ist (Fenster geschlossen, vom Editor übernommen, eingehängt und der Haken aus), beim Schließen von Muxo (`CloseRequested`) und vor dem Start eines neuen Paars. Ein Beobachterfaden („audio-sync-mpv“) ruft `tick()` alle 5 ms (angehalten 50 ms) und meldet `AudioPlayChanged { positionMs, playing, closed }` höchstens alle 100 ms und bei jedem Wechsel von Play/Pause. Pause oder Play in mpvs eigenem Fenster folgt B.
-- **Oberfläche:** Video oben rechts, „Offset over time“ niedriger darunter (160 px). Zweite Zeile der Leiste: „Hear“ unter „Speech“, Loop und ▶ Play/❚❚ Pause unter dem Versatz. Vor einer Messung und bei ungültigem Versatz gesperrt, mit Grund. Play beginnt am Strich, mit Markierung an ihrem Anfang, wenn der Strich außerhalb liegt (`playFrom`). Ein Klick oder eine neue Markierung springt dorthin, während die beiden offen sind; Versatz (Feld, ±, Shift), Hear und Loop wirken sofort. Immer nur ein Wunsch unterwegs, von späteren gilt nur der neueste, ein angefragter Sprung bleibt dabei erhalten. Der Strich folgt dem Ereignis; läuft er aus der Ansicht, blättert sie mit (`followCursor`), eine weggeschobene Ansicht bleibt. Tab verlassen oder andere Dateien wählen hält beide an. Keine neuen Tastenkürzel.
+- **Oberfläche:** Video oben rechts, „Offset over time“ niedriger darunter (160 px). Zweite Zeile der Leiste: „Hear“ unter „Speech“, Loop und ▶ Play/❚❚ Pause unter dem Versatz. Vor einer Messung und bei ungültigem Versatz gesperrt, mit Grund. Play beginnt am Strich, mit Markierung an ihrem Anfang, wenn der Strich außerhalb liegt (`playFrom`). Ein Klick oder eine neue Markierung springt dorthin, während die beiden offen sind; Versatz (Feld, ±, Shift), Hear und Loop wirken sofort. Immer nur ein Wunsch unterwegs, von späteren gilt nur der neueste, ein angefragter Sprung bleibt dabei erhalten. Der Strich folgt dem Ereignis; läuft er aus der Ansicht, blättert sie mit (`followCursor`), eine weggeschobene Ansicht bleibt. Tab verlassen oder andere Dateien wählen hält beide an. Keine neuen Tastenkürzel (seit D147: Tasten wie im Test-Skript).
 - **„Replace source“ bei offenem A** geht: mpv öffnet Dateien so, dass Umbenennen und Überschreiben unter Windows gelingen `[geprüft mit echtem mpv]`.
 
 **Messwerte** (`cargo test -p muxo-core --test audio_play -- --nocapture --test-threads=1`, Debug-Build, ohne Ton): nach Sprüngen (auch mitten in einen Rahmen und zwischen zwei Bilder) und nach neuem Versatz 0,0–0,1 ms auseinander; B nach Wartezeit 3,3 ms; je Loop-Durchlauf 0,0 ms, Stillstand beim Zurückspringen 50–61 ms. Vorab mit Python-Skripten und WASAPI: „anhalten, springen, gemeinsam starten“ 0 ms, Springen ohne Anhalten 10–47 ms, Start von B 28–43 ms, B braucht ≈ 54 MB. Hörtest des Nutzers mit zwei deutschen Spuren und 6,011 s: „wirklich perfekt“.
@@ -2325,5 +2325,35 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Layout:** Die rechte Spalte (Video, „Offset over time“) bleibt zweispaltig beim Scrollen oben stehen (`sticky`), einspaltig steht sie über den Formularen.
   - **Leiste:** −100 −10 −1 | Versatz | +1 +10 +100, am Feld unter „New track“ ebenso. „Shift“ und `shiftRange` entfallen. Zweite Zeile: Zoom | ▶ Play (breiter), Loop, Hear | Deckkraft Track to add | Filled/Outline; unter Speech und dem Versatz bleibt sie frei.
   - **Tests:** `audio-sync.test.ts` (`showKey`). Dass A eingehängt statt als eigenes Fenster startet, lässt sich nicht automatisch prüfen (braucht Muxos echtes Fenster, wie D109); dafür der e2e-Eintrag. Die Takt-Tests (`core/tests/audio_play.rs`) laufen unverändert.
+
+---
+
+## D147 – Audio Sync: Tasten wie im Test-Skript, mit Legende (Wunsch des Nutzers)
+
+**Kontext:** Der Nutzer wollte in Audio sync dieselben Tasten wie in seinem Test-Skript mit zwei mpv (`mpv_dual.py`), vor allem 1/2/3 für „Hear“ und Komma/Punkt für die kleine Verschiebung, dazu eine Legende. Neue Tastenkürzel nur auf Wunsch (AGENTS.md Teil B, Abschnitt 11); hier ausdrücklich gewünscht.
+
+**Entscheidung:**
+- **Belegung** (`AUDIO_SYNC_SHORTCUTS` in `src/lib/shortcuts.ts`, eine Liste für Tasten, Legende und Settings › Keyboard):
+  - Space Play/Pause.
+  - ←/→ der Strich 5 s zurück/vor, ↑/↓ 30 s vor/zurück. Das wirkt wie ein Klick an der neuen Stelle: Die Markierung geht, und spielen sie, springen beide mit. Die Ansicht folgt (`followCursor`).
+  - 1/2/3 Hear Reference/Track to add/Both.
+  - L Loop an/aus, wie der Haken, nur mit Markierung. Anders als im Skript legt L keine eigene 3-s-Schleife an.
+  - `;` `:` ∓1 ms, `,` `.` ∓10 ms, `[` `]` ∓100 ms, wie die ±-Knöpfe, erst nach einer Messung und nicht beim Schreiben.
+  - Gedrückt halten wiederholt Strich und Versatz, nicht Play, Hear und Loop.
+  - Entfallen: N (Sprungart, gibt es in Muxo nicht) und Q/Esc (Esc gehört Menüs und Dialogen).
+- **Am Zeichen erkannt, nicht an der Taste** (`KeyCombo.typed`): Auf der deutschen Tastatur ist `:` Shift+. und `[` AltGr+8. Shift und AltGr (Ctrl+Alt) zählen deshalb nicht, Ctrl oder Alt allein schon (Ctrl+. bleibt frei). Unter US-Belegung liegen `;`/`:` damit auf einer Taste, wie im Skript.
+- **Wann sie gelten** (`audioSyncKeyAction`, Hook `useAudioSyncKeys`):
+  - Nur bei sichtbarem Tab, nicht bei offenem Dialog, Menü oder Popover, nicht in Textfeldern (das Versatz-Feld behält Ziffern, `.` und `-`) und nicht, wenn ein anderer die Taste schon nahm.
+  - Space und Pfeile bleiben bei einem fokussierten Element, das sie selbst braucht: Knopf, Haken, Schieber, Umschalter, Tab. Die übrigen Tasten wirken auch dort.
+- **Legende:** Knopf „Keys“ rechts in Zeile 2 der Leiste mit Popover (`KeyLines`, dieselbe Darstellung wie Settings › Keyboard, dort der neue Bereich „Audio sync“). Play, die ±-Knöpfe (Leiste und Feld), Loop und Hear nennen ihre Taste im Tooltip und in `aria-keyshortcuts`.
+- **A ohne mpvs eigene Tasten** (`--input-default-bindings=no` in `preview::audio_sync_args`, wie B):
+  - Hat das Bild den Fokus, ginge `.` an mpv: Einzelbild, A allein springt, B bleibt zurück `[geprüft mit echtem mpv: time-pos 0 → 0,04 s mit Standardtasten, 0 ohne]`.
+  - Fenster schließen beendet mpv weiterhin `[geprüft: keypress CLOSE_WIN ohne Standardtasten]`.
+  - Die OSC (Maus) und die eigene `input.conf` des Nutzers gelten weiter `[geschlossen, nicht geprüft: die OSC bindet ihre Maustasten selbst; e2e]`.
+  - Space im Bild pausiert nicht mehr. Muxos Tasten wirken, sobald Muxo den Fokus hat.
+
+**Nicht gewählt / später:** Tasten im mpv-Bild an Muxo weiterreichen, wie das Skript mit seiner `input.conf` und `script-message`. Dafür bräuchte Muxo Ereignisse von A über die IPC-Verbindung (heute abgeschaltet). mpv 0.42 kennt dafür `keybind` `[geprüft]`. Folgeplan, falls der Fokus oft im Bild landet oder A ein eigenes Fenster ist (Linux, Haken aus).
+
+**Tests:** `shortcuts.test.ts` (Zeichen mit Shift/AltGr, Ctrl/Alt allein, jede Taste genau einmal in Legende und Übersicht), `audio-sync.test.ts` (Textfeld, Dialog, schon genommene Taste, Space/Pfeile auf Knopf, Haken, Schieber, Umschalter, Tab; Wiederholen), `preview.rs` (Argument für A). Das Bedienen in der App prüft der e2e-Eintrag.
 
 ---

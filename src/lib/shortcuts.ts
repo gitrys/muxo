@@ -5,8 +5,12 @@
  * the usual behaviour of such controls.
  */
 
-/** A key with its modifiers; Ctrl also stands for Cmd. A missing modifier must not be held. */
-export type KeyCombo = { key: string; ctrl?: boolean; alt?: boolean; shift?: boolean };
+/**
+ * A key with its modifiers; Ctrl also stands for Cmd. A missing modifier must not be held.
+ * `typed`: the character typed counts, not the key (D147): Shift and AltGr (Ctrl+Alt) may be
+ * held, as `:` is Shift+. and `[` is AltGr+8 on a German keyboard; Ctrl or Alt alone may not.
+ */
+export type KeyCombo = { key: string; ctrl?: boolean; alt?: boolean; shift?: boolean; typed?: boolean };
 
 export type KeyLike = { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
 
@@ -18,6 +22,10 @@ export type Shortcut<A extends string> = {
 
 /** True if the event is the combination: the same key (any case) and exactly its modifiers. */
 export function matches(event: KeyLike, combo: KeyCombo): boolean {
+  if (combo.typed === true) {
+    const ctrl = event.ctrlKey || event.metaKey;
+    return event.key.toLowerCase() === combo.key.toLowerCase() && ctrl === event.altKey;
+  }
   return (
     event.key.toLowerCase() === combo.key.toLowerCase() &&
     (event.ctrlKey || event.metaKey) === (combo.ctrl ?? false) &&
@@ -100,6 +108,72 @@ export const HISTORY_SHORTCUTS: readonly Shortcut<HistoryAction>[] = [
   },
 ];
 
+/** What a key does in the Audio sync tab (D147), as in the user's two-mpv test script. */
+export type AudioSyncAction =
+  | "play"
+  | "back"
+  | "ahead"
+  | "farAhead"
+  | "farBack"
+  | "hearReference"
+  | "hearTrackToAdd"
+  | "hearBoth"
+  | "loop"
+  | "minus1"
+  | "plus1"
+  | "minus10"
+  | "plus10"
+  | "minus100"
+  | "plus100";
+
+const typed = (key: string): KeyCombo[] => [{ key, typed: true }];
+
+export const AUDIO_SYNC_SHORTCUTS: readonly Shortcut<AudioSyncAction>[] = [
+  { action: "play", keys: [{ key: " " }], description: "Play or pause" },
+  { action: "back", keys: [{ key: "ArrowLeft" }], description: "The line 5 s back" },
+  { action: "ahead", keys: [{ key: "ArrowRight" }], description: "The line 5 s ahead" },
+  { action: "farAhead", keys: [{ key: "ArrowUp" }], description: "The line 30 s ahead" },
+  { action: "farBack", keys: [{ key: "ArrowDown" }], description: "The line 30 s back" },
+  { action: "hearReference", keys: typed("1"), description: "Hear the reference" },
+  { action: "hearTrackToAdd", keys: typed("2"), description: "Hear the track to add" },
+  { action: "hearBoth", keys: typed("3"), description: "Hear both" },
+  { action: "loop", keys: typed("l"), description: "Loop the marked stretch, or not" },
+  { action: "minus1", keys: typed(";"), description: "Offset −1 ms" },
+  { action: "plus1", keys: typed(":"), description: "Offset +1 ms" },
+  { action: "minus10", keys: typed(","), description: "Offset −10 ms" },
+  { action: "plus10", keys: typed("."), description: "Offset +10 ms" },
+  { action: "minus100", keys: typed("["), description: "Offset −100 ms" },
+  { action: "plus100", keys: typed("]"), description: "Offset +100 ms" },
+];
+
+/** The key that moves the offset by `step` ms (D147), for tooltips; `null` for a step without one. */
+export function offsetKeyOf(step: number): string | null {
+  const action = `${step < 0 ? "minus" : "plus"}${Math.abs(step)}`;
+  return AUDIO_SYNC_SHORTCUTS.find((shortcut) => shortcut.action === action)?.keys[0]?.key ?? null;
+}
+
+/** The keys of `actions`, as shown. */
+function keysOf(shortcuts: readonly Shortcut<string>[], actions: readonly string[]): string[][] {
+  return actions.flatMap((action) => shortcuts.find((s) => s.action === action)?.keys.map(shownKeys) ?? []);
+}
+
+/** The legend of the Audio sync tab and its part of the overview: keys that belong together on one line. */
+export const AUDIO_SYNC_LEGEND: { actions: AudioSyncAction[]; description: string }[] = [
+  { actions: ["play"], description: "Play or pause" },
+  { actions: ["back", "ahead"], description: "The line 5 s back or ahead (like a click there)" },
+  { actions: ["farBack", "farAhead"], description: "The line 30 s back or ahead" },
+  { actions: ["hearReference", "hearTrackToAdd", "hearBoth"], description: "Hear the reference, the track to add, both" },
+  { actions: ["loop"], description: "Loop the marked stretch, or not" },
+  { actions: ["minus1", "plus1"], description: "Offset −1 or +1 ms" },
+  { actions: ["minus10", "plus10"], description: "Offset −10 or +10 ms" },
+  { actions: ["minus100", "plus100"], description: "Offset −100 or +100 ms" },
+];
+
+export const AUDIO_SYNC_LINES: OverviewLine[] = AUDIO_SYNC_LEGEND.map(({ actions, description }) => ({
+  keys: keysOf(AUDIO_SYNC_SHORTCUTS, actions),
+  description,
+}));
+
 /** One line of the overview: keys (or a click) and what they do. */
 export type OverviewLine = { keys: string[][]; description: string };
 
@@ -168,5 +242,10 @@ export const SHORTCUT_OVERVIEW: { area: string; lines: OverviewLine[] }[] = [
       { keys: [["Enter"]], description: "Search" },
       { keys: [["Esc"]], description: "Close the search" },
     ],
+  },
+  {
+    // D147, handled in use-audio-sync-keys.ts; also shown by "Keys" in the waveform dock.
+    area: "Audio sync (not in text fields)",
+    lines: AUDIO_SYNC_LINES,
   },
 ];

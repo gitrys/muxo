@@ -332,7 +332,9 @@ pub fn mpv_args_paused_at(
 /// mpv's arguments for A in Audio sync (D146): the reference with its audio track `aid` (mpv's
 /// 1-based place among the audio tracks), no subtitle, at normal speed, standing still at
 /// `start_ms`, jumping exactly ([`audio_play::SEEK_MARGIN_ARG`](crate::audio_play::SEEK_MARGIN_ARG)),
-/// listening at `ipc`. Its window opens as [`placed`] says.
+/// listening at `ipc`. Its window opens as [`placed`] says. Without mpv's own keys (D147): `.`
+/// or `,` would step A a frame and leave B behind; the user's input.conf, the on-screen controller
+/// and closing the window still work.
 pub fn audio_sync_args(video: &Path, aid: usize, start_ms: u64, ipc: &Path) -> Vec<OsString> {
     let mut server = OsString::from("--input-ipc-server=");
     server.push(ipc.as_os_str());
@@ -346,6 +348,7 @@ pub fn audio_sync_args(video: &Path, aid: usize, start_ms: u64, ipc: &Path) -> V
         "--hr-seek=yes".into(),
         crate::audio_play::SEEK_MARGIN_ARG.into(),
         format!("--start={}", seconds(start_ms)).into(),
+        "--input-default-bindings=no".into(),
         server,
         "--".into(),
         video.as_os_str().to_owned(),
@@ -793,6 +796,8 @@ mod placement_tests {
             crate::audio_play::SEEK_MARGIN_ARG,
             "--start=12.5",
             "--input-ipc-server=pipe",
+            // D147: a key in the picture must not step A alone (`.` is a frame step in mpv).
+            "--input-default-bindings=no",
         ] {
             assert!(
                 text.iter().any(|a| a == wanted),

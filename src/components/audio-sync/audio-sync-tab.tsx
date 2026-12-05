@@ -13,6 +13,7 @@ import {
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { useLanguageNames } from "@/components/original-language-picker";
+import { useAudioSyncKeys } from "@/hooks/use-audio-sync-keys";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { MpvEditorArea } from "@/components/subtitles/mpv-editor-area";
@@ -58,6 +59,7 @@ import {
 } from "@/lib/audio-sync";
 import { centerOn, followCursor, NOTHING_MARKED, wholeView, type Marking, type View } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
+import { offsetKeyOf, type AudioSyncAction } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
@@ -65,6 +67,22 @@ import { WaveformDock } from "./waveform-dock";
 
 /** The offset chart under the video, in CSS pixels. */
 const CHART_HEIGHT = 160;
+
+/** How far a key moves the offset and the line (D147), as in the user's test script. */
+const OFFSET_KEY_STEP: Partial<Record<AudioSyncAction, number>> = {
+  minus1: -1,
+  plus1: 1,
+  minus10: -10,
+  plus10: 10,
+  minus100: -100,
+  plus100: 100,
+};
+const LINE_KEY_STEP: Partial<Record<AudioSyncAction, number>> = {
+  back: -5000,
+  ahead: 5000,
+  farBack: -30_000,
+  farAhead: 30_000,
+};
 
 /** A wish sent to the two mpv (D146), with the files it is for. */
 type Sent = { key: string; wish: AudioWish_Deserialize };
@@ -601,6 +619,38 @@ export function AudioSyncTab({
     send({ key: playKey, wish: wishOf(lanes, nextSound, askedPlaying(), playFrom(next.cursorMs, next.mark)) });
   }
 
+  // The keys of the user's test script (D147), doing what the buttons, boxes and a click do.
+  useAudioSyncKeys(active, (action) => {
+    switch (action) {
+      case "play":
+        if (playOff === null && !starting) playOrPause();
+        return;
+      case "hearReference":
+        return setHear("reference");
+      case "hearTrackToAdd":
+        return setHear("trackToAdd");
+      case "hearBoth":
+        return setHear("both");
+      case "loop":
+        if (lanes !== null && marking.mark !== null) setLoop(!loop);
+        return;
+    }
+    if (lanes === null) return;
+    const offsetStep = OFFSET_KEY_STEP[action];
+    if (offsetStep !== undefined) {
+      if (!writing) nudge(offsetStep);
+      return;
+    }
+    const lineStep = LINE_KEY_STEP[action];
+    if (lineStep === undefined) return;
+    // Like a click there: the line moves, a mark goes, and playing they jump with it.
+    const durationMs = lanes.reference.durationMs;
+    const at = Math.min(Math.max((marking.cursorMs ?? 0) + lineStep, 0), durationMs);
+    changeMarking({ mark: null, cursorMs: at });
+    const turned = view === null ? null : followCursor(view, null, at, durationMs);
+    if (turned !== null) showView(turned);
+  });
+
   return (
     // The settings and the offset chart scroll above; the waveform dock stays at the bottom (D143).
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !active && "hidden")}>
@@ -713,6 +763,8 @@ export function AudioSyncTab({
                       className="h-7 px-2 text-xs tabular-nums"
                       disabled={writing}
                       aria-label={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`}
+                      title={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms (key ${offsetKeyOf(step)})`}
+                      aria-keyshortcuts={offsetKeyOf(step) ?? undefined}
                       onClick={() => nudge(step)}
                     >
                       {step > 0 ? `+${step}` : `−${Math.abs(step)}`}

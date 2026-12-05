@@ -16,6 +16,8 @@ import {
 import { fileName } from "@/components/season-subtitles-dialog";
 import type { Span } from "@/lib/audio-view";
 import { languageLabel } from "@/lib/language-dialog";
+import { selectsText, type SelectAllTarget } from "@/lib/select-all";
+import { actionOf, AUDIO_SYNC_SHORTCUTS, type AudioSyncAction, type KeyLike } from "@/lib/shortcuts";
 
 /**
  * The "Audio sync" tab (D141, D142): lining up a second audio track with a reference and adding
@@ -472,6 +474,53 @@ export function showKey(state: {
 }): string | null {
   if (!state.active || !state.placeShown || state.reference === null || state.track === null) return null;
   return JSON.stringify([state.reference, state.track]);
+}
+
+/** The parts of the focused element that decide whether a key of the tab belongs to it. */
+export type KeyTarget = (NonNullable<SelectAllTarget> & { role?: string | null }) | null;
+
+/** Keys that a focused control uses itself: a button or a box with Space, a slider or switch with the arrows. */
+const CONTROL_KEYS = new Set([" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+const CONTROL_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "A", "SUMMARY"]);
+const CONTROL_ROLES = new Set([
+  "button",
+  "checkbox",
+  "combobox",
+  "listbox",
+  "menuitem",
+  "option",
+  "radio",
+  "slider",
+  "spinbutton",
+  "switch",
+  "tab",
+]);
+
+function usesKeys(target: KeyTarget): boolean {
+  if (target === null) return false;
+  if (CONTROL_TAGS.has(target.tagName?.toUpperCase() ?? "")) return true;
+  return target.role != null && CONTROL_ROLES.has(target.role);
+}
+
+/**
+ * What a key does in the Audio sync tab (D147), or nothing: not while a dialog or menu is open,
+ * not in a text field (the offset field keeps its digits, `.` and `-`), not when another handler
+ * took the key already; Space and the arrows stay with a focused control that uses them.
+ */
+export function audioSyncKeyAction(
+  event: KeyLike & { defaultPrevented: boolean },
+  target: KeyTarget,
+  overlayOpen: boolean,
+): AudioSyncAction | null {
+  if (event.defaultPrevented || overlayOpen || selectsText(target)) return null;
+  const action = actionOf(AUDIO_SYNC_SHORTCUTS, event);
+  if (action === null || (CONTROL_KEYS.has(event.key) && usesKeys(target))) return null;
+  return action;
+}
+
+/** Whether holding the key repeats it: moving the line and the offset, not Play, Hear or Loop. */
+export function keyRepeats(action: AudioSyncAction): boolean {
+  return action !== "play" && action !== "loop" && !action.startsWith("hear");
 }
 
 /** A field as the request sends it: empty means the track keeps its own value. */

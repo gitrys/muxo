@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AlignResult_Serialize, Job_Serialize, SpeechLane, Track_Serialize } from "@/bindings";
 import {
   alignResultOf,
+  audioSyncKeyAction,
   channelsLabel,
   chosenTrack,
   defaultsFor,
@@ -9,6 +10,7 @@ import {
   folderOf,
   formatOffset,
   jobPhase,
+  keyRepeats,
   IMAGE_SUBTITLE,
   keptIfEmpty,
   measureBlocker,
@@ -471,5 +473,48 @@ describe("playing", () => {
     expect(showKey({ ...state, placeShown: false })).toBeNull();
     expect(showKey({ ...state, reference: null })).toBeNull();
     expect(showKey({ ...state, track: null })).toBeNull();
+  });
+});
+
+describe("keys (D147)", () => {
+  const press = (key: string, more: { shiftKey?: boolean; defaultPrevented?: boolean } = {}) => ({
+    key,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: more.shiftKey ?? false,
+    defaultPrevented: more.defaultPrevented ?? false,
+  });
+  const body = { tagName: "BODY" };
+
+  it("acts on the page and on the waves", () => {
+    expect(audioSyncKeyAction(press("."), body, false)).toBe("plus10");
+    expect(audioSyncKeyAction(press(" "), null, false)).toBe("play");
+    expect(audioSyncKeyAction(press("ArrowRight"), { tagName: "CANVAS" }, false)).toBe("ahead");
+  });
+
+  it("leaves text fields, dialogs, menus and keys taken already alone", () => {
+    expect(audioSyncKeyAction(press("."), { tagName: "INPUT", type: "text" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press("1"), { tagName: "TEXTAREA" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press("2"), body, true)).toBeNull();
+    expect(audioSyncKeyAction(press("3", { defaultPrevented: true }), body, false)).toBeNull();
+  });
+
+  it("leaves Space and the arrows to a focused control, but not the other keys", () => {
+    expect(audioSyncKeyAction(press(" "), { tagName: "BUTTON" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press(" "), { tagName: "INPUT", type: "checkbox" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press("ArrowLeft"), { tagName: "INPUT", type: "range" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press("ArrowRight"), { tagName: "DIV", role: "radio" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press("ArrowRight"), { tagName: "DIV", role: "tab" }, false)).toBeNull();
+    expect(audioSyncKeyAction(press("."), { tagName: "BUTTON" }, false)).toBe("plus10");
+    expect(audioSyncKeyAction(press("2"), { tagName: "DIV", role: "radio" }, false)).toBe("hearTrackToAdd");
+  });
+
+  it("repeats moving the line and the offset only", () => {
+    expect(keyRepeats("plus1")).toBe(true);
+    expect(keyRepeats("farBack")).toBe(true);
+    expect(keyRepeats("play")).toBe(false);
+    expect(keyRepeats("hearBoth")).toBe(false);
+    expect(keyRepeats("loop")).toBe(false);
   });
 });
