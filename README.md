@@ -101,7 +101,8 @@ The folder holds the SQLite database, logs (`logs/`, crash reports in `logs/cras
 
 Prerequisites: [Rust](https://rustup.rs/) (stable, edition 2024), Node.js with npm 11, and the
 [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your system
-(on Windows the Visual Studio Build Tools and WebView2, on Linux WebKitGTK).
+(on Windows the Visual Studio Build Tools and WebView2, on Linux WebKitGTK). On Linux the
+sound output also needs the ALSA headers: `sudo apt install libasound2-dev pkg-config`.
 
 ```sh
 npm install

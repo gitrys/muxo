@@ -39,6 +39,10 @@ tar = { version = "0.4.46", default-features = false }
 flate2 = "1.1.11"
 # Cross-correlation and spectra for lining up two audio tracks (D141); pure Rust, MIT/Apache-2.0.
 rustfft = "6.4.1"
+# Hearing both tracks of Audio sync in one stream (D154): the sound card (WASAPI, ALSA; Apache-2.0)
+# and a lock-free buffer between the mixer and its callback (MIT/Apache-2.0).
+cpal = "0.18.2"
+rtrb = "0.4.1"
 
 # Prototype "mpv in the editor" (plan 19): a native child window mpv draws into (--wid). The
 # version already in the tree through Tauri.

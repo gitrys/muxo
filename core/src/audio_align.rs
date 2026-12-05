@@ -612,8 +612,42 @@ pub fn decoded_track(
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
+    let track = TrackAt {
+        video,
+        id,
+        rate: SAMPLE_RATE,
+    };
+    decoded_at(track, dir, limit, locator, cancel, done)
+}
+
+/// A track of a file decoded at a rate: [`SAMPLE_RATE`] for measuring, the sound card's for
+/// hearing it (D154).
+#[derive(Debug, Clone, Copy)]
+pub struct TrackAt<'a> {
+    pub video: &'a Path,
+    /// mkvmerge's track ID; 0 for a bare audio file.
+    pub id: u32,
+    pub rate: u32,
+}
+
+/// [`decoded_track`] at any rate, kept in the same folder under the same limit: mono 16-bit PCM
+/// on the file's time line, so a track heard lies where it was measured.
+pub fn decoded_at(
+    track: TrackAt<'_>,
+    dir: &Path,
+    limit: u64,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    done: &dyn Fn(f64),
+) -> Result<PathBuf, AppError> {
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
-    let key = cache_key(video, id)?;
+    if track.rate == 0 {
+        return Err(AppError::InvalidInput(
+            "A track cannot be decoded at 0 samples per second.".to_owned(),
+        ));
+    }
+    let TrackAt { video, id, rate } = track;
+    let key = decoded_name(track)?;
     let pcm = dir.join(format!("{key}.{EXTENSION}"));
     if pcm.is_file() {
         mark_used(&pcm);
@@ -627,7 +661,7 @@ pub fn decoded_track(
         &AudioDecode {
             video,
             audio_id: id,
-            sample_rate: SAMPLE_RATE,
+            sample_rate: rate,
             format: "s16le",
             output: &part,
             on_timeline: true,
@@ -653,11 +687,44 @@ fn cache_key(video: &Path, id: u32) -> Result<String, AppError> {
     ))
 }
 
+/// The name of a decoded track without its extension: the measured ones keep the names they had
+/// before D154, the others carry their rate. All start with the video's key, so [`forget`] finds
+/// them.
+fn decoded_name(track: TrackAt<'_>) -> Result<String, AppError> {
+    let key = cache_key(track.video, track.id)?;
+    Ok(if track.rate == SAMPLE_RATE {
+        key
+    } else {
+        format!("{key}-{}", track.rate)
+    })
+}
+
 /// Track `id` of `video` as decoded before, if it is still kept and the file has not changed
 /// since; decodes nothing (the view of D143 draws only what a measurement decoded).
 pub fn cached_track(video: &Path, id: u32, dir: &Path) -> Result<Option<PathBuf>, AppError> {
-    let pcm = dir.join(format!("{}.{EXTENSION}", cache_key(video, id)?));
+    let track = TrackAt {
+        video,
+        id,
+        rate: SAMPLE_RATE,
+    };
+    cached_at(track, dir)
+}
+
+/// [`cached_track`] at any rate.
+pub fn cached_at(track: TrackAt<'_>, dir: &Path) -> Result<Option<PathBuf>, AppError> {
+    let pcm = dir.join(format!("{}.{EXTENSION}", decoded_name(track)?));
     Ok(pcm.is_file().then_some(pcm))
+}
+
+/// Removes tracks left half decoded by a crash from `dir`; the whole ones are renamed in one step.
+pub fn remove_parts(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+            if path.to_string_lossy().ends_with(".muxo-part") {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
 }
 
 fn is_decoded(path: &Path) -> bool {
@@ -1079,14 +1146,7 @@ impl JobKind for AlignKind {
 
     /// A track half decoded by a crash goes; the whole ones are renamed in one step.
     fn recover(&self, _params: &serde_json::Value) -> Result<(), AppError> {
-        let dir = cache_dir(&self.temp_dir);
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-                if path.to_string_lossy().ends_with(".muxo-part") {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-        }
+        remove_parts(&cache_dir(&self.temp_dir));
         Ok(())
     }
 }
@@ -1560,6 +1620,30 @@ mod tests {
         // The one in use stays, even alone above the limit; a part being decoded is not counted.
         prune(&dir, &current, 10);
         assert_eq!(names_in(&dir), ["d.pcm.muxo-part", "e.pcm"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_track_for_hearing_is_kept_beside_the_measured_one_and_forgotten_with_it() {
+        let dir = test_dir("decoded-rates");
+        let video = dir.join("film.mkv");
+        fs::write(&video, b"video").unwrap();
+        let at = |rate| TrackAt {
+            video: &video,
+            id: 1,
+            rate,
+        };
+        let measured = dir.join(format!("{}.{EXTENSION}", cache_key(&video, 1).unwrap()));
+        let heard = dir.join(format!(
+            "{}-48000.{EXTENSION}",
+            cache_key(&video, 1).unwrap()
+        ));
+        write_pcm(&measured, &[0; 8]);
+        assert_eq!(cached_at(at(48_000), &dir).unwrap(), None);
+        write_pcm(&heard, &[0; 8]);
+        assert_eq!(cached_at(at(48_000), &dir).unwrap(), Some(heard));
+        assert_eq!(cached_track(&video, 1, &dir).unwrap(), Some(measured));
+        assert_eq!(forget(&dir, &video), 2);
         fs::remove_dir_all(&dir).unwrap();
     }
 

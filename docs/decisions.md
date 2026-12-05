@@ -306,6 +306,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nachtrag 2026-11-24 (D70):** Mit dem Schalter „silero for ffsubsync“ installiert pip **PyTorch** (CPU-Build von `download.pytorch.org/whl/cpu`; Apache-2.0 mit BSD-, MIT- und weiteren freien Lizenzen) und **silero-vad** (MIT, von PyPI) in Muxos Python; auch sie werden nur als eigene Programme genutzt, nicht mitgeliefert. Kein neues Rust-Paket. Die kleine `core/src/silero_hubconf.py` ist Muxos eigener Code (GPL-3.0-or-later wie Muxo), sie ruft silero-vad nur auf.
 - **Nachtrag 2026-12-01 (D109):** `windows-sys` 0.61 (MIT OR Apache-2.0), nur unter Windows, nur in `core`, für das Kind-Fenster von mpv. Die Crate ist über Tauri schon im Baum; `Cargo.lock` bekommt nur die Kante `muxo-core → windows-sys`, keine neue Crate und keine neue Lizenz.
 - **Nachtrag 2026-12-01 (D109):** `cargo deny check` schlug ohne Zutun von Muxo an: RUSTSEC-2026-0620, ein Rechenfehler im AVX-512-Teil von `curve25519-dalek` 5.0.0 (über `russh`, SSH zu Servern, D51). Betroffen ist nur ein Build mit `--cfg curve25519_dalek_backend="avx512"` oder mit `target_feature=+avx512ifma,+avx512vl` bzw. `-C target-cpu=native` auf einem AVX-512-Rechner; Muxo baut ohne diese Optionen. Deshalb steht die Meldung mit dieser Begründung in `deny.toml` unter `ignore`. Sobald `russh` eine Version ohne die Meldung nutzt, kommt die Ausnahme wieder raus.
+- **Nachtrag 2026-12-05 (D154):** `cpal` 0.18.2 (Apache-2.0) gibt den Ton von Audio Sync aus (WASAPI unter Windows, ALSA unter Linux über `alsa` (Apache-2.0/MIT) und `alsa-sys` (MIT)), `rtrb` 0.4.1 (MIT OR Apache-2.0) ist der lock-freie Puffer zwischen Mischer und Callback. Keine neue Lizenz, `cargo deny check` grün. Unter Linux braucht der Build die ALSA-Header (`libasound2-dev`, README).
 
 ## D22 – Spurvorschläge: Regel-Engine (MVP 3a)
 
@@ -2511,5 +2512,42 @@ Der Ablauf in der App: e2e-Eintrag.
 - `core/tests/settings.rs`: Standard, Grenzen, Neustart, gespeicherte Werte außerhalb der Grenzen oder unlesbar
 
 Die Seite in der App: e2e-Eintrag.
+
+---
+
+## D154 – Audio Sync: eigene Ton-Engine in core (Teil 1 von 2)
+
+*2026-12-05*
+
+**Kontext:** Beim Anhören spielen zwei mpv (D146), eins die Referenz, eins die verschobene Spur. Muxo hält sie bei jedem Sprung im Takt, mit 20–50 ms Stillstand und Umwegen um mpvs ungenaue Sprünge. Ein einzelnes mpv scheitert, weil es nach jedem Sprung die verschobene Spur für die Dauer des Versatzes auslässt. Der Nutzer will beide Spuren in einem Strom hören und dazu die Spuren auf die Ohren verteilen können (50/50, 70/30, je eine auf ein Ohr).
+
+**Entscheidung:** Muxo spielt beide Tonspuren selbst, in einem Strom mit einer Uhr, aufs Sample genau verschoben (`core/src/sound.rs`). Teil 1 baut die Engine mit Tests und einem Testprogramm; Teil 2 baut sie in den Tab ein.
+- **Vorbereiten:** `sound::prepare_track` dekodiert eine Spur wie beim Messen über `sync::decode_audio` (mono, 16 bit, auf der Zeitachse der Datei), nur mit der Rate der Soundkarte statt 8 kHz. So liegt der Ton auf genau der Zeitachse, auf der der Versatz gemessen wurde. Die Datei liegt als `<Schlüssel>-<Rate>.pcm` neben den Messdateien in `temp/align-audio/` (`audio_align::decoded_at`, `TrackAt`). Damit gelten die Größengrenze aus D153, `forget` und das Aufräumen halber Dateien (`remove_parts`) ohne eigenen Code. Platz: etwa 345 MB je Stunde und Spur bei 48 kHz.
+- **Job:** Art `audio-sound` (`SoundKind`, Lane Other) bereitet Referenz und Track to add vor, mit Fortschritt („Preparing the sound of the reference… N %“), Abbruch und `recover`. Noch nicht in der App registriert (Teil 2).
+- **Mischer** (`Mixer`, ohne Soundkarte testbar): bei Referenz-Sample n spielt er Track to add[n − Versatz], Vorzeichen wie `mkvmerge --sync`; außerhalb einer Spur Stille.
+  - **Ohren** p (0–100 %, Anteil der Referenz links): links = p · Referenz + (1 − p) · Track to add, rechts gespiegelt. Je Ohr ergeben die Anteile 100 %, also kein Übersteuern.
+  - **Hear** Reference oder Track to add: nur diese Spur, auf beiden Ohren voll.
+  - **Überblendung** von 5 ms bei Start, Pause, Sprung, Änderung von Versatz/Hear/Ohren und an der Schleifennaht, gegen Knackser.
+  - **Bereich:** einmal spielen und am Ende anhalten, oder als Schleife; an der Naht springt er sofort zurück.
+- **Ausgabe** (`SoundPlayer`): cpal (WASAPI, ALSA) in Stereo; weitere Kanäle der Soundkarte bleiben still. Ein Faden mischt 40 ms voraus in einen lock-freien Puffer (`rtrb`); der Callback der Soundkarte kopiert nur und blockiert nie. Der Strom lebt in einem eigenen Faden.
+  - **Uhr:** Marken ordnen Stellen im Strom einer Position auf der Zeitachse zu; die gemeldete Position zieht die Verzögerung der Soundkarte ab, wie cpal sie meldet. Ihr folgen in Teil 2 der Strich und gegebenenfalls das Bild.
+  - **Fehler** (keine Soundkarte, Rate geändert, Gerät weg) werden zum Zustand mit verständlicher Meldung, kein Panic. `platform.rs` bleibt unberührt: cpal kapselt die Systeme.
+- **Testprogramm:** `cargo run -p muxo-core --example hear_pair -- <Referenz> <Spur> <Track to add> <Spur> <Versatz ms> [ab s] [Dauer s] [both|reference|other] [Ohren %] [loop]`.
+
+**Geprüft:** Unter Windows spielt `hear_pair` mit den Fixtures bei 48 kHz, die Position läuft im Takt und hält genau am Ende; die Schleife springt dreimal zurück. Unter WSL nicht gebaut: dort fehlen die ALSA-Header (`libasound2-dev`).
+
+**Offen für Teil 2:**
+- Einbau in den Tab: Commands und Events, `SoundKind` registrieren, wann vorbereitet wird; die zwei mpv (D146) herausnehmen; ob mpv stumm das Bild zeigt, entscheidet der Nutzer (Tendenz: kein Bild).
+- Wo „Ohren“ steht und ob der Wert gespeichert wird.
+- Lane Other: das Vorbereiten kann hinter einem laufenden „Measure all“ warten.
+- Direkt nach einer Schleifennaht meldet die Uhr für die Dauer der Verzögerung der Soundkarte den Anfang des Bereichs statt der Stelle kurz vor dem Ende.
+- Wechselt die Soundkarte die Rate, wird neu vorbereitet (die Rate steckt im Namen).
+
+**Tests:**
+- `sound` (Unit): Versatz aufs Sample (0, positiv, negativ), Stille und Ende, Ohren 50/70/100/0 ohne Übersteuern, eine Spur auf beiden Ohren, Schleifennaht exakt mit Marken, einmaliger Bereich hält an, Sprung und Versatzänderung blenden über, Sprung in der Pause, Dateispur, Rundung ms/Samples
+- `core/tests/sound.rs`: vorbereitet mono 48 kHz und behalten, gemeinsame Grenze mit den Messdateien, offline gemischt liegt die Kreuzkorrelation mit dem gemessenen Versatz bei 0 ± 1 Sample, der Job bereitet beide Spuren vor
+- `audio_align`: Hör-Datei neben der Messdatei, mit ihr vergessen
+
+Anhören unter Windows und WSLg: e2e-Eintrag.
 
 ---
