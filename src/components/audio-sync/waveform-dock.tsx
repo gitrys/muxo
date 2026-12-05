@@ -71,6 +71,9 @@ export type DockSpeech = { side: SpeechSide; label: string; lines: readonly Line
  * whose decoded tracks are drawn.
  */
 export type DockLanes = { reference: Lane; other: Lane; seq: number; speech: readonly DockSpeech[] };
+/** The track of the other file Play hears: the one measured, or the one added (D156). */
+export type SecondTrack = "measured" | "toAdd";
+
 /** ▶ Play, Loop, what is heard and on which ear (D146, D155); the tab sends them to Muxo's sound. */
 export type DockPlayer = {
   hear: Hear;
@@ -88,6 +91,8 @@ export type DockPlayer = {
   error: string | null;
   onHear: (hear: Hear) => void;
   onEars: (ears: number) => void;
+  /** Whether Play hears the measured track or the one added, when they differ (D156); `null` when they do not. */
+  second: { value: SecondTrack; onChange: (value: SecondTrack) => void } | null;
   onLoop: (loop: boolean) => void;
   onPlay: () => void;
 };
@@ -799,6 +804,25 @@ export function WaveformDock({
           shown={earsLabel(player.ears)}
           onValue={player.onEars}
         />
+        {player.second !== null && (
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            Other track
+            <SegmentedControl<SecondTrack>
+              label="Which track of the other file is heard"
+              value={player.second.value}
+              disabled={off}
+              options={[
+                { value: "measured", label: "Measured", title: "The track measured, as the waves show it" },
+                {
+                  value: "toAdd",
+                  label: "To add",
+                  title: "The track that is added, moved by the same offset; the waves still show the measured one",
+                },
+              ]}
+              onChange={player.second.onChange}
+            />
+          </span>
+        )}
       </span>
       <Slider
         name="Track to add"

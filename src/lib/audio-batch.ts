@@ -37,6 +37,9 @@ import { languageLabel } from "@/lib/language-dialog";
 export type PairState = {
   referenceChoice: { path: string; id: number } | null;
   otherChoice: { path: string; id: number } | null;
+  /** The track of the other file to add, when not the measured one (D156): a track, or the measured
+   * one on purpose; `null` follows the choice for all episodes. Counts only for its file. */
+  addChoice: { path: string; id: number | "measured" } | null;
   /** The measurement started, and the files and tracks it is for. */
   align: { id: number; key: string } | null;
   alignError: string | null;
@@ -59,6 +62,7 @@ export type PairState = {
 export const FRESH_STATE: PairState = {
   referenceChoice: null,
   otherChoice: null,
+  addChoice: null,
   align: null,
   alignError: null,
   merge: null,
@@ -273,10 +277,46 @@ export function trackUse(
   return { id: preferredTrack(tracks), own: false, kindMissing: false };
 }
 
-/** What is chosen in the list for all rows: language and name (D151), the kind of track per side (D152). */
-export type Shared = { language: string; name: string; referenceKind: string | null; otherKind: string | null };
+/**
+ * The track of the other file a row adds (D156): the one chosen in the episode while the file has
+ * it (or the measured one, chosen so), else the first of the kind chosen for all, else the measured
+ * one. A kind the file lacks gives the measured one with `kindMissing`, so no other track is added.
+ */
+export function addUse(
+  tracks: readonly Track_Serialize[] | null,
+  choice: { path: string; id: number | "measured" } | null,
+  path: string | null,
+  kind: string | null,
+  measured: number | null,
+): TrackUse {
+  if (tracks === null || measured === null) return { id: null, own: false, kindMissing: false };
+  const audio = tracks.filter((t) => t.kind === "audio");
+  if (choice !== null && choice.path === path) {
+    if (choice.id === "measured") return { id: measured, own: true, kindMissing: false };
+    const chosen = choice.id;
+    if (audio.some((t) => t.id === chosen)) return { id: chosen, own: true, kindMissing: false };
+  }
+  if (kind !== null) {
+    const found = audio.find((t) => trackKind(t) === kind);
+    if (found !== undefined) return { id: found.id, own: false, kindMissing: false };
+    return { id: measured, own: false, kindMissing: true };
+  }
+  return { id: measured, own: false, kindMissing: false };
+}
 
-export const NOTHING_SHARED: Shared = { language: "", name: "", referenceKind: null, otherKind: null };
+/**
+ * What is chosen in the list for all rows: language and name (D151), the kind of track per side to
+ * measure with (D152), and the kind of track to add (D156; `null`: the measured one).
+ */
+export type Shared = {
+  language: string;
+  name: string;
+  referenceKind: string | null;
+  otherKind: string | null;
+  addKind: string | null;
+};
+
+export const NOTHING_SHARED: Shared = { language: "", name: "", referenceKind: null, otherKind: null, addKind: null };
 
 /** What follows from a pair's state, the tracks of its files and the jobs: the same for its row and the single view. */
 export type PairFacts = {
@@ -287,6 +327,9 @@ export type PairFacts = {
   /** How the track of each file was chosen (D152). */
   referenceUse: TrackUse;
   otherUse: TrackUse;
+  /** The track of the other file that is added (D156): the measured one unless another is chosen. */
+  addTrack: number | null;
+  addUse: TrackUse;
   speechTracks: Record<Slot, SpeechOption[]>;
   speechNow: Record<Slot, SpeechChoice | null>;
   sources: Record<Slot, SpeechSource[]>;
@@ -306,7 +349,7 @@ export type PairFacts = {
   offsetChosen: boolean;
   /** Its track was added. */
   written: boolean;
-  /** Language and name typed count for this file and track. */
+  /** Language and name typed count for this file and the track added. */
   otherKey: string;
   language: string;
   name: string;
@@ -327,6 +370,8 @@ export function factsOf(
   const otherUse = trackUse(other.tracks, s.otherChoice, pair.other, shared.otherKind);
   const referenceTrack = referenceUse.id;
   const otherTrack = otherUse.id;
+  const addTracking = addUse(other.tracks, s.addChoice, pair.other, shared.addKind, otherTrack);
+  const addTrack = addTracking.id;
   const speechTracks = {
     reference: reference.tracks === null ? [] : speechOptions(reference.tracks, names),
     other: other.tracks === null ? [] : speechOptions(other.tracks, names),
@@ -351,8 +396,8 @@ export function factsOf(
   const measured = result !== null && resultSummary(result).adopt ? result.offsetMs : null;
   const offsetShown = !s.offset.edited && measured !== null ? String(measured) : s.offset.text;
   const mergeJob = jobOf(s.merge?.id ?? null);
-  const otherKey = pair.other !== null && otherTrack !== null ? JSON.stringify([pair.other, otherTrack]) : "";
-  const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
+  const otherKey = pair.other !== null && addTrack !== null ? JSON.stringify([pair.other, addTrack]) : "";
+  const defaults = defaultsFor(other.tracks?.find((t) => t.id === addTrack));
   const typed = s.fields?.key === otherKey ? s.fields : null;
   const mergePhase = s.merge === null ? null : jobPhase(mergeJob, "Adding the track");
   const sharedOr = (value: string, own: string) => (value.trim() === "" ? own : value);
@@ -363,6 +408,8 @@ export function factsOf(
     otherTrack,
     referenceUse,
     otherUse,
+    addTrack,
+    addUse: addTracking,
     speechTracks,
     speechNow,
     sources,
@@ -479,7 +526,7 @@ export function batchBlocker(
   const off = writeBlocker({
     reference: pair.reference,
     other: pair.other,
-    otherTrack: facts.otherTrack,
+    otherTrack: facts.addTrack,
     offset: facts.offsetMs,
     target,
     folder,
@@ -488,6 +535,7 @@ export function batchBlocker(
   if (off !== null) return off;
   // Not a track of another kind than chosen for all: choose one for this episode.
   if (facts.otherUse.kindMissing) return "No track of the kind chosen for all; choose one for this episode";
+  if (facts.addUse.kindMissing) return "No track of the kind chosen to add; choose one in the episode";
   if (!facts.offsetChosen) return "Measure first or type the offset";
   return target === "replaceSource" ? replaceBlocker(pair.reference) : null;
 }

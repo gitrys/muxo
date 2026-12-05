@@ -55,6 +55,7 @@ import {
   writeWarning,
   type FolderChoice,
   type JobPhase,
+  type PlayLanes,
   type PlaySound,
   type SoundAnswer,
   type Slot,
@@ -377,7 +378,8 @@ export function AudioSyncTab({
   const pair = listing ? (openRow?.pair ?? PLACEHOLDER) : pairs[0];
   const showList = listing && openRow === null;
   const facts = factsOf(pair, tracksOf, jobOf, names, shared);
-  const { referenceTrack, otherTrack, speechTracks, speechNow, sources, alignKey, alignPhase, result, measured } = facts;
+  const { referenceTrack, otherTrack, addTrack, speechTracks, speechNow, sources, alignKey, alignPhase, result, measured } =
+    facts;
   const { offsetShown, offsetMs, mergePhase, otherKey, language, name } = facts;
   const { reference, other } = facts;
   const slots = { reference: pair.reference, other: pair.other };
@@ -423,10 +425,16 @@ export function AudioSyncTab({
     measuring,
   });
   const folder = newFileFolder(folderChoice, outputDir, chosenFolder);
+  // The track added in the open episode (D156): chosen here, as for all, or as measured.
+  const addOptions = other.tracks === null ? [] : trackOptions(other.tracks, names);
+  const addChosen = pair.state.addChoice;
+  const addValue =
+    facts.addUse.own && addChosen !== null ? String(addChosen.id) : shared.addKind !== null ? "all" : "measured";
   const writeOff = writeBlocker({
     reference: slots.reference,
     other: slots.other,
-    otherTrack,
+    // The track written, which need not be the one measured (D156).
+    otherTrack: addTrack,
     offset: offsetMs,
     target: shownTarget,
     folder,
@@ -556,12 +564,28 @@ export function AudioSyncTab({
   /** The audio tracks of one file of a row and the one it uses, for the list (D152). */
   function trackPickOf(row: BatchRow, slot: Slot): TrackPick {
     const load = row.facts[slot];
+    const options = load.tracks === null ? [] : trackOptions(load.tracks, names);
+    const { otherTrack: measuredTrack, addTrack: added, addUse: adding } = row.facts;
+    const isOther = slot === "other";
     return {
-      options: load.tracks === null ? [] : trackOptions(load.tracks, names),
-      use: slot === "reference" ? row.facts.referenceUse : row.facts.otherUse,
+      options,
+      use: isOther ? row.facts.otherUse : row.facts.referenceUse,
       loading: load.loading,
       error: load.error,
+      adds: isOther && added !== measuredTrack ? (options.find((o) => o.id === added)?.label ?? null) : null,
+      addMissing: isOther && adding.kindMissing && !adding.own,
     };
+  }
+
+  /** The kind of track every row adds; `null`: the measured one (D156). Measurements are not touched. */
+  function setAddKind(kind: string | null) {
+    setShared({ ...shared, addKind: kind });
+  }
+
+  /** The track added in the open episode: a track, the measured one, or `null` to follow the choice for all (D156). */
+  function setAddTrack(track: number | "measured" | null) {
+    if (slots.other === null) return;
+    patchOpen({ addChoice: track === null ? null : { path: slots.other, id: track } });
   }
 
   /** Changes the subtitles chosen for the file in `slot`. */
@@ -692,13 +716,14 @@ export function AudioSyncTab({
 
   /** Adds the track of row `p` (with what follows from it, `f`) as `mergeTarget` says. */
   async function startMerge(p: Pair, f: PairFacts, mergeTarget: MergeTarget) {
-    if (p.reference === null || p.other === null || f.otherTrack === null || f.offsetMs === null) return;
+    if (p.reference === null || p.other === null || f.addTrack === null || f.offsetMs === null) return;
     const id = p.id;
     patch(id, () => ({ mergeError: null }));
     const request = {
       reference: p.reference,
       other: p.other,
-      otherTrack: f.otherTrack,
+      // The offset holds for the whole file, so a track other than the measured one may be added (D156).
+      otherTrack: f.addTrack,
       offsetMs: f.offsetMs,
       language: keptIfEmpty(f.language),
       name: keptIfEmpty(f.name),
@@ -755,7 +780,12 @@ export function AudioSyncTab({
   const markingState = pair.state.markingState;
   const marking = lanes !== null && markingState?.seq === lanes.seq ? markingState : NOTHING_MARKED;
   const setMarkingState = (next: Marking & { seq: number }) => patchOpen({ markingState: next });
-  const playKey = lanes === null ? null : alignKey;
+  // Play hears the measured track, or with "To add" the track added (D156); for this measurement only.
+  const [hearAddedFor, setHearAddedFor] = useState<string | null>(null);
+  const hearAdded = hearAddedFor !== null && hearAddedFor === alignKey && addTrack !== null && addTrack !== otherTrack;
+  const heardOf = (both: PlayLanes): PlayLanes =>
+    hearAdded && addTrack !== null ? { ...both, other: { ...both.other, track: addTrack } } : both;
+  const playKey = lanes === null ? null : hearAdded ? `${alignKey}+${addTrack}` : alignKey;
   const playerOpen = player !== null && playKey !== null && player.key === playKey;
   const playing = playerOpen && player.playing;
   const sound: PlaySound | null =
@@ -764,7 +794,7 @@ export function AudioSyncTab({
   // The sound to hear (D155): a measurement keeps it; what is missing the backend prepares as a job.
   const soundKey = playKey === null ? null : `${playKey}#${soundRound}`;
   const [soundReference, soundReferenceTrack] = lanes === null ? [null, null] : [lanes.reference.path, lanes.reference.track];
-  const [soundOther, soundOtherTrack] = lanes === null ? [null, null] : [lanes.other.path, lanes.other.track];
+  const [soundOther, soundOtherTrack] = lanes === null ? [null, null] : [lanes.other.path, heardOf(lanes).other.track];
   useEffect(() => {
     if (soundKey === null || soundReference === null || soundReferenceTrack === null) return;
     if (soundOther === null || soundOtherTrack === null) return;
@@ -849,7 +879,7 @@ export function AudioSyncTab({
     const last = asked.current;
     if (!playerOpen || lanes === null || sound === null || last === null || last.key !== playKey) return;
     if (sameSound(last.wish, sound)) return;
-    send({ key: playKey, wish: wishOf(lanes, sound, last.wish.playing, null) });
+    send({ key: playKey, wish: wishOf(heardOf(lanes), sound, last.wish.playing, null) });
   });
 
   // Where it is: the line follows it, and the view follows the line out of sight.
@@ -899,7 +929,7 @@ export function AudioSyncTab({
     if (lanes === null || playKey === null || sound === null) return;
     if (playing) {
       setPlayer({ key: playKey, playing: false });
-      send({ key: playKey, wish: wishOf(lanes, sound, false, null) });
+      send({ key: playKey, wish: wishOf(heardOf(lanes), sound, false, null) });
       return;
     }
     const at = playFrom(marking.cursorMs, marking.mark);
@@ -908,7 +938,7 @@ export function AudioSyncTab({
     if (turned !== null) showView(turned);
     if (playerOpen) setPlayer({ key: playKey, playing: true });
     else setStarting(true);
-    send({ key: playKey, wish: wishOf(lanes, sound, true, at) });
+    send({ key: playKey, wish: wishOf(heardOf(lanes), sound, true, at) });
   }
 
   /** A click or a new mark; while they are open, they jump there, playing on if they played. */
@@ -918,7 +948,7 @@ export function AudioSyncTab({
     // A mark drawn further only changes where it ends: the sound follows by itself.
     if (!playerOpen || playKey === null || sound === null || next.cursorMs === marking.cursorMs) return;
     const nextSound = { ...sound, stretch: stretchOf(next.mark, loop) };
-    send({ key: playKey, wish: wishOf(lanes, nextSound, askedPlaying(), playFrom(next.cursorMs, next.mark)) });
+    send({ key: playKey, wish: wishOf(heardOf(lanes), nextSound, askedPlaying(), playFrom(next.cursorMs, next.mark)) });
   }
 
   // The keys of the user's test script (D147), doing what the buttons, boxes and a click do.
@@ -1109,9 +1139,32 @@ export function AudioSyncTab({
         <span className="text-2xs text-muted-foreground">An episode can use another track: choose it in its row.</span>
       </div>
     );
+    const addKinds = kindsOf(rows.map((r) => r.facts.other.tracks), names);
+    const addFiles = rows.filter((r) => r.facts.other.tracks !== null).length;
     const writeBar = (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
         <span className="text-xs font-semibold">New tracks</span>
+        <label
+          className="flex items-center gap-1.5 text-xs text-muted-foreground"
+          title="The track added; the offset measured with the other track holds for the whole file"
+        >
+          Track
+          <select
+            className={cn(SELECT, "h-7 w-auto max-w-[22rem] text-xs")}
+            value={shared.addKind ?? ""}
+            onChange={(event) => setAddKind(event.target.value === "" ? null : event.target.value)}
+          >
+            <option value="">As measured</option>
+            {addKinds.map((kind) => (
+              <option key={kind.key} value={kind.key}>
+                {kind.label} — {kind.files} of {addFiles} files
+              </option>
+            ))}
+            {shared.addKind !== null && !addKinds.some((kind) => kind.key === shared.addKind) && (
+              <option value={shared.addKind}>In none of these files</option>
+            )}
+          </select>
+        </label>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           Language
           <input
@@ -1347,6 +1400,38 @@ export function AudioSyncTab({
 
             <SettingsSection title="New track">
               <SettingRow
+                name="Track"
+                hint="The track written into the reference. The offset was measured with the track chosen above and holds for the whole file, so another track of it can be added (D156)."
+              >
+                <select
+                  aria-label="Audio track to add"
+                  className={cn(SELECT, "w-[26rem] max-w-full")}
+                  disabled={writing || addOptions.length === 0}
+                  value={addValue}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setAddTrack(value === "all" ? null : value === "measured" ? "measured" : Number(value));
+                  }}
+                >
+                  {shared.addKind !== null && (
+                    <option value="all">
+                      As for all episodes ({addOptions.find((option) => option.id === addTrack)?.label ?? "none"})
+                    </option>
+                  )}
+                  <option value="measured">
+                    As measured ({addOptions.find((option) => option.id === otherTrack)?.label ?? "none"})
+                  </option>
+                  {addOptions.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {facts.addUse.kindMissing && !facts.addUse.own && (
+                  <Note text="No track of the kind chosen to add here; the measured one would be added. Choose one." tone="warning" />
+                )}
+              </SettingRow>
+              <SettingRow
                 name="Offset"
                 stacked
                 hint="In milliseconds. Positive delays the added track; negative starts it earlier and cuts off what would come before the start."
@@ -1572,6 +1657,13 @@ export function AudioSyncTab({
           error: playError ?? soundError ?? lookError ?? storedLook.error,
           onHear: setHear,
           onEars: setEars,
+          second:
+            lanes === null || alignKey === null || addTrack === null || addTrack === otherTrack
+              ? null
+              : {
+                  value: hearAdded ? "toAdd" : "measured",
+                  onChange: (value) => setHearAddedFor(value === "toAdd" ? alignKey : null),
+                },
           onLoop: setLoop,
           onPlay: playOrPause,
         }}

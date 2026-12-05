@@ -12,7 +12,15 @@ const HEAD = "px-2 py-2 text-left text-2xs font-semibold uppercase tracking-wide
 export type BatchRow = { pair: Pair; facts: PairFacts };
 
 /** The audio tracks of one file of a row and the one in use (D152). */
-export type TrackPick = { options: readonly TrackOption[]; use: TrackUse; loading: boolean; error: string | null };
+export type TrackPick = {
+  options: readonly TrackOption[];
+  use: TrackUse;
+  loading: boolean;
+  error: string | null;
+  /** The track added when it is not the measured one (D156), and whether the kind to add is missing. */
+  adds?: string | null;
+  addMissing?: boolean;
+};
 
 /**
  * The list of Audio sync (D150): the references and the files whose tracks are added, paired by
@@ -245,7 +253,7 @@ export function AudioBatchList({
   );
 }
 
-/** A file of a row with the audio track it uses; another can be chosen for this episode (D152). */
+/** A file of a row with the audio track it uses; another can be chosen for this episode (D152). Below, the track added when it differs (D156). */
 function FileCell({
   path,
   label,
@@ -299,6 +307,17 @@ function FileCell({
         <span className="flex items-center gap-1 text-2xs text-warning">
           <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden />
           No such track here; default used
+        </span>
+      )}
+      {pick.adds != null && (
+        <span className="truncate text-2xs text-muted-foreground" title={`Measured with the track above, adds ${pick.adds}`}>
+          Adds: {pick.adds}
+        </span>
+      )}
+      {pick.addMissing === true && (
+        <span className="flex items-center gap-1 text-2xs text-warning">
+          <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden />
+          No track of the kind to add here
         </span>
       )}
     </span>

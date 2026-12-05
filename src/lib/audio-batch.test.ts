@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AlignResult_Serialize, Job_Serialize, Track_Serialize } from "@/bindings";
 import {
+  addUse,
   batchBlocker,
   batchOf,
   confidenceOf,
@@ -403,5 +404,56 @@ describe("the track used for measuring and adding (D152)", () => {
     const own = { ...p, state: { ...p.state, otherChoice: { path: "/a.mka", id: 1 } } };
     const ownFacts = factsOf(own, loaded, () => undefined, new Map(), { ...NONE, otherKind: missing });
     expect(batchBlocker(own, ownFacts, "newFile", { kind: "outputFolder" })).toBeNull();
+  });
+});
+
+describe("measuring with one track and adding another (D156)", () => {
+  const german = (id: number, extra: Partial<Track_Serialize> = {}): Track_Serialize => ({ ...audio(id), ...extra });
+  const norwegian = (id: number) => german(id, { language: "nor", languageIetf: "no", name: "Norsk" });
+  const tracks = [german(1), norwegian(2)];
+  const noKind = trackKind(norwegian(9));
+
+  it("adds the measured track unless another is chosen for the episode or all", () => {
+    expect(addUse(tracks, null, "/a.mkv", null, 1)).toEqual({ id: 1, own: false, kindMissing: false });
+    expect(addUse(tracks, null, "/a.mkv", noKind, 1)).toEqual({ id: 2, own: false, kindMissing: false });
+    expect(addUse(tracks, { path: "/a.mkv", id: 2 }, "/a.mkv", null, 1)).toEqual({ id: 2, own: true, kindMissing: false });
+    // "As measured" chosen in the episode wins over the kind chosen for all.
+    expect(addUse(tracks, { path: "/a.mkv", id: "measured" }, "/a.mkv", noKind, 1)).toEqual({
+      id: 1,
+      own: true,
+      kindMissing: false,
+    });
+    // A choice for another file, or a track the file does not have, does not count.
+    expect(addUse(tracks, { path: "/b.mkv", id: 2 }, "/a.mkv", null, 1).id).toBe(1);
+    expect(addUse(tracks, { path: "/a.mkv", id: 7 }, "/a.mkv", null, 1).id).toBe(1);
+    expect(addUse(null, null, "/a.mkv", null, 1)).toEqual({ id: null, own: false, kindMissing: false });
+    expect(addUse(tracks, null, "/a.mkv", null, null).id).toBeNull();
+  });
+
+  it("falls back to the measured track where the kind to add is missing, and does not add it", () => {
+    expect(addUse([german(1)], null, "/a.mkv", noKind, 1)).toEqual({ id: 1, own: false, kindMissing: true });
+    const lacking: (path: string | null) => TrackLoad = (path) =>
+      path === null ? { loading: false, tracks: null, error: null } : { loading: false, tracks: [german(1)], error: null };
+    const p = { ...pair(1, "/a.mkv", "/b.mkv"), state: { ...FRESH_STATE, offset: { text: "120", edited: true } } };
+    const facts = factsOf(p, lacking, () => undefined, new Map(), { ...NONE, addKind: noKind });
+    expect(batchBlocker(p, facts, "newFile", { kind: "outputFolder" })).toBe(
+      "No track of the kind chosen to add; choose one in the episode",
+    );
+  });
+
+  it("measures with the measured track and adds the other, with its own language and name", () => {
+    const both: (path: string | null) => TrackLoad = (path) =>
+      path === null ? { loading: false, tracks: null, error: null } : { loading: false, tracks, error: null };
+    const p = {
+      ...pair(1, "/a.mkv", "/b.mkv"),
+      state: { ...FRESH_STATE, offset: { text: "120", edited: true }, addChoice: { path: "/b.mkv", id: 2 } },
+    };
+    const facts = factsOf(p, both, () => undefined, new Map(), NONE);
+    expect(facts.otherTrack).toBe(1);
+    expect(facts.alignKey).toBe(JSON.stringify(["/a.mkv", 1, "/b.mkv", 1]));
+    expect(facts.addTrack).toBe(2);
+    expect([facts.language, facts.name]).toEqual(["no", "Norsk"]);
+    expect(facts.otherKey).toBe(JSON.stringify(["/b.mkv", 2]));
+    expect(batchBlocker(p, facts, "newFile", { kind: "outputFolder" })).toBeNull();
   });
 });

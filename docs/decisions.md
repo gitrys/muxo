@@ -2579,3 +2579,23 @@ Anhören unter Windows und WSLg: e2e-Eintrag.
 Anhören in der App: e2e-Eintrag.
 
 ---
+
+## D156 – Audio Sync: mit einer Spur messen, eine andere einmuxen (Wunsch des Nutzers)
+
+*2026-12-05*
+
+**Kontext:** Der Nutzer will die deutsche Spur der Referenz gegen die deutsche Spur der anderen Datei messen (gleiche Sprache korreliert viel sicherer, die Dialoge liegen übereinander), dann aber die norwegische Spur derselben Datei einmuxen. Bisher maß und schrieb Audio sync immer dieselbe Spur.
+
+**Entscheidung:**
+- **Warum es stimmt:** Gemessen wird auf der Zeitachse der Datei (`on_timeline`, D141); der Versatz, auch ein Tempo-Ergebnis, gilt also für jede Spur der Datei, die dort synchron zum Bild liegt. Liegt die Spur zum Einmuxen schon in ihrer eigenen Datei falsch, hilft der gemessene Versatz ihr nicht; dafür lässt sie sich anhören (unten).
+- **Wahl je Folge:** `PairState.addChoice` (`{ path, id }` mit einer Spur oder `"measured"`; `null` folgt der Wahl für alle), nur für ihre Datei. Einzelansicht › „New track“ › „Track“: „As measured (…)“, die Audiospuren der Datei und, wenn für alle gewählt, „As for all episodes (…)“.
+- **Wahl für alle:** `Shared.addKind` (eine Art wie in D152, `null` = wie gemessen), Leiste „New tracks“ › „Track“ mit „As measured“ und den Arten der Dateien.
+- **`addUse`:** Wahl der Folge > erste Spur der Art für alle > gemessene Spur. Fehlt die Art, nimmt es die gemessene mit `kindMissing`; „Add tracks to N files“ lässt die Zeile dann aus („No track of the kind chosen to add; choose one in the episode“), die Einzelansicht warnt.
+- **Schreiben** nimmt `addTrack`; Sprache und Name kommen von dieser Spur (z. B. Norwegisch), getippte gelten für sie (`otherKey`). **Messen** bleibt bei der gemessenen Spur (`alignKey` unverändert).
+- **Liste:** Weicht die Spur ab, steht in der Zeile „Adds: …“, fehlt die Art „No track of the kind to add here“.
+- **Anhören:** Im Dock „Other track: Measured | To add“, nur wenn beide verschieden sind, Standard „Measured“, für die Messung der offenen Folge. „To add“ spielt die Referenz mit der Spur zum Einmuxen; ihr Ton wird beim ersten Mal vorbereitet (D155). Die Wellen zeigen weiter das gemessene Paar. Ein Wechsel pausiert, Play spielt dann das andere Paar.
+- **Backend unverändert:** `MergeRequest.other_track`, `audio_sync_sound` und `audio_sync_play` nehmen jede Spur.
+
+**Tests:** `audio-batch.test.ts`: `addUse` (Wahl der Folge, „wie gemessen“, Art für alle, fremde Datei, fehlende Spur), fehlende Art sperrt die Zeile, `factsOf` misst mit der gemessenen Spur und schreibt die andere mit deren Sprache und Name. Die Oberfläche: e2e-Eintrag.
+
+---
