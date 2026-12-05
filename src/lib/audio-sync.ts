@@ -371,6 +371,33 @@ export function targetText(
   return `Writes ${stem}.mkv to ${where}; if that name is taken, ${stem} (2).mkv and so on.`;
 }
 
+/**
+ * What "Add track" writes, in one short line for the bar above the waves (D149): offset,
+ * language, name and where, e.g. "+6.011 s · de · Deutsch · new file in the output folder".
+ */
+export function newTrackSummary(state: {
+  offsetMs: number | null;
+  language: string;
+  name: string;
+  target: MergeTarget;
+  folder: NewFileFolder | null;
+}): string {
+  const offset = state.offsetMs === null ? "no valid offset" : formatOffset(state.offsetMs);
+  const language = state.language.trim() === "" ? "own language" : state.language.trim();
+  const name = state.name.trim() === "" ? "own name" : state.name.trim();
+  const where =
+    state.target === "replaceSource"
+      ? "replaces the reference"
+      : state.folder === null
+        ? "new file, folder to choose"
+        : state.folder.kind === "outputFolder"
+          ? "new file in the output folder"
+          : state.folder.kind === "besideReference"
+            ? "new file beside the reference"
+            : `new file in ${fileName(state.folder.path)}`;
+  return [offset, language, name, where].join(" · ");
+}
+
 /** The question before replacing the reference. */
 export function replaceQuestion(reference: string): string {
   return `Replace ${fileName(reference)}? The original goes to the Recycle Bin.`;

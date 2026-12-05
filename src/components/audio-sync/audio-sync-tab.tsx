@@ -29,6 +29,7 @@ import {
   keptIfEmpty,
   laneLabel,
   measureBlocker,
+  newTrackSummary,
   newFileFolder,
   nextDropSlot,
   parseOffset,
@@ -688,6 +689,12 @@ export function AudioSyncTab({
     if (turned !== null) showView(turned);
   });
 
+  // What "Add track" writes, in the bar that stays in sight (D149).
+  const trackSummary =
+    slots.reference === null
+      ? "Choose the files and measure; the track is added from here."
+      : newTrackSummary({ offsetMs, language, name, target: shownTarget, folder });
+
   return (
     // The settings and the offset chart scroll above; the waveform dock stays at the bottom (D143).
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !active && "hidden")}>
@@ -905,64 +912,6 @@ export function AudioSyncTab({
               </SettingRow>
             </SettingsSection>
 
-            <div className="flex flex-col gap-1.5 pb-4">
-              <div className="flex min-h-8 flex-wrap items-center gap-3">
-                {askingNow ? (
-                  <span
-                    role="group"
-                    aria-label={question}
-                    className="flex shrink-0 items-center gap-2"
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.stopPropagation();
-                        setAsking(false);
-                      }
-                    }}
-                  >
-                    <span className="text-xs text-muted-foreground">{question}</span>
-                    <Button
-                      size="sm"
-                      autoFocus
-                      onClick={() => {
-                        setAsking(false);
-                        void add();
-                      }}
-                    >
-                      Replace
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-                      Cancel
-                    </Button>
-                  </span>
-                ) : (
-                  <Button
-                    size="sm"
-                    disabled={writeOff !== null}
-                    onClick={() => (shownTarget === "replaceSource" ? setAsking(true) : void add())}
-                  >
-                    <Plus aria-hidden />
-                    Add track
-                  </Button>
-                )}
-                {mergePhase !== null && (
-                  <JobLine
-                    phase={mergePhase}
-                    onCancel={() => merge !== null && cancel(merge.id, setMergeError)}
-                    done={
-                      merge !== null && (
-                        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => reveal(merge.id)}>
-                          <FolderOpen aria-hidden />
-                          Show in folder
-                        </Button>
-                      )
-                    }
-                  />
-                )}
-              </div>
-              {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}
-              {warning !== null && <Note text={warning} tone="warning" />}
-              {mergeError !== null && <Note text={mergeError} tone="error" />}
-            </div>
           </div>
 
           {/* mpv inside Muxo above (D146), the offset over time below; it stays in sight while the
@@ -995,6 +944,84 @@ export function AudioSyncTab({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* "Add track" stays in sight while the settings scroll (D149). */}
+      <div className="flex shrink-0 flex-col gap-1.5 border-t bg-card px-6 py-2">
+        <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+            {summary !== null && (
+              <span
+                className={cn("flex shrink-0 items-center gap-1 font-medium", summary.tone === "success" ? "text-success" : "text-warning")}
+                title={summary.title}
+              >
+                {summary.tone === "success" ? (
+                  <CircleCheck className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+                )}
+                {summary.tone === "success" ? "Fits" : "Check"}
+              </span>
+            )}
+            <span className="min-w-0 truncate" title={trackSummary}>
+              {trackSummary}
+            </span>
+          </span>
+          {askingNow ? (
+            <span
+              role="group"
+              aria-label={question}
+              className="flex shrink-0 items-center gap-2"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  setAsking(false);
+                }
+              }}
+            >
+              <span className="text-xs text-muted-foreground">{question}</span>
+              <Button
+                size="sm"
+                autoFocus
+                onClick={() => {
+                  setAsking(false);
+                  void add();
+                }}
+              >
+                Replace
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              disabled={writeOff !== null}
+              onClick={() => (shownTarget === "replaceSource" ? setAsking(true) : void add())}
+            >
+              <Plus aria-hidden />
+              Add track
+            </Button>
+          )}
+          {mergePhase !== null && (
+            <JobLine
+              phase={mergePhase}
+              onCancel={() => merge !== null && cancel(merge.id, setMergeError)}
+              done={
+                merge !== null && (
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => reveal(merge.id)}>
+                    <FolderOpen aria-hidden />
+                    Show in folder
+                  </Button>
+                )
+              }
+            />
+          )}
+        </div>
+        {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}
+        {warning !== null && <Note text={warning} tone="warning" />}
+        {mergeError !== null && <Note text={mergeError} tone="error" />}
       </div>
 
       <WaveformDock

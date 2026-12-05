@@ -2374,3 +2374,16 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 **Tests:** `core/tests/settings.rs` (Grundwerte, nach Neustart erhalten, Grenzen beim Speichern und Laden, fehlende Felder, Unlesbares), `audio-view.test.ts` (`startView`, `keptZoom`). Bedienen und Neustart in der App prüft der e2e-Eintrag.
 
 ---
+
+## D149 – Audio Sync: „Add track“ in einer festen Leiste über den Wellen (Wunsch des Nutzers, Plan 1 von 2)
+
+**Kontext:** „Add track“ stand am Ende der linken Spalte und scrollte mit den Formularen weg, während Video und Diagramm stehen blieben (D146-Nachtrag 2). Der Nutzer will speichern, ohne zu scrollen. Plan 2 bringt eine Liste der Folgen einer Serie mit Einzelansicht je Folge; deren „Checked“ und „Add this one now“ kommen in diese Leiste.
+
+**Entscheidung:**
+- Der Block um „Add track“ steht in einer eigenen Zeile zwischen dem scrollenden Bereich und der Wellen-Leiste, mit Trennlinie und dem Hintergrund der Wellen-Leiste. Er enthält, unverändert, die Rückfrage vor „Replace source“, die Job-Zeile mit Abbrechen und „Show in folder“, den Sperrgrund, die Warnung und Fehler.
+- Links steht in einer Zeile, was geschrieben wird (`newTrackSummary`), z. B. „+6.011 s · de · Deutsch DD 5.1 · new file in the output folder“. Leere Felder heißen „own language“/„own name“. Davor steht das Urteil der Messung: „Fits“ (grün) oder „Check“ (gelb), mit dem Titel aus „Result“ als Tooltip.
+- Die Felder unter „New track“ bleiben links zum Ändern.
+
+**Tests:** `audio-sync.test.ts` (`newTrackSummary`: Versatz, leere Felder, die drei Ordner, Replace source, ungültiger Versatz). Lage und Umbruch der Leiste prüft der e2e-Eintrag.
+
+---

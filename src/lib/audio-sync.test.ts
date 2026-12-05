@@ -15,6 +15,7 @@ import {
   keptIfEmpty,
   measureBlocker,
   newFileFolder,
+  newTrackSummary,
   nextDropSlot,
   parseOffset,
   pickFilters,
@@ -516,5 +517,27 @@ describe("keys (D147)", () => {
     expect(keyRepeats("play")).toBe(false);
     expect(keyRepeats("hearBoth")).toBe(false);
     expect(keyRepeats("loop")).toBe(false);
+  });
+});
+
+describe("new track summary (D149)", () => {
+  const state = { offsetMs: 6011, language: "de", name: "Deutsch DD 5.1", target: "newFile" as const };
+
+  it("names offset, language, name and where in one line", () => {
+    expect(newTrackSummary({ ...state, folder: { kind: "outputFolder" } })).toBe(
+      "+6.011 s · de · Deutsch DD 5.1 · new file in the output folder",
+    );
+    expect(newTrackSummary({ ...state, folder: { kind: "besideReference" } })).toMatch(/new file beside the reference$/);
+    expect(newTrackSummary({ ...state, folder: { kind: "chosen", path: "D:/Series/Show" } })).toMatch(
+      /new file in Show$/,
+    );
+    expect(newTrackSummary({ ...state, folder: null })).toMatch(/new file, folder to choose$/);
+    expect(newTrackSummary({ ...state, target: "replaceSource", folder: null })).toMatch(/replaces the reference$/);
+  });
+
+  it("says when the track keeps its own language or name, and when the offset is not valid", () => {
+    expect(newTrackSummary({ ...state, offsetMs: null, language: " ", name: "", folder: { kind: "outputFolder" } })).toBe(
+      "no valid offset · own language · own name · new file in the output folder",
+    );
   });
 });
