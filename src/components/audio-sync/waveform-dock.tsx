@@ -674,7 +674,7 @@ export function WaveformDock({
       />
       <Slider
         name="Reference"
-        nameClass="w-18 text-category-audio"
+        nameClass="w-20 text-category-audio"
         label="Opacity of the reference"
         className="w-16 accent-category-audio"
         min={0}
@@ -685,7 +685,7 @@ export function WaveformDock({
         onValue={setReferenceAlpha}
       />
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="w-18">Shape</span>
+        <span className="w-20">Shape</span>
         <SegmentedControl<Shape>
           label="Shape of the waveforms"
           value={shape}
@@ -721,7 +721,7 @@ export function WaveformDock({
         {[-100, -10, -1].map((step) => (
           <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
         ))}
-        <span className="min-w-20 text-center text-sm font-semibold tabular-nums" aria-label="Offset of the track to add">
+        <span className="min-w-20 text-center text-sm font-semibold tabular-nums" aria-label="Offset of the other release">
           {ready ? formatOffset(offsetMs) : "–"}
         </span>
         {[1, 10, 100].map((step) => (
@@ -785,7 +785,7 @@ export function WaveformDock({
             disabled={off}
             options={[
               { value: "reference", label: "Reference", title: "Only the reference (1)" },
-              { value: "trackToAdd", label: "Track to add", title: "Moved by the offset (2)" },
+              { value: "trackToAdd", label: "Other release", title: "Moved by the offset (2)" },
               { value: "both", label: "Both", title: "Both together: in step, they sound as one (3)" },
             ]}
             onChange={player.onHear}
@@ -794,7 +794,7 @@ export function WaveformDock({
         <Slider
           name="Ears"
           label="Share of the reference on the left ear"
-          title="Share of the reference on the left ear; the track to add gets the rest. 50: both on both ears. 100: reference left, track to add right."
+          title="Share of the reference on the left ear; the other release gets the rest. 50: both on both ears. 100: reference left, other release right."
           className="w-16 accent-primary"
           min={0}
           max={100}
@@ -825,9 +825,9 @@ export function WaveformDock({
         )}
       </span>
       <Slider
-        name="Track to add"
-        nameClass="w-18 text-waveform-added"
-        label="Opacity of the track to add"
+        name="Other release"
+        nameClass="w-20 text-waveform-added"
+        label="Opacity of the other release"
         className="w-16 accent-waveform-added"
         min={0}
         max={100}
@@ -837,9 +837,9 @@ export function WaveformDock({
         onValue={setOtherAlpha}
       />
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="w-18 text-waveform-added">Track to add</span>
+        <span className="w-20 text-waveform-added">Other release</span>
         <SegmentedControl<Fill>
-          label="Track to add drawn as"
+          label="Other release drawn as"
           value={fill}
           disabled={off}
           options={[
@@ -1131,7 +1131,7 @@ function MeasuredWaves({
         <canvas
           ref={canvas}
           role="img"
-          aria-label={`Waveforms of the reference and of the track to add, moved by ${formatOffset(offsetMs)}, from ${rangeText}${rowCount > 0 ? `, with ${rowCount} rows of subtitle lines` : ""}${marking.mark !== null ? `, marked ${formatClock(marking.mark.fromMs)} – ${formatClock(marking.mark.toMs)}` : ""}`}
+          aria-label={`Waveforms of the reference and of the other release, moved by ${formatOffset(offsetMs)}, from ${rangeText}${rowCount > 0 ? `, with ${rowCount} rows of subtitle lines` : ""}${marking.mark !== null ? `, marked ${formatClock(marking.mark.fromMs)} – ${formatClock(marking.mark.toMs)}` : ""}`}
           className="absolute inset-0 block h-full w-full cursor-text rounded-sm"
           onPointerDown={down}
           onPointerMove={move}

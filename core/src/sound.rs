@@ -107,7 +107,7 @@ impl JobKind for SoundKind {
         let limit = audio_align::limit_bytes(self.limit_gb.load(Ordering::Relaxed));
         let sides = [
             ("reference", &params.reference, params.reference_track, 0.0),
-            ("track to add", &params.other, params.other_track, 0.5),
+            ("other release", &params.other, params.other_track, 0.5),
         ];
         for (name, path, id, start) in sides {
             let progress = |done: f64| {

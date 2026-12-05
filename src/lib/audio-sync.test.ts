@@ -354,7 +354,7 @@ describe("blockers", () => {
     expect(measureBlocker(ready)).toBeNull();
     expect(measureBlocker({ ...ready, reference: null })).toBe("Choose the reference file first");
     expect(measureBlocker({ ...ready, referenceTrack: null })).toBe("Choose an audio track of the reference");
-    expect(measureBlocker({ ...ready, otherTrack: null })).toBe("Choose the audio track to add");
+    expect(measureBlocker({ ...ready, otherTrack: null })).toBe("Choose the audio track to sync against");
     expect(measureBlocker({ ...ready, measuring: true })).toBe("The offset is being measured");
   });
 
@@ -370,7 +370,7 @@ describe("blockers", () => {
     };
     expect(writeBlocker(write)).toBeNull();
     expect(writeBlocker({ ...write, offset: null })).toMatch(/milliseconds/);
-    expect(writeBlocker({ ...write, other: null })).toBe("Choose the track to add first");
+    expect(writeBlocker({ ...write, other: null })).toBe("Choose the other release first");
     expect(writeBlocker({ ...write, writing: true })).toBe("The track is being added");
     expect(writeBlocker({ ...write, folder: null })).toBe("Choose the folder for the new file");
     expect(writeBlocker({ ...write, folder: null, target: "replaceSource" })).toBeNull();

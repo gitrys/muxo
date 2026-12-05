@@ -383,8 +383,8 @@ export function measureBlocker(state: {
   if (state.measuring) return "The offset is being measured";
   if (state.reference === null) return "Choose the reference file first";
   if (state.referenceTrack === null) return "Choose an audio track of the reference";
-  if (state.other === null) return "Choose the track to add first";
-  if (state.otherTrack === null) return "Choose the audio track to add";
+  if (state.other === null) return "Choose the other release first";
+  if (state.otherTrack === null) return "Choose the audio track to sync against";
   return null;
 }
 
@@ -400,7 +400,7 @@ export function writeBlocker(state: {
 }): string | null {
   if (state.writing) return "The track is being added";
   if (state.reference === null) return "Choose the reference file first";
-  if (state.other === null) return "Choose the track to add first";
+  if (state.other === null) return "Choose the other release first";
   if (state.otherTrack === null) return "Choose the audio track to add";
   if (state.offset === null) return "Enter the offset in whole milliseconds, e.g. -1250";
   if (state.target === "newFile" && state.folder === null) return "Choose the folder for the new file";

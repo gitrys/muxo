@@ -90,7 +90,7 @@ export function AudioBatchList({
           </Button>
           <Button size="sm" variant="outline" onClick={() => onAdd("other")}>
             <Plus aria-hidden />
-            Add tracks to add…
+            Add other releases…
           </Button>
           <Button
             size="sm"
@@ -106,15 +106,15 @@ export function AudioBatchList({
             size="sm"
             variant="ghost"
             disabled={clearOff !== null || others === 0}
-            title={clearOff ?? "Removes the tracks to add from the list; the files stay as they are"}
+            title={clearOff ?? "Removes the other releases from the list; the files stay as they are"}
             onClick={() => onClear("other")}
           >
             <Trash2 aria-hidden />
-            Clear tracks to add
+            Clear other releases
           </Button>
           <span className="flex-1" />
           <span className="text-xs text-muted-foreground tabular-nums">
-            {rows.length} episodes · {references} references · {others} tracks to add
+            {rows.length} episodes · {references} references · {others} other releases
           </span>
           {busyAny && (
             <Button
@@ -165,7 +165,7 @@ export function AudioBatchList({
               </th>
               <th className={HEAD}>Episode</th>
               <th className={HEAD}>Reference</th>
-              <th className={HEAD}>Track to add</th>
+              <th className={HEAD}>Other release</th>
               <th className={cn(HEAD, "text-right")}>Offset</th>
               <th className={HEAD} title="Share of the measured windows that agree on the offset, and how far apart they lie">
                 Confidence
@@ -211,7 +211,7 @@ export function AudioBatchList({
                   <td className="min-w-0 px-2 py-1.5">
                     <FileCell
                       path={pair.other}
-                      label="track to add"
+                      label="other release"
                       pick={trackPickOf(row, "other")}
                       onTrack={(track) => onTrack(pair.id, "other", track)}
                     />

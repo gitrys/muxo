@@ -488,7 +488,7 @@ export function AudioSyncTab({
       selected = await open({
         multiple: false,
         directory: false,
-        title: slot === "reference" ? "Choose the reference" : "Choose the track to add",
+        title: slot === "reference" ? "Choose the reference" : "Choose the other release",
         filters: pickFilters(slot),
       });
     } catch (e: unknown) {
@@ -501,7 +501,7 @@ export function AudioSyncTab({
     patch(id, () => ({ alignError: null }));
   }
 
-  /** The list's "Add references…" and "Add tracks to add…". */
+  /** The list's "Add references…" and "Add other releases…". */
   async function pickMany(slot: Slot) {
     setPickError(null);
     let selected: string | string[] | null;
@@ -509,7 +509,7 @@ export function AudioSyncTab({
       selected = await open({
         multiple: true,
         directory: false,
-        title: slot === "reference" ? "Add references" : "Add tracks to add",
+        title: slot === "reference" ? "Add references" : "Add other releases",
         filters: pickFilters(slot),
       });
     } catch (e: unknown) {
@@ -602,7 +602,7 @@ export function AudioSyncTab({
       selected = await open({
         multiple: true,
         directory: false,
-        title: slot === "reference" ? "Subtitles of the reference" : "Subtitles of the track to add",
+        title: slot === "reference" ? "Subtitles of the reference" : "Subtitles of the other release",
         filters: [{ name: "SRT subtitles", extensions: ["srt"] }],
       });
     } catch (e: unknown) {
@@ -1082,7 +1082,7 @@ export function AudioSyncTab({
       </div>
       <p className="text-sm text-muted-foreground">
         {showList
-          ? "The references and the tracks to add, paired by episode. Measure all, then open each episode to check it and add its track."
+          ? "The references and the other releases, paired by episode. Measure all, then open each episode to check it and add its track."
           : "Line up an audio track from another release with a video, then add it moved by the offset. Drop files on the window or choose them; several of each make a list of episodes."}
       </p>
       {pickError !== null && !showList && <Note text={pickError} tone="error" />}
@@ -1283,7 +1283,7 @@ export function AudioSyncTab({
           >
             {pair.reference === null ? "Missing reference" : fileName(pair.reference)}
             {" · "}
-            {pair.other === null ? "missing track to add" : fileName(pair.other)}
+            {pair.other === null ? "missing other release" : fileName(pair.other)}
           </span>
           <Button
             size="icon-sm"
@@ -1339,7 +1339,7 @@ export function AudioSyncTab({
               }
             />
             <FileSlot
-              title="Track to add"
+              title="Other release"
               empty="A video with the track, or a bare audio file (AC-3, DTS, FLAC, …)."
               path={slots.other}
               loading={other.loading}

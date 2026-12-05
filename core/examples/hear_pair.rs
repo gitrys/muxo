@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut prepared = Vec::new();
     for (name, video, id) in [
         ("reference", &reference, reference_track),
-        ("track to add", &other, other_track),
+        ("other release", &other, other_track),
     ] {
         let started = Instant::now();
         let track = TrackAt { video, id, rate };

@@ -2600,4 +2600,6 @@ Anhören in der App: e2e-Eintrag.
 
 **Nachtrag (2026-12-05, Wunsch des Nutzers):** In der Liste standen die Spuren auf zwei Leisten, und „Track to add“ hieß dort die gemessene Spur. Jetzt zeigt eine Leiste „Tracks“ alle drei nebeneinander: „Reference track“, „Sync against“ (die gemessene Spur der anderen Datei, `Shared.otherKind`) und „Track to add“ (die eingemuxte, `Shared.addKind`, Standard „Same as Sync against“). „New tracks“ behält Sprache, Name, Ziel und „Add tracks to N files“. Die Datei-Rolle „Track to add“ (Spalte, Knöpfe, Einzelansicht, Dock) bleibt.
 
+**Zweiter Nachtrag (2026-12-05, Wunsch des Nutzers):** Damit „Track to add“ nicht zweierlei heißt, heißt die zweite Datei jetzt überall „Other release“: Spalte und Knöpfe der Liste („Add other releases…“, „Clear other releases“), Feld der Einzelansicht, Dialoge, Dock (Hear, Deckkraft, Filled/Outline), Kürzel-Beschreibungen, Meldungen („Choose the other release first“) und der Fortschritt des Ton-Jobs. Die Begriffe: **Other release** = die Datei, **Sync against** = ihre gemessene Spur („Choose the audio track to sync against“), **Track to add** = die eingemuxte Spur. Bezeichner im Code (`other`, `trackToAdd`, `hearTrackToAdd`) und Kommentare bleiben. Die vier untereinander stehenden Namen im Dock sind dafür von `w-18` auf `w-20` gewachsen.
+
 ---

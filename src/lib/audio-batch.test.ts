@@ -321,7 +321,7 @@ describe("ticks and writing many (D151)", () => {
     expect(blocker(mp4, measuredAs(sure), "replaceSource")).toBe("Only an MKV file can be replaced; choose “New file”.");
     expect(blocker(mp4, measuredAs(sure), "newFile")).toBeNull();
     const half = pair(2, "/b.mkv", null);
-    expect(blocker(half, () => undefined)).toBe("Choose the track to add first");
+    expect(blocker(half, () => undefined)).toBe("Choose the other release first");
     const noFolder = batchBlocker(row(), factsOf(row(), loaded, measuredAs(sure), new Map(), NONE), "newFile", null);
     expect(noFolder).toBe("Choose the folder for the new file");
   });
