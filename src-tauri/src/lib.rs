@@ -940,10 +940,13 @@ fn quick_edit_files(
 }
 
 /// Queues a remux job per file (Flow 3): the given files, or with `null` all analysed files that
-/// are not remuxed and not already in a remux. Needs an output folder.
+/// are not remuxed and not already in a remux. Needs an output folder that can be reached: it is
+/// checked in the background first, the server first (D112), so a batch to a server that is off
+/// does not start at all (D161).
 #[tauri::command]
 #[specta::specta]
-fn remux_files(
+async fn remux_files(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     jobs: State<'_, Jobs>,
     settings: State<'_, SharedSettings>,
@@ -957,6 +960,11 @@ fn remux_files(
                 "Choose an output folder first: remuxed files are written there.".to_owned(),
             )
         })?;
+    let dir = output_dir.clone();
+    run_blocking("Checking the output folder", move || {
+        reach::check_folder(&dir, offline_server_in(&app, &dir))
+    })
+    .await?;
     let jobs = jobs.manager()?;
     let guard = library::lock(&library);
     let paths = match paths {

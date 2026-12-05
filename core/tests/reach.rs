@@ -187,3 +187,32 @@ fn on_linux_the_path_names_no_server() {
     // A share is a mount point there; the folder check with its time limit decides.
     reach::check_host(Path::new("/mnt/nas/films"), Some("NAS".to_owned())).unwrap();
 }
+
+#[test]
+fn a_cancel_does_not_wait_for_the_work() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    assert_eq!(reach::unless_cancelled(None, || Ok(7)).unwrap(), 7);
+    let refused = reach::unless_cancelled(None, || -> Result<(), AppError> {
+        Err(AppError::Io("gone".to_owned()))
+    });
+    assert!(matches!(refused, Err(AppError::Io(m)) if m == "gone"));
+
+    // Stands for a folder on a server that is off: the system keeps the thread for a long time.
+    let cancel = AtomicBool::new(false);
+    let started = Instant::now();
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        reach::unless_cancelled(Some(&cancel), || {
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(7)
+        })
+    });
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "waited for the work"
+    );
+}

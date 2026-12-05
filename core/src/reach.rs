@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -42,6 +43,43 @@ pub fn within<T: Send + 'static>(
         })
         .map_err(|e| AppError::Internal(format!("A check could not start: {e}.")))?;
     Ok(answer.recv_timeout(timeout).ok())
+}
+
+/// How often [`unless_cancelled`] looks at the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Runs `work` on a thread of its own and waits for it until it is done, or until `cancel` is
+/// set: then `Err(Cancelled)` at once (D161). A call to the system on a server that is off cannot
+/// be interrupted; so a cancel does not wait for it, and the late thread runs on until the system
+/// answers it, its result dropped.
+pub fn unless_cancelled<T: Send + 'static>(
+    cancel: Option<&AtomicBool>,
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    let (sender, answer) = mpsc::channel();
+    thread::Builder::new()
+        .name("reach-cancellable".to_owned())
+        .spawn(move || {
+            // The receiver is gone when the work was cancelled.
+            let _ = sender.send(work());
+        })
+        .map_err(|e| AppError::Internal(format!("A check could not start: {e}.")))?;
+    // The answer is awaited before the flag is looked at, so quick work (a local folder) is
+    // always done to its end, also when the cancel came before.
+    loop {
+        match answer.recv_timeout(CANCEL_POLL) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(AppError::Internal(
+                    "A check stopped unexpectedly.".to_owned(),
+                ));
+            }
+        }
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(AppError::Cancelled("The job was cancelled.".to_owned()));
+        }
+    }
 }
 
 /// Whether the computer that holds `path` answers, without touching `path`: `Ok` for a local

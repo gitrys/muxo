@@ -280,7 +280,104 @@ fn an_interrupted_remux_leaves_no_partial_file() {
     );
     kind.recover(&serde_json::to_value(&params).unwrap())
         .unwrap();
-    assert!(!partial.exists());
+    // Deleted on a thread of its own (D161).
+    let start = Instant::now();
+    while partial.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the partial file stayed"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A folder on a test address nobody answers (TEST-NET-1): Windows takes about 40 s to give up on
+/// it (measured 42 s, D161). Only Windows reads the server from the path.
+#[cfg(windows)]
+const UNREACHABLE: &str = r"\\192.0.2.1\films";
+
+/// Remuxes the film of `dir` into [`UNREACHABLE`]; returns the result and how long it took.
+#[cfg(windows)]
+fn remux_to_unreachable(
+    dir: &Path,
+    cancel: &AtomicBool,
+) -> (Result<remux::RemuxOutcome, AppError>, Duration) {
+    let (_db, library, film) = library_with_film(dir);
+    let (_, tracks, proposal) = remux::remux_input(&library::lock(&library), &film).unwrap();
+    let output_dir = Path::new(UNREACHABLE);
+    let partial = remux::partial_path(output_dir, Path::new(&film), "1");
+    let mkvmerge = mkvmerge_path();
+    let started = Instant::now();
+    let result = remux::remux_file(
+        &remux::RemuxRequest {
+            mkvmerge: &mkvmerge,
+            source: Path::new(&film),
+            tracks: &tracks,
+            proposal: &proposal,
+            output_dir,
+            name: "Film",
+            partial: &partial,
+        },
+        Some(cancel),
+        |_| {},
+    );
+    (result, started.elapsed())
+}
+
+/// A remux into a folder on a server that is off fails within the time of the server check, not
+/// after Windows gave up (D161).
+#[cfg(windows)]
+#[test]
+fn a_remux_to_a_server_that_does_not_answer_fails_at_once() {
+    let dir = TempDir::new("remux-unreachable");
+    let (result, took) = remux_to_unreachable(&dir.0, &AtomicBool::new(false));
+    assert!(took < Duration::from_secs(4), "it waited {took:?}");
+    assert!(
+        matches!(&result, Err(AppError::Io(m)) if m.contains("does not answer")),
+        "{result:?}"
+    );
+}
+
+/// Cancelling a remux that waits for a server that is off ends it at once (D161).
+#[cfg(windows)]
+#[test]
+fn cancelling_a_remux_that_waits_for_a_server_ends_it_at_once() {
+    let dir = TempDir::new("remux-unreachable-cancel");
+    let cancel = AtomicBool::new(false);
+    let (result, took) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        remux_to_unreachable(&dir.0, &cancel)
+    });
+    assert!(took < Duration::from_secs(1), "it waited {took:?}");
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+}
+
+/// Cleaning up after an interrupted remux into a folder on a server that is off does not hold up
+/// Muxo's start (D161).
+#[cfg(windows)]
+#[test]
+fn cleaning_up_on_a_server_that_is_off_does_not_wait() {
+    let params = RemuxParams {
+        path: r"C:\media\Film.mkv".to_owned(),
+        output_dir: UNREACHABLE.to_owned(),
+        tag: "42".to_owned(),
+    };
+    let kind = RemuxKind::new(
+        Arc::new(Mutex::new(Library::in_memory())),
+        Arc::default(),
+        Arc::new(|_| {}),
+    );
+    let started = Instant::now();
+    kind.recover(&serde_json::to_value(&params).unwrap())
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "it waited {:?}",
+        started.elapsed()
+    );
 }
 
 /// The dry run (D90): the command "Remux" would run, with the same checks as the job and the

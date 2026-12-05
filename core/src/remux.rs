@@ -20,6 +20,7 @@ use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::output_name::{self, NameSource, OutputName};
 use crate::platform;
 use crate::proposal::{Proposal, TrackFlag, TrackProposal};
+use crate::reach;
 use crate::tools::ToolLocator;
 
 pub const JOB_KIND: &str = "remux-file";
@@ -503,17 +504,23 @@ pub fn remux_file(
         name: stem,
         partial,
     } = *request;
-    if !output_dir.is_dir() {
-        return Err(AppError::Io(format!(
-            "The output folder {} does not exist. Choose another one.",
-            output_dir.display()
-        )));
-    }
-    if !source.is_file() {
-        return Err(AppError::Io(format!("{} was not found.", source.display())));
-    }
-    // A partial file of an earlier, interrupted try is replaced.
-    remove_partial(partial);
+    // The disk is asked on a thread of its own (D161): the server of the output folder first, the
+    // folder within a time limit (D112), and a cancel does not wait for a server that is off.
+    let (dir, from, part) = (
+        output_dir.to_path_buf(),
+        source.to_path_buf(),
+        partial.to_path_buf(),
+    );
+    reach::unless_cancelled(cancel, move || {
+        reach::check_folder(&dir, None)?;
+        reach::check_host(&from, None)?;
+        if !from.is_file() {
+            return Err(AppError::Io(format!("{} was not found.", from.display())));
+        }
+        // A partial file of an earlier, interrupted try is replaced.
+        remove_partial(&part);
+        Ok(())
+    })?;
     if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
         return Err(AppError::Cancelled("The remux was cancelled.".to_owned()));
     }
@@ -687,10 +694,18 @@ impl JobKind for RemuxKind {
         Ok(())
     }
 
-    /// The app stopped during the remux: the partial file is useless, so it goes.
+    /// The app stopped during the remux: the partial file is useless, so it goes. Deleted on a
+    /// thread of its own without waiting (D161): this runs while Muxo starts, and the output
+    /// folder may be on a server that is off.
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         if let Ok(params) = serde_json::from_value::<RemuxParams>(params.clone()) {
-            remove_partial(&params.partial());
+            let partial = params.partial();
+            let spawned = std::thread::Builder::new()
+                .name("remux-cleanup".to_owned())
+                .spawn(move || remove_partial(&partial));
+            if let Err(e) = spawned {
+                log::warn!("The partial file of an interrupted remux stays: {e}");
+            }
         }
         Ok(())
     }

@@ -2685,3 +2685,34 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `core/tests/settings.rs` (`collapsed_groups_are_tidied_and_survive_a_restart`), `file-groups.test.ts` (`keptCollapsed`: behält vorhandene und `movies`, entfernt verschwundene, behält per Suche oder Filter ausgeblendete). Neustart in der App: e2e-Eintrag.
 
 ---
+
+## D161 – Remux in einen Ausgabeordner auf einem Server, der aus ist: gar nicht starten, sofort abbrechen
+
+*2026-12-06*
+
+**Kontext:** Meldung des Nutzers: Ein Remux von 20 Folgen nach `\192.168.178.3\20tb1` bei ausgeschaltetem Server tat nichts („Job 0 %“). Nach „Cancel all“ zeigte das Banner „20 of 20 files“ und 95 %, der Knopf „Remux 19“, und der Abbruch wirkte erst spät. Ursachen:
+- `remux_files` legte die Jobs an, ohne den Ordner zu prüfen. D112 hatte die Prüfung dem Job überlassen.
+- Der Job fragte in `remux_file` `is_dir()` und löschte eine alte Teildatei ohne Zeitgrenze. Gemessen: `Directory.Exists(\192.0.2.1\films)` gibt nach 42 s auf, also bei 20 Dateien über 10 Minuten.
+- Ein Abbruch setzt beim laufenden Job nur das Flag (`JobManager::cancel`). Der Job blieb „running“, bis der Systemaufruf zurückkam.
+- Die Zahlen folgten daraus: Die 19 wartenden Jobs waren sofort abgebrochen und zählten als beendet (19/20 = 95 %, laufende Nummer `ended + 1` = 20). Die erste Datei hatte noch einen aktiven Job und zählte deshalb nicht als bereit (19).
+- `RemuxKind::recover` löschte beim App-Start die Teildatei eines unterbrochenen Remux ebenfalls ohne Zeitgrenze.
+
+**Entscheidung:**
+- **Prüfung vor dem Start:** `remux_files` ist asynchron und prüft den Ausgabeordner im Hintergrund mit `reach::check_folder`, wie `remux_command` (D114). Ein Server, den die Online-Prüfung als aus kennt, wird sofort abgelehnt. Sonst wird zuerst der Rechner gefragt (höchstens 2 s), dann der Ordner (höchstens 5 s). Antwortet er nicht, wird kein Job angelegt, und die Meldung erscheint wie andere Startfehler („… does not answer, so … cannot be reached. Is the server on?“). Damit gilt der Satz aus D112, der Job prüfe den Ordner, nicht mehr allein.
+- **Der Job fragt die Platte mit Zeitgrenze und abbrechbar:** `reach::unless_cancelled` lässt Arbeit in einem eigenen Thread laufen und schaut alle 100 ms auf das Abbruch-Flag. Bei einem Abbruch kommt sofort `Cancelled`, der späte Thread läuft weiter, bis das System antwortet, und sein Ergebnis wird verworfen. Erst wird auf das Ergebnis gewartet, dann auf das Flag geschaut, damit schnelle Arbeit (ein lokaler Ordner) immer zu Ende läuft und eine alte Teildatei auch bei einem frühen Abbruch weg ist. `remux_file` prüft darüber den Ausgabeordner (`check_folder`, ohne Online-Prüfung, die liegt in der App-Schicht), den Rechner der Quelldatei (`check_host`) und die Quelldatei, und es löscht die alte Teildatei. Fällt der Server mitten in einem Batch aus, scheitert jeder weitere Job nach etwa 2 s statt nach 42 s.
+- **Neustart:** `recover` löscht die Teildatei in einem eigenen Thread, ohne darauf zu warten.
+- **Meldung:** Ein fehlender Ausgabeordner heißt im Job jetzt „The folder … does not exist.“ statt „The output folder … does not exist. Choose another one.“.
+
+**Nicht geändert:**
+- Die laufende Nummer „N of M“ zählt abgebrochene wartende Jobs weiter als erledigt. Nach dem Fix endet der laufende Job beim Abbruch nach höchstens 100 ms, der Zustand ist also kaum noch zu sehen.
+- Fällt der Server erst während mkvmerge aus, ist mkvmerge abbrechbar (`run_streaming`). Umbenennen und Nachlesen danach haben keine Zeitgrenze.
+- Zwischen Klick und Start können bis zu 2 s (bzw. 7 s) ohne Anzeige vergehen, aber nur, wenn der Server nicht antwortet.
+
+**Tests:**
+- `core/tests/reach.rs`: `a_cancel_does_not_wait_for_the_work`.
+- `core/tests/remux_job.rs`, nur Windows, mit `\192.0.2.1\films`: `a_remux_to_a_server_that_does_not_answer_fails_at_once` (< 4 s, „does not answer“), `cancelling_a_remux_that_waits_for_a_server_ends_it_at_once` (Abbruch nach 100 ms, < 1 s), `cleaning_up_on_a_server_that_is_off_does_not_wait` (< 1 s).
+- Ohne den Fix warten alle drei auf Windows (gemessen: Ordnerabfrage 42 s, Löschen einer Datei 33 s).
+- `an_interrupted_remux_leaves_no_partial_file` wartet jetzt bis 5 s auf das Löschen.
+- Die Prüfung in `remux_files` selbst (App-Schicht) und das Banner: e2e-Eintrag.
+
+---

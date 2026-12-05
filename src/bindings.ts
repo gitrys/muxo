@@ -415,7 +415,9 @@ export const commands = {
 	setOutputDir: (path: string, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("set_output_dir", { path }, options)),
 	/**
 	 *  Queues a remux job per file (Flow 3): the given files, or with `null` all analysed files that
-	 *  are not remuxed and not already in a remux. Needs an output folder.
+	 *  are not remuxed and not already in a remux. Needs an output folder that can be reached: it is
+	 *  checked in the background first, the server first (D112), so a batch to a server that is off
+	 *  does not start at all (D161).
 	 */
 	remuxFiles: (paths: string[] | null, options?: InvokeOptions) => typedError<RemuxStarted, AppError>(__TAURI_INVOKE("remux_files", { paths }, options)),
 	/**
