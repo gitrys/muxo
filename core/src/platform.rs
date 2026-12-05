@@ -343,6 +343,88 @@ pub fn mpv_ipc_path(name: &str, temp_dir: &Path) -> PathBuf {
     }
 }
 
+/// The mpv channels (as [`mpv_ipc_path`] names them) whose name is `prefix` followed by a process
+/// id, with that id: the named pipes on Windows, the sockets in `temp_dir` elsewhere (D146
+/// addendum). Empty, with a warning in the log, when the place cannot be listed.
+pub fn mpv_channels(prefix: &str, temp_dir: &Path) -> Vec<(PathBuf, u32)> {
+    let (dir, suffix) = if cfg!(windows) {
+        (PathBuf::from(r"\\.\pipe\"), "")
+    } else {
+        (temp_dir.to_path_buf(), ".sock")
+    };
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            log::warn!(
+                "The mpv channels in {} could not be listed: {e}",
+                dir.display()
+            );
+            return Vec::new();
+        }
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let pid = channel_pid(entry.file_name().to_str()?, prefix, suffix)?;
+            Some((dir.join(entry.file_name()), pid))
+        })
+        .collect()
+}
+
+/// The process id in a channel's name `<prefix><id><suffix>`; `None` for any other name.
+pub fn channel_pid(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
+    let digits = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Whether a process with id `pid` runs. When that cannot be found out, it counts as running, so
+/// nothing that may still be used is ended on a guess.
+#[cfg(windows)]
+pub fn process_running(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let args = ["/FI", filter.as_str(), "/FO", "CSV", "/NH"];
+    match run(Path::new("tasklist"), args, Duration::from_secs(10)) {
+        // A found process is a CSV line with its id in quotes; the "none found" text is localized.
+        Ok(output) if output.exit_code == Some(0) => {
+            String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+        }
+        Ok(output) => {
+            log::warn!(
+                "tasklist could not look for process {pid}: {}",
+                output.messages()
+            );
+            true
+        }
+        Err(e) => {
+            log::warn!("tasklist could not look for process {pid}: {e}");
+            true
+        }
+    }
+}
+
+/// Whether a process with id `pid` runs.
+#[cfg(not(windows))]
+pub fn process_running(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Removes the channel `ipc` nobody listens at any more: a socket file is left behind when mpv was
+/// killed; a named pipe goes with its process by itself.
+pub fn remove_dead_mpv_channel(ipc: &Path) {
+    if cfg!(windows) {
+        return;
+    }
+    if let Err(e) = std::fs::remove_file(ipc) {
+        log::warn!(
+            "The old mpv channel {} could not be removed: {e}",
+            ipc.display()
+        );
+    }
+}
+
 /// Sends `command` (mpv's JSON IPC, e.g. `["seek", 12.5, "absolute"]`) to the mpv listening at
 /// `ipc` and returns its answer's `data`. `Ok(None)`: nobody listens there (no mpv, or the user
 /// closed it); an error when mpv refuses the command or does not answer in time.
@@ -1625,6 +1707,31 @@ mod tests {
         assert!(wayland_blocks_on_top(os("wayland-0"), os(" x11 ,wayland")).is_none());
         assert!(wayland_blocks_on_top(None, None).is_none());
         assert!(wayland_blocks_on_top(os(""), None).is_none());
+    }
+
+    #[test]
+    fn only_a_channel_named_with_a_process_id_counts() {
+        assert_eq!(
+            channel_pid("muxo-mpv-add-1234", "muxo-mpv-add-", ""),
+            Some(1234)
+        );
+        assert_eq!(
+            channel_pid("muxo-mpv-add-1234.sock", "muxo-mpv-add-", ".sock"),
+            Some(1234)
+        );
+        assert_eq!(channel_pid("muxo-mpv-add-x", "muxo-mpv-add-", ""), None);
+        assert_eq!(channel_pid("muxo-mpv-add-", "muxo-mpv-add-", ""), None);
+        assert_eq!(channel_pid("muxo-mpv-add--5", "muxo-mpv-add-", ""), None);
+        // A's channel, not B's; and a file that only starts like one.
+        assert_eq!(channel_pid("muxo-mpv-1234", "muxo-mpv-add-", ""), None);
+        assert_eq!(
+            channel_pid("muxo-mpv-add-1234.sock.bak", "muxo-mpv-add-", ".sock"),
+            None
+        );
+        assert_eq!(
+            channel_pid("muxo-mpv-add-99999999999", "muxo-mpv-add-", ""),
+            None
+        );
     }
 
     #[test]

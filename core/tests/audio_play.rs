@@ -341,3 +341,58 @@ fn a_stretch_played_once_stops_at_its_end_and_a_pause_in_mpv_is_followed() {
     assert!(!p.pair.playing());
     p.pair.quit_add();
 }
+
+/// A Muxo that crashed leaves B behind (D146 addendum): the next start ends it, but never the B of
+/// a Muxo that still runs. Stands in for "a Muxo": an idle mpv whose id names the kept channel.
+#[test]
+fn the_b_of_a_muxo_that_is_gone_is_ended_and_that_of_a_running_one_stays() {
+    let mpv = platform::find_tool(&tools::MPV, &[repo_root()]).unwrap_or_else(|e| {
+        panic!("{e} This test needs mpv: put it into tools/mpv/ or set MUXO_MPV.")
+    });
+    let temp = std::env::temp_dir();
+    let spawn = |ipc: Option<PathBuf>| {
+        let mut command = Command::new(&mpv);
+        command.args(["--no-config", "--vo=null", "--ao=null", "--idle=yes"]);
+        if let Some(ipc) = ipc {
+            command.arg(format!("--input-ipc-server={}", ipc.display()));
+        }
+        Started(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    // An id no process has: odd (Windows gives only multiples of 4), and checked.
+    let gone = (0..50)
+        .map(|n| 999_999 - 2 * n)
+        .find(|&pid| !platform::process_running(pid))
+        .expect("an id no process has");
+    let gone_ipc = platform::mpv_ipc_path(&format!("muxo-mpv-add-{gone}"), &temp);
+    let mut left = spawn(Some(gone_ipc.clone()));
+    let running = spawn(None);
+    let kept_ipc = platform::mpv_ipc_path(&format!("muxo-mpv-add-{}", running.0.id()), &temp);
+    let mut kept = spawn(Some(kept_ipc.clone()));
+    for ipc in [&gone_ipc, &kept_ipc] {
+        MpvLink::connect_within(ipc, Duration::from_secs(10)).unwrap();
+    }
+
+    let found = platform::mpv_channels("muxo-mpv-add-", &temp);
+    assert!(
+        found.contains(&(gone_ipc.clone(), gone)),
+        "not listed: {found:?}"
+    );
+    assert!(audio_play::quit_leftovers(&temp) >= 1);
+
+    let end = Instant::now() + Duration::from_secs(3);
+    while left.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the left-behind mpv still runs");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        kept.0.try_wait().unwrap().is_none(),
+        "the kept mpv was ended"
+    );
+}

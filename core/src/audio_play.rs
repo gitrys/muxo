@@ -70,9 +70,45 @@ pub struct AudioWish {
 /// up to 48 ms on a fixture); 0.2 s covers frames of the usual codecs (FLAC mostly 93 ms).
 pub const SEEK_MARGIN_ARG: &str = "--hr-seek-demuxer-offset=0.2";
 
+/// The name of B's channel without the id of the Muxo that started it.
+const ADD_CHANNEL_PREFIX: &str = "muxo-mpv-add-";
+
 /// The channel of the mpv that plays the track to add: one per running Muxo.
 pub fn add_ipc_path(temp_dir: &Path) -> PathBuf {
-    platform::mpv_ipc_path(&format!("muxo-mpv-add-{}", std::process::id()), temp_dir)
+    platform::mpv_ipc_path(
+        &format!("{ADD_CHANNEL_PREFIX}{}", std::process::id()),
+        temp_dir,
+    )
+}
+
+/// Ends the B a crashed Muxo left behind (D146 addendum): without a window and paused, it would
+/// stay until the user logs off. Only B of a Muxo no longer running: never another mpv, nor the B
+/// of a Muxo that still runs (a second copy may). Returns how many were asked to quit; nothing here
+/// stops Muxo from starting, problems go to the log.
+pub fn quit_leftovers(temp_dir: &Path) -> usize {
+    let own = std::process::id();
+    let mut asked = 0;
+    for (ipc, pid) in platform::mpv_channels(ADD_CHANNEL_PREFIX, temp_dir) {
+        if pid == own || platform::process_running(pid) {
+            continue;
+        }
+        match platform::mpv_command(&ipc, &[json!("quit")]) {
+            Ok(Some(_)) => {}
+            // Nobody listens: only a socket file is left.
+            Ok(None) => {
+                platform::remove_dead_mpv_channel(&ipc);
+                continue;
+            }
+            // mpv mostly quits before it answers.
+            Err(e) => log::debug!("mpv at {} on quitting: {e}", ipc.display()),
+        }
+        log::info!(
+            "Ended the mpv of Audio sync that Muxo {pid} left behind ({}).",
+            ipc.display()
+        );
+        asked += 1;
+    }
+    asked
 }
 
 /// mpv's arguments for B: only the audio track `aid` (mpv's 1-based place among the file's audio

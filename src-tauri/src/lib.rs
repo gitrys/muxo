@@ -5120,6 +5120,15 @@ pub fn run() {
             let handle = app.handle();
             app.manage(managed_log_dir);
 
+            // The hidden mpv of Audio sync a crashed Muxo left behind (D146 addendum); on a
+            // thread, as looking for its Muxo starts a program.
+            if let Err(e) = std::thread::Builder::new()
+                .name("mpv-leftovers".to_owned())
+                .spawn(|| audio_play::quit_leftovers(&std::env::temp_dir()))
+            {
+                log::warn!("Left-behind mpv could not be looked for: {e}");
+            }
+
             // The TMDB key from the system keyring (D29), for the lookup job and the settings.
             let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore::tmdb())));
             // The automatic search until the saved tool folders are read (D30).

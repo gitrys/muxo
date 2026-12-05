@@ -2304,12 +2304,18 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 
 **Bekannt / später:**
 - Der Stillstand im Loop (≈ 50 ms je Durchlauf) ist noch nicht angehört; stört er, wird das ein eigenes Thema.
-- Stürzt Muxo ab, bleibt B angehalten und stumm im Hintergrund, bis man es beendet oder sich abmeldet; ohne `unsafe` (Job Object) nicht zu verhindern. Ein neues B nutzt einen anderen Kanalnamen (Prozess-ID).
+- Stürzt Muxo ab, bleibt B angehalten und stumm im Hintergrund, bis Muxo das nächste Mal startet (siehe Nachtrag); ganz verhindern ließe es sich nur mit `unsafe` (Job Object).
 - Läuft Track to add mit anderem Tempo (`verdict: tempo`), verschiebt „Hear“ nur um den Versatz; Strecken kommt mit Plan 5.
 - Linux nur als eigenes Fenster, der Takt dort nicht gemessen (e2e-Eintrag).
 
 **Umsetzung:** `core/src/mpv_link.rs` (neu), `core/src/audio_play.rs` (neu: `AudioPair`, `AudioWish`, `Hear`, `Stretch`, `add_args`, `SEEK_MARGIN_ARG`), `core/src/preview.rs` (`Shown.audio_sync`, `audio_sync_args`, `close` öffentlich), `core/src/platform.rs` (`mpv_connect` crate-weit), `src-tauri/src/lib.rs` (`AudioMpv`, Command `audio_sync_play`, Beobachterfaden, Ereignis `AudioPlayChanged`, Ende beim Schließen), `src/lib/audio-sync.ts` (`playBlocker`, `playFrom`, `stretchOf`, `wishOf`, `sameSound`), `src/lib/audio-view.ts` (`Marking`, `followCursor`), `waveform-dock.tsx` (Markierung kommt vom Tab, Hear/Loop/Play), `audio-sync-tab.tsx`, `mpv-editor-area.tsx`, `tools-settings.tsx`.
 
 **Tests:** `core/tests/audio_play.rs` (echtes mpv ohne Bild und Ton mit `speech-reference.mkv`/`speech-dub.mkv`: Sprünge mit positivem und negativem Versatz, neuer Versatz beim Spielen, Sprünge in einen Rahmen und zwischen Bilder als Regressionstest der Sprung-Korrektur, wartendes B, drei Loop-Durchläufe, einmal gespielte Markierung hält an, Pause/Play in mpvs Fenster), Unit-Tests in `mpv_link.rs` (Antwort hinter Ereignissen, Ablehnung gegen Verbindungsende) und `audio_play.rs` (Ziel und Wartezeit von B, Loop-Entscheidung, Taktprüfung, Argumente), `core/tests/mpv_ipc.rs` (der Editor übernimmt ein A von Audio sync nicht), `preview.rs` (Argumente von A), `audio-sync.test.ts`, `audio-view.test.ts`. Hören, Einhängen und Linux im e2e-Eintrag.
+
+- **Nachtrag 2026-12-05: Reste nach einem Absturz.** Stürzt Muxo ab, während Audio sync offen ist, bleibt B ohne Fenster angehalten im Hintergrund (≈ 54 MB). Der Nutzer schlug einen Knopf „kill all mpv instances“ vor.
+  - **Entscheidung:** kein Knopf, sondern automatisch beim Start von Muxo, und nur Muxos eigene B. „Alle mpv“ träfe auch fremde mpv-Fenster (ein Film nebenbei) und das B einer zweiten laufenden Muxo-Instanz; Muxo hat keine Einzel-Instanz-Sperre. Ein Knopf hülfe erst nach einem Neustart, und dann räumt Muxo ohnehin selbst auf.
+  - **Ablauf** (`audio_play::quit_leftovers`, in `.setup` auf einem eigenen Faden „mpv-leftovers“): B-Kanäle `muxo-mpv-add-<pid>` auflisten (`platform::mpv_channels`: Windows `read_dir(r"\.\pipe\")`, sonst die Sockets im Temp-Ordner) → überspringen, wenn `<pid>` dieser Prozess ist oder noch läuft (`platform::process_running`: Windows `tasklist /FI "PID eq …" /FO CSV`, erkannt an der ID in Anführungszeichen, da der Text „keine gefunden“ übersetzt ist; sonst `/proc/<pid>`) → über den Kanal `quit` senden. Kann `tasklist` nicht antworten (auch „Invalid query“), gilt der Prozess als laufend: lieber ein Rest mehr als ein fremdes B beendet. Ein Socket ohne Zuhörer wird gelöscht. Funde stehen im Log.
+  - **Bekannt:** Ist die alte Prozess-ID inzwischen neu vergeben, bleibt B bis zum nächsten Start. A (sichtbar) räumt Muxo nicht auf; ob ein eingehängtes A den Absturz überlebt, prüft der e2e-Eintrag.
+  - **Tests:** `platform.rs` (`channel_pid`: nur `<prefix><Ziffern><suffix>`), `core/tests/audio_play.rs` (echtes mpv mit Kanal zu einer ID, die nicht läuft, endet; eins mit der ID eines laufenden Prozesses bleibt; das Auflisten der Pipes findet den Kanal).
 
 ---
