@@ -1,4 +1,4 @@
-import { Fragment, type FocusEvent, useId, useRef, useState } from "react";
+import { Fragment, type FocusEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Minus, X } from "lucide-react";
 import type { TrackEdit_Deserialize } from "@/bindings";
 import { RowMotion } from "@/components/row-motion";
@@ -22,6 +22,8 @@ import {
   flagEditsText,
   keepEdits,
   keepEditsText,
+  languageEdits,
+  languageEditsText,
   rowTitle,
 } from "@/lib/bulk-tracks";
 import type { ShownGroup } from "@/lib/group-view";
@@ -31,7 +33,8 @@ import { cn } from "@/lib/utils";
  * The bulk editor of a season or series (D128): every track its episodes share as a row, where
  * it is as a cell per episode (a season per cell for a series), or as a count. A click keeps or
  * removes the row's tracks in every episode or in one cell; each click is one step of the history.
- * An opened row shows Default and Original below it, set the same way (D128 addendum).
+ * An opened row shows its language and the flags Default, Original and Enabled below it, set the
+ * same way (D128 addendum, D157).
  *
  * Rows removed in every episode stand below the others under "Removed N", which opens and closes
  * like the group in the track table (D136). While the pointer or the focus is in the table the
@@ -110,6 +113,14 @@ export function BulkEditor({
       flagEditsText(row, edits),
     );
   };
+  const sendLanguage = (row: BulkRow, typed: string) => {
+    const edits = languageEdits(row, typed);
+    if (edits.length === 0) return;
+    onEdit(
+      edits.map((e) => ({ path: e.path, trackId: e.trackId, change: { flag: "language", value: e.language } })),
+      languageEditsText(row, edits),
+    );
+  };
   const toggle = (key: string) =>
     setOpen((now) => {
       const next = new Set(now);
@@ -128,6 +139,14 @@ export function BulkEditor({
         onToggle={() => toggle(row.key)}
         onClick={send}
       />
+      {open.has(row.key) && row.flags.length > 0 && (
+        <BulkLanguageRowView
+          row={row}
+          columns={view.columns}
+          layout={layout}
+          onSet={(typed) => sendLanguage(row, typed)}
+        />
+      )}
       {open.has(row.key) &&
         row.flags.map((flagRow) => (
           <BulkFlagRowView
@@ -198,9 +217,11 @@ export function BulkEditor({
           onFocus={enterFocus}
           onBlur={leaveFocus}
         >
-          <table className={cn("border-collapse text-sm", layout !== "matrix" && "w-full")}>
+          {/* Separate borders on the cells, not the rows: with collapsed borders the table paints
+              them itself and they stay put while a row glides (D157). */}
+          <table className={cn("border-separate border-spacing-0 text-sm", layout !== "matrix" && "w-full")}>
             <thead>
-              <tr className="border-b bg-muted/40 text-left text-xs font-semibold text-muted-foreground">
+              <tr className="bg-muted/40 *:border-b text-left text-xs font-semibold text-muted-foreground">
                 <th scope="col" className="w-12 px-2 py-1.5 font-semibold">
                   Keep
                 </th>
@@ -238,7 +259,7 @@ export function BulkEditor({
             <tbody>
               {sections.kept.map(renderRow)}
               {sections.removed.length > 0 && (
-                <tr data-motion="removed-group" className={cn("bg-muted/40", !hideRemoved && "border-b")}>
+                <tr data-motion="removed-group" className={cn("bg-muted/40", !hideRemoved && "*:border-b")}>
                   <td colSpan={layout === "matrix" ? 2 + view.columns.length : 3} className="px-2 py-0.5">
                     <button
                       type="button"
@@ -267,8 +288,8 @@ export function BulkEditor({
       <p className="text-xs text-muted-foreground">
         Keep changes a track in every episode that has it; a cell changes it in one{" "}
         {season ? "episode" : "season"} only. Changes become each episode&apos;s own, as in its track table, and
-        are written with the next remux. Open a row to set Default or Original the same way; Default on one track
-        clears it on the other tracks of its kind in that episode.
+        are written with the next remux. Open a row to set the language of its tracks, or Default, Original or Enabled
+        the same way; Default on one track clears it on the other tracks of its kind in that episode.
       </p>
     </div>
   );
@@ -342,7 +363,7 @@ function BulkRowView({
     .join(" · ");
   const removed = row.tracks - row.kept;
   return (
-    <tr data-motion={`row:${row.key}`} className="border-b last:border-b-0">
+    <tr data-motion={`row:${row.key}`} className="*:border-b last:*:border-b-0">
       <td className="px-2 py-1.5 align-middle">
         <button
           type="button"
@@ -365,8 +386,8 @@ function BulkRowView({
             <button
               type="button"
               aria-expanded={open}
-              aria-label={`Flags of ${title}`}
-              title={open ? "Hide Default and Original" : "Show Default and Original"}
+              aria-label={`Language and flags of ${title}`}
+              title={open ? "Hide the language and the flags" : "Show the language and the flags"}
               onClick={onToggle}
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -498,6 +519,66 @@ function EmptyCell({
   );
 }
 
+/**
+ * The language of an opened row (D157): a code for all its tracks in every episode. Enter sets it,
+ * Esc puts back the row's own; empty returns each track to the language in its file.
+ */
+function BulkLanguageRowView({
+  row,
+  columns,
+  layout,
+  onSet,
+}: {
+  row: BulkRow;
+  columns: BulkColumn[];
+  layout: BulkLayout;
+  onSet: (typed: string) => void;
+}) {
+  const title = rowTitle(row);
+  const own = row.language ?? "";
+  const [typed, setTyped] = useState(own);
+  const changed = typed.trim() !== own;
+  const key = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && changed) {
+      event.preventDefault();
+      onSet(typed);
+    } else if (event.key === "Escape" && changed) {
+      event.stopPropagation();
+      setTyped(own);
+    }
+  };
+  return (
+    <tr data-motion={`language:${row.key}`} className="bg-muted/20 *:border-b last:*:border-b-0">
+      <td className="px-2 py-1 align-middle" />
+      <td className="py-1 pr-2 pl-8 align-middle text-xs text-muted-foreground">Language</td>
+      <td colSpan={layout === "matrix" ? columns.length : 1} className="px-2 py-1 align-middle">
+        <span className="flex items-center gap-2">
+          <input
+            type="text"
+            spellCheck={false}
+            maxLength={35}
+            aria-label={`Language of ${title} in every episode`}
+            title="A code such as no, de or pt-BR for every track of this row. Empty: each track's language in its file"
+            placeholder="e.g. no"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            onKeyDown={key}
+            className="h-6 w-24 rounded-md border bg-background px-1.5 font-mono text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <button
+            type="button"
+            disabled={!changed}
+            onClick={() => onSet(typed)}
+            className="h-6 rounded-md border px-2 text-xs hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+          >
+            Set
+          </button>
+        </span>
+      </td>
+    </tr>
+  );
+}
+
 /** One flag of an opened row: a button for every episode, then a cell per episode or season. */
 function BulkFlagRowView({
   row,
@@ -520,7 +601,7 @@ function BulkFlagRowView({
   const label = `${state === "on" ? "Clear" : "Set"} ${flag} on ${title} in every episode that has it`;
   const Icon = state === "on" ? Check : state === "partly" ? Minus : null;
   return (
-    <tr data-motion={`flag:${row.key}:${flagRow.flag}`} className="border-b bg-muted/20 last:border-b-0">
+    <tr data-motion={`flag:${row.key}:${flagRow.flag}`} className="bg-muted/20 *:border-b last:*:border-b-0">
       <td className="px-2 py-1 align-middle">
         <button
           type="button"

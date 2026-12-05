@@ -1,11 +1,13 @@
 /**
  * The bulk editor of a season or series (D128): which tracks its episodes share, where each one
  * is, and what a click on a row or a cell changes. A track is "the same" in two episodes when
- * kind, language in the file (with region: en-GB is not en-US) and, for subtitles, the kind Muxo
- * takes it for (Full, Forced, SDH, Commentary) match; for audio whether it is commentary. Codec and
- * name do not count, they only describe the row. Whether a track is kept the proposal says, so the
- * matrix shows the rules' removals as well as the user's. An opened row also shows the flags
- * Default and Original of its tracks and sets them the same way (D128 addendum).
+ * kind, language as the proposal has it (with region: en-GB is not en-US; D157: a language the user
+ * set moves the track to that row) and, for subtitles, the kind Muxo takes it for (Full, Forced,
+ * SDH, Commentary) match; for audio whether it is commentary. Codec and name do not count, they
+ * only describe the row. Whether a track is kept the proposal says, so the matrix shows the rules'
+ * removals as well as the user's. An opened row also shows the flags Default, Original and Enabled
+ * of its tracks and sets them the same way (D128 addendum, D157), and sets the language of all its
+ * tracks (D157).
  */
 import type {
   LibraryFile_Serialize,
@@ -26,11 +28,15 @@ export type BulkSort = SubtitleKind | "commentary" | null;
  * The flags the bulk editor sets. Forced, SDH and Commentary are not among them: they say what a
  * track is and so which row it stands in.
  */
-export type BulkFlag = "default" | "original";
+export type BulkFlag = "default" | "original" | "enabled";
 
-export const BULK_FLAGS: readonly BulkFlag[] = ["default", "original"];
+export const BULK_FLAGS: readonly BulkFlag[] = ["default", "original", "enabled"];
 
-export const BULK_FLAG_TITLES: Record<BulkFlag, string> = { default: "Default", original: "Original" };
+export const BULK_FLAG_TITLES: Record<BulkFlag, string> = {
+  default: "Default",
+  original: "Original",
+  enabled: "Enabled",
+};
 
 /** A flag of one track as the proposal has it. */
 export type BulkFlagValue = { on: boolean; manual: boolean };
@@ -39,7 +45,7 @@ export type BulkFlagValue = { on: boolean; manual: boolean };
 export type BulkTrack = {
   id: number;
   kind: TrackKind;
-  /** Canonical language in the file; `null` for none. */
+  /** Canonical language as the proposal has it (the user's, else the file's); `null` for none. */
   language: string | null;
   sort: BulkSort;
   codec: string;
@@ -74,7 +80,7 @@ export type BulkMember = { path: string; track: BulkTrack };
 /**
  * A flag of a row in one column. It counts places: for Default an episode, because a player takes
  * one default track per kind and setting it on a second track there clears the first; for
- * Original a track.
+ * Original and Enabled a track.
  */
 export type BulkFlagCell = {
   places: number;
@@ -113,7 +119,7 @@ export type BulkRow = {
   tracks: number;
   kept: number;
   members: BulkMember[];
-  /** Default and Original; empty for a fixed row. */
+  /** Default, Original and Enabled; empty for a fixed row. */
   flags: BulkFlagRow[];
 };
 
@@ -159,7 +165,7 @@ export function bulkTracks(
       {
         id: track.id,
         kind: track.kind,
-        language: proposal.language.inFile,
+        language: proposal.language.value,
         sort,
         codec: proposal.codec,
         name: track.name,
@@ -168,6 +174,7 @@ export function bulkTracks(
         flags: {
           default: { on: proposal.default.value, manual: proposal.default.manual },
           original: { on: proposal.original.value, manual: proposal.original.manual },
+          enabled: { on: proposal.enabled.value, manual: proposal.enabled.manual },
         },
       },
     ];
@@ -432,6 +439,31 @@ function safeStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/** One language set for the backend; `null` returns the track to the language in its file. */
+export type LanguageEdit = { path: string; trackId: number; language: string | null };
+
+/**
+ * The language `typed` for every track of `row` (D157); empty or blank returns each to the
+ * language in its file. Only tracks whose language changes are sent. The backend checks the code.
+ */
+export function languageEdits(row: BulkRow, typed: string): LanguageEdit[] {
+  if (row.fixed) return [];
+  const language = typed.trim() === "" ? null : typed.trim();
+  return row.members
+    .filter((m) => language === null || m.track.language !== language)
+    .map((m) => ({ path: m.path, trackId: m.track.id, language }));
+}
+
+/** "Set the language of Audio · NB to no in 7 episodes": the toast after setting it. */
+export function languageEditsText(row: BulkRow, edits: readonly LanguageEdit[]): string {
+  const episodes = new Set(edits.map((e) => e.path)).size;
+  const where = `${episodes} ${episodes === 1 ? "episode" : "episodes"}`;
+  const language = edits[0]?.language ?? null;
+  return language === null
+    ? `Return the language of ${rowTitle(row)} to the file's in ${where}`
+    : `Set the language of ${rowTitle(row)} to ${language} in ${where}`;
 }
 
 /** "Remove Subtitles · EN-GB · SDH in 22 episodes": the toast after a click and the button's tooltip. */

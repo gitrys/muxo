@@ -29,15 +29,66 @@ export function glide(shift: number): RowAnimation {
  * track stays dimmed). It also opens from the top with the duration and curve of `glide`, so its
  * lower edge moves exactly with the row below, which glides down by its height; the rows below
  * never pass over it (D99 addendum).
+ *
+ * Several new rows in a row open as one block (D157): the rows below glide by the whole block, so
+ * a row `from`–`to` of the way down the block stays hidden until the block's edge reaches it and
+ * is open once the edge has passed it (see `appearSpans`). The curve lies on the whole animation
+ * and the keyframes in between are linear, so the edge keeps pace with the row below.
  */
-export function appear(): RowAnimation[] {
+export function appear(from = 0, to = 1): RowAnimation[] {
+  const hidden = "inset(0 0 100% 0)";
+  const shown = "inset(0)";
+  const opening: Keyframe[] =
+    from <= 0 && to >= 1
+      ? [{ clipPath: hidden }, { clipPath: shown }]
+      : [
+          { clipPath: hidden, offset: 0 },
+          ...(from > 0 ? [{ clipPath: hidden, offset: from }] : []),
+          { clipPath: shown, offset: Math.min(to, 1) },
+          ...(to < 1 ? [{ clipPath: shown, offset: 1 }] : []),
+        ];
   return [
     { keyframes: [{ opacity: 0, offset: 0 }], options: { duration: FADE_MS, easing: EASING } },
-    {
-      keyframes: [{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0)" }],
-      options: { duration: MOVE_MS, easing: EASING },
-    },
+    { keyframes: opening, options: { duration: MOVE_MS, easing: EASING } },
   ];
+}
+
+/** A row in page order after a change: where it is and whether it is new. */
+export interface PlacedRow {
+  key: string;
+  top: number;
+  height: number;
+  added: boolean;
+}
+
+/**
+ * For each new row, which part of its block it is, as `from` and `to` between 0 and 1: new rows
+ * that follow each other in `rows` (page order) open as one block (D157). A row alone is 0–1.
+ */
+export function appearSpans(rows: readonly PlacedRow[]): Map<string, { from: number; to: number }> {
+  const spans = new Map<string, { from: number; to: number }>();
+  let block: PlacedRow[] = [];
+  const close = () => {
+    const first = block[0];
+    const last = block[block.length - 1];
+    if (first === undefined || last === undefined) return;
+    const height = last.top + last.height - first.top;
+    for (const row of block) {
+      spans.set(
+        row.key,
+        height > 0
+          ? { from: (row.top - first.top) / height, to: (row.top + row.height - first.top) / height }
+          : { from: 0, to: 1 },
+      );
+    }
+    block = [];
+  };
+  for (const row of rows) {
+    if (row.added) block.push(row);
+    else close();
+  }
+  close();
+  return spans;
 }
 
 /** Shifts smaller than this (sub-pixel rounding) do not move. */

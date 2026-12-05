@@ -1,5 +1,14 @@
 import { Component, type ReactNode } from "react";
-import { appear, glide, motionRows, rowShifts, rowTops, systemReducesMotion, type RowTops } from "@/lib/row-motion";
+import {
+  appear,
+  appearSpans,
+  glide,
+  motionRows,
+  rowShifts,
+  rowTops,
+  systemReducesMotion,
+  type RowTops,
+} from "@/lib/row-motion";
 
 interface RowMotionProps {
   /** The setting "Animate changes" (D99); the system's "reduce motion" switches it off as well. */
@@ -9,7 +18,7 @@ interface RowMotionProps {
 
 /**
  * Lets the rows inside (elements with `data-motion`) glide to their new place after a change and
- * fades and opens new rows (D99), the FLIP way: where each row was is read just before React changes the
+ * fades and opens new rows (D99; new rows in a row as one block, D157), the FLIP way: where each row was is read just before React changes the
  * page, where it is just after; each row starts where it was and glides to where it is.
  *
  * A class because only `getSnapshotBeforeUpdate` reads the page before the change; an effect
@@ -42,10 +51,18 @@ export class RowMotion extends Component<RowMotionProps> {
       const { keyframes, options } = glide(shift);
       this.running.push(row.animate(keyframes, options));
     }
+    const fresh = new Set(added);
+    const spans = appearSpans(
+      [...rows].map(([key, row]) => {
+        const box = row.getBoundingClientRect();
+        return { key, top: box.top, height: box.height, added: fresh.has(key) };
+      }),
+    );
     for (const key of added) {
       const row = rows.get(key);
-      if (!row) continue;
-      for (const { keyframes, options } of appear()) this.running.push(row.animate(keyframes, options));
+      const span = spans.get(key);
+      if (!row || !span) continue;
+      for (const { keyframes, options } of appear(span.from, span.to)) this.running.push(row.animate(keyframes, options));
     }
   }
 

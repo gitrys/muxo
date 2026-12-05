@@ -13,6 +13,8 @@ import {
   holdOf,
   keepEdits,
   keepEditsText,
+  languageEdits,
+  languageEditsText,
   rowTitle,
 } from "./bulk-tracks";
 import { findGroup, type ShownGroup } from "./group-view";
@@ -38,7 +40,11 @@ function episode(season: number, ep: number): LibraryFile_Serialize {
 
 function track(id: number, kind: BulkTrack["kind"], language: string | null, rest: Partial<BulkTrack> = {}): BulkTrack {
   const sort = kind === "subtitles" ? "full" : null;
-  const flags = { default: { on: false, manual: false }, original: { on: false, manual: false } };
+  const flags = {
+    default: { on: false, manual: false },
+    original: { on: false, manual: false },
+    enabled: { on: true, manual: false },
+  };
   return { id, kind, language, sort, codec: "X", name: null, keep: true, manual: false, flags, ...rest };
 }
 
@@ -210,7 +216,11 @@ describe("keepEdits", () => {
 describe("flagEdits", () => {
   const on = (manual = false) => ({ on: true, manual });
   const off = { on: false, manual: false };
-  const flags = (dflt: { on: boolean; manual: boolean }, original = off) => ({ default: dflt, original });
+  const flags = (dflt: { on: boolean; manual: boolean }, original = off, enabled = on()) => ({
+    default: dflt,
+    original,
+    enabled,
+  });
   const ENGLISH = track(1, "audio", "en", { flags: flags(on()) });
   const GERMAN = (id: number, rest: Partial<BulkTrack> = {}) => track(id, "audio", "de", rest);
   /** German audio: off in E01 and E04 (which has two), set by the user in E02; E03 not analysed. */
@@ -226,10 +236,10 @@ describe("flagEdits", () => {
       return tracks === null || tracks === undefined ? null : tracks.map(change);
     });
 
-  it("shows Default per episode and Original per track under a row, none under video", () => {
+  it("shows Default per episode, Original and Enabled per track under a row, none under video", () => {
     const view = german();
     const de = row(view, "Audio · DE");
-    expect(de.flags.map((f) => f.flag)).toEqual(["default", "original"]);
+    expect(de.flags.map((f) => f.flag)).toEqual(["default", "original", "enabled"]);
     const dflt = de.flags[0];
     expect([dflt.places, dflt.on, dflt.onEpisodes]).toEqual([3, 1, 1]);
     expect(dflt.cells.map((c) => [c.places, c.on, c.manual, c.unknown])).toEqual([
@@ -272,6 +282,29 @@ describe("flagEdits", () => {
     ]);
   });
 
+  it("shows Enabled per track and sets it where it is off, or clears it everywhere (D157)", () => {
+    // E04 has two German tracks; the second is disabled.
+    const view = german((t) => (t.id === 10 ? { ...t, flags: flags(off, off, off) } : t));
+    const enabled = row(view, "Audio · DE").flags[2];
+    expect([enabled.places, enabled.on]).toEqual([4, 3]);
+    expect(enabled.cells.map((c) => [c.places, c.on])).toEqual([
+      [1, 1],
+      [1, 1],
+      [0, 0],
+      [2, 1],
+    ]);
+    const edits = flagEdits(row(view, "Audio · DE"), "enabled");
+    expect(edits).toEqual([{ path: "/tv/Show S09E04.mkv", trackId: 10, flag: "enabled", value: true }]);
+    expect(flagEditsText(row(view, "Audio · DE"), edits)).toBe("Set Enabled on Audio · DE in 1 episode");
+    const all = flagEdits(row(german(), "Audio · DE"), "enabled");
+    expect(all.map((e) => [e.trackId, e.value])).toEqual([
+      [9, false],
+      [9, false],
+      [9, false],
+      [10, false],
+    ]);
+  });
+
   it("changes one cell only, and nothing for video", () => {
     const view = german();
     expect(flagEdits(row(view, "Audio · DE"), "default", view.columns[3])).toEqual([
@@ -279,6 +312,42 @@ describe("flagEdits", () => {
     ]);
     expect(flagEdits(row(view, "Audio · DE"), "default", view.columns[2])).toEqual([]);
     expect(flagEdits(row(view, "Video"), "default")).toEqual([]);
+  });
+});
+
+describe("languageEdits (D157)", () => {
+  const NB = (id: number) => track(id, "audio", "nb");
+  const tracks: Record<string, BulkTrack[] | null> = {
+    "/tv/Show S09E01.mkv": [VIDEO, track(1, "audio", "no")],
+    "/tv/Show S09E02.mkv": [VIDEO, NB(1)],
+    "/tv/Show S09E03.mkv": null,
+    "/tv/Show S09E04.mkv": [VIDEO, NB(1), NB(2)],
+  };
+  const view = () =>
+    bulkView(bulkColumns(group("season:show:9")), (file) => tracks[file.path] ?? null);
+
+  it("sets the code typed on every track of the row", () => {
+    const nb = row(view(), "Audio · NB");
+    const edits = languageEdits(nb, " no ");
+    expect(edits).toEqual([
+      { path: "/tv/Show S09E02.mkv", trackId: 1, language: "no" },
+      { path: "/tv/Show S09E04.mkv", trackId: 1, language: "no" },
+      { path: "/tv/Show S09E04.mkv", trackId: 2, language: "no" },
+    ]);
+    expect(languageEditsText(nb, edits)).toBe("Set the language of Audio · NB to no in 2 episodes");
+  });
+
+  it("returns every track to its file's language when the field is empty, and skips video", () => {
+    const nb = row(view(), "Audio · NB");
+    const edits = languageEdits(nb, "  ");
+    expect(edits.map((e) => [e.trackId, e.language])).toEqual([
+      [1, null],
+      [1, null],
+      [2, null],
+    ]);
+    expect(languageEditsText(nb, edits)).toBe("Return the language of Audio · NB to the file's in 2 episodes");
+    expect(languageEdits(row(view(), "Video"), "no")).toEqual([]);
+    expect(languageEdits(row(view(), "Audio · NO"), "no")).toEqual([]);
   });
 });
 
@@ -335,7 +404,7 @@ describe("bulkTracks", () => {
     };
   }
 
-  it("takes the language in the file, the subtitle kind and commentary from the proposal", () => {
+  it("takes the proposed language, the subtitle kind, commentary and the flags from the proposal", () => {
     const tracks = bulkTracks(
       [
         { id: 1, kind: "audio", name: "Commentary" },
@@ -344,7 +413,7 @@ describe("bulkTracks", () => {
         { id: 4, kind: "audio", name: null },
       ],
       [
-        proposal(1, { commentary: same(true), default: { ...same(true), manual: true } }),
+        proposal(1, { commentary: same(true), default: { ...same(true), manual: true }, enabled: same(false) }),
         proposal(2, {
           subtitleKind: "sdh",
           keep: false,
@@ -356,9 +425,14 @@ describe("bulkTracks", () => {
     );
     expect(tracks.map((t) => [t.id, t.language, t.sort, t.keep, t.manual])).toEqual([
       [1, "en", "commentary", true, false],
-      [2, "en-GB", "sdh", false, true],
+      // The user set German: the track stands in the German row (D157), not with its file's en-GB.
+      [2, "de", "sdh", false, true],
       [3, "en", "full", true, false],
     ]);
-    expect(tracks[0].flags).toEqual({ default: { on: true, manual: true }, original: { on: false, manual: false } });
+    expect(tracks[0].flags).toEqual({
+      default: { on: true, manual: true },
+      original: { on: false, manual: false },
+      enabled: { on: false, manual: false },
+    });
   });
 });
