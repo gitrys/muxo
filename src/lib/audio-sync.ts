@@ -2,15 +2,19 @@ import {
   TEXT_SUBTITLE_CODECS,
   VIDEO_EXTENSIONS,
   type AlignResult_Serialize,
+  type AudioWish_Deserialize,
+  type Hear,
   type Job_Serialize,
   type MergeTarget,
   type NewFileFolder,
   type SpeechLane,
   type SpeechSide,
   type SpeechSource,
+  type Stretch,
   type Track_Serialize,
 } from "@/bindings";
 import { fileName } from "@/components/season-subtitles-dialog";
+import type { Span } from "@/lib/audio-view";
 import { languageLabel } from "@/lib/language-dialog";
 
 /**
@@ -403,6 +407,56 @@ export function writeBlocker(state: {
   if (state.offset === null) return "Enter the offset in whole milliseconds, e.g. -1250";
   if (state.target === "newFile" && state.folder === null) return "Choose the folder for the new file";
   return null;
+}
+
+/** Why ▶ Play is off (D146); `null` when it can play. */
+export function playBlocker(state: { measured: boolean; offset: number | null }): string | null {
+  if (!state.measured) return "Measure the offset first, then play both tracks together";
+  if (state.offset === null) return "Enter the offset in whole milliseconds, e.g. -1250";
+  return null;
+}
+
+/** Where ▶ Play starts (D146): at the line; with a mark, at its start when the line is outside it. */
+export function playFrom(cursorMs: number | null, mark: Span | null): number {
+  if (mark !== null && (cursorMs === null || cursorMs < mark.fromMs || cursorMs >= mark.toMs)) return mark.fromMs;
+  return cursorMs ?? 0;
+}
+
+/** The marked stretch as played: once, or again and again with Loop; none without a mark. */
+export function stretchOf(mark: Span | null, loop: boolean): Stretch | null {
+  if (mark === null || mark.toMs <= mark.fromMs) return null;
+  return { fromMs: mark.fromMs, toMs: mark.toMs, looped: loop };
+}
+
+/** The two tracks played (D146), as the measurement names them. */
+export type PlayLanes = { reference: { path: string; track: number }; other: { path: string; track: number } };
+/** What the tab sets of the sound: the offset, what is heard, the stretch. */
+export type PlaySound = { offsetMs: number; hear: Hear; stretch: Stretch | null };
+
+/** What is asked of the two mpv (D146): the sound, playing or not, and where to jump (`null`: stay). */
+export function wishOf(lanes: PlayLanes, sound: PlaySound, playing: boolean, atMs: number | null): AudioWish_Deserialize {
+  return {
+    referencePath: lanes.reference.path,
+    referenceTrackId: lanes.reference.track,
+    addPath: lanes.other.path,
+    addTrackId: lanes.other.track,
+    offsetMs: sound.offsetMs,
+    hear: sound.hear,
+    stretch: sound.stretch,
+    playing,
+    atMs,
+  };
+}
+
+/** Whether `wish` already asks for `sound`, so a change in the tab need not be sent again. */
+export function sameSound(wish: AudioWish_Deserialize, sound: PlaySound): boolean {
+  const asked = wish.stretch ?? null;
+  const wanted = sound.stretch;
+  const sameStretch =
+    asked === null || wanted === null
+      ? asked === wanted
+      : asked.fromMs === wanted.fromMs && asked.toMs === wanted.toMs && asked.looped === wanted.looped;
+  return wish.offsetMs === sound.offsetMs && wish.hear === sound.hear && sameStretch;
 }
 
 /** A field as the request sends it: empty means the track keeps its own value. */

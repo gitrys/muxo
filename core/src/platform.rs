@@ -406,8 +406,9 @@ fn mpv_exchange<S: std::io::Read + std::io::Write>(
     }
 }
 
+/// Opens a connection to the mpv listening at `ipc`; `Ok(None)`: nobody listens there.
 #[cfg(windows)]
-fn mpv_connect(ipc: &Path) -> Result<Option<std::fs::File>, AppError> {
+pub(crate) fn mpv_connect(ipc: &Path) -> Result<Option<std::fs::File>, AppError> {
     match std::fs::OpenOptions::new().read(true).write(true).open(ipc) {
         Ok(pipe) => Ok(Some(pipe)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -417,8 +418,9 @@ fn mpv_connect(ipc: &Path) -> Result<Option<std::fs::File>, AppError> {
     }
 }
 
+/// Opens a connection to the mpv listening at `ipc`; `Ok(None)`: nobody listens there.
 #[cfg(not(windows))]
-fn mpv_connect(ipc: &Path) -> Result<Option<std::os::unix::net::UnixStream>, AppError> {
+pub(crate) fn mpv_connect(ipc: &Path) -> Result<Option<std::os::unix::net::UnixStream>, AppError> {
     use std::io::ErrorKind;
     match std::os::unix::net::UnixStream::connect(ipc) {
         Ok(socket) => Ok(Some(socket)),

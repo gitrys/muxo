@@ -1680,6 +1680,8 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Folgen für die Bedienung:** Über dem Bild blendet mpv seine Leiste ein (Suchleiste, Play/Pause, Zeit, Lautstärke, Spuren); ein Rechtsklick öffnet mpvs Menü, ein Doppelklick schaltet nur die Eigenschaft `fullscreen` (siehe oben). Das Mausrad über dem Bild geht an mpv, nicht an Muxos Seite.
   - **Später:** eine eigene Steuerleiste in Muxo (Mockup „MpvBar“), auf Wunsch des Nutzers. Sie braucht eine dauerhafte IPC-Verbindung, die Zeit, Pause und Länge beobachtet; dann schaltet Muxo mpvs Leiste ab (`--osc=no`) oder lässt das Fenster deaktiviert.
   - **Test:** kein automatischer Test: er bräuchte ein echtes Fenster von Muxo als Elternfenster für mpv. Geprüft mit dem Testfenster oben; der Schritt in der App steht in `docs/e2e-pending.md`.
+- **Nachtrag 2026-12-05 (D146): auch in Audio sync.** Der Platz für mpv (`MpvEditorArea`, jetzt mit eigenem Platzhaltertext je Tab) steht auch oben rechts im Tab „Audio sync“. Es gibt weiter nur ein Kind-Fenster und ein sichtbares mpv: Edit Subtitles und Audio sync teilen es, wer es zuletzt startet, hat es (`Shown.audio_sync`). Der Schalter heißt deshalb „Show mpv inside Muxo“ (bisher „Show mpv in the editor“), Einstellung und Commands (`mpv_in_editor`) bleiben, gespeicherte Werte gelten weiter. Nur ein Tab ist sichtbar, also misst immer nur ein Platz.
+  - Die dauerhafte IPC-Verbindung, die die eigene Steuerleiste braucht (siehe „Später“), gibt es jetzt: `core/src/mpv_link.rs` (D146).
 
 ## D110 – Seite „About“ mit TMDB-Logo (Veröffentlichung)
 
@@ -2277,5 +2279,37 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 **Umsetzung:** `src/lib/audio-view.ts` (`shiftRange`, `markOf`, `lineAt`, `rowAt`; `dragOffset` entfällt), `src/lib/audio-sync.ts` (`speechSummary`), `waveform-dock.tsx`, `file-slot.tsx`, `audio-sync-tab.tsx`, `core/src/settings.rs`, Commands `speech_from_open`/`set_speech_from_open`.
 
 **Tests:** `audio-view.test.ts` (Shift-Bereich, Markierung geordnet und begrenzt, Zeile unter einem Zeitpunkt, Zeile unter der Maus), `audio-sync.test.ts` (Zusammenfassung), `core/tests/settings.rs` (zu bis zum Aufklappen, nach Neustart erhalten, gespeicherter Wert ohne eine Seite). Zeichnen und Bedienen nur im e2e-Eintrag.
+
+---
+
+## D146 – Audio Sync: Anhören mit zwei mpv im Takt, Video im Tab (Wunsch des Nutzers, Plan 4b)
+
+**Kontext:** Plan 4b aus D145: Video oben rechts wie in Edit Subtitles, ▶ Play ab dem Strich oder nur die Markierung, Loop, „Hear: Reference | Track to add | Both“, der Strich folgt der Wiedergabe. „Both“ soll zeigen, ob der Versatz stimmt: Bei gleicher Sprache klingen beide Spuren im Takt wie eine, schon wenige Millisekunden daneben hört man ein Echo.
+
+**Entscheidung: zwei mpv statt einem, das mischt.**
+- **Ein mpv mischt nicht lückenlos** `[gemessen]`: Lädt es die zweite Datei verschoben dazu (`--external-file`, `lavfi-complex` mit `amix`), fehlt die verzögerte Spur nach jedem Sprung und jedem Loop-Durchlauf so lange, wie der Versatz groß ist (bei „Home for Christmas“ 6 s). Umgehungen über Zeitstempel scheiterten; wer „Both“ verlässt, müsste die Datei neu laden.
+- **A (sichtbar)** spielt die Referenz mit Bild und ihrer Tonspur, **B (unsichtbar, `--vid=no --force-window=no`)** nur die Tonspur von Track to add. „Hear“ schaltet nur `mute` an A oder B; alle drei Fälle laufen gleich.
+- **Muxo hält sie im Takt** über je eine dauerhafte IPC-Verbindung (`core/src/mpv_link.rs`: ein Faden schreibt und liest, Antwort mit Request-ID und 3 s Zeitgrenze, Ereignisse abgeschaltet; synchrone Named Pipes unter Windows lassen Schreiben und Lesen nicht gleichzeitig zu). Jeder Sprung (`AudioPair::jump`): beide gemeinsam anhalten (zwei Fäden hinter einer `Barrier`) → A springt nach `at`, B nach `at − Versatz` → warten, bis beide `seeking == false` melden (höchstens 2 s) → gemeinsam starten. Liegt B vor seinem Anfang, wartet es bei 0 und startet, wenn seine Zeit kommt (Beobachter-Takt 5 ms).
+- **Versatz wie `mkvmerge --sync`:** positiv verzögert Track to add, also B = A − Versatz.
+- **Loop selbst gesteuert:** Am Ende der Markierung springt Muxo beide zurück (wie oben); ohne Loop halten beide dort an. mpvs eigenes `ab-loop` je Prozess driftet je Durchlauf auseinander.
+- **mpvs genauer Sprung trifft nicht immer** `[gemessen, ao=pcm und Kreuzkorrelation]`: Ein Sprung mitten in einen AC-3-Rahmen kann ihn überspringen und bis zu 48 ms zu spät beginnen; mit Bild beginnt der Ton erst am nächsten Bild (30,016 → 30,04 bei 25 fps). Deshalb starten A und B mit `--hr-seek-demuxer-offset=0.2`, und hat A ein Bild, springt B danach an die Stelle, an der A wirklich steht (`time-pos` nach dem Sprung).
+- **Zeichen „bereit“ ist nur `seeking == false`:** Angehalten nach einem Sprung melden `audio-pts` (und ohne Bild `time-pos`) das Ziel minus den Tonpuffer (≈ 0,19 s).
+- **B lädt die mpv-Konfiguration des Nutzers wie A**, damit beide auf demselben Gerät mit denselben Einstellungen spielen; nur Bild, Untertitel, Fenster und Tasten sind abgeschaltet. Das Abspieltempo aus den Einstellungen gilt hier nicht.
+- **Ein A für beide Tabs:** Muxo hat ein gesteuertes, sichtbares mpv (`CueMpv`). `Shown.audio_sync` sagt, wer es gestartet hat; übernimmt der Editor, startet A neu und B endet. Eingehängt wie in D109 (Nachtrag dort); der Schalter heißt jetzt „Show mpv inside Muxo“.
+- **B endet**, wenn A weg ist (Fenster geschlossen, vom Editor übernommen, eingehängt und der Haken aus), beim Schließen von Muxo (`CloseRequested`) und vor dem Start eines neuen Paars. Ein Beobachterfaden („audio-sync-mpv“) ruft `tick()` alle 5 ms (angehalten 50 ms) und meldet `AudioPlayChanged { positionMs, playing, closed }` höchstens alle 100 ms und bei jedem Wechsel von Play/Pause. Pause oder Play in mpvs eigenem Fenster folgt B.
+- **Oberfläche:** Video oben rechts, „Offset over time“ niedriger darunter (160 px). Zweite Zeile der Leiste: „Hear“ unter „Speech“, Loop und ▶ Play/❚❚ Pause unter dem Versatz. Vor einer Messung und bei ungültigem Versatz gesperrt, mit Grund. Play beginnt am Strich, mit Markierung an ihrem Anfang, wenn der Strich außerhalb liegt (`playFrom`). Ein Klick oder eine neue Markierung springt dorthin, während die beiden offen sind; Versatz (Feld, ±, Shift), Hear und Loop wirken sofort. Immer nur ein Wunsch unterwegs, von späteren gilt nur der neueste, ein angefragter Sprung bleibt dabei erhalten. Der Strich folgt dem Ereignis; läuft er aus der Ansicht, blättert sie mit (`followCursor`), eine weggeschobene Ansicht bleibt. Tab verlassen oder andere Dateien wählen hält beide an. Keine neuen Tastenkürzel.
+- **„Replace source“ bei offenem A** geht: mpv öffnet Dateien so, dass Umbenennen und Überschreiben unter Windows gelingen `[geprüft mit echtem mpv]`.
+
+**Messwerte** (`cargo test -p muxo-core --test audio_play -- --nocapture --test-threads=1`, Debug-Build, ohne Ton): nach Sprüngen (auch mitten in einen Rahmen und zwischen zwei Bilder) und nach neuem Versatz 0,0–0,1 ms auseinander; B nach Wartezeit 3,3 ms; je Loop-Durchlauf 0,0 ms, Stillstand beim Zurückspringen 50–61 ms. Vorab mit Python-Skripten und WASAPI: „anhalten, springen, gemeinsam starten“ 0 ms, Springen ohne Anhalten 10–47 ms, Start von B 28–43 ms, B braucht ≈ 54 MB. Hörtest des Nutzers mit zwei deutschen Spuren und 6,011 s: „wirklich perfekt“.
+
+**Bekannt / später:**
+- Der Stillstand im Loop (≈ 50 ms je Durchlauf) ist noch nicht angehört; stört er, wird das ein eigenes Thema.
+- Stürzt Muxo ab, bleibt B angehalten und stumm im Hintergrund, bis man es beendet oder sich abmeldet; ohne `unsafe` (Job Object) nicht zu verhindern. Ein neues B nutzt einen anderen Kanalnamen (Prozess-ID).
+- Läuft Track to add mit anderem Tempo (`verdict: tempo`), verschiebt „Hear“ nur um den Versatz; Strecken kommt mit Plan 5.
+- Linux nur als eigenes Fenster, der Takt dort nicht gemessen (e2e-Eintrag).
+
+**Umsetzung:** `core/src/mpv_link.rs` (neu), `core/src/audio_play.rs` (neu: `AudioPair`, `AudioWish`, `Hear`, `Stretch`, `add_args`, `SEEK_MARGIN_ARG`), `core/src/preview.rs` (`Shown.audio_sync`, `audio_sync_args`, `close` öffentlich), `core/src/platform.rs` (`mpv_connect` crate-weit), `src-tauri/src/lib.rs` (`AudioMpv`, Command `audio_sync_play`, Beobachterfaden, Ereignis `AudioPlayChanged`, Ende beim Schließen), `src/lib/audio-sync.ts` (`playBlocker`, `playFrom`, `stretchOf`, `wishOf`, `sameSound`), `src/lib/audio-view.ts` (`Marking`, `followCursor`), `waveform-dock.tsx` (Markierung kommt vom Tab, Hear/Loop/Play), `audio-sync-tab.tsx`, `mpv-editor-area.tsx`, `tools-settings.tsx`.
+
+**Tests:** `core/tests/audio_play.rs` (echtes mpv ohne Bild und Ton mit `speech-reference.mkv`/`speech-dub.mkv`: Sprünge mit positivem und negativem Versatz, neuer Versatz beim Spielen, Sprünge in einen Rahmen und zwischen Bilder als Regressionstest der Sprung-Korrektur, wartendes B, drei Loop-Durchläufe, einmal gespielte Markierung hält an, Pause/Play in mpvs Fenster), Unit-Tests in `mpv_link.rs` (Antwort hinter Ereignissen, Ablehnung gegen Verbindungsende) und `audio_play.rs` (Ziel und Wartezeit von B, Loop-Entscheidung, Taktprüfung, Argumente), `core/tests/mpv_ipc.rs` (der Editor übernimmt ein A von Audio sync nicht), `preview.rs` (Argumente von A), `audio-sync.test.ts`, `audio-view.test.ts`. Hören, Einhängen und Linux im e2e-Eintrag.
 
 ---

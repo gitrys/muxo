@@ -273,6 +273,27 @@ export function markOf(aMs: number, bMs: number, durationMs: number): Span {
   return { fromMs: Math.min(a, b), toMs: Math.max(a, b) };
 }
 
+/**
+ * What the mouse set in the waves (D145): a marked stretch and the line where playing starts, both
+ * on the reference's time. While the two mpv play, the line follows them (D146).
+ */
+export type Marking = { mark: Span | null; cursorMs: number | null };
+export const NOTHING_MARKED: Marking = { mark: null, cursorMs: null };
+
+/** How far into the view the line stands once the view followed it, as a share of its span. */
+const FOLLOW_LEAD = 0.05;
+
+/**
+ * The view that keeps the playing line in sight (D146): when the line runs out of `view` (it was
+ * inside, or nowhere yet), the view turns to it; `null` when it stays. A line the user scrolled
+ * away from is left alone, so one can look around while it plays.
+ */
+export function followCursor(view: View, beforeMs: number | null, nowMs: number, durationMs: number): View | null {
+  const inside = (ms: number) => ms >= view.fromMs && ms <= view.fromMs + view.spanMs;
+  if (inside(nowMs) || (beforeMs !== null && !inside(beforeMs))) return null;
+  return clampView({ fromMs: nowMs - view.spanMs * FOLLOW_LEAD, spanMs: view.spanMs }, durationMs);
+}
+
 /** "12:31.200", or "1:02:31.200" past an hour. */
 export function formatClock(ms: number): string {
   const total = Math.max(0, Math.round(ms));

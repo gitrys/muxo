@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod audio_align;
 pub mod audio_merge;
+pub mod audio_play;
 pub mod coalesce;
 pub mod crash_log;
 pub mod db;
@@ -20,6 +21,7 @@ pub mod language;
 pub mod library;
 pub mod logging;
 pub mod mkvmerge;
+pub mod mpv_link;
 pub mod output_name;
 pub mod platform;
 pub mod power;

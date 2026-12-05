@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
-import { commands, type OnsetCurve, type SpeechSide } from "@/bindings";
+import { LoaderCircle, Pause, Play } from "lucide-react";
+import { commands, type Hear, type OnsetCurve, type SpeechSide } from "@/bindings";
 import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import { formatOffset } from "@/lib/audio-sync";
@@ -44,6 +44,7 @@ import {
   zoomAround,
   type Line,
   type Load,
+  type Marking,
   type Span,
   type SpeechMode,
   type View,
@@ -61,6 +62,21 @@ export type DockSpeech = { side: SpeechSide; label: string; lines: readonly Line
  * whose decoded tracks are drawn.
  */
 export type DockLanes = { reference: Lane; other: Lane; seq: number; speech: readonly DockSpeech[] };
+/** ▶ Play, Loop and what is heard (D146); the tab sends them to the two mpv. */
+export type DockPlayer = {
+  hear: Hear;
+  loop: boolean;
+  playing: boolean;
+  /** The two mpv are being started: the button waits. */
+  starting: boolean;
+  /** Why playing is off; `null` when it can play. */
+  off: string | null;
+  /** What went wrong the last time something was sent to them. */
+  error: string | null;
+  onHear: (hear: Hear) => void;
+  onLoop: (loop: boolean) => void;
+  onPlay: () => void;
+};
 
 /**
  * Peaks of a stretch of a lane, drawn by their own time so stale ones still sit right; with its
@@ -78,11 +94,6 @@ type Shape = "envelope" | "peaks";
 type Fill = "filled" | "outline";
 /** Onsets of a stretch of a lane, in its own time. */
 type DrawnOnsets = { lane: string; curve: OnsetCurve };
-/**
- * What the mouse set in the waves (D145): a marked stretch and the line where playing starts, both
- * on the reference's time. Played from in plan 4b; until then they only show.
- */
-type Marking = { mark: Span | null; cursorMs: number | null };
 
 /**
  * The canvas: rows of subtitle lines of the reference at the top, then its onsets; onsets of the
@@ -109,7 +120,6 @@ const MARK_MIN_PX = 4;
 const MARKED = 0.18;
 
 const NO_SPEECH: readonly DockSpeech[] = [];
-const NOTHING_MARKED: Marking = { mark: null, cursorMs: null };
 
 /** How high the canvas is with `rows` rows of subtitle lines. */
 function canvasHeight(rows: number): number {
@@ -556,8 +566,9 @@ function Slider({
  * other on the reference's time, the second one moved by `offsetMs`, each scaled to its own
  * loudest sample and with its own opacity; their onsets as marks at the top and the bottom.
  * Dragging marks a stretch, a click sets the line where playing starts (D145); "Shift" and the ±
- * buttons move the track to add like typing the offset. The wheel looks around, Ctrl+wheel zooms
- * around the mouse. Before a measurement it holds its place with a note.
+ * buttons move the track to add like typing the offset. ▶ Play plays both from the line, a marked
+ * stretch once or looped, and the line follows them (D146). The wheel looks around, Ctrl+wheel
+ * zooms around the mouse. Before a measurement it holds its place with a note.
  */
 export function WaveformDock({
   lanes,
@@ -565,8 +576,11 @@ export function WaveformDock({
   offsetMs,
   measuredMs,
   disabled,
+  marking,
+  player,
   onView,
   onOffset,
+  onMarking,
   onRemeasure,
 }: {
   lanes: DockLanes | null;
@@ -577,8 +591,12 @@ export function WaveformDock({
   measuredMs: number | null;
   /** Moving the track is off (while it is written). */
   disabled: boolean;
+  /** What the mouse set, for this measurement (the tab keeps it, as it plays from it). */
+  marking: Marking;
+  player: DockPlayer;
   onView: (view: View) => void;
   onOffset: (offsetMs: number) => void;
+  onMarking: (marking: Marking) => void;
   /** Measures again, when the decoded tracks are gone; `null` while that is not possible. */
   onRemeasure: (() => void) | null;
 }) {
@@ -593,17 +611,14 @@ export function WaveformDock({
   const look = { percent, referenceAlpha, otherAlpha, shape, fill, speech };
   const noSpeech = lanes === null || lanes.speech.length === 0;
 
-  // What the mouse set, for the measurement it was set in: a new one starts unmarked.
-  const [markingOf, setMarkingOf] = useState<(Marking & { seq: number }) | null>(null);
-  const marking = lanes !== null && markingOf?.seq === lanes.seq ? markingOf : NOTHING_MARKED;
-
   const durationMs = lanes?.reference.durationMs ?? 0;
   const ready = lanes !== null && view !== null;
   const off = !ready;
   const shift = ready ? shiftRange(measuredMs ?? offsetMs, view.spanMs) : { min: 0, max: 0 };
 
   // Two rows once there is room (D145): Height over Zoom, Position over Shift, the two opacities,
-  // the two ways of drawing, Speech, and the offset; narrower, they wrap as one row.
+  // the two ways of drawing, Speech over Hear, and the offset over Loop and Play (D146); narrower,
+  // they wrap as one row.
   const controls = (loading: boolean) => (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 @min-[76rem]:grid @min-[76rem]:grid-cols-[auto_minmax(6rem,1fr)_auto_auto_auto_auto] @min-[76rem]:gap-x-3">
       <Slider
@@ -741,6 +756,51 @@ export function WaveformDock({
           onChange={setFill}
         />
       </span>
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="w-12">Hear</span>
+        <SegmentedControl<Hear>
+          label="What is heard"
+          value={player.hear}
+          disabled={off}
+          options={[
+            { value: "reference", label: "Reference" },
+            { value: "trackToAdd", label: "Track to add", title: "Moved by the offset" },
+            { value: "both", label: "Both", title: "Both together: in step, they sound as one" },
+          ]}
+          onChange={player.onHear}
+        />
+      </span>
+      <span className="ml-auto flex items-center gap-3 @min-[76rem]:justify-self-end">
+        <label
+          className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", marking.mark === null && "opacity-50")}
+          title={marking.mark === null ? "Mark a stretch in the waves to loop it" : "Play the marked stretch again and again"}
+        >
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={player.loop}
+            disabled={off || marking.mark === null}
+            onChange={(event) => player.onLoop(event.target.checked)}
+          />
+          Loop
+        </label>
+        <Button
+          size="sm"
+          className="w-24"
+          disabled={player.off !== null || player.starting}
+          title={player.off ?? undefined}
+          onClick={player.onPlay}
+        >
+          {player.starting ? (
+            <LoaderCircle className="animate-spin" aria-hidden />
+          ) : player.playing ? (
+            <Pause aria-hidden />
+          ) : (
+            <Play aria-hidden />
+          )}
+          {player.playing ? "Pause" : "Play"}
+        </Button>
+      </span>
     </div>
   );
 
@@ -754,7 +814,7 @@ export function WaveformDock({
           look={look}
           marking={marking}
           onView={onView}
-          onMarking={(next) => setMarkingOf({ ...next, seq: lanes.seq })}
+          onMarking={onMarking}
           onRemeasure={onRemeasure}
           controls={controls}
         />
@@ -768,6 +828,11 @@ export function WaveformDock({
           </div>
           {controls(false)}
         </>
+      )}
+      {player.error !== null && (
+        <p role="alert" className="text-xs text-destructive select-text">
+          {player.error}
+        </p>
       )}
     </section>
   );

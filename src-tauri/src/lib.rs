@@ -9,6 +9,7 @@ use std::time::Duration;
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::audio_align::{self, AlignKind, AlignParams};
 use muxo_core::audio_merge::{self, MergeKind, MergeRequest};
+use muxo_core::audio_play::{self, AudioPair, AudioWish};
 use muxo_core::coalesce::Coalescer;
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
@@ -23,6 +24,7 @@ use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot, TrackEdit,
 };
 use muxo_core::logging::{self, LogLevel};
+use muxo_core::mpv_link::MpvLink;
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
 use muxo_core::platform::PowerOffers;
 use muxo_core::power::{AfterJobs, Power, PowerState};
@@ -228,6 +230,16 @@ pub struct ServerStatusChanged(Vec<ServerStatus>);
 /// What the PC's power does, sent whenever it changes (D133).
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct PowerChanged(PowerState);
+
+/// Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
+/// and whether they play; `closed`: A is gone, and B was ended with it.
+#[derive(Debug, Clone, Serialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioPlayChanged {
+    position_ms: Option<u32>,
+    playing: bool,
+    closed: bool,
+}
 
 /// A file in the folder open in the sidebar changed (D57); the sidebar lists it again.
 #[derive(Debug, Clone, Serialize, Type, Event)]
@@ -1510,7 +1522,7 @@ async fn after_jobs_now(power: State<'_, SharedPower>) -> Result<PowerState, App
         .map_err(|e| AppError::Internal(format!("The action after the jobs failed: {e}.")))?
 }
 
-/// "Show mpv in the editor" (D109): the setting, and whether this system can (Windows).
+/// "Show mpv inside Muxo" (D109, D146): the setting, and whether this system can (Windows).
 #[derive(Debug, Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 struct MpvInEditor {
@@ -1528,7 +1540,7 @@ fn mpv_in_editor(settings: State<'_, SharedSettings>) -> Result<MpvInEditor, App
     })
 }
 
-/// Saves "Show mpv in the editor" (D109). Switched off, an mpv drawn into the editor closes and
+/// Saves "Show mpv inside Muxo" (D109). Switched off, an mpv drawn into Muxo closes and
 /// its window goes; the next mpv opens as a window of its own. A sync command: the child window
 /// belongs to the main thread, where it runs.
 #[tauri::command]
@@ -1716,6 +1728,247 @@ async fn mpv_position(cue_mpv: State<'_, CueMpv>) -> Result<Option<u32>, AppErro
     tauri::async_runtime::spawn_blocking(move || preview::position(&ipc))
         .await
         .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
+}
+
+/// How long Audio sync waits for a newly started A and B to open their channel and their file.
+const AUDIO_MPV_START: Duration = Duration::from_secs(10);
+
+/// Between two looks at Audio sync's mpv: often while they play (a loop's end, B's beginning),
+/// rarely while they stand still.
+const AUDIO_TICK_PLAYING: Duration = Duration::from_millis(5);
+const AUDIO_TICK_PAUSED: Duration = Duration::from_millis(50);
+
+/// At most this often the page is told where Audio sync's mpv are, while nothing else changed.
+const AUDIO_EVENT_EVERY: Duration = Duration::from_millis(100);
+
+/// What Audio sync's A and B were started with (D146); another file, track or window starts both
+/// anew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AudioFiles {
+    reference: String,
+    reference_track_id: u32,
+    add: String,
+    add_track_id: u32,
+    embed: Option<isize>,
+}
+
+/// Audio sync's two mpv while they are open (D146): what they were started with, the pair, and
+/// the flag that ends its watcher.
+struct AudioSession {
+    files: AudioFiles,
+    pair: Arc<Mutex<AudioPair>>,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct AudioMpv(Mutex<Option<AudioSession>>);
+
+impl AudioMpv {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<AudioSession>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The pair started with `files`, if it is still open.
+    fn pair_for(&self, files: &AudioFiles) -> Option<Arc<Mutex<AudioPair>>> {
+        self.lock()
+            .as_ref()
+            .filter(|s| s.files == *files && !s.stop.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|s| Arc::clone(&s.pair))
+    }
+
+    /// Ends the watcher and B (A is left to whoever shows it next).
+    fn end(&self) {
+        if let Some(session) = self.lock().take() {
+            session
+                .stop
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            lock_pair(&session.pair).quit_add();
+        }
+    }
+
+    /// Forgets the session whose watcher stopped with `stop`, not a newer one.
+    fn forget(&self, stop: &Arc<AtomicBool>) {
+        let mut session = self.lock();
+        if session.as_ref().is_some_and(|s| Arc::ptr_eq(&s.stop, stop)) {
+            *session = None;
+        }
+    }
+}
+
+fn lock_pair(pair: &Mutex<AudioPair>) -> std::sync::MutexGuard<'_, AudioPair> {
+    pair.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Plays Audio sync's reference and track to add as `wish` says (D146): A (the reference's picture
+/// and audio track, in Muxo's window if "Show mpv here" is on) and B (the track to add, without a
+/// window), kept in step. Started anew for other files, tracks or window; else adjusted, so the
+/// window stays. Their place and state come back as `AudioPlayChanged`.
+#[tauri::command]
+#[specta::specta]
+async fn audio_sync_play(
+    app: AppHandle,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    cue_mpv: State<'_, CueMpv>,
+    audio_mpv: State<'_, AudioMpv>,
+    wish: AudioWish,
+) -> Result<(), AppError> {
+    let (mpv, _) = tools.mpv().ok_or_else(|| {
+        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
+    })?;
+    let window = mpv_window(&app, &settings);
+    let files = AudioFiles {
+        reference: wish.reference_path.clone(),
+        reference_track_id: wish.reference_track_id,
+        add: wish.add_path.clone(),
+        add_track_id: wish.add_track_id,
+        embed: window.embed,
+    };
+    // An open pair whose A just went (the cue list took it over) fails once; then both start anew.
+    let mut reused = audio_mpv.pair_for(&files);
+    loop {
+        let fresh = reused.is_none();
+        let pair = match reused.take() {
+            Some(pair) => pair,
+            None => {
+                audio_mpv.end();
+                let (mpv, tools, ipc, start) = (
+                    mpv.clone(),
+                    Arc::clone(&tools),
+                    cue_mpv.ipc.clone(),
+                    wish.clone(),
+                );
+                let pair = tauri::async_runtime::spawn_blocking(move || {
+                    start_audio_pair(&mpv, &tools, &start, window, &ipc)
+                })
+                .await
+                .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
+                cue_mpv.set_shown(preview::Shown {
+                    video: PathBuf::from(&wish.reference_path),
+                    track_id: wish.reference_track_id,
+                    audio_id: Some(wish.reference_track_id),
+                    subtitle: None,
+                    embed: window.embed,
+                    audio_sync: true,
+                });
+                let_embedded_mpv_take_the_mouse(window.embed);
+                let pair = Arc::new(Mutex::new(pair));
+                let stop = Arc::new(AtomicBool::new(false));
+                watch_audio_pair(app.clone(), Arc::clone(&pair), Arc::clone(&stop));
+                *audio_mpv.lock() = Some(AudioSession {
+                    files: files.clone(),
+                    pair: Arc::clone(&pair),
+                    stop,
+                });
+                pair
+            }
+        };
+        let apply = wish.clone();
+        let applied = tauri::async_runtime::spawn_blocking(move || lock_pair(&pair).apply(&apply))
+            .await
+            .map_err(|e| AppError::Internal(format!("mpv could not be told: {e}.")))?;
+        match applied {
+            Err(e) if !fresh => {
+                log::info!("Audio sync's mpv did not answer ({e}); both start anew");
+                audio_mpv.end();
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Starts A and B for `wish` (D146): the cue list's mpv makes way first, as Muxo shows one mpv.
+fn start_audio_pair(
+    mpv: &Path,
+    tools: &ToolLocator,
+    wish: &AudioWish,
+    window: preview::MpvWindow,
+    ipc: &Path,
+) -> Result<AudioPair, AppError> {
+    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+    let reference = Path::new(&wish.reference_path);
+    let add = Path::new(&wish.add_path);
+    let reference_aid = preview::audio_choice(
+        &mkvmerge::identify(&mkvmerge, reference)?,
+        wish.reference_track_id,
+    )?;
+    let add_aid = preview::audio_choice(&mkvmerge::identify(&mkvmerge, add)?, wish.add_track_id)?;
+    let add_ipc = audio_play::add_ipc_path(&std::env::temp_dir());
+    preview::close(ipc);
+    preview::close(&add_ipc);
+    let at = u64::from(wish.at_ms.unwrap_or(0));
+    platform::spawn_detached(
+        mpv,
+        preview::placed(
+            preview::audio_sync_args(reference, reference_aid, at, ipc),
+            window,
+        ),
+    )?;
+    platform::spawn_detached(mpv, audio_play::add_args(add, add_aid, &add_ipc))?;
+    let started = MpvLink::connect_within(ipc, AUDIO_MPV_START)
+        .and_then(|a| Ok((a, MpvLink::connect_within(&add_ipc, AUDIO_MPV_START)?)))
+        .and_then(|(a, b)| AudioPair::new(a, b, wish.offset_ms, AUDIO_MPV_START));
+    if started.is_err() {
+        // B has no window to close it by.
+        preview::close(&add_ipc);
+    }
+    started
+}
+
+/// Audio sync's watcher (D146): ticks the pair (a loop's end, B's beginning, a pause or jump made
+/// in mpv's own window) and tells the page where it is. Once A is gone, B is ended with it.
+fn watch_audio_pair(app: AppHandle, pair: Arc<Mutex<AudioPair>>, stop: Arc<AtomicBool>) {
+    let spawned = std::thread::Builder::new()
+        .name("audio-sync-mpv".to_owned())
+        .spawn(move || {
+            let mut sent: Option<(std::time::Instant, AudioPlayChanged)> = None;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let tick = lock_pair(&pair).tick();
+                let now = match tick {
+                    Ok(tick) => AudioPlayChanged {
+                        position_ms: tick.position_ms,
+                        playing: tick.playing,
+                        closed: false,
+                    },
+                    Err(e) => {
+                        log::info!("Audio sync's mpv closed: {e}");
+                        lock_pair(&pair).quit_add();
+                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        if let Some(audio_mpv) = app.try_state::<AudioMpv>() {
+                            audio_mpv.forget(&stop);
+                        }
+                        let closed = AudioPlayChanged {
+                            position_ms: None,
+                            playing: false,
+                            closed: true,
+                        };
+                        if let Err(e) = closed.emit(&app) {
+                            log::warn!("Sending the state of Audio sync's mpv failed: {e}");
+                        }
+                        return;
+                    }
+                };
+                let due = sent.as_ref().is_none_or(|(at, last)| {
+                    last.playing != now.playing
+                        || (last.position_ms != now.position_ms
+                            && at.elapsed() >= AUDIO_EVENT_EVERY)
+                });
+                if due {
+                    if let Err(e) = now.clone().emit(&app) {
+                        log::warn!("Sending the state of Audio sync's mpv failed: {e}");
+                    }
+                    sent = Some((std::time::Instant::now(), now.clone()));
+                }
+                std::thread::sleep(if now.playing {
+                    AUDIO_TICK_PLAYING
+                } else {
+                    AUDIO_TICK_PAUSED
+                });
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("Watching Audio sync's mpv could not start: {e}");
+    }
 }
 
 /// mpv in the editor (D109): the place in the window mpv is shown on, in physical
@@ -4657,6 +4910,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             start_audio_align,
             audio_peaks,
             audio_onsets,
+            audio_sync_play,
             start_audio_merge,
             stop_subtitle_processing,
             match_subtitles,
@@ -4767,7 +5021,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             WorkChanged,
             ServerStatusChanged,
             PowerChanged,
-            FolderChanged
+            FolderChanged,
+            AudioPlayChanged
         ])
         // The file dialog filters with the same endings the folder search uses (D17).
         .constant("VIDEO_EXTENSIONS", scan::VIDEO_EXTENSIONS)
@@ -4842,6 +5097,10 @@ pub fn run() {
                         && let Err(e) = preview::pause_or_close(&cue_mpv.ipc, true)
                     {
                         log::warn!("Closing the mpv in the editor failed: {e}");
+                    }
+                    // Audio sync's B has no window to close it by (D146).
+                    if let Some(audio_mpv) = window.try_state::<AudioMpv>() {
+                        audio_mpv.end();
                     }
                     if let Some(watcher) = window.try_state::<SharedWatcher>() {
                         watcher.stop();
@@ -5011,6 +5270,7 @@ pub fn run() {
                 previews: subtitle_previews,
             });
             app.manage(MpvPin::default());
+            app.manage(AudioMpv::default());
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));
             // Changes in the folder open in the sidebar (D57).

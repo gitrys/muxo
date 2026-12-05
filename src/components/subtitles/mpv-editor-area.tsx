@@ -5,18 +5,20 @@ import { useBackendValue } from "@/hooks/use-backend-value";
 import { DIALOG, FLOATING, HIDDEN, placeOf } from "@/lib/mpv-area";
 
 /**
- * mpv in the editor (D109, Windows): a 16:9 place at the top of the Timing tab, above the scenes
- * (their line pickers open downwards, away from it). Muxo shows a child window of its own there
- * that mpv draws into (`--wid`); Windows moves it with Muxo and hides it behind other apps. The
- * page measures the place every frame, so a shift of the layout above it moves the picture too.
- * Hidden (another tab, the list, scrolled away): mpv pauses. Covered by a dropdown, menu, message
- * or dialog: the picture steps aside while it lasts, mpv goes on. The switch is the setting "Show
- * mpv in the editor" (Settings › Tools › mpv); switched off, mpv is a window of its own. Not under
- * Linux: nothing here. `active`: the Subtitles tab is shown (it stays loaded, hidden, D108
- * addendum); hidden it measures nothing, and shown again it reads the setting again.
+ * mpv inside Muxo (D109, Windows): a 16:9 place at the top of the Timing tab, above the scenes
+ * (their line pickers open downwards, away from it), and at the top right of Audio sync (D146).
+ * Muxo shows a child window of its own there that mpv draws into (`--wid`); Windows moves it with
+ * Muxo and hides it behind other apps. The page measures the place every frame, so a shift of the
+ * layout above it moves the picture too. Hidden (another tab, the list, scrolled away): mpv
+ * pauses. Covered by a dropdown, menu, message or dialog: the picture steps aside while it lasts,
+ * mpv goes on. The switch is the setting "Show mpv inside Muxo" (Settings › Tools › mpv); switched
+ * off, mpv is a window of its own. Not under Linux: nothing here. `active`: its tab is shown (the
+ * tabs stay loaded, hidden, D108 addendum); hidden it measures nothing, and shown again it reads
+ * the setting again. One tab shows at a time, so the two places never compete. `placeholder`:
+ * what opens mpv there.
  */
-export function MpvEditorArea({ active }: { active: boolean }) {
-  const setting = useBackendValue(commands.mpvInEditor, "Show mpv in the editor");
+export function MpvEditorArea({ active, placeholder }: { active: boolean; placeholder: string }) {
+  const setting = useBackendValue(commands.mpvInEditor, "Show mpv inside Muxo");
   const on = setting.value?.on === true && setting.value.supported;
   const place = useRef<HTMLDivElement>(null);
 
@@ -94,7 +96,7 @@ export function MpvEditorArea({ active }: { active: boolean }) {
           ref={place}
           className="flex aspect-video w-full max-w-4xl items-center justify-center rounded-md border border-dashed bg-muted/30 text-xs text-muted-foreground"
         >
-          mpv shows here once it is opened (“Show in mpv”, “Go to line”).
+          {placeholder}
         </div>
       )}
     </div>

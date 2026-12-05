@@ -175,20 +175,21 @@ function MpvPlacementRow() {
 }
 
 /**
- * Whether mpv shows in the editor of a subtitle (D109): in a child window of Muxo's, at the top
- * of the Timing tab. Windows only; under Linux the switch is shown locked, with the reason.
+ * Whether mpv shows inside Muxo (D109, D146): in a child window of Muxo's, at the top
+ * of the Timing tab of a subtitle and of Audio sync. Windows only; under Linux the switch is shown
+ * locked, with the reason.
  */
 function MpvInEditorRow() {
-  const setting = useBackendValue(commands.mpvInEditor, "Show mpv in the editor");
+  const setting = useBackendValue(commands.mpvInEditor, "Show mpv inside Muxo");
   const value = setting.value;
   const supported = value?.supported !== false;
   return (
     <SettingRow
-      name="Show mpv in the editor"
+      name="Show mpv inside Muxo"
       hint={
         <>
           {supported
-            ? "The film shows in the Timing tab of a subtitle, moving with Muxo, instead of a window of its own. Switched off, mpv opens as its own window again."
+            ? "The film shows in Edit Subtitles (Timing tab) and in Audio sync, moving with Muxo, instead of a window of its own. Switched off, mpv opens as its own window again."
             : "Windows only: on Linux mpv always opens as a window of its own."}
           {setting.error && (
             <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
@@ -206,7 +207,7 @@ function MpvInEditorRow() {
       ) : (
         <Switch
           checked={value.on && value.supported}
-          label="Show mpv in the editor"
+          label="Show mpv inside Muxo"
           disabled={setting.busy || !value.supported}
           onChange={(on) => void setting.save(() => commands.setMpvInEditor(on))}
         />

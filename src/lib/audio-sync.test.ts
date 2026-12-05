@@ -16,18 +16,23 @@ import {
   nextDropSlot,
   parseOffset,
   pickFilters,
+  playBlocker,
+  playFrom,
   preferredTrack,
   replaceBlocker,
   replaceQuestion,
   resultSummary,
+  sameSound,
   speechFor,
   laneLabel,
   speechChanged,
   speechOptions,
   speechSources,
   speechSummary,
+  stretchOf,
   targetText,
   trackOptions,
+  wishOf,
   withItem,
   writeBlocker,
   writeWarning,
@@ -404,5 +409,56 @@ describe("blockers", () => {
   it("sends an empty language or name as the track's own", () => {
     expect(keptIfEmpty("  ")).toBeNull();
     expect(keptIfEmpty(" de ")).toBe("de");
+  });
+});
+
+describe("playing", () => {
+  const mark = { fromMs: 30_000, toMs: 31_200 };
+
+  it("plays only after a measurement and with a valid offset", () => {
+    expect(playBlocker({ measured: true, offset: 6011 })).toBeNull();
+    expect(playBlocker({ measured: false, offset: 6011 })).toMatch(/^Measure the offset first/);
+    expect(playBlocker({ measured: true, offset: null })).toMatch(/milliseconds/);
+  });
+
+  it("starts at the line, or at the start of the mark when the line is outside it", () => {
+    expect(playFrom(null, null)).toBe(0);
+    expect(playFrom(12_000, null)).toBe(12_000);
+    expect(playFrom(30_500, mark)).toBe(30_500);
+    expect(playFrom(30_000, mark)).toBe(30_000);
+    // Stopped at the end of the stretch: played once more from its start.
+    expect(playFrom(31_200, mark)).toBe(30_000);
+    expect(playFrom(29_999, mark)).toBe(30_000);
+    expect(playFrom(null, mark)).toBe(30_000);
+  });
+
+  it("plays the mark once or looped, and nothing without one", () => {
+    expect(stretchOf(null, true)).toBeNull();
+    expect(stretchOf({ fromMs: 5000, toMs: 5000 }, true)).toBeNull();
+    expect(stretchOf(mark, true)).toEqual({ fromMs: 30_000, toMs: 31_200, looped: true });
+    expect(stretchOf(mark, false)).toEqual({ fromMs: 30_000, toMs: 31_200, looped: false });
+  });
+
+  it("asks for the measured tracks with the sound of the tab, and sees what is already asked", () => {
+    const lanes = { reference: { path: "/ref.mkv", track: 1 }, other: { path: "/dub.ac3", track: 0 } };
+    const sound = { offsetMs: 6011, hear: "both" as const, stretch: stretchOf(mark, true) };
+    const wish = wishOf(lanes, sound, true, 30_000);
+    expect(wish).toEqual({
+      referencePath: "/ref.mkv",
+      referenceTrackId: 1,
+      addPath: "/dub.ac3",
+      addTrackId: 0,
+      offsetMs: 6011,
+      hear: "both",
+      stretch: { fromMs: 30_000, toMs: 31_200, looped: true },
+      playing: true,
+      atMs: 30_000,
+    });
+    expect(sameSound(wish, sound)).toBe(true);
+    expect(sameSound(wish, { ...sound, offsetMs: 6012 })).toBe(false);
+    expect(sameSound(wish, { ...sound, hear: "trackToAdd" })).toBe(false);
+    expect(sameSound(wish, { ...sound, stretch: stretchOf(mark, false) })).toBe(false);
+    expect(sameSound(wish, { ...sound, stretch: null })).toBe(false);
+    expect(sameSound(wishOf(lanes, { ...sound, stretch: null }, false, null), { ...sound, stretch: null })).toBe(true);
   });
 });

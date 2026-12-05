@@ -1,11 +1,21 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AudioWaveform, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
-import { commands, type Job_Serialize, type MergeTarget, type Track_Serialize } from "@/bindings";
+import {
+  commands,
+  events,
+  type AudioPlayChanged_Deserialize,
+  type AudioWish_Deserialize,
+  type Hear,
+  type Job_Serialize,
+  type MergeTarget,
+  type Track_Serialize,
+} from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { useLanguageNames } from "@/components/original-language-picker";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
+import { MpvEditorArea } from "@/components/subtitles/mpv-editor-area";
 import { Button } from "@/components/ui/button";
 import {
   alignResultOf,
@@ -21,33 +31,42 @@ import {
   nextDropSlot,
   parseOffset,
   pickFilters,
+  playBlocker,
+  playFrom,
   replaceBlocker,
   replaceQuestion,
   resultSummary,
+  sameSound,
   speechChanged,
   speechFor,
   speechOptions,
   speechSources,
+  stretchOf,
   targetText,
   trackOptions,
+  wishOf,
   withItem,
   writeBlocker,
   writeWarning,
   type FolderChoice,
   type JobPhase,
+  type PlaySound,
   type Slot,
   type Slots,
   type SpeechChoice,
 } from "@/lib/audio-sync";
-import { centerOn, wholeView, type View } from "@/lib/audio-view";
+import { centerOn, followCursor, NOTHING_MARKED, wholeView, type Marking, type View } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
 import { WaveformDock } from "./waveform-dock";
 
-/** The offset chart beside the settings, in CSS pixels. */
-const CHART_HEIGHT = 280;
+/** The offset chart under the video, in CSS pixels. */
+const CHART_HEIGHT = 160;
+
+/** A wish sent to the two mpv (D146), with the files it is for. */
+type Sent = { key: string; wish: AudioWish_Deserialize };
 
 type Loaded = { path: string; seq: number; tracks: Track_Serialize[] | null; error: string | null };
 
@@ -187,6 +206,19 @@ export function AudioSyncTab({
   const [speechChoice, setSpeechChoice] = useState<Record<Slot, SpeechChoice | null>>({ reference: null, other: null });
   /** Which "Speech from" is unfolded, kept for the next start (D145); folded in until read. */
   const speechOpen = useBackendValue(commands.speechFromOpen, "Whether “Speech from” is open");
+  /** What the mouse set in the waves, for the measurement it was set in (D145); played from (D146). */
+  const [markingState, setMarkingState] = useState<(Marking & { seq: number }) | null>(null);
+  /** What is heard and whether a marked stretch loops (D146); they stay for the next files. */
+  const [hear, setHear] = useState<Hear>("both");
+  const [loop, setLoop] = useState(true);
+  /** The two mpv as last answered or heard of: for which files, and whether they play. */
+  const [player, setPlayer] = useState<{ key: string; playing: boolean } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [playError, setPlayError] = useState<string | null>(null);
+  /** The last wish sent: what the two mpv should do now, as far as the tab knows. */
+  const asked = useRef<Sent | null>(null);
+  /** One wish travels at a time; of those made meanwhile only the newest follows (with a jump kept). */
+  const queue = useRef<{ busy: boolean; next: Sent | null }>({ busy: false, next: null });
 
   const mergeJob = useOwnJob(jobs, merge?.id ?? null);
   const mergePhase = merge === null ? null : jobPhase(mergeJob, "Adding the track");
@@ -429,6 +461,128 @@ export function AudioSyncTab({
           })),
         }
       : null;
+
+  // Playing both tracks together (D146): the backend runs two mpv in step; the tab sends what it
+  // wants and hears back where they stand.
+  const marking = lanes !== null && markingState?.seq === lanes.seq ? markingState : NOTHING_MARKED;
+  const playKey = lanes === null ? null : alignKey;
+  const playerOpen = player !== null && playKey !== null && player.key === playKey;
+  const playing = playerOpen && player.playing;
+  const sound: PlaySound | null =
+    offsetMs === null ? null : { offsetMs, hear, stretch: stretchOf(marking.mark, loop) };
+  const playOff = playBlocker({ measured: lanes !== null, offset: offsetMs });
+
+  const send = useCallback((sent: Sent) => {
+    const waiting = queue.current;
+    asked.current = sent;
+    if (waiting.busy) {
+      // A jump asked for meanwhile still counts when a later wish only changes the sound.
+      const before = waiting.next;
+      const keep = before !== null && before.key === sent.key && sent.wish.atMs == null ? before.wish.atMs : null;
+      waiting.next = keep == null ? sent : { ...sent, wish: { ...sent.wish, atMs: keep } };
+      return;
+    }
+    waiting.busy = true;
+    void (async () => {
+      let next: Sent | null = sent;
+      while (next !== null) {
+        const now: Sent = next;
+        try {
+          await unwrap(() => commands.audioSyncPlay(now.wish), "The tracks could not be played");
+          setPlayer({ key: now.key, playing: now.wish.playing });
+          setPlayError(null);
+        } catch (e: unknown) {
+          setPlayer(null);
+          setPlayError(messageOf(e));
+          // Nothing is asked of them any more, so leaving the tab does not start them to pause.
+          if (waiting.next === null) asked.current = null;
+        }
+        next = waiting.next;
+        waiting.next = null;
+      }
+      waiting.busy = false;
+      setStarting(false);
+    })();
+  }, []);
+
+  /** Whether the two mpv should play, as last asked or heard of. */
+  const askedPlaying = () =>
+    asked.current !== null && asked.current.key === playKey ? asked.current.wish.playing : playing;
+
+  // A change of the offset, of what is heard or of the stretch counts at once while they are open.
+  useEffect(() => {
+    const last = asked.current;
+    if (!playerOpen || lanes === null || sound === null || last === null || last.key !== playKey) return;
+    if (sameSound(last.wish, sound)) return;
+    send({ key: playKey, wish: wishOf(lanes, sound, last.wish.playing, null) });
+  });
+
+  // Where they stand: the line follows them, and the view follows the line out of sight.
+  const heard = useRef<(state: AudioPlayChanged_Deserialize) => void>(() => {});
+  useEffect(() => {
+    heard.current = (state) => {
+      if (state.closed) {
+        // mpv's window was closed (or the editor took it over): Play starts them anew.
+        asked.current = null;
+        setPlayer(null);
+        return;
+      }
+      // While a wish travels, what they say may be from before it.
+      const last = asked.current;
+      if (queue.current.busy || last === null) return;
+      if (last.wish.playing !== state.playing) {
+        // Paused or played in mpv's own window, or stopped at the end of the stretch.
+        asked.current = { ...last, wish: { ...last.wish, playing: state.playing } };
+        setPlayer((before) => (before === null ? before : { ...before, playing: state.playing }));
+      }
+      const at = state.positionMs;
+      if (last.key !== playKey || lanes === null || at == null) return;
+      setMarkingState({ mark: marking.mark, cursorMs: at, seq: lanes.seq });
+      if (!state.playing || view === null) return;
+      const turned = followCursor(view, marking.cursorMs, at, lanes.reference.durationMs);
+      if (turned !== null) showView(turned);
+    };
+  });
+  useEffect(() => {
+    const stop = events.audioPlayChanged.listen((event) => heard.current(event.payload));
+    return () => {
+      void stop.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  // Left for another tab, or other files chosen: they pause (an mpv inside Muxo pauses by itself).
+  useEffect(() => {
+    const last = asked.current;
+    if (last === null || !last.wish.playing || (active && last.key === playKey)) return;
+    send({ key: last.key, wish: { ...last.wish, playing: false, atMs: null } });
+  }, [active, playKey, send]);
+
+  /** ▶ Play from the line (with a mark, from its start when the line is outside it), or ❚❚ Pause. */
+  function playOrPause() {
+    if (lanes === null || playKey === null || sound === null) return;
+    if (playing) {
+      setPlayer({ key: playKey, playing: false });
+      send({ key: playKey, wish: wishOf(lanes, sound, false, null) });
+      return;
+    }
+    const at = playFrom(marking.cursorMs, marking.mark);
+    setMarkingState({ mark: marking.mark, cursorMs: at, seq: lanes.seq });
+    const turned = view === null ? null : followCursor(view, null, at, lanes.reference.durationMs);
+    if (turned !== null) showView(turned);
+    if (playerOpen) setPlayer({ key: playKey, playing: true });
+    else setStarting(true);
+    send({ key: playKey, wish: wishOf(lanes, sound, true, at) });
+  }
+
+  /** A click or a new mark; while they are open, they jump there, playing on if they played. */
+  function changeMarking(next: Marking) {
+    if (lanes === null) return;
+    setMarkingState({ ...next, seq: lanes.seq });
+    // A mark drawn further only changes where it ends: the sound follows by itself.
+    if (!playerOpen || playKey === null || sound === null || next.cursorMs === marking.cursorMs) return;
+    const nextSound = { ...sound, stretch: stretchOf(next.mark, loop) };
+    send({ key: playKey, wish: wishOf(lanes, nextSound, askedPlaying(), playFrom(next.cursorMs, next.mark)) });
+  }
 
   return (
     // The settings and the offset chart scroll above; the waveform dock stays at the bottom (D143).
@@ -705,25 +859,29 @@ export function AudioSyncTab({
             </div>
           </div>
 
-          <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
-            {result !== null ? (
-              <OffsetChart
-                result={result}
-                fieldOffsetMs={offsetMs}
-                height={CHART_HEIGHT}
-                onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
-              />
-            ) : (
-              <div className="flex flex-col gap-1 pb-3">
-                <span className="text-xs font-medium text-muted-foreground">Offset over time</span>
-                <div
-                  className="flex items-center justify-center rounded-sm border border-dashed px-4 text-center text-sm text-muted-foreground"
-                  style={{ height: CHART_HEIGHT }}
-                >
-                  The offset each measured window finds appears here.
+          {/* mpv inside Muxo above (D146), the offset over time below. */}
+          <div className="flex min-w-0 flex-col">
+            <MpvEditorArea active={active} placeholder="mpv shows here once you press Play under the waveforms." />
+            <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
+              {result !== null ? (
+                <OffsetChart
+                  result={result}
+                  fieldOffsetMs={offsetMs}
+                  height={CHART_HEIGHT}
+                  onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
+                />
+              ) : (
+                <div className="flex flex-col gap-1 pb-3">
+                  <span className="text-xs font-medium text-muted-foreground">Offset over time</span>
+                  <div
+                    className="flex items-center justify-center rounded-sm border border-dashed px-4 text-center text-sm text-muted-foreground"
+                    style={{ height: CHART_HEIGHT }}
+                  >
+                    The offset each measured window finds appears here.
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -734,8 +892,21 @@ export function AudioSyncTab({
         offsetMs={offsetMs ?? result?.offsetMs ?? 0}
         measuredMs={result?.offsetMs ?? null}
         disabled={writing}
+        marking={marking}
+        player={{
+          hear,
+          loop,
+          playing,
+          starting,
+          off: playOff,
+          error: playError,
+          onHear: setHear,
+          onLoop: setLoop,
+          onPlay: playOrPause,
+        }}
         onView={showView}
         onOffset={(ms) => typeOffset(String(ms))}
+        onMarking={changeMarking}
         onRemeasure={measureOff === null ? () => void measure() : null}
       />
     </div>

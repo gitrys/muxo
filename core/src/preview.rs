@@ -282,6 +282,9 @@ pub struct Shown {
     pub subtitle: Option<PathBuf>,
     /// Drawn into this child window of Muxo's (D109); `None`: a window of its own.
     pub embed: Option<isize>,
+    /// Started for Audio sync (D146): without a subtitle, with the track to add in a second mpv.
+    /// The cue list and a sync by hand start it anew.
+    pub audio_sync: bool,
 }
 
 /// The channel of Muxo's controlled mpv: one per running Muxo.
@@ -324,6 +327,29 @@ pub fn mpv_args_paused_at(
     let at = args.len().saturating_sub(2);
     args.insert(at, "--pause".into());
     args
+}
+
+/// mpv's arguments for A in Audio sync (D146): the reference with its audio track `aid` (mpv's
+/// 1-based place among the audio tracks), no subtitle, at normal speed, standing still at
+/// `start_ms`, jumping exactly ([`audio_play::SEEK_MARGIN_ARG`](crate::audio_play::SEEK_MARGIN_ARG)),
+/// listening at `ipc`. Its window opens as [`placed`] says.
+pub fn audio_sync_args(video: &Path, aid: usize, start_ms: u64, ipc: &Path) -> Vec<OsString> {
+    let mut server = OsString::from("--input-ipc-server=");
+    server.push(ipc.as_os_str());
+    vec![
+        "--force-window=immediate".into(),
+        "--keep-open=yes".into(),
+        format!("--geometry={GEOMETRY}").into(),
+        "--sid=no".into(),
+        format!("--aid={aid}").into(),
+        "--pause".into(),
+        "--hr-seek=yes".into(),
+        crate::audio_play::SEEK_MARGIN_ARG.into(),
+        format!("--start={}", seconds(start_ms)).into(),
+        server,
+        "--".into(),
+        video.as_os_str().to_owned(),
+    ]
 }
 
 fn seconds(ms: u64) -> f64 {
@@ -391,14 +417,16 @@ pub fn play_at(
         audio_id,
         subtitle: other.map(Path::to_path_buf),
         embed: window.embed,
+        audio_sync: false,
     };
     let listening = platform::mpv_command(ipc, &[json!("get_property"), json!("path")]);
     let same_file =
         matches!(&listening, Ok(Some(Value::String(path))) if same_path(Path::new(path), video));
     // Into Muxo's window or a window of its own is chosen at the start (`--wid`): another choice
     // starts mpv anew (D109).
-    let before = shown
-        .filter(|s| s.video == now.video && s.track_id == now.track_id && s.embed == now.embed);
+    let before = shown.filter(|s| {
+        !s.audio_sync && s.video == now.video && s.track_id == now.track_id && s.embed == now.embed
+    });
     if let (true, Some(before)) = (same_file, before) {
         if before.subtitle != now.subtitle {
             select_subtitle(ipc, &subtitle)?;
@@ -554,7 +582,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// Asks the mpv at `ipc` to quit and waits briefly until its channel is gone, so the new one can
 /// take it. An mpv that does not go keeps its window; the new one still starts.
-fn close(ipc: &Path) {
+pub fn close(ipc: &Path) {
     let _ = platform::mpv_command(ipc, &[json!("quit")]);
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
@@ -740,5 +768,37 @@ mod placement_tests {
             ]
         );
         assert_eq!(placed(args.clone(), MpvWindow::default()), args);
+    }
+
+    #[test]
+    fn the_reference_for_audio_sync_stands_still_without_subtitle_and_can_be_placed() {
+        let args = audio_sync_args(Path::new("film.mkv"), 2, 12_500, Path::new("pipe"));
+        let text: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        for wanted in [
+            "--sid=no",
+            "--aid=2",
+            "--pause",
+            "--hr-seek=yes",
+            crate::audio_play::SEEK_MARGIN_ARG,
+            "--start=12.5",
+            "--input-ipc-server=pipe",
+        ] {
+            assert!(
+                text.iter().any(|a| a == wanted),
+                "{wanted} missing: {text:?}"
+            );
+        }
+        assert!(!text.iter().any(|a| a.starts_with("--speed")), "{text:?}");
+        // Into Muxo's window like the editor's mpv (D109).
+        let embedded = MpvWindow {
+            embed: Some(7),
+            ..MpvWindow::default()
+        };
+        let placed = placed(args, embedded);
+        assert!(placed.contains(&OsString::from("--wid=7")), "{placed:?}");
+        assert_eq!(placed.last(), Some(&OsString::from("film.mkv")));
     }
 }

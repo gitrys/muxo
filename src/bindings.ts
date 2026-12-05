@@ -204,7 +204,7 @@ export const commands = {
 	/**  Whether mpv shows in the editor of a subtitle (D109), and whether the system can. */
 	mpvInEditor: (options?: InvokeOptions) => typedError<MpvInEditor, AppError>(__TAURI_INVOKE("mpv_in_editor", undefined, options)),
 	/**
-	 *  Saves "Show mpv in the editor" (D109). Switched off, an mpv drawn into the editor closes and
+	 *  Saves "Show mpv inside Muxo" (D109). Switched off, an mpv drawn into Muxo closes and
 	 *  its window goes; the next mpv opens as a window of its own. A sync command: the child window
 	 *  belongs to the main thread, where it runs.
 	 */
@@ -291,6 +291,13 @@ export const commands = {
 	 *  measurement decoded.
 	 */
 	audioOnsets: (path: string, trackId: number, fromMs: number, toMs: number, options?: InvokeOptions) => typedError<OnsetCurve, AppError>(__TAURI_INVOKE("audio_onsets", { path, trackId, fromMs, toMs }, options)),
+	/**
+	 *  Plays Audio sync's reference and track to add as `wish` says (D146): A (the reference's picture
+	 *  and audio track, in Muxo's window if "Show mpv here" is on) and B (the track to add, without a
+	 *  window), kept in step. Started anew for other files, tracks or window; else adjusted, so the
+	 *  window stays. Their place and state come back as `AudioPlayChanged`.
+	 */
+	audioSyncPlay: (wish: AudioWish_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("audio_sync_play", { wish }, options)),
 	/**
 	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
 	 *  goes into the folder the request chooses (D142 addendum).
@@ -656,6 +663,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	audioPlayChanged: makeEvent<AudioPlayChanged_Serialize, AudioPlayChanged_Deserialize>("audio-play-changed"),
 	folderChanged: makeEvent<FolderChanged, FolderChanged>("folder-changed"),
 	jobsChanged: makeEvent<JobsChanged_Serialize, JobsChanged_Deserialize>("jobs-changed"),
 	libraryChanged: makeEvent<LibraryChanged_Serialize, LibraryChanged_Deserialize>("library-changed"),
@@ -1038,6 +1046,32 @@ export type AudioKeeping_Serialize = {
 	limitGb: number,
 };
 
+/**
+ *  Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
+ *  and whether they play; `closed`: A is gone, and B was ended with it.
+ */
+export type AudioPlayChanged = AudioPlayChanged_Serialize | AudioPlayChanged_Deserialize;
+
+/**
+ *  Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
+ *  and whether they play; `closed`: A is gone, and B was ended with it.
+ */
+export type AudioPlayChanged_Deserialize = {
+	positionMs?: number | null,
+	playing: boolean,
+	closed: boolean,
+};
+
+/**
+ *  Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
+ *  and whether they play; `closed`: A is gone, and B was ended with it.
+ */
+export type AudioPlayChanged_Serialize = {
+	positionMs: number | null,
+	playing: boolean,
+	closed: boolean,
+};
+
 export type AudioSlot = AudioSlot_Serialize | AudioSlot_Deserialize;
 
 export type AudioSlot_Deserialize = {
@@ -1074,6 +1108,47 @@ export type AudioSlot_Serialize = {
 	enabled: boolean,
 	/**  What a met condition does to the slot's tracks (D139). */
 	whenMet: WhenMet,
+};
+
+/**
+ *  What the Audio sync tab wants played (D146): the reference and the track to add (tracks as
+ *  mkvmerge numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`),
+ *  what is heard, where to jump (`None`: stay), whether it plays, and the marked stretch.
+ */
+export type AudioWish = AudioWish_Serialize | AudioWish_Deserialize;
+
+/**
+ *  What the Audio sync tab wants played (D146): the reference and the track to add (tracks as
+ *  mkvmerge numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`),
+ *  what is heard, where to jump (`None`: stay), whether it plays, and the marked stretch.
+ */
+export type AudioWish_Deserialize = {
+	referencePath: string,
+	referenceTrackId: number,
+	addPath: string,
+	addTrackId: number,
+	offsetMs: number,
+	hear: Hear,
+	atMs?: number | null,
+	playing: boolean,
+	stretch?: Stretch | null,
+};
+
+/**
+ *  What the Audio sync tab wants played (D146): the reference and the track to add (tracks as
+ *  mkvmerge numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`),
+ *  what is heard, where to jump (`None`: stay), whether it plays, and the marked stretch.
+ */
+export type AudioWish_Serialize = {
+	referencePath: string,
+	referenceTrackId: number,
+	addPath: string,
+	addTrackId: number,
+	offsetMs: number,
+	hear: Hear,
+	atMs: number | null,
+	playing: boolean,
+	stretch: Stretch | null,
 };
 
 /**
@@ -1779,6 +1854,9 @@ export type ForcedByCues_Serialize = {
 	minReference: number,
 };
 
+/**  What is heard. */
+export type Hear = "reference" | "trackToAdd" | "both";
+
 /**  A cue the HI removal changes or leaves out. */
 export type HiChange = HiChange_Serialize | HiChange_Deserialize;
 
@@ -2411,7 +2489,7 @@ export type Movable = {
 /**  Which way a track moves among the kept tracks of its kind. */
 export type MoveDirection = "up" | "down";
 
-/**  "Show mpv in the editor" (D109): the setting, and whether this system can (Windows). */
+/**  "Show mpv inside Muxo" (D109, D146): the setting, and whether this system can (Windows). */
 export type MpvInEditor = {
 	on: boolean,
 	supported: boolean,
@@ -3509,6 +3587,13 @@ export type StoppedWork_Serialize = {
 	job: number,
 	state: JobState,
 	error: string | null,
+};
+
+/**  A marked stretch of the reference, in ms: played once (then it stops at its end) or looped. */
+export type Stretch = {
+	fromMs: number,
+	toMs: number,
+	looped: boolean,
 };
 
 /**  The account's daily quotas (D72). */

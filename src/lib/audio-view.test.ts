@@ -8,6 +8,7 @@ import {
   covers,
   envelope,
   fitLine,
+  followCursor,
   formatClock,
   formatSpan,
   inLines,
@@ -378,5 +379,26 @@ describe("speech lines", () => {
     expect(rowAt(184, 2, 1, 200, 16)).toBeNull();
     expect(rowAt(5, 0, 0, 200, 16)).toBeNull();
     expect(rowAt(180, 0, 0, 200, 16)).toBeNull();
+  });
+});
+
+describe("followCursor", () => {
+  const view = { fromMs: 10_000, spanMs: 20_000 };
+
+  it("leaves the view while the line is in it", () => {
+    expect(followCursor(view, 12_000, 12_100, 600_000)).toBeNull();
+    expect(followCursor(view, null, 30_000, 600_000)).toBeNull();
+  });
+
+  it("turns to the line once it runs out, with it a little in from the left", () => {
+    expect(followCursor(view, 29_950, 30_050, 600_000)).toEqual({ fromMs: 29_050, spanMs: 20_000 });
+    // Back to the start of a loop, left of the view.
+    expect(followCursor(view, 15_000, 5_000, 600_000)).toEqual({ fromMs: 4_000, spanMs: 20_000 });
+    // Not yet anywhere: the view goes to it too; at the end it stays inside the file.
+    expect(followCursor(view, null, 595_000, 600_000)).toEqual({ fromMs: 580_000, spanMs: 20_000 });
+  });
+
+  it("leaves a line the user scrolled away from", () => {
+    expect(followCursor(view, 50_000, 50_100, 600_000)).toBeNull();
   });
 });
