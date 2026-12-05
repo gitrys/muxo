@@ -459,6 +459,21 @@ export function sameSound(wish: AudioWish_Deserialize, sound: PlaySound): boolea
   return wish.offsetMs === sound.offsetMs && wish.hear === sound.hear && sameStretch;
 }
 
+/**
+ * Which reference mpv shows on its own, paused at its start, before ▶ Play (D146 addendum 2): its
+ * file and track once the tab is shown, the place of the picture stands and both are chosen;
+ * `null` while one of them is missing. The tab shows each only once.
+ */
+export function showKey(state: {
+  active: boolean;
+  placeShown: boolean;
+  reference: string | null;
+  track: number | null;
+}): string | null {
+  if (!state.active || !state.placeShown || state.reference === null || state.track === null) return null;
+  return JSON.stringify([state.reference, state.track]);
+}
+
 /** A field as the request sends it: empty means the track keeps its own value. */
 export function keptIfEmpty(text: string): string | null {
   const trimmed = text.trim();

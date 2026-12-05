@@ -594,6 +594,14 @@ pub fn close(ipc: &Path) {
     log::warn!("The previous mpv did not close; a second one starts.");
 }
 
+/// Whether an mpv answers at `ipc`, so it can be used on.
+pub fn answers(ipc: &Path) -> bool {
+    matches!(
+        platform::mpv_command(ipc, &[json!("get_property"), json!("path")]),
+        Ok(Some(_))
+    )
+}
+
 #[cfg(test)]
 mod placement_tests {
     use super::*;

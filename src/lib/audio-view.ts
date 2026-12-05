@@ -255,16 +255,6 @@ export function rulerTicks(view: View, widthPx: number, minGapPx = 70): { atMs: 
   return ticks;
 }
 
-/**
- * The range of the "Shift" slider (D145): the measured offset ± what the dock shows, so the track
- * to add can be pushed across the whole view either way; finer steps with the ± buttons.
- */
-export function shiftRange(measuredMs: number, spanMs: number): { min: number; max: number } {
-  const center = Math.round(measuredMs);
-  const reach = Math.max(1, Math.round(spanMs));
-  return { min: center - reach, max: center + reach };
-}
-
 /** A marked stretch of the reference (D145): from `aMs` to `bMs` in either order, inside the file. */
 export function markOf(aMs: number, bMs: number, durationMs: number): Span {
   const clamp = (ms: number) => Math.round(Math.min(Math.max(0, durationMs), Math.max(0, ms)));

@@ -17,15 +17,26 @@ import { DIALOG, FLOATING, HIDDEN, placeOf } from "@/lib/mpv-area";
  * the setting again. One tab shows at a time, so the two places never compete. `placeholder`:
  * what opens mpv there.
  */
-export function MpvEditorArea({ active, placeholder }: { active: boolean; placeholder: string }) {
+export function MpvEditorArea({
+  active,
+  placeholder,
+  onPlace,
+}: {
+  active: boolean;
+  placeholder: string;
+  /** Whether the place is shown now, told once Muxo's child window stands there (D146 addendum 2). */
+  onPlace?: (shown: boolean) => void;
+}) {
   const setting = useBackendValue(commands.mpvInEditor, "Show mpv inside Muxo");
   const on = setting.value?.on === true && setting.value.supported;
   const place = useRef<HTMLDivElement>(null);
 
   // Shown again: the setting may have changed in Settings › Tools meanwhile.
   const reload = useRef(setting.reload);
+  const told = useRef(onPlace);
   useEffect(() => {
     reload.current = setting.reload;
+    told.current = onPlace;
   });
   const wasActive = useRef(active);
   useEffect(() => {
@@ -38,6 +49,7 @@ export function MpvEditorArea({ active, placeholder }: { active: boolean; placeh
     if (!on || !active || element === null) return;
     let frame = 0;
     let sent = "";
+    let shown = false;
     const check = () => {
       const box = element.getBoundingClientRect();
       const view = element.closest("[role='tabpanel']")?.getBoundingClientRect() ?? box;
@@ -46,15 +58,23 @@ export function MpvEditorArea({ active, placeholder }: { active: boolean; placeh
       const key = `${area.x},${area.y},${area.width},${area.height},${area.covered}`;
       if (key !== sent) {
         sent = key;
-        void commands.mpvPinArea(area);
+        const visible = (area.width ?? 0) >= 1 && (area.height ?? 0) >= 1;
+        void commands.mpvPinArea(area).then(() => {
+          if (visible !== shown && frame !== 0) {
+            shown = visible;
+            told.current?.(visible);
+          }
+        });
       }
       frame = requestAnimationFrame(check);
     };
     frame = requestAnimationFrame(check);
     return () => {
       cancelAnimationFrame(frame);
+      frame = 0;
       // Left (another tab, the list, the Remove HI tab): hidden and paused, not closed.
       void commands.mpvPinArea(HIDDEN);
+      if (shown) told.current?.(false);
     };
   }, [on, active]);
 

@@ -299,6 +299,13 @@ export const commands = {
 	 */
 	audioSyncPlay: (wish: AudioWish_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("audio_sync_play", { wish }, options)),
 	/**
+	 *  Shows Audio sync's reference at once, before anything plays (D146 addendum 2): A alone, standing
+	 *  still at its start, in Muxo's window. Only while "Show mpv here" is on (Windows): else ▶ Play
+	 *  opens it, so dropping a file opens no window. Nothing happens when A shows it already; a pair
+	 *  of another reference ends.
+	 */
+	audioSyncShow: (referencePath: string, referenceTrackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("audio_sync_show", { referencePath, referenceTrackId }, options)),
+	/**
 	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
 	 *  goes into the folder the request chooses (D142 addendum).
 	 */

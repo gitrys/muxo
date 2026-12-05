@@ -41,6 +41,7 @@ import {
   speechFor,
   speechOptions,
   speechSources,
+  showKey,
   stretchOf,
   targetText,
   trackOptions,
@@ -219,6 +220,9 @@ export function AudioSyncTab({
   const asked = useRef<Sent | null>(null);
   /** One wish travels at a time; of those made meanwhile only the newest follows (with a jump kept). */
   const queue = useRef<{ busy: boolean; next: Sent | null }>({ busy: false, next: null });
+  /** Whether the place of the picture stands (mpv inside Muxo), and the reference last shown there. */
+  const [placeShown, setPlaceShown] = useState(false);
+  const shownFor = useRef<string | null>(null);
 
   const mergeJob = useOwnJob(jobs, merge?.id ?? null);
   const mergePhase = merge === null ? null : jobPhase(mergeJob, "Adding the track");
@@ -550,6 +554,19 @@ export function AudioSyncTab({
     };
   }, []);
 
+  // The reference shows at the top right as soon as it is chosen, paused at its start (D146
+  // addendum 2); once per file and track, so a closed mpv stays closed until other files or Play.
+  const toShow = showKey({ active, placeShown, reference: slots.reference, track: referenceTrack });
+  useEffect(() => {
+    if (toShow === null || toShow === shownFor.current || slots.reference === null || referenceTrack === null) return;
+    shownFor.current = toShow;
+    const path = slots.reference;
+    const track = referenceTrack;
+    unwrap(() => commands.audioSyncShow(path, track), "The reference could not be shown").catch((e: unknown) =>
+      setPlayError(messageOf(e)),
+    );
+  }, [toShow, slots.reference, referenceTrack]);
+
   // Left for another tab, or other files chosen: they pause (an mpv inside Muxo pauses by itself).
   useEffect(() => {
     const last = asked.current;
@@ -688,7 +705,7 @@ export function AudioSyncTab({
                     onChange={(event) => typeOffset(event.target.value)}
                   />
                   <span className="mr-2 text-xs text-muted-foreground">ms</span>
-                  {[-100, -10, 10, 100].map((step) => (
+                  {[-100, -10, -1, 1, 10, 100].map((step) => (
                     <Button
                       key={step}
                       size="sm"
@@ -859,9 +876,14 @@ export function AudioSyncTab({
             </div>
           </div>
 
-          {/* mpv inside Muxo above (D146), the offset over time below. */}
-          <div className="flex min-w-0 flex-col">
-            <MpvEditorArea active={active} placeholder="mpv shows here once you press Play under the waveforms." />
+          {/* mpv inside Muxo above (D146), the offset over time below; it stays in sight while the
+              settings scroll, and stands above them in one column (D146 addendum 2). */}
+          <div className="order-first flex min-w-0 flex-col @min-[70rem]:sticky @min-[70rem]:top-0 @min-[70rem]:order-none">
+            <MpvEditorArea
+              active={active}
+              placeholder="The reference shows here once it is chosen."
+              onPlace={setPlaceShown}
+            />
             <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
               {result !== null ? (
                 <OffsetChart
@@ -890,7 +912,6 @@ export function AudioSyncTab({
         lanes={lanes}
         view={view}
         offsetMs={offsetMs ?? result?.offsetMs ?? 0}
-        measuredMs={result?.offsetMs ?? null}
         disabled={writing}
         marking={marking}
         player={{

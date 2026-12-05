@@ -34,7 +34,6 @@ import {
   rowAt,
   rulerTicks,
   scaledHeight,
-  shiftRange,
   sliderFromSpan,
   SPEECH_ROW_HEIGHT,
   spanFromSlider,
@@ -565,8 +564,8 @@ function Slider({
  * The waveform dock of the "Audio sync" tab (D143): the reference and the track to add over each
  * other on the reference's time, the second one moved by `offsetMs`, each scaled to its own
  * loudest sample and with its own opacity; their onsets as marks at the top and the bottom.
- * Dragging marks a stretch, a click sets the line where playing starts (D145); "Shift" and the ±
- * buttons move the track to add like typing the offset. ▶ Play plays both from the line, a marked
+ * Dragging marks a stretch, a click sets the line where playing starts (D145); the ± buttons move
+ * the track to add like typing the offset. ▶ Play plays both from the line, a marked
  * stretch once or looped, and the line follows them (D146). The wheel looks around, Ctrl+wheel
  * zooms around the mouse. Before a measurement it holds its place with a note.
  */
@@ -574,7 +573,6 @@ export function WaveformDock({
   lanes,
   view,
   offsetMs,
-  measuredMs,
   disabled,
   marking,
   player,
@@ -587,8 +585,6 @@ export function WaveformDock({
   /** Where the dock looks; `null` before a measurement. */
   view: View | null;
   offsetMs: number;
-  /** The measured offset, the middle of "Shift"; `null` before a measurement. */
-  measuredMs: number | null;
   /** Moving the track is off (while it is written). */
   disabled: boolean;
   /** What the mouse set, for this measurement (the tab keeps it, as it plays from it). */
@@ -614,11 +610,10 @@ export function WaveformDock({
   const durationMs = lanes?.reference.durationMs ?? 0;
   const ready = lanes !== null && view !== null;
   const off = !ready;
-  const shift = ready ? shiftRange(measuredMs ?? offsetMs, view.spanMs) : { min: 0, max: 0 };
 
-  // Two rows once there is room (D145): Height over Zoom, Position over Shift, the two opacities,
-  // the two ways of drawing, Speech over Hear, and the offset over Loop and Play (D146); narrower,
-  // they wrap as one row.
+  // Two rows once there is room (D145): Height over Zoom, Position over Play, Loop and Hear (D146
+  // addendum 2), the two opacities, the two ways of drawing, then Speech and the offset alone;
+  // narrower, they wrap as one row.
   const controls = (loading: boolean) => (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 @min-[76rem]:grid @min-[76rem]:grid-cols-[auto_minmax(6rem,1fr)_auto_auto_auto_auto] @min-[76rem]:gap-x-3">
       <Slider
@@ -693,13 +688,13 @@ export function WaveformDock({
         <span className="flex w-4 justify-center">
           {loading && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" aria-label="Loading the waveforms" />}
         </span>
-        {[-100, -10].map((step) => (
+        {[-100, -10, -1].map((step) => (
           <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
         ))}
         <span className="min-w-20 text-center text-sm font-semibold tabular-nums" aria-label="Offset of the track to add">
           {ready ? formatOffset(offsetMs) : "–"}
         </span>
-        {[10, 100].map((step) => (
+        {[1, 10, 100].map((step) => (
           <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
         ))}
       </span>
@@ -718,19 +713,51 @@ export function WaveformDock({
           ready && onView(centerOn(view.fromMs + view.spanMs / 2, spanFromSlider(value, durationMs), durationMs))
         }
       />
-      <Slider
-        name="Shift"
-        nameClass="w-12"
-        label="Shift of the track to add, around the measured offset"
-        grow
-        className="min-w-0 flex-1 accent-waveform-added"
-        min={shift.min}
-        max={shift.max}
-        step={10}
-        value={offsetMs}
-        disabled={off || disabled}
-        onValue={onOffset}
-      />
+      <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
+        <Button
+          size="sm"
+          className="w-32"
+          disabled={player.off !== null || player.starting}
+          title={player.off ?? undefined}
+          onClick={player.onPlay}
+        >
+          {player.starting ? (
+            <LoaderCircle className="animate-spin" aria-hidden />
+          ) : player.playing ? (
+            <Pause aria-hidden />
+          ) : (
+            <Play aria-hidden />
+          )}
+          {player.playing ? "Pause" : "Play"}
+        </Button>
+        <label
+          className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", marking.mark === null && "opacity-50")}
+          title={marking.mark === null ? "Mark a stretch in the waves to loop it" : "Play the marked stretch again and again"}
+        >
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            checked={player.loop}
+            disabled={off || marking.mark === null}
+            onChange={(event) => player.onLoop(event.target.checked)}
+          />
+          Loop
+        </label>
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Hear
+          <SegmentedControl<Hear>
+            label="What is heard"
+            value={player.hear}
+            disabled={off}
+            options={[
+              { value: "reference", label: "Reference" },
+              { value: "trackToAdd", label: "Track to add", title: "Moved by the offset" },
+              { value: "both", label: "Both", title: "Both together: in step, they sound as one" },
+            ]}
+            onChange={player.onHear}
+          />
+        </span>
+      </span>
       <Slider
         name="Track to add"
         nameClass="w-18 text-waveform-added"
@@ -755,51 +782,6 @@ export function WaveformDock({
           ]}
           onChange={setFill}
         />
-      </span>
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="w-12">Hear</span>
-        <SegmentedControl<Hear>
-          label="What is heard"
-          value={player.hear}
-          disabled={off}
-          options={[
-            { value: "reference", label: "Reference" },
-            { value: "trackToAdd", label: "Track to add", title: "Moved by the offset" },
-            { value: "both", label: "Both", title: "Both together: in step, they sound as one" },
-          ]}
-          onChange={player.onHear}
-        />
-      </span>
-      <span className="ml-auto flex items-center gap-3 @min-[76rem]:justify-self-end">
-        <label
-          className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", marking.mark === null && "opacity-50")}
-          title={marking.mark === null ? "Mark a stretch in the waves to loop it" : "Play the marked stretch again and again"}
-        >
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={player.loop}
-            disabled={off || marking.mark === null}
-            onChange={(event) => player.onLoop(event.target.checked)}
-          />
-          Loop
-        </label>
-        <Button
-          size="sm"
-          className="w-24"
-          disabled={player.off !== null || player.starting}
-          title={player.off ?? undefined}
-          onClick={player.onPlay}
-        >
-          {player.starting ? (
-            <LoaderCircle className="animate-spin" aria-hidden />
-          ) : player.playing ? (
-            <Pause aria-hidden />
-          ) : (
-            <Play aria-hidden />
-          )}
-          {player.playing ? "Pause" : "Play"}
-        </Button>
       </span>
     </div>
   );

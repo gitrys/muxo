@@ -29,7 +29,6 @@ import {
   rowAt,
   rulerTicks,
   scaledHeight,
-  shiftRange,
   sliderFromSpan,
   spanFromSlider,
   toMs,
@@ -107,12 +106,6 @@ describe("views", () => {
     expect(toPx(9000, view, 800)).toBe(-400);
     expect(toMs(400, view, 800)).toBe(11_000);
     expect(toMs(400, view, 0)).toBe(10_000);
-  });
-
-  it("lets Shift reach as far either way as the dock shows, around the measured offset", () => {
-    expect(shiftRange(6011, 10_000)).toEqual({ min: -3989, max: 16_011 });
-    expect(shiftRange(-250.4, 2000)).toEqual({ min: -2250, max: 1750 });
-    expect(shiftRange(0, 0)).toEqual({ min: -1, max: 1 });
   });
 
   it("orders a marked stretch and keeps it inside the file", () => {

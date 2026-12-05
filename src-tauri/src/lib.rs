@@ -1407,6 +1407,18 @@ fn mpv_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow 
     }
 }
 
+/// How Audio sync's A opens (D146 addendum 2): as [`mpv_window`], but in Muxo's child window
+/// whenever "Show mpv here" is on and the child window was made, also while its place is scrolled
+/// away. Else a jump while the place is out of sight would start A anew as a window of its own.
+fn audio_sync_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow {
+    let mut window = mpv_window(app, settings);
+    if window.embed.is_none() && platform::CHILD_WINDOWS && lock_settings(settings).mpv_in_editor()
+    {
+        window.embed = app.try_state::<MpvPin>().and_then(|pin| pin.child());
+    }
+    window
+}
+
 /// How long after a start Muxo waits for an mpv in the editor to make its window (D109 addendum).
 const EMBEDDED_MPV_WAIT: Duration = Duration::from_secs(5);
 
@@ -1816,7 +1828,7 @@ async fn audio_sync_play(
     let (mpv, _) = tools.mpv().ok_or_else(|| {
         AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
     })?;
-    let window = mpv_window(&app, &settings);
+    let window = audio_sync_window(&app, &settings);
     let files = AudioFiles {
         reference: wish.reference_path.clone(),
         reference_track_id: wish.reference_track_id,
@@ -1824,14 +1836,21 @@ async fn audio_sync_play(
         add_track_id: wish.add_track_id,
         embed: window.embed,
     };
+    let shown = audio_sync_shown(&wish.reference_path, wish.reference_track_id, window.embed);
     // An open pair whose A just went (the cue list took it over) fails once; then both start anew.
     let mut reused = audio_mpv.pair_for(&files);
+    // To stand still, nothing needs to open (a pause for files no longer shown, say).
+    if reused.is_none() && !wish.playing {
+        return Ok(());
+    }
     loop {
         let fresh = reused.is_none();
         let pair = match reused.take() {
             Some(pair) => pair,
             None => {
                 audio_mpv.end();
+                // A shown already for this reference (`audio_sync_show`) stays; only B starts.
+                let keep_a = cue_mpv.shown().as_ref() == Some(&shown);
                 let (mpv, tools, ipc, start) = (
                     mpv.clone(),
                     Arc::clone(&tools),
@@ -1839,18 +1858,12 @@ async fn audio_sync_play(
                     wish.clone(),
                 );
                 let pair = tauri::async_runtime::spawn_blocking(move || {
-                    start_audio_pair(&mpv, &tools, &start, window, &ipc)
+                    let keep_a = keep_a && preview::answers(&ipc);
+                    start_audio_pair(&mpv, &tools, &start, window, &ipc, keep_a)
                 })
                 .await
                 .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
-                cue_mpv.set_shown(preview::Shown {
-                    video: PathBuf::from(&wish.reference_path),
-                    track_id: wish.reference_track_id,
-                    audio_id: Some(wish.reference_track_id),
-                    subtitle: None,
-                    embed: window.embed,
-                    audio_sync: true,
-                });
+                cue_mpv.set_shown(shown.clone());
                 let_embedded_mpv_take_the_mouse(window.embed);
                 let pair = Arc::new(Mutex::new(pair));
                 let stop = Arc::new(AtomicBool::new(false));
@@ -1863,7 +1876,11 @@ async fn audio_sync_play(
                 pair
             }
         };
-        let apply = wish.clone();
+        let mut apply = wish.clone();
+        // A new pair jumps once, so B stands at the offset from A (A may have been shown already).
+        if fresh && apply.at_ms.is_none() {
+            apply.at_ms = Some(0);
+        }
         let applied = tauri::async_runtime::spawn_blocking(move || lock_pair(&pair).apply(&apply))
             .await
             .map_err(|e| AppError::Internal(format!("mpv could not be told: {e}.")))?;
@@ -1877,33 +1894,121 @@ async fn audio_sync_play(
     }
 }
 
-/// Starts A and B for `wish` (D146): the cue list's mpv makes way first, as Muxo shows one mpv.
+/// What Muxo's controlled mpv shows as Audio sync's A for `reference` and its audio track.
+fn audio_sync_shown(reference: &str, track_id: u32, embed: Option<isize>) -> preview::Shown {
+    preview::Shown {
+        video: PathBuf::from(reference),
+        track_id,
+        audio_id: Some(track_id),
+        subtitle: None,
+        embed,
+        audio_sync: true,
+    }
+}
+
+/// Starts A, standing still at `at_ms` of `reference` with its audio track `track_id` (mkvmerge's
+/// number); the cue list's mpv makes way first, as Muxo shows one mpv.
+fn start_reference(
+    mpv: &Path,
+    tools: &ToolLocator,
+    reference: &Path,
+    track_id: u32,
+    at_ms: u32,
+    window: preview::MpvWindow,
+    ipc: &Path,
+) -> Result<(), AppError> {
+    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
+    let aid = preview::audio_choice(&mkvmerge::identify(&mkvmerge, reference)?, track_id)?;
+    preview::close(ipc);
+    platform::spawn_detached(
+        mpv,
+        preview::placed(
+            preview::audio_sync_args(reference, aid, u64::from(at_ms), ipc),
+            window,
+        ),
+    )
+}
+
+/// Shows Audio sync's reference at once, before anything plays (D146 addendum 2): A alone, standing
+/// still at its start, in Muxo's window. Only while "Show mpv here" is on (Windows): else ▶ Play
+/// opens it, so dropping a file opens no window. Nothing happens when A shows it already; a pair
+/// of another reference ends.
+#[tauri::command]
+#[specta::specta]
+async fn audio_sync_show(
+    app: AppHandle,
+    settings: State<'_, SharedSettings>,
+    tools: State<'_, SharedTools>,
+    cue_mpv: State<'_, CueMpv>,
+    audio_mpv: State<'_, AudioMpv>,
+    reference_path: String,
+    reference_track_id: u32,
+) -> Result<(), AppError> {
+    let window = audio_sync_window(&app, &settings);
+    if window.embed.is_none() {
+        return Ok(());
+    }
+    let (mpv, _) = tools.mpv().ok_or_else(|| {
+        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
+    })?;
+    let shown = audio_sync_shown(&reference_path, reference_track_id, window.embed);
+    let ipc = cue_mpv.ipc.clone();
+    if cue_mpv.shown().as_ref() == Some(&shown) {
+        let check = ipc.clone();
+        let answers = tauri::async_runtime::spawn_blocking(move || preview::answers(&check))
+            .await
+            .unwrap_or(false);
+        if answers {
+            return Ok(());
+        }
+    }
+    audio_mpv.end();
+    let tools = Arc::clone(&tools);
+    let reference = PathBuf::from(&reference_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        start_reference(
+            &mpv,
+            &tools,
+            &reference,
+            reference_track_id,
+            0,
+            window,
+            &ipc,
+        )
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
+    cue_mpv.set_shown(shown);
+    let_embedded_mpv_take_the_mouse(window.embed);
+    Ok(())
+}
+
+/// Starts A and B for `wish` (D146); with `keep_a`, A shows the reference already and only B
+/// starts.
 fn start_audio_pair(
     mpv: &Path,
     tools: &ToolLocator,
     wish: &AudioWish,
     window: preview::MpvWindow,
     ipc: &Path,
+    keep_a: bool,
 ) -> Result<AudioPair, AppError> {
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
-    let reference = Path::new(&wish.reference_path);
     let add = Path::new(&wish.add_path);
-    let reference_aid = preview::audio_choice(
-        &mkvmerge::identify(&mkvmerge, reference)?,
-        wish.reference_track_id,
-    )?;
     let add_aid = preview::audio_choice(&mkvmerge::identify(&mkvmerge, add)?, wish.add_track_id)?;
     let add_ipc = audio_play::add_ipc_path(&std::env::temp_dir());
-    preview::close(ipc);
     preview::close(&add_ipc);
-    let at = u64::from(wish.at_ms.unwrap_or(0));
-    platform::spawn_detached(
-        mpv,
-        preview::placed(
-            preview::audio_sync_args(reference, reference_aid, at, ipc),
+    if !keep_a {
+        start_reference(
+            mpv,
+            tools,
+            Path::new(&wish.reference_path),
+            wish.reference_track_id,
+            wish.at_ms.unwrap_or(0),
             window,
-        ),
-    )?;
+            ipc,
+        )?;
+    }
     platform::spawn_detached(mpv, audio_play::add_args(add, add_aid, &add_ipc))?;
     let started = MpvLink::connect_within(ipc, AUDIO_MPV_START)
         .and_then(|a| Ok((a, MpvLink::connect_within(&add_ipc, AUDIO_MPV_START)?)))
@@ -2003,6 +2108,11 @@ impl MpvPin {
         if !shown {
             return None;
         }
+        self.child()
+    }
+
+    /// The child window once made, shown or not.
+    fn child(&self) -> Option<isize> {
         *self
             .child
             .lock()
@@ -4911,6 +5021,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             audio_peaks,
             audio_onsets,
             audio_sync_play,
+            audio_sync_show,
             start_audio_merge,
             stop_subtitle_processing,
             match_subtitles,

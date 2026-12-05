@@ -23,6 +23,7 @@ import {
   replaceQuestion,
   resultSummary,
   sameSound,
+  showKey,
   speechFor,
   laneLabel,
   speechChanged,
@@ -460,5 +461,15 @@ describe("playing", () => {
     expect(sameSound(wish, { ...sound, stretch: stretchOf(mark, false) })).toBe(false);
     expect(sameSound(wish, { ...sound, stretch: null })).toBe(false);
     expect(sameSound(wishOf(lanes, { ...sound, stretch: null }, false, null), { ...sound, stretch: null })).toBe(true);
+  });
+
+  it("shows the reference before Play only on a shown tab with its place and a chosen track", () => {
+    const state = { active: true, placeShown: true, reference: "/ref.mkv", track: 1 };
+    expect(showKey(state)).toBe(JSON.stringify(["/ref.mkv", 1]));
+    expect(showKey({ ...state, track: 2 })).not.toBe(showKey(state));
+    expect(showKey({ ...state, active: false })).toBeNull();
+    expect(showKey({ ...state, placeShown: false })).toBeNull();
+    expect(showKey({ ...state, reference: null })).toBeNull();
+    expect(showKey({ ...state, track: null })).toBeNull();
   });
 });
