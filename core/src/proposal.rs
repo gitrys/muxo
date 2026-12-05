@@ -11,8 +11,8 @@ use crate::edits::{FileEdits, TrackChange, TrackEdits};
 use crate::language::{self, LanguageTag};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::rules::{
-    self, ConditionKind, Keywords, LanguageCorrection, LanguageRef, Naming, Profile, RuleSet,
-    SubtitleDuplicates, SubtitleKind, Unlisted, VideoNaming, WhenMet,
+    self, ConditionKind, Keywords, LanguageRef, Naming, Profile, RuleSet, SubtitleDuplicates,
+    SubtitleKind, Unlisted, VideoNaming, WhenMet,
 };
 
 /// The reason of every value the user set.
@@ -36,6 +36,8 @@ pub enum ReasonSource {
     ForcedByCues,
     /// A word in the title names the language (D25).
     LanguageCorrection,
+    /// The file's language code counts as another (D158).
+    LanguageMapping,
     /// Subtitles with a word from "Remove by title" in the title are removed (D25).
     DubSubtitles,
     /// Of subtitles alike, the preferred format stays (D25).
@@ -499,6 +501,17 @@ pub fn propose_with(
         Some(given) => (Some(given.language), given.reason),
         None => original_language(tracks),
     };
+    // The original language counts as its mapped one too (D158), wherever it comes from.
+    let (original, original_reason) = match original
+        .as_ref()
+        .and_then(|o| o.mapped(&rules.language_mappings))
+    {
+        Some((to, by)) => (
+            Some(to),
+            format!("{original_reason} ({} counts as {})", by.from, by.to),
+        ),
+        None => (original, original_reason),
+    };
     let (profile, profile_reason) = choose_profile(rules, original.as_ref());
     let profile_index = profile
         .and_then(|p| rules.profiles.iter().position(|q| std::ptr::eq(q, p)))
@@ -517,7 +530,7 @@ pub fn propose_with(
                 index,
                 original.as_ref(),
                 &rules.keywords,
-                &rules.language_corrections,
+                rules,
                 &cue_hints,
                 manual,
             )
@@ -730,8 +743,8 @@ struct Info<'a> {
     manual: &'a TrackEdits,
     /// The track's own language: the user's, else the file's, else one its title names (D25).
     own: Option<LanguageTag>,
-    /// Why `own` comes from the title, when it does.
-    corrected: Option<String>,
+    /// Why `own` is not the file's own code: a word in the title (D25) or a mapped code (D158).
+    corrected: Option<Why>,
     /// The track's language; an audio track without one counts as the original language.
     language: Option<LanguageTag>,
     /// Subtitles: kind and why.
@@ -756,11 +769,11 @@ impl<'a> Info<'a> {
         index: usize,
         original: Option<&LanguageTag>,
         keywords: &Keywords,
-        corrections: &[LanguageCorrection],
+        rules: &RuleSet,
         cue_hints: &HashMap<u32, String>,
         manual: &'a TrackEdits,
     ) -> Info<'a> {
-        let (own, corrected) = own_language_of(track, manual, corrections);
+        let (own, corrected) = own_language_of(track, manual, rules);
         let language = match (&own, track.kind) {
             (None, TrackKind::Audio) => original.cloned(),
             _ => own.clone(),
@@ -886,11 +899,10 @@ impl<'a> Info<'a> {
         let (reason, source) = if self.manual.language.is_some() {
             (Some(BY_YOU.to_owned()), None)
         } else {
-            let source = self
-                .corrected
-                .as_ref()
-                .map(|_| ReasonSource::LanguageCorrection);
-            (self.corrected.clone(), source)
+            match &self.corrected {
+                Some(why) => (Some(why.text.clone()), why.source),
+                None => (None, None),
+            }
         };
         TextDecision {
             value: self.own.as_ref().map(LanguageTag::to_string),
@@ -1080,31 +1092,44 @@ fn add_flag(in_file: bool, suggested: bool, why: Option<&Why>) -> Decision {
     }
 }
 
-/// A track's own language: the user's, else the file's, else for audio and subtitles without
-/// one the language a word in the title names (language correction, D25), with the reason then.
+/// A track's own language: the user's, else the file's (as the language it counts as, D158),
+/// else for audio and subtitles without one the language a word in the title names (language
+/// correction, D25); with the reason when it is not the user's or the file's own code.
 fn own_language_of(
     track: &Track,
     manual: &TrackEdits,
-    corrections: &[LanguageCorrection],
-) -> (Option<LanguageTag>, Option<String>) {
-    if let Some(language) = manual
-        .language
-        .clone()
-        .or_else(|| language::of_track(track))
-    {
+    rules: &RuleSet,
+) -> (Option<LanguageTag>, Option<Why>) {
+    if let Some(language) = manual.language.clone() {
         return (Some(language), None);
+    }
+    if let Some(language) = language::of_track(track) {
+        return match language.mapped(&rules.language_mappings) {
+            Some((to, by)) => (
+                Some(to),
+                Some(Why::new(
+                    format!("{} counts as {}", by.from, by.to),
+                    ReasonSource::LanguageMapping,
+                )),
+            ),
+            None => (Some(language), None),
+        };
     }
     if !matches!(track.kind, TrackKind::Audio | TrackKind::Subtitles) {
         return (None, None);
     }
     let title = track.name.as_deref().unwrap_or("");
-    corrections
+    rules
+        .language_corrections
         .iter()
         .find_map(|c| {
             rules::find_keyword(title, &c.keywords).map(|k| {
                 (
                     Some(c.language.clone()),
-                    Some(format!("Title contains \"{k}\"")),
+                    Some(Why::new(
+                        format!("Title contains \"{k}\""),
+                        ReasonSource::LanguageCorrection,
+                    )),
                 )
             })
         })
@@ -1533,14 +1558,10 @@ fn cue_value(track: &Track) -> Option<u32> {
 
 /// Which subtitles are compared with each other: same language (the user's, else the file's) and
 /// same codec. A subtitle without a language is not compared.
-fn cue_group(
-    track: &Track,
-    edits: &FileEdits,
-    corrections: &[LanguageCorrection],
-) -> Option<(LanguageTag, String)> {
+fn cue_group(track: &Track, edits: &FileEdits, rules: &RuleSet) -> Option<(LanguageTag, String)> {
     let no_edits = TrackEdits::default();
     let manual = edits.track(track.id).unwrap_or(&no_edits);
-    let language = own_language_of(track, manual, corrections).0?;
+    let language = own_language_of(track, manual, rules).0?;
     Some((language, track.codec.clone()))
 }
 
@@ -1558,13 +1579,7 @@ fn forced_by_cues(tracks: &[Track], rules: &RuleSet, edits: &FileEdits) -> HashM
     let subtitles: Vec<(&Track, (LanguageTag, String), u32)> = tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Subtitles)
-        .filter_map(|t| {
-            Some((
-                t,
-                cue_group(t, edits, &rules.language_corrections)?,
-                cue_value(t)?,
-            ))
-        })
+        .filter_map(|t| Some((t, cue_group(t, edits, rules)?, cue_value(t)?)))
         .collect();
     let mut hints = HashMap::new();
     for (track, group, value) in &subtitles {
@@ -4376,6 +4391,95 @@ mod tests {
         assert_eq!(
             get(&p, 2).keep_reason,
             "Kept: slot 2 of Other original (Full en)"
+        );
+    }
+
+    fn norwegian(language: &str) -> GivenOriginal {
+        GivenOriginal {
+            language: lang(language),
+            reason: "TMDB".to_owned(),
+        }
+    }
+
+    #[test]
+    fn norwegian_written_forms_count_as_norwegian() {
+        // A series TMDB calls "no" whose audio says "nob" (Bokmal), as in the user's library.
+        let tracks = [
+            video(),
+            audio(1, "nob"),
+            audio(2, "de"),
+            sub(3, "nb-NO", ""),
+        ];
+        let p = propose_with(
+            &tracks,
+            &RuleSet::default(),
+            Some(norwegian("no")),
+            &FileEdits::default(),
+            "",
+        );
+        let nb = get(&p, 1);
+        assert_eq!(nb.language.value.as_deref(), Some("no"));
+        assert_eq!(nb.language.in_file.as_deref(), Some("nb"));
+        assert_eq!(nb.language.reason.as_deref(), Some("nb counts as no"));
+        assert_eq!(nb.language.source, Some(ReasonSource::LanguageMapping));
+        assert!(nb.keep, "{}", nb.keep_reason);
+        assert!(nb.original.value);
+        assert_eq!(get(&p, 3).language.value.as_deref(), Some("no-NO"));
+        assert_eq!(get(&p, 2).language.source, None);
+        // Without the table the track is not in the original language.
+        let rules = RuleSet {
+            language_mappings: Vec::new(),
+            ..RuleSet::default()
+        };
+        let p = propose_with(
+            &tracks,
+            &rules,
+            Some(norwegian("no")),
+            &FileEdits::default(),
+            "",
+        );
+        assert_eq!(get(&p, 1).language.value.as_deref(), Some("nb"));
+        assert!(!get(&p, 1).original.value);
+    }
+
+    #[test]
+    fn a_language_set_by_hand_wins_over_the_table() {
+        let tracks = [video(), audio(1, "nb")];
+        let edits = edited(&tracks, &[(1, TrackChange::Language(Some(lang("nn"))))]);
+        let p = propose_with(
+            &tracks,
+            &RuleSet::default(),
+            Some(norwegian("no")),
+            &edits,
+            "",
+        );
+        let track = get(&p, 1);
+        assert_eq!(track.language.value.as_deref(), Some("nn"));
+        assert!(track.language.manual);
+        assert_ne!(track.language.source, Some(ReasonSource::LanguageMapping));
+    }
+
+    #[test]
+    fn a_mapped_original_language_matches_tracks_of_the_language_it_counts_as() {
+        let tracks = [video(), audio(1, "no"), audio(2, "de")];
+        let p = propose_with(
+            &tracks,
+            &RuleSet::default(),
+            Some(norwegian("nb")),
+            &FileEdits::default(),
+            "",
+        );
+        assert_eq!(
+            p.original_language.as_ref().map(LanguageTag::as_str),
+            Some("no")
+        );
+        assert_eq!(p.original_language_reason, "TMDB (nb counts as no)");
+        assert!(get(&p, 1).original.value);
+        // A title word still only names a language for tracks the file gives none.
+        let corrected = propose_default(&[video(), sub(1, "", "English")]);
+        assert_eq!(
+            get(&corrected, 1).language.source,
+            Some(ReasonSource::LanguageCorrection)
         );
     }
 }

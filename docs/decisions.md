@@ -397,6 +397,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Zwei verschiedene Untertitel gleicher Sprache und Art (z. B. zwei deutsche Full-SRT aus verschiedenen Quellen) heißen nach den Vorlagen gleich, also bleibt nur der erste – wie in der alten App. Wer beide will, behält den zweiten von Hand.
   - „HDMV PGS“ und „VobSub“ als mkvmerge-Namen sind nicht mit Testdateien belegt (PGS lässt sich nicht synthetisch erzeugen).
 - **Nachtrag 2026-12-04 (Dub-Filter allgemein benannt, Wunsch des Nutzers):** Die Regel tut nichts Dub-Spezifisches, sie entfernt Untertitel mit einem Wort aus der Liste im Titel. Deshalb heißt der Abschnitt jetzt „Remove by title“, die Zeile „Words that remove a subtitle“ (nicht nur „Keywords“, das gibt es schon auf „Subtitle kinds“), die Seite „Subtitle removal“ statt „Duplicates and dubs“; der Hinweis nennt Dub-Untertitel als Beispiel. Die Begründung in der Spurtabelle lautet nur noch „Removed: title contains "…"“, die Meldung beim Speichern „Words that remove a subtitle: …“. Interne Namen (`dubKeywords`, `ReasonSource::DubSubtitles`, Sprungziel `dub-subtitles`) bleiben, damit gespeicherte Regeln ohne Migration gelten.
+- **Nachtrag 2026-12-05 (D158):** Die Seite „Language correction“ hat einen zweiten Abschnitt „Same language“: Codes, die als andere Sprache gelten (`nb` → `no`). Anders als die Sprachkorrektur gilt er auch für Spuren mit Sprache; die Sprachkorrektur bleibt bei `und`.
 
 ## D26 – Regeln speichern und bearbeiten (MVP 3d-1)
 
@@ -2621,5 +2622,21 @@ Anhören in der App: e2e-Eintrag.
 **Nicht gewählt:** Eine eingebaute oder einstellbare Zuordnung `nb`/`nn` → `no`: eigener Plan. Die ganze ISO-639-3-Tabelle der Makrosprachen passt nicht, sie fasst echte Einzelsprachen zusammen (`zh` mit Kantonesisch, das Muxo absichtlich trennt; `ms` mit Indonesisch).
 
 **Tests:** `bulk-tracks.test.ts` (Enabled je Spur und Klick, Zeile nach vorgeschlagener Sprache, `languageEdits` mit Code, leer und Video), `row-motion.test.ts` (Block). Aussehen und Bewegung: e2e-Eintrag.
+
+---
+
+## D158 – Sprachzuordnung: Codes, die als andere Sprache gelten (Wunsch des Nutzers)
+
+*2026-12-05*
+
+**Kontext:** Norwegische Spuren tragen oft `nb` (Bokmål) oder `nn` (Nynorsk), TMDB nennt die Originalsprache `no`. `no` deckt `nb` nicht ab (`LanguageTag::covers`, nur Präfix), also galten solche Spuren nicht als Original und wurden entfernt (gefunden an „Home for Christmas“ S03, D157). Die alte App hatte dafür eine Zuordnungstabelle; Muxo hatte nur die feste Namensliste aus `isolang` (Inventar 5.7).
+
+**Entscheidung:**
+- **Tabelle in den Regeln:** `RuleSet.language_mappings` (`LanguageMapping { from, to }`, `core/src/language.rs`), Settings › Language correction › **Same language** (`language-mapping-editor.tsx`); speichern, verwerfen, Reset wie die übrigen Regeln. Standard: `nb`→`no`, `nn`→`no` und die zurückgezogenen Codes `iw`→`he`, `in`→`id`, `ji`→`yi`. Regeln, die vor D158 gespeichert wurden, bekommen sie beim Laden (`serde(default)`).
+- **Wirkung:** `LanguageTag::mapped` nimmt die erste Zeile, deren `from` die Sprache abdeckt, und hängt den Rest des Tags an (`nb-NO` → `no-NO`). Angewendet in `own_language_of` (Hand > Datei, zugeordnet > Sprachkorrektur bei `und`) und auf die Originalsprache in `propose_with` (TMDB, Hand oder Datei-Flag; der Grund bekommt „(nb counts as no)“). Damit sehen Regeln, Original-Flag, Spurnamen, Matrix, SubDL und Remux die zugeordnete Sprache; der Remux schreibt sie in die Datei, die Spurtabelle zeigt „was NB“ mit dem Grund „nb counts as no“ (`ReasonSource::LanguageMapping`, Link auf den Abschnitt).
+- **Prüfung beim Speichern (`RuleSet::checked`):** gültige Codes, `from` ≠ `to`, kein `from` doppelt, keine Ketten (`to` darf nicht selbst zugeordnet werden), und kein Profil nennt einen zugeordneten Code (Originalsprachen, Slots, Bedingungen), weil keine Spur ihn mehr hätte.
+- **Nicht gewählt:** die ganze ISO-639-3-Tabelle der Makrosprachen. Sie fasst echte Einzelsprachen zusammen (`zh` mit Kantonesisch, das Muxo trennt; `ms` mit Indonesisch). Nur vergleichen, ohne die Sprache zu ändern: hätte jeden Vergleich einzeln anfassen müssen und widerspräche dem Wunsch „nb soll immer no sein“.
+
+**Tests:** `language.rs` (`mapped` mit Rest des Tags, kein Treffer bei bloßem Präfix), `rules.rs` (Standard kanonisch; abgelehnt: Code, sich selbst, doppelt, Kette, Profil mit zugeordnetem Code), `proposal.rs` (nb-Spur bei Original `no` behalten und Original, mit Grund und Quelle; `nb-NO`; ohne Tabelle wie vorher; Hand gewinnt; Originalsprache `nb` passt zu `no`; Sprachkorrektur unverändert), `rule-draft.test.ts`, `reason-source.test.ts`. Oberfläche und Remux: e2e-Eintrag.
 
 ---

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::language::LanguageTag;
+use crate::language::{LanguageMapping, LanguageTag};
 use crate::mkvmerge::TrackKind;
 
 /// What a profile slot names as language.
@@ -238,6 +238,10 @@ pub struct RuleSet {
     /// Languages for audio and subtitle tracks without one, from words in the title (D25); the
     /// first rule whose keyword the title holds (as a whole word) applies. Empty: off.
     pub language_corrections: Vec<LanguageCorrection>,
+    /// Codes that count as another language (D158): a track whose file gives one gets the other,
+    /// for the rules, the names and the remux; so does the original language. The first that
+    /// covers a language applies. Empty: off.
+    pub language_mappings: Vec<LanguageMapping>,
     pub subtitle_duplicates: SubtitleDuplicates,
 }
 
@@ -648,6 +652,78 @@ impl RuleSet {
                 }
             }
         }
+        for (i, mapping) in self.language_mappings.iter_mut().enumerate() {
+            let what = format!("Same language {}", i + 1);
+            mapping.from =
+                LanguageTag::from_input(mapping.from.as_str()).map_err(|e| prefixed(e, &what))?;
+            mapping.to =
+                LanguageTag::from_input(mapping.to.as_str()).map_err(|e| prefixed(e, &what))?;
+            if mapping.from == mapping.to {
+                return Err(AppError::InvalidInput(format!(
+                    "{what} turns {} into itself. Enter another language on the right, or remove \
+                     the row.",
+                    mapping.from
+                )));
+            }
+        }
+        let mappings = &self.language_mappings;
+        for (i, mapping) in mappings.iter().enumerate() {
+            let what = format!("Same language {}", i + 1);
+            if mappings.iter().take(i).any(|m| m.from == mapping.from) {
+                return Err(AppError::InvalidInput(format!(
+                    "{what}: {} is in the list twice. Remove one of the rows.",
+                    mapping.from
+                )));
+            }
+            if let Some((then, _)) = mapping.to.mapped(mappings) {
+                return Err(AppError::InvalidInput(format!(
+                    "{what}: {} counts as {}, which itself counts as {then}. Enter {then} on the \
+                     right.",
+                    mapping.from, mapping.to
+                )));
+            }
+        }
+        // A profile naming a mapped code would never apply: no track has it any more.
+        for profile in &self.profiles {
+            let slots = profile
+                .audio
+                .iter()
+                .map(|s| &s.language)
+                .chain(profile.subtitles.iter().map(|s| &s.language))
+                .filter_map(|l| match l {
+                    LanguageRef::Code(tag) => Some(tag),
+                    LanguageRef::Original => None,
+                });
+            let conditions = profile
+                .audio
+                .iter()
+                .flat_map(|s| s.conditions.iter().map(|c| &c.language))
+                .chain(
+                    profile
+                        .subtitles
+                        .iter()
+                        .flat_map(|s| s.conditions.iter().map(|c| &c.language)),
+                )
+                .filter_map(|l| match l {
+                    ConditionLanguage::Code(tag) => Some(tag),
+                    ConditionLanguage::Slot | ConditionLanguage::Original => None,
+                });
+            let named = profile
+                .original_languages
+                .iter()
+                .chain(slots)
+                .chain(conditions);
+            for tag in named {
+                if let Some((to, _)) = tag.mapped(mappings) {
+                    return Err(AppError::InvalidInput(format!(
+                        "Profile \"{}\": {tag} counts as {to} (Same language), so no track has \
+                         it. Use {to}.",
+                        profile.name
+                    )));
+                }
+            }
+        }
+
         for (i, correction) in self.language_corrections.iter_mut().enumerate() {
             let what = format!("Language correction {}", i + 1);
             correction.language = LanguageTag::from_input(correction.language.as_str())
@@ -988,6 +1064,20 @@ impl Default for RuleSet {
                 language: tag(language),
             })
             .collect(),
+            // The Norwegian written forms as Norwegian (TMDB names "no"), and retired codes.
+            language_mappings: [
+                ("nb", "no"),
+                ("nn", "no"),
+                ("iw", "he"),
+                ("in", "id"),
+                ("ji", "yi"),
+            ]
+            .into_iter()
+            .map(|(from, to)| LanguageMapping {
+                from: tag(from),
+                to: tag(to),
+            })
+            .collect(),
             subtitle_duplicates: SubtitleDuplicates {
                 dub_keywords: words(&["(dub)", "dubbed", "dubtitle"]),
                 // Best first. mkvmerge reports ASS and SSA both as "SubStationAlpha"; both count
@@ -1107,6 +1197,12 @@ mod tests {
             }));
         }
         tags.extend(rules.language_corrections.iter().map(|c| &c.language));
+        tags.extend(
+            rules
+                .language_mappings
+                .iter()
+                .flat_map(|m| [&m.from, &m.to]),
+        );
         assert!(!tags.is_empty());
         for tag in tags {
             assert_eq!(LanguageTag::parse(tag.as_str()).as_ref(), Some(tag));
@@ -1628,6 +1724,30 @@ mod tests {
         assert!(none.starts_with("Language correction 2 (de)"), "{none}");
         let code = refused(&|r| r.language_corrections[2].language = LanguageTag::canonical("x1"));
         assert!(code.starts_with("Language correction 3:"), "{code}");
+        let code = refused(&|r| r.language_mappings[0].to = LanguageTag::canonical("Norsk"));
+        assert!(code.starts_with("Same language 1:"), "{code}");
+        let itself = refused(&|r| r.language_mappings[1].to = LanguageTag::canonical("nn"));
+        assert!(
+            itself.starts_with("Same language 2 turns nn into itself"),
+            "{itself}"
+        );
+        let twice = refused(&|r| r.language_mappings[1].from = LanguageTag::canonical("nob"));
+        assert!(
+            twice.starts_with("Same language 2: nb is in the list twice"),
+            "{twice}"
+        );
+        let chain = refused(&|r| r.language_mappings[2].to = LanguageTag::canonical("nb"));
+        assert!(
+            chain.starts_with("Same language 3: iw counts as nb, which itself counts as no"),
+            "{chain}"
+        );
+        let profile = refused(&|r| {
+            r.profiles[2].original_languages = vec![LanguageTag::canonical("nb")];
+        });
+        assert!(
+            profile.starts_with("Profile \"Other original\": nb counts as no"),
+            "{profile}"
+        );
         let share = refused(&|r| r.forced_by_cues.max_percent = 101);
         assert!(share.contains("101 %"), "{share}");
         let half = refused(&|r| {

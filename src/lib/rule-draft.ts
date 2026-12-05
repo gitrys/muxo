@@ -288,7 +288,7 @@ export const RULE_PAGES: { id: RulePage; title: string; description: string }[] 
     id: "language-correction",
     title: "Language correction",
     description:
-      "Languages for audio and subtitle tracks the file gives none, taken from words in the track title.",
+      "Languages for audio and subtitle tracks the file gives none, taken from words in the track title, and language codes that count as another, such as nb as no.",
   },
   {
     id: "duplicates",
@@ -312,7 +312,7 @@ export function partOf(page: RulePage, rules: RuleSet_Serialize): unknown {
     case "subtitle-kinds":
       return { keywords: rules.keywords, forcedByCues: rules.forcedByCues };
     case "language-correction":
-      return rules.languageCorrections;
+      return { languageCorrections: rules.languageCorrections, languageMappings: rules.languageMappings };
     case "duplicates":
       return rules.subtitleDuplicates;
     case "track-names":

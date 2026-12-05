@@ -21,6 +21,7 @@ import { ExclusionsSettings } from "./exclusions-settings";
 import { FileNamesSettings } from "./file-names-settings";
 import { KeyboardSettings } from "./keyboard-settings";
 import { LanguageCorrectionEditor } from "./language-correction-editor";
+import { LanguageMappingEditor } from "./language-mapping-editor";
 import { LoggingSettings } from "./logging-settings";
 import { PowerSettings } from "./power-settings";
 import { ProfilesEditor } from "./profiles-editor";
@@ -435,7 +436,12 @@ function PageEditor({ page, rules, anchor }: { page: RulePage; rules: Rules; anc
     case "subtitle-kinds":
       return <SubtitleKindsEditor {...props} />;
     case "language-correction":
-      return <LanguageCorrectionEditor {...props} />;
+      return (
+        <>
+          <LanguageCorrectionEditor {...props} />
+          <LanguageMappingEditor {...props} />
+        </>
+      );
     case "duplicates":
       return <DuplicatesEditor {...props} />;
     case "track-names":

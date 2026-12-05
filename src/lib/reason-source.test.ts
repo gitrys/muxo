@@ -8,6 +8,7 @@ const ALL: ReasonSource[] = [
   { kind: "subtitleKeywords" },
   { kind: "forcedByCues" },
   { kind: "languageCorrection" },
+  { kind: "languageMapping" },
   { kind: "dubSubtitles" },
   { kind: "subtitleFormats" },
   { kind: "videoName" },
@@ -37,6 +38,15 @@ describe("sourceTarget", () => {
     expect(sourceTarget({ kind: "subtitleFormats" }, null)).toMatchObject({
       page: "duplicates",
       anchor: "subtitle-formats",
+    });
+  });
+
+  it("leads a mapped code to its table on the language page (D158)", () => {
+    expect(sourceTarget({ kind: "languageMapping" }, null)).toEqual({
+      kind: "settings",
+      page: "language-correction",
+      anchor: "language-mappings",
+      label: "Language correction › Same language",
     });
   });
 

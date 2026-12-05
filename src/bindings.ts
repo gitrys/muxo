@@ -2300,6 +2300,16 @@ export type LanguageCorrection = {
 	language: LanguageTag,
 };
 
+/**
+ *  A language code that counts as another (D158): a track whose file gives `from`, or a more
+ *  specific form of it (`nb-NO`), gets `to` with the rest of its tag (`no-NO`). For the Norwegian
+ *  written forms (`nb`, `nn` as `no`) and retired codes (`iw` as `he`).
+ */
+export type LanguageMapping = {
+	from: LanguageTag,
+	to: LanguageTag,
+};
+
 /**  A language with its English name, for choosing one in the window (D48). */
 export type LanguageName = {
 	code: string,
@@ -3261,6 +3271,8 @@ export type ReasonSource =
 { kind: "forcedByCues" } | 
 /**  A word in the title names the language (D25). */
 { kind: "languageCorrection" } | 
+/**  The file's language code counts as another (D158). */
+{ kind: "languageMapping" } | 
 /**  Subtitles with a word from "Remove by title" in the title are removed (D25). */
 { kind: "dubSubtitles" } | 
 /**  Of subtitles alike, the preferred format stays (D25). */
@@ -3437,6 +3449,12 @@ export type RuleSet_Deserialize = {
 	 *  first rule whose keyword the title holds (as a whole word) applies. Empty: off.
 	 */
 	languageCorrections?: LanguageCorrection[],
+	/**
+	 *  Codes that count as another language (D158): a track whose file gives one gets the other,
+	 *  for the rules, the names and the remux; so does the original language. The first that
+	 *  covers a language applies. Empty: off.
+	 */
+	languageMappings?: LanguageMapping[],
 	subtitleDuplicates?: SubtitleDuplicates,
 };
 
@@ -3456,6 +3474,12 @@ export type RuleSet_Serialize = {
 	 *  first rule whose keyword the title holds (as a whole word) applies. Empty: off.
 	 */
 	languageCorrections: LanguageCorrection[],
+	/**
+	 *  Codes that count as another language (D158): a track whose file gives one gets the other,
+	 *  for the rules, the names and the remux; so does the original language. The first that
+	 *  covers a language applies. Empty: off.
+	 */
+	languageMappings: LanguageMapping[],
 	subtitleDuplicates: SubtitleDuplicates,
 };
 

@@ -104,6 +104,30 @@ impl LanguageTag {
     }
 }
 
+/// A language code that counts as another (D158): a track whose file gives `from`, or a more
+/// specific form of it (`nb-NO`), gets `to` with the rest of its tag (`no-NO`). For the Norwegian
+/// written forms (`nb`, `nn` as `no`) and retired codes (`iw` as `he`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageMapping {
+    pub from: LanguageTag,
+    pub to: LanguageTag,
+}
+
+impl LanguageTag {
+    /// The language `self` counts as by the first of `mappings` that covers it, with that
+    /// mapping; `None` when none does.
+    pub fn mapped<'m>(
+        &self,
+        mappings: &'m [LanguageMapping],
+    ) -> Option<(LanguageTag, &'m LanguageMapping)> {
+        mappings.iter().find(|m| m.from.covers(self)).map(|m| {
+            let rest = self.0.strip_prefix(m.from.as_str()).unwrap_or_default();
+            (LanguageTag(format!("{}{rest}", m.to.as_str())), m)
+        })
+    }
+}
+
 impl std::fmt::Display for LanguageTag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -302,6 +326,28 @@ mod tests {
         assert_eq!(tag("yue").display_name(), "Cantonese");
         assert_eq!(tag("el").display_name(), "Greek");
         assert_eq!(tag("qaa").display_name(), "qaa");
+    }
+
+    #[test]
+    fn a_mapping_gives_its_language_with_the_rest_of_the_tag() {
+        let mappings = [
+            LanguageMapping {
+                from: tag("nb"),
+                to: tag("no"),
+            },
+            LanguageMapping {
+                from: tag("nn"),
+                to: tag("no"),
+            },
+        ];
+        let (to, by) = tag("nob").mapped(&mappings).unwrap();
+        assert_eq!((to.as_str(), by.from.as_str()), ("no", "nb"));
+        assert_eq!(tag("nb-NO").mapped(&mappings).unwrap().0.as_str(), "no-NO");
+        assert_eq!(tag("nn").mapped(&mappings).unwrap().0.as_str(), "no");
+        assert!(tag("no").mapped(&mappings).is_none());
+        // `nb` does not cover a language that only starts with the same letters.
+        assert!(tag("nbx").mapped(&mappings).is_none());
+        assert!(tag("nb").mapped(&[]).is_none());
     }
 
     #[test]
