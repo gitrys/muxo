@@ -1975,16 +1975,21 @@ fn apply_slot_conditions(
 
 /// Of the subtitles the rules keep with the same proposed name and language, only one stays: the
 /// best format by priority, else the first in the file (D25). Tracks the user kept by hand are
-/// left alone.
+/// left alone. Tracks the rules switched off are compared among themselves (D139 addendum).
 fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &SubtitleDuplicates) {
-    type Key = (Option<String>, Option<LanguageTag>);
+    type Key = (Option<String>, Option<LanguageTag>, bool);
     let mut groups: Vec<(Key, Vec<usize>)> = Vec::new();
     for (i, info) in infos.iter().enumerate() {
-        // A track the rules switched off never pushes out one that plays (D138).
-        if info.track.kind != TrackKind::Subtitles || !keep[i].plays() || keep[i].manual {
+        if info.track.kind != TrackKind::Subtitles || !keep[i].keep || keep[i].manual {
             continue;
         }
-        let key = (info.name_without_format(), info.own_language());
+        // A track the rules switched off never pushes out one that plays (D138), so the two
+        // never share a group.
+        let key = (
+            info.name_without_format(),
+            info.own_language(),
+            keep[i].disable,
+        );
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, members)) => members.push(i),
             None => groups.push((key, vec![i])),
@@ -4092,6 +4097,30 @@ mod tests {
         assert!(!full.enabled.value && !full.default.value);
         assert!(get(&on, 2).enabled.value);
         assert!(get(&p, 3).enabled.value);
+    }
+
+    #[test]
+    fn of_switched_off_duplicates_one_stays() {
+        let tracks = [
+            video(),
+            original_audio(1, "en"),
+            sub_in(2, "en", "English", "SubRip/SRT"),
+            sub_in(3, "en", "English", "SubRip/SRT"),
+        ];
+        let rules = english_full_off();
+        let p = propose(&tracks, &rules);
+        assert_eq!(removed_ids(&p), [3]);
+        assert_eq!(
+            get(&p, 3).keep_reason,
+            "Removed: track 2 has the same name, language and format and comes first"
+        );
+        assert!(get(&p, 2).keep && !get(&p, 2).enabled.value);
+        // One switched on by hand plays; the switched-off one does not push it out, nor the
+        // other way round.
+        let edits = edited(&tracks, &[(3, TrackChange::Enabled(Some(true)))]);
+        let p = propose_with(&tracks, &rules, None, &edits, "");
+        assert_eq!(kept_ids(&p), [0, 1, 2, 3]);
+        assert!(!get(&p, 2).enabled.value && get(&p, 3).enabled.value);
     }
 
     #[test]
