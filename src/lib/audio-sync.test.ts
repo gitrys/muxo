@@ -6,7 +6,6 @@ import {
   channelsLabel,
   chosenTrack,
   defaultsFor,
-  dropInto,
   folderOf,
   formatOffset,
   jobPhase,
@@ -16,7 +15,6 @@ import {
   measureBlocker,
   newFileFolder,
   newTrackSummary,
-  nextDropSlot,
   parseOffset,
   pickFilters,
   playBlocker,
@@ -109,28 +107,6 @@ const names = new Map([
   ["de", "German"],
   ["en", "English"],
 ]);
-
-describe("dropInto", () => {
-  it("fills the reference first, then the track to add, and replaces that one afterwards", () => {
-    const empty = { reference: null, other: null };
-    const one = dropInto(empty, ["/a.mkv"]);
-    expect(one).toEqual({ reference: "/a.mkv", other: null });
-    const two = dropInto(one, ["/b.ac3"]);
-    expect(two).toEqual({ reference: "/a.mkv", other: "/b.ac3" });
-    expect(dropInto(two, ["/c.mkv"])).toEqual({ reference: "/a.mkv", other: "/c.mkv" });
-  });
-
-  it("fills both slots in order from two files, and ignores an empty drop", () => {
-    const full = { reference: "/a.mkv", other: "/b.ac3" };
-    expect(dropInto(full, ["/x.mkv", "/y.mka", "/z.mkv"])).toEqual({ reference: "/x.mkv", other: "/y.mka" });
-    expect(dropInto(full, [])).toBe(full);
-  });
-
-  it("names the slot the next drop fills", () => {
-    expect(nextDropSlot({ reference: null, other: "/b.ac3" })).toBe("reference");
-    expect(nextDropSlot({ reference: "/a.mkv", other: null })).toBe("other");
-  });
-});
 
 describe("pickFilters", () => {
   it("offers videos for the reference and videos or audio files for the track to add", () => {

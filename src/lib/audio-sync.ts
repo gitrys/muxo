@@ -57,23 +57,6 @@ export function pickFilters(slot: Slot): { name: string; extensions: string[] }[
   ];
 }
 
-export type Slots = { reference: string | null; other: string | null };
-
-/**
- * Where dropped files go (the drop has no position): two or more fill both slots in the order
- * given; one fills the reference while it is empty, else it becomes the track to add.
- */
-export function dropInto(slots: Slots, paths: readonly string[]): Slots {
-  if (paths.length === 0) return slots;
-  if (paths.length >= 2) return { reference: paths[0], other: paths[1] };
-  return slots.reference === null ? { ...slots, reference: paths[0] } : { ...slots, other: paths[0] };
-}
-
-/** The slot the next single drop fills, for the hint line. */
-export function nextDropSlot(slots: Slots): Slot {
-  return slots.reference === null ? "reference" : "other";
-}
-
 /** Channels as people say them: 2 → "2.0", 6 → "5.1"; `null` when unknown. */
 export function channelsLabel(channels: number | null): string | null {
   if (channels === null) return null;

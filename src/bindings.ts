@@ -542,6 +542,11 @@ export const commands = {
 	/**  Where the episode code is in each name, for marking it in the dialogs (D86). Names only. */
 	episodeCodes: (names: string[], options?: InvokeOptions) => typedError<(CodeSpan | null)[], AppError>(__TAURI_INVOKE("episode_codes", { names }, options)),
 	/**
+	 *  The rows of the Audio sync list (D150): references and the files whose tracks are added,
+	 *  paired by episode, else by name. Paths only; nothing is read.
+	 */
+	pairAudioFiles: (references: string[], others: string[], options?: InvokeOptions) => typedError<FilePair_Serialize[], AppError>(__TAURI_INVOKE("pair_audio_files", { references, others }, options)),
+	/**
 	 *  For each subtitle, the index in `episodes` (paths of the episode files of a season) of the
 	 *  episode its name names by season and episode, else null (D60), and where that code is in its
 	 *  name (D86). Names only; the disk is not touched.
@@ -1672,6 +1677,34 @@ export type FileNaming_Serialize = {
 	/**  One of [`TITLE_LANGUAGES`]. */
 	titleLanguage: string,
 	withoutMatch: WithoutMatch,
+};
+
+/**
+ *  One row of the Audio sync list (D150): a reference and the file whose track is added to it,
+ *  as places in the two lists given to [`pair_files`]; `None` where the partner is missing.
+ */
+export type FilePair = FilePair_Serialize | FilePair_Deserialize;
+
+/**
+ *  One row of the Audio sync list (D150): a reference and the file whose track is added to it,
+ *  as places in the two lists given to [`pair_files`]; `None` where the partner is missing.
+ */
+export type FilePair_Deserialize = {
+	reference?: number | null,
+	other?: number | null,
+	/**  `S01E02` or `S01E02-E03`: the reference's code, else the other file's; `None` without one. */
+	code?: string | null,
+};
+
+/**
+ *  One row of the Audio sync list (D150): a reference and the file whose track is added to it,
+ *  as places in the two lists given to [`pair_files`]; `None` where the partner is missing.
+ */
+export type FilePair_Serialize = {
+	reference: number | null,
+	other: number | null,
+	/**  `S01E02` or `S01E02-E03`: the reference's code, else the other file's; `None` without one. */
+	code: string | null,
 };
 
 export type FileStatus = FileStatus_Serialize | FileStatus_Deserialize;

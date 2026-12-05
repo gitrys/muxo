@@ -242,10 +242,293 @@ fn season_number(folder: &str) -> Option<u32> {
         .then(|| rest.parse().ok())?
 }
 
+/// One row of the Audio sync list (D150): a reference and the file whose track is added to it,
+/// as places in the two lists given to [`pair_files`]; `None` where the partner is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePair {
+    pub reference: Option<u32>,
+    pub other: Option<u32>,
+    /// `S01E02` or `S01E02-E03`: the reference's code, else the other file's; `None` without one.
+    pub code: Option<String>,
+}
+
+/// Season, episode and last episode of a file whose name tells the episode.
+type EpisodeKey = (u32, u32, Option<u32>);
+
+fn episode_key(path: &str) -> Option<EpisodeKey> {
+    let info = detect(Path::new(path))?;
+    Some((info.season, info.episode?, info.last_episode))
+}
+
+fn code_text((season, episode, last): EpisodeKey) -> String {
+    match last {
+        Some(last) => format!("S{season:02}E{episode:02}-E{last:02}"),
+        None => format!("S{season:02}E{episode:02}"),
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Pairs the references with the files whose tracks are added to them (D150).
+///
+/// - Files with the same season and episode (and last episode) pair up.
+/// - The rest without a code pair up in name order ("Ep 2" before "Ep 10"). Those left on one
+///   side then take the files with a code that found no partner, in episode order, so a season
+///   named `S01E01…` pairs with one named `Folge 1…`. Two files with different codes never pair.
+/// - What is left has a missing partner.
+/// - One reference and one other file always pair, whatever their names: the user chose them
+///   for each other (D142).
+///
+/// Sorted by episode, rows without one after them by name.
+pub fn pair_files(references: &[String], others: &[String]) -> Vec<FilePair> {
+    let keys = |paths: &[String]| paths.iter().map(|p| episode_key(p)).collect::<Vec<_>>();
+    let (reference_keys, other_keys) = (keys(references), keys(others));
+    if references.len() == 1 && others.len() == 1 {
+        return vec![FilePair {
+            reference: Some(0),
+            other: Some(0),
+            code: reference_keys[0].or(other_keys[0]).map(code_text),
+        }];
+    }
+    let mut pairs: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    let mut taken = vec![false; others.len()];
+    let mut unpaired_coded = Vec::new();
+    let mut unpaired_plain = Vec::new();
+    for (r, key) in reference_keys.iter().enumerate() {
+        let Some(key) = key else {
+            unpaired_plain.push(r);
+            continue;
+        };
+        let partner = (0..others.len()).find(|&o| !taken[o] && other_keys[o].as_ref() == Some(key));
+        match partner {
+            Some(o) => {
+                taken[o] = true;
+                pairs.push((Some(r), Some(o)));
+            }
+            None => unpaired_coded.push(r),
+        }
+    }
+    let left = |coded: bool| -> Vec<usize> {
+        (0..others.len())
+            .filter(|&o| !taken[o] && other_keys[o].is_some() == coded)
+            .collect()
+    };
+    let (mut others_coded, mut others_plain) = (left(true), left(false));
+    let by_name = |paths: &[String], list: &mut Vec<usize>| {
+        list.sort_by(|&a, &b| {
+            crate::folders::listing::natural_cmp(file_name(&paths[a]), file_name(&paths[b]))
+        });
+    };
+    let by_code =
+        |found: &[Option<EpisodeKey>], list: &mut Vec<usize>| list.sort_by_key(|&i| found[i]);
+    by_name(references, &mut unpaired_plain);
+    by_name(others, &mut others_plain);
+    by_code(&reference_keys, &mut unpaired_coded);
+    by_code(&other_keys, &mut others_coded);
+
+    // Plain with plain; what is left on one side then with the other side's coded files.
+    let common = unpaired_plain.len().min(others_plain.len());
+    pairs.extend((0..common).map(|i| (Some(unpaired_plain[i]), Some(others_plain[i]))));
+    let (rest_references, rest_others): (Vec<usize>, Vec<usize>) = if unpaired_plain.len() > common
+    {
+        let plain = &unpaired_plain[common..];
+        let paired = plain.len().min(others_coded.len());
+        pairs.extend((0..paired).map(|i| (Some(plain[i]), Some(others_coded[i]))));
+        let mut rest = plain[paired..].to_vec();
+        rest.extend(&unpaired_coded);
+        (rest, others_coded[paired..].to_vec())
+    } else {
+        let plain = &others_plain[common..];
+        let paired = plain.len().min(unpaired_coded.len());
+        pairs.extend((0..paired).map(|i| (Some(unpaired_coded[i]), Some(plain[i]))));
+        let mut rest = plain[paired..].to_vec();
+        rest.extend(&others_coded);
+        (unpaired_coded[paired..].to_vec(), rest)
+    };
+    pairs.extend(rest_references.into_iter().map(|r| (Some(r), None)));
+    pairs.extend(rest_others.into_iter().map(|o| (None, Some(o))));
+
+    let key_of_pair = |&(r, o): &(Option<usize>, Option<usize>)| {
+        r.and_then(|r| reference_keys[r])
+            .or_else(|| o.and_then(|o| other_keys[o]))
+    };
+    let name_of_pair = |&(r, o): &(Option<usize>, Option<usize>)| match (r, o) {
+        (Some(r), _) => file_name(&references[r]),
+        (None, Some(o)) => file_name(&others[o]),
+        (None, None) => "",
+    };
+    pairs.sort_by(|a, b| match (key_of_pair(a), key_of_pair(b)) {
+        (Some(x), Some(y)) => x.cmp(&y).then_with(|| a.cmp(b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => crate::folders::listing::natural_cmp(name_of_pair(a), name_of_pair(b))
+            .then_with(|| a.cmp(b)),
+    });
+    pairs
+        .iter()
+        .map(|pair| FilePair {
+            reference: pair.0.and_then(|r| u32::try_from(r).ok()),
+            other: pair.1.and_then(|o| u32::try_from(o).ok()),
+            code: key_of_pair(pair).map(code_text),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    fn paths(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    /// The pairs as (reference, other, code), for short asserts.
+    fn paired(
+        references: &[&str],
+        others: &[&str],
+    ) -> Vec<(Option<u32>, Option<u32>, Option<String>)> {
+        pair_files(&paths(references), &paths(others))
+            .into_iter()
+            .map(|p| (p.reference, p.other, p.code))
+            .collect()
+    }
+
+    fn code(text: &str) -> Option<String> {
+        Some(text.to_owned())
+    }
+
+    #[test]
+    fn files_pair_by_episode_whatever_their_order() {
+        let pairs = paired(
+            &["D:/A/Show.S01E02.mkv", "D:/A/Show.S01E01.mkv"],
+            &["D:/B/Show.S01E01.de.mka", "D:/B/Show.S01E02.de.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (Some(1), Some(0), code("S01E01")),
+                (Some(0), Some(1), code("S01E02"))
+            ]
+        );
+    }
+
+    #[test]
+    fn an_episode_without_partner_is_missing_and_never_takes_another_episode() {
+        let pairs = paired(
+            &["Show.S01E01.mkv", "Show.S01E02.mkv"],
+            &["Show.S01E01.mka", "Show.S01E03.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (Some(0), Some(0), code("S01E01")),
+                (Some(1), None, code("S01E02")),
+                (None, Some(1), code("S01E03")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_double_episode_pairs_only_with_the_same_double_episode() {
+        let pairs = paired(
+            &["Show.S02E02-E03.mkv"],
+            &["Show.S02E02.mka", "Show.S02E02E03.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (None, Some(0), code("S02E02")),
+                (Some(0), Some(1), code("S02E02-E03"))
+            ]
+        );
+    }
+
+    #[test]
+    fn names_without_a_code_pair_in_natural_name_order() {
+        let pairs = paired(
+            &["Ep 10.mkv", "Ep 2.mkv"],
+            &["Teil 2.mka", "Teil 10.mka", "Teil 11.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (Some(1), Some(0), None),
+                (Some(0), Some(1), None),
+                (None, Some(2), None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_coded_season_pairs_with_a_plain_one_in_episode_order() {
+        let pairs = paired(
+            &["Show.S01E02.mkv", "Show.S01E01.mkv"],
+            &["Folge 1.mka", "Folge 2.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (Some(1), Some(0), code("S01E01")),
+                (Some(0), Some(1), code("S01E02"))
+            ]
+        );
+        // The same the other way round: the code comes from the file that has one.
+        let pairs = paired(
+            &["Folge 1.mkv", "Folge 2.mkv"],
+            &["Show.S01E02.mka", "Show.S01E01.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (Some(0), Some(1), code("S01E01")),
+                (Some(1), Some(0), code("S01E02"))
+            ]
+        );
+    }
+
+    #[test]
+    fn matched_episodes_come_first_and_the_plain_rest_pairs_by_name() {
+        let pairs = paired(
+            &["Show.S01E01.mkv", "Bonus b.mkv", "Bonus a.mkv"],
+            &["Extra 1.mka", "Show.S01E01.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (Some(0), Some(1), code("S01E01")),
+                (Some(2), Some(0), None),
+                (Some(1), None, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_file_on_each_side_always_pairs() {
+        assert_eq!(
+            paired(&["Show.S01E02.mkv"], &["Show.S01E03.mka"]),
+            vec![(Some(0), Some(0), code("S01E02"))]
+        );
+        assert_eq!(
+            paired(&["Movie.mkv"], &["Film.mka"]),
+            vec![(Some(0), Some(0), None)]
+        );
+    }
+
+    #[test]
+    fn a_season_told_only_by_its_folder_counts_as_without_episode() {
+        let pairs = paired(
+            &["D:/Show/Season 01/a.mkv", "D:/Show/Season 01/b.mkv"],
+            &["x.mka", "y.mka"],
+        );
+        assert_eq!(
+            pairs,
+            vec![(Some(0), Some(0), None), (Some(1), Some(1), None)]
+        );
+    }
 
     /// The cases of the window's `season-subtitles.test.ts` (episodeCodeParts) before D86.
     #[test]

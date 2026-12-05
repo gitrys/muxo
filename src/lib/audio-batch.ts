@@ -1,0 +1,343 @@
+/**
+ * The list of Audio sync (D150): several references and the files whose tracks are added to them,
+ * paired by episode, each pair with the state the single view had for its one pair. Pure parts;
+ * the tab holds the pairs and asks the backend to pair new files (`pair_audio_files`).
+ */
+import type { AlignResult_Serialize, FilePair_Serialize, Job_Serialize, MergeTarget, SpeechSource, Track_Serialize } from "@/bindings";
+import {
+  alignResultOf,
+  chosenTrack,
+  defaultsFor,
+  jobPhase,
+  parseOffset,
+  resultSummary,
+  speechFor,
+  speechOptions,
+  speechSources,
+  type JobPhase,
+  type Slot,
+  type SpeechChoice,
+  type SpeechOption,
+} from "@/lib/audio-sync";
+import type { Marking, View } from "@/lib/audio-view";
+
+/** What the single view keeps for one pair: as typed, chosen and started there. */
+export type PairState = {
+  referenceChoice: { path: string; id: number } | null;
+  otherChoice: { path: string; id: number } | null;
+  /** The measurement started, and the files and tracks it is for. */
+  align: { id: number; key: string } | null;
+  alignError: string | null;
+  merge: { id: number; target: MergeTarget } | null;
+  mergeError: string | null;
+  /** As typed; `edited` once changed by hand, so a measurement no longer fills it. */
+  offset: { text: string; edited: boolean };
+  /** Language and name as typed, for the track they were typed for. */
+  fields: { key: string; language: string; name: string } | null;
+  /** Where the waveforms look, for the measurement it was set for (D143). */
+  viewState: { id: number; view: View } | null;
+  /** The subtitles that tell where someone speaks, per file (D144). */
+  speechChoice: Record<Slot, SpeechChoice | null>;
+  /** What the mouse set in the waves, for the measurement it was set in (D145). */
+  markingState: (Marking & { seq: number }) | null;
+};
+
+export const FRESH_STATE: PairState = {
+  referenceChoice: null,
+  otherChoice: null,
+  align: null,
+  alignError: null,
+  merge: null,
+  mergeError: null,
+  offset: { text: "0", edited: false },
+  fields: null,
+  viewState: null,
+  speechChoice: { reference: null, other: null },
+  markingState: null,
+};
+
+/** A row of the list. `id` stays while files are added or chosen, so its state stays with it. */
+export type Pair = {
+  id: number;
+  reference: string | null;
+  other: string | null;
+  /** `S01E02` as the backend found it; `null` without one. */
+  code: string | null;
+  state: PairState;
+};
+
+export function hasFiles(pair: Pair): boolean {
+  return pair.reference !== null || pair.other !== null;
+}
+
+function complete(pair: Pair): boolean {
+  return pair.reference !== null && pair.other !== null;
+}
+
+/** The group dropped or chosen files go to: the one with fewer files, the references when even. */
+export function dropGroup(pairs: readonly Pair[]): Slot {
+  const references = pairs.filter((p) => p.reference !== null).length;
+  const others = pairs.filter((p) => p.other !== null).length;
+  return references <= others ? "reference" : "other";
+}
+
+/**
+ * What the backend pairs when `paths` are added to `slot`: the files of the pairs that miss a
+ * partner and the new ones (a file already in the group is not added twice). Two files dropped
+ * into an empty tab are a reference and its track to add, as before the list (D142).
+ */
+export function pairingInput(
+  pairs: readonly Pair[],
+  slot: Slot,
+  paths: readonly string[],
+): { references: string[]; others: string[] } {
+  const open = pairs.filter((p) => !complete(p));
+  const references = open.flatMap((p) => (p.reference === null ? [] : [p.reference]));
+  const others = open.flatMap((p) => (p.other === null ? [] : [p.other]));
+  if (!pairs.some(hasFiles) && paths.length === 2) return { references: [paths[0]], others: [paths[1]] };
+  const known = new Set(pairs.flatMap((p) => (slot === "reference" ? p.reference : p.other) ?? []));
+  const fresh = [...new Set(paths)].filter((path) => !known.has(path));
+  return slot === "reference"
+    ? { references: [...references, ...fresh], others }
+    : { references, others: [...others, ...fresh] };
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Episodes in order, rows without one after them by name. */
+function rowOrder(a: Pair, b: Pair): number {
+  if (a.code !== null && b.code !== null) return collator.compare(a.code, b.code) || a.id - b.id;
+  if (a.code !== null) return -1;
+  if (b.code !== null) return 1;
+  return collator.compare(nameOf(a), nameOf(b)) || a.id - b.id;
+}
+
+function nameOf(pair: Pair): string {
+  return fileName(pair.reference ?? pair.other ?? "");
+}
+
+/** The last part of a path, `/` or `\` before it. */
+export function fileName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
+/**
+ * The pairs after the backend paired `input` (from [`pairingInput`]): complete pairs stay as they
+ * are; the open ones become the new rows. A row keeps the id and state of the open pair that had
+ * its reference, else of the one that had its other file, else of a pair without files.
+ */
+export function withPairing(
+  pairs: readonly Pair[],
+  input: { references: string[]; others: string[] },
+  answer: readonly FilePair_Serialize[],
+  newId: () => number,
+): Pair[] {
+  const kept = pairs.filter(complete);
+  const open = pairs.filter((p) => !complete(p));
+  const used = new Set<number>();
+  const take = (found: Pair | undefined) => {
+    if (found === undefined || used.has(found.id)) return undefined;
+    used.add(found.id);
+    return found;
+  };
+  const rows = answer.map((row): Pair => {
+    const reference = row.reference == null ? null : (input.references[row.reference] ?? null);
+    const other = row.other == null ? null : (input.others[row.other] ?? null);
+    const before =
+      take(reference === null ? undefined : open.find((p) => p.reference === reference)) ??
+      take(other === null ? undefined : open.find((p) => p.other === other)) ??
+      take(open.find((p) => !hasFiles(p) && !used.has(p.id)));
+    return { id: before?.id ?? newId(), reference, other, code: row.code ?? null, state: before?.state ?? FRESH_STATE };
+  });
+  const all = [...kept, ...rows];
+  // Nothing to show: the single view's pair stays, with what was typed into it.
+  const empty = open.find((p) => !hasFiles(p));
+  if (all.length === 0 && empty !== undefined) return [empty];
+  return orEmpty(all.sort(rowOrder), newId);
+}
+
+/** A pair without files, for the single view before anything is chosen. */
+export function emptyPair(id: number): Pair {
+  return { id, reference: null, other: null, code: null, state: FRESH_STATE };
+}
+
+/** There is always a pair: the single view types into it before files are chosen. */
+function orEmpty(pairs: Pair[], newId: () => number): Pair[] {
+  return pairs.length > 0 ? pairs : [emptyPair(newId())];
+}
+
+/** The pairs without the files of `slot`; rows left without files go. */
+export function withoutGroup(pairs: readonly Pair[], slot: Slot, newId: () => number): Pair[] {
+  return orEmpty(
+    pairs.map((p) => ({ ...p, [slot]: null })).filter(hasFiles),
+    newId,
+  );
+}
+
+/** The file chosen for `slot` of the row `id` (the single view's "Choose…"); its state stays. */
+export function withFile(pairs: readonly Pair[], id: number, slot: Slot, path: string): Pair[] {
+  return pairs.map((p) => (p.id === id ? { ...p, [slot]: path } : p));
+}
+
+/** The row `step` before or after `id`, or `null` at either end. */
+export function neighbour(pairs: readonly Pair[], id: number, step: 1 | -1): number | null {
+  const at = pairs.findIndex((p) => p.id === id);
+  if (at < 0) return null;
+  return pairs[at + step]?.id ?? null;
+}
+
+/** The tracks of one file as read, or being read. */
+export type TrackLoad = { loading: boolean; tracks: Track_Serialize[] | null; error: string | null };
+
+/** What follows from a pair's state, the tracks of its files and the jobs: the same for its row and the single view. */
+export type PairFacts = {
+  reference: TrackLoad;
+  other: TrackLoad;
+  referenceTrack: number | null;
+  otherTrack: number | null;
+  speechTracks: Record<Slot, SpeechOption[]>;
+  speechNow: Record<Slot, SpeechChoice | null>;
+  sources: Record<Slot, SpeechSource[]>;
+  /** The files and tracks a measurement counts for; `null` until both are known. */
+  alignKey: string | null;
+  /** The measurement started last, whatever it was for (to cancel it). */
+  anyAlignJob: Job_Serialize | undefined;
+  alignPhase: JobPhase | null;
+  result: AlignResult_Serialize | null;
+  /** The measured offset when it can be taken over as it is. */
+  measured: number | null;
+  offsetShown: string;
+  offsetMs: number | null;
+  mergeJob: Job_Serialize | undefined;
+  mergePhase: JobPhase | null;
+  /** Language and name typed count for this file and track. */
+  otherKey: string;
+  language: string;
+  name: string;
+};
+
+export function factsOf(
+  pair: Pair,
+  tracksOf: (path: string | null) => TrackLoad,
+  jobOf: (id: number | null) => Job_Serialize | undefined,
+  names: ReadonlyMap<string, string>,
+): PairFacts {
+  const s = pair.state;
+  const reference = tracksOf(pair.reference);
+  const other = tracksOf(pair.other);
+  const referenceTrack = chosenTrack(reference.tracks, s.referenceChoice, pair.reference);
+  const otherTrack = chosenTrack(other.tracks, s.otherChoice, pair.other);
+  const speechTracks = {
+    reference: reference.tracks === null ? [] : speechOptions(reference.tracks, names),
+    other: other.tracks === null ? [] : speechOptions(other.tracks, names),
+  };
+  const speechNow = {
+    reference: speechFor(s.speechChoice.reference, pair.reference),
+    other: speechFor(s.speechChoice.other, pair.other),
+  };
+  const sources = {
+    reference: speechSources(speechNow.reference, speechTracks.reference),
+    other: speechSources(speechNow.other, speechTracks.other),
+  };
+  const alignKey =
+    pair.reference !== null && referenceTrack !== null && pair.other !== null && otherTrack !== null
+      ? JSON.stringify([pair.reference, referenceTrack, pair.other, otherTrack])
+      : null;
+  const anyAlignJob = jobOf(s.align?.id ?? null);
+  const current = s.align !== null && s.align.key === alignKey;
+  const alignJob = current ? anyAlignJob : undefined;
+  const alignPhase = current ? jobPhase(alignJob, "Measuring") : null;
+  const result = alignResultOf(alignJob);
+  const measured = result !== null && resultSummary(result).adopt ? result.offsetMs : null;
+  const offsetShown = !s.offset.edited && measured !== null ? String(measured) : s.offset.text;
+  const mergeJob = jobOf(s.merge?.id ?? null);
+  const otherKey = pair.other !== null && otherTrack !== null ? JSON.stringify([pair.other, otherTrack]) : "";
+  const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
+  const typed = s.fields?.key === otherKey ? s.fields : null;
+  return {
+    reference,
+    other,
+    referenceTrack,
+    otherTrack,
+    speechTracks,
+    speechNow,
+    sources,
+    alignKey,
+    anyAlignJob,
+    alignPhase,
+    result,
+    measured,
+    offsetShown,
+    offsetMs: parseOffset(offsetShown),
+    mergeJob,
+    mergePhase: s.merge === null ? null : jobPhase(mergeJob, "Adding the track"),
+    otherKey,
+    language: typed?.language ?? defaults.language,
+    name: typed?.name ?? defaults.name,
+  };
+}
+
+/** Whether "Measure all" measures the pair: both tracks known, nothing measured for them, nothing running. */
+export function wantsMeasuring(facts: PairFacts): boolean {
+  if (facts.alignKey === null || facts.mergePhase?.phase === "running") return false;
+  return facts.alignPhase === null || facts.alignPhase.phase === "ended";
+}
+
+/** Whether the pair's measurement waits or runs (for "Stop"). */
+export function measuringNow(facts: PairFacts): boolean {
+  const state = facts.anyAlignJob?.state;
+  return state === "queued" || state === "running";
+}
+
+/** The share of agreeing windows (and how far apart they lie) that counts as sure (D150). Not yet checked on real seasons. */
+const SURE_SHARE = 0.8;
+const SURE_SPREAD_MS = 5;
+
+export type Confidence = {
+  tone: "success" | "warning";
+  /** "97 %", "Other speed", "No reliable offset". */
+  label: string;
+  /** 0..1 for the bar; `null` without one. */
+  share: number | null;
+  /** "29 of 30 windows agree, within ±3 ms". */
+  detail: string;
+};
+
+/** How far a measurement can be trusted: its verdict, the share of windows on the line and their spread. */
+export function confidenceOf(result: AlignResult_Serialize): Confidence {
+  const used = result.points.filter((p) => p.used);
+  const share = result.points.length === 0 ? 0 : used.length / result.points.length;
+  const agree = `${used.length} of ${result.points.length} windows agree`;
+  switch (result.verdict) {
+    case "constant": {
+      const spread = used.reduce((most, p) => Math.max(most, Math.abs(p.offsetMs - result.offsetMs)), 0);
+      const sure = share >= SURE_SHARE && spread <= SURE_SPREAD_MS;
+      return {
+        tone: sure ? "success" : "warning",
+        label: `${Math.round(share * 100)} %`,
+        share,
+        detail: `${agree}, within ±${spread} ms`,
+      };
+    }
+    case "tempo":
+      return { tone: "warning", label: "Other speed", share, detail: `${agree}; the tracks run at different speeds` };
+    case "unsure":
+      return { tone: "warning", label: "No reliable offset", share: null, detail: agree };
+  }
+}
+
+/** The status column: what runs or ran for the pair, the newest first. */
+export function statusOf(pair: Pair, facts: PairFacts): { text: string; tone: "muted" | "success" | "error" } {
+  if (!complete(pair)) return { text: "Missing a file", tone: "muted" };
+  const merge = facts.mergePhase;
+  if (merge !== null) {
+    if (merge.phase === "succeeded") return { text: "Written", tone: "success" };
+    if (merge.phase === "running") return { text: merge.text, tone: "muted" };
+    return { text: merge.text, tone: "error" };
+  }
+  const align = facts.alignPhase;
+  if (align === null) return { text: "Not measured", tone: "muted" };
+  if (align.phase === "running") return { text: align.percent === null ? align.text : `${align.text} ${align.percent} %`, tone: "muted" };
+  if (align.phase === "ended") return { text: align.text, tone: "error" };
+  return { text: "Measured", tone: "muted" };
+}

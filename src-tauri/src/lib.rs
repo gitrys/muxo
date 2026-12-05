@@ -3637,6 +3637,17 @@ fn episode_codes(names: Vec<String>) -> Result<Vec<Option<muxo_core::series::Cod
         .collect())
 }
 
+/// The rows of the Audio sync list (D150): references and the files whose tracks are added,
+/// paired by episode, else by name. Paths only; nothing is read.
+#[tauri::command]
+#[specta::specta]
+fn pair_audio_files(
+    references: Vec<String>,
+    others: Vec<String>,
+) -> Result<Vec<muxo_core::series::FilePair>, AppError> {
+    Ok(muxo_core::series::pair_files(&references, &others))
+}
+
 /// For each subtitle file name, the index in `videos` (file names) of the one video it surely
 /// belongs to, else null (D44). Names only; the disk is not touched.
 #[tauri::command]
@@ -5100,6 +5111,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             reveal_favorite_entry,
             suggest_videos,
             episode_codes,
+            pair_audio_files,
             match_episodes,
             open_favorite_folder,
             folder_sidebar,

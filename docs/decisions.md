@@ -2387,3 +2387,55 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 **Tests:** `audio-sync.test.ts` (`newTrackSummary`: Versatz, leere Felder, die drei Ordner, Replace source, ungültiger Versatz). Lage und Umbruch der Leiste prüft der e2e-Eintrag.
 
 ---
+
+## D150 – Audio Sync: Liste der Folgen und Einzelansicht (Wunsch des Nutzers, Plan 2a von 2)
+
+**Kontext:** Bei Serien will der Nutzer nicht jede Folge einzeln wählen und messen. In den Mockups vereinbart: eine Liste der Folgen mit Konfidenz; ein Klick auf eine Folge öffnet die bekannte Einzelansicht; kein Umschalter „One file / Batch“. Plan 2a bringt Liste, „Measure all“ und Einzelansicht. Geschrieben wird je Folge in der Einzelansicht über die Leiste aus D149. Plan 2b folgt mit Häkchen, gemeinsamer Sprache und gemeinsamem Namen sowie „Add tracks to N files“.
+
+**Entscheidung:**
+- **Paare:**
+  - `series::pair_files` (core) mit dem Command `pair_audio_files` paart Referenzen und Dateien zum Hinzufügen.
+  - Gleiche Staffel und Folge paaren zuerst, auch Doppelfolgen.
+  - Was dann ohne Code bleibt, paart nach Namen („Ep 2“ vor „Ep 10“).
+  - Was auf einer Seite übrig ist, nimmt die Dateien mit Code ohne Partner in Folgenreihenfolge. So paart eine Staffel „S01E01…“ mit einer „Folge 1…“. Zwei verschiedene Codes paaren nie.
+  - Je eine Datei auf jeder Seite paart immer (wie D142).
+  - Was übrig bleibt, zeigt „Missing“.
+  - Eine Staffel nur aus dem Ordnernamen zählt als ohne Folge.
+- **Zeilen mit fester ID:**
+  - Der Zustand, den die Einzelansicht für ihr eines Paar hatte (Spurwahl, Messung, Schreiben, Versatz, Sprache und Name, Ansicht, Markierung, „Speech from“, Fehler), gilt jetzt je Zeile (`PairState`, `lib/audio-batch.ts`).
+  - Neue Dateien paaren nur mit den Zeilen, denen ein Partner fehlt. Vollständige Zeilen bleiben, wie sie sind.
+  - „Choose…“ in der Einzelansicht setzt die Datei der offenen Zeile, ohne neu zu paaren.
+  - Eine Zeile behält ID und Zustand der offenen Zeile, die ihre Referenz hatte, sonst der mit ihrer anderen Datei.
+  - Gemeinsam für alle bleiben „Save as“, der Ordner, das Aussehen der Leiste und die beiden mpv.
+- **Ablegen und Wählen:**
+  - Abgelegte Dateien kommen in die Gruppe mit weniger Dateien, bei Gleichstand zu den Referenzen. Erst eine Staffel ablegen, dann die andere, ergibt die Paare.
+  - Zwei Dateien in einen leeren Tab bleiben ein Paar (D142).
+  - **Änderung zu D142:** Eine einzelne Datei auf ein volles Paar ersetzt nicht mehr die Spur zum Hinzufügen, sondern kommt in eine Gruppe. Ersetzen geht über „Choose…“.
+  - In der Liste gibt es „Add references…“ und „Add tracks to add…“ (Mehrfachauswahl). „Clear references“ und „Clear tracks to add“ brechen die Messungen der betroffenen Zeilen ab und sind gesperrt, solange eine Spur geschrieben wird.
+  - Ordner ablegen geht nicht (eigener Folgeplan).
+- **Liste:**
+  - Sie erscheint ab zwei Zeilen; bei einer Zeile steht die Einzelansicht wie bisher.
+  - Spalten: Episode (`S01E01`, sonst `#n`), Reference, Track to add („Missing“), Offset, Confidence, Status, „Open“.
+  - Öffnen mit Doppelklick oder „Open“. Enter wirkt auf „Open“; die Zeilen selbst sind keine Tab-Stopps (wie im Untertitel-Tab).
+  - „Measure all“ startet die Messung jeder Zeile ohne gültige Messung, in der Reihenfolge der Liste. Die Jobs laufen nacheinander in der Lane „Other“ (D132) und bremsen kein Schreiben. Während die Jobs angelegt werden, ist der Knopf gesperrt.
+  - „Stop“ bricht die wartenden und laufenden Messungen der Liste ab.
+  - Die Spuren der Dateien liest der Tab zu dritt gleichzeitig, nicht alle auf einmal.
+- **Konfidenz (`confidenceOf`):**
+  - Ein Balken zeigt den Anteil der Fenster auf der Linie, mit Prozent. Der Tooltip nennt „29 of 30 windows agree, within ±3 ms“; die Streuung ist die größte Abweichung der benutzten Fenster vom Versatz.
+  - Grün nur bei konstantem Versatz, mindestens 80 % und höchstens ±5 ms. Sonst gelb, bei anderem Tempo „Other speed“, ohne sichere Messung „No reliable offset“.
+  - Die Schwelle stammt aus dem Mockup und ist an echten Staffeln noch nicht geprüft [HYPOTHESIS; e2e]. Die Fenster werden unter einen Frame (10 ms) genau bestimmt (`audio_align.rs`, `position: best + fraction`), eine Streuung im Millisekundenbereich ist also messbar.
+  - **Änderung zu D149:** „Fits“/„Check“ in der Leiste folgt derselben Konfidenz. Ein konstanter Versatz mit unter 80 % Zustimmung zeigt jetzt „Check“.
+- **Einzelansicht einer Folge:**
+  - Ab zwei Zeilen hat sie eine Kopfzeile: „‹ All episodes“, Folge und Dateinamen, „‹ n of m ›“.
+  - Esc (nicht in Feldern, Menüs, Popovers; nicht während der Rückfrage „Replace“) und die Zurück-Taste der Maus führen zur Liste, wie D108.
+  - Beim Öffnen und Blättern bekommt die Ansicht selbst den Fokus, nicht der Zurück-Knopf: Space spielt dort (D147).
+  - Die Liste ersetzt die Einzelansicht; mpv wird dabei versteckt (`MpvEditorArea`), die Tasten aus D147 wirken in der Liste nicht.
+- **Entfällt:** `dropInto` und `nextDropSlot` (ersetzt durch `dropGroup` und `pairingInput`). Der Hinweis „The next dropped file goes here“ steht nur noch an einem leeren Feld.
+- **Nicht über einen Neustart:** Die Liste geht wie bisher das eine Paar bei einem Neustart verloren. Laufende Jobs laufen weiter, ihre Ergebnisse sind danach keiner Zeile mehr zugeordnet.
+
+**Tests:**
+- `series.rs`: Reihenfolge, fehlende Folge, Doppelfolge, Namen ohne Code, Code mit Namen, gemischt, eins zu eins, Staffelordner.
+- `audio-batch.test.ts`: Gruppe, Eingabe der Paarung, IDs und Zustand nach der Paarung, Clear, Choose, Blättern, Konfidenz, Fakten, Status.
+- Ablauf in der App: e2e-Eintrag.
+
+---

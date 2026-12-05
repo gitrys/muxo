@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AudioWaveform, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
+import {
+  AudioWaveform,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  FolderOpen,
+  LoaderCircle,
+  Plus,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import {
   commands,
   events,
@@ -15,24 +26,18 @@ import {
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { useLanguageNames } from "@/components/original-language-picker";
 import { useAudioSyncKeys } from "@/hooks/use-audio-sync-keys";
+import { OWN_MOUSE_HISTORY, overlayOpen } from "@/hooks/use-mouse-history";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { MpvEditorArea } from "@/components/subtitles/mpv-editor-area";
 import { Button } from "@/components/ui/button";
 import {
-  alignResultOf,
-  chosenTrack,
-  defaultsFor,
-  dropInto,
   formatOffset,
-  jobPhase,
   keptIfEmpty,
   laneLabel,
   measureBlocker,
   newTrackSummary,
   newFileFolder,
-  nextDropSlot,
-  parseOffset,
   pickFilters,
   playBlocker,
   playFrom,
@@ -41,9 +46,6 @@ import {
   resultSummary,
   sameSound,
   speechChanged,
-  speechFor,
-  speechOptions,
-  speechSources,
   showKey,
   stretchOf,
   targetText,
@@ -56,7 +58,6 @@ import {
   type JobPhase,
   type PlaySound,
   type Slot,
-  type Slots,
   type SpeechChoice,
 } from "@/lib/audio-sync";
 import {
@@ -69,12 +70,39 @@ import {
   type Marking,
   type View,
 } from "@/lib/audio-view";
+import {
+  confidenceOf,
+  dropGroup,
+  emptyPair,
+  factsOf,
+  fileName,
+  hasFiles,
+  measuringNow,
+  neighbour,
+  pairingInput,
+  wantsMeasuring,
+  withFile,
+  withoutGroup,
+  withPairing,
+  type Pair,
+  type PairFacts,
+  type PairState,
+  type TrackLoad,
+} from "@/lib/audio-batch";
 import { messageOf, unwrap } from "@/lib/backend";
+import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { offsetKeyOf, type AudioSyncAction } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { AudioBatchList, type BatchRow } from "./audio-batch-list";
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
 import { WaveformDock } from "./waveform-dock";
+
+/** The single view's row while the list shows and none is open: never changed (D150). */
+const PLACEHOLDER = emptyPair(-1);
+
+/** Where Esc belongs to the field, menu or popover it is in, not to the way back (as D108). */
+const ESC_TAKEN = "input, textarea, select, [role='menu'], [role='dialog'], [data-radix-popper-content-wrapper]";
 
 /** How long the look of the dock waits after the last change before it is saved (D148). */
 const LOOK_SAVE_DELAY_MS = 500;
@@ -101,38 +129,75 @@ const LINE_KEY_STEP: Partial<Record<AudioSyncAction, number>> = {
 /** A wish sent to the two mpv (D146), with the files it is for. */
 type Sent = { key: string; wish: AudioWish_Deserialize };
 
-type Loaded = { path: string; seq: number; tracks: Track_Serialize[] | null; error: string | null };
+type Loaded = { seq: number; tracks: Track_Serialize[] | null; error: string | null };
+
+/** How many files have their tracks read at once: a season a few at a time, not all together (D150). */
+const TRACK_READS = 3;
 
 /**
- * The tracks of `path`, read by the backend; again when `seq` changes (after the file was
- * replaced). Only the answer for the current path and `seq` counts.
+ * The tracks of every file in `wanted` (path → seq), read by the backend a few at a time; a file
+ * again when its seq changes (after it was replaced). Only the answer for the current seq counts.
  */
-function useAudioTracks(path: string | null, seq: number) {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+function useTrackCache(wanted: ReadonlyMap<string, number>): (path: string | null) => TrackLoad {
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(() => new Map());
+  /** The seq last asked for per path, and the reads waiting for a free place. */
+  const asked = useRef(new Map<string, number>());
+  const queue = useRef<{ waiting: { path: string; seq: number }[]; reading: number }>({ waiting: [], reading: 0 });
+  const wantedKey = JSON.stringify([...wanted]);
   useEffect(() => {
-    if (path === null) return;
-    let current = true;
-    unwrap(() => commands.audioTracks(path), "The tracks could not be read")
-      .then((tracks) => current && setLoaded({ path, seq, tracks, error: null }))
-      .catch((e: unknown) => current && setLoaded({ path, seq, tracks: null, error: messageOf(e) }));
-    return () => {
-      current = false;
+    const entries = JSON.parse(wantedKey) as [string, number][];
+    const known = asked.current;
+    const q = queue.current;
+    for (const [path, seq] of entries) {
+      if (known.get(path) === seq) continue;
+      known.set(path, seq);
+      q.waiting.push({ path, seq });
+    }
+    const pump = () => {
+      while (q.reading < TRACK_READS) {
+        const next = q.waiting.shift();
+        if (next === undefined) return;
+        if (known.get(next.path) !== next.seq) continue;
+        q.reading += 1;
+        const done = (tracks: Track_Serialize[] | null, error: string | null) => {
+          q.reading -= 1;
+          if (known.get(next.path) === next.seq) {
+            setLoaded((before) => new Map(before).set(next.path, { seq: next.seq, tracks, error }));
+          }
+          pump();
+        };
+        unwrap(() => commands.audioTracks(next.path), "The tracks could not be read")
+          .then((tracks) => done(tracks, null))
+          .catch((e: unknown) => done(null, messageOf(e)));
+      }
     };
-  }, [path, seq]);
-  const fresh = loaded !== null && loaded.path === path && loaded.seq === seq ? loaded : null;
-  return { loading: path !== null && fresh === null, tracks: fresh?.tracks ?? null, error: fresh?.error ?? null };
+    pump();
+  }, [wantedKey]);
+  return (path) => {
+    if (path === null) return { loading: false, tracks: null, error: null };
+    const fresh = loaded.get(path);
+    if (fresh === undefined || fresh.seq !== (wanted.get(path) ?? 0)) return { loading: true, tracks: null, error: null };
+    return { loading: false, tracks: fresh.tracks, error: fresh.error };
+  };
 }
 
 /**
- * The tab's job `id` from the backend's list. An ended one stays known here, since the backend
+ * The tab's jobs `ids` from the backend's list. An ended one stays known here, since the backend
  * keeps only the newest jobs and may drop it from the list later.
  */
-function useOwnJob(jobs: readonly Job_Serialize[], id: number | null): Job_Serialize | undefined {
-  const [ended, setEnded] = useState<Job_Serialize | null>(null);
-  const listed = id === null ? undefined : jobs.find((j) => j.id === id);
-  const over = listed !== undefined && listed.state !== "queued" && listed.state !== "running";
-  if (over && (ended?.id !== listed.id || ended.state !== listed.state)) setEnded(listed);
-  return listed ?? (ended !== null && ended.id === id ? ended : undefined);
+function useOwnJobs(jobs: readonly Job_Serialize[], ids: readonly number[]): (id: number | null) => Job_Serialize | undefined {
+  const [ended, setEnded] = useState<ReadonlyMap<number, Job_Serialize>>(() => new Map());
+  const changed = jobs.filter(
+    (j) => ids.includes(j.id) && j.state !== "queued" && j.state !== "running" && ended.get(j.id)?.state !== j.state,
+  );
+  if (changed.length > 0) {
+    setEnded((before) => {
+      const next = new Map(before);
+      for (const job of changed) next.set(job.id, job);
+      return next;
+    });
+  }
+  return (id) => (id === null ? undefined : (jobs.find((j) => j.id === id) ?? ended.get(id)));
 }
 
 /** The line beside a button while its job runs or once it ended; `done` follows a success. */
@@ -214,33 +279,29 @@ export function AudioSyncTab({
   back: BackTarget | null;
 }) {
   const { names } = useLanguageNames();
-  const [slots, setSlots] = useState<Slots>({ reference: null, other: null });
-  const [referenceChoice, setReferenceChoice] = useState<{ path: string; id: number } | null>(null);
-  const [otherChoice, setOtherChoice] = useState<{ path: string; id: number } | null>(null);
+  /** The rows of the list (D150); there is always one, the single view's before files are chosen. */
+  const [pairs, setPairs] = useState<Pair[]>(() => [emptyPair(0)]);
+  const nextId = useRef(1);
+  /** The pairs as last shown, for pairing files added (in a handler, after the render). */
+  const pairsNow = useRef(pairs);
+  useEffect(() => {
+    pairsNow.current = pairs;
+  });
+  /** One pairing at a time, so files added quickly one after the other pair with each other. */
+  const pairing = useRef<Promise<void>>(Promise.resolve());
+  /** The row open in the single view while the list shows (two rows or more). */
+  const [openId, setOpenId] = useState<number | null>(null);
+  /** "Measure all" is starting its jobs; a second click would start some twice. */
+  const [startingAll, setStartingAll] = useState(false);
   const [pickError, setPickError] = useState<string | null>(null);
-  /** The measurement started, and the files and tracks it is for. */
-  const [align, setAlign] = useState<{ id: number; key: string } | null>(null);
-  const [alignError, setAlignError] = useState<string | null>(null);
-  const [merge, setMerge] = useState<{ id: number; target: MergeTarget } | null>(null);
-  const [mergeError, setMergeError] = useState<string | null>(null);
-  /** As typed; `edited` once changed by hand, so a measurement no longer fills it. */
-  const [offset, setOffset] = useState({ text: "0", edited: false });
-  /** Language and name as typed, for the track they were typed for. */
-  const [fields, setFields] = useState<{ key: string; language: string; name: string } | null>(null);
   const [target, setTarget] = useState<MergeTarget>("newFile");
   /** The folder of a new file (D142 addendum); the one chosen stays while Muxo runs. */
   const [folderChoice, setFolderChoice] = useState<FolderChoice>("outputFolder");
   const [chosenFolder, setChosenFolder] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
-  /** Where the waveforms look, for the measurement it was set for (D143). */
-  const [viewState, setViewState] = useState<{ id: number; view: View } | null>(null);
-  const [handledDrop, setHandledDrop] = useState<number | null>(null);
-  /** The subtitles that tell where someone speaks, per file (D144). */
-  const [speechChoice, setSpeechChoice] = useState<Record<Slot, SpeechChoice | null>>({ reference: null, other: null });
+  const handledDrop = useRef<number | null>(null);
   /** Which "Speech from" is unfolded, kept for the next start (D145); folded in until read. */
   const speechOpen = useBackendValue(commands.speechFromOpen, "Whether “Speech from” is open");
-  /** What the mouse set in the waves, for the measurement it was set in (D145); played from (D146). */
-  const [markingState, setMarkingState] = useState<(Marking & { seq: number }) | null>(null);
   /** The look of the dock, what is heard and whether a mark loops (D146), and the zoom: kept for the
    * next measurement and start (D148). */
   const storedLook = useBackendValue(commands.audioSyncLook, "The look of the waveforms");
@@ -274,44 +335,44 @@ export function AudioSyncTab({
   const [placeShown, setPlaceShown] = useState(false);
   const shownFor = useRef<string | null>(null);
 
-  const mergeJob = useOwnJob(jobs, merge?.id ?? null);
-  const mergePhase = merge === null ? null : jobPhase(mergeJob, "Adding the track");
-  // After "Replace source" the reference has one track more: read it anew.
-  const referenceSeq = merge?.target === "replaceSource" && mergeJob?.state === "succeeded" ? merge.id : 0;
-  const reference = useAudioTracks(slots.reference, referenceSeq);
-  const other = useAudioTracks(slots.other, 0);
-  const referenceTrack = chosenTrack(reference.tracks, referenceChoice, slots.reference);
-  const otherTrack = chosenTrack(other.tracks, otherChoice, slots.other);
-  const speechTracks = {
-    reference: reference.tracks === null ? [] : speechOptions(reference.tracks, names),
-    other: other.tracks === null ? [] : speechOptions(other.tracks, names),
-  };
-  const speechNow = {
-    reference: speechFor(speechChoice.reference, slots.reference),
-    other: speechFor(speechChoice.other, slots.other),
-  };
-  const sources = {
-    reference: speechSources(speechNow.reference, speechTracks.reference),
-    other: speechSources(speechNow.other, speechTracks.other),
-  };
+  // The jobs of all rows; a reference replaced by "Replace source" has one track more: read anew.
+  const jobOf = useOwnJobs(
+    jobs,
+    pairs.flatMap((p) => [p.state.align?.id, p.state.merge?.id].filter((id): id is number => id !== undefined)),
+  );
+  const wanted = new Map<string, number>();
+  for (const p of pairs) {
+    if (p.other !== null && !wanted.has(p.other)) wanted.set(p.other, 0);
+    if (p.reference === null) continue;
+    const merge = p.state.merge;
+    const replaced = merge?.target === "replaceSource" && jobOf(merge.id)?.state === "succeeded" ? merge.id : 0;
+    wanted.set(p.reference, Math.max(wanted.get(p.reference) ?? 0, replaced));
+  }
+  const tracksOf = useTrackCache(wanted);
 
-  // The measurement counts only for the files and tracks it was made for.
-  const alignKey =
-    slots.reference !== null && referenceTrack !== null && slots.other !== null && otherTrack !== null
-      ? JSON.stringify([slots.reference, referenceTrack, slots.other, otherTrack])
-      : null;
-  const anyAlignJob = useOwnJob(jobs, align?.id ?? null);
-  const alignJob = align !== null && align.key === alignKey ? anyAlignJob : undefined;
-  const alignPhase = align !== null && align.key === alignKey ? jobPhase(alignJob, "Measuring") : null;
-  const result = alignResultOf(alignJob);
+  const rows: BatchRow[] = pairs.filter(hasFiles).map((p) => ({ pair: p, facts: factsOf(p, tracksOf, jobOf, names) }));
+  const listing = rows.length >= 2;
+  const openRow = listing ? (rows.find((r) => r.pair.id === openId) ?? null) : null;
+  // The single view: the open row, or the one pair there is; the list shows when neither.
+  const pair = listing ? (openRow?.pair ?? PLACEHOLDER) : pairs[0];
+  const showList = listing && openRow === null;
+  const facts = factsOf(pair, tracksOf, jobOf, names);
+  const { referenceTrack, otherTrack, speechTracks, speechNow, sources, alignKey, alignPhase, result, measured } = facts;
+  const { offsetShown, offsetMs, mergePhase, otherKey, language, name } = facts;
+  const { reference, other } = facts;
+  const slots = { reference: pair.reference, other: pair.other };
+  const { align, merge, alignError, mergeError } = pair.state;
+  /** Changes the state of row `id`; a row gone meanwhile is left alone. */
+  const patch = (id: number, change: (state: PairState) => Partial<PairState>) =>
+    setPairs((before) => before.map((p) => (p.id === id ? { ...p, state: { ...p.state, ...change(p.state) } } : p)));
+  const patchOpen = (change: Partial<PairState>) => patch(pair.id, () => change);
   const summary = result === null ? null : resultSummary(result);
-  const measured = result !== null && summary?.adopt ? result.offsetMs : null;
+  const confidence = result === null ? null : confidenceOf(result);
 
-  const offsetShown = !offset.edited && measured !== null ? String(measured) : offset.text;
-  const offsetMs = parseOffset(offsetShown);
-  const typeOffset = (text: string) => setOffset({ text, edited: true });
+  const typeOffset = (text: string) => patchOpen({ offset: { text, edited: true } });
   const nudge = (step: number) => typeOffset(String((offsetMs ?? 0) + step));
-  // A new measurement starts with the whole reference in view.
+  // A new measurement starts with the kept width from the start (D148).
+  const viewState = pair.state.viewState;
   const view =
     result === null || align === null
       ? null
@@ -320,32 +381,20 @@ export function AudioSyncTab({
         : startView(result.referenceMs, look.zoomMs);
   const showView = (next: View) => {
     if (align === null || result === null) return;
-    setViewState({ id: align.id, view: next });
+    patchOpen({ viewState: { id: align.id, view: next } });
     // Zoomed (slider, Ctrl+wheel, a point of the chart): the width stays for the next measurement.
     const zoomMs = keptZoom(next, result.referenceMs);
     if (view !== null && next.spanMs !== view.spanMs && zoomMs !== look.zoomMs) keepLook({ zoomMs });
   };
 
-  const otherKey = slots.other !== null && otherTrack !== null ? JSON.stringify([slots.other, otherTrack]) : "";
-  const defaults = defaultsFor(other.tracks?.find((t) => t.id === otherTrack));
-  const language = fields?.key === otherKey ? fields.language : defaults.language;
-  const name = fields?.key === otherKey ? fields.name : defaults.name;
   const typeField = (change: { language?: string; name?: string }) =>
-    setFields({ key: otherKey, language, name, ...change });
+    patchOpen({ fields: { key: otherKey, language, name, ...change } });
 
   const notReplaceable = replaceBlocker(slots.reference);
   const shownTarget: MergeTarget = notReplaceable === null ? target : "newFile";
   const measuring = alignPhase?.phase === "running";
   const writing = mergePhase?.phase === "running";
-  // A drop while the tab is shown fills the next slot (D142); while a track is added the files
-  // stay, as "Choose…" is off then.
-  if (dropped !== null && dropped.seq !== handledDrop) {
-    setHandledDrop(dropped.seq);
-    if (!writing) {
-      setSlots(dropInto(slots, dropped.paths));
-      setAlignError(null);
-    }
-  }
+  const writingAny = rows.some((r) => r.facts.mergePhase?.phase === "running");
   const measureOff = measureBlocker({
     reference: slots.reference,
     referenceTrack,
@@ -364,7 +413,47 @@ export function AudioSyncTab({
     writing,
   });
 
+  /**
+   * Adds files to `slot`, or to the group with fewer files (D150), and pairs them with the rows that
+   * miss a partner; complete rows stay as they are.
+   */
+  function addFiles(paths: readonly string[], slot: Slot | null) {
+    if (paths.length === 0) return;
+    pairing.current = pairing.current.then(async () => {
+      const base = pairsNow.current;
+      const input = pairingInput(base, slot ?? dropGroup(base), paths);
+      try {
+        const answer = await unwrap(
+          () => commands.pairAudioFiles(input.references, input.others),
+          "The files could not be paired",
+        );
+        // Ids for each new row and an empty one, taken here rather than while React renders.
+        const ids = Array.from({ length: answer.length + 1 }, () => nextId.current++);
+        setPairs((before) => {
+          let at = 0;
+          return withPairing(before, input, answer, () => ids[at++] ?? -1);
+        });
+        setPickError(null);
+      } catch (e: unknown) {
+        setPickError(messageOf(e));
+      }
+    });
+  }
+
+  // Files dropped while the tab is shown (D142, D150).
+  const latestAdd = useRef(addFiles);
+  useEffect(() => {
+    latestAdd.current = addFiles;
+  });
+  useEffect(() => {
+    if (dropped === null || dropped.seq === handledDrop.current) return;
+    handledDrop.current = dropped.seq;
+    latestAdd.current(dropped.paths, null);
+  }, [dropped]);
+
+  /** The single view's "Choose…": the file of `slot` in the open row. */
   async function pick(slot: Slot) {
+    const id = pair.id;
     setPickError(null);
     let selected: string | string[] | null;
     try {
@@ -379,14 +468,45 @@ export function AudioSyncTab({
       return;
     }
     if (typeof selected !== "string") return;
-    setSlots((before) => ({ ...before, [slot]: selected }));
-    setAlignError(null);
+    const path = selected;
+    setPairs((before) => withFile(before, id, slot, path));
+    patch(id, () => ({ alignError: null }));
+  }
+
+  /** The list's "Add references…" and "Add tracks to add…". */
+  async function pickMany(slot: Slot) {
+    setPickError(null);
+    let selected: string | string[] | null;
+    try {
+      selected = await open({
+        multiple: true,
+        directory: false,
+        title: slot === "reference" ? "Add references" : "Add tracks to add",
+        filters: pickFilters(slot),
+      });
+    } catch (e: unknown) {
+      setPickError(`The dialog could not be opened: ${messageOf(e)}`);
+      return;
+    }
+    if (selected === null) return;
+    addFiles(typeof selected === "string" ? [selected] : selected, slot);
+  }
+
+  /** Takes the files of `slot` out of the list; their measurements waiting or running are cancelled. */
+  function clearGroup(slot: Slot) {
+    for (const { pair: p, facts: f } of rows) {
+      const job = p.state.align;
+      if (p[slot] !== null && job !== null && measuringNow(f)) cancel(job.id, setPickError);
+    }
+    const id = nextId.current++;
+    setPairs((before) => withoutGroup(before, slot, () => id));
+    setOpenId(null);
   }
 
   /** Changes the subtitles chosen for the file in `slot`. */
   function changeSpeech(slot: Slot, change: (choice: SpeechChoice) => SpeechChoice) {
     const now = speechNow[slot];
-    if (now !== null) setSpeechChoice((before) => ({ ...before, [slot]: change(now) }));
+    if (now !== null) patch(pair.id, (state) => ({ speechChoice: { ...state.speechChoice, [slot]: change(now) } }));
   }
 
   /** Adds SRT files timed to the file in `slot` to where someone speaks in it. */
@@ -429,7 +549,7 @@ export function AudioSyncTab({
 
   /** Asks for the folder of a new file; it is used once one was chosen. */
   async function pickFolder() {
-    setMergeError(null);
+    patchOpen({ mergeError: null });
     let selected: string | string[] | null;
     try {
       selected = await open({
@@ -439,7 +559,7 @@ export function AudioSyncTab({
         defaultPath: chosenFolder ?? undefined,
       });
     } catch (e: unknown) {
-      setMergeError(`The dialog could not be opened: ${messageOf(e)}`);
+      patchOpen({ mergeError: `The dialog could not be opened: ${messageOf(e)}` });
       return;
     }
     if (typeof selected !== "string") return;
@@ -447,9 +567,10 @@ export function AudioSyncTab({
     setFolderChoice("chosen");
   }
 
-  function reveal(id: number) {
-    unwrap(() => commands.revealAudioMerged(id), "The folder could not be opened").catch((e: unknown) =>
-      setMergeError(messageOf(e)),
+  function reveal(job: number) {
+    const id = pair.id;
+    unwrap(() => commands.revealAudioMerged(job), "The folder could not be opened").catch((e: unknown) =>
+      patch(id, () => ({ mergeError: messageOf(e) })),
     );
   }
 
@@ -457,32 +578,57 @@ export function AudioSyncTab({
     unwrap(() => commands.cancelJob(id), "Cancelling was not sent").catch((e: unknown) => show(messageOf(e)));
   }
 
-  async function measure() {
-    if (alignKey === null || slots.reference === null || referenceTrack === null || slots.other === null || otherTrack === null)
+  /** Measures the row `p` (with what follows from it, `f`); one started before for it is no longer wanted. */
+  async function measurePair(p: Pair, f: PairFacts) {
+    const key = f.alignKey;
+    if (key === null || p.reference === null || f.referenceTrack === null || p.other === null || f.otherTrack === null)
       return;
-    setAlignError(null);
-    // A measurement still running for files chosen before is no longer wanted.
-    if (align !== null && (anyAlignJob?.state === "queued" || anyAlignJob?.state === "running")) cancel(align.id, setAlignError);
+    const id = p.id;
+    const showError = (message: string) => patch(id, () => ({ alignError: message }));
+    patch(id, () => ({ alignError: null }));
+    if (p.state.align !== null && measuringNow(f)) cancel(p.state.align.id, showError);
     const request = {
-      reference: slots.reference,
-      referenceTrack,
-      other: slots.other,
-      otherTrack,
-      referenceSpeech: sources.reference,
-      otherSpeech: sources.other,
+      reference: p.reference,
+      referenceTrack: f.referenceTrack,
+      other: p.other,
+      otherTrack: f.otherTrack,
+      referenceSpeech: f.sources.reference,
+      otherSpeech: f.sources.other,
     };
     try {
-      const id = await unwrap(() => commands.startAudioAlign(request), "Measuring could not start");
-      setAlign({ id, key: alignKey });
+      const job = await unwrap(() => commands.startAudioAlign(request), "Measuring could not start");
+      patch(id, () => ({ align: { id: job, key } }));
     } catch (e: unknown) {
-      setAlignError(messageOf(e));
+      showError(messageOf(e));
+    }
+  }
+
+  const measure = () => void measurePair(pair, facts);
+
+  /** "Measure all": each row not measured yet, in the order of the list (the jobs run one after the other). */
+  async function measureAll() {
+    setStartingAll(true);
+    try {
+      for (const { pair: p, facts: f } of rows) {
+        if (wantsMeasuring(f)) await measurePair(p, f);
+      }
+    } finally {
+      setStartingAll(false);
+    }
+  }
+
+  function stopAll() {
+    for (const { pair: p, facts: f } of rows) {
+      const job = p.state.align;
+      if (job !== null && measuringNow(f)) cancel(job.id, (message) => patch(p.id, () => ({ alignError: message })));
     }
   }
 
   async function add() {
     if (writeOff !== null || slots.reference === null || slots.other === null || otherTrack === null || offsetMs === null)
       return;
-    setMergeError(null);
+    const id = pair.id;
+    patch(id, () => ({ mergeError: null }));
     const request = {
       reference: slots.reference,
       other: slots.other,
@@ -495,16 +641,16 @@ export function AudioSyncTab({
       folder: folder ?? { kind: "outputFolder" as const },
     };
     try {
-      const id = await unwrap(() => commands.startAudioMerge(request), "Adding the track could not start");
-      setMerge({ id, target: request.target });
+      const job = await unwrap(() => commands.startAudioMerge(request), "Adding the track could not start");
+      patch(id, () => ({ merge: { id: job, target: request.target } }));
     } catch (e: unknown) {
-      setMergeError(messageOf(e));
+      patch(id, () => ({ mergeError: messageOf(e) }));
     }
   }
 
   // The question stands only while the reference can still be replaced.
   const askingNow = asking && shownTarget === "replaceSource";
-  const next = nextDropSlot(slots);
+  const next = dropGroup(pairs);
   const question = slots.reference === null ? "" : replaceQuestion(slots.reference);
   const warning = writeWarning(result);
 
@@ -524,7 +670,9 @@ export function AudioSyncTab({
 
   // Playing both tracks together (D146): the backend runs two mpv in step; the tab sends what it
   // wants and hears back where they stand.
+  const markingState = pair.state.markingState;
   const marking = lanes !== null && markingState?.seq === lanes.seq ? markingState : NOTHING_MARKED;
+  const setMarkingState = (next: Marking & { seq: number }) => patchOpen({ markingState: next });
   const playKey = lanes === null ? null : alignKey;
   const playerOpen = player !== null && playKey !== null && player.key === playKey;
   const playing = playerOpen && player.playing;
@@ -658,7 +806,7 @@ export function AudioSyncTab({
   }
 
   // The keys of the user's test script (D147), doing what the buttons, boxes and a click do.
-  useAudioSyncKeys(active, (action) => {
+  useAudioSyncKeys(active && !showList, (action) => {
     switch (action) {
       case "play":
         if (playOff === null && !starting) playOrPause();
@@ -695,23 +843,133 @@ export function AudioSyncTab({
       ? "Choose the files and measure; the track is added from here."
       : newTrackSummary({ offsetMs, language, name, target: shownTarget, folder });
 
+  // An episode of the list (D150): its place, the way back and to the next one (as D108).
+  const episode = listing && openRow !== null ? rows.findIndex((r) => r.pair.id === openRow.pair.id) : -1;
+  const ordered = rows.map((r) => r.pair);
+  const previous = episode < 0 ? null : neighbour(ordered, pair.id, -1);
+  const following = episode < 0 ? null : neighbour(ordered, pair.id, 1);
+  const episodeRef = useRef<HTMLDivElement>(null);
+  // Focused on opening and paging, so Esc reaches it; not the back button, as Space plays (D147).
+  useEffect(() => {
+    if (openId !== null) episodeRef.current?.focus({ preventScroll: true });
+  }, [openId]);
+  function episodeKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest(ESC_TAKEN) !== null) return;
+    event.preventDefault();
+    setOpenId(null);
+  }
+  // The side buttons are the list's here, not the app's links (D80): back leads to the list.
+  const side = (event: MouseEvent<HTMLElement>) => event.button === MOUSE_BACK || event.button === MOUSE_FORWARD;
+  const episodeMouse = {
+    [OWN_MOUSE_HISTORY]: "",
+    onMouseDown: (event: MouseEvent<HTMLElement>) => {
+      // Without this the webview might take the button as its own back or forward.
+      if (side(event)) event.preventDefault();
+    },
+    onMouseUp: (event: MouseEvent<HTMLElement>) => {
+      if (!side(event)) return;
+      event.preventDefault();
+      if (event.button === MOUSE_BACK && !overlayOpen()) setOpenId(null);
+    },
+  };
+
+  const title = (
+    <header className="flex flex-col gap-1">
+      <div className="flex items-start gap-3">
+        <h2 className="min-w-0 flex-1 truncate text-xl font-bold">Audio sync</h2>
+        {back !== null && <BackButton back={back} />}
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {showList
+          ? "The references and the tracks to add, paired by episode. Measure all, then open each episode to check it and add its track."
+          : "Line up an audio track from another release with a video, then add it moved by the offset. Drop files on the window or choose them; several of each make a list of episodes."}
+      </p>
+      {pickError !== null && !showList && <Note text={pickError} tone="error" />}
+    </header>
+  );
+
+  if (showList) {
+    const measureAllOff = startingAll
+      ? "Starting the measurements…"
+      : rows.some((r) => wantsMeasuring(r.facts))
+        ? null
+        : rows.some((r) => r.facts.alignKey !== null)
+          ? "Every pair is measured or being measured."
+          : "No pair has both files with an audio track yet.";
+    return (
+      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !active && "hidden")}>
+        <AudioBatchList
+          header={title}
+          rows={rows}
+          error={pickError}
+          measureAllOff={measureAllOff}
+          measuringAny={rows.some((r) => measuringNow(r.facts))}
+          clearOff={writingAny ? "A track is being added; wait for it to end." : null}
+          onAdd={(slot) => void pickMany(slot)}
+          onClear={clearGroup}
+          onMeasureAll={() => void measureAll()}
+          onStop={stopAll}
+          onOpen={setOpenId}
+        />
+      </div>
+    );
+  }
+
   return (
     // The settings and the offset chart scroll above; the waveform dock stays at the bottom (D143).
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !active && "hidden")}>
+    <div
+      ref={episodeRef}
+      tabIndex={episode < 0 ? undefined : -1}
+      className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col outline-none", !active && "hidden")}
+      onKeyDown={episode < 0 ? undefined : episodeKey}
+      {...(episode < 0 ? {} : episodeMouse)}
+    >
+      {episode >= 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
+          <Button size="sm" variant="ghost" onClick={() => setOpenId(null)} title="Back to the list of episodes (Esc, mouse back button)">
+            <ChevronLeft aria-hidden />
+            All episodes
+          </Button>
+          <div className="mx-1 h-5 w-px bg-border" aria-hidden />
+          <span className="shrink-0 font-mono text-xs font-semibold tabular-nums">{pair.code ?? `#${episode + 1}`}</span>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground"
+            title={[pair.reference, pair.other].filter((path) => path !== null).join("\n")}
+          >
+            {pair.reference === null ? "Missing reference" : fileName(pair.reference)}
+            {" · "}
+            {pair.other === null ? "missing track to add" : fileName(pair.other)}
+          </span>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Previous episode"
+            title="Previous episode"
+            disabled={previous === null}
+            onClick={() => previous !== null && setOpenId(previous)}
+          >
+            <ChevronLeft />
+          </Button>
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {episode + 1} of {rows.length}
+          </span>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Next episode"
+            title="Next episode"
+            disabled={following === null}
+            onClick={() => following !== null && setOpenId(following)}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      )}
       <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable]">
         <div className="grid grid-cols-1 items-start gap-x-8 gap-y-5 @min-[70rem]:grid-cols-[36rem_minmax(0,1fr)]">
           <div className="flex min-w-0 max-w-[52rem] flex-col gap-5">
-            <header className="flex flex-col gap-1">
-              <div className="flex items-start gap-3">
-                <h2 className="min-w-0 flex-1 truncate text-xl font-bold">Audio sync</h2>
-                {back !== null && <BackButton back={back} />}
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Line up an audio track from another release with a video, then add it moved by the offset. Drop files on
-                the window or choose them.
-              </p>
-              {pickError !== null && <Note text={pickError} tone="error" />}
-            </header>
+            {title}
 
             <FileSlot
               title="Reference"
@@ -721,11 +979,11 @@ export function AudioSyncTab({
               error={reference.error}
               options={reference.tracks === null ? [] : trackOptions(reference.tracks, names)}
               track={referenceTrack}
-              next={next === "reference"}
+              next={slots.reference === null && next === "reference"}
               disabled={writing}
               speech={speechPick("reference")}
               onPick={() => void pick("reference")}
-              onTrack={(id) => slots.reference !== null && setReferenceChoice({ path: slots.reference, id })}
+              onTrack={(id) => slots.reference !== null && patchOpen({ referenceChoice: { path: slots.reference, id } })}
             />
             <FileSlot
               title="Track to add"
@@ -735,11 +993,11 @@ export function AudioSyncTab({
               error={other.error}
               options={other.tracks === null ? [] : trackOptions(other.tracks, names)}
               track={otherTrack}
-              next={next === "other"}
+              next={slots.other === null && next === "other"}
               disabled={writing}
               speech={speechPick("other")}
               onPick={() => void pick("other")}
-              onTrack={(id) => slots.other !== null && setOtherChoice({ path: slots.other, id })}
+              onTrack={(id) => slots.other !== null && patchOpen({ otherChoice: { path: slots.other, id } })}
             />
 
             <div className="flex flex-col gap-1.5">
@@ -749,7 +1007,7 @@ export function AudioSyncTab({
                   {alignPhase !== null && alignPhase.phase !== "running" ? "Measure again" : "Measure offset"}
                 </Button>
                 {alignPhase !== null && alignPhase.phase !== "succeeded" && (
-                  <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, setAlignError)} />
+                  <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, (message) => patchOpen({ alignError: message }))} />
                 )}
               </div>
               {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
@@ -820,7 +1078,7 @@ export function AudioSyncTab({
                       variant="ghost"
                       className="h-7 px-2 text-xs"
                       disabled={writing}
-                      onClick={() => setOffset({ text: String(measured), edited: false })}
+                      onClick={() => patchOpen({ offset: { text: String(measured), edited: false } })}
                     >
                       Use measured ({formatOffset(measured)})
                     </Button>
@@ -950,17 +1208,20 @@ export function AudioSyncTab({
       <div className="flex shrink-0 flex-col gap-1.5 border-t bg-card px-6 py-2">
         <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
-            {summary !== null && (
+            {summary !== null && confidence !== null && (
               <span
-                className={cn("flex shrink-0 items-center gap-1 font-medium", summary.tone === "success" ? "text-success" : "text-warning")}
-                title={summary.title}
+                className={cn(
+                  "flex shrink-0 items-center gap-1 font-medium",
+                  confidence.tone === "success" ? "text-success" : "text-warning",
+                )}
+                title={`${summary.title}. ${confidence.detail}.`}
               >
-                {summary.tone === "success" ? (
+                {confidence.tone === "success" ? (
                   <CircleCheck className="h-3.5 w-3.5" aria-hidden />
                 ) : (
                   <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
                 )}
-                {summary.tone === "success" ? "Fits" : "Check"}
+                {confidence.tone === "success" ? "Fits" : "Check"}
               </span>
             )}
             <span className="min-w-0 truncate" title={trackSummary}>
@@ -1007,7 +1268,7 @@ export function AudioSyncTab({
           {mergePhase !== null && (
             <JobLine
               phase={mergePhase}
-              onCancel={() => merge !== null && cancel(merge.id, setMergeError)}
+              onCancel={() => merge !== null && cancel(merge.id, (message) => patchOpen({ mergeError: message }))}
               done={
                 merge !== null && (
                   <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => reveal(merge.id)}>
