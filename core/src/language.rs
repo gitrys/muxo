@@ -104,26 +104,39 @@ impl LanguageTag {
     }
 }
 
-/// A language code that counts as another (D158): a track whose file gives `from`, or a more
-/// specific form of it (`nb-NO`), gets `to` with the rest of its tag (`no-NO`). For the Norwegian
-/// written forms (`nb`, `nn` as `no`) and retired codes (`iw` as `he`).
+/// Codes that count as one language (D158): a track whose file gives one of `codes`, or a more
+/// specific form of it (`nb-NO`), gets `language` with the rest of its tag (`no-NO`). For the
+/// Norwegian written forms (`nb`, `nn` as `no`) and retired codes (`iw` as `he`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageMapping {
-    pub from: LanguageTag,
-    pub to: LanguageTag,
+    pub language: LanguageTag,
+    pub codes: Vec<LanguageTag>,
+}
+
+/// What [`LanguageTag::mapped`] found: the language a tag counts as, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mapped<'m> {
+    /// The row's language with the rest of the tag (`no-NO` for `nb-NO`).
+    pub tag: LanguageTag,
+    /// The code of the row that covers the tag (`nb`).
+    pub code: &'m LanguageTag,
+    /// The row's language (`no`).
+    pub language: &'m LanguageTag,
 }
 
 impl LanguageTag {
-    /// The language `self` counts as by the first of `mappings` that covers it, with that
-    /// mapping; `None` when none does.
-    pub fn mapped<'m>(
-        &self,
-        mappings: &'m [LanguageMapping],
-    ) -> Option<(LanguageTag, &'m LanguageMapping)> {
-        mappings.iter().find(|m| m.from.covers(self)).map(|m| {
-            let rest = self.0.strip_prefix(m.from.as_str()).unwrap_or_default();
-            (LanguageTag(format!("{}{rest}", m.to.as_str())), m)
+    /// The language `self` counts as by the first row of `mappings` with a code that covers it;
+    /// `None` when none does.
+    pub fn mapped<'m>(&self, mappings: &'m [LanguageMapping]) -> Option<Mapped<'m>> {
+        mappings.iter().find_map(|m| {
+            let code = m.codes.iter().find(|c| c.covers(self))?;
+            let rest = self.0.strip_prefix(code.as_str()).unwrap_or_default();
+            Some(Mapped {
+                tag: LanguageTag(format!("{}{rest}", m.language.as_str())),
+                code,
+                language: &m.language,
+            })
         })
     }
 }
@@ -332,18 +345,30 @@ mod tests {
     fn a_mapping_gives_its_language_with_the_rest_of_the_tag() {
         let mappings = [
             LanguageMapping {
-                from: tag("nb"),
-                to: tag("no"),
+                language: tag("he"),
+                codes: vec![tag("iw")],
             },
             LanguageMapping {
-                from: tag("nn"),
-                to: tag("no"),
+                language: tag("no"),
+                codes: vec![tag("nb"), tag("nn")],
             },
         ];
-        let (to, by) = tag("nob").mapped(&mappings).unwrap();
-        assert_eq!((to.as_str(), by.from.as_str()), ("no", "nb"));
-        assert_eq!(tag("nb-NO").mapped(&mappings).unwrap().0.as_str(), "no-NO");
-        assert_eq!(tag("nn").mapped(&mappings).unwrap().0.as_str(), "no");
+        let found = tag("nob").mapped(&mappings).unwrap();
+        assert_eq!(
+            (
+                found.tag.as_str(),
+                found.code.as_str(),
+                found.language.as_str()
+            ),
+            ("no", "nb", "no")
+        );
+        assert_eq!(
+            tag("nb-NO").mapped(&mappings).unwrap().tag.as_str(),
+            "no-NO"
+        );
+        let nn = tag("nn").mapped(&mappings).unwrap();
+        assert_eq!((nn.tag.as_str(), nn.code.as_str()), ("no", "nn"));
+        assert_eq!(tag("iw").mapped(&mappings).unwrap().tag.as_str(), "he");
         assert!(tag("no").mapped(&mappings).is_none());
         // `nb` does not cover a language that only starts with the same letters.
         assert!(tag("nbx").mapped(&mappings).is_none());

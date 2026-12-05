@@ -268,7 +268,7 @@ describe("settings pages", () => {
     expect(pageChanged("language-correction", corrections, saved)).toBe(true);
     expect(pageChanged("duplicates", corrections, saved)).toBe(false);
     // The codes that count as another language share the page (D158).
-    const mappings = { ...saved, languageMappings: [{ from: "nb", to: "no" }] };
+    const mappings = { ...saved, languageMappings: [{ language: "no", codes: ["nb"] }] };
     expect(pageChanged("language-correction", mappings, saved)).toBe(true);
     expect(pageChanged("profiles", mappings, saved)).toBe(false);
     const removed = { ...saved, unlisted: "keep" as const };

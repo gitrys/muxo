@@ -296,6 +296,44 @@ pub fn migrate_stored(rules: &mut serde_json::Value) {
     migrate_only_without_full(rules);
     migrate_remove_unlisted(rules);
     migrate_cues_off(rules);
+    migrate_language_mappings(rules);
+}
+
+/// Turns the rows of "Same language" with one code each (`{from, to}`, first form of D158) into
+/// one row per language with its codes, in the order the languages first came.
+fn migrate_language_mappings(rules: &mut serde_json::Value) {
+    let Some(list) = rules
+        .get_mut("languageMappings")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    if !list.iter().any(|m| m.get("from").is_some()) {
+        return;
+    }
+    let mut grouped: Vec<serde_json::Value> = Vec::with_capacity(list.len());
+    for mapping in list.drain(..) {
+        let text = |key: &str| {
+            mapping
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let (Some(from), Some(to)) = (text("from"), text("to")) else {
+            grouped.push(mapping);
+            continue;
+        };
+        let row = grouped
+            .iter_mut()
+            .find(|g| g.get("language").and_then(serde_json::Value::as_str) == Some(to.as_str()))
+            .and_then(|g| g.get_mut("codes"))
+            .and_then(serde_json::Value::as_array_mut);
+        match row {
+            Some(codes) => codes.push(serde_json::Value::from(from)),
+            None => grouped.push(serde_json::json!({ "language": to, "codes": [from] })),
+        }
+    }
+    *list = grouped;
 }
 
 /// Turns "0 %", which switched the cue rule off before it had a switch, into the switch off with
@@ -654,32 +692,41 @@ impl RuleSet {
         }
         for (i, mapping) in self.language_mappings.iter_mut().enumerate() {
             let what = format!("Same language {}", i + 1);
-            mapping.from =
-                LanguageTag::from_input(mapping.from.as_str()).map_err(|e| prefixed(e, &what))?;
-            mapping.to =
-                LanguageTag::from_input(mapping.to.as_str()).map_err(|e| prefixed(e, &what))?;
-            if mapping.from == mapping.to {
+            mapping.language = LanguageTag::from_input(mapping.language.as_str())
+                .map_err(|e| prefixed(e, &what))?;
+            for code in &mut mapping.codes {
+                *code = LanguageTag::from_input(code.as_str()).map_err(|e| prefixed(e, &what))?;
+            }
+            dedup_in_order(&mut mapping.codes);
+            let what = format!("{what} ({})", mapping.language);
+            if mapping.codes.is_empty() {
                 return Err(AppError::InvalidInput(format!(
-                    "{what} turns {} into itself. Enter another language on the right, or remove \
-                     the row.",
-                    mapping.from
+                    "{what} has no code, so it changes nothing. Add a code or remove the row."
+                )));
+            }
+            if mapping.codes.contains(&mapping.language) {
+                return Err(AppError::InvalidInput(format!(
+                    "{what}: {} is the language itself. Remove it from the codes.",
+                    mapping.language
                 )));
             }
         }
         let mappings = &self.language_mappings;
         for (i, mapping) in mappings.iter().enumerate() {
-            let what = format!("Same language {}", i + 1);
-            if mappings.iter().take(i).any(|m| m.from == mapping.from) {
-                return Err(AppError::InvalidInput(format!(
-                    "{what}: {} is in the list twice. Remove one of the rows.",
-                    mapping.from
-                )));
+            let what = format!("Same language {} ({})", i + 1, mapping.language);
+            for code in &mapping.codes {
+                if let Some(earlier) = mappings.iter().take(i).position(|m| m.codes.contains(code))
+                {
+                    return Err(AppError::InvalidInput(format!(
+                        "{what}: {code} is in row {} too. Remove it from one of the rows.",
+                        earlier + 1
+                    )));
+                }
             }
-            if let Some((then, _)) = mapping.to.mapped(mappings) {
+            if let Some(then) = mapping.language.mapped(mappings) {
                 return Err(AppError::InvalidInput(format!(
-                    "{what}: {} counts as {}, which itself counts as {then}. Enter {then} on the \
-                     right.",
-                    mapping.from, mapping.to
+                    "{what}: {} itself counts as {}. Enter {} on the left.",
+                    mapping.language, then.tag, then.tag
                 )));
             }
         }
@@ -714,7 +761,8 @@ impl RuleSet {
                 .chain(slots)
                 .chain(conditions);
             for tag in named {
-                if let Some((to, _)) = tag.mapped(mappings) {
+                if let Some(found) = tag.mapped(mappings) {
+                    let to = found.tag;
                     return Err(AppError::InvalidInput(format!(
                         "Profile \"{}\": {tag} counts as {to} (Same language), so no track has \
                          it. Use {to}.",
@@ -1066,16 +1114,15 @@ impl Default for RuleSet {
             .collect(),
             // The Norwegian written forms as Norwegian (TMDB names "no"), and retired codes.
             language_mappings: [
-                ("nb", "no"),
-                ("nn", "no"),
-                ("iw", "he"),
-                ("in", "id"),
-                ("ji", "yi"),
+                ("no", &["nb", "nn"][..]),
+                ("he", &["iw"]),
+                ("id", &["in"]),
+                ("yi", &["ji"]),
             ]
             .into_iter()
-            .map(|(from, to)| LanguageMapping {
-                from: tag(from),
-                to: tag(to),
+            .map(|(language, codes)| LanguageMapping {
+                language: tag(language),
+                codes: codes.iter().map(|c| tag(c)).collect(),
             })
             .collect(),
             subtitle_duplicates: SubtitleDuplicates {
@@ -1201,7 +1248,7 @@ mod tests {
             rules
                 .language_mappings
                 .iter()
-                .flat_map(|m| [&m.from, &m.to]),
+                .flat_map(|m| std::iter::once(&m.language).chain(&m.codes)),
         );
         assert!(!tags.is_empty());
         for tag in tags {
@@ -1724,22 +1771,46 @@ mod tests {
         assert!(none.starts_with("Language correction 2 (de)"), "{none}");
         let code = refused(&|r| r.language_corrections[2].language = LanguageTag::canonical("x1"));
         assert!(code.starts_with("Language correction 3:"), "{code}");
-        let code = refused(&|r| r.language_mappings[0].to = LanguageTag::canonical("Norsk"));
+        let code = refused(&|r| r.language_mappings[0].codes[0] = LanguageTag::canonical("Norsk"));
         assert!(code.starts_with("Same language 1:"), "{code}");
-        let itself = refused(&|r| r.language_mappings[1].to = LanguageTag::canonical("nn"));
+        let empty = refused(&|r| r.language_mappings[1].codes.clear());
         assert!(
-            itself.starts_with("Same language 2 turns nn into itself"),
+            empty.starts_with("Same language 2 (he) has no code"),
+            "{empty}"
+        );
+        let itself = refused(&|r| {
+            r.language_mappings[1]
+                .codes
+                .push(LanguageTag::canonical("he"))
+        });
+        assert!(
+            itself.starts_with("Same language 2 (he): he is the language itself"),
             "{itself}"
         );
-        let twice = refused(&|r| r.language_mappings[1].from = LanguageTag::canonical("nob"));
+        let twice = refused(&|r| {
+            r.language_mappings[1]
+                .codes
+                .push(LanguageTag::canonical("nob"))
+        });
         assert!(
-            twice.starts_with("Same language 2: nb is in the list twice"),
+            twice.starts_with("Same language 2 (he): nb is in row 1 too"),
             "{twice}"
         );
-        let chain = refused(&|r| r.language_mappings[2].to = LanguageTag::canonical("nb"));
+        let chain = refused(&|r| r.language_mappings[1].language = LanguageTag::canonical("nn"));
         assert!(
-            chain.starts_with("Same language 3: iw counts as nb, which itself counts as no"),
+            chain.starts_with("Same language 2 (nn): nn itself counts as no"),
             "{chain}"
+        );
+        // The same code twice in a row is kept once, in its place.
+        let mut rules = RuleSet::default();
+        rules.language_mappings[0].codes = ["nb", "nob", "nn"]
+            .into_iter()
+            .map(LanguageTag::canonical)
+            .collect();
+        let codes = &rules.checked().unwrap().language_mappings[0].codes;
+        assert_eq!(
+            codes,
+            &[LanguageTag::canonical("nb"), LanguageTag::canonical("nn")]
         );
         let profile = refused(&|r| {
             r.profiles[2].original_languages = vec![LanguageTag::canonical("nb")];
@@ -1770,6 +1841,26 @@ mod tests {
             rules.forced_by_cues.max_percent = percent;
             assert!(rules.checked().is_ok());
         }
+    }
+
+    #[test]
+    fn stored_same_language_rows_with_one_code_get_one_row_per_language() {
+        let mut old = serde_json::json!({ "languageMappings": [
+            { "from": "nb", "to": "no" },
+            { "from": "iw", "to": "he" },
+            { "from": "nn", "to": "no" },
+        ]});
+        migrate_stored(&mut old);
+        let grouped = serde_json::json!({ "languageMappings": [
+            { "language": "no", "codes": ["nb", "nn"] },
+            { "language": "he", "codes": ["iw"] },
+        ]});
+        assert_eq!(old, grouped);
+        let rules: RuleSet = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(rules.checked().unwrap().language_mappings.len(), 2);
+        // Rows in the current form stay as they are.
+        migrate_stored(&mut old);
+        assert_eq!(old, grouped);
     }
 
     #[test]

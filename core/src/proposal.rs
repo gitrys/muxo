@@ -506,9 +506,12 @@ pub fn propose_with(
         .as_ref()
         .and_then(|o| o.mapped(&rules.language_mappings))
     {
-        Some((to, by)) => (
-            Some(to),
-            format!("{original_reason} ({} counts as {})", by.from, by.to),
+        Some(found) => (
+            Some(found.tag),
+            format!(
+                "{original_reason} ({} counts as {})",
+                found.code, found.language
+            ),
         ),
         None => (original, original_reason),
     };
@@ -1105,10 +1108,10 @@ fn own_language_of(
     }
     if let Some(language) = language::of_track(track) {
         return match language.mapped(&rules.language_mappings) {
-            Some((to, by)) => (
-                Some(to),
+            Some(found) => (
+                Some(found.tag),
                 Some(Why::new(
-                    format!("{} counts as {}", by.from, by.to),
+                    format!("{} counts as {}", found.code, found.language),
                     ReasonSource::LanguageMapping,
                 )),
             ),

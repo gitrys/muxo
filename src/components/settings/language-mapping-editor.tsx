@@ -1,12 +1,14 @@
-import { ArrowRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { moveItem, removeAt, replaceAt, samePart } from "@/lib/rule-draft";
+import { ChipList } from "./chip-list";
 import { ItemActions, type RulesEditorProps } from "./list-controls";
 import { FIELD, SettingsSection } from "./settings-form";
 
 /**
- * Codes that count as another language (D158), e.g. Norwegian Bokmål `nb` as `no`, the code TMDB
- * gives. The first row that covers a track's code applies.
+ * Codes that count as one language (D158), one row per language: e.g. Norwegian `no`, the code
+ * TMDB gives, with the written forms `nb` and `nn`. The first row with a code that covers a
+ * track's code applies.
  */
 export function LanguageMappingEditor({ rules, defaults, disabled, onChange }: RulesEditorProps) {
   const mappings = rules.languageMappings;
@@ -22,9 +24,10 @@ export function LanguageMappingEditor({ rules, defaults, disabled, onChange }: R
       }
     >
       <p className="py-3 text-xs text-muted-foreground">
-        A track whose file gives the code on the left gets the one on the right: the rules, the track names and the
-        remux use it, and so does an original language with that code. A more specific code counts too (nb-NO becomes
-        no-NO). A language you set by hand stays.
+        For tracks whose file does give a language, unlike the rules above: a track with one of the codes on the right
+        gets the language on the left. The rules, the track names and the remux use it, and so does an original
+        language with such a code. A more specific code counts too (nb-NO becomes no-NO). A language you set by hand
+        stays.
       </p>
       {mappings.length === 0 ? (
         <p className="py-3 text-sm text-muted-foreground">No rows: every code stays as the file gives it.</p>
@@ -32,36 +35,42 @@ export function LanguageMappingEditor({ rules, defaults, disabled, onChange }: R
         <ol className="flex flex-col divide-y divide-border">
           {mappings.map((mapping, index) => {
             const label = `same language ${index + 1}`;
-            const set = (part: { from: string } | { to: string }) =>
-              onChange((r) => ({
-                ...r,
-                languageMappings: replaceAt(r.languageMappings, index, { ...mapping, ...part }),
-              }));
             return (
-              <li key={index} className="flex flex-wrap items-center gap-2 py-2.5">
-                <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{index + 1}.</span>
+              <li key={index} className="flex flex-wrap items-start gap-2 py-2.5">
+                <span className="w-5 pt-1.5 text-right text-xs tabular-nums text-muted-foreground">{index + 1}.</span>
                 <input
                   type="text"
-                  aria-label={`Code in the file of ${label}`}
-                  placeholder="e.g. nb"
-                  spellCheck={false}
-                  className={`${FIELD} w-20 font-mono`}
-                  disabled={disabled}
-                  value={mapping.from}
-                  onChange={(event) => set({ from: event.target.value })}
-                />
-                <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" aria-label="counts as" />
-                <input
-                  type="text"
-                  aria-label={`Language it counts as, ${label}`}
+                  aria-label={`Language of ${label}`}
                   placeholder="e.g. no"
                   spellCheck={false}
-                  className={`${FIELD} w-20 font-mono`}
+                  className={`${FIELD} w-20`}
                   disabled={disabled}
-                  value={mapping.to}
-                  onChange={(event) => set({ to: event.target.value })}
+                  value={mapping.language}
+                  onChange={(event) =>
+                    onChange((r) => ({
+                      ...r,
+                      languageMappings: replaceAt(r.languageMappings, index, {
+                        ...mapping,
+                        language: event.target.value,
+                      }),
+                    }))
+                  }
                 />
-                <span className="flex-1" />
+                <div className="min-w-0 flex-1">
+                  <ChipList
+                    values={mapping.codes}
+                    label={`codes that count as the language of ${label}`}
+                    placeholder="Add, e.g. nb, nn"
+                    emptyText="No codes: changes nothing"
+                    disabled={disabled}
+                    onChange={(codes) =>
+                      onChange((r) => ({
+                        ...r,
+                        languageMappings: replaceAt(r.languageMappings, index, { ...mapping, codes }),
+                      }))
+                    }
+                  />
+                </div>
                 <ItemActions
                   group="mapping"
                   index={index}
@@ -84,7 +93,9 @@ export function LanguageMappingEditor({ rules, defaults, disabled, onChange }: R
           variant="outline"
           className="h-7 px-2 text-xs"
           disabled={disabled}
-          onClick={() => onChange((r) => ({ ...r, languageMappings: [...r.languageMappings, { from: "", to: "" }] }))}
+          onClick={() =>
+            onChange((r) => ({ ...r, languageMappings: [...r.languageMappings, { language: "", codes: [] }] }))
+          }
         >
           <Plus aria-hidden />
           Add row
