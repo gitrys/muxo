@@ -2191,7 +2191,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Wellenform** (`waveform-view.tsx`, Canvas) im neuen Abschnitt „Tracks“: Referenz und zweite Spur auf der Zeit der Referenz, die zweite um den Versatz im Feld verschoben (Zeit `t` zeigt ihre Zeit `t − Versatz`); außerhalb einer Spur schattiert; unter der Referenz die Messfenster als Marken (grün auf der Geraden). Zoom: Whole, 1 min, 10 s, 2 s, −/+, Strg+Mausrad um die Maus (eigener Listener, `passive: false`, sonst zoomte die WebView die Seite); Schieben mit ◀ ▶, Ziehen der Referenz oder dem Schieberegler (nativ, per Tastatur bedienbar). Farben aus den Tokens, neu gezeichnet, wenn sich die Klassen an `<html>` ändern.
   - **Ziehen der zweiten Spur ändert den Versatz** wie eine Eingabe von Hand (ganze ms, das Feld gilt danach als geändert). Tastatur bleibt das Feld mit ±10/±100; keine neuen Tastenkürzel. Beim Schreiben gesperrt. *Ersetzt durch D145: Ziehen markiert, verschoben wird mit „Shift“.*
   - **Spektrogramm nicht umgesetzt:** Die Wellenform zeigt Knall, Musikeinsatz und Schnitt genug; ein Spektrogramm bräuchte FFTs je Ansicht. Kann später eine zweite Ansicht derselben Daten werden. Einzelne Einsätze (Onsets) werden nicht markiert, nur die Messfenster.
-  - **Erst nach einer Messung:** Die Ansichten zeichnen die Spuren, die die Messung dekodiert hat (`temp/align-audio/`, D141), und dekodieren selbst nichts. `audio_align::cached_track` sucht sie mit demselben Schlüssel wie `decoded_track` (Pfad, Spur, Größe, Änderungszeit). Sind sie weg (nach „Replace source“, oder sechs andere Spuren haben sie verdrängt), sagt die Ansicht es mit „Measure again“.
+  - **Erst nach einer Messung:** Die Ansichten zeichnen die Spuren, die die Messung dekodiert hat (`temp/align-audio/`, D141), und dekodieren selbst nichts. `audio_align::cached_track` sucht sie mit demselben Schlüssel wie `decoded_track` (Pfad, Spur, Größe, Änderungszeit). Sind sie weg (nach „Replace source“, oder andere Spuren haben sie verdrängt; bis D153 blieben nur die letzten sechs, seitdem eine Größe in GB), sagt die Ansicht es mit „Measure again“.
   - **Spitzenwerte** (`audio_align::peaks`, Command `audio_peaks`): Minimum und Maximum je Scheibe eines Bereichs, nur dieser Bereich wird gelesen; jedes Sample fällt genau in eine Scheibe (ganzzahlig), eine Scheibe hat mindestens ein Sample (sonst `InvalidInput`), höchstens 4000 Scheiben; außerhalb der Spur `null`. Gemessen (synthetische Stunde, Debug-Build): ganze Stunde in 1600 Scheiben 0,66 s, 10 s in 2 ms. Deshalb liest die Ansicht die ganze Spur einmal je Messung in 2000 Scheiben (Übersicht, auch für „Whole“) und nur nähere Ansichten nach, 120 ms nachdem sie stillstehen; bis dahin zeichnet sie, was sie hat, an seiner richtigen Zeit. Eine Division je Sample durch einen Grenzvergleich zu ersetzen brachte im Debug-Build nichts und blieb weg.
 - **Umsetzung:** `core/src/audio_align.rs` (`cached_track`, `peaks`, `Peaks`), Command `audio_peaks` mit `AlignCache` in `src-tauri/src/lib.rs`, Logik `src/lib/audio-view.ts`, Komponenten `offset-chart.tsx`, `waveform-view.tsx`, `use-width.ts`, Einbau in `audio-sync-tab.tsx`. Keine Änderung an `AlignResult` oder Job-Parametern.
 - **Tests:** Unit (`peaks`: Werte je Scheibe, ungerade Scheiben, vor dem Anfang und nach dem Ende, ungültige Anfragen; `cached_track`: fehlt, da, nach geänderter Datei weg), Integration `the_view_draws_the_tracks_a_measurement_decoded` (echte Messung, dann Spitzen über die ganze Referenz), `audio-view.test.ts` (Ansicht begrenzen, zentrieren, zoomen, schieben, Bereich der zweiten Spur, Scheiben, Ziehen, Pixel und Zeit, Uhrzeiten, Punktnamen, Ausgleichsgerade, Diagrammbereich). Zeichnen und Ziehen selbst nur im e2e-Eintrag.
@@ -2491,5 +2491,25 @@ Der Ablauf in der App: e2e-Eintrag.
 - **Wechsel der Wahl:** Messungen, die für die alten Spuren warten oder laufen, werden abgebrochen (`cancelStale`), auch beim Wechsel in der Einzelansicht. Fertige Messungen gelten wieder, wenn die Wahl zurückgestellt wird.
 
 **Tests:** `audio-batch.test.ts`: `trackKind`, `kindsOf`, Vorrang Folge > Art > Default, Zurücknehmen, fehlende Art, `batchBlocker`. Der Ablauf in der App: e2e-Eintrag.
+
+---
+
+## D153 – Audio Sync: Größe der behaltenen dekodierten Spuren als Einstellung (Wunsch des Nutzers)
+
+**Kontext:** Nach „Measure all“ über eine Staffel mit 6 Folgen zeigte die Wellenform von S01E01 „The decoded tracks are gone“. Die Ansichten zeichnen nur Spuren, die eine Messung dekodiert hat (D143), und `audio_align::prune` behielt nur die 6 zuletzt benutzten, also 3 Folgen. Eine feste Grenze von 4 GB reichte dem Nutzer nicht; er will sie selbst festlegen.
+
+**Entscheidung:**
+- **Grenze nach Größe:** `prune(dir, current, limit)` behält die zuletzt benutzten dekodierten Spuren, solange ihre Summe mit der gerade benutzten in die Grenze passt; ältere gehen zuerst. Die gerade benutzte bleibt immer, halbe `.muxo-part`-Dateien zählen nicht. Das ist die Regel von D122, für `.pcm` statt `.wav`.
+- **Einstellung:** Settings › Audio sync › „Decoded audio“ › „Largest size (GB)“. Werte 1–500, Standard 20 GB. Bei rund 60 MB je Stunde Spur (8 kHz, mono, 16 bit) sind das etwa 330 h, z. B. 7 Staffeln mit 24 Folgen à 45 min. Gespeichert unter `audio_sync_decoded_gb`. Ein Wert außerhalb der Grenzen wird beim Laden und Speichern begrenzt, ein unlesbarer gilt als nicht gesetzt.
+- **Weg zum Job:** `AlignKind` hält die Grenze als `Arc<AtomicU32>`, die der Start aus den Einstellungen setzt und `set_decoded_audio_limit` ändert. Eine wartende Messung nimmt den Wert, der beim Start gilt. `AlignParams` bleibt unverändert, anders als bei D122, wo der Wert im Auftrag mitreist: Hier gibt es kein Verhalten, das zu einem Auftrag gehört.
+- **Wirkung:** Eine kleinere Grenze räumt erst bei der nächsten Dekodierung auf. Der Ordner wird beim Start weiter nicht geleert.
+- **Meldung:** Die Wellenform sagt jetzt „Measure again to see them, or keep more under Settings › Audio sync.“
+- **Nicht gewählt:** eine Spur beim Ansehen als benutzt markieren. Die Ansicht fragt bei jedem Zoomen; die Grenze in GB deckt den Fall ab.
+
+**Tests:**
+- `audio_align`: mehr als 6 Spuren bleiben, die ältesten gehen zuerst, die aktuelle bleibt, halbe zählen nicht, GB in Bytes
+- `core/tests/settings.rs`: Standard, Grenzen, Neustart, gespeicherte Werte außerhalb der Grenzen oder unlesbar
+
+Die Seite in der App: e2e-Eintrag.
 
 ---

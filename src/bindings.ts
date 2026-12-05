@@ -159,6 +159,13 @@ export const commands = {
 	audioSyncLook: (options?: InvokeOptions) => typedError<AudioSyncLook_Serialize, AppError>(__TAURI_INVOKE("audio_sync_look", undefined, options)),
 	/**  Keeps the look of the waveform dock, inside its limits; the value as saved comes back. */
 	setAudioSyncLook: (look: AudioSyncLook_Deserialize, options?: InvokeOptions) => typedError<AudioSyncLook_Serialize, AppError>(__TAURI_INVOKE("set_audio_sync_look", { look }, options)),
+	/**  How many GB of tracks decoded for Audio sync are kept (D153). */
+	decodedAudioLimit: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("decoded_audio_limit", undefined, options)),
+	/**
+	 *  Keeps `gb` inside its limits; the next measurement keeps that much. The value as saved comes
+	 *  back.
+	 */
+	setDecodedAudioLimit: (gb: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_decoded_audio_limit", { gb }, options)),
 	/**  The tools panel of the Subtitles tab: open or not, and its tab (D93). */
 	subtitleTools: (options?: InvokeOptions) => typedError<SubtitleTools_Serialize, AppError>(__TAURI_INVOKE("subtitle_tools", undefined, options)),
 	/**  Opens, closes or switches the tools panel; kept for the next start. */

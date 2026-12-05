@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use rustfft::num_complex::Complex;
@@ -34,9 +34,18 @@ pub const JOB_KIND: &str = "audio-align";
 
 /// The folder of decoded tracks in Muxo's temp folder; plan 3 draws its waveform from them.
 const CACHE: &str = "align-audio";
-/// How many decoded tracks stay (the last used ones).
-const KEPT: usize = 6;
 const EXTENSION: &str = "pcm";
+
+/// How many GB of decoded tracks are kept at most, the last used ones (D153; set in Settings ›
+/// Audio sync): from [`DECODED_LIMIT_MIN_GB`] to [`DECODED_LIMIT_MAX_GB`].
+pub const DECODED_LIMIT_DEFAULT_GB: u32 = 20;
+pub const DECODED_LIMIT_MIN_GB: u32 = 1;
+pub const DECODED_LIMIT_MAX_GB: u32 = 500;
+
+/// `gb` in bytes, the way the limit is counted.
+pub fn limit_bytes(gb: u32) -> u64 {
+    u64::from(gb) * 1_000_000_000
+}
 
 /// Samples per second of the decoded tracks: enough for onsets, small for long films.
 pub const SAMPLE_RATE: u32 = 8000;
@@ -593,11 +602,12 @@ pub fn cache_dir(temp_dir: &Path) -> PathBuf {
 
 /// Track `id` of `video` decoded to mono 16-bit PCM at [`SAMPLE_RATE`]: the one decoded before if
 /// the file has not changed since, else decoded now. Written under another name and renamed when
-/// whole; beyond the [`KEPT`] last used ones, older tracks are removed.
+/// whole; when the kept tracks grow beyond `limit` bytes, the least recently used go (D153).
 pub fn decoded_track(
     video: &Path,
     id: u32,
     dir: &Path,
+    limit: u64,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
@@ -608,7 +618,7 @@ pub fn decoded_track(
     if pcm.is_file() {
         mark_used(&pcm);
         done(1.0);
-        prune(dir, &pcm);
+        prune(dir, &pcm, limit);
         return Ok(pcm);
     }
     fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
@@ -630,7 +640,7 @@ pub fn decoded_track(
         let _ = fs::remove_file(&part);
         io(&pcm, e)
     })?;
-    prune(dir, &pcm);
+    prune(dir, &pcm, limit);
     Ok(pcm)
 }
 
@@ -664,25 +674,34 @@ fn mark_used(path: &Path) {
     }
 }
 
-/// Removes decoded tracks in `dir` beyond the [`KEPT`] last used ones; `current` always stays.
-fn prune(dir: &Path, current: &Path) {
+/// Removes decoded tracks in `dir` beyond `limit` bytes, the least recently used first (D153);
+/// `current`, which the measurement uses now, always stays, even when it alone is larger. A track
+/// still being decoded is not counted.
+fn prune(dir: &Path, current: &Path, limit: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut others: Vec<(SystemTime, PathBuf)> = entries
+    // Newest first, with their sizes.
+    let mut others: Vec<(SystemTime, u64, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path != current && is_decoded(path))
         .map(|path| {
-            let used = fs::metadata(&path)
-                .and_then(|m| m.modified())
+            let meta = fs::metadata(&path).ok();
+            let used = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            (used, path)
+            (used, meta.map_or(0, |m| m.len()), path)
         })
         .collect();
-    others.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
-    for (_, path) in others.into_iter().skip(KEPT.saturating_sub(1)) {
-        if let Err(e) = fs::remove_file(&path) {
+    others.sort_by_key(|(used, _, _)| std::cmp::Reverse(*used));
+    let mut total = fs::metadata(current).map_or(0, |m| m.len());
+    for (_, size, path) in others {
+        total = total.saturating_add(size);
+        if total > limit
+            && let Err(e) = fs::remove_file(&path)
+        {
             log::warn!("{} could not be removed: {e}", path.display());
         }
     }
@@ -919,6 +938,7 @@ fn lanes_of(
 pub fn align(
     params: &AlignParams,
     dir: &Path,
+    limit: u64,
     cue_cache: &Path,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
@@ -929,6 +949,7 @@ pub fn align(
         Path::new(&params.reference),
         params.reference_track,
         dir,
+        limit,
         locator,
         cancel,
         &|done| {
@@ -943,6 +964,7 @@ pub fn align(
         Path::new(&params.other),
         params.other_track,
         dir,
+        limit,
         locator,
         cancel,
         &|done| {
@@ -1014,11 +1036,18 @@ pub struct AlignKind {
     tools: Arc<ToolLocator>,
     /// Decoded tracks go to `<temp_dir>/align-audio/`.
     temp_dir: PathBuf,
+    /// How many GB of them are kept (D153), shared with the setting: a waiting measurement takes
+    /// the value when it starts.
+    limit_gb: Arc<AtomicU32>,
 }
 
 impl AlignKind {
-    pub fn new(tools: Arc<ToolLocator>, temp_dir: PathBuf) -> Self {
-        AlignKind { tools, temp_dir }
+    pub fn new(tools: Arc<ToolLocator>, temp_dir: PathBuf, limit_gb: Arc<AtomicU32>) -> Self {
+        AlignKind {
+            tools,
+            temp_dir,
+            limit_gb,
+        }
     }
 }
 
@@ -1039,6 +1068,7 @@ impl JobKind for AlignKind {
         let result = align(
             &params,
             &cache_dir(&self.temp_dir),
+            limit_bytes(self.limit_gb.load(Ordering::Relaxed)),
             &track_cues::cache_dir(&self.temp_dir),
             &self.tools,
             Some(context.cancel_flag()),
@@ -1476,6 +1506,67 @@ mod tests {
             );
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `name` in `dir` with `size` bytes, last used `hours_ago`.
+    fn kept(dir: &Path, name: &str, size: usize, hours_ago: u64) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, vec![0u8; size]).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - std::time::Duration::from_secs(hours_ago * 3600))
+            .unwrap();
+        path
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn decoded_tracks_of_a_whole_season_stay_within_the_limit() {
+        // A season of 8 episodes: 16 tracks, more than the 6 kept before D153.
+        let dir = test_dir("decoded-limit");
+        for i in 0..15 {
+            kept(&dir, &format!("t{i:02}.pcm"), 10, 20 - i);
+        }
+        let current = kept(&dir, "t15.pcm", 10, 0);
+        prune(&dir, &current, 1000);
+        assert_eq!(names_in(&dir).len(), 16);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_least_recently_used_decoded_tracks_go_first() {
+        let dir = test_dir("decoded-oldest");
+        kept(&dir, "a.pcm", 40, 4);
+        kept(&dir, "b.pcm", 40, 3);
+        kept(&dir, "c.pcm", 40, 2);
+        kept(&dir, "d.pcm.muxo-part", 500, 0);
+        let current = kept(&dir, "e.pcm", 30, 5);
+        // 30 + 40 (c) + 40 (b) = 110 fit into 120; a would make 150.
+        prune(&dir, &current, 120);
+        assert_eq!(
+            names_in(&dir),
+            ["b.pcm", "c.pcm", "d.pcm.muxo-part", "e.pcm"]
+        );
+        // The one in use stays, even alone above the limit; a part being decoded is not counted.
+        prune(&dir, &current, 10);
+        assert_eq!(names_in(&dir), ["d.pcm.muxo-part", "e.pcm"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_limit_is_counted_in_gb() {
+        assert_eq!(limit_bytes(DECODED_LIMIT_DEFAULT_GB), 20_000_000_000);
+        assert_eq!(limit_bytes(DECODED_LIMIT_MAX_GB), 500_000_000_000);
     }
 
     #[test]

@@ -479,7 +479,7 @@ function OptionField({
 }
 
 /** A number with decimals, saved when left or on Enter; outside its range it goes back. */
-function DecimalField({
+export function DecimalField({
   value,
   min,
   max,

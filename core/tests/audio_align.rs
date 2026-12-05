@@ -86,6 +86,7 @@ fn align(cache: &Path, params: &AlignParams) -> Result<AlignResult, AppError> {
     audio_align::align(
         params,
         cache,
+        audio_align::limit_bytes(audio_align::DECODED_LIMIT_DEFAULT_GB),
         &cache.join("cues"),
         &locator(),
         None,
@@ -678,9 +679,16 @@ fn subtitle_lines_lie_on_the_time_of_the_decoded_track() {
         let video = fixture(name);
         let lines = subtitle_lines(&temp.0, &video, 2);
         assert_eq!(lines.len(), 7, "{name}: {lines:?}");
-        let pcm =
-            audio_align::decoded_track(Path::new(&video), 1, &temp.0, &locator(), None, &|_| {})
-                .unwrap();
+        let pcm = audio_align::decoded_track(
+            Path::new(&video),
+            1,
+            &temp.0,
+            u64::MAX,
+            &locator(),
+            None,
+            &|_| {},
+        )
+        .unwrap();
         // The loudness of every 10 ms, summed over 100 ms from `from` on.
         let loudness = audio_align::peaks(&pcm, 0, 45_000, 4500)
             .unwrap()

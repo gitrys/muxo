@@ -2,7 +2,7 @@
 //! No application logic lives here (see AGENTS.md).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -1296,6 +1296,30 @@ fn set_speech_from_open(
     open: SpeechFromOpen,
 ) -> Result<SpeechFromOpen, AppError> {
     lock_settings(&settings).set_speech_from_open(open)
+}
+
+/// Where the measurements of Audio sync read how many GB of decoded tracks they keep (D153).
+struct DecodedLimit(Arc<AtomicU32>);
+
+/// How many GB of tracks decoded for Audio sync are kept (D153).
+#[tauri::command]
+#[specta::specta]
+fn decoded_audio_limit(settings: State<'_, SharedSettings>) -> Result<u32, AppError> {
+    Ok(lock_settings(&settings).decoded_audio_gb())
+}
+
+/// Keeps `gb` inside its limits; the next measurement keeps that much. The value as saved comes
+/// back.
+#[tauri::command]
+#[specta::specta]
+fn set_decoded_audio_limit(
+    settings: State<'_, SharedSettings>,
+    limit: State<'_, DecodedLimit>,
+    gb: u32,
+) -> Result<u32, AppError> {
+    let gb = lock_settings(&settings).set_decoded_audio_gb(gb)?;
+    limit.0.store(gb, Ordering::Relaxed);
+    Ok(gb)
 }
 
 /// What the waveform dock of Audio sync keeps for the next measurement and start (D148).
@@ -2818,7 +2842,7 @@ async fn audio_peaks(
         let pcm =
             audio_align::cached_track(Path::new(&path), track_id, &dir)?.ok_or_else(|| {
                 AppError::InvalidState(
-                    "The decoded tracks are gone. Measure again to see them.".to_owned(),
+                    "The decoded tracks are gone. Measure again to see them, or keep more under Settings › Audio sync.".to_owned(),
                 )
             })?;
         audio_align::peaks(&pcm, i64::from(from_ms), i64::from(to_ms), buckets)
@@ -2846,7 +2870,7 @@ async fn audio_onsets(
         let pcm =
             audio_align::cached_track(Path::new(&path), track_id, &dir)?.ok_or_else(|| {
                 AppError::InvalidState(
-                    "The decoded tracks are gone. Measure again to see them.".to_owned(),
+                    "The decoded tracks are gone. Measure again to see them, or keep more under Settings › Audio sync.".to_owned(),
                 )
             })?;
         audio_align::onsets(&pcm, i64::from(from_ms), i64::from(to_ms))
@@ -4625,6 +4649,8 @@ struct JobShared {
     work: SharedWork,
     /// Keeps the PC awake while jobs run (D133).
     power: SharedPower,
+    /// How many GB of decoded Audio sync tracks the measurements keep (D153).
+    decoded_limit: Arc<AtomicU32>,
 }
 
 fn start_jobs(
@@ -4642,6 +4668,7 @@ fn start_jobs(
         library_sender,
         work,
         power,
+        decoded_limit,
     } = shared;
     let work_for_start = Arc::clone(&work);
     let power_for_start = Arc::clone(&power);
@@ -4662,7 +4689,11 @@ fn start_jobs(
     let audio_cache = sync::audio_cache_dir(&data_dir.join("temp"));
     let align_cache = audio_align::cache_dir(&data_dir.join("temp"));
     let kinds: Vec<Arc<dyn JobKind>> = vec![
-        Arc::new(AlignKind::new(Arc::clone(&tools), data_dir.join("temp"))),
+        Arc::new(AlignKind::new(
+            Arc::clone(&tools),
+            data_dir.join("temp"),
+            decoded_limit,
+        )),
         Arc::new(MergeKind::new(
             Arc::clone(&library),
             Arc::clone(&tools),
@@ -5017,6 +5048,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             set_speech_from_open,
             audio_sync_look,
             set_audio_sync_look,
+            decoded_audio_limit,
+            set_decoded_audio_limit,
             subtitle_tools,
             set_subtitle_tools,
             hi_rule_count,
@@ -5293,6 +5326,7 @@ pub fn run() {
             let mut subdl_client: Option<SharedSubdl> = None;
             // Before the jobs: a job left queued by the last session can report at once (D133).
             let power: SharedPower = Arc::new(Power::new(power_notifier(handle)));
+            let decoded_limit = Arc::new(AtomicU32::new(audio_align::DECODED_LIMIT_DEFAULT_GB));
             let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {
                     let subdl = Subdl::new(
@@ -5328,6 +5362,7 @@ pub fn run() {
                     });
                     apply_log_level(&settings);
                     apply_tool_folders(&settings, &tools);
+                    decoded_limit.store(settings.decoded_audio_gb(), Ordering::Relaxed);
                     favorites = Favorites::load(Arc::clone(&db)).unwrap_or_else(|e| {
                         log::error!("The favorite folders could not be read: {e}");
                         Favorites::in_memory()
@@ -5382,6 +5417,7 @@ pub fn run() {
                             library_sender: Arc::clone(&sender),
                             work: Arc::clone(&work),
                             power: Arc::clone(&power),
+                            decoded_limit: Arc::clone(&decoded_limit),
                         },
                     );
                     (
@@ -5415,6 +5451,7 @@ pub fn run() {
             app.manage(Subtitles(subtitle_store));
             app.manage(CueCache(cue_cache));
             app.manage(AlignCache(align_cache));
+            app.manage(DecodedLimit(decoded_limit));
             // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.
             app.manage(CueMpv {

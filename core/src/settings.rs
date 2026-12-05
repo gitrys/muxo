@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
+use crate::audio_align;
 use crate::audio_play::Hear;
 use crate::db::{Db, TableMigrations};
 use crate::folders::FolderSidebar;
@@ -61,6 +62,7 @@ const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 const FILE_NAMING: &str = "file_naming";
 const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
+const DECODED_AUDIO_GB: &str = "audio_sync_decoded_gb";
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
 /// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
@@ -463,6 +465,14 @@ impl AudioSyncLook {
     }
 }
 
+/// The limit of decoded Audio sync tracks inside its bounds, the same when loading and saving.
+fn checked_decoded_gb(gb: u32) -> u32 {
+    gb.clamp(
+        audio_align::DECODED_LIMIT_MIN_GB,
+        audio_align::DECODED_LIMIT_MAX_GB,
+    )
+}
+
 #[derive(Debug, Default)]
 pub struct Settings {
     db: Option<Arc<Db>>,
@@ -501,6 +511,8 @@ pub struct Settings {
     after_jobs: AfterJobs,
     speech_from_open: SpeechFromOpen,
     audio_sync_look: AudioSyncLook,
+    /// How many GB of tracks decoded for Audio sync are kept (D153); `None`: the default.
+    decoded_audio_gb: Option<u32>,
 }
 
 impl Settings {
@@ -565,6 +577,7 @@ impl Settings {
         let audio_sync_look = read::<serde_json::Value>(&db, AUDIO_SYNC_LOOK)?
             .map(AudioSyncLook::from_stored)
             .unwrap_or_default();
+        let decoded_audio_gb = read::<u32>(&db, DECODED_AUDIO_GB)?.map(checked_decoded_gb);
         Ok(Settings {
             db: Some(db),
             output_dir,
@@ -591,6 +604,7 @@ impl Settings {
             after_jobs,
             speech_from_open,
             audio_sync_look,
+            decoded_audio_gb,
         })
     }
 
@@ -810,6 +824,20 @@ impl Settings {
         self.write(AUDIO_SYNC_LOOK, &look)?;
         self.audio_sync_look = look;
         Ok(look)
+    }
+
+    /// How many GB of tracks decoded for Audio sync are kept, the last used ones (D153).
+    pub fn decoded_audio_gb(&self) -> u32 {
+        self.decoded_audio_gb
+            .unwrap_or(audio_align::DECODED_LIMIT_DEFAULT_GB)
+    }
+
+    /// Saved inside its limits; the value as saved comes back.
+    pub fn set_decoded_audio_gb(&mut self, gb: u32) -> Result<u32, AppError> {
+        let gb = checked_decoded_gb(gb);
+        self.write(DECODED_AUDIO_GB, &gb)?;
+        self.decoded_audio_gb = Some(gb);
+        Ok(gb)
     }
 
     /// The tools panel of the Subtitles tab (D93).

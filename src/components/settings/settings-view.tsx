@@ -14,6 +14,7 @@ import { RULE_PAGES, pageChanged, type RulePage } from "@/lib/rule-draft";
 import { cn } from "@/lib/utils";
 import { AboutSettings } from "./about-settings";
 import { AppearanceSettings } from "./appearance-settings";
+import { AudioSyncSettings } from "./audio-sync-settings";
 import { ServersSettings } from "./servers-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
 import { ExclusionsSettings } from "./exclusions-settings";
@@ -38,6 +39,7 @@ export type SettingsPage = RulePage | OtherPage;
 type OtherPage =
   | "exclusions"
   | "subtitle-files"
+  | "audio-sync"
   | "file-names"
   | "tmdb"
   | "subdl"
@@ -63,6 +65,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     group: "Files",
     title: "Subtitle files",
     description: "What “without HI” removes, with a preview, and how subtitles are synced.",
+  },
+  {
+    id: "audio-sync",
+    group: "Files",
+    title: "Audio sync",
+    description: "How much of the audio decoded by measurements is kept, for the waveforms of the episodes measured.",
   },
   {
     id: "file-names",
@@ -325,6 +333,8 @@ function OtherPageContent({
       return <ExclusionsSettings />;
     case "subtitle-files":
       return <SubtitleFilesSettings onShowTool={onShowTool} />;
+    case "audio-sync":
+      return <AudioSyncSettings />;
     case "file-names":
       return <FileNamesSettings />;
     case "tmdb":

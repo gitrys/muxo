@@ -412,6 +412,42 @@ fn the_log_level_survives_a_restart() {
 }
 
 #[test]
+fn the_kept_decoded_audio_is_20_gb_by_default_within_its_bounds_and_survives_a_restart() {
+    let dir = TempDir::new("settings-decoded-audio");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.decoded_audio_gb(), 20);
+    assert_eq!(Settings::in_memory().decoded_audio_gb(), 20);
+    assert_eq!(settings.set_decoded_audio_gb(0).unwrap(), 1);
+    assert_eq!(settings.set_decoded_audio_gb(9999).unwrap(), 500);
+    assert_eq!(settings.set_decoded_audio_gb(64).unwrap(), 64);
+    drop(settings);
+    assert_eq!(Settings::load(open(&dir.0)).unwrap().decoded_audio_gb(), 64);
+}
+
+#[test]
+fn a_stored_decoded_audio_limit_out_of_bounds_or_unreadable_is_checked() {
+    for (i, (stored, read)) in [("0", 1), ("100000", 500), (r#""lots""#, 20), ("-3", 20)]
+        .into_iter()
+        .enumerate()
+    {
+        let dir = TempDir::new(&format!("settings-decoded-audio-stored-{i}"));
+        let db = open(&dir.0);
+        db.write(|c| {
+            c.execute(
+                "INSERT INTO settings (key, value) VALUES ('audio_sync_decoded_gb', ?1)",
+                [stored],
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            Settings::load(db).unwrap().decoded_audio_gb(),
+            read,
+            "{stored}"
+        );
+    }
+}
+
+#[test]
 fn keep_awake_is_on_by_default_and_survives_a_restart() {
     let dir = TempDir::new("settings-keep-awake");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
