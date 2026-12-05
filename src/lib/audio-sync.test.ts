@@ -16,6 +16,7 @@ import {
   newTrackSummary,
   parseOffset,
   pickFilters,
+  earsLabel,
   playBlocker,
   playFrom,
   preferredTrack,
@@ -23,7 +24,7 @@ import {
   replaceQuestion,
   resultSummary,
   sameSound,
-  showKey,
+  soundStatus,
   speechFor,
   laneLabel,
   speechChanged,
@@ -384,10 +385,57 @@ describe("blockers", () => {
 describe("playing", () => {
   const mark = { fromMs: 30_000, toMs: 31_200 };
 
-  it("plays only after a measurement and with a valid offset", () => {
-    expect(playBlocker({ measured: true, offset: 6011 })).toBeNull();
-    expect(playBlocker({ measured: false, offset: 6011 })).toMatch(/^Measure the offset first/);
-    expect(playBlocker({ measured: true, offset: null })).toMatch(/milliseconds/);
+  it("plays only after a measurement, with a valid offset and its sound ready", () => {
+    const ready = { state: "ready" } as const;
+    expect(playBlocker({ measured: true, offset: 6011, sound: ready })).toBeNull();
+    expect(playBlocker({ measured: false, offset: 6011, sound: ready })).toMatch(/^Measure the offset first/);
+    expect(playBlocker({ measured: true, offset: null, sound: ready })).toMatch(/milliseconds/);
+    expect(playBlocker({ measured: true, offset: 6011, sound: { state: "asking" } })).toMatch(/^Looking for the sound/);
+    expect(playBlocker({ measured: true, offset: 6011, sound: { state: "preparing", percent: 40 } })).toBe(
+      "Preparing the sound of both tracks… 40 %",
+    );
+    expect(playBlocker({ measured: true, offset: 6011, sound: { state: "preparing", percent: null } })).toBe(
+      "Preparing the sound of both tracks…",
+    );
+    const none = { state: "noOutput", message: "No sound output was found." } as const;
+    expect(playBlocker({ measured: true, offset: 6011, sound: none })).toBe("No sound output was found.");
+  });
+
+  it("knows the sound from the backend's answer and the job preparing it (D155)", () => {
+    expect(soundStatus(null, undefined)).toEqual({ state: "asking" });
+    expect(soundStatus({ state: "ready" }, undefined)).toEqual({ state: "ready" });
+    const preparing = { state: "preparing", job: 7 } as const;
+    expect(soundStatus(preparing, undefined)).toEqual({ state: "preparing", percent: null });
+    expect(soundStatus(preparing, { state: "queued", progress: null, message: null })).toEqual({
+      state: "preparing",
+      percent: null,
+    });
+    expect(soundStatus(preparing, { state: "running", progress: 0.404, message: "Preparing…" })).toEqual({
+      state: "preparing",
+      percent: 40,
+    });
+    // Succeeded: still preparing until the tab has asked again.
+    expect(soundStatus(preparing, { state: "succeeded", progress: 1, message: "Sound ready" })).toEqual({
+      state: "preparing",
+      percent: null,
+    });
+    expect(soundStatus(preparing, { state: "failed", progress: null, message: "ffmpeg failed" })).toEqual({
+      state: "failed",
+      message: "ffmpeg failed",
+    });
+    expect(soundStatus(preparing, { state: "cancelled", progress: null, message: null })).toMatchObject({
+      state: "failed",
+    });
+    expect(soundStatus({ state: "noOutput", message: "No sound" }, undefined)).toEqual({
+      state: "noOutput",
+      message: "No sound",
+    });
+  });
+
+  it("shows the ears as the reference's share on the left, then the right", () => {
+    expect(earsLabel(50)).toBe("50/50");
+    expect(earsLabel(70)).toBe("70/30");
+    expect(earsLabel(100)).toBe("100/0");
   });
 
   it("starts at the line, or at the start of the mark when the line is outside it", () => {
@@ -410,7 +458,7 @@ describe("playing", () => {
 
   it("asks for the measured tracks with the sound of the tab, and sees what is already asked", () => {
     const lanes = { reference: { path: "/ref.mkv", track: 1 }, other: { path: "/dub.ac3", track: 0 } };
-    const sound = { offsetMs: 6011, hear: "both" as const, stretch: stretchOf(mark, true) };
+    const sound = { offsetMs: 6011, hear: "both" as const, ears: 70, stretch: stretchOf(mark, true) };
     const wish = wishOf(lanes, sound, true, 30_000);
     expect(wish).toEqual({
       referencePath: "/ref.mkv",
@@ -419,6 +467,7 @@ describe("playing", () => {
       addTrackId: 0,
       offsetMs: 6011,
       hear: "both",
+      ears: 70,
       stretch: { fromMs: 30_000, toMs: 31_200, looped: true },
       playing: true,
       atMs: 30_000,
@@ -426,20 +475,12 @@ describe("playing", () => {
     expect(sameSound(wish, sound)).toBe(true);
     expect(sameSound(wish, { ...sound, offsetMs: 6012 })).toBe(false);
     expect(sameSound(wish, { ...sound, hear: "trackToAdd" })).toBe(false);
+    expect(sameSound(wish, { ...sound, ears: 100 })).toBe(false);
     expect(sameSound(wish, { ...sound, stretch: stretchOf(mark, false) })).toBe(false);
     expect(sameSound(wish, { ...sound, stretch: null })).toBe(false);
     expect(sameSound(wishOf(lanes, { ...sound, stretch: null }, false, null), { ...sound, stretch: null })).toBe(true);
   });
 
-  it("shows the reference before Play only on a shown tab with its place and a chosen track", () => {
-    const state = { active: true, placeShown: true, reference: "/ref.mkv", track: 1 };
-    expect(showKey(state)).toBe(JSON.stringify(["/ref.mkv", 1]));
-    expect(showKey({ ...state, track: 2 })).not.toBe(showKey(state));
-    expect(showKey({ ...state, active: false })).toBeNull();
-    expect(showKey({ ...state, placeShown: false })).toBeNull();
-    expect(showKey({ ...state, reference: null })).toBeNull();
-    expect(showKey({ ...state, track: null })).toBeNull();
-  });
 });
 
 describe("keys (D147)", () => {

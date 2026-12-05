@@ -2327,6 +2327,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Leiste:** −100 −10 −1 | Versatz | +1 +10 +100, am Feld unter „New track“ ebenso. „Shift“ und `shiftRange` entfallen. Zweite Zeile: Zoom | ▶ Play (breiter), Loop, Hear | Deckkraft Track to add | Filled/Outline; unter Speech und dem Versatz bleibt sie frei.
   - **Tests:** `audio-sync.test.ts` (`showKey`). Dass A eingehängt statt als eigenes Fenster startet, lässt sich nicht automatisch prüfen (braucht Muxos echtes Fenster, wie D109); dafür der e2e-Eintrag. Die Takt-Tests (`core/tests/audio_play.rs`) laufen unverändert.
 
+- **Nachtrag 2026-12-05 (D155): ersetzt.** Audio sync spielt den Ton jetzt selbst (`core/src/sound.rs`), in einem Strom mit einer Uhr; die zwei mpv, A allein vor Play (`audio_sync_show`), das Einhängen von A und das Aufräumen eines übrig gebliebenen B beim Start (`quit_leftovers`) sind entfernt, ebenso das Video im Tab. `mpv_link` bleibt für die eigene mpv-Leiste.
 ---
 
 ## D147 – Audio Sync: Tasten wie im Test-Skript, mit Legende (Wunsch des Nutzers)
@@ -2542,6 +2543,7 @@ Die Seite in der App: e2e-Eintrag.
 - Lane Other: das Vorbereiten kann hinter einem laufenden „Measure all“ warten.
 - Direkt nach einer Schleifennaht meldet die Uhr für die Dauer der Verzögerung der Soundkarte den Anfang des Bereichs statt der Stelle kurz vor dem Ende.
 - Wechselt die Soundkarte die Rate, wird neu vorbereitet (die Rate steckt im Namen).
+- **Nachtrag 2026-12-05 (D155):** Teil 2 ist umgesetzt. Erledigt: Einbau, `SoundKind` registriert, mpv herausgenommen (kein Bild), „Ears“ als Regler im Dock und gespeichert. Das Warten hinter „Measure all“ entfällt meist, weil die Messung den Ton gleich mit dekodiert. Offen bleibt die Uhr direkt nach einer Schleifennaht (in der App noch nicht beobachtet).
 
 **Tests:**
 - `sound` (Unit): Versatz aufs Sample (0, positiv, negativ), Stille und Ende, Ohren 50/70/100/0 ohne Übersteuern, eine Spur auf beiden Ohren, Schleifennaht exakt mit Marken, einmaliger Bereich hält an, Sprung und Versatzänderung blenden über, Sprung in der Pause, Dateispur, Rundung ms/Samples
@@ -2549,5 +2551,31 @@ Die Seite in der App: e2e-Eintrag.
 - `audio_align`: Hör-Datei neben der Messdatei, mit ihr vergessen
 
 Anhören unter Windows und WSLg: e2e-Eintrag.
+
+---
+
+## D155 – Audio Sync: Anhören mit der eigenen Ton-Engine (Teil 2 von 2, Wunsch des Nutzers)
+
+*2026-12-05*
+
+**Kontext:** D154 hat die Ton-Engine in `core` gebaut; im Tab spielten noch die zwei mpv aus D146. Der Nutzer will kein Video mehr in Audio sync („wahrscheinlich ganz aus“, später nachrüstbar) und den Ton zum Anhören nicht erst beim Öffnen, sondern **zusammen mit der Messung**, weil die Messung die Spuren ohnehin dekodiert.
+
+**Entscheidung:**
+- **Ton beim Messen:** `sync::decode_audio` schreibt mit `AudioDecode::also` eine zweite Ausgabe im selben ffmpeg-Lauf (Optionen je Ausgabe wiederholt, die Eingabe wird einmal dekodiert), beide mit `aresample=async=1:first_pts=0` auf derselben Zeitachse. `audio_align::decoded_and_heard` dekodiert nur, was fehlt: beide Raten, nur die Hör-Datei (Folgen, die vor D155 gemessen wurden) oder nur die Messdatei. `AlignKind` fragt dafür `sound::output_rate()`; ohne Soundkarte misst es wie bisher (Log-Zeile). Platz: etwa 0,6 GB je Folge à 45 min mit beiden Spuren, unter der Grenze aus D153; `prune` schützt jetzt eine Liste aktueller Dateien, also Mess- und Hör-Datei.
+- **Nachholen:** Command `audio_sync_sound(reference, referenceTrack, other, otherTrack)` → `ready`, `preparing { job }` oder `noOutput { message }`. Fehlt eine Hör-Datei (alte Messung, andere Rate der Soundkarte, über die Grenze gelöscht), legt er einen Job `audio-sound` an (`SoundKind`, jetzt registriert, Lane Other) oder nennt den, der für diese Referenz schon läuft. Der Tab fragt beim Öffnen einer gemessenen Folge, nach dem Job und nach einem Fehler beim Abspielen erneut.
+- **Abspielen:** `audio_sync_play(AudioWish)` öffnet je Paar einen `SoundPlayer` (Rate der Soundkarte) und setzt Versatz, Hear, Ohren, Bereich, dann Spielen, Sprung oder Pause. Ein Watcher meldet `AudioPlayChanged { positionMs, playing, error }` wie bisher alle 100 ms; `error` (Soundkarte weg) ersetzt `closed`, Play öffnet dann neu. Beim Schließen des Fensters endet der Ton.
+- **Ohren:** `AudioWish.ears` und `AudioSyncLook.ears` (0–100, Standard 50, beim Laden und Speichern begrenzt). Im Dock ein Regler „Ears“ hinter „Hear“ in Zehnerschritten mit Anzeige `70/30`, nur bei „Both“ aktiv. Keine neue Taste.
+- **Play während des Vorbereitens:** Der Knopf wartet mit Spinner und „Preparing 40 %“; der Sperrgrund (`playBlocker`) nennt „Preparing the sound of both tracks… 40 %“, ohne Soundkarte deren Meldung.
+- **Entfernt:** das mpv-Paar (`AudioPair`, B, `audio_sync_show`, `audio_sync_window`, `quit_leftovers`), `preview::audio_sync_args` und `Shown.audio_sync`, das Video im Tab (`MpvEditorArea`, `showKey`), `core/tests/audio_play.rs`. `audio_play.rs` behält nur `Hear`, `Stretch` und `AudioWish`. `mpv_link` bleibt für die eigene mpv-Leiste (TODO, Plan 4b).
+- **Nicht gewählt:** ein dritter Job-Worker nur fürs Vorbereiten. Die Messung schreibt den Ton mit; nachgeholt wird selten, und dann darf es hinter einer Messung warten.
+
+**Tests:**
+- `core/tests/audio_align.rs`: ein Lauf schreibt beide Raten auf derselben Zeitachse (Korrelation 0 ± 1 Sample bei 48 kHz, Länge auf 1 ms), eine früher gemessene Spur bekommt nur ihren Ton (die Messdatei wird nicht neu geschrieben), Hören mit der Messrate ergibt eine Datei, ein Abbruch lässt keine zurück
+- `audio_align` (Unit): Mess- und Hör-Datei bleiben beim Aufräumen
+- `core/tests/settings.rs`: `ears` über einen Neustart und begrenzt
+- `core/tests/mpv_ipc.rs`: der Neustart des mpv der Cue-Liste wird jetzt mit einem anderen Fenster ausgelöst statt mit einem mpv von Audio sync
+- `audio-sync.test.ts`: `playBlocker` mit Tonzustand, `soundStatus`, `earsLabel`, `ears` im Wunsch
+
+Anhören in der App: e2e-Eintrag.
 
 ---

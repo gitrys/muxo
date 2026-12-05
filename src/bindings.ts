@@ -303,19 +303,17 @@ export const commands = {
 	 */
 	audioOnsets: (path: string, trackId: number, fromMs: number, toMs: number, options?: InvokeOptions) => typedError<OnsetCurve, AppError>(__TAURI_INVOKE("audio_onsets", { path, trackId, fromMs, toMs }, options)),
 	/**
-	 *  Plays Audio sync's reference and track to add as `wish` says (D146): A (the reference's picture
-	 *  and audio track, in Muxo's window if "Show mpv here" is on) and B (the track to add, without a
-	 *  window), kept in step. Started anew for other files, tracks or window; else adjusted, so the
-	 *  window stays. Their place and state come back as `AudioPlayChanged`.
+	 *  Plays Audio sync's reference and track to add as `wish` says, with Muxo's own sound (D155):
+	 *  one stream, the track to add moved by the offset to the sample. Opened anew for other files or
+	 *  tracks; else adjusted. Where it is comes back as `AudioPlayChanged`.
 	 */
 	audioSyncPlay: (wish: AudioWish_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("audio_sync_play", { wish }, options)),
 	/**
-	 *  Shows Audio sync's reference at once, before anything plays (D146 addendum 2): A alone, standing
-	 *  still at its start, in Muxo's window. Only while "Show mpv here" is on (Windows): else ▶ Play
-	 *  opens it, so dropping a file opens no window. Nothing happens when A shows it already; a pair
-	 *  of another reference ends.
+	 *  The sound of Audio sync's pair to hear it (D155): a measurement keeps it; what is missing (a
+	 *  pair measured before, another rate of the sound card, tracks gone over the limit) is prepared
+	 *  by a job, or the one already preparing this reference is named.
 	 */
-	audioSyncShow: (referencePath: string, referenceTrackId: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("audio_sync_show", { referencePath, referenceTrackId }, options)),
+	audioSyncSound: (reference: string, referenceTrack: number, other: string, otherTrack: number, options?: InvokeOptions) => typedError<SoundReady, AppError>(__TAURI_INVOKE("audio_sync_sound", { reference, referenceTrack, other, otherTrack }, options)),
 	/**
 	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
 	 *  goes into the folder the request chooses (D142 addendum).
@@ -1070,29 +1068,29 @@ export type AudioKeeping_Serialize = {
 };
 
 /**
- *  Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
- *  and whether they play; `closed`: A is gone, and B was ended with it.
+ *  Where Audio sync's sound is (D155), sent while it is open: the place in the reference and
+ *  whether it plays; `error`: it stopped for good (the sound card went away), Play opens it anew.
  */
 export type AudioPlayChanged = AudioPlayChanged_Serialize | AudioPlayChanged_Deserialize;
 
 /**
- *  Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
- *  and whether they play; `closed`: A is gone, and B was ended with it.
+ *  Where Audio sync's sound is (D155), sent while it is open: the place in the reference and
+ *  whether it plays; `error`: it stopped for good (the sound card went away), Play opens it anew.
  */
 export type AudioPlayChanged_Deserialize = {
 	positionMs?: number | null,
 	playing: boolean,
-	closed: boolean,
+	error?: string | null,
 };
 
 /**
- *  Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
- *  and whether they play; `closed`: A is gone, and B was ended with it.
+ *  Where Audio sync's sound is (D155), sent while it is open: the place in the reference and
+ *  whether it plays; `error`: it stopped for good (the sound card went away), Play opens it anew.
  */
 export type AudioPlayChanged_Serialize = {
 	positionMs: number | null,
 	playing: boolean,
-	closed: boolean,
+	error: string | null,
 };
 
 export type AudioSlot = AudioSlot_Serialize | AudioSlot_Deserialize;
@@ -1135,13 +1133,15 @@ export type AudioSlot_Serialize = {
 
 /**
  *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
- *  look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+ *  look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
+ *  the view (`None`: all of it).
  */
 export type AudioSyncLook = AudioSyncLook_Serialize | AudioSyncLook_Deserialize;
 
 /**
  *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
- *  look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+ *  look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
+ *  the view (`None`: all of it).
  */
 export type AudioSyncLook_Deserialize = {
 	/**  Height of the waves in percent, 100–500 in steps of 10. */
@@ -1153,6 +1153,11 @@ export type AudioSyncLook_Deserialize = {
 	fill?: WaveFill,
 	speech?: SpeechMode,
 	hear?: Hear,
+	/**
+	 *  How much of the reference goes to the left ear with both heard, 0–100; the track to add
+	 *  gets the rest (D155). 50: both on both ears.
+	 */
+	ears?: number,
 	looped?: boolean,
 	/**  The width of the view in ms, at least 2 s; `None` shows the whole reference. */
 	zoomMs?: number | null,
@@ -1160,7 +1165,8 @@ export type AudioSyncLook_Deserialize = {
 
 /**
  *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
- *  look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+ *  look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
+ *  the view (`None`: all of it).
  */
 export type AudioSyncLook_Serialize = {
 	/**  Height of the waves in percent, 100–500 in steps of 10. */
@@ -1172,22 +1178,29 @@ export type AudioSyncLook_Serialize = {
 	fill: WaveFill,
 	speech: SpeechMode,
 	hear: Hear,
+	/**
+	 *  How much of the reference goes to the left ear with both heard, 0–100; the track to add
+	 *  gets the rest (D155). 50: both on both ears.
+	 */
+	ears: number,
 	looped: boolean,
 	/**  The width of the view in ms, at least 2 s; `None` shows the whole reference. */
 	zoomMs: number | null,
 };
 
 /**
- *  What the Audio sync tab wants played (D146): the reference and the track to add (tracks as
- *  mkvmerge numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`),
- *  what is heard, where to jump (`None`: stay), whether it plays, and the marked stretch.
+ *  What the Audio sync tab wants played: the reference and the track to add (tracks as mkvmerge
+ *  numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`), what is
+ *  heard, how much of the reference goes to the left ear with both heard (0–100, D155), where to
+ *  jump (`None`: stay), whether it plays, and the marked stretch.
  */
 export type AudioWish = AudioWish_Serialize | AudioWish_Deserialize;
 
 /**
- *  What the Audio sync tab wants played (D146): the reference and the track to add (tracks as
- *  mkvmerge numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`),
- *  what is heard, where to jump (`None`: stay), whether it plays, and the marked stretch.
+ *  What the Audio sync tab wants played: the reference and the track to add (tracks as mkvmerge
+ *  numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`), what is
+ *  heard, how much of the reference goes to the left ear with both heard (0–100, D155), where to
+ *  jump (`None`: stay), whether it plays, and the marked stretch.
  */
 export type AudioWish_Deserialize = {
 	referencePath: string,
@@ -1196,15 +1209,17 @@ export type AudioWish_Deserialize = {
 	addTrackId: number,
 	offsetMs: number,
 	hear: Hear,
+	ears: number,
 	atMs?: number | null,
 	playing: boolean,
 	stretch?: Stretch | null,
 };
 
 /**
- *  What the Audio sync tab wants played (D146): the reference and the track to add (tracks as
- *  mkvmerge numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`),
- *  what is heard, where to jump (`None`: stay), whether it plays, and the marked stretch.
+ *  What the Audio sync tab wants played: the reference and the track to add (tracks as mkvmerge
+ *  numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`), what is
+ *  heard, how much of the reference goes to the left ear with both heard (0–100, D155), where to
+ *  jump (`None`: stay), whether it plays, and the marked stretch.
  */
 export type AudioWish_Serialize = {
 	referencePath: string,
@@ -1213,6 +1228,7 @@ export type AudioWish_Serialize = {
 	addTrackId: number,
 	offsetMs: number,
 	hear: Hear,
+	ears: number,
 	atMs: number | null,
 	playing: boolean,
 	stretch: Stretch | null,
@@ -3618,6 +3634,12 @@ export type SortMode =
 "name" | 
 /**  Folders first, then the most recently changed file first. */
 "newest";
+
+/**
+ *  Whether the sound of a pair can be heard (D155): prepared for the sound card's rate, being
+ *  prepared by a job (its id), or not at all, as no sound card answers.
+ */
+export type SoundReady = { state: "ready" } | { state: "preparing"; job: number } | { state: "noOutput"; message: string };
 
 /**
  *  Which "Speech from" of the Audio sync tab is open (D145): of the reference, of the track to

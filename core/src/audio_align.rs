@@ -612,12 +612,36 @@ pub fn decoded_track(
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
-    let track = TrackAt {
+    decoded_and_heard(video, id, dir, limit, None, locator, cancel, done)
+}
+
+/// [`decoded_track`], and with `hear_rate` the same track for hearing at that rate (D155): both
+/// from one ffmpeg run, as the measurement decodes the track anyway. Only what is not kept yet is
+/// decoded (a track measured before D155 gets its sound alone). Returns the measured one.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the track, its folder and limit, the rate to hear it at, and the run's tools, cancel and progress"
+)]
+pub fn decoded_and_heard(
+    video: &Path,
+    id: u32,
+    dir: &Path,
+    limit: u64,
+    hear_rate: Option<u32>,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    done: &dyn Fn(f64),
+) -> Result<PathBuf, AppError> {
+    let measured = TrackAt {
         video,
         id,
         rate: SAMPLE_RATE,
     };
-    decoded_at(track, dir, limit, locator, cancel, done)
+    let heard = hear_rate
+        .filter(|rate| *rate != SAMPLE_RATE)
+        .map(|rate| TrackAt { video, id, rate });
+    let paths = decode_kept(measured, heard, dir, limit, locator, cancel, done)?;
+    Ok(paths.0)
 }
 
 /// A track of a file decoded at a rate: [`SAMPLE_RATE`] for measuring, the sound card's for
@@ -640,42 +664,79 @@ pub fn decoded_at(
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
+    Ok(decode_kept(track, None, dir, limit, locator, cancel, done)?.0)
+}
+
+/// Track `first` and, with `second`, the same track of the same file at another rate: the kept
+/// ones are taken (and marked as used), the missing ones decoded in one run, each written under
+/// another name and renamed when whole. Then the folder is pruned to `limit`, keeping both.
+fn decode_kept(
+    first: TrackAt<'_>,
+    second: Option<TrackAt<'_>>,
+    dir: &Path,
+    limit: u64,
+    locator: &ToolLocator,
+    cancel: Option<&AtomicBool>,
+    done: &dyn Fn(f64),
+) -> Result<(PathBuf, Option<PathBuf>), AppError> {
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
-    if track.rate == 0 {
+    let tracks: Vec<TrackAt<'_>> = std::iter::once(first).chain(second).collect();
+    if tracks.iter().any(|t| t.rate == 0) {
         return Err(AppError::InvalidInput(
             "A track cannot be decoded at 0 samples per second.".to_owned(),
         ));
     }
-    let TrackAt { video, id, rate } = track;
-    let key = decoded_name(track)?;
-    let pcm = dir.join(format!("{key}.{EXTENSION}"));
-    if pcm.is_file() {
-        mark_used(&pcm);
-        done(1.0);
-        prune(dir, &pcm, limit);
-        return Ok(pcm);
+    // (rate, kept file, file while it is written)
+    let mut files = Vec::new();
+    for track in &tracks {
+        let key = decoded_name(*track)?;
+        files.push((
+            track.rate,
+            dir.join(format!("{key}.{EXTENSION}")),
+            dir.join(format!("{key}.{EXTENSION}.muxo-part")),
+        ));
     }
-    fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
-    let part = dir.join(format!("{key}.{EXTENSION}.muxo-part"));
-    decode_audio(
-        &AudioDecode {
-            video,
-            audio_id: id,
-            sample_rate: rate,
-            format: "s16le",
-            output: &part,
-            on_timeline: true,
-        },
-        locator,
-        cancel,
-        done,
-    )?;
-    fs::rename(&part, &pcm).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(&pcm, e)
-    })?;
-    prune(dir, &pcm, limit);
-    Ok(pcm)
+    let missing: Vec<&(u32, PathBuf, PathBuf)> =
+        files.iter().filter(|(_, pcm, _)| !pcm.is_file()).collect();
+    for (_, pcm, _) in files.iter().filter(|(_, pcm, _)| pcm.is_file()) {
+        mark_used(pcm);
+    }
+    if let Some((rate, _, part)) = missing.first() {
+        fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+        decode_audio(
+            &AudioDecode {
+                video: first.video,
+                audio_id: first.id,
+                sample_rate: *rate,
+                format: "s16le",
+                output: part,
+                on_timeline: true,
+                also: missing
+                    .get(1)
+                    .map(|(rate, _, part)| (*rate, part.as_path())),
+            },
+            locator,
+            cancel,
+            done,
+        )?;
+        for (index, (_, pcm, part)) in missing.iter().enumerate() {
+            if let Err(e) = fs::rename(part, pcm) {
+                for (_, _, left) in &missing[index..] {
+                    let _ = fs::remove_file(left);
+                }
+                return Err(io(pcm, e));
+            }
+        }
+    } else {
+        done(1.0);
+    }
+    let kept: Vec<&Path> = files.iter().map(|(_, pcm, _)| pcm.as_path()).collect();
+    prune(dir, &kept, limit);
+    let mut paths = files.into_iter().map(|(_, pcm, _)| pcm);
+    let measured = paths
+        .next()
+        .ok_or_else(|| AppError::Internal("A decoded track has no file name.".to_owned()))?;
+    Ok((measured, paths.next()))
 }
 
 /// The name of track `id` of `video` in the folder of decoded tracks: it changes with the file.
@@ -742,9 +803,9 @@ fn mark_used(path: &Path) {
 }
 
 /// Removes decoded tracks in `dir` beyond `limit` bytes, the least recently used first (D153);
-/// `current`, which the measurement uses now, always stays, even when it alone is larger. A track
-/// still being decoded is not counted.
-fn prune(dir: &Path, current: &Path, limit: u64) {
+/// `current`, which the measurement uses now (the track measured and the one to hear, D155), always
+/// stays, even when it alone is larger. A track still being decoded is not counted.
+fn prune(dir: &Path, current: &[&Path], limit: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -752,7 +813,7 @@ fn prune(dir: &Path, current: &Path, limit: u64) {
     let mut others: Vec<(SystemTime, u64, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path != current && is_decoded(path))
+        .filter(|path| !current.contains(&path.as_path()) && is_decoded(path))
         .map(|path| {
             let meta = fs::metadata(&path).ok();
             let used = meta
@@ -763,7 +824,10 @@ fn prune(dir: &Path, current: &Path, limit: u64) {
         })
         .collect();
     others.sort_by_key(|(used, _, _)| std::cmp::Reverse(*used));
-    let mut total = fs::metadata(current).map_or(0, |m| m.len());
+    let mut total = current
+        .iter()
+        .map(|path| fs::metadata(path).map_or(0, |m| m.len()))
+        .fold(0u64, u64::saturating_add);
     for (_, size, path) in others {
         total = total.saturating_add(size);
         if total > limit
@@ -1001,22 +1065,29 @@ fn lanes_of(
 }
 
 /// Decodes both tracks and lines them up (D141); reads where someone speaks by the subtitles
-/// chosen (D144), those of a track kept in `cue_cache` (D97).
+/// chosen (D144), those of a track kept in `cue_cache` (D97). With `hear_rate` (the sound card's)
+/// the same run also keeps both tracks to hear them (D155).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pair, where decoded tracks are kept and how much, the rate to hear them at, the cues, and the run's tools, cancel and progress"
+)]
 pub fn align(
     params: &AlignParams,
     dir: &Path,
     limit: u64,
+    hear_rate: Option<u32>,
     cue_cache: &Path,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
     progress: &dyn Fn(Option<f64>, &str),
 ) -> Result<AlignResult, AppError> {
     progress(Some(0.0), "Decoding the reference track…");
-    let reference = decoded_track(
+    let reference = decoded_and_heard(
         Path::new(&params.reference),
         params.reference_track,
         dir,
         limit,
+        hear_rate,
         locator,
         cancel,
         &|done| {
@@ -1027,11 +1098,12 @@ pub fn align(
         },
     )?;
     progress(Some(0.4), "Decoding the other track…");
-    let other = decoded_track(
+    let other = decoded_and_heard(
         Path::new(&params.other),
         params.other_track,
         dir,
         limit,
+        hear_rate,
         locator,
         cancel,
         &|done| {
@@ -1132,10 +1204,16 @@ impl JobKind for AlignKind {
                 log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
         };
+        // Without a sound card the measurement goes on; Audio sync prepares the sound when the
+        // episode is opened (D155).
+        let hear_rate = crate::sound::output_rate()
+            .inspect_err(|e| log::info!("Measuring without keeping the sound to hear: {e}"))
+            .ok();
         let result = align(
             &params,
             &cache_dir(&self.temp_dir),
             limit_bytes(self.limit_gb.load(Ordering::Relaxed)),
+            hear_rate,
             &track_cues::cache_dir(&self.temp_dir),
             &self.tools,
             Some(context.cancel_flag()),
@@ -1598,7 +1676,7 @@ mod tests {
             kept(&dir, &format!("t{i:02}.pcm"), 10, 20 - i);
         }
         let current = kept(&dir, "t15.pcm", 10, 0);
-        prune(&dir, &current, 1000);
+        prune(&dir, &[current.as_path()], 1000);
         assert_eq!(names_in(&dir).len(), 16);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -1612,14 +1690,26 @@ mod tests {
         kept(&dir, "d.pcm.muxo-part", 500, 0);
         let current = kept(&dir, "e.pcm", 30, 5);
         // 30 + 40 (c) + 40 (b) = 110 fit into 120; a would make 150.
-        prune(&dir, &current, 120);
+        prune(&dir, &[current.as_path()], 120);
         assert_eq!(
             names_in(&dir),
             ["b.pcm", "c.pcm", "d.pcm.muxo-part", "e.pcm"]
         );
         // The one in use stays, even alone above the limit; a part being decoded is not counted.
-        prune(&dir, &current, 10);
+        prune(&dir, &[current.as_path()], 10);
         assert_eq!(names_in(&dir), ["d.pcm.muxo-part", "e.pcm"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_track_measured_and_the_one_to_hear_both_stay() {
+        // D155: one measurement keeps a track at two rates; neither goes for the other.
+        let dir = test_dir("decoded-both");
+        kept(&dir, "a.pcm", 40, 3);
+        let measured = kept(&dir, "b.pcm", 10, 1);
+        let heard = kept(&dir, "b-48000.pcm", 60, 2);
+        prune(&dir, &[measured.as_path(), heard.as_path()], 20);
+        assert_eq!(names_in(&dir), ["b-48000.pcm", "b.pcm"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use muxo_core::AppError;
-use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict};
+use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict, TrackAt};
 use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder};
 use muxo_core::extract::{self, ExtractTools};
 use muxo_core::mkvmerge::{self, TrackKind};
@@ -87,6 +87,7 @@ fn align(cache: &Path, params: &AlignParams) -> Result<AlignResult, AppError> {
         params,
         cache,
         audio_align::limit_bytes(audio_align::DECODED_LIMIT_DEFAULT_GB),
+        None,
         &cache.join("cues"),
         &locator(),
         None,
@@ -192,6 +193,110 @@ fn decoded_tracks_are_kept_and_used_again() {
         1,
     );
     assert_eq!(first, second);
+}
+
+/// The samples of a kept track (mono 16-bit).
+fn samples(path: &Path) -> Vec<f32> {
+    fs::read(path)
+        .unwrap()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)))
+        .collect()
+}
+
+/// Decodes track 1 of `video` to measure it and, with `hear_rate`, to hear it (D155).
+fn decode(dir: &Path, video: &Path, hear_rate: Option<u32>) -> Result<PathBuf, AppError> {
+    let cancel = AtomicBool::new(false);
+    audio_align::decoded_and_heard(
+        video,
+        1,
+        dir,
+        u64::MAX,
+        hear_rate,
+        &locator(),
+        Some(&cancel),
+        &|_| {},
+    )
+}
+
+fn heard(dir: &Path, video: &Path) -> Option<PathBuf> {
+    let track = TrackAt {
+        video,
+        id: 1,
+        rate: 48_000,
+    };
+    audio_align::cached_at(track, dir).unwrap()
+}
+
+#[test]
+fn one_run_keeps_the_track_to_measure_and_to_hear_on_one_time_line() {
+    let temp = TempDir::new("align-heard");
+    let video = PathBuf::from(fixture("dub-delayed.mkv"));
+    let measured = samples(&decode(&temp.0, &video, Some(48_000)).unwrap());
+    let to_hear = samples(&heard(&temp.0, &video).expect("kept to hear"));
+    // Six samples to hear for each measured one, to a millisecond.
+    let off = to_hear.len() as i64 - 6 * measured.len() as i64;
+    assert!(
+        off.abs() <= 48,
+        "{} and {} samples",
+        to_hear.len(),
+        measured.len()
+    );
+    // Both lie on the same time line: measured sample i is sample 6 i to hear, ± 1.
+    let correlation = |lag: i64| -> f64 {
+        (5 * 8000..35 * 8000)
+            .filter_map(|i: usize| {
+                let j = usize::try_from(6 * i as i64 + lag).ok()?;
+                Some(f64::from(measured[i]) * f64::from(*to_hear.get(j)?))
+            })
+            .sum()
+    };
+    let best = (-12..=12)
+        .max_by(|a, b| correlation(*a).total_cmp(&correlation(*b)))
+        .unwrap();
+    assert!(best.abs() <= 1, "{best} samples apart");
+}
+
+#[test]
+fn a_track_measured_before_gets_only_its_sound() {
+    let temp = TempDir::new("align-heard-later");
+    let video = PathBuf::from(fixture("reference.mkv"));
+    let measured = decode(&temp.0, &video, None).unwrap();
+    assert_eq!(heard(&temp.0, &video), None);
+    // Marked, so a second decoding would show: the kept one is not written again.
+    fs::write(&measured, [1, 2, 3, 4]).unwrap();
+    assert_eq!(decode(&temp.0, &video, Some(48_000)).unwrap(), measured);
+    assert_eq!(fs::read(&measured).unwrap(), [1, 2, 3, 4]);
+    assert!(heard(&temp.0, &video).is_some());
+}
+
+#[test]
+fn hearing_at_the_measured_rate_keeps_one_file() {
+    let temp = TempDir::new("align-heard-same");
+    let video = PathBuf::from(fixture("reference.mkv"));
+    decode(&temp.0, &video, Some(8000)).unwrap();
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_cancelled_decoding_leaves_neither_track() {
+    let temp = TempDir::new("align-heard-cancel");
+    let video = PathBuf::from(fixture("reference.mkv"));
+    let cancel = AtomicBool::new(true);
+    let decoded = audio_align::decoded_and_heard(
+        &video,
+        1,
+        &temp.0,
+        u64::MAX,
+        Some(48_000),
+        &locator(),
+        Some(&cancel),
+        &|_| {},
+    );
+    assert!(decoded.is_err());
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
 }
 
 #[test]

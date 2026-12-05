@@ -609,6 +609,7 @@ fn the_audio_sync_dock_keeps_its_look_across_a_restart() {
         fill: WaveFill::Outline,
         speech: SpeechMode::Gray,
         hear: Hear::Both,
+        ears: 50,
         looped: true,
         zoom_ms: None,
     };
@@ -626,6 +627,7 @@ fn the_audio_sync_dock_keeps_its_look_across_a_restart() {
         fill: WaveFill::Filled,
         speech: SpeechMode::Off,
         hear: Hear::TrackToAdd,
+        ears: 70,
         looped: false,
         zoom_ms: Some(10_000),
     };
@@ -646,6 +648,7 @@ fn the_look_of_the_audio_sync_dock_is_kept_inside_its_limits_when_saved_and_load
         height_percent: 9999,
         reference_alpha: 250,
         other_alpha: 101,
+        ears: 200,
         zoom_ms: Some(5),
         ..AudioSyncLook::default()
     };
@@ -655,9 +658,10 @@ fn the_look_of_the_audio_sync_dock_is_kept_inside_its_limits_when_saved_and_load
             saved.height_percent,
             saved.reference_alpha,
             saved.other_alpha,
+            saved.ears,
             saved.zoom_ms
         ),
-        (500, 100, 100, Some(2000))
+        (500, 100, 100, 100, Some(2000))
     );
     drop(settings);
     let low = look_stored_as(&dir.0, r#"{"heightPercent":37,"otherAlpha":0}"#);

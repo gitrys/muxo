@@ -170,6 +170,7 @@ export const DEFAULT_LOOK: AudioSyncLook_Serialize = {
   fill: "outline",
   speech: "gray",
   hear: "both",
+  ears: 50,
   looped: true,
   zoomMs: null,
 };

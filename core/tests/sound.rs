@@ -125,6 +125,7 @@ fn mixed_with_the_measured_offset_both_tracks_lie_on_each_other() {
         },
         &temp.0,
         u64::MAX,
+        None,
         &temp.0.join("cues"),
         &locator(),
         None,

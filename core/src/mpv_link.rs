@@ -1,6 +1,7 @@
 //! A lasting connection to one mpv (D146): for commands that must reach two mpv at the same
 //! moment, where opening a connection per command ([`platform::mpv_command`]) takes too long and
-//! varies too much.
+//! varies too much. Audio sync no longer uses it (D155, Muxo plays the sound itself); it is kept
+//! for Muxo's own mpv control bar (TODO, Plan 4b).
 //!
 //! One thread owns the connection and does each exchange in turn: it writes a command and reads
 //! until its answer. Reading and writing at the same time from two threads would not help on

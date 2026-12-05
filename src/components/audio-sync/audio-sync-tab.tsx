@@ -29,7 +29,6 @@ import { useAudioSyncKeys } from "@/hooks/use-audio-sync-keys";
 import { OWN_MOUSE_HISTORY, overlayOpen } from "@/hooks/use-mouse-history";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
-import { MpvEditorArea } from "@/components/subtitles/mpv-editor-area";
 import { Button } from "@/components/ui/button";
 import {
   formatOffset,
@@ -45,8 +44,8 @@ import {
   replaceQuestion,
   resultSummary,
   sameSound,
+  soundStatus,
   speechChanged,
-  showKey,
   stretchOf,
   targetText,
   trackOptions,
@@ -57,6 +56,7 @@ import {
   type FolderChoice,
   type JobPhase,
   type PlaySound,
+  type SoundAnswer,
   type Slot,
   type SpeechChoice,
 } from "@/lib/audio-sync";
@@ -319,14 +319,14 @@ export function AudioSyncTab({
   const handledDrop = useRef<number | null>(null);
   /** Which "Speech from" is unfolded, kept for the next start (D145); folded in until read. */
   const speechOpen = useBackendValue(commands.speechFromOpen, "Whether “Speech from” is open");
-  /** The look of the dock, what is heard and whether a mark loops (D146), and the zoom: kept for the
-   * next measurement and start (D148). */
+  /** The look of the dock, what is heard and on which ear (D155), whether a mark loops (D146), and
+   * the zoom: kept for the next measurement and start (D148). */
   const storedLook = useBackendValue(commands.audioSyncLook, "The look of the waveforms");
   const [changedLook, setChangedLook] = useState<AudioSyncLook_Serialize | null>(null);
   const [lookError, setLookError] = useState<string | null>(null);
   const lookSave = useRef<number | undefined>(undefined);
   const look = changedLook ?? storedLook.value ?? DEFAULT_LOOK;
-  const { hear, looped: loop } = look;
+  const { hear, ears, looped: loop } = look;
   /** A change counts at once; it is saved half a second after the last one, not at each step of a slider. */
   const keepLook = (change: Partial<AudioSyncLook_Serialize>) => {
     const next = { ...look, ...change };
@@ -340,17 +340,20 @@ export function AudioSyncTab({
   };
   const setHear = (next: Hear) => keepLook({ hear: next });
   const setLoop = (next: boolean) => keepLook({ looped: next });
-  /** The two mpv as last answered or heard of: for which files, and whether they play. */
+  const setEars = (next: number) => keepLook({ ears: next });
+  /** Muxo's sound as last answered or heard of (D155): for which files, and whether it plays. */
   const [player, setPlayer] = useState<{ key: string; playing: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
   const [playError, setPlayError] = useState<string | null>(null);
-  /** The last wish sent: what the two mpv should do now, as far as the tab knows. */
+  /** The last wish sent: what the sound should do now, as far as the tab knows. */
   const asked = useRef<Sent | null>(null);
   /** One wish travels at a time; of those made meanwhile only the newest follows (with a jump kept). */
   const queue = useRef<{ busy: boolean; next: Sent | null }>({ busy: false, next: null });
-  /** Whether the place of the picture stands (mpv inside Muxo), and the reference last shown there. */
-  const [placeShown, setPlaceShown] = useState(false);
-  const shownFor = useRef<string | null>(null);
+  /** What the backend said of the sound of the pair shown (D155), for which pair and round of asking. */
+  const [soundAnswer, setSoundAnswer] = useState<{ key: string; answer: SoundAnswer } | null>(null);
+  /** Counts up to ask for the sound again: after its job, or after Play failed. */
+  const [soundRound, setSoundRound] = useState(0);
+  const askSoundAgain = useCallback(() => setSoundRound((n) => n + 1), []);
 
   // The jobs of all rows; a reference replaced by "Replace source" has one track more: read anew.
   const jobOf = useOwnJobs(
@@ -747,8 +750,8 @@ export function AudioSyncTab({
         }
       : null;
 
-  // Playing both tracks together (D146): the backend runs two mpv in step; the tab sends what it
-  // wants and hears back where they stand.
+  // Playing both tracks together (D155): Muxo's own sound plays them in one stream; the tab sends
+  // what it wants and hears back where it stands.
   const markingState = pair.state.markingState;
   const marking = lanes !== null && markingState?.seq === lanes.seq ? markingState : NOTHING_MARKED;
   const setMarkingState = (next: Marking & { seq: number }) => patchOpen({ markingState: next });
@@ -756,8 +759,51 @@ export function AudioSyncTab({
   const playerOpen = player !== null && playKey !== null && player.key === playKey;
   const playing = playerOpen && player.playing;
   const sound: PlaySound | null =
-    offsetMs === null ? null : { offsetMs, hear, stretch: stretchOf(marking.mark, loop) };
-  const playOff = playBlocker({ measured: lanes !== null, offset: offsetMs });
+    offsetMs === null ? null : { offsetMs, hear, ears, stretch: stretchOf(marking.mark, loop) };
+
+  // The sound to hear (D155): a measurement keeps it; what is missing the backend prepares as a job.
+  const soundKey = playKey === null ? null : `${playKey}#${soundRound}`;
+  const [soundReference, soundReferenceTrack] = lanes === null ? [null, null] : [lanes.reference.path, lanes.reference.track];
+  const [soundOther, soundOtherTrack] = lanes === null ? [null, null] : [lanes.other.path, lanes.other.track];
+  useEffect(() => {
+    if (soundKey === null || soundReference === null || soundReferenceTrack === null) return;
+    if (soundOther === null || soundOtherTrack === null) return;
+    let gone = false;
+    const answered = (answer: SoundAnswer) => {
+      if (!gone) setSoundAnswer({ key: soundKey, answer });
+    };
+    unwrap(
+      () => commands.audioSyncSound(soundReference, soundReferenceTrack, soundOther, soundOtherTrack),
+      "The sound could not be looked for",
+    )
+      .then(answered)
+      .catch((e: unknown) => answered({ state: "failed", message: messageOf(e) }));
+    return () => {
+      gone = true;
+    };
+  }, [soundKey, soundReference, soundReferenceTrack, soundOther, soundOtherTrack]);
+  const soundAnswered = soundAnswer !== null && soundAnswer.key === soundKey ? soundAnswer.answer : null;
+  const soundJobId = soundAnswered?.state === "preparing" ? soundAnswered.job : null;
+  const soundJobOf = useOwnJobs(jobs, soundJobId === null ? [] : [soundJobId]);
+  const soundJob = soundJobOf(soundJobId);
+  const soundState = soundJob?.state;
+  // Prepared: asked again, so the answer says it is ready (or names what is still missing).
+  useEffect(() => {
+    if (soundState === "succeeded") askSoundAgain();
+  }, [soundState, askSoundAgain]);
+  const soundNow = soundStatus(soundAnswered, soundJob);
+  const playOff = playBlocker({ measured: lanes !== null, offset: offsetMs, sound: soundNow });
+  const soundBusy =
+    lanes === null || offsetMs === null
+      ? null
+      : soundNow.state === "asking"
+        ? "Play"
+        : soundNow.state === "preparing"
+          ? soundNow.percent === null
+            ? "Preparing…"
+            : `Preparing ${soundNow.percent} %`
+          : null;
+  const soundError = soundNow.state === "noOutput" || soundNow.state === "failed" ? soundNow.message : null;
 
   const send = useCallback((sent: Sent) => {
     const waiting = queue.current;
@@ -781,8 +827,10 @@ export function AudioSyncTab({
         } catch (e: unknown) {
           setPlayer(null);
           setPlayError(messageOf(e));
-          // Nothing is asked of them any more, so leaving the tab does not start them to pause.
+          // Nothing is asked of it any more, so leaving the tab does not open it to pause.
           if (waiting.next === null) asked.current = null;
+          // The sound may be gone (over the limit) or the sound card runs at another rate now.
+          askSoundAgain();
         }
         next = waiting.next;
         waiting.next = null;
@@ -790,13 +838,13 @@ export function AudioSyncTab({
       waiting.busy = false;
       setStarting(false);
     })();
-  }, []);
+  }, [askSoundAgain]);
 
-  /** Whether the two mpv should play, as last asked or heard of. */
+  /** Whether the sound should play, as last asked or heard of. */
   const askedPlaying = () =>
     asked.current !== null && asked.current.key === playKey ? asked.current.wish.playing : playing;
 
-  // A change of the offset, of what is heard or of the stretch counts at once while they are open.
+  // A change of the offset, of what is heard, of the ears or of the stretch counts at once while it is open.
   useEffect(() => {
     const last = asked.current;
     if (!playerOpen || lanes === null || sound === null || last === null || last.key !== playKey) return;
@@ -804,21 +852,23 @@ export function AudioSyncTab({
     send({ key: playKey, wish: wishOf(lanes, sound, last.wish.playing, null) });
   });
 
-  // Where they stand: the line follows them, and the view follows the line out of sight.
+  // Where it is: the line follows it, and the view follows the line out of sight.
   const heard = useRef<(state: AudioPlayChanged_Deserialize) => void>(() => {});
   useEffect(() => {
     heard.current = (state) => {
-      if (state.closed) {
-        // mpv's window was closed (or the editor took it over): Play starts them anew.
+      if (state.error != null) {
+        // The sound card went away or changed its rate: Play opens the sound anew.
         asked.current = null;
         setPlayer(null);
+        setPlayError(state.error);
+        askSoundAgain();
         return;
       }
-      // While a wish travels, what they say may be from before it.
+      // While a wish travels, what it says may be from before it.
       const last = asked.current;
       if (queue.current.busy || last === null) return;
       if (last.wish.playing !== state.playing) {
-        // Paused or played in mpv's own window, or stopped at the end of the stretch.
+        // Stopped at the end of a stretch played once.
         asked.current = { ...last, wish: { ...last.wish, playing: state.playing } };
         setPlayer((before) => (before === null ? before : { ...before, playing: state.playing }));
       }
@@ -837,20 +887,7 @@ export function AudioSyncTab({
     };
   }, []);
 
-  // The reference shows at the top right as soon as it is chosen, paused at its start (D146
-  // addendum 2); once per file and track, so a closed mpv stays closed until other files or Play.
-  const toShow = showKey({ active, placeShown, reference: slots.reference, track: referenceTrack });
-  useEffect(() => {
-    if (toShow === null || toShow === shownFor.current || slots.reference === null || referenceTrack === null) return;
-    shownFor.current = toShow;
-    const path = slots.reference;
-    const track = referenceTrack;
-    unwrap(() => commands.audioSyncShow(path, track), "The reference could not be shown").catch((e: unknown) =>
-      setPlayError(messageOf(e)),
-    );
-  }, [toShow, slots.reference, referenceTrack]);
-
-  // Left for another tab, or other files chosen: they pause (an mpv inside Muxo pauses by itself).
+  // Left for another tab, or other files chosen: the sound pauses.
   useEffect(() => {
     const last = asked.current;
     if (last === null || !last.wish.playing || (active && last.key === playKey)) return;
@@ -1394,14 +1431,9 @@ export function AudioSyncTab({
 
           </div>
 
-          {/* mpv inside Muxo above (D146), the offset over time below; it stays in sight while the
-              settings scroll, and stands above them in one column (D146 addendum 2). */}
+          {/* The offset over time; it stays in sight while the settings scroll, and stands above
+              them in one column (D146 addendum 2). No picture since Muxo plays the sound itself (D155). */}
           <div className="order-first flex min-w-0 flex-col @min-[70rem]:sticky @min-[70rem]:top-0 @min-[70rem]:order-none">
-            <MpvEditorArea
-              active={active}
-              placeholder="The reference shows here once it is chosen."
-              onPlace={setPlaceShown}
-            />
             <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
               {result !== null ? (
                 <OffsetChart
@@ -1531,12 +1563,15 @@ export function AudioSyncTab({
         onKeep={keepLook}
         player={{
           hear,
+          ears,
           loop,
           playing,
           starting,
+          busy: soundBusy,
           off: playOff,
-          error: playError ?? lookError ?? storedLook.error,
+          error: playError ?? soundError ?? lookError ?? storedLook.error,
           onHear: setHear,
+          onEars: setEars,
           onLoop: setLoop,
           onPlay: playOrPause,
         }}

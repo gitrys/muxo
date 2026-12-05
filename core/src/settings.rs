@@ -409,7 +409,8 @@ const LOOK_HEIGHT_MAX: u16 = 500;
 const LOOK_ZOOM_MIN_MS: u32 = 2000;
 
 /// What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
-/// look, what is heard, whether a mark loops, and the width of the view (`None`: all of it).
+/// look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
+/// the view (`None`: all of it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AudioSyncLook {
@@ -422,6 +423,9 @@ pub struct AudioSyncLook {
     pub fill: WaveFill,
     pub speech: SpeechMode,
     pub hear: Hear,
+    /// How much of the reference goes to the left ear with both heard, 0–100; the track to add
+    /// gets the rest (D155). 50: both on both ears.
+    pub ears: u8,
     pub looped: bool,
     /// The width of the view in ms, at least 2 s; `None` shows the whole reference.
     pub zoom_ms: Option<u32>,
@@ -437,6 +441,7 @@ impl Default for AudioSyncLook {
             fill: WaveFill::default(),
             speech: SpeechMode::default(),
             hear: Hear::default(),
+            ears: 50,
             looped: true,
             zoom_ms: None,
         }
@@ -445,13 +450,14 @@ impl Default for AudioSyncLook {
 
 impl AudioSyncLook {
     /// Inside its limits, the same when loading and saving: the height on a step of 10 between
-    /// 100 and 500, opacities up to 100, a view of at least 2 s.
+    /// 100 and 500, opacities and the ears up to 100, a view of at least 2 s.
     pub fn checked(self) -> Self {
         let height = self.height_percent.clamp(LOOK_HEIGHT_MIN, LOOK_HEIGHT_MAX);
         AudioSyncLook {
             height_percent: (height + 5) / 10 * 10,
             reference_alpha: self.reference_alpha.min(100),
             other_alpha: self.other_alpha.min(100),
+            ears: self.ears.min(100),
             zoom_ms: self.zoom_ms.map(|ms| ms.max(LOOK_ZOOM_MIN_MS)),
             ..self
         }

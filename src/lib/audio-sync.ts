@@ -7,6 +7,7 @@ import {
   type Job_Serialize,
   type MergeTarget,
   type NewFileFolder,
+  type SoundReady,
   type SpeechLane,
   type SpeechSide,
   type SpeechSource,
@@ -406,11 +407,56 @@ export function writeBlocker(state: {
   return null;
 }
 
-/** Why ▶ Play is off (D146); `null` when it can play. */
-export function playBlocker(state: { measured: boolean; offset: number | null }): string | null {
+/** What the backend said of the sound of the pair (D155), or why asking it failed. */
+export type SoundAnswer = SoundReady | { state: "failed"; message: string };
+
+/** Whether the sound of the pair can be heard (D155), as the tab knows it. */
+export type SoundStatus =
+  | { state: "asking" }
+  | { state: "ready" }
+  | { state: "preparing"; percent: number | null }
+  | { state: "noOutput"; message: string }
+  | { state: "failed"; message: string };
+
+/** The sound from the backend's answer (`null`: not yet) and the job preparing it, if any. */
+export function soundStatus(
+  answer: SoundAnswer | null,
+  job: Pick<Job_Serialize, "state" | "progress" | "message"> | undefined,
+): SoundStatus {
+  if (answer === null) return { state: "asking" };
+  if (answer.state !== "preparing") return answer;
+  if (job === undefined || job.state === "queued" || job.state === "running" || job.state === "succeeded") {
+    const progress = job?.state === "running" ? job.progress : null;
+    return { state: "preparing", percent: progress === null ? null : Math.round(progress * 100) };
+  }
+  return {
+    state: "failed",
+    message: job.state === "cancelled" ? "Preparing the sound was cancelled; open the episode again to hear it." : (job.message ?? "Preparing the sound failed."),
+  };
+}
+
+/** Why ▶ Play is off (D146, D155); `null` when it can play. */
+export function playBlocker(state: { measured: boolean; offset: number | null; sound: SoundStatus }): string | null {
   if (!state.measured) return "Measure the offset first, then play both tracks together";
   if (state.offset === null) return "Enter the offset in whole milliseconds, e.g. -1250";
-  return null;
+  switch (state.sound.state) {
+    case "ready":
+      return null;
+    case "asking":
+      return "Looking for the sound of both tracks…";
+    case "preparing":
+      return state.sound.percent === null
+        ? "Preparing the sound of both tracks…"
+        : `Preparing the sound of both tracks… ${state.sound.percent} %`;
+    case "noOutput":
+    case "failed":
+      return state.sound.message;
+  }
+}
+
+/** The ears as shown beside their slider (D155): the reference's share on the left, then the right. */
+export function earsLabel(ears: number): string {
+  return `${ears}/${100 - ears}`;
 }
 
 /** Where ▶ Play starts (D146): at the line; with a mark, at its start when the line is outside it. */
@@ -427,10 +473,10 @@ export function stretchOf(mark: Span | null, loop: boolean): Stretch | null {
 
 /** The two tracks played (D146), as the measurement names them. */
 export type PlayLanes = { reference: { path: string; track: number }; other: { path: string; track: number } };
-/** What the tab sets of the sound: the offset, what is heard, the stretch. */
-export type PlaySound = { offsetMs: number; hear: Hear; stretch: Stretch | null };
+/** What the tab sets of the sound: the offset, what is heard and on which ear (D155), the stretch. */
+export type PlaySound = { offsetMs: number; hear: Hear; ears: number; stretch: Stretch | null };
 
-/** What is asked of the two mpv (D146): the sound, playing or not, and where to jump (`null`: stay). */
+/** What is asked of Muxo's sound (D155): the sound, playing or not, and where to jump (`null`: stay). */
 export function wishOf(lanes: PlayLanes, sound: PlaySound, playing: boolean, atMs: number | null): AudioWish_Deserialize {
   return {
     referencePath: lanes.reference.path,
@@ -439,6 +485,7 @@ export function wishOf(lanes: PlayLanes, sound: PlaySound, playing: boolean, atM
     addTrackId: lanes.other.track,
     offsetMs: sound.offsetMs,
     hear: sound.hear,
+    ears: sound.ears,
     stretch: sound.stretch,
     playing,
     atMs,
@@ -453,22 +500,7 @@ export function sameSound(wish: AudioWish_Deserialize, sound: PlaySound): boolea
     asked === null || wanted === null
       ? asked === wanted
       : asked.fromMs === wanted.fromMs && asked.toMs === wanted.toMs && asked.looped === wanted.looped;
-  return wish.offsetMs === sound.offsetMs && wish.hear === sound.hear && sameStretch;
-}
-
-/**
- * Which reference mpv shows on its own, paused at its start, before ▶ Play (D146 addendum 2): its
- * file and track once the tab is shown, the place of the picture stands and both are chosen;
- * `null` while one of them is missing. The tab shows each only once.
- */
-export function showKey(state: {
-  active: boolean;
-  placeShown: boolean;
-  reference: string | null;
-  track: number | null;
-}): string | null {
-  if (!state.active || !state.placeShown || state.reference === null || state.track === null) return null;
-  return JSON.stringify([state.reference, state.track]);
+  return wish.offsetMs === sound.offsetMs && wish.hear === sound.hear && wish.ears === sound.ears && sameStretch;
 }
 
 /** The parts of the focused element that decide whether a key of the tab belongs to it. */

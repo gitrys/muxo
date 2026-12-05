@@ -9,7 +9,7 @@ use std::time::Duration;
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
 use muxo_core::audio_align::{self, AlignKind, AlignParams};
 use muxo_core::audio_merge::{self, MergeKind, MergeRequest};
-use muxo_core::audio_play::{self, AudioPair, AudioWish};
+use muxo_core::audio_play::AudioWish;
 use muxo_core::coalesce::Coalescer;
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
@@ -24,7 +24,6 @@ use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot, TrackEdit,
 };
 use muxo_core::logging::{self, LogLevel};
-use muxo_core::mpv_link::MpvLink;
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
 use muxo_core::platform::PowerOffers;
 use muxo_core::power::{AfterJobs, Power, PowerState};
@@ -43,6 +42,7 @@ use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol}
 use muxo_core::settings::{
     self, Appearance, AudioSyncLook, MpvPlacement, Settings, SpeechFromOpen, Theme,
 };
+use muxo_core::sound::{self, SoundKind, SoundParams, SoundPlayer};
 use muxo_core::speech;
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
@@ -233,14 +233,14 @@ pub struct ServerStatusChanged(Vec<ServerStatus>);
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct PowerChanged(PowerState);
 
-/// Where Audio sync's two mpv stand (D146), sent while they are open: A's place in the reference
-/// and whether they play; `closed`: A is gone, and B was ended with it.
-#[derive(Debug, Clone, Serialize, Type, Event)]
+/// Where Audio sync's sound is (D155), sent while it is open: the place in the reference and
+/// whether it plays; `error`: it stopped for good (the sound card went away), Play opens it anew.
+#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioPlayChanged {
     position_ms: Option<u32>,
     playing: bool,
-    closed: bool,
+    error: Option<String>,
 }
 
 /// A file in the folder open in the sidebar changed (D57); the sidebar lists it again.
@@ -1450,18 +1450,6 @@ fn mpv_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow 
     }
 }
 
-/// How Audio sync's A opens (D146 addendum 2): as [`mpv_window`], but in Muxo's child window
-/// whenever "Show mpv here" is on and the child window was made, also while its place is scrolled
-/// away. Else a jump while the place is out of sight would start A anew as a window of its own.
-fn audio_sync_window(app: &AppHandle, settings: &SharedSettings) -> preview::MpvWindow {
-    let mut window = mpv_window(app, settings);
-    if window.embed.is_none() && platform::CHILD_WINDOWS && lock_settings(settings).mpv_in_editor()
-    {
-        window.embed = app.try_state::<MpvPin>().and_then(|pin| pin.child());
-    }
-    window
-}
-
 /// How long after a start Muxo waits for an mpv in the editor to make its window (D109 addendum).
 const EMBEDDED_MPV_WAIT: Duration = Duration::from_secs(5);
 
@@ -1785,59 +1773,64 @@ async fn mpv_position(cue_mpv: State<'_, CueMpv>) -> Result<Option<u32>, AppErro
         .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
 }
 
-/// How long Audio sync waits for a newly started A and B to open their channel and their file.
-const AUDIO_MPV_START: Duration = Duration::from_secs(10);
+/// Between two looks at Audio sync's sound (D155): often while it plays, so the line follows it,
+/// rarely while it stands still.
+const AUDIO_TICK_PLAYING: Duration = Duration::from_millis(20);
+const AUDIO_TICK_PAUSED: Duration = Duration::from_millis(100);
 
-/// Between two looks at Audio sync's mpv: often while they play (a loop's end, B's beginning),
-/// rarely while they stand still.
-const AUDIO_TICK_PLAYING: Duration = Duration::from_millis(5);
-const AUDIO_TICK_PAUSED: Duration = Duration::from_millis(50);
-
-/// At most this often the page is told where Audio sync's mpv are, while nothing else changed.
+/// At most this often the page is told where Audio sync's sound is, while nothing else changed.
 const AUDIO_EVENT_EVERY: Duration = Duration::from_millis(100);
 
-/// What Audio sync's A and B were started with (D146); another file, track or window starts both
-/// anew.
+/// The pair Audio sync's sound was opened for (D155); another file or track opens it anew.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct AudioFiles {
+struct SoundFiles {
     reference: String,
     reference_track_id: u32,
     add: String,
     add_track_id: u32,
-    embed: Option<isize>,
 }
 
-/// Audio sync's two mpv while they are open (D146): what they were started with, the pair, and
-/// the flag that ends its watcher.
-struct AudioSession {
-    files: AudioFiles,
-    pair: Arc<Mutex<AudioPair>>,
+impl SoundFiles {
+    fn of(wish: &AudioWish) -> SoundFiles {
+        SoundFiles {
+            reference: wish.reference_path.clone(),
+            reference_track_id: wish.reference_track_id,
+            add: wish.add_path.clone(),
+            add_track_id: wish.add_track_id,
+        }
+    }
+}
+
+/// Audio sync's sound while it is open (D155): the pair, its player, and the flag that ends its
+/// watcher.
+struct SoundSession {
+    files: SoundFiles,
+    player: Arc<Mutex<SoundPlayer>>,
     stop: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
-struct AudioMpv(Mutex<Option<AudioSession>>);
+struct AudioSound(Mutex<Option<SoundSession>>);
 
-impl AudioMpv {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<AudioSession>> {
+impl AudioSound {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SoundSession>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The pair started with `files`, if it is still open.
-    fn pair_for(&self, files: &AudioFiles) -> Option<Arc<Mutex<AudioPair>>> {
+    /// The player opened for `files`, if it still plays.
+    fn player_for(&self, files: &SoundFiles) -> Option<Arc<Mutex<SoundPlayer>>> {
         self.lock()
             .as_ref()
             .filter(|s| s.files == *files && !s.stop.load(std::sync::atomic::Ordering::Relaxed))
-            .map(|s| Arc::clone(&s.pair))
+            .map(|s| Arc::clone(&s.player))
     }
 
-    /// Ends the watcher and B (A is left to whoever shows it next).
+    /// Ends the sound: its watcher lets go of the player, which stops the sound card's stream.
     fn end(&self) {
         if let Some(session) = self.lock().take() {
             session
                 .stop
                 .store(true, std::sync::atomic::Ordering::Relaxed);
-            lock_pair(&session.pair).quit_add();
         }
     }
 
@@ -1850,251 +1843,191 @@ impl AudioMpv {
     }
 }
 
-fn lock_pair(pair: &Mutex<AudioPair>) -> std::sync::MutexGuard<'_, AudioPair> {
-    pair.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock_player(player: &Mutex<SoundPlayer>) -> std::sync::MutexGuard<'_, SoundPlayer> {
+    player.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Plays Audio sync's reference and track to add as `wish` says (D146): A (the reference's picture
-/// and audio track, in Muxo's window if "Show mpv here" is on) and B (the track to add, without a
-/// window), kept in step. Started anew for other files, tracks or window; else adjusted, so the
-/// window stays. Their place and state come back as `AudioPlayChanged`.
+/// Whether the sound of a pair can be heard (D155): prepared for the sound card's rate, being
+/// prepared by a job (its id), or not at all, as no sound card answers.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(tag = "state", rename_all = "camelCase")]
+enum SoundReady {
+    Ready,
+    Preparing { job: u32 },
+    NoOutput { message: String },
+}
+
+/// The sound of Audio sync's pair to hear it (D155): a measurement keeps it; what is missing (a
+/// pair measured before, another rate of the sound card, tracks gone over the limit) is prepared
+/// by a job, or the one already preparing this reference is named.
+#[tauri::command]
+#[specta::specta]
+async fn audio_sync_sound(
+    jobs: State<'_, Jobs>,
+    cache: State<'_, AlignCache>,
+    reference: String,
+    reference_track: u32,
+    other: String,
+    other_track: u32,
+) -> Result<SoundReady, AppError> {
+    let dir = cache.0.clone().ok_or_else(|| {
+        AppError::InvalidState("Without a data folder no sound can be prepared.".to_owned())
+    })?;
+    let (reference_at, other_at) = (reference.clone(), other.clone());
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let rate = match sound::output_rate() {
+            Ok(rate) => rate,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        let kept = sound::prepared_track(Path::new(&reference_at), reference_track, rate, &dir)?
+            .is_some()
+            && sound::prepared_track(Path::new(&other_at), other_track, rate, &dir)?.is_some();
+        Ok::<_, AppError>(Ok((rate, kept)))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Looking for the sound failed: {e}.")))??;
+    let (rate, kept) = match found {
+        Ok(found) => found,
+        Err(message) => return Ok(SoundReady::NoOutput { message }),
+    };
+    if kept {
+        return Ok(SoundReady::Ready);
+    }
+    let manager = jobs.manager()?;
+    if let Some(job) = manager.find_active(sound::JOB_KIND, &reference)? {
+        return Ok(SoundReady::Preparing { job });
+    }
+    let name = Path::new(&reference)
+        .file_name()
+        .map_or_else(|| reference.clone(), |n| n.to_string_lossy().into_owned());
+    let job = manager.enqueue(
+        sound::JOB_KIND,
+        &format!("Prepare the sound of {name}"),
+        Some(&reference),
+        &SoundParams {
+            reference: reference.clone(),
+            reference_track,
+            other,
+            other_track,
+            rate,
+        },
+    )?;
+    Ok(SoundReady::Preparing { job })
+}
+
+/// Opens Audio sync's sound for `wish`'s pair (D155): the tracks prepared for the sound card's
+/// rate. Missing ones fail; the page then asks [`audio_sync_sound`] to prepare them.
+fn open_sound(dir: &Path, wish: &AudioWish) -> Result<SoundPlayer, AppError> {
+    let rate = sound::output_rate()?;
+    let prepared = |path: &str, id: u32| {
+        sound::prepared_track(Path::new(path), id, rate, dir)?.ok_or_else(|| {
+            AppError::InvalidState(
+                "The sound of these tracks is not prepared yet; Muxo prepares it now.".to_owned(),
+            )
+        })
+    };
+    let reference = prepared(&wish.reference_path, wish.reference_track_id)?;
+    let add = prepared(&wish.add_path, wish.add_track_id)?;
+    SoundPlayer::open(&reference, &add, rate)
+}
+
+/// Does what `wish` asks of an open player: the sound first, then where and whether it plays.
+fn apply_wish(player: &mut SoundPlayer, wish: &AudioWish) -> Result<(), AppError> {
+    player.set_offset(i64::from(wish.offset_ms))?;
+    player.set_hear(wish.hear)?;
+    player.set_ears(wish.ears)?;
+    player.set_range(
+        wish.stretch
+            .map(|s| (i64::from(s.from_ms), i64::from(s.to_ms), s.looped)),
+    )?;
+    match (wish.playing, wish.at_ms) {
+        (true, Some(at)) => player.play(i64::from(at)),
+        (true, None) => {
+            let state = player.state();
+            if state.playing {
+                Ok(())
+            } else {
+                player.play(state.position_ms)
+            }
+        }
+        (false, at) => {
+            player.pause()?;
+            match at {
+                Some(at) => player.jump(i64::from(at)),
+                None => Ok(()),
+            }
+        }
+    }
+}
+
+/// Plays Audio sync's reference and track to add as `wish` says, with Muxo's own sound (D155):
+/// one stream, the track to add moved by the offset to the sample. Opened anew for other files or
+/// tracks; else adjusted. Where it is comes back as `AudioPlayChanged`.
 #[tauri::command]
 #[specta::specta]
 async fn audio_sync_play(
     app: AppHandle,
-    settings: State<'_, SharedSettings>,
-    tools: State<'_, SharedTools>,
-    cue_mpv: State<'_, CueMpv>,
-    audio_mpv: State<'_, AudioMpv>,
+    cache: State<'_, AlignCache>,
+    audio_sound: State<'_, AudioSound>,
     wish: AudioWish,
 ) -> Result<(), AppError> {
-    let (mpv, _) = tools.mpv().ok_or_else(|| {
-        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
-    })?;
-    let window = audio_sync_window(&app, &settings);
-    let files = AudioFiles {
-        reference: wish.reference_path.clone(),
-        reference_track_id: wish.reference_track_id,
-        add: wish.add_path.clone(),
-        add_track_id: wish.add_track_id,
-        embed: window.embed,
-    };
-    let shown = audio_sync_shown(&wish.reference_path, wish.reference_track_id, window.embed);
-    // An open pair whose A just went (the cue list took it over) fails once; then both start anew.
-    let mut reused = audio_mpv.pair_for(&files);
-    // To stand still, nothing needs to open (a pause for files no longer shown, say).
-    if reused.is_none() && !wish.playing {
-        return Ok(());
-    }
-    loop {
-        let fresh = reused.is_none();
-        let pair = match reused.take() {
-            Some(pair) => pair,
-            None => {
-                audio_mpv.end();
-                // A shown already for this reference (`audio_sync_show`) stays; only B starts.
-                let keep_a = cue_mpv.shown().as_ref() == Some(&shown);
-                let (mpv, tools, ipc, start) = (
-                    mpv.clone(),
-                    Arc::clone(&tools),
-                    cue_mpv.ipc.clone(),
-                    wish.clone(),
-                );
-                let pair = tauri::async_runtime::spawn_blocking(move || {
-                    let keep_a = keep_a && preview::answers(&ipc);
-                    start_audio_pair(&mpv, &tools, &start, window, &ipc, keep_a)
-                })
+    let files = SoundFiles::of(&wish);
+    let player = match audio_sound.player_for(&files) {
+        Some(player) => player,
+        // To stand still, nothing needs to open (a pause for files no longer shown, say).
+        None if !wish.playing => return Ok(()),
+        None => {
+            audio_sound.end();
+            let dir = cache.0.clone().ok_or_else(|| {
+                AppError::InvalidState("Without a data folder no sound is kept.".to_owned())
+            })?;
+            let open = wish.clone();
+            let player = tauri::async_runtime::spawn_blocking(move || open_sound(&dir, &open))
                 .await
-                .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
-                cue_mpv.set_shown(shown.clone());
-                let_embedded_mpv_take_the_mouse(window.embed);
-                let pair = Arc::new(Mutex::new(pair));
-                let stop = Arc::new(AtomicBool::new(false));
-                watch_audio_pair(app.clone(), Arc::clone(&pair), Arc::clone(&stop));
-                *audio_mpv.lock() = Some(AudioSession {
-                    files: files.clone(),
-                    pair: Arc::clone(&pair),
-                    stop,
-                });
-                pair
-            }
-        };
-        let mut apply = wish.clone();
-        // A new pair jumps once, so B stands at the offset from A (A may have been shown already).
-        if fresh && apply.at_ms.is_none() {
-            apply.at_ms = Some(0);
+                .map_err(|e| AppError::Internal(format!("The sound could not start: {e}.")))??;
+            let player = Arc::new(Mutex::new(player));
+            let stop = Arc::new(AtomicBool::new(false));
+            watch_sound(app.clone(), Arc::clone(&player), Arc::clone(&stop));
+            *audio_sound.lock() = Some(SoundSession {
+                files,
+                player: Arc::clone(&player),
+                stop,
+            });
+            player
         }
-        let applied = tauri::async_runtime::spawn_blocking(move || lock_pair(&pair).apply(&apply))
-            .await
-            .map_err(|e| AppError::Internal(format!("mpv could not be told: {e}.")))?;
-        match applied {
-            Err(e) if !fresh => {
-                log::info!("Audio sync's mpv did not answer ({e}); both start anew");
-                audio_mpv.end();
-            }
-            other => return other,
-        }
-    }
+    };
+    apply_wish(&mut lock_player(&player), &wish)
 }
 
-/// What Muxo's controlled mpv shows as Audio sync's A for `reference` and its audio track.
-fn audio_sync_shown(reference: &str, track_id: u32, embed: Option<isize>) -> preview::Shown {
-    preview::Shown {
-        video: PathBuf::from(reference),
-        track_id,
-        audio_id: Some(track_id),
-        subtitle: None,
-        embed,
-        audio_sync: true,
-    }
-}
-
-/// Starts A, standing still at `at_ms` of `reference` with its audio track `track_id` (mkvmerge's
-/// number); the cue list's mpv makes way first, as Muxo shows one mpv.
-fn start_reference(
-    mpv: &Path,
-    tools: &ToolLocator,
-    reference: &Path,
-    track_id: u32,
-    at_ms: u32,
-    window: preview::MpvWindow,
-    ipc: &Path,
-) -> Result<(), AppError> {
-    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
-    let aid = preview::audio_choice(&mkvmerge::identify(&mkvmerge, reference)?, track_id)?;
-    preview::close(ipc);
-    platform::spawn_detached(
-        mpv,
-        preview::placed(
-            preview::audio_sync_args(reference, aid, u64::from(at_ms), ipc),
-            window,
-        ),
-    )
-}
-
-/// Shows Audio sync's reference at once, before anything plays (D146 addendum 2): A alone, standing
-/// still at its start, in Muxo's window. Only while "Show mpv here" is on (Windows): else ▶ Play
-/// opens it, so dropping a file opens no window. Nothing happens when A shows it already; a pair
-/// of another reference ends.
-#[tauri::command]
-#[specta::specta]
-async fn audio_sync_show(
-    app: AppHandle,
-    settings: State<'_, SharedSettings>,
-    tools: State<'_, SharedTools>,
-    cue_mpv: State<'_, CueMpv>,
-    audio_mpv: State<'_, AudioMpv>,
-    reference_path: String,
-    reference_track_id: u32,
-) -> Result<(), AppError> {
-    let window = audio_sync_window(&app, &settings);
-    if window.embed.is_none() {
-        return Ok(());
-    }
-    let (mpv, _) = tools.mpv().ok_or_else(|| {
-        AppError::ToolNotFound("mpv was not found; see Settings › Tools.".to_owned())
-    })?;
-    let shown = audio_sync_shown(&reference_path, reference_track_id, window.embed);
-    let ipc = cue_mpv.ipc.clone();
-    if cue_mpv.shown().as_ref() == Some(&shown) {
-        let check = ipc.clone();
-        let answers = tauri::async_runtime::spawn_blocking(move || preview::answers(&check))
-            .await
-            .unwrap_or(false);
-        if answers {
-            return Ok(());
-        }
-    }
-    audio_mpv.end();
-    let tools = Arc::clone(&tools);
-    let reference = PathBuf::from(&reference_path);
-    tauri::async_runtime::spawn_blocking(move || {
-        start_reference(
-            &mpv,
-            &tools,
-            &reference,
-            reference_track_id,
-            0,
-            window,
-            &ipc,
-        )
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
-    cue_mpv.set_shown(shown);
-    let_embedded_mpv_take_the_mouse(window.embed);
-    Ok(())
-}
-
-/// Starts A and B for `wish` (D146); with `keep_a`, A shows the reference already and only B
-/// starts.
-fn start_audio_pair(
-    mpv: &Path,
-    tools: &ToolLocator,
-    wish: &AudioWish,
-    window: preview::MpvWindow,
-    ipc: &Path,
-    keep_a: bool,
-) -> Result<AudioPair, AppError> {
-    let mkvmerge = tools.find(&mkvmerge::TOOL)?;
-    let add = Path::new(&wish.add_path);
-    let add_aid = preview::audio_choice(&mkvmerge::identify(&mkvmerge, add)?, wish.add_track_id)?;
-    let add_ipc = audio_play::add_ipc_path(&std::env::temp_dir());
-    preview::close(&add_ipc);
-    if !keep_a {
-        start_reference(
-            mpv,
-            tools,
-            Path::new(&wish.reference_path),
-            wish.reference_track_id,
-            wish.at_ms.unwrap_or(0),
-            window,
-            ipc,
-        )?;
-    }
-    platform::spawn_detached(mpv, audio_play::add_args(add, add_aid, &add_ipc))?;
-    let started = MpvLink::connect_within(ipc, AUDIO_MPV_START)
-        .and_then(|a| Ok((a, MpvLink::connect_within(&add_ipc, AUDIO_MPV_START)?)))
-        .and_then(|(a, b)| AudioPair::new(a, b, wish.offset_ms, AUDIO_MPV_START));
-    if started.is_err() {
-        // B has no window to close it by.
-        preview::close(&add_ipc);
-    }
-    started
-}
-
-/// Audio sync's watcher (D146): ticks the pair (a loop's end, B's beginning, a pause or jump made
-/// in mpv's own window) and tells the page where it is. Once A is gone, B is ended with it.
-fn watch_audio_pair(app: AppHandle, pair: Arc<Mutex<AudioPair>>, stop: Arc<AtomicBool>) {
+/// Audio sync's watcher (D155): tells the page where the sound is and whether it plays (it stops
+/// by itself at the end of a stretch played once); a sound card gone ends it with the reason.
+fn watch_sound(app: AppHandle, player: Arc<Mutex<SoundPlayer>>, stop: Arc<AtomicBool>) {
     let spawned = std::thread::Builder::new()
-        .name("audio-sync-mpv".to_owned())
+        .name("audio-sync-sound".to_owned())
         .spawn(move || {
             let mut sent: Option<(std::time::Instant, AudioPlayChanged)> = None;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                let tick = lock_pair(&pair).tick();
-                let now = match tick {
-                    Ok(tick) => AudioPlayChanged {
-                        position_ms: tick.position_ms,
-                        playing: tick.playing,
-                        closed: false,
-                    },
-                    Err(e) => {
-                        log::info!("Audio sync's mpv closed: {e}");
-                        lock_pair(&pair).quit_add();
-                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                        if let Some(audio_mpv) = app.try_state::<AudioMpv>() {
-                            audio_mpv.forget(&stop);
-                        }
-                        let closed = AudioPlayChanged {
-                            position_ms: None,
-                            playing: false,
-                            closed: true,
-                        };
-                        if let Err(e) = closed.emit(&app) {
-                            log::warn!("Sending the state of Audio sync's mpv failed: {e}");
-                        }
-                        return;
+                let state = lock_player(&player).state();
+                if let Some(error) = state.error {
+                    log::info!("Audio sync's sound stopped: {error}");
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    if let Some(audio_sound) = app.try_state::<AudioSound>() {
+                        audio_sound.forget(&stop);
                     }
+                    let ended = AudioPlayChanged {
+                        position_ms: None,
+                        playing: false,
+                        error: Some(error),
+                    };
+                    if let Err(e) = ended.emit(&app) {
+                        log::warn!("Sending the state of Audio sync's sound failed: {e}");
+                    }
+                    return;
+                }
+                let now = AudioPlayChanged {
+                    position_ms: u32::try_from(state.position_ms.max(0)).ok(),
+                    playing: state.playing,
+                    error: None,
                 };
                 let due = sent.as_ref().is_none_or(|(at, last)| {
                     last.playing != now.playing
@@ -2103,7 +2036,7 @@ fn watch_audio_pair(app: AppHandle, pair: Arc<Mutex<AudioPair>>, stop: Arc<Atomi
                 });
                 if due {
                     if let Err(e) = now.clone().emit(&app) {
-                        log::warn!("Sending the state of Audio sync's mpv failed: {e}");
+                        log::warn!("Sending the state of Audio sync's sound failed: {e}");
                     }
                     sent = Some((std::time::Instant::now(), now.clone()));
                 }
@@ -2115,7 +2048,7 @@ fn watch_audio_pair(app: AppHandle, pair: Arc<Mutex<AudioPair>>, stop: Arc<Atomi
             }
         });
     if let Err(e) = spawned {
-        log::warn!("Watching Audio sync's mpv could not start: {e}");
+        log::warn!("Watching Audio sync's sound could not start: {e}");
     }
 }
 
@@ -4692,6 +4625,12 @@ fn start_jobs(
         Arc::new(AlignKind::new(
             Arc::clone(&tools),
             data_dir.join("temp"),
+            Arc::clone(&decoded_limit),
+        )),
+        // The sound of an Audio sync pair a measurement did not keep (D155).
+        Arc::new(SoundKind::new(
+            Arc::clone(&tools),
+            data_dir.join("temp"),
             decoded_limit,
         )),
         Arc::new(MergeKind::new(
@@ -5086,7 +5025,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             audio_peaks,
             audio_onsets,
             audio_sync_play,
-            audio_sync_show,
+            audio_sync_sound,
             start_audio_merge,
             stop_subtitle_processing,
             match_subtitles,
@@ -5275,9 +5214,9 @@ pub fn run() {
                     {
                         log::warn!("Closing the mpv in the editor failed: {e}");
                     }
-                    // Audio sync's B has no window to close it by (D146).
-                    if let Some(audio_mpv) = window.try_state::<AudioMpv>() {
-                        audio_mpv.end();
+                    // Audio sync's sound goes with the window (D155).
+                    if let Some(audio_sound) = window.try_state::<AudioSound>() {
+                        audio_sound.end();
                     }
                     if let Some(watcher) = window.try_state::<SharedWatcher>() {
                         watcher.stop();
@@ -5296,15 +5235,6 @@ pub fn run() {
             builder.mount_events(app);
             let handle = app.handle();
             app.manage(managed_log_dir);
-
-            // The hidden mpv of Audio sync a crashed Muxo left behind (D146 addendum); on a
-            // thread, as looking for its Muxo starts a program.
-            if let Err(e) = std::thread::Builder::new()
-                .name("mpv-leftovers".to_owned())
-                .spawn(|| audio_play::quit_leftovers(&std::env::temp_dir()))
-            {
-                log::warn!("Left-behind mpv could not be looked for: {e}");
-            }
 
             // The TMDB key from the system keyring (D29), for the lookup job and the settings.
             let secrets: SharedSecrets = Arc::new(Secrets::load(Box::new(KeyringStore::tmdb())));
@@ -5460,7 +5390,7 @@ pub fn run() {
                 previews: subtitle_previews,
             });
             app.manage(MpvPin::default());
-            app.manage(AudioMpv::default());
+            app.manage(AudioSound::default());
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));
             app.manage::<SharedLister>(Arc::new(Lister::default()));
             // Changes in the folder open in the sidebar (D57).

@@ -1237,6 +1237,7 @@ fn cut_out_audio(
             format: "wav",
             output: &part,
             on_timeline: false,
+            also: None,
         },
         locator,
         cancel,
@@ -1267,11 +1268,14 @@ pub(crate) struct AudioDecode<'a> {
     /// Sample 0 is the file's time 0: a track that starts later is preceded by silence, one
     /// that starts before 0 is cut (D141). Off, the samples start with the track's first.
     pub on_timeline: bool,
+    /// A second output written in the same run, at its own rate (same format, channels and time
+    /// line): the track to hear beside the one measured (D155). The input is decoded once.
+    pub also: Option<(u32, &'a Path)>,
 }
 
 /// Decodes `decode.audio_id` of `decode.video` with ffmpeg into `decode.output`, reporting how far
-/// it is (0 to 1) when ffprobe knows the length (D123). Any failure or a cancel removes the output,
-/// so a half-written file never stays.
+/// it is (0 to 1) when ffprobe knows the length (D123). Any failure or a cancel removes the output
+/// (both, with [`AudioDecode::also`]), so a half-written file never stays.
 pub(crate) fn decode_audio(
     decode: &AudioDecode<'_>,
     locator: &ToolLocator,
@@ -1280,9 +1284,19 @@ pub(crate) fn decode_audio(
 ) -> Result<(), AppError> {
     let ffmpeg = locator.find(&tools::FFMPEG)?;
     let length_us = video_length_us(decode.video, locator, cancel)?;
-    let part = decode.output;
+    let parts: Vec<&Path> = std::iter::once(decode.output)
+        .chain(decode.also.map(|(_, path)| path))
+        .collect();
+    let remove_parts = || {
+        for part in &parts {
+            let _ = fs::remove_file(part);
+        }
+    };
     let map = format!("0:{}", decode.audio_id);
-    let rate = decode.sample_rate.to_string();
+    let rates: Vec<(String, &Path)> = std::iter::once((decode.sample_rate, decode.output))
+        .chain(decode.also)
+        .map(|(rate, path)| (rate.to_string(), path))
+        .collect();
     let mut args: Vec<&std::ffi::OsStr> = vec![
         "-nostdin".as_ref(),
         "-v".as_ref(),
@@ -1294,28 +1308,29 @@ pub(crate) fn decode_audio(
         "-y".as_ref(),
         "-i".as_ref(),
         decode.video.as_os_str(),
-        "-map".as_ref(),
-        map.as_ref(),
-        "-vn".as_ref(),
     ];
-    if decode.on_timeline {
-        // Pads or trims the start to the track's first timestamp; gaps are filled with silence.
-        args.extend([
-            std::ffi::OsStr::new("-af"),
-            std::ffi::OsStr::new("aresample=async=1:first_pts=0"),
+    // Each output names all its options again; ffmpeg decodes the input once for all of them.
+    for (rate, output) in &rates {
+        args.extend::<[&std::ffi::OsStr; 3]>(["-map".as_ref(), map.as_ref(), "-vn".as_ref()]);
+        if decode.on_timeline {
+            // Pads or trims the start to the track's first timestamp; gaps are filled with silence.
+            args.extend([
+                std::ffi::OsStr::new("-af"),
+                std::ffi::OsStr::new("aresample=async=1:first_pts=0"),
+            ]);
+        }
+        args.extend::<[&std::ffi::OsStr; 9]>([
+            "-ac".as_ref(),
+            "1".as_ref(),
+            "-ar".as_ref(),
+            rate.as_ref(),
+            "-c:a".as_ref(),
+            "pcm_s16le".as_ref(),
+            "-f".as_ref(),
+            decode.format.as_ref(),
+            output.as_os_str(),
         ]);
     }
-    args.extend::<[&std::ffi::OsStr; 9]>([
-        "-ac".as_ref(),
-        "1".as_ref(),
-        "-ar".as_ref(),
-        rate.as_ref(),
-        "-c:a".as_ref(),
-        "pcm_s16le".as_ref(),
-        "-f".as_ref(),
-        decode.format.as_ref(),
-        part.as_os_str(),
-    ]);
     // No time limit: a cancel ends it, and the percentage shows that it goes on (D123).
     let output = platform::run_streaming_with(
         &ffmpeg,
@@ -1332,12 +1347,12 @@ pub(crate) fn decode_audio(
     let output = match output {
         Ok(output) => output,
         Err(e) => {
-            let _ = fs::remove_file(part);
+            remove_parts();
             return Err(e);
         }
     };
-    if output.exit_code != Some(0) || !part.is_file() {
-        let _ = fs::remove_file(part);
+    if output.exit_code != Some(0) || !parts.iter().all(|part| part.is_file()) {
+        remove_parts();
         // Without the progress lines on stdout.
         let errors = platform::ProcessOutput {
             stdout: Vec::new(),

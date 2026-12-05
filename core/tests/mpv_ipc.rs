@@ -105,7 +105,6 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
         audio_id: None,
         subtitle: None,
         embed: None,
-        audio_sync: false,
     };
     let now = preview::play_at(
         &PathBuf::from("no-mpv-must-start"),
@@ -141,10 +140,10 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // The same file, but started for Audio sync (D146): the cue list does not take that mpv over
+    // The same file, but shown in another window (D109): the cue list does not take that mpv over
     // but starts one anew, which fails here, as there is no such mpv program.
-    let for_audio_sync = preview::Shown {
-        audio_sync: true,
+    let elsewhere = preview::Shown {
+        embed: Some(7),
         ..shown.clone()
     };
     let anew = preview::play_at(
@@ -161,9 +160,9 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
             start_ms: 1200,
         },
         &ipc,
-        Some(&for_audio_sync),
+        Some(&elsewhere),
     );
-    assert!(anew.is_err(), "the mpv of Audio sync was taken over");
+    assert!(anew.is_err(), "the mpv of another window was taken over");
 
     // play_at closed it before starting anew.
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -387,7 +386,6 @@ fn the_controlled_mpv_switches_subtitle_and_audio_in_its_window() {
         audio_id: None,
         subtitle: None,
         embed: None,
-        audio_sync: false,
     };
 
     // The preview, in the same window.

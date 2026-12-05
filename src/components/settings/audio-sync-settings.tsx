@@ -9,7 +9,7 @@ const DECODED_LIMIT_DEFAULT_GB = 20;
 const DECODED_LIMIT_MIN_GB = 1;
 const DECODED_LIMIT_MAX_GB = 500;
 
-/** Settings › Audio sync (D153): how much of the audio the measurements decoded is kept. */
+/** Settings › Audio sync (D153): how much of the audio the measurements decoded (and kept to hear, D155) is kept. */
 export function AudioSyncSettings() {
   const limit = useBackendValue(commands.decodedAudioLimit, "The size of the decoded audio");
   if (limit.value === null) {
@@ -30,7 +30,7 @@ export function AudioSyncSettings() {
       <SettingsSection title="Decoded audio">
         <SettingRow
           name="Largest size (GB)"
-          hint="The tracks a measurement decoded, for the waveforms of the episodes measured: about 60 MB per hour of audio, two tracks per episode. They stay across restarts; when they grow beyond this, the least recently used go first, at the next measurement."
+          hint="The tracks a measurement decoded, for the waveforms and to hear them: about 0.6 GB per episode of 45 minutes (two tracks, each kept to measure and to hear). They stay across restarts; when they grow beyond this, the least recently used go first, at the next measurement."
           disabled={limit.busy}
           onReset={gb === DECODED_LIMIT_DEFAULT_GB ? null : () => save(DECODED_LIMIT_DEFAULT_GB)}
         >

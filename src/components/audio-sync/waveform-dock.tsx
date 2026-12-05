@@ -14,7 +14,7 @@ import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AUDIO_SYNC_LINES, offsetKeyOf } from "@/lib/shortcuts";
-import { formatOffset } from "@/lib/audio-sync";
+import { earsLabel, formatOffset } from "@/lib/audio-sync";
 import {
   bucketsFor,
   centerOn,
@@ -71,18 +71,23 @@ export type DockSpeech = { side: SpeechSide; label: string; lines: readonly Line
  * whose decoded tracks are drawn.
  */
 export type DockLanes = { reference: Lane; other: Lane; seq: number; speech: readonly DockSpeech[] };
-/** ▶ Play, Loop and what is heard (D146); the tab sends them to the two mpv. */
+/** ▶ Play, Loop, what is heard and on which ear (D146, D155); the tab sends them to Muxo's sound. */
 export type DockPlayer = {
   hear: Hear;
+  /** The reference's share of the left ear with both heard, 0–100 (D155). */
+  ears: number;
   loop: boolean;
   playing: boolean;
-  /** The two mpv are being started: the button waits. */
+  /** The sound is being opened: the button waits. */
   starting: boolean;
+  /** The sound is being looked for or prepared: the button waits and shows this instead of Play. */
+  busy: string | null;
   /** Why playing is off; `null` when it can play. */
   off: string | null;
-  /** What went wrong the last time something was sent to them. */
+  /** What went wrong the last time something was sent to it. */
   error: string | null;
   onHear: (hear: Hear) => void;
+  onEars: (ears: number) => void;
   onLoop: (loop: boolean) => void;
   onPlay: () => void;
 };
@@ -533,10 +538,13 @@ function Slider({
   nameClass,
   grow,
   shown,
+  title,
   ...input
 }: {
   name: string;
   nameClass?: string;
+  /** Explains the slider on hover. */
+  title?: string;
   /** Takes the room the row has left. */
   grow?: boolean;
   shown?: ReactNode;
@@ -552,6 +560,7 @@ function Slider({
   return (
     <label
       className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", grow && "min-w-48 flex-1 @min-[76rem]:min-w-0")}
+      title={title}
     >
       <span className={nameClass}>{name}</span>
       <input
@@ -733,19 +742,19 @@ export function WaveformDock({
         <Button
           size="sm"
           className="w-32"
-          disabled={player.off !== null || player.starting}
+          disabled={player.off !== null || player.starting || player.busy !== null}
           title={player.off ?? "Play or pause (Space)"}
           aria-keyshortcuts="Space"
           onClick={player.onPlay}
         >
-          {player.starting ? (
+          {player.starting || player.busy !== null ? (
             <LoaderCircle className="animate-spin" aria-hidden />
           ) : player.playing ? (
             <Pause aria-hidden />
           ) : (
             <Play aria-hidden />
           )}
-          {player.playing ? "Pause" : "Play"}
+          {player.busy ?? (player.playing ? "Pause" : "Play")}
         </Button>
         <label
           className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", marking.mark === null && "opacity-50")}
@@ -777,6 +786,19 @@ export function WaveformDock({
             onChange={player.onHear}
           />
         </span>
+        <Slider
+          name="Ears"
+          label="Share of the reference on the left ear"
+          title="Share of the reference on the left ear; the track to add gets the rest. 50: both on both ears. 100: reference left, track to add right."
+          className="w-16 accent-primary"
+          min={0}
+          max={100}
+          step={10}
+          value={player.ears}
+          disabled={off || player.hear !== "both"}
+          shown={earsLabel(player.ears)}
+          onValue={player.onEars}
+        />
       </span>
       <Slider
         name="Track to add"
