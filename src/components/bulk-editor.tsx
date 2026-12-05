@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
  * it is as a cell per episode (a season per cell for a series), or as a count. A click keeps or
  * removes the row's tracks in every episode or in one cell; each click is one step of the history.
  * An opened row shows its language and the flags Default, Original and Enabled below it, set the
- * same way (D128 addendum, D157).
+ * same way (D128 addendum, D157); a video row only its language.
  *
  * Rows removed in every episode stand below the others under "Removed N", which opens and closes
  * like the group in the track table (D136). While the pointer or the focus is in the table the
@@ -139,7 +139,7 @@ export function BulkEditor({
         onToggle={() => toggle(row.key)}
         onClick={send}
       />
-      {open.has(row.key) && row.flags.length > 0 && (
+      {open.has(row.key) && row.opens && (
         <BulkLanguageRowView
           row={row}
           columns={view.columns}
@@ -382,12 +382,12 @@ function BulkRowView({
       </td>
       <td className="max-w-80 px-2 py-1.5 align-middle">
         <div className="flex items-center gap-1">
-          {row.flags.length > 0 ? (
+          {row.opens ? (
             <button
               type="button"
               aria-expanded={open}
-              aria-label={`Language and flags of ${title}`}
-              title={open ? "Hide the language and the flags" : "Show the language and the flags"}
+              aria-label={row.fixed ? `Language of ${title}` : `Language and flags of ${title}`}
+              title={`${open ? "Hide" : "Show"} the language${row.fixed ? "" : " and the flags"}`}
               onClick={onToggle}
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >

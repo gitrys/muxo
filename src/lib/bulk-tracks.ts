@@ -111,8 +111,10 @@ export type BulkRow = {
   /** Its codecs and names across the episodes, first seen first. */
   codecs: string[];
   names: string[];
-  /** Video and other tracks: shown, not changed here. */
+  /** Video and other tracks: kept or removed and their flags are not changed here. */
   fixed: boolean;
+  /** Opens to its language: audio, subtitles and video (D157); other tracks do not. */
+  opens: boolean;
   cells: BulkCell[];
   /** Episodes of the group that have it. */
   episodes: number;
@@ -266,6 +268,7 @@ export function bulkView(
       codecs: [...new Set(list.map((m) => m.track.codec))],
       names: [...new Set(list.map((m) => m.track.name).filter((n): n is string => n !== null && n !== ""))],
       fixed,
+      opens: track.kind !== "other",
       cells,
       episodes: new Set(list.map((m) => m.path)).size,
       tracks: list.length,
@@ -405,7 +408,7 @@ export function rowTitle(row: Pick<BulkRow, "kind" | "language" | "sort">): stri
   const kind = { video: "Video", audio: "Audio", subtitles: "Subtitles", other: "Other" }[row.kind];
   const sort = { full: "Full", forced: "Forced", sdh: "SDH", commentary: "Commentary" };
   const parts = [kind];
-  if (row.kind !== "video") parts.push((row.language ?? "und").toUpperCase());
+  if (row.kind !== "other") parts.push((row.language ?? "und").toUpperCase());
   if (row.sort !== null) parts.push(sort[row.sort]);
   return parts.join(" · ");
 }
@@ -449,7 +452,7 @@ export type LanguageEdit = { path: string; trackId: number; language: string | n
  * language in its file. Only tracks whose language changes are sent. The backend checks the code.
  */
 export function languageEdits(row: BulkRow, typed: string): LanguageEdit[] {
-  if (row.fixed) return [];
+  if (!row.opens) return [];
   const language = typed.trim() === "" ? null : typed.trim();
   return row.members
     .filter((m) => language === null || m.track.language !== language)

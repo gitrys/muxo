@@ -2623,6 +2623,8 @@ Anhören in der App: e2e-Eintrag.
 
 **Tests:** `bulk-tracks.test.ts` (Enabled je Spur und Klick, Zeile nach vorgeschlagener Sprache, `languageEdits` mit Code, leer und Video), `row-motion.test.ts` (Block). Aussehen und Bewegung: e2e-Eintrag.
 
+**Nachtrag 2026-12-05 (Wunsch des Nutzers):** Videospuren standen in zwei Zeilen „Video“, ohne dass man den Grund sah: Die Zeilen gehen nach Art, Sprache und Sorte, der Titel zeigte bei Video aber keine Sprache (gefunden an „Home for Christmas“: S02 `de`, S01 und S03 `und`). Jetzt zeigt `rowTitle` die Sprache auch bei Video („Video · DE“, „Video · UND“), und eine Videozeile lässt sich aufklappen, mit nur der Unterzeile Language (`BulkRow.opens`, `languageEdits`). Behalten und die Flags bleiben bei Video gesperrt (`fixed`), „Other“ bleibt ganz gesperrt. Haben danach alle Videospuren dieselbe Sprache, stehen sie in einer Zeile. Nicht gewählt: Video ohne Sprache in eine Zeile legen; zwei Videospuren einer Datei mit verschiedenen Sprachen bekämen dann mit einem Eintrag dieselbe. Tests: `bulk-tracks.test.ts` (Video nach Sprache getrennt, Sprache für Video, kein Behalten und keine Flags, „Other“ ohne Sprache).
+
 ---
 
 ## D158 – Sprachzuordnung: Codes, die als andere Sprache gelten (Wunsch des Nutzers)

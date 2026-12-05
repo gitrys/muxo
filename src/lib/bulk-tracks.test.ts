@@ -99,7 +99,7 @@ describe("bulkColumns", () => {
 describe("bulkView", () => {
   it("groups the tracks by kind, language with region and subtitle kind, video first", () => {
     expect(season().rows.map(rowTitle)).toEqual([
-      "Video",
+      "Video · UND",
       "Audio · EN",
       "Audio · EN · Commentary",
       "Subtitles · EN-US · Full",
@@ -134,7 +134,8 @@ describe("bulkView", () => {
       [1, 2],
       [3, 4],
     ]);
-    expect(row(series(), "Video").fixed).toBe(true);
+    const video = row(series(), "Video · UND");
+    expect([video.fixed, video.opens]).toEqual([true, true]);
   });
 });
 
@@ -152,7 +153,7 @@ describe("bulkSections", () => {
   it("moves rows removed in every episode below the others, partly removed rows stay", () => {
     const view = removing((t) => t.sort === "commentary" || t.language === "en-US");
     expect(titles(bulkSections(view.rows))).toEqual({
-      kept: ["Video", "Audio · EN", "Subtitles · EN-GB · SDH", "Subtitles · DE · Forced"],
+      kept: ["Video · UND", "Audio · EN", "Subtitles · EN-GB · SDH", "Subtitles · DE · Forced"],
       removed: ["Audio · EN · Commentary", "Subtitles · EN-US · Full"],
     });
   });
@@ -170,7 +171,7 @@ describe("bulkSections", () => {
     const hold = { kept: ["gone", ...keys.slice(0, 2), ...keys.slice(3, 5)], removed: [] };
     const view = removing((t) => t.sort === "commentary");
     expect(titles(bulkSections(view.rows, hold))).toEqual({
-      kept: ["Video", "Audio · EN", "Subtitles · EN-US · Full", "Subtitles · EN-GB · SDH", "Subtitles · DE · Forced"],
+      kept: ["Video · UND", "Audio · EN", "Subtitles · EN-US · Full", "Subtitles · EN-GB · SDH", "Subtitles · DE · Forced"],
       removed: ["Audio · EN · Commentary"],
     });
   });
@@ -208,7 +209,7 @@ describe("keepEdits", () => {
 
   it("changes nothing for video or an empty cell", () => {
     const view = season();
-    expect(keepEdits(row(view, "Video"))).toEqual([]);
+    expect(keepEdits(row(view, "Video · UND"))).toEqual([]);
     expect(keepEdits(row(view, "Audio · EN · Commentary"), view.columns[1])).toEqual([]);
   });
 });
@@ -249,7 +250,7 @@ describe("flagEdits", () => {
       [1, 0, false, 0],
     ]);
     expect(de.flags[1].places).toBe(4);
-    expect(row(view, "Video").flags).toEqual([]);
+    expect(row(view, "Video · UND").flags).toEqual([]);
   });
 
   it("sets Default where it is off, on the first of an episode's tracks only", () => {
@@ -311,7 +312,7 @@ describe("flagEdits", () => {
       { path: "/tv/Show S09E04.mkv", trackId: 9, flag: "default", value: true },
     ]);
     expect(flagEdits(row(view, "Audio · DE"), "default", view.columns[2])).toEqual([]);
-    expect(flagEdits(row(view, "Video"), "default")).toEqual([]);
+    expect(flagEdits(row(view, "Video · UND"), "default")).toEqual([]);
   });
 });
 
@@ -337,7 +338,7 @@ describe("languageEdits (D157)", () => {
     expect(languageEditsText(nb, edits)).toBe("Set the language of Audio · NB to no in 2 episodes");
   });
 
-  it("returns every track to its file's language when the field is empty, and skips video", () => {
+  it("returns every track to its file's language when the field is empty", () => {
     const nb = row(view(), "Audio · NB");
     const edits = languageEdits(nb, "  ");
     expect(edits.map((e) => [e.trackId, e.language])).toEqual([
@@ -346,8 +347,30 @@ describe("languageEdits (D157)", () => {
       [2, null],
     ]);
     expect(languageEditsText(nb, edits)).toBe("Return the language of Audio · NB to the file's in 2 episodes");
-    expect(languageEdits(row(view(), "Video"), "no")).toEqual([]);
     expect(languageEdits(row(view(), "Audio · NO"), "no")).toEqual([]);
+  });
+
+  it("sets the language of video too, splits video by language and skips other tracks", () => {
+    const own: Record<string, BulkTrack[] | null> = {
+      "/tv/Show S09E01.mkv": [track(0, "video", "de"), track(1, "other", null)],
+      "/tv/Show S09E02.mkv": [VIDEO],
+      "/tv/Show S09E03.mkv": null,
+      "/tv/Show S09E04.mkv": [VIDEO, track(1, "video", null)],
+    };
+    const shown = bulkView(bulkColumns(group("season:show:9")), (file) => own[file.path] ?? null);
+    expect(shown.rows.map(rowTitle)).toEqual(["Video · DE", "Video · UND", "Other"]);
+    const und = row(shown, "Video · UND");
+    const edits = languageEdits(und, "no");
+    expect(edits.map((e) => [e.path, e.trackId])).toEqual([
+      ["/tv/Show S09E02.mkv", 0],
+      ["/tv/Show S09E04.mkv", 0],
+      ["/tv/Show S09E04.mkv", 1],
+    ]);
+    expect(languageEditsText(und, edits)).toBe("Set the language of Video · UND to no in 2 episodes");
+    // Kept or removed and the flags stay out of reach.
+    expect([keepEdits(und), und.flags]).toEqual([[], []]);
+    const other = row(shown, "Other");
+    expect([other.opens, languageEdits(other, "no")]).toEqual([false, []]);
   });
 });
 
