@@ -37,9 +37,9 @@ import { cn } from "@/lib/utils";
  * same way (D128 addendum, D157); a video row only its language.
  *
  * Rows removed in every episode stand below the others under "Removed N", which opens and closes
- * like the group in the track table (D136). While the pointer or the focus is in the table the
- * order holds, so a click never moves another row under the pointer; leaving it lets the rows
- * glide to their places.
+ * like the group in the track table (D136). While the pointer or the keyboard focus is in the
+ * table the order holds, so a click never moves another row under the pointer; leaving it lets
+ * the rows glide to their places.
  */
 export function BulkEditor({
   group,
@@ -65,7 +65,7 @@ export function BulkEditor({
   const [removedHidden, setRemovedHidden] = useState<boolean | null>(null);
   const hideRemoved = removedHidden ?? removedCollapsed;
   const removedGroupId = useId();
-  // The order shown while the pointer or the focus is in the table.
+  // The order shown while the pointer or the keyboard focus is in the table.
   const [hold, setHold] = useState<BulkHold | null>(null);
   const pointerInside = useRef(false);
   const focusInside = useRef(false);
@@ -84,7 +84,10 @@ export function BulkEditor({
     pointerInside.current = false;
     releaseOrder();
   };
-  const enterFocus = () => {
+  // Only focus from the keyboard holds the order: a click leaves the focus on the button it hit,
+  // which held the order until something else was clicked (D136 addendum).
+  const enterFocus = (event: FocusEvent<HTMLElement>) => {
+    if (!event.target.matches(":focus-visible")) return;
     focusInside.current = true;
     holdOrder();
   };

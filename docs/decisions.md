@@ -2072,6 +2072,8 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nicht gewählt:** Sofort verschieben wie in der Spurtabelle: Im Bulk-Editor klickt man oft mehrmals in derselben Zeile (Knopf, dann einzelne Felder), und nach dem Sprung läge eine andere Zeile unter dem Zeiger. Sortieren nur beim Öffnen des Editors: Der Nutzer sähe die Wirkung erst beim nächsten Mal.
 - **Folgen:** Die Zeile wandert, sobald die Maus die Tabelle verlässt, auch wenn der Blick schon woanders ist; das Gleiten macht den Wechsel sichtbar. Ob `transform` auf Tabellenzeilen in WebView2 und WebKitGTK gleitet, ist [HYPOTHESIS]; ohne Gleiten springen die Zeilen nur. Tests: `bulk-tracks.test.ts` (Aufteilung, Halten, neue und verschwundene Zeilen beim Halten); das Halten mit Maus und Tastatur prüft der Eintrag in `docs/e2e-pending.md`.
 
+**Nachtrag 2026-12-06 (Beobachtung des Nutzers):** Nach einem Klick auf Behalten/Entfernen blieb eine Zeile lange in „Removed“ stehen und flog erst hoch, als etwas anderes angeklickt wurde: Der Klick ließ den Fokus auf dem Knopf, und Fokus in der Tabelle hielt die Reihenfolge auch, nachdem die Maus sie verlassen hatte. Jetzt hält nur Fokus, der per Tastatur kam (`:focus-visible`); nach einem Mausklick gibt das Verlassen mit der Maus die Reihenfolge frei. Kein automatischer Test: jsdom unterscheidet Tastatur- und Mausfokus nicht; e2e-Eintrag.
+
 ## D137 – Bedingungen an Profil-Slots (Wunsch des Nutzers)
 
 *2026-12-03*
