@@ -2716,3 +2716,20 @@ Anhören in der App: e2e-Eintrag.
 - Die Prüfung in `remux_files` selbst (App-Schicht) und das Banner: e2e-Eintrag.
 
 ---
+
+## D162 – Server nach den Jobs schlafen legen (Wunsch des Nutzers)
+
+*2026-12-06*
+
+**Kontext:** Nach einem Remux kann Muxo den PC herunterfahren, in den Ruhezustand oder Energiesparmodus schicken (D134). Der Nutzer wollte dasselbe für den Server, auf den er remuxt. Schwierig: Muxo weiß nicht, ob der Server gerade aus einem anderen Grund an ist (Backup, andere Nutzer). Erst die einfache Fassung mit Hinweis; eine Absicherung kommt später.
+
+**Entscheidung:**
+- **Einstellung:** `after_jobs_server` (`Option<u32>`, Vorgabe keiner), gespeichert wie die Aktion für den PC; sie bleibt, bis der Nutzer sie ändert. Ein Server, der in Settings › Servers gelöscht wird, wird auch hier zurückgesetzt (`remove_server`).
+- **Ablauf in `power.rs`:** Der Countdown (60 s) startet, wenn eine PC-Aktion **oder** ein Server gewählt ist. Am Ende zuerst der Server über das bestehende SSH-Suspend (D51, `server_suspender` in der App, danach prüft die Online-Kontrolle öfter), dann die PC-Aktion. Der PC bleibt dabei wach. „Cancel“, „… now“ und ein neuer Job wirken auf beides. „Keep on“ bzw. „Nothing“ stoppt den Countdown nur, wenn danach nichts mehr gewählt ist.
+- **Fehler:** Geht der Server nicht schlafen (aus, Erlaubnis fehlt, nicht mehr eingerichtet), steht der Grund als Hinweis da („The server did not go to sleep: …“) und im Log; die gewählte PC-Aktion kommt trotzdem, denn die war gewünscht. Bietet das System die PC-Aktion nicht an (D134 Nachtrag 2), geht der Server trotzdem schlafen, und der Grund steht da.
+- **Oberfläche:** Im Menü „Then: …“ unter den PC-Aktionen die Gruppe „Server, before that“ mit „Keep on“ und „Sleep <Name>“ je eingerichtetem Server; darunter „Only if nobody else is using it and no backup is running on it.“ Ohne eingerichteten Server ein Verweis auf Settings › Servers; ohne Server keine Gruppe. Der Knopf zeigt beides („Then: sleep NAS · Shut down“), mit Warnsymbol, wenn der gewählte Server fehlt oder nicht eingerichtet ist. Der Countdown nennt den Server („NAS goes to sleep in 42 s, then the PC shuts down“), warnt mit Namen („Make sure nobody else is using NAS and no backup is running on it.“) und bietet „Sleep NAS now“ bzw. „Do both now“. Settings › Power hat dieselbe Wahl als Zeile „Server, before that“.
+- **Nicht gewählt (vorerst):** Eine Rückfrage bei jeder Wahl: Hinweis im Menü und im Countdown, und der Countdown lässt sich abbrechen. Ob jemand den Server nutzt, prüft Muxo nicht; dafür kommen später, als eigener Plan, eine oder beide Absicherungen: der Server lehnt ab, solange ein Programm das Schlafen sperrt (`systemd-inhibit --what=sleep`, nur beim polkit-Weg; Muxo müsste die Ablehnung dann von „Erlaubnis fehlt“ unterscheiden), oder Zeitfenster je Server in Muxo, in denen er nicht schlafen gelegt wird. Ergänzend denkbar: nur schlafen legen, wenn Muxo ihn selbst geweckt hat.
+
+**Tests:** `power::tests` (Server genau einmal nach dem letzten Remux, vor der PC-Aktion und mit wachem PC; Server allein startet den Countdown; Fehler beim Suspend bleibt als Hinweis und die PC-Aktion kommt trotzdem; „Keep on“ stoppt nur, wenn sonst nichts gewählt ist; nicht angebotene PC-Aktion lässt den Server trotzdem schlafen), `core/tests/settings.rs` (Vorgabe keiner, übersteht Neustart), `power.test.ts` (Titel, Knopf, Zusammenfassung, Hinweise zum Server). Echter Server: e2e-Eintrag.
+
+---

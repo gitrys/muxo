@@ -1,13 +1,22 @@
 import { useEffect } from "react";
 import { CircleAlert, LoaderCircle, TriangleAlert } from "lucide-react";
+import { commands, type Server } from "@/bindings";
+import { useBackendValue } from "@/hooks/use-backend-value";
 import { usePower } from "@/hooks/use-power";
 import { cn } from "@/lib/utils";
-import { AFTER_JOBS_CHOICES, afterJobsLabel, offerNote, offerOf } from "@/lib/power";
+import { AFTER_JOBS_CHOICES, SERVER_SLEEP_HINT, afterJobsLabel, offerNote, offerOf, serverNote } from "@/lib/power";
+
+/** The value of "Keep on" among the servers (D162). */
+const KEEP_SERVER_ON = "keep";
 import { SegmentedControl, SettingRow, SettingsSection, Switch } from "./settings-form";
 
-/** Settings › Power (D133, D134): what the PC does while jobs run and once they are done. */
+/**
+ * Settings › Power (D133, D134): what the PC does while jobs run and once they are done, and which
+ * server goes to sleep before (D162).
+ */
 export function PowerSettings() {
   const power = usePower();
+  const servers = useBackendValue(commands.servers, "The servers");
   const state = power.state;
   const { refreshOffers } = power;
   // Asked again each time the page opens: hibernation can be turned off while Muxo runs.
@@ -99,8 +108,73 @@ export function PowerSettings() {
             onChange={(action) => void power.setAfterJobs(action)}
           />
         </SettingRow>
+        <ServerRow
+          servers={servers.value}
+          error={servers.error}
+          chosen={state.afterJobsServer}
+          busy={power.busy}
+          onChange={(id) => void power.setAfterJobsServer(id)}
+        />
       </SettingsSection>
     </div>
+  );
+}
+
+/** The server put to sleep after the jobs, before the action above (D162). */
+function ServerRow({
+  servers,
+  error,
+  chosen,
+  busy,
+  onChange,
+}: {
+  servers: Server[] | null;
+  error: string | null;
+  chosen: number | null;
+  busy: boolean;
+  onChange: (id: number | null) => void;
+}) {
+  // The chosen server stays listed even when it cannot sleep, so its warning has a place.
+  const sleepable = (servers ?? []).filter((s) => s.sshReady || s.id === chosen);
+  const note = serverNote(servers, chosen);
+  return (
+    <SettingRow
+      name="Server, before that"
+      hint={
+        <>
+          Puts a server to sleep by SSH first, then the PC does the action above.{" "}
+          <span className="text-foreground">{SERVER_SLEEP_HINT}</span> Muxo cannot tell whether someone else uses it.
+          {sleepable.length === 0 && servers !== null && (
+            <span className="mt-1 block">Set up suspend for a server in Settings › Servers first.</span>
+          )}
+          {note && (
+            <span className="mt-1 flex items-start gap-1.5 text-warning">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="select-text">{note}</span>
+            </span>
+          )}
+          {error && (
+            <span role="alert" className="mt-1 flex items-start gap-1.5 text-destructive">
+              <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="select-text">{error}</span>
+            </span>
+          )}
+        </>
+      }
+      disabled={busy}
+      onReset={chosen === null ? null : () => onChange(null)}
+    >
+      <SegmentedControl
+        value={chosen === null ? KEEP_SERVER_ON : String(chosen)}
+        options={[
+          { value: KEEP_SERVER_ON, label: "Keep on" },
+          ...sleepable.map((s) => ({ value: String(s.id), label: `Sleep ${s.name}` })),
+        ]}
+        label="Server put to sleep when all jobs are done"
+        disabled={busy}
+        onChange={(next) => onChange(next === KEEP_SERVER_ON ? null : Number(next))}
+      />
+    </SettingRow>
   );
 }
 

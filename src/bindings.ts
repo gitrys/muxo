@@ -201,6 +201,11 @@ export const commands = {
 	 */
 	setAfterJobs: (action: AfterJobs, options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("set_after_jobs", { action }, options)),
 	/**
+	 *  Saves the server put to sleep when all jobs are done after a remux (D162); a waiting countdown
+	 *  takes it at once, `None` stops it unless an action is chosen.
+	 */
+	setAfterJobsServer: (id: number | null, options?: InvokeOptions) => typedError<PowerState_Serialize, AppError>(__TAURI_INVOKE("set_after_jobs_server", { id }, options)),
+	/**
 	 *  What the system offers of the actions after the jobs now (D134 addendum 2), for greying out
 	 *  the ones it does not; asked each time, hibernation can be turned off while Muxo runs.
 	 */
@@ -1271,8 +1276,22 @@ export type ConditionLanguage =
 "original" | { code: LanguageTag };
 
 /**  The action that comes once the countdown ends. */
-export type Countdown = {
+export type Countdown = Countdown_Serialize | Countdown_Deserialize;
+
+/**  The action that comes once the countdown ends. */
+export type Countdown_Deserialize = {
 	action: AfterJobs,
+	/**  The server put to sleep first (D162). */
+	server?: number | null,
+	/**  When it comes, in milliseconds since 1970-01-01 UTC. */
+	atMs: number | null,
+};
+
+/**  The action that comes once the countdown ends. */
+export type Countdown_Serialize = {
+	action: AfterJobs,
+	/**  The server put to sleep first (D162). */
+	server: number | null,
 	/**  When it comes, in milliseconds since 1970-01-01 UTC. */
 	atMs: number | null,
 };
@@ -2995,8 +3014,10 @@ export type PowerState_Deserialize = {
 	error?: string | null,
 	/**  What comes when all jobs are done. */
 	afterJobs: AfterJobs,
+	/**  The server put to sleep when all jobs are done, before the action (D162). */
+	afterJobsServer?: number | null,
 	/**  The action waiting to come; `None` when none waits. */
-	countdown?: Countdown | null,
+	countdown?: Countdown_Deserialize | null,
 	/**  Why the last action failed or could not start; cleared when the next countdown starts. */
 	afterError?: string | null,
 };
@@ -3011,8 +3032,10 @@ export type PowerState_Serialize = {
 	error: string | null,
 	/**  What comes when all jobs are done. */
 	afterJobs: AfterJobs,
+	/**  The server put to sleep when all jobs are done, before the action (D162). */
+	afterJobsServer: number | null,
 	/**  The action waiting to come; `None` when none waits. */
-	countdown: Countdown | null,
+	countdown: Countdown_Serialize | null,
 	/**  Why the last action failed or could not start; cleared when the next countdown starts. */
 	afterError: string | null,
 };

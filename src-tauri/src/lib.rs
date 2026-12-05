@@ -211,6 +211,7 @@ fn apply_keep_awake(settings: &Settings, power: &Power) {
 
 fn apply_after_jobs(settings: &Settings, power: &Power) {
     power.set_after_jobs(settings.after_jobs());
+    power.set_after_jobs_server(settings.after_jobs_server());
 }
 
 /// Sent after every change of the file list, with the complete list.
@@ -1560,6 +1561,22 @@ async fn cancel_after_jobs(power: State<'_, SharedPower>) -> Result<PowerState, 
     tauri::async_runtime::spawn_blocking(move || power.cancel())
         .await
         .map_err(|e| AppError::Internal(format!("Cancelling the action failed: {e}.")))
+}
+
+/// Saves the server put to sleep when all jobs are done after a remux (D162); a waiting countdown
+/// takes it at once, `None` stops it unless an action is chosen.
+#[tauri::command]
+#[specta::specta]
+async fn set_after_jobs_server(
+    settings: State<'_, SharedSettings>,
+    power: State<'_, SharedPower>,
+    id: Option<u32>,
+) -> Result<PowerState, AppError> {
+    let id = lock_settings(&settings).set_after_jobs_server(id)?;
+    let power = Arc::clone(&power);
+    tauri::async_runtime::spawn_blocking(move || power.set_after_jobs_server(id))
+        .await
+        .map_err(|e| AppError::Internal(format!("Saving the server after the jobs failed: {e}.")))
 }
 
 /// Does the waiting action after the jobs at once (D134). Returns after it: after a sleep, once
@@ -3379,6 +3396,8 @@ fn remove_server(
     servers: State<'_, SharedServers>,
     monitor: State<'_, Monitor>,
     keys: State<'_, SharedSshKeys>,
+    settings: State<'_, SharedSettings>,
+    power: State<'_, SharedPower>,
     id: u32,
 ) -> Result<Vec<Server>, AppError> {
     let list = {
@@ -3388,6 +3407,12 @@ fn remove_server(
     };
     if let Err(e) = keys.forget(id) {
         log::warn!("The SSH key of removed server {id} stays in the keyring: {e}");
+    }
+    // A removed server is not put to sleep after the jobs any more (D162).
+    let chosen = lock_settings(&settings).after_jobs_server() == Some(id);
+    if chosen {
+        lock_settings(&settings).set_after_jobs_server(None)?;
+        power.set_after_jobs_server(None);
     }
     check_servers_now(&monitor);
     Ok(list)
@@ -4778,6 +4803,31 @@ fn analyse_tool_failures_again(app: &AppHandle, jobs: &Jobs, library: SharedLibr
     start_analysis(app, jobs, library, files);
 }
 
+/// Puts a server to sleep for the action after the jobs (D162), as the server's button does: by
+/// SSH, then the online check looks often. The servers are managed after the power, so they are
+/// looked up when it runs.
+fn server_suspender(app: &AppHandle) -> muxo_core::power::SuspendServer {
+    let app = app.clone();
+    Box::new(move |id| {
+        let (Some(servers), Some(keys)) = (
+            app.try_state::<SharedServers>(),
+            app.try_state::<SharedSshKeys>(),
+        ) else {
+            return Err(AppError::Internal(
+                "The servers are not loaded; see the log.".to_owned(),
+            ));
+        };
+        let outcome = ssh::suspend(&servers, &keys, id)?;
+        if let Some(monitor) = app.try_state::<Monitor>()
+            && let Some(monitor) = &monitor.0
+        {
+            monitor.check_often();
+        }
+        log::info!("Server {id} put to sleep after the jobs: {outcome:?}");
+        Ok(())
+    })
+}
+
 /// Sends `PowerChanged` (D133).
 fn power_notifier(app: &AppHandle) -> muxo_core::power::Notify {
     let app = app.clone();
@@ -5025,6 +5075,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             power_state,
             set_keep_awake,
             set_after_jobs,
+            set_after_jobs_server,
             power_offers,
             cancel_after_jobs,
             after_jobs_now,
@@ -5282,7 +5333,8 @@ pub fn run() {
             let subdl_secrets = || Secrets::load_for("SubDL", Box::new(KeyringStore::subdl()));
             let mut subdl_client: Option<SharedSubdl> = None;
             // Before the jobs: a job left queued by the last session can report at once (D133).
-            let power: SharedPower = Arc::new(Power::new(power_notifier(handle)));
+            let power: SharedPower =
+                Arc::new(Power::new(power_notifier(handle), server_suspender(handle)));
             let decoded_limit = Arc::new(AtomicU32::new(audio_align::DECODED_LIMIT_DEFAULT_GB));
             let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match open_db() {
                 Ok((db, data_dir)) => {

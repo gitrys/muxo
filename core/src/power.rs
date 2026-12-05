@@ -1,5 +1,6 @@
 //! The PC's power around jobs: keeps it awake while jobs wait or run (D133), and shuts it down,
-//! hibernates or puts it to sleep once they are done (D134).
+//! hibernates or puts it to sleep once they are done (D134); before that it can put a server to
+//! sleep (D162).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -23,6 +24,10 @@ pub type Act = Box<dyn Fn(PowerOff) -> Result<(), AppError> + Send + Sync>;
 /// What the system offers of the actions; [`platform::power_offers`] in the app, a stand-in in
 /// tests.
 pub type Offers = Box<dyn Fn() -> PowerOffers + Send + Sync>;
+
+/// Puts server `id` to sleep by SSH; [`crate::servers::ssh::suspend`] in the app, a stand-in in
+/// tests (D162).
+pub type SuspendServer = Box<dyn Fn(u32) -> Result<(), AppError> + Send + Sync>;
 
 /// Told the state after each change.
 pub type Notify = Box<dyn Fn(PowerState) + Send + Sync>;
@@ -61,6 +66,8 @@ impl AfterJobs {
 #[serde(rename_all = "camelCase")]
 pub struct Countdown {
     pub action: AfterJobs,
+    /// The server put to sleep first (D162).
+    pub server: Option<u32>,
     /// When it comes, in milliseconds since 1970-01-01 UTC.
     pub at_ms: f64,
 }
@@ -77,6 +84,8 @@ pub struct PowerState {
     pub error: Option<String>,
     /// What comes when all jobs are done.
     pub after_jobs: AfterJobs,
+    /// The server put to sleep when all jobs are done, before the action (D162).
+    pub after_jobs_server: Option<u32>,
     /// The action waiting to come; `None` when none waits.
     pub countdown: Option<Countdown>,
     /// Why the last action failed or could not start; cleared when the next countdown starts.
@@ -85,6 +94,7 @@ pub struct PowerState {
 
 struct Pending {
     action: AfterJobs,
+    server: Option<u32>,
     until: Instant,
     at_ms: f64,
 }
@@ -96,6 +106,7 @@ struct Inner {
     guard: Option<Box<dyn Send>>,
     error: Option<String>,
     after_jobs: AfterJobs,
+    server: Option<u32>,
     /// A remux or Quick-Edit waited or ran since the jobs last ended.
     wrote: bool,
     countdown: Option<Pending>,
@@ -114,12 +125,19 @@ impl Inner {
             held: self.guard.is_some(),
             error: self.error.clone(),
             after_jobs: self.after_jobs,
+            after_jobs_server: self.server,
             countdown: self.countdown.as_ref().map(|pending| Countdown {
                 action: pending.action,
+                server: pending.server,
                 at_ms: pending.at_ms,
             }),
             after_error: self.after_error.clone(),
         }
+    }
+
+    /// Something is chosen for the end of the jobs: an action or a server.
+    fn wants_end(&self) -> bool {
+        self.after_jobs != AfterJobs::Nothing || self.server.is_some()
     }
 
     /// Stops a waiting countdown; its thread ends.
@@ -139,6 +157,7 @@ struct Shared {
     awake: Awake,
     act: Act,
     offers: Offers,
+    suspend: SuspendServer,
     notify: Notify,
     wait: Duration,
 }
@@ -152,7 +171,7 @@ pub struct Power {
 impl Power {
     /// Off until the settings are applied ([`Power::set_keep_awake`], [`Power::set_after_jobs`]),
     /// like every runtime setting.
-    pub fn new(notify: Notify) -> Power {
+    pub fn new(notify: Notify, suspend: SuspendServer) -> Power {
         Power::with_parts(
             Box::new(|| {
                 platform::keep_awake("Muxo jobs are running")
@@ -160,6 +179,7 @@ impl Power {
             }),
             Box::new(platform::power_off),
             Box::new(platform::power_offers),
+            suspend,
             COUNTDOWN,
             notify,
         )
@@ -169,6 +189,7 @@ impl Power {
         awake: Awake,
         act: Act,
         offers: Offers,
+        suspend: SuspendServer,
         wait: Duration,
         notify: Notify,
     ) -> Power {
@@ -180,6 +201,7 @@ impl Power {
                     guard: None,
                     error: None,
                     after_jobs: AfterJobs::Nothing,
+                    server: None,
                     wrote: false,
                     countdown: None,
                     generation: 0,
@@ -190,6 +212,7 @@ impl Power {
                 awake,
                 act,
                 offers,
+                suspend,
                 notify,
                 wait,
             }),
@@ -224,7 +247,7 @@ impl Power {
                 log::info!("New jobs: the action after the jobs waits for them");
                 self.shared.tick.notify_all();
             }
-        } else if std::mem::take(&mut inner.wrote) && inner.after_jobs != AfterJobs::Nothing {
+        } else if std::mem::take(&mut inner.wrote) && inner.wants_end() {
             self.start_countdown(&mut inner);
         }
         self.shared.settle(inner);
@@ -239,18 +262,33 @@ impl Power {
         self.shared.settle(inner)
     }
 
-    /// A waiting countdown takes the new action; "Nothing" stops it.
+    /// A waiting countdown takes the new action; "Nothing" stops it unless a server is chosen.
     pub fn set_after_jobs(&self, action: AfterJobs) -> PowerState {
         let mut inner = self.shared.lock();
         inner.after_jobs = action;
-        if action == AfterJobs::Nothing {
-            if inner.stop_countdown() {
-                self.shared.tick.notify_all();
-            }
-        } else if let Some(pending) = inner.countdown.as_mut() {
+        if let Some(pending) = inner.countdown.as_mut() {
             pending.action = action;
         }
+        self.stop_if_nothing_left(&mut inner);
         self.shared.settle(inner)
+    }
+
+    /// The server put to sleep when all jobs are done (D162); a waiting countdown takes it, and
+    /// `None` stops it unless an action is chosen.
+    pub fn set_after_jobs_server(&self, server: Option<u32>) -> PowerState {
+        let mut inner = self.shared.lock();
+        inner.server = server;
+        if let Some(pending) = inner.countdown.as_mut() {
+            pending.server = server;
+        }
+        self.stop_if_nothing_left(&mut inner);
+        self.shared.settle(inner)
+    }
+
+    fn stop_if_nothing_left(&self, inner: &mut Inner) {
+        if !inner.wants_end() && inner.stop_countdown() {
+            self.shared.tick.notify_all();
+        }
     }
 
     /// Stops the waiting countdown; the next remux starts a new one.
@@ -267,18 +305,24 @@ impl Power {
     /// sleep: after the PC wakes).
     pub fn act_now(&self) -> Result<PowerState, AppError> {
         let inner = self.shared.lock();
-        let Some(action) = inner.countdown.as_ref().map(|pending| pending.action) else {
+        let Some((action, server)) = inner
+            .countdown
+            .as_ref()
+            .map(|pending| (pending.action, pending.server))
+        else {
             return Err(AppError::InvalidState(
                 "No action waits for the end of the jobs.".to_owned(),
             ));
         };
-        Ok(self.shared.fire(inner, action))
+        Ok(self.shared.fire(inner, action, server))
     }
 
     fn start_countdown(&self, inner: &mut Inner) {
+        let mut action = inner.after_jobs;
+        let mut unavailable = None;
         // An action the system does not offer is reported now, not after the countdown, when
-        // the user has likely left (D134 addendum 2).
-        if let Some(how) = inner.after_jobs.power_off()
+        // the user has likely left (D134 addendum 2). A chosen server still goes to sleep.
+        if let Some(how) = action.power_off()
             && let Offer::Unavailable { reason } = (self.shared.offers)().of(how)
         {
             let name = match how {
@@ -287,7 +331,11 @@ impl Power {
                 PowerOff::Sleep => "Sleep",
             };
             log::warn!("All jobs are done, but {name} is not available: {reason}");
-            inner.after_error = Some(format!("{name} is not available: {reason}"));
+            unavailable = Some(format!("{name} is not available: {reason}"));
+            action = AfterJobs::Nothing;
+        }
+        if action == AfterJobs::Nothing && inner.server.is_none() {
+            inner.after_error = unavailable;
             return;
         }
         inner.generation += 1;
@@ -297,14 +345,15 @@ impl Power {
             .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
             + self.shared.wait.as_secs_f64() * 1000.0;
         inner.countdown = Some(Pending {
-            action: inner.after_jobs,
+            action,
+            server: inner.server,
             until: Instant::now() + self.shared.wait,
             at_ms,
         });
-        inner.after_error = None;
+        inner.after_error = unavailable;
         log::info!(
-            "All jobs are done: {:?} in {} s unless cancelled",
-            inner.after_jobs,
+            "All jobs are done: {action:?} (server {:?}) in {} s unless cancelled",
+            inner.server,
             self.shared.wait.as_secs()
         );
         let shared = Arc::clone(&self.shared);
@@ -332,16 +381,16 @@ impl Shared {
             if inner.generation != generation {
                 return;
             }
-            let Some((until, action)) = inner
+            let Some((until, action, server)) = inner
                 .countdown
                 .as_ref()
-                .map(|pending| (pending.until, pending.action))
+                .map(|pending| (pending.until, pending.action, pending.server))
             else {
                 return;
             };
             let now = Instant::now();
             if now >= until {
-                self.fire(inner, action);
+                self.fire(inner, action, server);
                 return;
             }
             inner = self
@@ -351,23 +400,46 @@ impl Shared {
         }
     }
 
-    /// Ends the countdown and does `action`, holding the PC awake until it returns; a failure
-    /// stays in the state for the UI.
-    fn fire(&self, mut inner: MutexGuard<'_, Inner>, action: AfterJobs) -> PowerState {
+    /// Ends the countdown, puts `server` to sleep and then does `action`, holding the PC awake
+    /// until both return; a failure stays in the state for the UI. A server that does not go to
+    /// sleep does not stop the action: the user chose it for the PC (D162).
+    fn fire(
+        &self,
+        mut inner: MutexGuard<'_, Inner>,
+        action: AfterJobs,
+        server: Option<u32>,
+    ) -> PowerState {
         inner.stop_countdown();
         self.tick.notify_all();
-        let Some(how) = action.power_off() else {
+        let how = action.power_off();
+        if how.is_none() && server.is_none() {
             return self.settle(inner);
-        };
+        }
         inner.acting = true;
         self.settle(inner);
-        log::info!("All jobs are done: {how:?}");
-        let result = (self.act)(how);
+        if let Some(id) = server {
+            log::info!("All jobs are done: putting server {id} to sleep");
+            if let Err(e) = (self.suspend)(id) {
+                log::warn!("The server could not be put to sleep after the jobs: {e}");
+                let mut inner = self.lock();
+                inner.after_error = Some(format!("The server did not go to sleep: {e}"));
+                self.settle(inner);
+            }
+        }
+        let mut errors = Vec::new();
+        if let Some(how) = how {
+            log::info!("All jobs are done: {how:?}");
+            if let Err(e) = (self.act)(how) {
+                log::warn!("The action after the jobs failed: {e}");
+                errors.push(e.to_string());
+            }
+        }
         let mut inner = self.lock();
         inner.acting = false;
-        if let Err(e) = result {
-            log::warn!("The action after the jobs failed: {e}");
-            inner.after_error = Some(e.to_string());
+        if !errors.is_empty() {
+            let before = inner.after_error.take();
+            errors.splice(0..0, before);
+            inner.after_error = Some(errors.join(" "));
         }
         self.settle(inner)
     }
@@ -429,6 +501,8 @@ mod tests {
         told: Arc<Mutex<Vec<PowerState>>>,
         /// Each action done, with whether the PC was held awake while it ran.
         acted: mpsc::Receiver<(PowerOff, bool)>,
+        /// Servers put to sleep and actions done, in their order, e.g. `server 3`, `ShutDown`.
+        events: Arc<Mutex<Vec<String>>>,
     }
 
     fn setup(fail_awake: bool, fail_act: bool, wait: Duration) -> Setup {
@@ -436,12 +510,26 @@ mod tests {
     }
 
     fn setup_offering(fail_awake: bool, fail_act: bool, wait: Duration, offer: Offer) -> Setup {
+        build(fail_awake, fail_act, false, wait, offer)
+    }
+
+    fn build(
+        fail_awake: bool,
+        fail_act: bool,
+        fail_suspend: bool,
+        wait: Duration,
+        offer: Offer,
+    ) -> Setup {
         let count = Arc::new(Count::default());
         let told = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(Vec::new()));
         let (sent, acted) = mpsc::channel();
         let sent = Mutex::new(sent);
         let for_awake = Arc::clone(&count);
         let for_act = Arc::clone(&count);
+        let for_suspend = Arc::clone(&count);
+        let act_events = Arc::clone(&events);
+        let suspend_events = Arc::clone(&events);
         let for_notify = Arc::clone(&told);
         let power = Power::with_parts(
             Box::new(move || {
@@ -454,6 +542,7 @@ mod tests {
             }),
             Box::new(move |how| {
                 let held = for_act.living.load(Ordering::SeqCst) > 0;
+                act_events.lock().unwrap().push(format!("{how:?}"));
                 sent.lock().unwrap().send((how, held)).unwrap();
                 if fail_act {
                     Err(AppError::ToolFailed("hibernation is off".to_owned()))
@@ -466,6 +555,18 @@ mod tests {
                 hibernate: offer.clone(),
                 sleep: offer.clone(),
             }),
+            Box::new(move |id| {
+                let held = for_suspend.living.load(Ordering::SeqCst) > 0;
+                suspend_events.lock().unwrap().push(format!(
+                    "server {id}{}",
+                    if held { "" } else { " (not held)" }
+                ));
+                if fail_suspend {
+                    Err(AppError::ToolFailed("NAS is offline".to_owned()))
+                } else {
+                    Ok(())
+                }
+            }),
             wait,
             Box::new(move |state| for_notify.lock().unwrap().push(state)),
         );
@@ -474,6 +575,7 @@ mod tests {
             count,
             told,
             acted,
+            events,
         }
     }
 
@@ -727,5 +829,118 @@ mod tests {
             s.acted.recv_timeout(LONG_ENOUGH).unwrap().0,
             PowerOff::Sleep
         );
+    }
+
+    /// Waits until `n` events were logged, or a while.
+    fn events_after(s: &Setup, n: usize) -> Vec<String> {
+        let until = Instant::now() + LONG_ENOUGH;
+        while s.events.lock().unwrap().len() < n && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        s.events.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn the_server_sleeps_once_after_the_last_remux_before_the_pc_action() {
+        let s = setup(false, false, SHORT);
+        s.power.set_after_jobs(AfterJobs::ShutDown);
+        s.power.set_after_jobs_server(Some(3));
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        let countdown = s.power.state().countdown.unwrap();
+        assert_eq!(countdown.server, Some(3));
+        assert_eq!(countdown.action, AfterJobs::ShutDown);
+
+        assert_eq!(events_after(&s, 2), ["server 3", "ShutDown"]);
+        thread::sleep(NOT_IN);
+        assert_eq!(s.events.lock().unwrap().len(), 2, "only once");
+        assert!(!s.power.state().held);
+    }
+
+    #[test]
+    fn a_server_alone_counts_down_and_sleeps() {
+        let s = setup(false, false, SHORT);
+        assert_eq!(
+            s.power.set_after_jobs_server(Some(7)).after_jobs_server,
+            Some(7)
+        );
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        let countdown = s.power.state().countdown.unwrap();
+        assert_eq!(countdown.action, AfterJobs::Nothing);
+        assert!(s.power.state().held, "held during the countdown");
+        assert_eq!(events_after(&s, 1), ["server 7"], "held while it sleeps");
+        assert!(s.acted.recv_timeout(NOT_IN).is_err(), "no PC action");
+    }
+
+    #[test]
+    fn a_server_that_does_not_sleep_is_reported_and_the_pc_action_still_comes() {
+        let s = build(false, false, true, SHORT, Offer::Available);
+        s.power.set_after_jobs(AfterJobs::Sleep);
+        s.power.set_after_jobs_server(Some(3));
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        assert_eq!(
+            s.acted.recv_timeout(LONG_ENOUGH).unwrap().0,
+            PowerOff::Sleep
+        );
+        assert_eq!(events_after(&s, 2), ["server 3", "Sleep"]);
+        let until = Instant::now() + LONG_ENOUGH;
+        while s.power.state().countdown.is_some() || s.power.state().held {
+            assert!(Instant::now() < until, "the action ends");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            s.power.state().after_error.as_deref(),
+            Some("The server did not go to sleep: NAS is offline")
+        );
+    }
+
+    #[test]
+    fn keep_on_stops_a_countdown_only_when_nothing_else_is_chosen() {
+        let s = setup(false, false, Duration::from_millis(200));
+        s.power.set_after_jobs_server(Some(3));
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        assert!(
+            s.power.set_after_jobs_server(None).countdown.is_none(),
+            "nothing left"
+        );
+
+        s.power.set_after_jobs(AfterJobs::Hibernate);
+        s.power.set_after_jobs_server(Some(3));
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        let state = s.power.set_after_jobs_server(None);
+        assert_eq!(state.countdown.unwrap().server, None, "the action stays");
+        assert_eq!(
+            s.acted.recv_timeout(LONG_ENOUGH).unwrap().0,
+            PowerOff::Hibernate
+        );
+        assert_eq!(events_after(&s, 1), ["Hibernate"]);
+    }
+
+    #[test]
+    fn a_pc_action_the_system_does_not_offer_still_lets_the_server_sleep() {
+        let s = setup_offering(
+            false,
+            false,
+            SHORT,
+            Offer::Unavailable {
+                reason: "Hibernation is turned off".to_owned(),
+            },
+        );
+        s.power.set_after_jobs(AfterJobs::Hibernate);
+        s.power.set_after_jobs_server(Some(3));
+        s.power.jobs_changed(&[remux(JobState::Running)]);
+        s.power.jobs_changed(&[remux(JobState::Succeeded)]);
+        let state = s.power.state();
+        assert_eq!(state.countdown.unwrap().action, AfterJobs::Nothing);
+        assert_eq!(
+            state.after_error.as_deref(),
+            Some("Hibernation is not available: Hibernation is turned off")
+        );
+        assert_eq!(events_after(&s, 1), ["server 3"]);
+        assert!(s.acted.recv_timeout(NOT_IN).is_err());
     }
 }

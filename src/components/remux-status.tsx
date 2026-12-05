@@ -14,7 +14,7 @@ import {
   Shuffle,
   X,
 } from "lucide-react";
-import type { AfterJobs, FileWork_Serialize, PowerOffers, QuickEdit_Serialize } from "@/bindings";
+import type { AfterJobs, FileWork_Serialize, PowerOffers, QuickEdit_Serialize, Server } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +29,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Activity, FooterAction, FooterRow, FooterTone, FooterView } from "@/lib/activity";
-import { AFTER_JOBS_CHOICES, afterJobsLabel, offerNote, offerOf } from "@/lib/power";
+import {
+  AFTER_JOBS_CHOICES,
+  SERVER_SLEEP_HINT,
+  afterJobsSummary,
+  offerNote,
+  offerOf,
+  serverName,
+  serverNote,
+} from "@/lib/power";
 import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
 import { cn } from "@/lib/utils";
 
@@ -232,6 +240,9 @@ export function RemuxBar({
   afterJobs,
   powerOffers,
   onAfterJobs,
+  afterJobsServer,
+  servers,
+  onAfterJobsServer,
   onPowerMenu,
   onPowerSettings,
   onCancel,
@@ -254,6 +265,11 @@ export function RemuxBar({
   /** What the system offers of the actions; null until it answered. */
   powerOffers: PowerOffers | null;
   onAfterJobs: (action: AfterJobs) => void;
+  /** The server put to sleep when all jobs are done (D162); null keeps it on. */
+  afterJobsServer: number | null;
+  /** The saved servers; null until read. */
+  servers: readonly Server[] | null;
+  onAfterJobsServer: (id: number | null) => void;
   /** The menu opens: ask the system again (hibernation can change while Muxo runs). */
   onPowerMenu: () => void;
   /** Opens Settings › Power. */
@@ -311,6 +327,9 @@ export function RemuxBar({
         offers={powerOffers}
         onOpen={onPowerMenu}
         onChange={onAfterJobs}
+        server={afterJobsServer}
+        servers={servers}
+        onServer={onAfterJobsServer}
         onSettings={onPowerSettings}
       />
       <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
@@ -321,27 +340,42 @@ export function RemuxBar({
   );
 }
 
+/** The value of "Keep on" in the server group of the menu (D162). */
+const KEEP_SERVER_ON = "keep";
+
 /**
- * What the PC does when all jobs are done (D134 addendum): always shown, quiet at "Nothing" and
- * marked otherwise, so a chosen shutdown is seen; the menu switches it at once.
+ * What the PC does when all jobs are done (D134 addendum), and which server goes to sleep before
+ * (D162): always shown, quiet at "nothing" and marked otherwise, so a chosen shutdown is seen; the
+ * menu switches it at once.
  */
 function AfterJobsMenu({
   value,
   offers,
   onOpen,
   onChange,
+  server,
+  servers,
+  onServer,
   onSettings,
 }: {
   value: AfterJobs;
   offers: PowerOffers | null;
   onOpen: () => void;
   onChange: (action: AfterJobs) => void;
+  server: number | null;
+  servers: readonly Server[] | null;
+  onServer: (id: number | null) => void;
   onSettings: () => void;
 }) {
-  const chosen = value !== "nothing";
-  const label = chosen ? afterJobsLabel(value) : "nothing";
-  // A saved choice the system no longer offers stays, with a warning instead of a silent change.
-  const problem = offerNote(offerOf(offers, value));
+  const chosen = value !== "nothing" || server !== null;
+  const label = afterJobsSummary(value, serverName(servers, server));
+  // A saved choice the system no longer offers stays, with a warning instead of a silent change;
+  // so does a server that is gone or not set up.
+  const pcProblem = offerNote(offerOf(offers, value));
+  const serverProblem = serverNote(servers, server);
+  const problem = pcProblem ?? (serverProblem === null ? null : { blocked: true, text: serverProblem });
+  // The chosen server stays listed even when it cannot sleep, so the warning has a place.
+  const sleepable = (servers ?? []).filter((s) => s.sshReady || s.id === server);
   return (
     <DropdownMenu onOpenChange={(open) => open && onOpen()}>
       <DropdownMenuTrigger asChild>
@@ -388,6 +422,42 @@ function AfterJobsMenu({
             );
           })}
         </DropdownMenuRadioGroup>
+        {((servers !== null && servers.length > 0) || server !== null) && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Server, before that</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={server === null ? KEEP_SERVER_ON : String(server)}
+              onValueChange={(next) => onServer(next === KEEP_SERVER_ON ? null : Number(next))}
+            >
+              <DropdownMenuRadioItem value={KEEP_SERVER_ON} className="text-xs">
+                Keep on
+              </DropdownMenuRadioItem>
+              {sleepable.map((s) => {
+                const note = serverNote(servers, s.id);
+                return (
+                  <DropdownMenuRadioItem
+                    key={s.id}
+                    value={String(s.id)}
+                    disabled={note !== null && s.id !== server}
+                    className="items-start text-xs"
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex items-center gap-1.5">
+                        Sleep {s.name}
+                        {note && <TriangleAlert className="size-3 text-warning" aria-hidden />}
+                      </span>
+                      {note && <span className="text-2xs whitespace-normal text-muted-foreground">{note}</span>}
+                    </span>
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuRadioGroup>
+            <p className="px-2 pb-1.5 text-2xs text-muted-foreground">
+              {sleepable.length === 0 ? "Set up suspend for a server in Settings › Servers first." : SERVER_SLEEP_HINT}
+            </p>
+          </>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem className="text-xs" onSelect={onSettings}>
           <Settings aria-hidden />

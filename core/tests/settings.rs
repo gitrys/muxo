@@ -477,6 +477,23 @@ fn the_action_after_the_jobs_is_nothing_by_default_and_survives_a_restart() {
 }
 
 #[test]
+fn the_server_after_the_jobs_is_none_by_default_and_survives_a_restart() {
+    let dir = TempDir::new("settings-after-jobs-server");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.after_jobs_server(), None);
+    assert_eq!(settings.set_after_jobs_server(Some(3)).unwrap(), Some(3));
+    drop(settings);
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.after_jobs_server(), Some(3));
+    assert_eq!(settings.set_after_jobs_server(None).unwrap(), None);
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().after_jobs_server(),
+        None
+    );
+}
+
+#[test]
 fn folded_profiles_are_tidied_and_survive_a_restart() {
     let dir = TempDir::new("settings-collapsed-profiles");
     let mut settings = Settings::load(open(&dir.0)).unwrap();

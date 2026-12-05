@@ -49,6 +49,7 @@ const MPV_PLACEMENT: &str = "mpv_placement";
 const MPV_ON_TOP: &str = "mpv_on_top";
 const KEEP_AWAKE: &str = "keep_awake";
 const AFTER_JOBS: &str = "after_jobs";
+const AFTER_JOBS_SERVER: &str = "after_jobs_server";
 const MPV_IN_EDITOR: &str = "mpv_in_editor";
 // "subtitle_folder" ("Save subtitles to", D66) is gone (D96); a stored value is left unread.
 const HI_RULES: &str = "hi_rules";
@@ -519,6 +520,8 @@ pub struct Settings {
     keep_awake: bool,
     /// What the PC does when all jobs are done after a remux (D134); nothing until chosen.
     after_jobs: AfterJobs,
+    /// The server put to sleep when all jobs are done after a remux (D162); none until chosen.
+    after_jobs_server: Option<u32>,
     speech_from_open: SpeechFromOpen,
     audio_sync_look: AudioSyncLook,
     /// How many GB of tracks decoded for Audio sync are kept (D153); `None`: the default.
@@ -585,6 +588,7 @@ impl Settings {
             .unwrap_or_default();
         let keep_awake = read::<bool>(&db, KEEP_AWAKE)?.unwrap_or(true);
         let after_jobs = read::<AfterJobs>(&db, AFTER_JOBS)?.unwrap_or_default();
+        let after_jobs_server = read::<Option<u32>>(&db, AFTER_JOBS_SERVER)?.flatten();
         let speech_from_open = read::<SpeechFromOpen>(&db, SPEECH_FROM_OPEN)?.unwrap_or_default();
         let audio_sync_look = read::<serde_json::Value>(&db, AUDIO_SYNC_LOOK)?
             .map(AudioSyncLook::from_stored)
@@ -615,6 +619,7 @@ impl Settings {
             file_naming,
             keep_awake,
             after_jobs,
+            after_jobs_server,
             speech_from_open,
             audio_sync_look,
             decoded_audio_gb,
@@ -788,6 +793,17 @@ impl Settings {
         self.write(AFTER_JOBS, &action)?;
         self.after_jobs = action;
         Ok(action)
+    }
+
+    /// The server put to sleep when all jobs are done after a remux (D162).
+    pub fn after_jobs_server(&self) -> Option<u32> {
+        self.after_jobs_server
+    }
+
+    pub fn set_after_jobs_server(&mut self, id: Option<u32>) -> Result<Option<u32>, AppError> {
+        self.write(AFTER_JOBS_SERVER, &id)?;
+        self.after_jobs_server = id;
+        Ok(id)
     }
 
     /// Whether mpv draws into the editor of a subtitle (D109), where the system can.

@@ -963,6 +963,9 @@ export default function App() {
           afterJobs={power.state?.afterJobs ?? "nothing"}
           powerOffers={power.offers}
           onAfterJobs={(action) => void power.setAfterJobs(action)}
+          afterJobsServer={power.state?.afterJobsServer ?? null}
+          servers={servers.servers}
+          onAfterJobsServer={(id) => void power.setAfterJobsServer(id)}
           onPowerMenu={power.refreshOffers}
           onPowerSettings={() => jump({ tab: "settings", page: "power", anchor: PAGE_HEAD })}
           onCancel={(id) => void jobs.cancelJob(id)}
@@ -983,7 +986,7 @@ export default function App() {
           }}
         />
       )}
-      <PowerCountdown power={power} />
+      <PowerCountdown power={power} servers={servers.servers} />
       <Toaster />
       <AppDragPreview />
     </div>

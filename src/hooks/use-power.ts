@@ -83,6 +83,9 @@ export function usePower() {
     setKeepAwake: (on: boolean) => send(() => commands.setKeepAwake(on), "“Keep the PC awake” could not be saved"),
     setAfterJobs: (action: AfterJobs) =>
       send(() => commands.setAfterJobs(action), "The action after the jobs could not be saved"),
+    /** The server put to sleep when all jobs are done (D162); null keeps it on. */
+    setAfterJobsServer: (id: number | null) =>
+      send(() => commands.setAfterJobsServer(id), "The server after the jobs could not be saved"),
     cancelAfterJobs: () => send(commands.cancelAfterJobs, "The countdown could not be cancelled"),
     afterJobsNow: () => send(commands.afterJobsNow, "The action after the jobs failed"),
   };
