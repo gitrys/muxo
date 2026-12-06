@@ -38,6 +38,8 @@ struct Recorded {
     /// The authorized_keys lines the server was sent.
     lines: Vec<String>,
     commands: Vec<String>,
+    /// The passwords tried, right or wrong.
+    passwords: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -65,6 +67,11 @@ impl server::Handler for TestServer {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        self.recorded
+            .lock()
+            .unwrap()
+            .passwords
+            .push(password.to_owned());
         Ok(if user == USER && password == PASSWORD {
             Auth::Accept
         } else {
@@ -471,6 +478,46 @@ fn a_changed_host_key_is_refused() {
     let changed = message(ssh::suspend(&servers, &keys, id));
     assert!(changed.contains("host key of NAS has changed"), "{changed}");
     assert!(other.server.recorded.lock().unwrap().commands.is_empty());
+}
+
+#[test]
+fn setting_up_again_sends_no_password_to_a_changed_host() {
+    let first = start(&[MethodKind::Password, MethodKind::PublicKey]);
+    let (servers, id) = servers_with(first.port, SuspendVia::Polkit);
+    let keys = SshKeys::new(Arc::new(Vault::new(true)));
+    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    let host_key = servers
+        .lock()
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .host_key
+        .clone()
+        .unwrap();
+
+    // Another machine answers on the SSH target; the remembered host key stays, as it does for a
+    // server that only got a new key.
+    let other = start(&[MethodKind::Password, MethodKind::PublicKey]);
+    let input = ServerInput {
+        name: "NAS".to_owned(),
+        address: "127.0.0.1".to_owned(),
+        mac: "AA:BB:CC:01:02:03".to_owned(),
+        broadcast: "255.255.255.255".to_owned(),
+        wol_port: 9,
+        check_port: other.port,
+        ssh_user: USER.to_owned(),
+        ssh_port: other.port,
+        suspend_via: SuspendVia::Polkit,
+        keep_on: Vec::new(),
+    };
+    servers.lock().unwrap().update(id, &input).unwrap();
+    servers.lock().unwrap().set_host_key(id, &host_key).unwrap();
+
+    let changed = message(ssh::set_up(&servers, &keys, id, PASSWORD));
+    assert!(changed.contains("host key of NAS has changed"), "{changed}");
+    let recorded = other.server.recorded.lock().unwrap();
+    assert!(recorded.passwords.is_empty(), "{:?}", recorded.passwords);
+    assert!(recorded.lines.is_empty());
 }
 
 #[test]

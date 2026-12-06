@@ -182,7 +182,13 @@ pub fn set_up(
     let line = public_line(&server, &key)?;
     let key = Arc::new(key);
     let result = run(async {
-        let (mut session, seen) = connect(&server).await?;
+        // Once set up, the password goes only to the machine set up before: a changed host key
+        // is refused here as in suspend, until the setup is reset (D51 addendum).
+        let (mut session, seen) = if server.host_key.is_some() {
+            connect_trusted(&server).await?
+        } else {
+            connect(&server).await?
+        };
         login_with_password(&mut session, &server, password).await?;
         let (status, errors) = exec(&session, &install_command(&line)).await?;
         let _ = session.disconnect(Disconnect::ByApplication, "", "").await;
