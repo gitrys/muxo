@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, events, type JobsSnapshot_Serialize, type ToolPackage } from "@/bindings";
 import { inTurn, refusalOf, type Outcome } from "@/lib/backend";
+import { followState } from "@/lib/follow-state";
 import { showToast } from "@/lib/toasts";
 
 const NOT_SENT = "The request could not be sent";
@@ -18,39 +19,15 @@ export function useJobs() {
   const [toolError, setToolError] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-
-    events.jobsChanged
-      .listen((event) => {
-        if (active) setSnapshot(event.payload);
-      })
-      .then((stop) => {
-        if (active) unlisten = stop;
-        else stop();
-      })
-      .catch((e: unknown) => {
-        if (active) setError(`Job updates from the backend are not received: ${String(e)}`);
-      });
-
-    commands
-      .jobsSnapshot()
-      .then((result) => {
-        if (!active) return;
-        if (result.status === "ok") setSnapshot(result.data);
-        else setError(result.error.message);
-      })
-      .catch((e: unknown) => {
-        // Rejects outside the Tauri window (e.g. plain `npm run dev` in a browser).
-        if (active) setError(`The jobs could not be loaded: ${String(e)}`);
-      });
-
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, []);
+  useEffect(
+    () =>
+      followState((handler) => events.jobsChanged.listen(handler), () => commands.jobsSnapshot(), setSnapshot, {
+        report: setError,
+        notHeard: "Job updates from the backend are not received",
+        notLoaded: "The jobs could not be loaded",
+      }),
+    [],
+  );
 
   // The new state arrives with JobsChanged; here only a refusal needs to be shown.
   const sendTool = useCallback(async (call: () => Promise<Outcome<unknown>>) => {

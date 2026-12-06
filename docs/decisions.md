@@ -2851,4 +2851,9 @@ Anhören in der App: e2e-Eintrag.
 - **Getrennte Zustände dort, wo sie gelesen werden:** `toolError` (Installation und Update, Tools-Panel) und `retryError` (Retry mehrerer Jobs, Untertitel-Tab, D117) statt eines gemeinsamen `actionError`.
 - Die Meldung baut `refusalOf` (`src/lib/backend.ts`) wie `unwrap`: die des Backends, oder „The request could not be sent: …“, wenn der Aufruf es nicht erreicht.
 
-**Tests:** `refusalOf` in `backend.test.ts`. Wo die Meldung erscheint, ist reine Oberfläche ohne Komponenten-Tests (ta09 B4) und steht in `docs/e2e-pending.md`.
+**Entscheidung (Startstand):**
+- `useLibrary` und `useJobs` übernahmen die erste Antwort (`librarySnapshot`, `jobsSnapshot`) immer, auch wenn vorher schon ein Event mit neuerem Stand kam (ta01 B6 = ta06 B1). Dann zeigte das Fenster den älteren Stand bis zum nächsten Event. `useWork`, `usePower` und `useServers` verwarfen die Antwort in diesem Fall schon (`heard`).
+- `followState` (`src/lib/follow-state.ts`) macht das für beide Hooks gleich: anmelden, Snapshot abfragen, eine Antwort nach einem Event verwerfen; die Rückgabe meldet ab. `useWork`, `usePower` und `useServers` bleiben, wie sie sind: Sie funktionieren, ein Umbau brächte nichts.
+- `[HYPOTHESIS]` Ob Tauri ein Event wirklich vor der Antwort zustellt, ist nicht beobachtet; der Schutz kostet nichts.
+
+**Tests:** `refusalOf` in `backend.test.ts`. Wo die Meldung erscheint, ist reine Oberfläche ohne Komponenten-Tests (ta09 B4) und steht in `docs/e2e-pending.md`. `follow-state.test.ts`: ein Event vor der Antwort bleibt (schlägt ohne `heard` fehl), ohne Event gilt die Antwort, Fehler werden gemeldet, nach dem Abmelden kommt nichts mehr an.

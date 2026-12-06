@@ -17,6 +17,7 @@ import { mergeAdded } from "@/lib/season-subtitles";
 import { describeStepped, type HistoryAction } from "@/lib/history";
 import { describeApplied } from "@/lib/same-tracks";
 import { inTurn } from "@/lib/backend";
+import { followState } from "@/lib/follow-state";
 import type { SubtitleRef } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 import { type NoHiPlan, type NoHiRefusal, noHiText } from "@/lib/bulk-tracks";
@@ -108,39 +109,15 @@ export function useLibrary() {
 
   const apply = useCallback((next: LibrarySnapshot_Serialize) => setSnapshot(next), []);
 
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-
-    events.libraryChanged
-      .listen((event) => {
-        if (active) apply(event.payload);
-      })
-      .then((stop) => {
-        if (active) unlisten = stop;
-        else stop();
-      })
-      .catch((e: unknown) => {
-        if (active) setError(`Updates from the backend are not received: ${String(e)}`);
-      });
-
-    commands
-      .librarySnapshot()
-      .then((result) => {
-        if (!active) return;
-        if (result.status === "ok") apply(result.data);
-        else setError(result.error.message);
-      })
-      .catch((e: unknown) => {
-        // Rejects outside the Tauri window (e.g. plain `npm run dev` in a browser).
-        if (active) setError(`Backend not reachable: ${String(e)}`);
-      });
-
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [apply]);
+  useEffect(
+    () =>
+      followState((handler) => events.libraryChanged.listen(handler), () => commands.librarySnapshot(), apply, {
+        report: setError,
+        notHeard: "Updates from the backend are not received",
+        notLoaded: "Backend not reachable",
+      }),
+    [apply],
+  );
 
   /** Adds files and folders: from the dialogs and from drag and drop. */
   /** Resolves to the first file taken into the list, for the window to show (ta_01); else null. */
