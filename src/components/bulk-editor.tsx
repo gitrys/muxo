@@ -361,7 +361,11 @@ function BulkRowView({
   const Icon = state === "kept" ? Check : state === "removed" ? X : Minus;
   const action = state === "removed" ? "Keep" : "Remove";
   const keepLabel = row.fixed ? `${title} is not changed here` : `${action} ${title} in every episode that has it`;
-  const detail = [row.codecs.join(", "), row.names.slice(0, 2).map((n) => `“${n}”`).join(", ")]
+  const detail = [
+    row.codecs.join(", "),
+    row.frameRates.join(", "),
+    row.names.slice(0, 2).map((n) => `“${n}”`).join(", "),
+  ]
     .filter((part) => part !== "")
     .join(" · ");
   const removed = row.tracks - row.kept;

@@ -2748,4 +2748,6 @@ Anhören in der App: e2e-Eintrag.
 
 **Tests:** `mkvmerge::tests` (Wert für 23.976, fehlend, 0, zu groß, Audiospur; gespeicherte Spur ohne Feld lädt), `core/tests/library.rs` `a_list_analysed_before_frame_rates_is_read_once_more_and_keeps_the_changes` (echte Fixture mit 25 fps: 40000000; Datenbank auf v7 zurückgesetzt → wird neu analysiert, Änderung von Hand bleibt), `frame-rate.test.ts` (Formatierung). Anzeige in der laufenden App: e2e-Eintrag.
 
+**Nachtrag (Bulk-Editor, Wunsch des Nutzers):** Die Unterzeile einer Videozeile im Bulk-Editor zeigt die Bildrate nach dem Codec („H.265 · 23.976 fps“), in Matrix und Compact. Haben die Folgen verschiedene Raten, stehen alle da, zuerst gesehene zuerst („23.976 fps, 25 fps“); Folgen ohne Rate zählen nicht mit. Die Rate wird in `bulkTracks` formatiert (`BulkTrack.frameRate`, `BulkRow.frameRates`). Tests: `bulk-tracks.test.ts`.
+
 ---

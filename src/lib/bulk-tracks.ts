@@ -17,6 +17,7 @@ import type {
   Track_Serialize,
 } from "@/bindings";
 import { seasonLabel } from "@/lib/file-groups";
+import { formatFrameRate } from "@/lib/frame-rate";
 import { type ShownGroup, groupSeasons } from "@/lib/group-view";
 
 type File = LibraryFile_Serialize;
@@ -49,6 +50,8 @@ export type BulkTrack = {
   language: string | null;
   sort: BulkSort;
   codec: string;
+  /** Video tracks: the frame rate, e.g. "23.976 fps" (D163); `null` when unknown. */
+  frameRate: string | null;
   name: string | null;
   keep: boolean;
   /** Kept or removed by the user, not by a rule. */
@@ -108,8 +111,9 @@ export type BulkRow = {
   kind: TrackKind;
   language: string | null;
   sort: BulkSort;
-  /** Its codecs and names across the episodes, first seen first. */
+  /** Its codecs, frame rates (video, D163) and names across the episodes, first seen first. */
   codecs: string[];
+  frameRates: string[];
   names: string[];
   /** Video and other tracks: kept or removed and their flags are not changed here. */
   fixed: boolean;
@@ -150,7 +154,7 @@ export function bulkTracksOf(file: File): BulkTrack[] | null {
 
 /** Each track with its proposal, in the file's order; a track without one is left out. */
 export function bulkTracks(
-  tracks: readonly Pick<Track_Serialize, "id" | "kind" | "name">[],
+  tracks: readonly (Pick<Track_Serialize, "id" | "kind" | "name"> & Partial<Pick<Track_Serialize, "frameDurationNs">>)[],
   proposals: readonly TrackProposal_Serialize[],
 ): BulkTrack[] {
   const byId = new Map(proposals.map((p) => [p.id, p]));
@@ -170,6 +174,7 @@ export function bulkTracks(
         language: proposal.language.value,
         sort,
         codec: proposal.codec,
+        frameRate: formatFrameRate(track.frameDurationNs),
         name: track.name,
         keep: proposal.keep,
         manual: proposal.keepManual,
@@ -266,6 +271,7 @@ export function bulkView(
       language: track.language,
       sort: track.sort,
       codecs: [...new Set(list.map((m) => m.track.codec))],
+      frameRates: [...new Set(list.map((m) => m.track.frameRate).filter((r): r is string => r !== null))],
       names: [...new Set(list.map((m) => m.track.name).filter((n): n is string => n !== null && n !== ""))],
       fixed,
       opens: track.kind !== "other",

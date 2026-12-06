@@ -45,7 +45,7 @@ function track(id: number, kind: BulkTrack["kind"], language: string | null, res
     original: { on: false, manual: false },
     enabled: { on: true, manual: false },
   };
-  return { id, kind, language, sort, codec: "X", name: null, keep: true, manual: false, flags, ...rest };
+  return { id, kind, language, sort, codec: "X", frameRate: null, name: null, keep: true, manual: false, flags, ...rest };
 }
 
 const VIDEO = track(0, "video", null, { codec: "HEVC" });
@@ -126,6 +126,18 @@ describe("bulkView", () => {
     expect(sdh.tracks).toBe(4);
     expect(sdh.names).toEqual(["English SDH", "SDH 2"]);
     expect(sdh.codecs).toEqual(["PGS"]);
+    expect(sdh.frameRates).toEqual([]);
+  });
+
+  it("lists the frame rates of a video row across the episodes, first seen first (D163)", () => {
+    const rated = (rate: string | null) => track(0, "video", null, { codec: "HEVC", frameRate: rate });
+    const tracks: Record<string, BulkTrack[] | null> = {
+      "/tv/Show S09E01.mkv": [rated("23.976 fps")],
+      "/tv/Show S09E02.mkv": [rated(null)],
+      "/tv/Show S09E04.mkv": [rated("25 fps")],
+    };
+    const view = bulkView(bulkColumns(group("season:show:9")), (file) => tracks[file.path] ?? null);
+    expect(row(view, "Video · UND").frameRates).toEqual(["23.976 fps", "25 fps"]);
   });
 
   it("counts the episodes of each season in the series view", () => {
@@ -434,6 +446,7 @@ describe("bulkTracks", () => {
         { id: 2, kind: "subtitles", name: null },
         { id: 3, kind: "subtitles", name: null },
         { id: 4, kind: "audio", name: null },
+        { id: 5, kind: "video", name: null, frameDurationNs: 41_708_333 },
       ],
       [
         proposal(1, { commentary: same(true), default: { ...same(true), manual: true }, enabled: same(false) }),
@@ -444,13 +457,16 @@ describe("bulkTracks", () => {
           language: { value: "de", inFile: "en-GB", reason: null, source: null, manual: true },
         }),
         proposal(3),
+        proposal(5),
       ],
     );
-    expect(tracks.map((t) => [t.id, t.language, t.sort, t.keep, t.manual])).toEqual([
-      [1, "en", "commentary", true, false],
+    expect(tracks.map((t) => [t.id, t.language, t.sort, t.keep, t.manual, t.frameRate])).toEqual([
+      [1, "en", "commentary", true, false, null],
       // The user set German: the track stands in the German row (D157), not with its file's en-GB.
-      [2, "de", "sdh", false, true],
-      [3, "en", "full", true, false],
+      [2, "de", "sdh", false, true, null],
+      [3, "en", "full", true, false, null],
+      // The frame rate of a video track, formatted (D163).
+      [5, "en", null, true, false, "23.976 fps"],
     ]);
     expect(tracks[0].flags).toEqual({
       default: { on: true, manual: true },
