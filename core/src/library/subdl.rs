@@ -5,7 +5,8 @@ use super::*;
 use crate::proposal::Proposal;
 use crate::rules::{LanguageRef, SubtitleKind, SubtitleSlot};
 use crate::subdl::{
-    MissingLanguage, Reference, SubdlFile, SubdlQuery, SubdlType, SubtitleLanguage, subdl_code,
+    ListedEpisode, MissingLanguage, Reference, SeasonReference, SubdlFile, SubdlQuery, SubdlType,
+    SubtitleLanguage, subdl_code,
 };
 use crate::tmdb::{TmdbMatch, TmdbType};
 
@@ -27,6 +28,53 @@ impl Library {
         Ok(Reference {
             file_name: file.name.clone(),
             name_query: name_query(file, Vec::new()),
+            tmdb_id: tmdb_match(file).map(|m| m.id),
+        })
+    }
+
+    /// The listed episodes `paths` of one season as reference of a search for it (P7a). Files
+    /// without an episode number are left out; files of another show or season are refused.
+    pub fn subdl_season_reference(&self, paths: &[String]) -> Result<SeasonReference, AppError> {
+        let mut first: Option<&LibraryFile> = None;
+        let mut episodes = Vec::new();
+        for path in paths {
+            let file = self.files.iter().find(|f| &f.path == path).ok_or_else(|| {
+                AppError::InvalidState(format!("{path} is not in the file list."))
+            })?;
+            let series = file.series.as_ref().ok_or_else(|| {
+                AppError::InvalidInput(format!("{} is no episode of a series.", file.name))
+            })?;
+            match first.and_then(|f| f.series.as_ref()) {
+                Some(seen) if seen.key != series.key || seen.season != series.season => {
+                    return Err(AppError::InvalidInput(
+                        "These files are not one season of one show.".to_owned(),
+                    ));
+                }
+                Some(_) => {}
+                None => first = Some(file),
+            }
+            if let Some(episode) = series.episode {
+                episodes.push(ListedEpisode {
+                    path: file.path.clone(),
+                    file_name: file.name.clone(),
+                    episode,
+                    last_episode: series.last_episode,
+                });
+            }
+        }
+        let (Some(file), Some(series)) = (first, first.and_then(|f| f.series.as_ref())) else {
+            return Err(AppError::InvalidInput(
+                "Choose the episodes of a season.".to_owned(),
+            ));
+        };
+        episodes.sort_by_key(|e| e.episode);
+        Ok(SeasonReference {
+            season: series.season,
+            episodes,
+            name_query: SubdlQuery {
+                episode: None,
+                ..name_query(file, Vec::new())
+            },
             tmdb_id: tmdb_match(file).map(|m| m.id),
         })
     }

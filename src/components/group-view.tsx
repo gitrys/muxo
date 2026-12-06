@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Captions, ChevronDown, ChevronRight, Layers, List, Shuffle } from "lucide-react";
+import { Captions, ChevronDown, ChevronRight, Layers, List, Search, Shuffle } from "lucide-react";
 import type { LibraryFile_Serialize, TrackEdit_Deserialize } from "@/bindings";
 import { BulkEditor } from "@/components/bulk-editor";
 import { FileDetails, type FileDetailsProps } from "@/components/file-details";
@@ -39,6 +39,7 @@ export function GroupView({
   details,
   onOpenGroup,
   onAddSubtitles,
+  onSearchOnline,
   onQuickEdit,
   bulk,
   onBulkChange,
@@ -53,6 +54,8 @@ export function GroupView({
   onOpenGroup: (id: string) => void;
   /** Subtitle files for the episodes of a season, through the dialog of D60. */
   onAddSubtitles: (seasonId: string) => void;
+  /** One SubDL search for the whole season, in the Online subtitles tab (D169). */
+  onSearchOnline: (seasonId: string) => void;
   onQuickEdit: (paths: string[]) => void;
   /** The bulk editor instead of the episodes (D128); kept by the window across groups. */
   bulk: boolean;
@@ -118,6 +121,18 @@ export function GroupView({
               <Button size="sm" variant="outline" className="shrink-0" onClick={() => onAddSubtitles(group.season.id)}>
                 <Captions aria-hidden />
                 Add subtitles…
+              </Button>
+            )}
+            {group.kind === "season" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                title="Search SubDL for subtitles of all episodes of this season"
+                onClick={() => onSearchOnline(group.season.id)}
+              >
+                <Search aria-hidden />
+                Search online
               </Button>
             )}
             {/* Which view is on, always in sight (D128 addendum): the style guide's segment switch. */}

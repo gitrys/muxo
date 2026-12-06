@@ -2865,3 +2865,17 @@ Anhören in der App: e2e-Eintrag.
 - `[HYPOTHESIS]` Ob Tauri ein Event wirklich vor der Antwort zustellt, ist nicht beobachtet; der Schutz kostet nichts.
 
 **Tests:** `refusalOf` in `backend.test.ts`. Wo die Meldung erscheint, ist reine Oberfläche ohne Komponenten-Tests (ta09 B4) und steht in `docs/e2e-pending.md`. `follow-state.test.ts`: ein Event vor der Antwort bleibt (schlägt ohne `heard` fehl), ohne Event gilt die Antwort, Fehler werden gemeldet, nach dem Abmelden kommt nichts mehr an.
+
+## D169 – Eine Staffel online suchen (UI-Audit 2026-12-06, P7a)
+
+*2026-12-06*
+
+**Kontext:** Online subtitles suchte nur für eine Datei oder einen Titel (D71). Für eine Staffel hieß das eine Suche je Folge, jede mit einer Anfrage aus dem Tageskontingent. `[VERIFIED]` am 2026-12-06 durch eine Suche des Nutzers („Gangs of London“, Series, Season 01, Episode leer): SubDL gibt dann Einzelfolgen (S01E01–E09) und Staffelpakete („Season 1“) zusammen zurück.
+
+**Entscheidung:**
+- **Eine Suche je Staffel:** `subdl_search_season(query, paths, refresh)`. Die Pfade müssen gelistete Folgen genau einer Staffel einer Serie sein (`subdl_season_reference`); Folgen ohne Folgennummer zählen nicht. Die Suche ist die der ersten Folge ohne Folgennummer, mit den Sprachen der Regeln aller Folgen (`seasonSearch`). Findet die TMDB-ID nichts, sucht sie wie bei einer Datei nach dem Namen, ebenfalls ohne Folge (`search_with`, gemeinsam mit `search_for`).
+- **Abdeckung und Passung je Treffer vom Backend:** `covers` nennt die gelisteten Folgen, die ein Treffer abdeckt: eine Einzelfolge (auch eine Datei mit zwei Folgen, E03–E04), einen Bereich (`episode_from`–`episode_end`) oder ein Paket (`full_season`, oder Staffel ohne Folge); eine andere Staffel oder ein Treffer ohne Staffel deckt nichts ab. `fits_paths` sind die davon, deren Dateiname der Release-Name ist; `fits` ist gesetzt, wenn eine passt. Bei einer Suche für eine Datei bleiben beide leer.
+- **Oberfläche:** In Main „Search subtitles online for this season“ im Menü des Staffelkopfs und „Search online“ in der Staffelansicht. Im Online-Reiter wählt ein Klick auf die Staffelzeile die Staffel und sucht (der Pfeil klappt weiter nur). Die Spalte „Episode“ zeigt zusätzlich „N listed“ bzw. „not listed“, der Filter heißt „Fits an episode“, „Same release“ in den Details nennt die passende Folge.
+- **Übernehmen nur für eine Folge:** „Add to file“ und „Export…“ gehen an die eine gelistete Folge, die ein Treffer abdeckt. Deckt er keine oder mehrere ab, sind die Knöpfe gesperrt, der Grund steht im Tooltip und in den Details („It covers N listed episodes: choose one episode on the left to add it“). Ein Paket auf alle Folgen zu verteilen, folgt mit P7b.
+
+**Tests:** `core/tests/subdl.rs`: `a_season_search_says_which_listed_episodes_each_result_covers_and_fits` (Einzelfolge, Bereich, Paket, „Season 1“ ohne Folge, Datei mit zwei Folgen, andere Staffel, ohne Staffel; Passung je Folge; Suche nach Namen ohne Folge, kein Dateiname in der Anfrage) und `a_season_reference_takes_listed_episodes_of_one_season` (Film, gemischte Auswahl, nicht gelistet). `subdl.test.ts`: Startsuche der Staffel, Ziel-Datei und Sperrgrund je Treffer, Spalten. Wie es in der laufenden App aussieht, steht in `docs/e2e-pending.md`.

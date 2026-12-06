@@ -11,12 +11,15 @@ import {
   missingTitle,
   parseSearchText,
   queryOf,
+  coverText,
   downloadBlocked,
   initialFlags,
   quotaLevel,
   quotaText,
   resultColumns,
   savedText,
+  seasonSearch,
+  targetFile,
   titleLine,
 } from "./subdl";
 
@@ -31,6 +34,7 @@ describe("results table (D73)", () => {
     expect(resultColumns([group([subtitle()])], false)).toEqual({
       fit: false,
       episode: false,
+      listed: false,
       fps: false,
       note: false,
       actions: false,
@@ -39,7 +43,7 @@ describe("results table (D73)", () => {
       [group([subtitle({ season: 1, episode: 2 })]), group([subtitle({ fps: "23.976", comment: "Synced" })])],
       true,
     );
-    expect(columns).toEqual({ fit: true, episode: true, fps: true, note: true, actions: true });
+    expect(columns).toEqual({ fit: true, episode: true, listed: false, fps: true, note: true, actions: true });
   });
 
   it("takes a blank note for no note", () => {
@@ -82,6 +86,8 @@ function subtitle(over: Partial<SubdlSubtitle_Serialize> = {}): SubdlSubtitle_Se
     hints: { forced: null, hearingImpaired: null, noHi: null },
     suggested: { forced: false, hearingImpaired: false },
     fits: false,
+    covers: [],
+    fitsPaths: [],
     ...over,
   };
 }
@@ -214,6 +220,60 @@ describe("download (D72)", () => {
   it("says why it cannot start", () => {
     expect(downloadBlocked(null, false)).toMatch(/API key/);
     expect(downloadBlocked(null, true)).toMatch(/Choose the file/);
+  });
+
+  describe("in a search for a season (D169)", () => {
+    const episode = (n: number): SubdlFile_Serialize => ({
+      path: `/tv/S01E0${n}.mkv`,
+      name: `Show.S01E0${n}.mkv`,
+      label: `Show · S01E0${n}`,
+      query: {
+        title: null,
+        sdId: null,
+        tmdbId: 1399,
+        imdbId: null,
+        type: "tv",
+        year: null,
+        season: 1,
+        episode: n,
+        languages: n === 1 ? ["DE"] : ["DE", "EN"],
+      },
+      searchText: "tmdb:1399",
+      tmdbLabel: null,
+      subtitleLanguages: [],
+      missing: [],
+    });
+    const files = new Map([1, 2].map((n) => [episode(n).path, episode(n)]));
+
+    it("searches the whole season with the languages of all its episodes", () => {
+      const search = seasonSearch([episode(1), episode(2)]);
+      expect(search?.form).toEqual({ text: "tmdb:1399", type: "tv", year: "", season: "1", episode: "" });
+      expect(search?.query).toMatchObject({ tmdbId: 1399, season: 1, episode: null, languages: ["DE", "EN"] });
+      expect(seasonSearch([])).toBeNull();
+    });
+
+    it("adds a result to the one listed episode it covers, and says why not otherwise", () => {
+      const one = subtitle({ covers: ["/tv/S01E02.mkv"] });
+      const pack = subtitle({ covers: ["/tv/S01E01.mkv", "/tv/S01E02.mkv"] });
+      const none = subtitle();
+      expect(targetFile(one, null, true, files)?.name).toBe("Show.S01E02.mkv");
+      expect(targetFile(pack, null, true, files)).toBeNull();
+      expect(targetFile(one, episode(1), false, files)?.name).toBe("Show.S01E01.mkv");
+      expect(downloadBlocked(targetFile(one, null, true, files), true, one.covers)).toBeNull();
+      expect(downloadBlocked(null, true, pack.covers)).toMatch(/covers 2 listed episodes/);
+      expect(downloadBlocked(null, true, none.covers)).toMatch(/none of the listed episodes/);
+      expect(downloadBlocked(null, false, pack.covers)).toMatch(/API key/);
+      expect([coverText(one), coverText(pack), coverText(none)]).toEqual(["1 listed", "2 listed", "not listed"]);
+    });
+
+    it("shows Fit, Episode and the buttons", () => {
+      expect(resultColumns([{ code: "EN", name: "English", subtitles: [subtitle()] }], false, true)).toMatchObject({
+        fit: true,
+        episode: true,
+        listed: true,
+        actions: true,
+      });
+    });
   });
 
   it("tells what was saved and what the archive's name changed", () => {

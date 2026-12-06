@@ -5,7 +5,7 @@ import {
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
-import { downloadBlocked, hintSourceText, savedText } from "@/lib/subdl";
+import { hintSourceText, savedText } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
 const SECTION_LABEL = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
@@ -49,22 +49,22 @@ function Flag({
  * Downloading the chosen result (D72): forced and HI (suggested by the hints), "Add to file" or
  * "Export…" (D96). The state lives in the tab (D73), so the row buttons share it. With several
  * subtitles in the archive and none fitting the file's episode the user picks one here.
- * `file`: the listed file the search was for.
+ * `file`: the listed file it goes to (the searched file, or the episode of a season, D169);
+ * `blocked`: why it cannot be downloaded, or `null` (`downloadBlocked`).
  */
 export function SubtitleDownload({
   subtitle,
   file,
-  hasKey,
+  blocked,
   downloads,
 }: {
   subtitle: SubdlSubtitle;
   file: SubdlFile | null;
-  hasKey: boolean;
+  blocked: string | null;
   downloads: SubdlDownloads;
 }) {
   const phase = downloads.phaseOf(subtitle.url);
   const flags = downloads.flagsOf(subtitle);
-  const blocked = downloadBlocked(file, hasKey);
   const working = phase.kind === "working";
   const hints = subtitle.hints;
 

@@ -4084,6 +4084,27 @@ async fn subdl_search(
     .map_err(|e| AppError::Internal(format!("The SubDL search failed: {e}.")))?
 }
 
+/// Searches SubDL for the listed episodes `paths` of one season (P7a), from the cache unless
+/// `refresh`: each result says which of them it covers and fits. Their paths and names never go
+/// to SubDL.
+#[tauri::command]
+#[specta::specta]
+async fn subdl_search_season(
+    library: State<'_, SharedLibrary>,
+    subdl: State<'_, SharedSubdl>,
+    query: SubdlQuery,
+    paths: Vec<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let season = library::lock(&library).subdl_season_reference(&paths)?;
+    let client = Arc::clone(&subdl);
+    tauri::async_runtime::spawn_blocking(move || {
+        client.search_for_season(&query, &season, refresh, tmdb::now_ms())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("The SubDL search failed: {e}.")))?
+}
+
 /// Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in
 /// it, with the one to take without asking for the listed file `path` (D72).
 #[tauri::command]
@@ -5191,6 +5212,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_subdl_key,
             subdl_files,
             subdl_search,
+            subdl_search_season,
             subdl_download,
             subdl_export_place,
             subdl_take,

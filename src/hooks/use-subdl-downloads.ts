@@ -42,9 +42,15 @@ const NONE: Record<string, Entry> = {};
  * its file; a new scope starts afresh. Each scope keeps its own entries, so a late answer for an
  * older search lands there and never touches the shown one (only searches with a download or a
  * changed switch leave an entry, a few bytes each).
+ * `fileOf`: the listed file a result goes to, or `null` (the searched file; in a search for a
+ * season the one episode the result covers, D169).
  * `onDownloaded`: an archive came from SubDL (one of the daily downloads).
  */
-export function useSubdlDownloads(scope: string, file: SubdlFile | null, onDownloaded: () => void) {
+export function useSubdlDownloads(
+  scope: string,
+  fileOf: (subtitle: SubdlSubtitle) => SubdlFile | null,
+  onDownloaded: () => void,
+) {
   const [state, setState] = useState<State>({});
   const entries = state[scope] ?? NONE;
 
@@ -71,8 +77,8 @@ export function useSubdlDownloads(scope: string, file: SubdlFile | null, onDownl
    * needs no place, only Muxo's copy stays.
    */
   const take = async (subtitle: SubdlSubtitle, mode: TakeMode, entry: string): Promise<DownloadPhase["kind"]> => {
-    if (file === null) return "idle";
-    const target = file;
+    const target = fileOf(subtitle);
+    if (target === null) return "idle";
     const at = scope;
     const flags = flagsOf(subtitle);
     const request = {
@@ -130,8 +136,8 @@ export function useSubdlDownloads(scope: string, file: SubdlFile | null, onDownl
    * file's episode, the user chooses ("choose"). Nothing starts while this result is busy.
    */
   const run = async (subtitle: SubdlSubtitle, mode: TakeMode): Promise<DownloadPhase["kind"]> => {
-    if (file === null || phaseOf(subtitle.url).kind === "working") return "idle";
-    const target = file;
+    const target = fileOf(subtitle);
+    if (target === null || phaseOf(subtitle.url).kind === "working") return "idle";
     const at = scope;
     setPhase(at, subtitle.url, { kind: "working", mode });
     try {

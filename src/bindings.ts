@@ -493,6 +493,12 @@ export const commands = {
 	 */
 	subdlSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subdl_search", { query, path, refresh }, options)),
 	/**
+	 *  Searches SubDL for the listed episodes `paths` of one season (P7a), from the cache unless
+	 *  `refresh`: each result says which of them it covers and fits. Their paths and names never go
+	 *  to SubDL.
+	 */
+	subdlSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subdl_search_season", { query, paths, refresh }, options)),
+	/**
 	 *  Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in
 	 *  it, with the one to take without asking for the listed file `path` (D72).
 	 */
@@ -4016,6 +4022,13 @@ export type SubdlSubtitle_Deserialize = {
 	 *  download starts with; set by [`present`].
 	 */
 	suggested?: SuggestedFlags,
+	/**
+	 *  A search for a season: the listed episodes it covers, by path, in episode order; set by
+	 *  [`mark_episodes`], empty for a search for one file.
+	 */
+	covers?: string[],
+	/**  Of those, the ones whose file name it was made for. */
+	fitsPaths?: string[],
 };
 
 /**  One subtitle of a search. */
@@ -4050,6 +4063,13 @@ export type SubdlSubtitle_Serialize = {
 	 *  download starts with; set by [`present`].
 	 */
 	suggested: SuggestedFlags,
+	/**
+	 *  A search for a season: the listed episodes it covers, by path, in episode order; set by
+	 *  [`mark_episodes`], empty for a search for one file.
+	 */
+	covers: string[],
+	/**  Of those, the ones whose file name it was made for. */
+	fitsPaths: string[],
 };
 
 /**  A film or show SubDL matched; the subtitles of a search belong to the first one. */

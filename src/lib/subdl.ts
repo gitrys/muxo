@@ -41,6 +41,21 @@ export function formOf(file: SubdlFile): SearchForm {
   };
 }
 
+/**
+ * The search for a season (D169): the one of its first listed episode without the episode, with
+ * the languages the rules want for any of them; `null` without episodes.
+ */
+export function seasonSearch(episodes: readonly SubdlFile[]): { form: SearchForm; query: SubdlQuery } | null {
+  if (episodes.length === 0) return null;
+  const first = episodes[0];
+  const languages: string[] = [];
+  for (const episode of episodes) for (const code of episode.query.languages) if (!languages.includes(code)) languages.push(code);
+  return {
+    form: { ...formOf(first), episode: "" },
+    query: { ...first.query, episode: null, languages: languages.slice(0, MAX_LANGUAGES) },
+  };
+}
+
 export type SearchText = { tmdbId: number } | { imdbId: string } | { title: string };
 
 /** "tmdb:257211" searches by TMDB id, "tt2361509" by IMDb id, anything else by name. */
@@ -179,11 +194,41 @@ export function initialFlags(subtitle: SubdlSubtitle): { forced: boolean; hearin
   return { ...subtitle.suggested };
 }
 
-/** Why a download cannot start, or `null`. */
-export function downloadBlocked(file: SubdlFile | null, hasKey: boolean): string | null {
+/**
+ * Why a download cannot start, or `null`. `covers`: in a search for a season, the listed episodes
+ * the result covers (D169); it goes to one episode only, so a pack for several waits.
+ */
+export function downloadBlocked(
+  file: SubdlFile | null,
+  hasKey: boolean,
+  covers: readonly string[] | null = null,
+): string | null {
   if (!hasKey) return "Add your SubDL API key in Settings first";
+  if (covers !== null && covers.length === 0) return "It is for none of the listed episodes";
+  if (covers !== null && covers.length > 1) {
+    return `It covers ${covers.length} listed episodes: choose one episode on the left to add it`;
+  }
   if (file === null) return "Choose the file on the left the subtitle is for";
   return null;
+}
+
+/**
+ * The listed file a result is downloaded for: the file searched for, or in a search for a season
+ * the one listed episode it covers (D169).
+ */
+export function targetFile(
+  subtitle: SubdlSubtitle,
+  searched: SubdlFile | null,
+  season: boolean,
+  files: ReadonlyMap<string, SubdlFile>,
+): SubdlFile | null {
+  if (!season) return searched;
+  return subtitle.covers.length === 1 ? (files.get(subtitle.covers[0]) ?? null) : null;
+}
+
+/** In a search for a season: "3 listed", or "not listed" for a result for none of them (D169). */
+export function coverText(subtitle: SubdlSubtitle): string {
+  return subtitle.covers.length === 0 ? "not listed" : `${subtitle.covers.length} listed`;
 }
 
 /** "Added Film.de.srt to Film.mkv." / "Saved Film.de.srt.", with what the archive's name changed. */
@@ -222,28 +267,32 @@ export function quotaText(account: SubdlAccount): { text: string; warn: boolean 
 // --- Results table (D73) ------------------------------------------------------------------
 
 export interface ResultColumns {
-  /** "Same release": only when the search was for a listed file. */
+  /** "Same release": only when the search was for a listed file or season. */
   fit: boolean;
   episode: boolean;
+  /** A search for a season: the Episode column also says how many listed episodes a result covers. */
+  listed: boolean;
   fps: boolean;
   /** The uploader's note. */
   note: boolean;
-  /** Row download buttons: only when the search was for a listed file. */
+  /** Row download buttons: only when the search was for a listed file or season. */
   actions: boolean;
 }
 
 /**
  * The optional columns from *all* results of a search, so a filter never moves a column:
- * Episode, FPS and Note only when a result has a value, Fit and the buttons only with a file.
+ * Episode, FPS and Note only when a result has a value, Fit and the buttons only with a file or
+ * season. A search for a season always shows Episode, with what each result covers (D169).
  */
-export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean): ResultColumns {
+export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean, season = false): ResultColumns {
   const all = groups.flatMap((g) => g.subtitles);
   return {
-    fit: withFile,
-    episode: all.some((s) => episodeLabel(s) !== null),
+    fit: withFile || season,
+    episode: season || all.some((s) => episodeLabel(s) !== null),
+    listed: season,
     fps: all.some((s) => Boolean(s.fps)),
     note: all.some((s) => Boolean(s.comment?.trim())),
-    actions: withFile,
+    actions: withFile || season,
   };
 }
 

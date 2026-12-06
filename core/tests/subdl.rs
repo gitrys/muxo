@@ -17,8 +17,8 @@ use muxo_core::library::{self, Library};
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
 use muxo_core::subdl::download::{self, TakeMode, TakeRequest};
 use muxo_core::subdl::{
-    CACHE_MAX_AGE_MS, Reference, Subdl, SubdlQuery, SubdlTransport, SubdlType, parse_account,
-    parse_search,
+    CACHE_MAX_AGE_MS, ListedEpisode, Reference, SeasonReference, Subdl, SubdlQuery, SubdlTransport,
+    SubdlType, parse_account, parse_search,
 };
 use muxo_core::tmdb::{ApiKey, Target, TmdbFound, TmdbMatch, TmdbType};
 use muxo_core::{AppError, mkvmerge, platform};
@@ -527,6 +527,114 @@ fn an_id_without_results_searches_the_name_once() {
     assert_eq!(fake.calls().len(), 3);
 }
 
+fn listed_episode(episode: u32, last: Option<u32>) -> ListedEpisode {
+    ListedEpisode {
+        path: format!("/tv/Show.S01E{episode:02}.mkv"),
+        file_name: format!("Show.S01E{episode:02}.1080p.WEB.x264-GRP.mkv"),
+        episode,
+        last_episode: last,
+    }
+}
+
+/// P7a: one search for a season (SubDL gives single episodes and season packs, seen 2026-12-06
+/// with "Gangs of London" S01); each result says which listed episodes it covers and fits, and the
+/// search by name stands in when the show's TMDB id finds nothing.
+#[test]
+fn a_season_search_says_which_listed_episodes_each_result_covers_and_fits() {
+    let dir = TempDir::new("subdl-season");
+    let (subdl, fake) = client(&dir, Some(KEY));
+    let season = SeasonReference {
+        season: 1,
+        episodes: vec![
+            listed_episode(1, None),
+            listed_episode(2, None),
+            listed_episode(3, Some(4)),
+        ],
+        name_query: SubdlQuery {
+            title: Some("Show".to_owned()),
+            kind: Some(SubdlType::Tv),
+            season: Some(1),
+            ..SubdlQuery::default()
+        },
+        tmdb_id: Some(42),
+    };
+    let by_id = SubdlQuery {
+        tmdb_id: Some(42),
+        kind: Some(SubdlType::Tv),
+        season: Some(1),
+        languages: vec!["EN".to_owned()],
+        ..SubdlQuery::default()
+    };
+    let sub = |url: &str, release: &str, extra: serde_json::Value| {
+        let mut value =
+            json!({ "url": url, "release_name": release, "language": "EN", "lang": "english" });
+        for (k, v) in extra.as_object().unwrap() {
+            value[k] = v.clone();
+        }
+        value
+    };
+    fake.answer(
+        200,
+        json!({ "status": false, "error": "Can't find subtitles" }),
+    );
+    fake.answer(
+        200,
+        json!({ "status": true, "results": [], "totalPages": 1, "subtitles": [
+            sub("/s/e02.zip", "Show.S01E02.1080p.WEB.x264-GRP", json!({ "season": 1, "episode": 2 })),
+            sub("/s/e05.zip", "Show.S01E05.1080p.WEB.x264-GRP", json!({ "season": 1, "episode": 5 })),
+            sub("/s/range.zip", "Show.S01E01-E02", json!({ "season": 1, "episode_from": 1, "episode_end": 2 })),
+            sub("/s/pack.zip", "Show.S01.1080p.BluRay", json!({ "season": 1, "full_season": true })),
+            sub("/s/season.zip", "Show - Season 1", json!({ "season": 1, "episode": 0 })),
+            sub("/s/e04.zip", "Show.S01E04", json!({ "season": 1, "episode": 4 })),
+            sub("/s/other.zip", "Show.S02E01", json!({ "season": 2, "episode": 1 })),
+            sub("/s/none.zip", "Show.Extras", json!({})),
+        ] }),
+    );
+    let result = subdl
+        .search_for_season(&by_id, &season, false, NOW)
+        .unwrap();
+    assert_eq!(
+        result.note.as_deref(),
+        Some("No results for TMDB 42; searched by name.")
+    );
+    let calls = fake.calls();
+    assert_eq!(calls[1].get("film_name"), Some("Show"));
+    assert_eq!(calls[1].get("season_number"), Some("1"));
+    assert_eq!(calls[1].get("episode_number"), None, "the whole season");
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.query.iter().all(|(_, v)| !v.contains(".mkv")))
+    );
+
+    let by_url = |url: &str| {
+        result.groups[0]
+            .subtitles
+            .iter()
+            .find(|s| s.url == url)
+            .unwrap()
+    };
+    let paths = |episodes: &[u32]| {
+        episodes
+            .iter()
+            .map(|e| format!("/tv/Show.S01E{e:02}.mkv"))
+            .collect::<Vec<_>>()
+    };
+    let e02 = by_url("/s/e02.zip");
+    assert_eq!(e02.covers, paths(&[2]));
+    assert_eq!(e02.fits_paths, paths(&[2]), "made for that file");
+    assert!(e02.fits);
+    assert!(by_url("/s/e05.zip").covers.is_empty(), "not listed");
+    assert_eq!(by_url("/s/range.zip").covers, paths(&[1, 2]));
+    assert_eq!(by_url("/s/pack.zip").covers, paths(&[1, 2, 3]));
+    assert_eq!(by_url("/s/season.zip").covers, paths(&[1, 2, 3]));
+    // The file holds E03-E04: a subtitle for E04 is for it.
+    assert_eq!(by_url("/s/e04.zip").covers, paths(&[3]));
+    assert!(by_url("/s/other.zip").covers.is_empty(), "another season");
+    assert!(by_url("/s/none.zip").covers.is_empty());
+    assert!(!by_url("/s/pack.zip").fits && by_url("/s/pack.zip").fits_paths.is_empty());
+}
+
 #[test]
 fn a_network_error_is_told_as_it_is() {
     let dir = TempDir::new("subdl-network");
@@ -583,6 +691,40 @@ fn listed(dir: &Path) -> (Arc<Mutex<Library>>, String, String) {
     );
     let key = |p: &Path| p.to_string_lossy().into_owned();
     (library, key(&film), key(&episode))
+}
+
+/// The reference of a season search is built from listed episodes of one season only (P7a).
+#[test]
+fn a_season_reference_takes_listed_episodes_of_one_season() {
+    let dir = TempDir::new("subdl-season-reference");
+    let (library, film, episode) = listed(&dir.0);
+    let library = library::lock(&library);
+    let season = library
+        .subdl_season_reference(std::slice::from_ref(&episode))
+        .unwrap();
+    assert_eq!(season.season, 1);
+    assert_eq!(season.episodes.len(), 1);
+    assert_eq!(
+        (season.episodes[0].path.as_str(), season.episodes[0].episode),
+        (episode.as_str(), 1)
+    );
+    assert_eq!(season.name_query.title.as_deref(), Some("Test Show"));
+    assert_eq!(
+        (season.name_query.season, season.name_query.episode),
+        (Some(1), None)
+    );
+    assert!(matches!(
+        library.subdl_season_reference(std::slice::from_ref(&film)),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        library.subdl_season_reference(&[episode.clone(), film]),
+        Err(AppError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        library.subdl_season_reference(&["/not/listed.mkv".to_owned()]),
+        Err(AppError::InvalidState(_))
+    ));
 }
 
 #[test]

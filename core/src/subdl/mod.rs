@@ -257,6 +257,13 @@ pub struct SubdlSubtitle {
     /// download starts with; set by [`present`].
     #[serde(default)]
     pub suggested: SuggestedFlags,
+    /// A search for a season: the listed episodes it covers, by path, in episode order; set by
+    /// [`mark_episodes`], empty for a search for one file.
+    #[serde(default)]
+    pub covers: Vec<String>,
+    /// Of those, the ones whose file name it was made for.
+    #[serde(default)]
+    pub fits_paths: Vec<String>,
 }
 
 /// What a search found, as it is cached.
@@ -358,6 +365,79 @@ pub struct Reference {
     pub file_name: String,
     pub name_query: SubdlQuery,
     pub tmdb_id: Option<u32>,
+}
+
+/// A listed episode of a season search: what its subtitles are matched against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedEpisode {
+    pub path: String,
+    pub file_name: String,
+    pub episode: u32,
+    /// Last episode of a file with several (`S02E02-E03` → 3).
+    pub last_episode: Option<u32>,
+}
+
+/// The listed episodes of one season a search is for: what each result covers and fits, and the
+/// search by name to fall back to when the TMDB id finds nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeasonReference {
+    pub season: u32,
+    /// In episode order.
+    pub episodes: Vec<ListedEpisode>,
+    pub name_query: SubdlQuery,
+    pub tmdb_id: Option<u32>,
+}
+
+/// Whether `subtitle` (a result of a search for season `season`) is for `episode`: a season pack
+/// or a result without an episode covers every episode of its season, a range the episodes in it,
+/// a single episode only that one. A result of another season covers none; one without a season
+/// only when SubDL marks it as a full season.
+pub fn covers(subtitle: &SubdlSubtitle, season: u32, episode: &ListedEpisode) -> bool {
+    let first = episode.episode;
+    let last = episode.last_episode.unwrap_or(first).max(first);
+    match subtitle.season.filter(|s| *s > 0) {
+        None => return subtitle.full_season,
+        Some(other) if other != season => return false,
+        Some(_) => {}
+    }
+    if subtitle.full_season {
+        return true;
+    }
+    let from = subtitle.episode_from.filter(|e| *e > 0);
+    let end = subtitle.episode_end.filter(|e| *e > 0);
+    if let (Some(from), Some(end)) = (from, end)
+        && from != end
+    {
+        return from <= first && last <= end.max(from);
+    }
+    match subtitle.episode.filter(|e| *e > 0).or(from) {
+        None => true,
+        Some(only) => first <= only && only <= last,
+    }
+}
+
+/// Marks what each result of a search for a season covers and fits (P7a): `covers`,
+/// `fits_paths`, and `fits` when it was made for one of the episodes, so the filter "fits" works
+/// as for one file.
+pub fn mark_episodes(result: &mut SubdlResult, season: &SeasonReference) {
+    for subtitle in result
+        .groups
+        .iter_mut()
+        .flat_map(|g| g.subtitles.iter_mut())
+    {
+        let covered: Vec<&ListedEpisode> = season
+            .episodes
+            .iter()
+            .filter(|e| covers(subtitle, season.season, e))
+            .collect();
+        subtitle.fits_paths = covered
+            .iter()
+            .filter(|e| fits_file(&subtitle.release_name, &subtitle.releases, &e.file_name))
+            .map(|e| e.path.clone())
+            .collect();
+        subtitle.covers = covered.iter().map(|e| e.path.clone()).collect();
+        subtitle.fits = !subtitle.fits_paths.is_empty();
+    }
 }
 
 /// SubDL's code for a language: the primary language when it has two letters (`de-CH` → `DE`).
@@ -695,6 +775,8 @@ fn parse_subtitle(value: &Value) -> Option<SubdlSubtitle> {
         hints: FlagHints::default(),
         fits: false,
         suggested: SuggestedFlags::default(),
+        covers: Vec::new(),
+        fits_paths: Vec::new(),
     })
 }
 
@@ -994,16 +1076,56 @@ impl Subdl {
         refresh: bool,
         now_ms: i64,
     ) -> Result<SubdlResult, AppError> {
+        self.search_with(
+            query,
+            reference.map(|r| (r.tmdb_id, &r.name_query)),
+            reference.map(|r| r.file_name.as_str()),
+            refresh,
+            now_ms,
+        )
+    }
+
+    /// A search for the listed episodes of one season (P7a): what each result covers and fits
+    /// ([`mark_episodes`]); when the search by the show's TMDB id finds nothing, the search by
+    /// name once, as for one file.
+    pub fn search_for_season(
+        &self,
+        query: &SubdlQuery,
+        season: &SeasonReference,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        let mut result = self.search_with(
+            query,
+            Some((season.tmdb_id, &season.name_query)),
+            None,
+            refresh,
+            now_ms,
+        )?;
+        mark_episodes(&mut result, season);
+        Ok(result)
+    }
+
+    /// The search, with the search by name to fall back to (`fallback`: the TMDB id it is for
+    /// and the query by name) and the file name "fits" is checked against.
+    fn search_with(
+        &self,
+        query: &SubdlQuery,
+        fallback: Option<(Option<u32>, &SubdlQuery)>,
+        file_name: Option<&str>,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
         let query = query.checked()?;
         let fetched = self.search(&query, refresh, now_ms)?;
         let mut note = None;
-        let fetched = match (reference, query.tmdb_id) {
-            (Some(reference), Some(id))
-                if fetched.subtitles.is_empty() && reference.tmdb_id == Some(id) =>
+        let fetched = match (fallback, query.tmdb_id) {
+            (Some((tmdb_id, name_query)), Some(id))
+                if fetched.subtitles.is_empty() && tmdb_id == Some(id) =>
             {
                 let by_name = SubdlQuery {
                     languages: query.languages.clone(),
-                    ..reference.name_query.clone()
+                    ..name_query.clone()
                 };
                 note = Some(format!("No results for TMDB {id}; searched by name."));
                 let mut second = self.search(&by_name, refresh, now_ms)?;
@@ -1012,12 +1134,7 @@ impl Subdl {
             }
             _ => fetched,
         };
-        let mut result = present(
-            fetched,
-            &query.languages,
-            reference.map(|r| r.file_name.as_str()),
-            note,
-        );
+        let mut result = present(fetched, &query.languages, file_name, note);
         let mut account = self.account.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(known) = account.as_mut()
             && result.requests_used > 0

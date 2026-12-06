@@ -33,6 +33,8 @@ import {
   queryOf,
   quotaText,
   resultColumns,
+  seasonSearch,
+  targetFile,
   titleLine,
   type ResultFilter,
   type SearchForm,
@@ -96,6 +98,22 @@ function listedGroups(files: readonly LibraryFile_Serialize[], listed: readonly 
   return groupFiles(files.filter((f) => paths.has(f.path)));
 }
 
+/** The listed episodes of a season of `groups`, in episode order; empty when it is not listed. */
+function seasonEpisodes(groups: FileGroups, id: string, byPath: ReadonlyMap<string, SubdlFile>): SubdlFile[] {
+  const season = groups.series.flatMap((show) => show.seasons).find((s) => s.id === id);
+  return season ? season.files.flatMap((f) => byPath.get(f.path) ?? []) : [];
+}
+
+/** "Search subtitles online" from Main: for a file, or for a whole season (D169). */
+export type OnlineRequest = { kind: "file"; path: string; seq: number } | { kind: "season"; id: string; seq: number };
+
+/** The search shown, for Refresh and Retry: for a listed file, a listed season (its episodes) or neither. */
+interface LastSearch {
+  query: SubdlQuery;
+  path: string | null;
+  season: string[] | null;
+}
+
 const FILTERS: { id: ResultFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "fits", label: "Fits your file" },
@@ -111,7 +129,7 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
  *
  * `files` tells when the list changed and how it is grouped (movies, series, seasons, as in Main);
  * what the tab shows of a file comes from the backend.
- * `request`: "Search subtitles online" from the file list, for that file.
+ * `request`: "Search subtitles online" from the file list, for that file or season (D169).
  */
 export function OnlineSubtitlesTab({
   active,
@@ -122,7 +140,7 @@ export function OnlineSubtitlesTab({
 }: {
   active: boolean;
   files: readonly LibraryFile_Serialize[];
-  request: { path: string; seq: number } | null;
+  request: OnlineRequest | null;
   onOpenSettings: () => void;
   /** After a link was followed to this tab: where "Back to …" leads (D80). */
   back: BackTarget | null;
@@ -140,12 +158,14 @@ export function OnlineSubtitlesTab({
     latestCollapse.current = collapse;
   });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  /** A season chosen to search as a whole (D169); never together with `selectedPath`. */
+  const [selectedSeason, setSelectedSeason] = useState<string | null>(null);
   const [form, setForm] = useState<SearchForm>(EMPTY_FORM);
   const [languages, setLanguages] = useState<Language[] | null>(null);
   const [newLanguage, setNewLanguage] = useState("");
   const [search, setSearch] = useState<SearchState>({ phase: "idle" });
   /** The last search sent, for Refresh and Retry. */
-  const [last, setLast] = useState<{ query: SubdlQuery; path: string | null } | null>(null);
+  const [last, setLast] = useState<LastSearch | null>(null);
   const [filter, setFilter] = useState<ResultFilter>("all");
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   /** Only the newest search may show its answer. */
@@ -170,14 +190,17 @@ export function OnlineSubtitlesTab({
     if (active && hasKey) refreshAccount();
   }, [active, hasKey, refreshAccount]);
 
-  const run = useCallback(async (query: SubdlQuery, path: string | null, refresh: boolean) => {
+  const run = useCallback(async ({ query, path, season }: LastSearch, refresh: boolean) => {
     const n = ++counter.current;
     setSearchId(n);
     setSearch({ phase: "loading" });
     setSelectedUrl(null);
-    setLast({ query, path });
+    setLast({ query, path, season });
     try {
-      const result = await unwrap(() => commands.subdlSearch(query, path, refresh), "The SubDL search failed");
+      const result = await unwrap(
+        () => (season !== null ? commands.subdlSearchSeason(query, season, refresh) : commands.subdlSearch(query, path, refresh)),
+        "The SubDL search failed",
+      );
       // The backend counted the search on the quota it last read (D85).
       setAccount((before) => result.account ?? before);
       if (n === counter.current) setSearch({ phase: "done", result });
@@ -189,10 +212,30 @@ export function OnlineSubtitlesTab({
   const pickFile = useCallback(
     (file: SubdlFile) => {
       setSelectedPath(file.path);
+      setSelectedSeason(null);
       setForm(formOf(file));
       setLanguages(file.query.languages.map((code) => ({ code, on: true })));
       setFilter("all");
-      if (canSearch) void run(file.query, file.path, false);
+      if (canSearch) void run({ query: file.query, path: file.path, season: null }, false);
+      else {
+        counter.current++;
+        setSearch({ phase: "idle" });
+      }
+    },
+    [canSearch, run],
+  );
+
+  /** One search for all listed episodes of a season (D169). */
+  const pickSeason = useCallback(
+    (id: string, episodes: readonly SubdlFile[]) => {
+      const start = seasonSearch(episodes);
+      if (start === null) return;
+      setSelectedPath(null);
+      setSelectedSeason(id);
+      setForm(start.form);
+      setLanguages(start.query.languages.map((code) => ({ code, on: true })));
+      setFilter("all");
+      if (canSearch) void run({ query: start.query, path: null, season: episodes.map((e) => e.path) }, false);
       else {
         counter.current++;
         setSearch({ phase: "idle" });
@@ -214,15 +257,25 @@ export function OnlineSubtitlesTab({
         setFilesError(null);
         if (request !== null && handled.current !== request.seq) {
           handled.current = request.seq;
-          const file = list.find((f) => f.path === request.path);
-          if (file) {
-            pickFile(file);
-            // The file asked for is in sight, also in a collapsed series or season.
-            const { collapsed, set, ready } = latestCollapse.current;
-            const all = listedGroups(files, list);
-            const next = revealed(collapsed, all, file.path);
-            if (ready && next !== collapsed) set(next, all);
+          const all = listedGroups(files, list);
+          let shown: string | null = null;
+          if (request.kind === "file") {
+            const file = list.find((f) => f.path === request.path);
+            if (file) {
+              pickFile(file);
+              shown = file.path;
+            }
+          } else {
+            const episodes = seasonEpisodes(all, request.id, new Map(list.map((f) => [f.path, f])));
+            if (episodes.length > 0) {
+              pickSeason(request.id, episodes);
+              shown = episodes[0].path;
+            }
           }
+          // The file or season asked for is in sight, also in a collapsed series or season.
+          const { collapsed, set, ready } = latestCollapse.current;
+          const next = shown === null ? collapsed : revealed(collapsed, all, shown);
+          if (ready && next !== collapsed) set(next, all);
         }
       })
       .catch((e: unknown) => {
@@ -233,7 +286,7 @@ export function OnlineSubtitlesTab({
     return () => {
       current = false;
     };
-  }, [active, files, request, pickFile]);
+  }, [active, files, request, pickFile, pickSeason]);
 
   const groups = useMemo(() => listedGroups(files, subdlFiles), [files, subdlFiles]);
   const byPath = useMemo(() => new Map(subdlFiles.map((f) => [f.path, f])), [subdlFiles]);
@@ -243,13 +296,16 @@ export function OnlineSubtitlesTab({
     collapse.set(next, groups);
   };
   const selectedFile = subdlFiles.find((f) => f.path === selectedPath) ?? null;
+  const seasonFiles = selectedSeason === null ? [] : seasonEpisodes(groups, selectedSeason, byPath);
+  /** The paths of the season chosen, or `null` when none is. */
+  const seasonPaths = selectedSeason === null ? null : seasonFiles.map((f) => f.path);
   const shownLanguages = languages ?? languagesOfAll(subdlFiles);
   const chosen = shownLanguages.filter((l) => l.on).map((l) => l.code);
 
   const query = queryOf(form, chosen);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (query !== null && hasKey) void run(query, selectedPath, false);
+    if (query !== null && hasKey) void run({ query, path: selectedPath, season: seasonPaths }, false);
   };
 
   const openTitle = (title: SubdlTitle) => {
@@ -258,17 +314,20 @@ export function OnlineSubtitlesTab({
     const episode = series ? Number(form.episode) || null : null;
     void run(
       {
-        title: null,
-        tmdbId: null,
-        imdbId: null,
-        sdId: title.sdId,
-        type: title.type ?? form.type,
-        year: null,
-        season,
-        episode,
-        languages: chosen,
+        query: {
+          title: null,
+          tmdbId: null,
+          imdbId: null,
+          sdId: title.sdId,
+          type: title.type ?? form.type,
+          year: null,
+          season,
+          episode,
+          languages: chosen,
+        },
+        path: selectedPath,
+        season: seasonPaths,
       },
-      selectedPath,
       false,
     );
   };
@@ -292,17 +351,29 @@ export function OnlineSubtitlesTab({
   const counts = useMemo(() => (result ? filterCounts(result.groups) : null), [result]);
   const selectedSubtitle =
     result?.groups.flatMap((g) => g.subtitles).find((s) => s.url === selectedUrl) ?? null;
-  // The file the shown search was for: "fits" and the downloads refer to it.
+  // The file the shown search was for: "fits" and the downloads refer to it. A search for a
+  // season gives each result the listed episodes it covers and fits instead (D169).
   const searchedFile = last?.path ? (subdlFiles.find((f) => f.path === last.path) ?? null) : null;
-  const columns = useMemo(() => resultColumns(result?.groups ?? [], searchedFile !== null), [result, searchedFile]);
-  const downloads = useSubdlDownloads(String(searchId), searchedFile, refreshAccount);
-  const rowBlocked = downloadBlocked(searchedFile, hasKey);
+  const seasonShown = last?.season != null;
+  const columns = useMemo(
+    () => resultColumns(result?.groups ?? [], searchedFile !== null, seasonShown),
+    [result, searchedFile, seasonShown],
+  );
+  const fileOf = (subtitle: SubdlSubtitle) => targetFile(subtitle, searchedFile, seasonShown, byPath);
+  const blockedOf = (subtitle: SubdlSubtitle) =>
+    downloadBlocked(fileOf(subtitle), hasKey, seasonShown ? subtitle.covers : null);
+  const downloads = useSubdlDownloads(String(searchId), fileOf, refreshAccount);
+  // "Same release" names the file it was made for: the searched one, or an episode of the season.
+  const fitName = seasonShown
+    ? (byPath.get(selectedSubtitle?.fitsPaths[0] ?? "")?.name ?? null)
+    : (searchedFile?.name ?? null);
   // A row button whose archive needs a choice or that failed shows that in the details.
   const downloadFromRow = async (subtitle: SubdlSubtitle, mode: TakeMode) => {
     const outcome = await downloads.run(subtitle, mode);
     if (outcome === "choose" || outcome === "error") setSelectedUrl(subtitle.url);
   };
-  const tmdbLabel = selectedFile && form.text === selectedFile.searchText ? selectedFile.tmdbLabel : null;
+  const formFile = selectedFile ?? (seasonFiles.length > 0 ? seasonFiles[0] : null);
+  const tmdbLabel = formFile && form.text === formFile.searchText ? formFile.tmdbLabel : null;
   const blocked = !hasKey ? "Add your SubDL API key in Settings first" : query === null ? "Enter a title to search for" : undefined;
 
   /** The rows of a section, in its order; a file the backend did not give is left out. */
@@ -418,6 +489,9 @@ export function OnlineSubtitlesTab({
                             count={season.files.length}
                             expanded={!collapse.collapsed.has(season.id)}
                             onToggle={() => toggle(season.id)}
+                            selected={season.id === selectedSeason}
+                            onSelect={() => pickSeason(season.id, seasonEpisodes(groups, season.id, byPath))}
+                            selectTitle={`Search subtitles for all episodes of ${show.name}, ${seasonLabel(season.season)}`}
                             level={2}
                           />
                           {!collapse.collapsed.has(season.id) && fileRows(season.files)}
@@ -541,8 +615,10 @@ export function OnlineSubtitlesTab({
                 FOCUS,
               )}
             />
-            {selectedFile && (
-              <span className="text-xs text-muted-foreground">From the rules for this file</span>
+            {(selectedFile || selectedSeason) && (
+              <span className="text-xs text-muted-foreground">
+                {selectedFile ? "From the rules for this file" : "From the rules for these episodes"}
+              </span>
             )}
             {account && <QuotaLine account={account} />}
           </div>
@@ -585,7 +661,7 @@ export function OnlineSubtitlesTab({
                     size="sm"
                     variant="outline"
                     className="h-7 px-2 text-xs"
-                    onClick={() => void run(last.query, last.path, false)}
+                    onClick={() => void run(last, false)}
                   >
                     Try again
                   </Button>
@@ -597,9 +673,9 @@ export function OnlineSubtitlesTab({
                 result={result}
                 counts={counts}
                 filter={filter}
-                withFile={searchedFile !== null}
+                fitLabel={seasonShown ? "Fits an episode" : searchedFile !== null ? "Fits your file" : null}
                 onFilter={setFilter}
-                onRefresh={() => void run(last.query, last.path, true)}
+                onRefresh={() => void run(last, true)}
                 onOpenTitle={openTitle}
               />
             )}
@@ -623,7 +699,7 @@ export function OnlineSubtitlesTab({
                 selectedUrl={selectedUrl}
                 onSelect={setSelectedUrl}
                 phaseOf={downloads.phaseOf}
-                blocked={rowBlocked}
+                blockedOf={blockedOf}
                 onDownload={(subtitle, mode) => void downloadFromRow(subtitle, mode)}
               />
             )}
@@ -633,9 +709,14 @@ export function OnlineSubtitlesTab({
               aria-label="Selected subtitle"
               className="max-h-[45%] shrink-0 overflow-y-auto border-t scrollbar-gutter-stable 2xl:max-h-none 2xl:w-[22.5rem] 2xl:border-t-0 2xl:border-l"
             >
-              <SubtitleDetails subtitle={selectedSubtitle} fileName={searchedFile?.name ?? null} />
+              <SubtitleDetails subtitle={selectedSubtitle} fileName={fitName} />
               {selectedSubtitle && (
-                <SubtitleDownload subtitle={selectedSubtitle} file={searchedFile} hasKey={hasKey} downloads={downloads} />
+                <SubtitleDownload
+                  subtitle={selectedSubtitle}
+                  file={fileOf(selectedSubtitle)}
+                  blocked={blockedOf(selectedSubtitle)}
+                  downloads={downloads}
+                />
               )}
             </aside>
           )}
@@ -664,7 +745,7 @@ function ResultsHeader({
   result,
   counts,
   filter,
-  withFile,
+  fitLabel,
   onFilter,
   onRefresh,
   onOpenTitle,
@@ -672,7 +753,8 @@ function ResultsHeader({
   result: SubdlResult;
   counts: Record<ResultFilter, number>;
   filter: ResultFilter;
-  withFile: boolean;
+  /** The name of the "fits" filter; `null` hides it (a search without a file or season). */
+  fitLabel: string | null;
   onFilter: (filter: ResultFilter) => void;
   onRefresh: () => void;
   onOpenTitle: (title: SubdlTitle) => void;
@@ -729,7 +811,7 @@ function ResultsHeader({
       {result.count > 0 && (
         // Exactly one is active: a segmented control (style guide, "Segment-Umschalter"), like Movie | Series.
         <div role="group" aria-label="Show" className="inline-flex flex-wrap self-start rounded-lg bg-muted p-0.5">
-          {FILTERS.filter((f) => f.id !== "fits" || withFile).map((f) => (
+          {FILTERS.filter((f) => f.id !== "fits" || fitLabel !== null).map((f) => (
             <button
               key={f.id}
               type="button"
@@ -743,7 +825,7 @@ function ResultsHeader({
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {f.label}
+              {f.id === "fits" ? fitLabel : f.label}
               <span className="tabular-nums opacity-70">{counts[f.id]}</span>
             </button>
           ))}

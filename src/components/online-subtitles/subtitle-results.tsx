@@ -4,7 +4,7 @@ import type { SubdlLanguageGroup_Serialize as SubdlGroup, SubdlSubtitle_Serializ
 import { CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
-import { episodeLabel, hintSourceText, type ResultColumns } from "@/lib/subdl";
+import { coverText, episodeLabel, hintSourceText, type ResultColumns } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
 /**
@@ -155,7 +155,10 @@ function SubtitleRow({
       {columns.fit && (
         <span role="cell">
           {subtitle.fits && (
-            <span className={FIT_PILL} title="The release name is the name of your file">
+            <span
+              className={FIT_PILL}
+              title={columns.listed ? "The release name is the name of a listed episode" : "The release name is the name of your file"}
+            >
               Same release
             </span>
           )}
@@ -182,8 +185,21 @@ function SubtitleRow({
         <SubtitleFlags subtitle={subtitle} />
       </span>
       {columns.episode && (
-        <span role="cell" className="truncate text-xs tabular-nums text-muted-foreground">
-          {episodeLabel(subtitle) ?? "—"}
+        <span role="cell" className="flex min-w-0 flex-col text-xs tabular-nums text-muted-foreground">
+          <span className="truncate">{episodeLabel(subtitle) ?? "—"}</span>
+          {/* A search for a season: how many of the listed episodes it is for (D169). */}
+          {columns.listed && (
+            <span
+              className={cn("truncate text-2xs", subtitle.covers.length > 0 && "text-foreground/80")}
+              title={
+                subtitle.covers.length === 0
+                  ? "For none of the listed episodes"
+                  : `For ${subtitle.covers.length} of the listed episodes`
+              }
+            >
+              {coverText(subtitle)}
+            </span>
+          )}
         </span>
       )}
       {columns.fps && (
@@ -245,7 +261,7 @@ export function SubtitleResults({
   selectedUrl,
   onSelect,
   phaseOf,
-  blocked,
+  blockedOf,
   onDownload,
 }: {
   groups: readonly SubdlGroup[];
@@ -253,7 +269,8 @@ export function SubtitleResults({
   selectedUrl: string | null;
   onSelect: (url: string) => void;
   phaseOf: (url: string) => DownloadPhase;
-  blocked: string | null;
+  /** Why the buttons of a row are off, or `null`. */
+  blockedOf: (subtitle: SubdlSubtitle) => string | null;
   onDownload: (subtitle: SubdlSubtitle, mode: TakeMode) => void;
 }) {
   const template = gridTemplate(columns);
@@ -292,7 +309,7 @@ export function SubtitleResults({
               selected={subtitle.url === selectedUrl}
               onSelect={onSelect}
               phase={phaseOf(subtitle.url)}
-              blocked={blocked}
+              blocked={blockedOf(subtitle)}
               onDownload={onDownload}
             />
           ))}

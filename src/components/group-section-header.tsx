@@ -15,6 +15,7 @@ export function SectionHeader({
   onToggle,
   selected = false,
   onSelect,
+  selectTitle,
   level = 1,
   dropRef,
   framed = false,
@@ -30,6 +31,8 @@ export function SectionHeader({
   /** Series and seasons: the row beside the chevron shows them on the right, the chevron alone
    * collapses (D126). Without it (Movies) the whole row collapses, as before. */
   onSelect?: () => void;
+  /** The tooltip of the row beside the chevron; by default it shows the episodes. */
+  selectTitle?: string;
   level?: 1 | 2;
   /** A drop zone for subtitles from the sidebar (a season, D60). */
   dropRef?: (el: Element | null) => void;
@@ -87,7 +90,7 @@ export function SectionHeader({
         type="button"
         onClick={onSelect}
         aria-pressed={selected}
-        title={`Show all episodes of ${label}`}
+        title={selectTitle ?? `Show all episodes of ${label}`}
         className={cn(
           "flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-2 pl-1 text-left hover:bg-accent",
           focus,

@@ -40,6 +40,8 @@ export type FileMenuActions = {
   searchOnline: (path: string) => void;
   /** Chooses subtitle files, then assigns them to the episodes of this season (D60). */
   addSubtitlesToSeason: (seasonId: string) => void;
+  /** Opens the Online subtitles tab with one search for the whole season (D169). */
+  searchSeasonOnline: (seasonId: string) => void;
 };
 
 /** Expands or collapses the series of a heading in the list; an entry that would change nothing is off. */
@@ -99,6 +101,10 @@ export function FileListMenu({
           <ContextMenuItem onSelect={() => void afterMenuCloses().then(() => actions.addSubtitlesToSeason(season))}>
             <Captions aria-hidden />
             Add subtitles to episodes…
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.searchSeasonOnline(season)}>
+            <Search aria-hidden />
+            Search subtitles online for this season
           </ContextMenuItem>
           <ContextMenuSeparator />
         </>

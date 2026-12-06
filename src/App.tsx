@@ -12,7 +12,7 @@ import { RemuxCommandDialog } from "@/components/remux-command-dialog";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { SyncDialog } from "@/components/sync-dialog";
 import { OriginalLanguageDialog } from "@/components/original-language-dialog";
-import { OnlineSubtitlesTab } from "@/components/online-subtitles/online-subtitles-tab";
+import { OnlineSubtitlesTab, type OnlineRequest } from "@/components/online-subtitles/online-subtitles-tab";
 import { AudioSyncTab } from "@/components/audio-sync/audio-sync-tab";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
@@ -100,7 +100,7 @@ export default function App() {
   const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
   /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
-  const [onlineRequest, setOnlineRequest] = useState<{ path: string; seq: number } | null>(null);
+  const [onlineRequest, setOnlineRequest] = useState<OnlineRequest | null>(null);
   /** Files dropped on the Audio sync tab (D142), counted so a repeat counts too. */
   const [audioDrop, setAudioDrop] = useState<{ paths: string[]; seq: number } | null>(null);
   const [view, setView] = useState<"files" | "tools">("files");
@@ -332,11 +332,15 @@ export default function App() {
     addSubtitle: fileActions.addSubtitles,
     // A link, not a tab chosen by hand: back leads to the file list again (D80 addendum).
     searchOnline: (path) => {
-      setOnlineRequest((before) => ({ path, seq: (before?.seq ?? 0) + 1 }));
+      setOnlineRequest((before) => ({ kind: "file", path, seq: (before?.seq ?? 0) + 1 }));
       jump({ tab: "online" });
     },
     addSubtitlesToSeason: (seasonId) =>
       void library.pickSubtitleFiles().then((picked) => picked !== null && openSeasonAdd(seasonId, picked)),
+    searchSeasonOnline: (seasonId) => {
+      setOnlineRequest((before) => ({ kind: "season", id: seasonId, seq: (before?.seq ?? 0) + 1 }));
+      jump({ tab: "online" });
+    },
   };
 
   function changeSelection(path: string | null, next: MultiSelection) {
@@ -926,6 +930,7 @@ export default function App() {
               }}
               onOpenGroup={showGroup}
               onAddSubtitles={fileMenuActions.addSubtitlesToSeason}
+              onSearchOnline={fileMenuActions.searchSeasonOnline}
               onQuickEdit={(paths) => void remux.quickEdit(paths)}
               bulk={bulkEdit}
               onBulkChange={setBulkEdit}
