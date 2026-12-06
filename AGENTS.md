@@ -241,3 +241,34 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 - **Tastatur:** Abweichend von Teil A, Abschnitt 6: Grundbedienbarkeit per Tastatur bleibt (Tab-Reihenfolge, sichtbarer Fokus, Enter/Leertaste auf Knöpfen, Esc schließt Menüs und Modals, Enter/Esc in Eingabefeldern). Die Spurtabelle hat keine eigenen Tasten. Die vorhandenen Kürzel in Dateiliste und Seitenleiste bleiben; neue Tastenkürzel nur bei klarem Nutzen und nach Rückfrage.
 - **Linux-Test:** unter WSL2 (`Ubuntu-26.04`, WSLg mit Wayland). Ein gutes Ergebnis dort ist ein starker Hinweis, aber kein Beleg für einen echten Linux-Desktop.
 - **Push:** Abweichend von Teil A, Abschnitt 4: Nach Abschluss eines freigegebenen Plans `main` ohne weitere Nachfrage nach `origin` (öffentliches Repo `gitrys/muxo`, seit 2026-12-02) pushen, sobald alle Prüfungen grün sind und der Commit steht. Nicht pushen bei roten oder übersprungenen Prüfungen, bei unfertigen Zwischenständen und bei Commits mit Secrets oder großen Binärdateien. Nie mit `--force` pushen.
+
+## 12. Arbeitsmodi und Worktrees
+
+### Arbeitsmodi
+
+Der Nutzer kann eine Aufgabe mit einem Stichwort einleiten. Es legt fest, wie selbstständig gearbeitet wird. Ohne Stichwort gilt **Plan:**. Die Modi gehen Teil A, Abschnitt 2 vor.
+
+| Stichwort | Plan und Freigabe | Rückfragen | Ende |
+|---|---|---|---|
+| **Frage:** | keiner, keine Änderungen | nur bei Unklarheit | Antwort oder Analyse im Chat |
+| **Plan:** (Standard) | Plan vorlegen, auf Freigabe warten | wie Teil A | Commit und Push |
+| **Mach:** | Plan kurz zeigen, sofort umsetzen | nur bei Stoppgründen | Commit und Push, Abschlussbericht |
+| **Stapel:** | Pläne für alle Punkte zusammen vorlegen, eine Freigabe | nur bei Stoppgründen | ein Commit je Plan, ein Sammelbericht |
+
+- **Mach:** für Bugfixes und überschaubare Features. Analysieren, beheben, Regressionstest nach Abschnitt 10, prüfen nach Abschnitt 9, committen, pushen. Zwischenmeldungen im Chat nur bei Befunden, die den Plan ändern; sonst genügt die Aufgabenliste (Abweichung zu Teil A, Abschnitt 2, „Laufende Statusmeldungen“). Der Nutzer kann jederzeit eingreifen.
+- **Stapel:** für mehrere Punkte. Unabhängige Punkte dürfen parallel in eigenen Sitzungen mit Worktree laufen (siehe unten). Trifft ein Punkt auf einen Stoppgrund, wird er zurückgestellt; die übrigen werden abgearbeitet, die Rückfragen kommen gesammelt am Ende.
+- **Stoppgründe** (in jedem Modus anhalten und fragen):
+  - Die Ursache ist nicht belegt, oder mehrere plausible Ursachen bräuchten verschiedene Fixes.
+  - Datenbankschema oder Migration, neue Dependency, neue `unsafe`-Stelle oder Lizenzfrage.
+  - Eine sichtbare Verhaltens- oder UI-Entscheidung, die nicht im Auftrag steht.
+  - Der Umfang ist deutlich größer als gedacht, oder die Architektur müsste abweichen.
+  - Die Prüfungen bleiben nach zwei Versuchen rot.
+  - Eine destruktive Aktion an echten Dateien oder Nutzerdaten.
+
+### Worktrees (Abweichung zu Teil A, Abschnitt 4)
+
+- Worktrees mit eigenem Branch sind erlaubt, auch ungefragt, wenn Aufgaben parallel in eigenen Sitzungen laufen. Pull Requests weiterhin nicht.
+- Der Hauptcheckout bleibt auf `main`; dort nie den Branch wechseln.
+- Im Worktree gelten dieselben Regeln: ein Commit pro Plan, alle Prüfungen. Den Branch nicht pushen.
+- **Zusammenführen** ohne Rückfrage, sobald der Plan fertig und alle Prüfungen grün sind: Branch auf den aktuellen `main` rebasen, dabei die Bindings neu erzeugen (`cargo test -p muxo export_typescript_bindings`) und doppelte D-Nummern in `docs/decisions.md` umnummerieren; Prüfungen erneut ausführen; per Fast-Forward in `main` übernehmen und nach Abschnitt 11 pushen. Bei Konflikten, die nicht rein mechanisch sind, anhalten und fragen.
+- **Aufräumen:** Vor `git worktree remove` alle Junctions im Worktree (vor allem `tools`) einzeln und nicht rekursiv entfernen (`[System.IO.Directory]::Delete(pfad, $false)`). Sonst folgt Git unter Windows der Junction und löscht den echten `tools/`-Ordner im Hauptverzeichnis (am 2026-11-25 passiert).
