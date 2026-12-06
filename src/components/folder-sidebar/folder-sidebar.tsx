@@ -377,7 +377,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                     <ContextMenuItem
                       key={file.path}
                       disabled={file.locked}
-                      title={file.locked ? "Waits for or is in a remux" : file.path}
+                      title={file.locked ? "Waits for or is in a remux, Quick-Edit or audio merge" : file.path}
                       onSelect={() =>
                         targets.addSubtitles(
                           file.path,

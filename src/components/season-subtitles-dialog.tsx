@@ -120,7 +120,7 @@ export function SeasonSubtitlesDialog({
                     {season.episodes.map((episode, i) => (
                       <option key={episode.path} value={String(i)} disabled={episode.locked}>
                         {episode.label}
-                        {episode.locked ? " (in a remux)" : ""}
+                        {episode.locked ? " (being written)" : ""}
                       </option>
                     ))}
                   </select>

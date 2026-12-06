@@ -66,9 +66,9 @@ export function PowerSettings() {
           name="Then"
           hint={
             <>
-              After a remux or Quick-Edit, once no job waits or runs any more (an analysis beside it is waited for).
-              Muxo counts down 60 seconds first, so you can still cancel; a new job stops the countdown. Failed jobs
-              stay in the list for the next start. The choice stays until you change it.
+              After a remux, Quick-Edit or added audio track, once no job waits or runs any more (an analysis beside
+              it is waited for). Muxo counts down 60 seconds first, so you can still cancel; a new job stops the
+              countdown. Failed jobs stay in the list for the next start. The choice stays until you change it.
               {AFTER_JOBS_CHOICES.map((choice) => {
                 const note = offerNote(offerOf(power.offers, choice.value));
                 return (

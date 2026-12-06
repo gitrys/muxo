@@ -10,7 +10,7 @@ export type Work = {
   of: (path: string) => FileWork_Serialize | undefined;
   /** What the listed file allows now; `undefined` for a file that is not listed. */
   actions: (path: string) => FileActions_Serialize | undefined;
-  /** Waits for or is in a remux or Quick-Edit: its tracks are locked (Inventar 3.10). */
+  /** Waits for or is in a remux, Quick-Edit or audio merge: its tracks are locked (Inventar 3.10). */
   locked: (path: string) => boolean;
   /** Quick-Edit can write the file now (D28). */
   quickEditable: (path: string) => boolean;
@@ -30,7 +30,7 @@ export const EMPTY_WORK_VIEW: WorkView_Serialize = {
   toolJobs: [],
 };
 
-/** True for a file that waits for or is in a remux or Quick-Edit. */
+/** True for a file that waits for or is in a remux, Quick-Edit or audio merge. */
 export function isLocked(work: FileWork_Serialize | undefined): boolean {
   return work?.state === "waiting" || work?.state === "running";
 }

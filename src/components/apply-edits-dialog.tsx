@@ -140,7 +140,7 @@ export function ApplyEditsDialog({
                             />
                             <span className="min-w-0 truncate">{row.name}</span>
                             {row.locked ? (
-                              <span className="ml-auto shrink-0 text-muted-foreground">Waits for or is in a remux</span>
+                              <span className="ml-auto shrink-0 text-muted-foreground">Being written</span>
                             ) : (
                               row.ownChanges > 0 && (
                                 <span className="ml-auto shrink-0 text-warning">

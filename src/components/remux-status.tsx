@@ -14,7 +14,7 @@ import {
   Shuffle,
   X,
 } from "lucide-react";
-import type { AfterJobs, FileWork_Serialize, PowerOffers, QuickEdit_Serialize, Server } from "@/bindings";
+import type { AfterJobs, FileWork_Serialize, PowerOffers, QuickEdit_Serialize, Server, WriteKind } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -478,10 +478,36 @@ function formatTime(ms: number | null): string {
   return ms === null ? "" : new Date(ms).toLocaleString();
 }
 
+/** The words of each kind of write in a file's line (D83); an audio merge is Audio sync's (D141). */
+const WAITING_TEXT: Record<WriteKind, string> = {
+  remux: "Waiting to remux",
+  quickEdit: "Waiting to edit in place",
+  audioMerge: "Waiting to add an audio track",
+};
+const RUNNING_TEXT: Record<WriteKind, string> = {
+  remux: "Remuxing",
+  quickEdit: "Editing in place",
+  audioMerge: "Adding an audio track",
+};
+/** A failed audio merge does not show here (the backend says so), only in Audio sync. */
+const FAILED_TEXT: Record<WriteKind, string> = {
+  remux: "Remux",
+  quickEdit: "Edit in place",
+  audioMerge: "Adding an audio track",
+};
+const CANCEL_TEXT: Record<WriteKind, string> = {
+  remux: "Cancel the remux",
+  quickEdit: "Cancel the edit in place",
+  audioMerge: "Cancel adding the audio track",
+};
+
 /** What a locked file's line says on hover: why its tracks cannot be changed now. */
 function lockedTitle(work: Extract<FileWork_Serialize, { state: "waiting" | "running" }>): string {
-  return work.kind === "quickEdit" && work.state === "running"
-    ? "mkvpropedit is writing into the original file; this cannot be cancelled."
+  if (work.kind === "quickEdit" && work.state === "running") {
+    return "mkvpropedit is writing into the original file; this cannot be cancelled.";
+  }
+  return work.kind === "audioMerge"
+    ? "Audio sync adds a track to this file. Changes to the tracks are locked until it ends."
     : "Changes to the tracks are locked until it ends.";
 }
 
@@ -512,23 +538,17 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
       return (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground" title={lockedTitle(work)}>
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {work.kind === "quickEdit" ? "Waiting to edit in place" : "Waiting to remux"}
+          {WAITING_TEXT[work.kind]}
         </span>
       );
     case "running": {
-      if (work.kind === "quickEdit") {
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground" title={lockedTitle(work)}>
-            <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
-            Editing in place…
-          </span>
-        );
-      }
-      const percent = work.progress === null ? null : Math.round(work.progress * 100);
+      // mkvpropedit reports no progress worth showing.
+      const percent = work.kind === "quickEdit" || work.progress === null ? null : Math.round(work.progress * 100);
       return (
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums" title={lockedTitle(work)}>
           <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
-          Remuxing{percent === null ? "…" : ` ${percent} %`}
+          {RUNNING_TEXT[work.kind]}
+          {percent === null ? "…" : ` ${percent} %`}
         </span>
       );
     }
@@ -536,7 +556,7 @@ export function RemuxStateLine({ work }: { work: FileWork_Serialize }) {
       return (
         <span className="flex items-center gap-1.5 text-xs text-destructive" title={work.error ?? undefined}>
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {work.kind === "quickEdit" ? "Edit in place" : "Remux"} {work.interrupted ? "interrupted" : "failed"}
+          {FAILED_TEXT[work.kind]} {work.interrupted ? "interrupted" : "failed"}
         </span>
       );
     case "done":
@@ -584,7 +604,7 @@ export function FileWorkActions({
           variant="ghost"
           className={HEADER_ICON}
           title="Cancel"
-          aria-label={work.kind === "quickEdit" ? "Cancel the edit in place" : "Cancel the remux"}
+          aria-label={CANCEL_TEXT[work.kind]}
           onClick={() => onCancel(work.job)}
         >
           <X aria-hidden />

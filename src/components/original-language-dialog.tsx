@@ -45,7 +45,7 @@ export function OriginalLanguageChip({
       disabled={locked}
       title={
         locked
-          ? "Original language: locked while a remux or edit waits or runs. Change it after that."
+          ? "Original language: locked while a remux, Quick-Edit or audio merge waits or runs. Change it after that."
           : "Original language (from TMDB or set by you): decides which tracks are kept. Click to change."
       }
       className={cn(LANGUAGE_CHIP, "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-card")}

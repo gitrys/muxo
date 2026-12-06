@@ -34,6 +34,6 @@ export function orderedTargets(files: SubtitleTarget[], suggested: string | unde
 export function openFileProblem(open: string | null, files: SubtitleTarget[]): string | null {
   const file = open === null ? undefined : files.find((item) => item.path === open);
   if (!file) return "Open a file in the list first: subtitles go to the file shown on the right.";
-  if (file.locked) return `${file.name} waits for or is in a remux. Add subtitles when it is done.`;
+  if (file.locked) return `${file.name} waits for or is in a remux, Quick-Edit or audio merge. Add subtitles when it is done.`;
   return null;
 }

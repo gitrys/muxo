@@ -22,6 +22,9 @@ use crate::{
 pub enum WriteKind {
     Remux,
     QuickEdit,
+    /// An audio track added to the file, its reference (D141); locks it only while it waits or
+    /// runs, as `remux::busy_reason` does.
+    AudioMerge,
 }
 
 impl WriteKind {
@@ -30,9 +33,17 @@ impl WriteKind {
             Some(WriteKind::Remux)
         } else if job.kind == quick_edit::JOB_KIND {
             Some(WriteKind::QuickEdit)
+        } else if job.kind == audio_merge::JOB_KIND {
+            Some(WriteKind::AudioMerge)
         } else {
             None
         }
+    }
+
+    /// A finished job of this kind tells where the file stands (done, failed). An added audio
+    /// track does not: the file is not "done" by it, and its failure shows in Audio sync.
+    fn tells_the_end(self) -> bool {
+        !matches!(self, WriteKind::AudioMerge)
     }
 }
 
@@ -70,7 +81,8 @@ pub enum FileWork {
 }
 
 impl FileWork {
-    /// Waits for or is in a remux or Quick-Edit: its tracks cannot change now (Inventar 3.10).
+    /// Waits for or is in a remux, Quick-Edit or audio merge: its tracks cannot change now
+    /// (Inventar 3.10).
     pub fn is_locked(&self) -> bool {
         matches!(self, FileWork::Waiting { .. } | FileWork::Running { .. })
     }
@@ -106,7 +118,7 @@ pub struct RemuxBatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "reason", rename_all = "camelCase")]
 pub enum QuickEditRefusal {
-    /// It waits for or is in a remux or Quick-Edit.
+    /// It waits for or is in a remux, Quick-Edit or audio merge.
     Busy,
     NotAnalysed,
     /// The proposal needs a remux, or changes nothing.
@@ -204,7 +216,8 @@ pub struct WorkView {
     /// The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]).
     pub ready: Vec<String>,
     pub batch: Option<RemuxBatch>,
-    /// Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51).
+    /// Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a
+    /// suspend, D51).
     pub writing: u32,
     /// The other work running now, in the order the bottom bar shows it.
     pub activities: Vec<Activity>,
@@ -225,8 +238,9 @@ fn is_active(job: &Job) -> bool {
 
 /// The view of `files` (the list) and `jobs` (any order).
 pub fn work_view(jobs: &[Job], files: &[LibraryFile]) -> WorkView {
-    // The newest remux or Quick-Edit job of each file: the two exclude each other, so the newest
-    // says where the file stands. Busy: any of them waits or runs (as `remux::busy_reason`).
+    // The newest remux or Quick-Edit job of each file, or an audio merge while it waits or runs:
+    // they exclude each other, so the newest says where the file stands. Busy: any of them waits
+    // or runs (as `remux::busy_reason`).
     let mut latest: HashMap<&str, (&Job, WriteKind)> = HashMap::new();
     let mut busy: HashMap<&str, bool> = HashMap::new();
     for job in jobs {
@@ -235,6 +249,8 @@ pub fn work_view(jobs: &[Job], files: &[LibraryFile]) -> WorkView {
         };
         if is_active(job) {
             busy.insert(subject, true);
+        } else if !kind.tells_the_end() {
+            continue;
         }
         match latest.get(subject) {
             Some((newer, _)) if newer.id > job.id => {}
@@ -449,9 +465,9 @@ fn file_work(latest: Option<(&Job, WriteKind)>, record: Option<&Remuxed>) -> Opt
     })
 }
 
-/// What `file` allows now (D52): nothing that changes it while it is `busy` with a remux or
-/// Quick-Edit; remux and revert need the analysis, re-analysis a finished one, a missing file
-/// neither takes subtitles nor shows in its folder.
+/// What `file` allows now (D52): nothing that changes it while it is `busy` with a remux,
+/// Quick-Edit or audio merge; remux and revert need the analysis, re-analysis a finished one, a
+/// missing file neither takes subtitles nor shows in its folder.
 fn file_actions(file: &LibraryFile, busy: bool) -> FileActions {
     let ready = matches!(file.status, FileStatus::Ready { .. });
     let missing = matches!(file.status, FileStatus::Missing);
@@ -557,6 +573,61 @@ mod tests {
             kind: quick_edit::JOB_KIND.to_owned(),
             ..job(id, subject, state)
         }
+    }
+
+    fn merge(id: u32, subject: &str, state: JobState) -> Job {
+        Job {
+            kind: audio_merge::JOB_KIND.to_owned(),
+            ..job(id, subject, state)
+        }
+    }
+
+    /// An audio track being added to a listed file locks it in Main (it showed as free, and a
+    /// remux or a change was refused only when tried); once it ends, the file stands where its
+    /// remux left it, never "done" or "failed" by the audio merge.
+    #[test]
+    fn an_audio_merge_locks_the_file_only_while_it_waits_or_runs() {
+        let waiting = work_view(&[merge(2, "a", JobState::Queued)], &[ready("a", None)]);
+        assert!(matches!(
+            work_of(&waiting, "a"),
+            Some(FileWork::Waiting {
+                kind: WriteKind::AudioMerge,
+                ..
+            })
+        ));
+        assert!(waiting.ready.is_empty());
+        assert_eq!(waiting.writing, 1);
+        let actions = &waiting.actions[0].actions;
+        assert!(!actions.remux && !actions.revert && !actions.reanalyse);
+        assert_eq!(actions.quick_edit, Some(QuickEditRefusal::Busy));
+
+        let running = state(&[merge(2, "a", JobState::Running)], ready("a", None));
+        assert!(matches!(
+            running,
+            Some(FileWork::Running {
+                kind: WriteKind::AudioMerge,
+                ..
+            })
+        ));
+        assert!(running.unwrap().is_locked());
+
+        // Ended: free again, and a remux done before stays done.
+        for end in [JobState::Succeeded, JobState::Failed, JobState::Interrupted] {
+            let view = work_view(&[merge(2, "a", end)], &[ready("a", None)]);
+            assert_eq!(work_of(&view, "a"), None);
+            assert_eq!(view.ready, ["a"]);
+            assert_eq!(view.writing, 0);
+            assert!(matches!(
+                state(
+                    &[merge(2, "a", end), job(1, "a", JobState::Succeeded)],
+                    file("a", Some(done()))
+                ),
+                Some(FileWork::Done { .. })
+            ));
+        }
+        // A done file taken out of the list stays done; a merge on it adds nothing.
+        let gone = work_view(&[merge(2, "a", JobState::Succeeded)], &[]);
+        assert!(gone.files.is_empty());
     }
 
     fn file(path: &str, remuxed: Option<Remuxed>) -> LibraryFile {

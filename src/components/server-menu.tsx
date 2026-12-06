@@ -118,7 +118,7 @@ export function ServerMenu({
           <div className="flex flex-col gap-2 pr-8">
             <DialogTitle>Suspend {asking?.name}?</DialogTitle>
             <DialogDescription>
-              {writing === 1 ? "A remux or Quick-Edit is" : `${writing} remuxes or Quick-Edits are`} running or
+              {writing === 1 ? "A remux, Quick-Edit or audio merge is" : `${writing} remuxes, Quick-Edits or audio merges are`} running or
               waiting. If they write to {asking?.name}, they fail when it falls asleep.
             </DialogDescription>
           </div>

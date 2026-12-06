@@ -199,7 +199,7 @@ export function menuTargets(rows: BatchRow[], selected: ReadonlySet<string>, key
 }
 
 const BUSY = "Wait for the running sync or processing, or cancel it.";
-const LOCKED = "The video waits for or is in a remux.";
+const LOCKED = "The video waits for or is in a remux, Quick-Edit or audio merge.";
 
 /** Why "Restore original" (D103) cannot run on the row now; null when it can. */
 export function restoreBlocked(row: BatchRow, job: Job_Serialize | undefined, locked: boolean): string | null {

@@ -455,7 +455,7 @@ export function SubtitlesView({
             (manualJob !== null && isActiveJob(manualJob)
               ? "Wait for the running sync or processing, or cancel it."
               : isLocked(cuesRow.path)
-                ? "The video waits for or is in a remux."
+                ? "The video waits for or is in a remux, Quick-Edit or audio merge."
                 : null))
       }
       playBlocked={playBlocked}
@@ -612,7 +612,7 @@ export function SubtitlesView({
         label: `Remove${ask}${countSuffix(menu.remove.length)}`,
         icon: Trash2,
         destructive: true,
-        blocked: menu.remove.length === 0 ? "They are being processed, or their videos wait for or are in a remux." : null,
+        blocked: menu.remove.length === 0 ? "They are being processed, or their videos wait for or are in a remux, Quick-Edit or audio merge." : null,
         onSelect: () => askRemove(menu.remove),
       },
     ];
@@ -867,7 +867,7 @@ export function SubtitlesView({
                       const status = statusOf(row.key);
                       const active = status.job !== null && isActiveJob(status.job);
                       const locked = isLocked(row.path);
-                      const blocked = locked ? "The video waits for or is in a remux." : blockedReason(row, intent, audio);
+                      const blocked = locked ? "The video waits for or is in a remux, Quick-Edit or audio merge." : blockedReason(row, intent, audio);
                       const rowDisabled = active || !row.srt || row.missing;
                       const engineMissing = intent.sync ? (chosenEngine?.missing ?? (chosenEngine === null ? "No sync engine is available." : null)) : null;
                       const processWhy = active
@@ -1100,7 +1100,7 @@ Last saved: ${row.savedTo}`}`}
           row={previewRow}
           canRemove={
             isLocked(previewRow.path)
-              ? "The video waits for or is in a remux."
+              ? "The video waits for or is in a remux, Quick-Edit or audio merge."
               : previewBusy
                 ? "It is already waiting or being processed."
                 : null

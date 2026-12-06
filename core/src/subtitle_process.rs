@@ -17,7 +17,7 @@ use specta::Type;
 use crate::AppError;
 use crate::external::ExternalSubtitle;
 use crate::folders;
-use crate::jobs::{JobContext, JobKind, JobOutcome};
+use crate::jobs::{JobContext, JobKind, JobManager, JobOutcome};
 use crate::library::{self, FileStatus, LOOSE_ID, Library, LibrarySnapshot};
 use crate::mkvmerge::Track;
 use crate::subtitles::hi::{self, HiRules};
@@ -108,6 +108,21 @@ pub fn check(
         ));
     }
     Ok(subtitle)
+}
+
+/// Refuses a sync or processing of the subtitle `track_id` of `path` while one of either waits or
+/// runs on it, from Main's "Sync to audio…" (D68) and the Subtitles tab (D74) alike: a second one
+/// would run on what the first wrote, and a double click queued two.
+pub fn ensure_track_free(jobs: &JobManager, path: &str, track_id: u32) -> Result<(), AppError> {
+    if jobs
+        .find_active_on_track(&[JOB_KIND, sync::JOB_KIND], path, track_id)?
+        .is_some()
+    {
+        return Err(AppError::InvalidState(
+            "This subtitle already waits for or is in a sync or processing.".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// [`check`] for a subtitle without a video (D116): the HI step only, there is nothing to sync

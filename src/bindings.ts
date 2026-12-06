@@ -843,7 +843,7 @@ export type AddedSubtitle = {
 	titles: string[],
 };
 
-/**  What the PC does when all jobs are done after a remux or Quick-Edit (D134). */
+/**  What the PC does when all jobs are done after a remux, Quick-Edit or added audio track (D134). */
 export type AfterJobs = "nothing" | "shutDown" | "hibernate" | "sleep";
 
 /**  What one measurement lines up: also what "Measure offset" asks for. */
@@ -3287,7 +3287,7 @@ export type QuickEditBlocker =
 
 /**  Why Quick-Edit cannot write a file now (D28). */
 export type QuickEditRefusal = 
-/**  It waits for or is in a remux or Quick-Edit. */
+/**  It waits for or is in a remux, Quick-Edit or audio merge. */
 { reason: "busy" } | { reason: "notAnalysed" } | 
 /**  The proposal needs a remux, or changes nothing. */
 { reason: "blocked"; blocker: QuickEditBlocker };
@@ -5096,7 +5096,7 @@ export type WorkView_Deserialize = {
 	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
 	ready: string[],
 	batch?: RemuxBatch_Deserialize | null,
-	/**  Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51). */
+	/**  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a suspend, D51). */
 	writing: number,
 	/**  The other work running now, in the order the bottom bar shows it. */
 	activities: Activity_Deserialize[],
@@ -5121,7 +5121,7 @@ export type WorkView_Serialize = {
 	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
 	ready: string[],
 	batch: RemuxBatch_Serialize | null,
-	/**  Remux and Quick-Edit jobs that wait or run: they write files (asked before a suspend, D51). */
+	/**  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a suspend, D51). */
 	writing: number,
 	/**  The other work running now, in the order the bottom bar shows it. */
 	activities: Activity_Serialize[],
@@ -5139,7 +5139,12 @@ export type WorkView_Serialize = {
 };
 
 /**  Which job writes a file. */
-export type WriteKind = "remux" | "quickEdit";
+export type WriteKind = "remux" | "quickEdit" | 
+/**
+ *  An audio track added to the file, its reference (D141); locks it only while it waits or
+ *  runs, as `remux::busy_reason` does.
+ */
+"audioMerge";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

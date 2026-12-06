@@ -2811,3 +2811,22 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `a_second_muxo_on_the_same_data_folder_is_refused_until_the_first_ends` (`instance_lock.rs`: zweite Sperre abgelehnt, anderer Ordner frei, nach dem Ende der ersten wieder frei). `[VERIFIED]` von Hand unter Windows mit der Debug-exe: Der zweite Start zeigt nur den Dialog (Fensterklasse `#32770`, Text mit Pfad), ohne Hauptfenster. Nach dem Schließen endet er, die erste Instanz läuft weiter. Linux und der Fall mit laufendem Remux stehen in `docs/e2e-pending.md`.
 
 ---
+
+## D167 – Einmuxen sperrt die Datei sichtbar, ein Sync je Spur, „After jobs“ auch danach (UI-Audit 2026-12-06, P2)
+
+*2026-12-06*
+
+**Kontext:** Das UI-Audit (`audit/ui-integration-2026-12.md`, A5, A6, C7) fand drei Lücken um Audio sync und Sync. (1) Während „Add track“ eine Tonspur in eine gelistete Referenz einmuxt, lehnte das Backend Remux und Änderungen an ihr schon ab (`remux::busy_reason`). Main zeigte die Datei aber als frei: Spuren änderbar, in „Remux N ready“ gezählt, kein Hinweis. Man merkte die Sperre erst beim Versuch. (2) „After jobs“ (D134) wartete nur auf Remux und Quick-Edit; nach einem Einmuxen blieb der PC an. (3) „Sync to audio…“ in Main prüfte nicht, ob auf der Spur schon ein Sync oder eine Verarbeitung wartet oder läuft; nur der Subtitles-Tab tat das.
+
+**Entscheidung:**
+- **`WriteKind::AudioMerge`** (`core/src/work.rs`): Ein Audio-Merge-Job auf eine Datei sperrt sie in der Arbeitsansicht wie ein Remux, solange er wartet oder läuft. Damit gelten die Sperre der Spuren, `FileActions` (busy), das Auslassen in `ready` und die Zahl `writing` (Rückfrage vor dem Ruhezustand eines Servers, D51) ohne eigenen Code in der Oberfläche.
+- **Kein „Done“ oder „Failed“ durch das Einmuxen:** `WriteKind::tells_the_end` ist für Audio-Merge falsch. Ein beendeter Audio-Merge wird übersprungen, die Datei steht danach dort, wo ihr letzter Remux oder Quick-Edit sie ließ. Grund: Das Einmuxen ist kein Remux der Datei; sein Ergebnis und seine Fehler zeigt Audio sync. Ein Fehlschlag würde sonst in Main als roter Remux-Fehler mit „Retry“ stehen.
+- **Texte je Art** in `remux-status.tsx`: „Waiting to add an audio track“, „Adding an audio track“, Abbrechen „Cancel adding the audio track“, Sperrgrund „Audio sync adds a track to this file …“. Die Sperrtexte in Main nennen jetzt „a remux, Quick-Edit or audio merge“.
+- **Eine Prüfung für beide Wege zum Sync:** `subtitle_process::ensure_track_free` lehnt ab, wenn auf der Spur schon ein `subtitle-sync`- oder `subtitle-process`-Job wartet oder läuft. `process_subtitles` und `sync_subtitle` rufen sie beide auf, mit derselben Meldung. Eine andere Spur derselben Datei bleibt frei.
+- **„After jobs“ nach Audio-Merge** (Wunsch des Nutzers bei der Freigabe): `audio_merge::JOB_KIND` steht in `power::WRITE_KINDS`, weil er die Dateien des Nutzers schreibt. Messen, Anhören und Untertitel-Jobs lösen die Aktion weiterhin nicht aus.
+
+**Nicht gewählt:** Ein eigener Zustand für Audio-Merge in `FileWork` mit Abschluss in Main. Er gehört zu P4 (Audio sync an Main anbinden: Ergebnis zurück, „Show in Main“).
+
+**Tests:** `an_audio_merge_locks_the_file_only_while_it_waits_or_runs` (`work.rs`), `a_subtitle_track_takes_no_second_sync_or_processing` (`core/tests/jobs.rs`), `an_added_audio_track_brings_the_action_too` (`power.rs`). Die Anzeige in Main steht in `docs/e2e-pending.md`.
+
+---

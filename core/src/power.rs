@@ -12,7 +12,7 @@ use specta::Type;
 use crate::AppError;
 use crate::jobs::{Job, JobState};
 use crate::platform::{self, Offer, PowerOff, PowerOffers};
-use crate::{quick_edit, remux};
+use crate::{audio_merge, quick_edit, remux};
 
 /// Keeps the system awake while the value it returns lives; [`platform::keep_awake`] in the app,
 /// a stand-in in tests.
@@ -36,10 +36,10 @@ pub type Notify = Box<dyn Fn(PowerState) + Send + Sync>;
 pub const COUNTDOWN: Duration = Duration::from_secs(60);
 
 /// The jobs that write the user's files: only after these does the action come (D134), not after
-/// an analysis alone.
-const WRITE_KINDS: [&str; 2] = [remux::JOB_KIND, quick_edit::JOB_KIND];
+/// an analysis alone. Audio sync's added track writes the file too (D167).
+const WRITE_KINDS: [&str; 3] = [remux::JOB_KIND, quick_edit::JOB_KIND, audio_merge::JOB_KIND];
 
-/// What the PC does when all jobs are done after a remux or Quick-Edit (D134).
+/// What the PC does when all jobs are done after a remux, Quick-Edit or added audio track (D134).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AfterJobs {
@@ -107,7 +107,7 @@ struct Inner {
     error: Option<String>,
     after_jobs: AfterJobs,
     server: Option<u32>,
-    /// A remux or Quick-Edit waited or ran since the jobs last ended.
+    /// A remux, Quick-Edit or audio merge waited or ran since the jobs last ended.
     wrote: bool,
     countdown: Option<Pending>,
     /// Counts countdowns started and stopped, so a countdown's thread knows when it is not the
@@ -696,6 +696,20 @@ mod tests {
         assert!(state.countdown.is_none());
         assert!(!state.held);
         assert_eq!(s.count.living.load(Ordering::SeqCst), 0);
+    }
+
+    /// "Add track" in Audio sync ran unseen by "After jobs": the PC stayed on after it (D167).
+    #[test]
+    fn an_added_audio_track_brings_the_action_too() {
+        let s = setup(false, false, SHORT);
+        s.power.set_after_jobs(AfterJobs::Sleep);
+        s.power
+            .jobs_changed(&[job(audio_merge::JOB_KIND, JobState::Running)]);
+        assert!(s.power.state().countdown.is_none());
+        s.power
+            .jobs_changed(&[job(audio_merge::JOB_KIND, JobState::Succeeded)]);
+        let (how, _) = s.acted.recv_timeout(LONG_ENOUGH).unwrap();
+        assert_eq!(how, PowerOff::Sleep);
     }
 
     #[test]

@@ -125,7 +125,7 @@ export function AssignSubtitlesDialog({
                     {videos.map((v) => (
                       <option key={v.path} value={v.path} disabled={v.locked}>
                         {v.name}
-                        {v.locked ? " (in a remux)" : ""}
+                        {v.locked ? " (being written)" : ""}
                       </option>
                     ))}
                   </select>

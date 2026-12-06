@@ -109,7 +109,7 @@ describe("fileMenu", () => {
   it("says why one file cannot be edited in place", () => {
     const why = (quickEdit: FileActions_Serialize["quickEdit"]) =>
       fileMenu([ready("/a", 0, null)], work({ "/a": { reveal: true, quickEdit } })).quickEditWhy;
-    expect(why({ reason: "busy" })).toBe("The file is being remuxed or edited.");
+    expect(why({ reason: "busy" })).toBe("The file is being remuxed, edited in place or given an audio track.");
     expect(why({ reason: "notAnalysed" })).toBe("The file is not analysed yet.");
     expect(why({ reason: "blocked", blocker: "moved" })).toBe("Tracks are reordered, which needs a remux.");
     const single = fileMenu([ready("/a", 0, null)], work({ "/a": { reveal: true, quickEdit: { reason: "busy" } } }));

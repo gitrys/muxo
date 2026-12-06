@@ -1219,7 +1219,9 @@ fn split_locked(jobs: &Jobs, paths: Vec<String>) -> (Vec<String>, Vec<SkippedPat
             Err(e) => locked.push(SkippedPath {
                 path,
                 reason: match e {
-                    AppError::InvalidState(_) => "Waits for or is in a remux".to_owned(),
+                    AppError::InvalidState(_) => {
+                        "Waits for or is in a remux, Quick-Edit or audio merge".to_owned()
+                    }
                     other => other.to_string(),
                 },
             }),
@@ -2744,6 +2746,8 @@ fn sync_subtitle(
     } = request;
     jobs.ensure_not_remuxing(&path)?;
     let jobs = jobs.manager()?;
+    // As the Subtitles tab does: no second sync while one waits or runs on the track.
+    subtitle_process::ensure_track_free(jobs, &path, track_id)?;
     let engine = sync::engine(&engine)?;
     tools.find(&engine.program).map_err(|_| {
         AppError::ToolNotFound(format!(
@@ -2960,16 +2964,7 @@ fn process_subtitles(
     let silero = sync::silero_status(&tools, sync_settings.silero).usable();
     let queue = |request: &subtitle_process::ProcessRequest| -> Result<u32, AppError> {
         jobs.ensure_not_remuxing(&request.path)?;
-        let busy = manager.find_active_on_track(
-            &[subtitle_process::JOB_KIND, sync::JOB_KIND],
-            &request.path,
-            request.track_id,
-        )?;
-        if busy.is_some() {
-            return Err(AppError::InvalidState(
-                "It is already waiting or being processed.".to_owned(),
-            ));
-        }
+        subtitle_process::ensure_track_free(manager, &request.path, request.track_id)?;
         let engine = match &request.sync {
             Some(step) => {
                 let engine = sync::engine(&step.engine)?;

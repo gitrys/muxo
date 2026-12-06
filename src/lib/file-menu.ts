@@ -56,7 +56,7 @@ function quickEditWhy(single: boolean, refusal: QuickEditRefusal | null): string
   if (!single) return "None of these files can be edited in place.";
   switch (refusal?.reason) {
     case "busy":
-      return "The file is being remuxed or edited.";
+      return "The file is being remuxed, edited in place or given an audio track.";
     case "notAnalysed":
       return "The file is not analysed yet.";
     case "blocked":

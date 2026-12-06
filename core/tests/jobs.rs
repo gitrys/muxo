@@ -14,6 +14,7 @@ use muxo_core::AppError;
 use muxo_core::db::{self, Db};
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot, Lane};
 use muxo_core::platform;
+use muxo_core::subtitle_process;
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -535,6 +536,74 @@ fn a_job_on_a_track_keeps_its_track() {
     let track_of = |id: u32| done.jobs.iter().find(|j| j.id == id).unwrap().track;
     assert_eq!(track_of(on_track), Some(1001));
     assert_eq!(track_of(plain), None);
+    jobs.manager.shutdown();
+}
+
+/// A job of a real kind's name that runs until it is cancelled.
+struct WaitAs(&'static str);
+impl JobKind for WaitAs {
+    fn kind(&self) -> &'static str {
+        self.0
+    }
+    fn run(&self, params: &Value, context: &JobContext<'_>) -> Result<(), AppError> {
+        WaitForCancel.run(params, context)
+    }
+}
+
+/// Main's "Sync to audio…" queued a second sync on a track that already waited for or was in a
+/// sync or processing (only the Subtitles tab checked); now both refuse it, for that track only.
+#[test]
+fn a_subtitle_track_takes_no_second_sync_or_processing() {
+    let dir = TempDir::new("job-track-free");
+    let jobs = start_with(
+        Arc::new(Db::open_in(&dir.0).unwrap()),
+        vec![
+            Arc::new(WaitAs(muxo_core::sync::JOB_KIND)),
+            Arc::new(WaitAs(subtitle_process::JOB_KIND)),
+        ],
+    );
+    assert!(subtitle_process::ensure_track_free(&jobs.manager, "a.mkv", 1001).is_ok());
+    let syncing = jobs
+        .manager
+        .enqueue_for_track(
+            muxo_core::sync::JOB_KIND,
+            "Sync",
+            Some("a.mkv"),
+            Some(1001),
+            &json!({}),
+        )
+        .unwrap();
+    let refused = subtitle_process::ensure_track_free(&jobs.manager, "a.mkv", 1001);
+    assert!(
+        matches!(refused, Err(AppError::InvalidState(_))),
+        "{refused:?}"
+    );
+    // Another track, another file: free.
+    assert!(subtitle_process::ensure_track_free(&jobs.manager, "a.mkv", 1002).is_ok());
+    assert!(subtitle_process::ensure_track_free(&jobs.manager, "b.mkv", 1001).is_ok());
+
+    jobs.manager.cancel(syncing).unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, syncing) == Some(JobState::Cancelled)
+    });
+    assert!(subtitle_process::ensure_track_free(&jobs.manager, "a.mkv", 1001).is_ok());
+
+    // A processing job from the Subtitles tab blocks a sync the same way.
+    let processing = jobs
+        .manager
+        .enqueue_for_track(
+            subtitle_process::JOB_KIND,
+            "Process",
+            Some("a.mkv"),
+            Some(1001),
+            &json!({}),
+        )
+        .unwrap();
+    assert!(subtitle_process::ensure_track_free(&jobs.manager, "a.mkv", 1001).is_err());
+    jobs.manager.cancel(processing).unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, processing) == Some(JobState::Cancelled)
+    });
     jobs.manager.shutdown();
 }
 
