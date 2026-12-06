@@ -133,6 +133,7 @@ mod tests {
             },
             cues,
             cues_estimated: cues.is_some(),
+            frame_duration_ns: None,
             number: None,
             external: None,
         }

@@ -545,7 +545,7 @@ fn automatic_answers_and_the_cache_are_dropped_by_the_migration_choices_stay() {
     let db = open(&dir.0);
     assert_eq!(
         muxo_core::db::schema_version(&db, "library_files").unwrap(),
-        7
+        8
     );
     assert_eq!(
         muxo_core::db::schema_version(&db, "series_tmdb").unwrap(),

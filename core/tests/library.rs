@@ -126,7 +126,7 @@ fn the_list_and_its_results_survive_a_restart() {
     add_and_analyze(&dir.0, &files);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 7);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 8);
     let (library, to_analyze) = Library::load(db).unwrap();
 
     assert!(
@@ -612,7 +612,7 @@ fn a_list_saved_before_the_original_language_column_is_migrated() {
     drop(connection);
 
     let db = open(&dir.0);
-    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 7);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 8);
     assert_eq!(db::schema_version(&db, "series_languages").unwrap(), 1);
     let (library, to_analyze) = Library::load(db).unwrap();
     assert_eq!(to_analyze, vec![files[0].clone()]);
@@ -620,6 +620,72 @@ fn a_list_saved_before_the_original_language_column_is_migrated() {
     assert_eq!(file.name, "a.mkv");
     assert_eq!(file.original_language, None);
     assert_eq!(library.snapshot().warning, None);
+}
+
+/// The frame duration of the first video track of an analysed file.
+fn video_frame_duration(library: &Library, path: &Path) -> Option<u32> {
+    match status_of(library, path) {
+        FileStatus::Ready { tracks, .. } => {
+            tracks
+                .iter()
+                .find(|t| t.kind == TrackKind::Video)
+                .unwrap_or_else(|| panic!("{} has no video track", path.display()))
+                .frame_duration_ns
+        }
+        other => panic!("{} is not ready: {other:?}", path.display()),
+    }
+}
+
+#[test]
+fn a_list_analysed_before_frame_rates_is_read_once_more_and_keeps_the_changes() {
+    let dir = TempDir::new("library-migrate-v7");
+    let files = media(&dir.0);
+    add_and_analyze(&dir.0, &files[..1]);
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    // The fixture has 25 frames per second: 40 ms per frame.
+    assert_eq!(video_frame_duration(&library, &files[0]), Some(40_000_000));
+    library
+        .edit_track(&key(&files[0]), 2, TrackChange::Keep(Some(true)))
+        .unwrap();
+    drop(library);
+
+    // The list as saved before D163: schema v7, tracks without the frame duration.
+    let connection = rusqlite::Connection::open(dir.0.join("data").join(db::FILE_NAME)).unwrap();
+    let json: String = connection
+        .query_row("SELECT tracks FROM library_files", [], |r| r.get(0))
+        .unwrap();
+    let mut tracks: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for track in tracks.as_array_mut().unwrap() {
+        track
+            .as_object_mut()
+            .unwrap()
+            .remove("frameDurationNs")
+            .unwrap();
+    }
+    connection
+        .execute("UPDATE library_files SET tracks = ?1", [tracks.to_string()])
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE schema_versions SET version = 7 WHERE table_name = 'library_files'",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let db = open(&dir.0);
+    assert_eq!(db::schema_version(&db, "library_files").unwrap(), 8);
+    let (library, to_analyze) = Library::load(db).unwrap();
+    assert_eq!(to_analyze, vec![files[0].clone()]);
+    let library = Mutex::new(library);
+    analyze(&library, &to_analyze, Ok(mkvmerge_path()));
+    let library = library::lock(&library);
+    assert_eq!(video_frame_duration(&library, &files[0]), Some(40_000_000));
+    assert_eq!(
+        edit_count(&library, &files[0]),
+        1,
+        "the change by hand stays"
+    );
 }
 
 // --- The user's changes to the proposal (MVP 3c-2a) ----------------------------------------------

@@ -70,6 +70,11 @@ pub struct Track {
     /// file itself.
     #[serde(default)]
     pub external: Option<ExternalSource>,
+    /// Video tracks: the duration of one frame in nanoseconds (mkvmerge's `default_duration`),
+    /// which gives the frame rate; `None` when the file does not say or for other kinds. Missing
+    /// in results saved before D163.
+    #[serde(default)]
+    pub frame_duration_ns: Option<u32>,
 }
 
 impl Track {
@@ -198,6 +203,8 @@ struct RawProperties {
     num_index_entries: Option<u64>,
     /// The Matroska track number.
     number: Option<u32>,
+    /// Nanoseconds per frame (per sample for some audio codecs); only read for video tracks.
+    default_duration: Option<u64>,
 }
 
 /// Number of entries of a subtitle track and whether it is only estimated: the statistics tag
@@ -216,6 +223,14 @@ fn subtitle_cues(p: &RawProperties) -> (Option<u32>, bool) {
     }
 }
 
+/// The duration of one video frame in nanoseconds; `None` when mkvmerge gives none, 0 or more than
+/// fits (over 4 s per frame is no video rate worth showing).
+fn frame_duration(p: &RawProperties) -> Option<u32> {
+    p.default_duration
+        .filter(|&ns| ns > 0)
+        .and_then(|ns| u32::try_from(ns).ok())
+}
+
 impl From<RawTrack> for Track {
     fn from(raw: RawTrack) -> Self {
         let p = raw.properties;
@@ -230,11 +245,17 @@ impl From<RawTrack> for Track {
         } else {
             (None, false)
         };
+        let frame_duration_ns = if kind == TrackKind::Video {
+            frame_duration(&p)
+        } else {
+            None
+        };
         Track {
             cues,
             cues_estimated,
             number: p.number,
             external: None,
+            frame_duration_ns,
             id: raw.id,
             kind,
             codec: raw.codec,
@@ -290,5 +311,30 @@ mod tests {
             "commentary":false,"original":false}}"#;
         let track: Track = serde_json::from_str(json).unwrap();
         assert_eq!((track.cues, track.cues_estimated), (None, false));
+        assert_eq!(track.frame_duration_ns, None);
+    }
+
+    /// A track as `mkvmerge -J` writes it, with `default_duration` when given.
+    fn raw(kind: &str, default_duration: Option<u64>) -> Track {
+        let mut json = serde_json::json!({ "id": 0, "type": kind, "codec": "x", "properties": {} });
+        if let Some(ns) = default_duration {
+            json["properties"]["default_duration"] = ns.into();
+        }
+        Track::from(serde_json::from_value::<RawTrack>(json).unwrap())
+    }
+
+    #[test]
+    fn video_tracks_keep_the_frame_duration() {
+        // 24000/1001 frames per second, as mkvmerge writes it.
+        assert_eq!(
+            raw("video", Some(41_708_333)).frame_duration_ns,
+            Some(41_708_333)
+        );
+        assert_eq!(raw("video", None).frame_duration_ns, None);
+        assert_eq!(raw("video", Some(0)).frame_duration_ns, None);
+        // More than fits (over 4 s per frame) is no rate worth showing.
+        assert_eq!(raw("video", Some(5_000_000_000)).frame_duration_ns, None);
+        // Audio tracks have a duration per sample block, which is no frame rate.
+        assert_eq!(raw("audio", Some(32_000_000)).frame_duration_ns, None);
     }
 }

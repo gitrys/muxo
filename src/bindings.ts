@@ -4895,6 +4895,12 @@ export type Track_Deserialize = {
 	 *  file itself.
 	 */
 	external?: ExternalSource_Deserialize | null,
+	/**
+	 *  Video tracks: the duration of one frame in nanoseconds (mkvmerge's `default_duration`),
+	 *  which gives the frame rate; `None` when the file does not say or for other kinds. Missing
+	 *  in results saved before D163.
+	 */
+	frameDurationNs?: number | null,
 };
 
 export type Track_Serialize = {
@@ -4926,6 +4932,12 @@ export type Track_Serialize = {
 	 *  file itself.
 	 */
 	external: ExternalSource_Serialize | null,
+	/**
+	 *  Video tracks: the duration of one frame in nanoseconds (mkvmerge's `default_duration`),
+	 *  which gives the frame rate; `None` when the file does not say or for other kinds. Missing
+	 *  in results saved before D163.
+	 */
+	frameDurationNs: number | null,
 };
 
 export type TrashFailure = {

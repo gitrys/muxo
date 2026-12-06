@@ -58,6 +58,7 @@ import { LINKED_FRAME, markLinked, revealedStart, type TrackReveal } from "@/lib
 import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { carries, FLAG_KEYS, FLAGS } from "@/lib/track-flags";
+import { formatFrameRate } from "@/lib/frame-rate";
 import type { HistoryAction } from "@/lib/history";
 import { cn } from "@/lib/utils";
 
@@ -843,6 +844,7 @@ function TrackRow({
   const words = useContext(FlagStyleContext) === "words";
   const kind = KIND[track.kind];
   const Icon = kind.icon;
+  const frameRate = formatFrameRate(track.frameDurationNs);
   const reasonsId = `track-reasons-${track.id}`;
   const changes = rows.filter((line) => line.changed).map((line) => line.label);
   const cues: CuesEntry | undefined = onViewCues && {
@@ -923,10 +925,11 @@ function TrackRow({
               )}
               {menu !== null && <TrackMenuButton track={track} entries={menu} />}
             </span>
-            {/* Codec and the channels or, for subtitles, the cues under the kind instead of columns of
-                their own (issue #1). */}
+            {/* Codec and the frame rate (D163), the channels or, for subtitles, the cues under the kind
+                instead of columns of their own (issue #1). */}
             <span className="truncate text-2xs text-muted-foreground" title={typeDetail(track, proposal)}>
               {proposal.codec}
+              {frameRate !== null && ` · ${frameRate}`}
               {proposal.channels !== null && ` · ${proposal.channels}`}
               {track.kind === "subtitles" && (
                 <>
@@ -1076,10 +1079,15 @@ function SourceLink({
   );
 }
 
-/** The tooltip of the codec line: the codec (and mkvmerge's name if it differs) and the channels. */
+/**
+ * The tooltip of the codec line: the codec (and mkvmerge's name if it differs), the frame rate
+ * (D163) and the channels.
+ */
 function typeDetail(track: Track_Serialize, proposal: TrackProposal_Serialize): string {
   const codec = proposal.codec === track.codec ? track.codec : `${proposal.codec} (${track.codec} in the file)`;
-  return track.channels == null ? codec : `${codec}, ${track.channels} channels`;
+  const frameRate = formatFrameRate(track.frameDurationNs);
+  const withRate = frameRate === null ? codec : `${codec}, ${frameRate}`;
+  return track.channels == null ? withRate : `${withRate}, ${track.channels} channels`;
 }
 
 /**

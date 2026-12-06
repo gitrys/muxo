@@ -73,6 +73,10 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
          AND (CASE WHEN json_valid(tmdb) THEN COALESCE(json_extract(tmdb, '$.byHand'), 0) ELSE 0 END) = 0;",
         // v7: subtitle files added to the video (MVP 8, D34), as JSON.
         "ALTER TABLE library_files ADD COLUMN external_subtitles TEXT;",
+        // v8: analysed files are read once more for the frame rate of their video tracks (D163):
+        // forgetting the size and time of change makes the stored result count as outdated. The
+        // user's changes, TMDB answers and remux marks stay.
+        "UPDATE library_files SET file_size = NULL, file_modified = NULL WHERE status = 'ready';",
     ],
 };
 

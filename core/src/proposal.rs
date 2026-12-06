@@ -1432,6 +1432,7 @@ fn sample_track(
         },
         cues: None,
         cues_estimated: false,
+        frame_duration_ns: None,
         number: None,
         external: None,
     }
@@ -2177,6 +2178,7 @@ mod tests {
             },
             cues: None,
             cues_estimated: false,
+            frame_duration_ns: None,
             number: None,
             external: None,
         }

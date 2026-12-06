@@ -72,6 +72,7 @@ function audio(id: number): Track_Serialize {
     },
     cues: null,
     cuesEstimated: false,
+    frameDurationNs: null,
     number: id + 1,
     external: null,
   };

@@ -2733,3 +2733,19 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `power::tests` (Server genau einmal nach dem letzten Remux, vor der PC-Aktion und mit wachem PC; Server allein startet den Countdown; Fehler beim Suspend bleibt als Hinweis und die PC-Aktion kommt trotzdem; „Keep on“ stoppt nur, wenn sonst nichts gewählt ist; nicht angebotene PC-Aktion lässt den Server trotzdem schlafen), `core/tests/settings.rs` (Vorgabe keiner, übersteht Neustart), `power.test.ts` (Titel, Knopf, Zusammenfassung, Hinweise zum Server). Echter Server: e2e-Eintrag.
 
 ---
+
+## D163 – Bildrate der Videospur in der Spurtabelle (Wunsch des Nutzers)
+
+*2026-12-06*
+
+**Kontext:** Unter „Video“ zeigt die Spurtabelle nur den Codec („H.265“). Der Nutzer wollte die Bildrate dahinter sehen („H.265 · 23.976 fps“).
+
+**Entscheidung:**
+- **Quelle:** mkvmerges `default_duration` (ns je Bild) aus `mkvmerge -J`, das bei der Analyse ohnehin läuft. Neues Feld `Track::frame_duration_ns` (`Option<u32>`, `#[serde(default)]`; `u32`, damit specta keinen `bigint` erzeugt, reicht bis 4,29 s je Bild). Nur Videospuren bekommen einen Wert; 0, fehlend oder zu groß ergibt `None`. ffprobe (`r_frame_rate`/`avg_frame_rate`) nicht: es läuft nur, wenn Untertitelzahlen fehlen, und liest dann die ganze Datei.
+- **Anzeige:** `formatFrameRate` (`src/lib/frame-rate.ts`): `1e9 / ns`, auf 3 Stellen gerundet, Nullen am Ende weg. Gemessen an Clips von ffmpeg: 41708333 → 23.976, 41666666 → 24, 40000000 → 25, 33366666 → 29.97, 20000000 → 50, 16683333 → 59.94, 8341666 → 119.88. In der Codec-Zeile `H.265 · 23.976 fps`, im Tooltip ebenso; unbekannt → nichts.
+- **Alte Analysen:** Migration v8 von `library_files` vergisst bei analysierten Dateien Größe und Änderungszeit, so dass sie beim nächsten Start einmal neu gelesen werden (Variante B, vom Nutzer gewählt). Änderungen von Hand bleiben (der Fingerabdruck in `edits.rs` vergleicht nur ID, Art, Codec und Sprache), TMDB-Antworten und Remux-Stand ebenso. Preis: Dateien, deren Untertitel keine Statistik-Tags haben, liest ffprobe dabei noch einmal ganz.
+- **Grenzen:** Ältere MKVs aus Interlaced-Aufnahmen können die Dauer eines Halbbilds enthalten und zeigen dann die doppelte Rate (z. B. 50 statt 25), so wie der Container sie angibt (nicht geprüft, keine solche Datei zur Hand). VFR-Dateien ohne `default_duration` zeigen nichts. Bulk-Editor und Dateikopf zeigen den Codec mit eigenem Code und bleiben ohne Bildrate.
+
+**Tests:** `mkvmerge::tests` (Wert für 23.976, fehlend, 0, zu groß, Audiospur; gespeicherte Spur ohne Feld lädt), `core/tests/library.rs` `a_list_analysed_before_frame_rates_is_read_once_more_and_keeps_the_changes` (echte Fixture mit 25 fps: 40000000; Datenbank auf v7 zurückgesetzt → wird neu analysiert, Änderung von Hand bleibt), `frame-rate.test.ts` (Formatierung). Anzeige in der laufenden App: e2e-Eintrag.
+
+---
