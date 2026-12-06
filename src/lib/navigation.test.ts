@@ -4,6 +4,7 @@ import {
   HISTORY_LIMIT,
   jumped,
   lastPlace,
+  placeForTrack,
   placeHere,
   placeName,
   wentBack,
@@ -107,5 +108,26 @@ describe("where the user is", () => {
   it("leads back to a tab a link was followed from", () => {
     const history = jumped(EMPTY_HISTORY, { tab: "subtitles" });
     expect(wentBack(history, file)?.to).toEqual({ tab: "subtitles" });
+  });
+});
+
+describe("Show in Main (UI audit P8)", () => {
+  const track = { trackId: 4, openRow: false };
+  const season = { id: "season:show:1", paths: ["/a.mkv", "/b.mkv"] };
+
+  it("stays in the season Main shows when the file is one of it", () => {
+    expect(placeForTrack("/b.mkv", track, season)).toEqual({
+      tab: "main",
+      view: "files",
+      path: "/b.mkv",
+      track,
+      dialog: null,
+      group: "season:show:1",
+    });
+  });
+
+  it("shows the file alone when it is not in the shown group, or none is shown", () => {
+    expect(placeForTrack("/c.mkv", track, season).group).toBeNull();
+    expect(placeForTrack("/a.mkv", track, null).group).toBeNull();
   });
 });

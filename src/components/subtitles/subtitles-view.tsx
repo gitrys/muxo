@@ -14,6 +14,7 @@ import {
   Play,
   RotateCcw,
   Settings,
+  Settings2,
   Square,
   Trash2,
   TriangleAlert,
@@ -521,6 +522,8 @@ export function SubtitlesView({
         disabled: !row.srt || row.missing,
         onSelect: () => setPreviewKey(row.key),
       },
+      // As in Main's menus: what counts as HI is set there (UI audit P8, C9).
+      { kind: "item", key: "hi-rules", label: "Rules for “without HI”…", icon: Settings2, onSelect: actions.openHiRules },
       {
         // After HI removal or a sync that did not fit (D103).
         kind: "item",
@@ -798,6 +801,10 @@ export function SubtitlesView({
             Each file is assigned to a video of the file list first, or kept without a video to remove its HI only (the
             result is saved next to it as name.no-hi.srt). Then tick Remove HI and/or Sync and press Process. Muxo works
             on its own copy; your files stay as they are.
+          </p>
+          <p className="max-w-xl text-xs">
+            Subtitles inside a video are not listed here. For a copy of one without HI, use “Add as track without HI”
+            in Main, in its track table or in Bulk edit.
           </p>
         </div>
       ) : (

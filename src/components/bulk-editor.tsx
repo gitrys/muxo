@@ -1,10 +1,14 @@
 import { Fragment, type FocusEvent, type KeyboardEvent, useId, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Minus, Settings2, X } from "lucide-react";
+import { Captions, Check, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Minus, Settings2, X } from "lucide-react";
 import type { TrackEdit_Deserialize } from "@/bindings";
 import { RowMotion } from "@/components/row-motion";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
+import { addedKeys } from "@/lib/subtitle-batch";
+
+/** The rows of the Subtitles tab by key, and opening some of them there, ticked (UI audit P8). */
+export type AddedSubtitles = { keys: ReadonlySet<string>; open: (keys: string[]) => void };
 import {
   BULK_FLAG_TITLES,
   type BulkCell,
@@ -58,6 +62,7 @@ export function BulkEditor({
   onOpenGroup,
   onAddWithoutHi,
   onHiRules,
+  added,
   removedCollapsed = false,
   animate = false,
 }: {
@@ -70,6 +75,8 @@ export function BulkEditor({
   onAddWithoutHi?: (plan: NoHiPlan) => void;
   /** Opens the rules of "without HI" in the settings (D80). */
   onHiRules?: () => void;
+  /** The rows of the Subtitles tab (`keys`) and opening some of them there, ticked (UI audit P8). */
+  added?: AddedSubtitles;
   /** The removed rows start collapsed (setting "Removed tracks", D32). */
   removedCollapsed?: boolean;
   /** The setting "Animate changes" (D99). */
@@ -156,7 +163,7 @@ export function BulkEditor({
         layout={layout}
         season={season}
         open={open.has(row.key)}
-        menu={rowMenu(row, view.columns, onAddWithoutHi, onHiRules)}
+        menu={rowMenu(row, view.columns, onAddWithoutHi, onHiRules, added)}
         onToggle={() => toggle(row.key)}
         onClick={send}
       />
@@ -474,12 +481,27 @@ function rowMenu(
   columns: readonly BulkColumn[],
   onAddWithoutHi?: (plan: NoHiPlan) => void,
   onHiRules?: () => void,
+  added?: AddedSubtitles,
 ): MenuEntry[] | null {
   if (row.kind !== "subtitles" || !onAddWithoutHi) return null;
   const plan = noHiPlan(row, columns);
   const blocked = noHiBlocked(plan);
   const note = blocked ?? noHiNote(plan);
+  // Its added subtitles are rows of the Subtitles tab: Remove HI, sync and timing are there.
+  const keys = added ? addedKeys(row.members, added.keys) : [];
   return [
+    ...(added && keys.length > 0
+      ? [
+          {
+            kind: "item" as const,
+            key: "open-added",
+            label: `Open ${keys.length} added subtitle${keys.length === 1 ? "" : "s"} in Subtitles tab`,
+            icon: Captions,
+            onSelect: () => added.open(keys),
+          },
+          { kind: "separator" as const, key: "open-added-line" },
+        ]
+      : []),
     {
       kind: "item",
       key: "add-no-hi",

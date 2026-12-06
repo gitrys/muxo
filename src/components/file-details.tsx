@@ -146,6 +146,8 @@ export type FileActions = {
   removeSubtitle: (path: string, trackId: number) => void;
   /** Puts an added subtitle back as it was added (D103). */
   restoreSubtitle: (path: string, trackId: number) => void;
+  /** Opens an added subtitle in the editor of the Subtitles tab: timing, HI preview (UI audit P8). */
+  editSubtitle: (path: string, trackId: number) => void;
 };
 
 export type FileDetailsProps = {
@@ -416,6 +418,7 @@ export function FileDetails({
           confirmRemoval ? setRemoving({ path: file.path, trackId }) : actions.removeSubtitle(file.path, trackId)
         }
         onRestoreExternal={(trackId) => actions.restoreSubtitle(file.path, trackId)}
+        onEditExternal={(trackId) => actions.editSubtitle(file.path, trackId)}
         removeBlocked={(trackId) => removeBlocked(subtitleJobs, file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
@@ -456,6 +459,7 @@ type FileContentProps = {
   onOpenWorkingFolder: () => void;
   onRemoveExternal: (trackId: number) => void;
   onRestoreExternal: (trackId: number) => void;
+  onEditExternal: (trackId: number) => void;
   /** Why an added subtitle cannot be removed now (a sync of it runs, D68 addendum); null when it can. */
   removeBlocked: (trackId: number) => string | null;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
@@ -484,6 +488,7 @@ function FileContent({
   onOpenWorkingFolder,
   onRemoveExternal,
   onRestoreExternal,
+  onEditExternal,
   removeBlocked,
   onOpenSource,
   onLink,
@@ -571,6 +576,7 @@ function FileContent({
             animate={animate}
             onRemoveExternal={onRemoveExternal}
             onRestoreExternal={onRestoreExternal}
+            onEditExternal={onEditExternal}
             removeBlocked={removeBlocked}
             onOpenSource={onOpenSource}
             reveal={reveal}

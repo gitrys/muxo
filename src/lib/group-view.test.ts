@@ -82,6 +82,15 @@ describe("group head and remux", () => {
     expect(group && [...initiallyOpenSeasons(group, work)]).toEqual(["season:show:9"]);
   });
 
+  it("opens the episode and season of a track shown from another tab (UI audit P8)", () => {
+    const series = findGroup(FILES, "series:show");
+    expect(series && [...initiallyOpenSeasons(series, work, FILES[2].path)].sort()).toEqual([
+      "season:show:8",
+      "season:show:9",
+    ]);
+    expect([...initiallyOpen(FILES, work, FILES[0].path)].sort()).toEqual([FILES[0].path, FILES[1].path].sort());
+  });
+
   it("opens the episodes that need review and are not done", () => {
     const reviewDone = { ...episode("Show", 9, 3, true), path: done };
     expect([...initiallyOpen([...FILES, reviewDone], work)]).toEqual([FILES[1].path]);

@@ -162,6 +162,8 @@ type TrackTableProps = {
   onRemoveExternal?: (trackId: number) => void;
   /** Puts an added subtitle back as it was added (D103). */
   onRestoreExternal?: (trackId: number) => void;
+  /** Opens an added subtitle in the Subtitles tab's editor (UI audit P8). */
+  onEditExternal?: (trackId: number) => void;
   /** Why an added subtitle cannot be removed now (a sync of it runs, D68 addendum); null when it can. */
   removeBlocked?: (trackId: number) => string | null;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
@@ -214,6 +216,7 @@ export function TrackTable({
   animate = false,
   onRemoveExternal,
   onRestoreExternal,
+  onEditExternal,
   removeBlocked,
   onOpenSource,
   onLink,
@@ -299,6 +302,7 @@ export function TrackTable({
         onRemoveExternal={onRemoveExternal && (() => onRemoveExternal(p.id))}
         removeBlocked={removeBlocked?.(p.id) ?? null}
         onRestoreExternal={onRestoreExternal && (() => onRestoreExternal(p.id))}
+        onEditExternal={onEditExternal && (() => onEditExternal(p.id))}
       />
     );
   };
@@ -664,8 +668,16 @@ function addedSubtitleMenu(
   onOpenWorkingFolder?: () => void,
   cues?: CuesEntry,
   restore?: RestoreEntry,
+  onEdit?: () => void,
 ): MenuEntry[] {
   return [
+    // Timing, the HI preview and the batch live in the Subtitles tab; one way there (UI audit P8).
+    ...(onEdit
+      ? [
+          { kind: "item" as const, key: "edit", label: "Edit in Subtitles tab…", icon: Captions, onSelect: onEdit },
+          { kind: "separator" as const, key: "edit-line" },
+        ]
+      : []),
     { kind: "item", key: "sync", label: "Sync to audio…", icon: AudioWaveform, blocked, onSelect: onSync },
     ...(blocked !== null ? [{ kind: "note" as const, key: "why", text: blocked }] : []),
     ...(restore ? [restoreItem(restore)] : []),
@@ -797,6 +809,8 @@ type TrackRowProps = {
   removeBlocked: string | null;
   /** Puts an added subtitle back as it was added (D103); only for such tracks. */
   onRestoreExternal?: () => void;
+  /** Opens it in the Subtitles tab's editor; only for added subtitles (UI audit P8). */
+  onEditExternal?: () => void;
   /** Plays the file with this subtitle track in mpv (D64). */
   onPlay?: () => void;
   playBlocked: string | null;
@@ -835,6 +849,7 @@ function TrackRow({
   onRemoveExternal,
   removeBlocked,
   onRestoreExternal,
+  onEditExternal,
   onPlay,
   playBlocked,
   onExtract,
@@ -872,6 +887,7 @@ function TrackRow({
               onOpenWorkingFolder,
               cues,
               onRestoreExternal && { blocked: check?.restoreBlocked ?? null, onSelect: onRestoreExternal },
+              onEditExternal,
             )
           : null;
 

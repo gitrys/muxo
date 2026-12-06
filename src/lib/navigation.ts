@@ -54,6 +54,19 @@ export function placeHere(
   return { tab: "main", view: "files", path: selectedPath, track: null, dialog: null, group: selectedGroup };
 }
 
+/**
+ * Where "Show in Main" shows a track (UI audit P8): in the series or season Main shows, when the
+ * file is one of it, with its episode open; else the file alone, as before.
+ */
+export function placeForTrack(
+  path: string,
+  track: TrackReveal,
+  shown: { id: string; paths: readonly string[] } | null,
+): Extract<Place, { view: "files" }> {
+  const group = shown !== null && shown.paths.includes(path) ? shown.id : null;
+  return { tab: "main", view: "files", path, track, dialog: null, group };
+}
+
 /** At most this many places to go back to; the oldest goes first. */
 export const HISTORY_LIMIT = 20;
 

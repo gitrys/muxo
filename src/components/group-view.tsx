@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Captions, ChevronDown, ChevronRight, Layers, List, Search, Shuffle } from "lucide-react";
 import type { LibraryFile_Serialize, TrackEdit_Deserialize } from "@/bindings";
-import { BulkEditor } from "@/components/bulk-editor";
+import { BulkEditor, type AddedSubtitles } from "@/components/bulk-editor";
 import { FileDetails, type FileDetailsProps } from "@/components/file-details";
 import { FileLine } from "@/components/file-list";
 import {
@@ -12,6 +12,7 @@ import {
 import { FileWorkActions, QuickEditButton } from "@/components/remux-status";
 import { Button } from "@/components/ui/button";
 import type { NoHiPlan } from "@/lib/bulk-tracks";
+import type { TrackReveal } from "@/lib/linked";
 import { episodeCode, seasonLabel } from "@/lib/file-groups";
 import {
   type ShownGroup,
@@ -46,6 +47,9 @@ export function GroupView({
   onEditTracks,
   onAddWithoutHi,
   onHiRules,
+  added,
+  reveal = null,
+  onRevealed,
 }: {
   group: ShownGroup;
   work: Work;
@@ -65,11 +69,18 @@ export function GroupView({
   onAddWithoutHi?: (plan: NoHiPlan) => void;
   /** Opens the rules of "without HI" in the settings (D80). */
   onHiRules?: () => void;
+  /** Opens a bulk editor row's added subtitles in the Subtitles tab (UI audit P8). */
+  added?: AddedSubtitles;
+  /** A track of one of its episodes to show and frame ("Show in Main", UI audit P8); its episode
+   * starts open, so the view is mounted anew for it. */
+  reveal?: { path: string; track: TrackReveal } | null;
+  onRevealed?: () => void;
 }) {
   const files = groupFilesOf(group);
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => initiallyOpen(files, work));
+  const shown = reveal?.path ?? null;
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => initiallyOpen(files, work, shown));
   // The seasons of a series that are open; a long series starts short (D126 addendum).
-  const [openSeasons, setOpenSeasons] = useState<ReadonlySet<string>>(() => initiallyOpenSeasons(group, work));
+  const [openSeasons, setOpenSeasons] = useState<ReadonlySet<string>>(() => initiallyOpenSeasons(group, work, shown));
   const [languageOpen, setLanguageOpen] = useState(false);
   const counts = groupCounts(files, work);
   const quickEditable = files.filter((f) => work.quickEditable(f.path)).map((f) => f.path);
@@ -90,6 +101,8 @@ export function GroupView({
       details={details}
       open={open.has(file.path)}
       onToggle={() => toggle(file.path)}
+      reveal={reveal !== null && reveal.path === file.path ? reveal.track : null}
+      onRevealed={onRevealed}
     />
   );
 
@@ -224,6 +237,7 @@ export function GroupView({
           onOpenGroup={onOpenGroup}
           onAddWithoutHi={onAddWithoutHi}
           onHiRules={onHiRules}
+          added={added}
           removedCollapsed={details.removedCollapsed}
           animate={details.animate}
         />
@@ -275,12 +289,16 @@ function EpisodeCard({
   details,
   open,
   onToggle,
+  reveal,
+  onRevealed,
 }: {
   file: LibraryFile_Serialize;
   work: Work;
   details: SharedDetails;
   open: boolean;
   onToggle: () => void;
+  reveal: TrackReveal | null;
+  onRevealed?: () => void;
 }) {
   const fileWork = work.of(file.path);
   const locked = work.locked(file.path);
@@ -326,7 +344,7 @@ function EpisodeCard({
         </Button>
       </div>
       {open && (
-        <FileDetails {...details} file={file} work={fileWork} reveal={null} onRevealed={() => {}} embedded />
+        <FileDetails {...details} file={file} work={fileWork} reveal={reveal} onRevealed={onRevealed ?? (() => {})} embedded />
       )}
     </li>
   );

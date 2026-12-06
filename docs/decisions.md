@@ -1228,6 +1228,14 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **„Back to …“** im Subtitles-Tab vorn in der rechten Knopfgruppe, im Online-Tab rechts neben „Files“ (Zeile so hoch wie der Knopf); nichts verrückt, wenn er erscheint.
   - Settings › Keyboard: „Switch between the tabs“ statt „Main and Settings“.
 
+- **Nachtrag (2026-12-06, UI-Audit P8, C5, C6, C8, C9): Main und Subtitles-Tab verbunden.**
+  - **Main → Subtitles-Tab:** Das Spurmenü eines hinzugefügten Untertitels beginnt mit „Edit in Subtitles tab…“; es öffnet dessen Editor im Subtitles-Tab (Timing, HI-Vorschau), über `subtitleBatch.setEditing` in `App.tsx`. Im Bulk edit beginnt das Zeilenmenü eines Untertitels mit „Open N added subtitle(s) in Subtitles tab“, wenn Folgen der Zeile dort gelistet sind (`addedKeys` in `subtitle-batch.ts`): der Tab öffnet sich mit genau diesen Zeilen ausgewählt.
+  - **„Show in Main“ bleibt in der Gruppe:** Gehört die Datei zur gezeigten Staffel oder Serie, springt „Show in Main“ dorthin statt in die Einzelansicht (`placeForTrack` in `navigation.ts`). Die Gruppenansicht wird dazu neu aufgebaut (Zähler im `key`), mit der Folge und ihrer Staffel aufgeklappt (`initiallyOpen`, `initiallyOpenSeasons`), die Spur wird wie in der Einzelansicht gerahmt; Bulk edit schaltet sich ab. Sonst wie bisher die Datei allein.
+  - **Querverweise statt doppelter Einträge (C9):** Das Zeilenmenü im Subtitles-Tab bekommt „Rules for “without HI”…“ unter „Preview HI removal…“, wie in Main. „Compare cues“ bleibt in Main, „Edit“ bleibt im Subtitles-Tab; beide Seiten führen über die neuen Einträge zueinander.
+  - **Leerzustand (C8):** Der Subtitles-Tab sagt, dass Untertitel im Video selbst dort nicht erscheinen, und nennt „Add as track without HI“ in Main.
+  - **Nebenwirkung:** Ein Rückweg aus Settings zu einer Spur in einer eingebetteten Folgenkarte (`fromFile` mit der gezeigten Gruppe) klappt die Folge jetzt ebenfalls auf und rahmt die Spur.
+  - Tests: `navigation.test.ts` (Gruppe nur, wenn die Datei dazugehört), `group-view.test.ts` (gezeigte Folge und ihre Staffel offen), `subtitle-batch.test.ts` (`addedKeys`). Scrollen und Rahmen in der Gruppenansicht sind nicht automatisch geprüft (kein DOM), siehe `docs/e2e-pending.md`.
+
 ## D81 – Start ohne weißes Fenster, Tailwind sucht nur in `src/`
 
 *2026-11-25*

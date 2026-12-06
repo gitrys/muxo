@@ -41,6 +41,14 @@ export function rowKey(path: string, trackId: number): string {
 }
 
 /**
+ * The rows of the Subtitles tab among `members` (tracks of a bulk editor row): the added
+ * subtitles of it, by row key in its order (UI audit P8). `rows`: the keys the tab lists.
+ */
+export function addedKeys(members: readonly { path: string; track: { id: number } }[], rows: ReadonlySet<string>): string[] {
+  return members.map((m) => rowKey(m.path, m.track.id)).filter((key) => rows.has(key));
+}
+
+/**
  * Every added subtitle of the analysed files, in the order of the file list, then the subtitles
  * without a video in the order they were added (D116).
  */

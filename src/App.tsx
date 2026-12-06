@@ -70,6 +70,7 @@ import {
   SUBDL_KEY,
   SYNC_SETTINGS,
   TMDB_KEY,
+  placeForTrack,
   toolCard,
   wentBack,
   wentForward,
@@ -85,7 +86,7 @@ import { analysisStoppedNotice, footerView, tmdbStoppedNotice } from "@/lib/acti
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
-import { latestJobs } from "@/lib/subtitle-batch";
+import { batchRows, latestJobs, rowKey } from "@/lib/subtitle-batch";
 import { cn } from "@/lib/utils";
 
 /**
@@ -116,6 +117,8 @@ export default function App() {
   const [history, setHistory] = useState<NavHistory>(EMPTY_HISTORY);
   const [reveal, setReveal] = useState<{ path: string; track: TrackReveal } | null>(null);
   const clearReveal = useCallback(() => setReveal(null), []);
+  // Mounts the series or season view anew when "Show in Main" shows a track in it (UI audit P8).
+  const [groupMount, setGroupMount] = useState(0);
   /** A tab chosen by the user (or a drop): the way back of a link no longer applies. */
   const showTab = useCallback((next: AppTab) => {
     setHistory(EMPTY_HISTORY);
@@ -148,6 +151,8 @@ export default function App() {
   const subtitleBatch = useSubtitleBatch();
   const [assigning, setAssigning] = useState<string[] | null>(null);
   const { subtitleFilesIn } = subtitleBatch;
+  // The rows of the Subtitles tab, for the way there from the bulk editor (UI audit P8).
+  const subtitleRowKeys = useMemo(() => new Set(batchRows(files).map((r) => r.key)), [files]);
   const tabRef = useRef(tab);
   useEffect(() => {
     tabRef.current = tab;
@@ -311,6 +316,11 @@ export default function App() {
     addSubtitles: (path) => void library.addSubtitles(path),
     removeSubtitle: (path, trackId) => void library.removeSubtitle(path, trackId),
     restoreSubtitle: (path, trackId) => void library.restoreSubtitle(path, trackId),
+    // The editor of that row; "Back to Main" leads here again (UI audit P8).
+    editSubtitle: (path, trackId) => {
+      subtitleBatch.setEditing(rowKey(path, trackId));
+      jump({ tab: "subtitles" });
+    },
   };
 
   // The files the context menu's "Original language…" is for (D52); null while its dialog is closed.
@@ -413,6 +423,12 @@ export default function App() {
     const listed = (path: string) => files.some((f) => f.path === path);
     if (place.group !== null && findGroup(files, place.group) !== null) {
       showGroup(place.group);
+      // A track of one of its episodes: that episode open, in the episodes, not the bulk editor.
+      if (place.path !== null && place.track !== null && listed(place.path)) {
+        setReveal({ path: place.path, track: place.track });
+        setBulkEdit(false);
+        setGroupMount((n) => n + 1);
+      }
     } else if (place.path !== null && listed(place.path)) {
       changeSelection(place.path, { ids: new Set(), anchor: place.path });
       if (place.track !== null) setReveal({ path: place.path, track: place.track });
@@ -852,7 +868,15 @@ export default function App() {
               assign: setAssigning,
               play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
               // Only shows the track; its row stays closed (unlike the way back from a link).
-              showInMain: (path, trackId) => jump(fromFile(path, { trackId, openRow: false }, null, null)),
+              // In the series or season Main shows when the file is one of it (UI audit P8).
+              showInMain: (path, trackId) =>
+                jump(
+                  placeForTrack(
+                    path,
+                    { trackId, openRow: false },
+                    shownGroup === null ? null : { id: shownGroup.id, paths: groupFilesOf(shownGroup).map((f) => f.path) },
+                  ),
+                ),
               openWorkingFolder: (path) => void library.openWorkingFolder(path),
               remove: (subtitles) => void library.removeSubtitles(subtitles),
               revealSaved: (path) => void library.revealLooseSaved(path),
@@ -914,7 +938,7 @@ export default function App() {
           ) : shownGroup !== null ? (
             <GroupView
               // Each series or season starts with its own open episodes.
-              key={shownGroup.id}
+              key={`${shownGroup.id}:${groupMount}`}
               group={shownGroup}
               work={work}
               details={{
@@ -939,6 +963,18 @@ export default function App() {
               onEditTracks={(edits, text) => void library.editTracks(edits, text)}
               onAddWithoutHi={(plan) => void library.addWithoutHi(plan)}
               onHiRules={() => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES })}
+              reveal={reveal !== null && groupFilesOf(shownGroup).some((f) => f.path === reveal.path) ? reveal : null}
+              onRevealed={clearReveal}
+              added={{
+                keys: subtitleRowKeys,
+                // Ticked in the table, not in the editor: they are several (UI audit P8).
+                open: (keys) => {
+                  subtitleBatch.setEditing(null);
+                  subtitleBatch.clearSelection();
+                  subtitleBatch.setSelectedKeys(keys, true);
+                  jump({ tab: "subtitles" });
+                },
+              }}
             />
           ) : (
             <FileDetails

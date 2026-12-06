@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type LooseRow_Serialize } from "@/bindings";
 import {
+  addedKeys,
   batchCounts,
   batchRows,
   blockedReason,
@@ -372,5 +373,22 @@ describe("the menu of several subtitles (D117)", () => {
     expect(removeQuestion([withVideo!, rows[1]!]).description).toMatch(/^They are no longer added/);
     expect(removeQuestion([withVideo!, withoutVideoRow!]).description).toMatch(/^Those added to a video/);
     expect(removeQuestion([withoutVideoRow!, withoutVideoRow!]).description).toMatch(/^They leave the list/);
+  });
+});
+
+describe("open added subtitles from Bulk edit (UI audit P8)", () => {
+  const members = [
+    { path: "E01.mkv", track: { id: 3 } },
+    { path: "E02.mkv", track: { id: 3 } },
+    { path: "E03.mkv", track: { id: 4 } },
+  ];
+
+  it("keeps the members whose added subtitle is a row of the Subtitles tab", () => {
+    const rows = new Set([rowKey("E01.mkv", 3), rowKey("E03.mkv", 4), rowKey("E09.mkv", 3)]);
+    expect(addedKeys(members, rows)).toEqual([rowKey("E01.mkv", 3), rowKey("E03.mkv", 4)]);
+  });
+
+  it("is empty when none is listed there, so the menu shows no entry", () => {
+    expect(addedKeys(members, new Set([rowKey("E02.mkv", 4)]))).toEqual([]);
   });
 });
