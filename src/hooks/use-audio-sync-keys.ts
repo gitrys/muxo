@@ -5,7 +5,7 @@ import type { AudioSyncAction } from "@/lib/shortcuts";
 /**
  * The keys of the Audio sync tab (D147), as in the user's two-mpv test script: Space, the arrows,
  * 1/2/3, L and ; : , . [ ]. Only while the tab is shown; text fields, dialogs, menus and focused
- * controls keep their keys (`audioSyncKeyAction`). Keys pressed in mpv's picture reach mpv, not Muxo.
+ * controls keep their keys (`audioSyncKeyAction`).
  */
 export function useAudioSyncKeys(enabled: boolean, onKey: (action: AudioSyncAction) => void) {
   const act = useRef(onKey);

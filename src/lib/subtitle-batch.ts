@@ -164,6 +164,17 @@ export function rowStatus(job: Job_Serialize | undefined): RowStatus {
   }
 }
 
+/**
+ * The selected keys that are rows now. A row leaves the list when it is removed or while its video
+ * is analysed again; its key stays selected (it may come back), but it no longer counts, so the
+ * footer and "Process" never speak of rows that are not there.
+ */
+export function listedSelection(rows: BatchRow[], selected: ReadonlySet<string>): ReadonlySet<string> {
+  if (selected.size === 0) return selected;
+  const listed = rows.filter((row) => selected.has(row.key)).map((row) => row.key);
+  return listed.length === selected.size ? selected : new Set(listed);
+}
+
 /** The rows "Process" works on: the selected ones, else all; only those with something ticked. */
 export function processTargets(
   rows: BatchRow[],

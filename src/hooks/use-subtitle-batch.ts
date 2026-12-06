@@ -154,10 +154,16 @@ export type SubtitleBatch = ReturnType<typeof useSubtitleBatch>;
 
 /**
  * One message when the processing jobs seen running have all ended (D74), as the old app's
- * "Subtitles batch finished"; works on whatever tab is open.
+ * "Subtitles batch finished"; works on whatever tab is open. `onShow` opens the Subtitles tab from
+ * the message ("Show"); `null` while that tab is shown, where the message needs no button.
  */
-export function useSubtitlesProcessed(jobs: Job_Serialize[]) {
+export function useSubtitlesProcessed(jobs: Job_Serialize[], onShow: (() => void) | null) {
   const watched = useRef<Set<number>>(new Set());
+  // The latest, so a click on "Show" later jumps from where the user is then.
+  const show = useRef(onShow);
+  useEffect(() => {
+    show.current = onShow;
+  });
   useEffect(() => {
     const processing = jobs.filter((job) => job.kind === JOB_KINDS.subtitleProcess);
     for (const job of processing) if (isActiveJob(job)) watched.current.add(job.id);
@@ -166,6 +172,10 @@ export function useSubtitlesProcessed(jobs: Job_Serialize[]) {
     if (mine.some(isActiveJob)) return;
     watched.current = new Set();
     const summary = processSummary(mine);
-    showToast(summary.text, summary.warning ? "warning" : "info");
+    showToast(
+      summary.text,
+      summary.warning ? "warning" : "info",
+      show.current === null ? undefined : { label: "Show", run: () => show.current?.() },
+    );
   }, [jobs]);
 }

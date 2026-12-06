@@ -35,6 +35,7 @@ import {
   type ResultFilter,
   type SearchForm,
 } from "@/lib/subdl";
+import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 import { SubtitleDetails } from "./subtitle-details";
 import { SubtitleDownload } from "./subtitle-download";
@@ -395,7 +396,14 @@ export function OnlineSubtitlesTab({
               title={form.type !== "tv" ? "Only for series" : undefined}
               onChange={(episode) => setForm({ ...form, episode })}
             />
-            <Button type="submit" size="sm" disabled={blocked !== undefined || search.phase === "loading"} title={blocked}>
+            {/* Blocked with its reason in the tooltip (style guide §7); `submit` checks the same. While
+                a search runs it is off for real: the spinner says why. */}
+            <Button
+              type="submit"
+              size="sm"
+              {...blockedProps(blocked ?? null, "Search", undefined, "default")}
+              disabled={search.phase === "loading"}
+            >
               {search.phase === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Search aria-hidden />}
               Search
             </Button>

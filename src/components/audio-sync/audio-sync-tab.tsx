@@ -136,7 +136,7 @@ const LINE_KEY_STEP: Partial<Record<AudioSyncAction, number>> = {
   farAhead: 30_000,
 };
 
-/** A wish sent to the two mpv (D146), with the files it is for. */
+/** A wish sent to the sound engine (D155), with the files it is for. */
 type Sent = { key: string; wish: AudioWish_Deserialize };
 
 type Loaded = { seq: number; tracks: Track_Serialize[] | null; error: string | null };
@@ -278,6 +278,7 @@ export function AudioSyncTab({
   active,
   jobs,
   outputDir,
+  onChooseOutputDir,
   dropped,
   back,
 }: {
@@ -285,6 +286,11 @@ export function AudioSyncTab({
   jobs: readonly Job_Serialize[];
   /** The output folder of the settings; `null`: beside the reference. */
   outputDir: string | null;
+  /**
+   * Asks for the output folder (the one Remux uses, chosen in Main's bottom bar), starting near
+   * `nearFile`; the folder saved, or `null` when cancelled or failed (the error shows as a banner).
+   */
+  onChooseOutputDir: (nearFile: string | null) => Promise<string | null>;
   dropped: { paths: string[]; seq: number } | null;
   back: BackTarget | null;
 }) {
@@ -652,6 +658,14 @@ export function AudioSyncTab({
     if (typeof selected !== "string") return;
     setChosenFolder(selected);
     setFolderChoice("chosen");
+  }
+
+  /**
+   * "Output folder" while none is set: asks for it here instead of pointing elsewhere (it is chosen
+   * in Main's bottom bar otherwise); it then counts for Remux too. Cancelled, the choice stays.
+   */
+  async function pickOutputFolder() {
+    if ((await onChooseOutputDir(slots.reference)) !== null) setFolderChoice("outputFolder");
   }
 
   function reveal(job: number) {
@@ -1052,14 +1066,14 @@ export function AudioSyncTab({
               {
                 value: "outputFolder",
                 label: "Output folder",
-                disabled: outputDir === null,
-                title: outputDir === null ? "No output folder is set in Settings" : outputDir,
+                title: outputDir === null ? "Choose the output folder (also used by Remux)" : outputDir,
               },
               { value: "besideReference", label: "Beside the reference" },
               { value: "chosen", label: "Other folder…" },
             ]}
             onChange={(value) => {
               if (value === "chosen" && chosenFolder === null) void pickFolder();
+              else if (value === "outputFolder" && outputDir === null) void pickOutputFolder();
               else setFolderChoice(value);
             }}
           />

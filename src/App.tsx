@@ -200,7 +200,8 @@ export default function App() {
   useRemuxFinished(jobs.jobs, work.view.batch, files, remux.outputDir, openOutput);
   const lastWrite = useLastWrite(work.view);
   useSubtitleSaved(jobs.jobs);
-  useSubtitlesProcessed(jobs.jobs);
+  // "Show" on the message opens the Subtitles tab by a link, so "Back to …" leads back (D80).
+  useSubtitlesProcessed(jobs.jobs, tab === "subtitles" ? null : () => jump({ tab: "subtitles" }));
   // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
   const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
   // The file whose mkvmerge command is shown (dry run, D90).
@@ -526,7 +527,7 @@ export default function App() {
             {tab === "subtitles"
               ? "Drop subtitle files or folders to add them to videos"
               : tab === "audio"
-                ? "Drop a video or audio file to fill the next slot"
+                ? "Drop video or audio files to add them"
                 : "Drop files or folders to add them"}
           </span>
         </div>
@@ -628,32 +629,27 @@ export default function App() {
         </div>
       )}
 
-      {/* What concerns the file list shows with it, in Main only. */}
-      {tab === "main" && (
-        <>
-          {remux.error && (
-            <div
-              role="alert"
-              className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-            >
-              <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-              <span className="min-w-0 flex-1 select-text">{remux.error}</span>
-              <CopyButton text={remux.error} />
-            </div>
-          )}
-
-
-          {error && (
-            <div
-              role="alert"
-              className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-            >
-              <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-              <span className="min-w-0 flex-1 select-text">{error}</span>
-              <CopyButton text={error} />
-            </div>
-          )}
-        </>
+      {/* What concerns the file list shows with it, in Main only; the output folder's error also on
+          Audio sync, which can choose that folder too. */}
+      {(tab === "main" || tab === "audio") && remux.error && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="min-w-0 flex-1 select-text">{remux.error}</span>
+          <CopyButton text={remux.error} />
+        </div>
+      )}
+      {tab === "main" && error && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+          <span className="min-w-0 flex-1 select-text">{error}</span>
+          <CopyButton text={error} />
+        </div>
       )}
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
@@ -811,6 +807,7 @@ export default function App() {
           active={tab === "audio"}
           jobs={jobs.jobs}
           outputDir={remux.outputDir}
+          onChooseOutputDir={remux.chooseOutputDir}
           dropped={audioDrop}
           back={tab === "audio" ? back : null}
         />

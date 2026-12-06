@@ -65,6 +65,7 @@ import {
   isActiveJob,
   keysBetween,
   latestJobs,
+  listedSelection,
   menuTargets,
   multiMenu,
   neighbour,
@@ -89,6 +90,7 @@ import { MpvEditorArea } from "./mpv-editor-area";
 import { StatusCell } from "./status-cell";
 import { SubtitleEditor } from "./subtitle-editor";
 import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
+import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 import { CHECKBOX, TriBox } from "@/components/tri-box";
 
@@ -205,7 +207,10 @@ export function SubtitlesView({
   const fileOf = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const latest = useMemo(() => latestJobs(jobs), [jobs]);
   const statusOf = (key: string) => rowStatus(latest.get(key));
-  const { intentOf, setIntent, selected, setSelectedKeys, editing, setEditing } = batch;
+  const { intentOf, setIntent, setSelectedKeys, editing, setEditing } = batch;
+  // Only selected rows that are listed count: a removed row (or one whose video is analysed again)
+  // is not "selected" in the footer, in "Process" or in a right-click.
+  const selected = useMemo(() => listedSelection(rows, batch.selected), [rows, batch.selected]);
   /** Opens the editor of one subtitle (D108), on `tab` if given, else where it was last. */
   const openEditor = (row: BatchRow, tab?: EditorTab) => {
     if (tab !== undefined) batch.setEditorTab(tab);
@@ -287,6 +292,7 @@ export function SubtitlesView({
         : syncNeeded && chosenEngine === null
           ? "No sync engine is available."
           : null;
+  const processLabel = selected.size > 0 ? `Process ${targets.length} selected` : `Process ${targets.length}`;
   const busy = jobs.some((j) => j.kind === JOB_KINDS.subtitleProcess && isActiveJob(j));
   const counts = batchCounts(rows, statusOf);
 
@@ -744,14 +750,21 @@ export function SubtitlesView({
               Stop
             </Button>
           )}
+          {/* Blocked with its reason in the tooltip (style guide §7), not `disabled`. */}
           <Button
             size="sm"
-            disabled={processBlocked !== null}
-            title={processBlocked ?? "Removes HI and syncs as ticked in each row, one subtitle after the other"}
-            onClick={() => processRows(targets)}
+            {...blockedProps(
+              processBlocked,
+              processLabel,
+              "Removes HI and syncs as ticked in each row, one subtitle after the other",
+              "default",
+            )}
+            onClick={() => {
+              if (processBlocked === null) processRows(targets);
+            }}
           >
             <Play aria-hidden />
-            {selected.size > 0 ? `Process ${targets.length} selected` : `Process ${targets.length}`}
+            {processLabel}
           </Button>
         </div>
       </div>
@@ -990,16 +1003,23 @@ Last saved: ${row.savedTo}`}`}
                           </td>
                           <td className="px-2 py-1.5">
                             <div className="flex items-center justify-end gap-1">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-6 px-2 text-xs"
-                                disabled={!canProcess}
-                                title={processWhy ?? "Process this subtitle"}
-                                onClick={() => processRows([row])}
-                              >
-                                Process
-                              </Button>
+                              {(() => {
+                                // Blocked with its reason in the tooltip (style guide §7), not `disabled`.
+                                const blocked = blockedProps(processWhy, "Process", "Process this subtitle", "outline");
+                                return (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    {...blocked}
+                                    className={cn("h-6 px-2 text-xs", blocked.className)}
+                                    onClick={() => {
+                                      if (canProcess) processRows([row]);
+                                    }}
+                                  >
+                                    Process
+                                  </Button>
+                                );
+                              })()}
                               <Button
                                 size="sm"
                                 variant="outline"

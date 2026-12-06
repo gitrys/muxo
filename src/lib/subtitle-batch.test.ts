@@ -8,6 +8,7 @@ import {
   columnState,
   groupByVideo,
   keysBetween,
+  listedSelection,
   latestJobs,
   menuTargets,
   multiMenu,
@@ -144,6 +145,27 @@ describe("subtitle batch rows", () => {
     const intentOf = (key: string) => ticks.get(key) ?? NO_INTENT;
     expect(processTargets(rows, new Set(), intentOf).map((r) => r.key)).toEqual([first, third]);
     expect(processTargets(rows, new Set([second!, third!]), intentOf).map((r) => r.key)).toEqual([third]);
+  });
+
+  it("counts only selected rows that are still listed (removed rows were counted and left Process 0)", () => {
+    const rows = batchRows(files);
+    const [first, second, third] = rows.map((r) => r.key);
+    const ticks = new Map([
+      [first!, { ...NO_INTENT, hi: true }],
+      [third!, { ...NO_INTENT, sync: true }],
+    ]);
+    const intentOf = (key: string) => ticks.get(key) ?? NO_INTENT;
+    // All selected rows were removed: nothing counts as selected, Process takes all ticked rows.
+    const gone = listedSelection(rows, new Set(["gone-1", "gone-2", "gone-3"]));
+    expect(gone.size).toBe(0);
+    expect(processTargets(rows, gone, intentOf).map((r) => r.key)).toEqual([first, third]);
+    // One of two selected rows was removed: only the listed one counts.
+    const some = listedSelection(rows, new Set(["gone", third!]));
+    expect([...some]).toEqual([third]);
+    expect(processTargets(rows, some, intentOf).map((r) => r.key)).toEqual([third]);
+    // Nothing removed: the same set, so nothing renders anew.
+    const all = new Set([first!, second!]);
+    expect(listedSelection(rows, all)).toBe(all);
   });
 
   it("takes Shift ranges in row order, both ways", () => {

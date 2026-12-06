@@ -189,7 +189,7 @@ function MpvInEditorRow() {
       hint={
         <>
           {supported
-            ? "The film shows in Edit Subtitles (Timing tab) and in Audio sync, moving with Muxo, instead of a window of its own. Switched off, mpv opens as its own window again."
+            ? "The film shows in Edit Subtitles (Timing tab), moving with Muxo, instead of a window of its own. Switched off, mpv opens as its own window again."
             : "Windows only: on Linux mpv always opens as a window of its own."}
           {setting.error && (
             <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">

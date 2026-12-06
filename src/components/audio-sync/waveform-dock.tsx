@@ -864,8 +864,7 @@ export function WaveformDock({
         <PopoverContent side="top" align="end" className="flex w-[30rem] flex-col gap-2">
           <KeyLines lines={AUDIO_SYNC_LINES} />
           <p className="text-xs text-muted-foreground">
-            Not while typing in a field. Space and the arrows stay with a focused button, slider or switch. Should
-            mpv&apos;s picture have the focus, click beside it first.
+            Not while typing in a field. Space and the arrows stay with a focused button, slider or switch.
           </p>
         </PopoverContent>
       </Popover>

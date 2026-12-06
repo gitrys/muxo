@@ -6,6 +6,7 @@ import { DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entrie
 import type { BatchRow, EditorTab, RowStatus } from "@/lib/subtitle-batch";
 import type { AudioChoice } from "@/lib/subtitle-sync";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
+import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 import { OWN_MOUSE_HISTORY, overlayOpen } from "@/hooks/use-mouse-history";
 import { StatusCell } from "./status-cell";
@@ -198,9 +199,11 @@ export function SubtitleEditor({
           <Button
             size="sm"
             variant="outline"
-            disabled={restoreBlocked !== null}
-            title={restoreBlocked ?? "Puts the subtitle back as it was added"}
-            onClick={onRestore}
+            // Blocked with its reason in the tooltip (style guide §7), not `disabled`.
+            {...blockedProps(restoreBlocked, "Restore original", "Puts the subtitle back as it was added", "outline")}
+            onClick={() => {
+              if (restoreBlocked === null) onRestore();
+            }}
           >
             <Undo2 aria-hidden />
             Restore original
