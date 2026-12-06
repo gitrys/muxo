@@ -2663,6 +2663,11 @@ export type MissingLanguage = {
 	name: string,
 	/**  The file has this language only as forced subtitles, which are no full subtitle. */
 	onlyForced: boolean,
+	/**
+	 *  Only an SDH slot wants it, no Full one: a subtitle for the hearing impaired is the one to
+	 *  take (D169 addendum, best result per episode).
+	 */
+	sdh: boolean,
 };
 
 /**

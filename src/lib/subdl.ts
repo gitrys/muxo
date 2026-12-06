@@ -233,14 +233,16 @@ export function packTakes(groups: readonly { path: string; files: readonly strin
 }
 
 /**
- * The one toast after adding a pack (D169 addendum) instead of one per episode: what was added
- * to how many episodes, what was left out and why, and where it stopped after Cancel.
+ * The one toast after adding a pack or the best result per episode (D169 addendum) instead of
+ * one per episode: what was added to how many episodes, what was left out and why (episodes with
+ * the same reason together), which wait for a choice in the details, and where Cancel stopped.
  */
 export function packSummary(
   title: string,
   added: readonly string[],
   failed: readonly { episode: string; message: string }[],
   stopped: { done: number; total: number } | null,
+  choose: readonly string[] = [],
 ): { text: string; tone: "info" | "warning" } {
   const episodes = new Set(added).size;
   const parts = [
@@ -248,9 +250,80 @@ export function packSummary(
       ? `No subtitle was added to ${title}.`
       : `Added ${added.length} subtitle${added.length === 1 ? "" : "s"} to ${episodes} episode${episodes === 1 ? "" : "s"} of ${title}.`,
   ];
-  if (failed.length > 0) parts.push(`Left out: ${failed.map((f) => `${f.episode} (${f.message.replace(/\.$/, "")})`).join("; ")}.`);
+  const reasons = new Map<string, string[]>();
+  for (const f of failed) {
+    const reason = f.message.replace(/\.$/, "");
+    reasons.set(reason, [...(reasons.get(reason) ?? []), f.episode]);
+  }
+  if (reasons.size > 0) {
+    parts.push(`Left out: ${[...reasons].map(([reason, list]) => `${list.join(", ")} (${reason})`).join("; ")}.`);
+  }
+  if (choose.length > 0) parts.push(`Choose the subtitle in the details for ${choose.join(", ")}.`);
   if (stopped !== null) parts.push(`Stopped after ${stopped.done} of ${stopped.total}.`);
-  return { text: parts.join(" "), tone: failed.length > 0 || stopped !== null ? "warning" : "info" };
+  const warn = failed.length > 0 || choose.length > 0 || stopped !== null;
+  return { text: parts.join(" "), tone: warn ? "warning" : "info" };
+}
+
+// --- Best result per episode (D169 addendum) ----------------------------------------------
+
+/**
+ * The results of one language that are for this one listed episode only, best first: made for
+ * its release, then a full subtitle before a forced one, then HI as the rules want (`sdh`: only an
+ * SDH slot wants the language), then SubDL's order.
+ */
+export function bestCandidates(subtitles: readonly SubdlSubtitle[], path: string, sdh: boolean): SubdlSubtitle[] {
+  const rank = (s: SubdlSubtitle) => [
+    s.fitsPaths.includes(path) ? 0 : 1,
+    s.suggested.forced ? 1 : 0,
+    s.suggested.hearingImpaired === sdh ? 0 : 1,
+  ];
+  return subtitles
+    .map((subtitle, order) => ({ subtitle, order, rank: rank(subtitle) }))
+    .filter(({ subtitle }) => subtitle.covers.length === 1 && subtitle.covers[0] === path)
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2] || a.order - b.order)
+    .map(({ subtitle }) => subtitle);
+}
+
+/** An episode of the season in the dialog for the best result per episode. */
+export interface EpisodeChoice {
+  path: string;
+  label: string;
+  locked: boolean;
+  /** The rules want this language and the episode lacks it. */
+  missing: boolean;
+  candidates: SubdlSubtitle[];
+  /** The link of the result chosen at the start: the best one where the language is missing. */
+  chosen: string | null;
+}
+
+/**
+ * The episodes with their results of `group`'s language, best first; preset only where the
+ * language is missing and the episode is not being written.
+ */
+export function episodeChoices(
+  episodes: readonly { path: string; label: string; locked: boolean }[],
+  files: ReadonlyMap<string, SubdlFile>,
+  group: SubdlGroup,
+): EpisodeChoice[] {
+  return episodes.map((episode) => {
+    const wanted = files.get(episode.path)?.missing.find((m) => m.code === group.code);
+    const candidates = bestCandidates(group.subtitles, episode.path, wanted?.sdh ?? false);
+    const start = !episode.locked && wanted !== undefined && candidates.length > 0 ? candidates[0].url : null;
+    return { ...episode, missing: wanted !== undefined, candidates, chosen: start };
+  });
+}
+
+/** "3 downloads · 42 left today", or without the quota when SubDL gives none. */
+export function downloadsText(count: number, downloads: SubdlQuota | null): string {
+  const what = `${count} download${count === 1 ? "" : "s"}`;
+  return downloads === null ? what : `${what} · ${downloads.remaining.toLocaleString("en-US")} left today`;
+}
+
+/** Why the chosen downloads cannot start: more than SubDL has left today; `null` when they fit or it gives no quota. */
+export function quotaBlocked(count: number, downloads: SubdlQuota | null): string | null {
+  if (downloads === null || count <= downloads.remaining) return null;
+  const left = downloads.remaining;
+  return `Only ${left} download${left === 1 ? "" : "s"} left today: leave some episodes out`;
 }
 
 /**

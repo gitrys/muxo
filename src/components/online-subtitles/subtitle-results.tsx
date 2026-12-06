@@ -1,9 +1,10 @@
 import type { MouseEvent } from "react";
-import { Download, Loader2, Plus } from "lucide-react";
+import { Download, ListPlus, Loader2, Plus } from "lucide-react";
 import type { SubdlLanguageGroup_Serialize as SubdlGroup, SubdlSubtitle_Serialize as SubdlSubtitle, TakeMode } from "@/bindings";
 import { CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
+import { blockedProps } from "@/lib/blocked";
 import { coverText, episodeLabel, hintSourceText, type ResultColumns } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
@@ -277,6 +278,29 @@ function SubtitleRow({
   );
 }
 
+/** "Add to episodes…" in a language's heading (D169 addendum); blocked with its reason (§7). */
+function AddToEpisodesButton({ language, why, onRun }: { language: string; why: string | null; onRun: () => void }) {
+  const { className, ...blocked } = blockedProps(
+    why,
+    "Add to episodes…",
+    `Choose the best ${language} subtitle for each listed episode, then add them`,
+    "outline",
+  );
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      {...blocked}
+      className={cn("ml-auto h-6 px-2 text-2xs", className)}
+      onClick={() => why === null && onRun()}
+    >
+      <ListPlus className="h-3.5 w-3.5" aria-hidden />
+      Add to episodes…
+    </Button>
+  );
+}
+
 /**
  * The results grouped by language. `columns` come from all results, so a filter moves no column;
  * `groups` are the ones the filter keeps.
@@ -289,6 +313,7 @@ export function SubtitleResults({
   phaseOf,
   blockedOf,
   onDownload,
+  groupAction = null,
 }: {
   groups: readonly SubdlGroup[];
   columns: ResultColumns;
@@ -298,6 +323,9 @@ export function SubtitleResults({
   /** Why the buttons of a row are off, or `null` each (`actionsBlocked`). */
   blockedOf: (subtitle: SubdlSubtitle) => { add: string | null; export: string | null };
   onDownload: (subtitle: SubdlSubtitle, mode: TakeMode) => void;
+  /** A search for a season: "Add to episodes…" in each language's heading, the best result per
+   * episode (D169 addendum); `blockedOf` says why it cannot start. */
+  groupAction?: { blockedOf: (group: SubdlGroup) => string | null; onRun: (group: SubdlGroup) => void } | null;
 }) {
   const template = gridTemplate(columns);
   return (
@@ -326,6 +354,13 @@ export function SubtitleResults({
           <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5">
             <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{group.name}</span>
             <span className="text-2xs tabular-nums text-muted-foreground">{group.subtitles.length}</span>
+            {groupAction !== null && (
+              <AddToEpisodesButton
+                language={group.name}
+                why={groupAction.blockedOf(group)}
+                onRun={() => groupAction.onRun(group)}
+              />
+            )}
           </div>
           {group.subtitles.map((subtitle) => (
             <SubtitleRow

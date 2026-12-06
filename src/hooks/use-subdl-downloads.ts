@@ -22,11 +22,22 @@ export type DownloadPhase =
   /** A pack added to episodes of a season; the toast tells the details. */
   | { kind: "packed"; mode: TakeMode; added: number; total: number };
 
-/** What adding a pack gave: the episode of each subtitle added, the ones left out, where Cancel stopped. */
+/**
+ * What adding a pack or the best result per episode gave: the episode of each subtitle added,
+ * the ones left out with the reason, the ones whose archive waits for a choice ("Pick file"), and
+ * where Cancel stopped.
+ */
 export interface PackOutcome {
   added: string[];
   failed: { path: string; message: string }[];
+  choose: string[];
   stopped: { done: number; total: number } | null;
+}
+
+/** One step of a download: how it ended, and why when it failed. */
+interface Step {
+  kind: DownloadPhase["kind"];
+  message?: string;
 }
 
 export interface DownloadFlags {
@@ -63,7 +74,7 @@ export function useSubdlDownloads(
 ) {
   const [state, setState] = useState<State>({});
   const entries = state[scope] ?? NONE;
-  /** Links of packs whose adding was cancelled; checked before each next subtitle. */
+  /** Packs (by link) and batches (by key) whose adding was cancelled; checked before each next one. */
   const stops = useRef(new Set<string>());
 
   const update = useCallback(
@@ -88,9 +99,13 @@ export function useSubdlDownloads(
    * dialog that starts next to the video (D96), a cancelled dialog takes nothing; "Add to file"
    * needs no place, only Muxo's copy stays.
    */
-  const take = async (subtitle: SubdlSubtitle, mode: TakeMode, entry: string): Promise<DownloadPhase["kind"]> => {
+  const take = async (subtitle: SubdlSubtitle, mode: TakeMode, entry: string): Promise<DownloadPhase["kind"]> =>
+    (await takeStep(subtitle, mode, entry, false)).kind;
+
+  /** `quiet`: no toast of its own, for adding to many episodes at once (one toast at the end). */
+  const takeStep = async (subtitle: SubdlSubtitle, mode: TakeMode, entry: string, quiet: boolean): Promise<Step> => {
     const target = fileOf(subtitle);
-    if (target === null) return "idle";
+    if (target === null) return { kind: "idle", message: "It is for no listed episode" };
     const at = scope;
     const flags = flagsOf(subtitle);
     const request = {
@@ -115,12 +130,13 @@ export function useSubdlDownloads(
         });
         if (place === null) {
           setPhase(at, subtitle.url, IDLE);
-          return "idle";
+          return { kind: "idle" };
         }
       }
       const taking = { ...request, target: place };
       const saved = await unwrap(() => commands.subdlTake(taking), "The subtitle could not be taken");
       setPhase(at, subtitle.url, { kind: "done", mode, saved });
+      if (quiet) return { kind: "done" };
       const exported = saved.path;
       showToast(
         savedText(saved, mode === "addToFile", target.name),
@@ -136,10 +152,11 @@ export function useSubdlDownloads(
               },
             },
       );
-      return "done";
+      return { kind: "done" };
     } catch (e: unknown) {
-      setPhase(at, subtitle.url, { kind: "error", mode, message: messageOf(e) });
-      return "error";
+      const message = messageOf(e);
+      setPhase(at, subtitle.url, { kind: "error", mode, message });
+      return { kind: "error", message };
     }
   };
 
@@ -147,9 +164,13 @@ export function useSubdlDownloads(
    * Fetches the archive and takes the subtitle Muxo suggests; with several and none fitting the
    * file's episode, the user chooses ("choose"). Nothing starts while this result is busy.
    */
-  const run = async (subtitle: SubdlSubtitle, mode: TakeMode): Promise<DownloadPhase["kind"]> => {
+  const run = async (subtitle: SubdlSubtitle, mode: TakeMode): Promise<DownloadPhase["kind"]> =>
+    (await runStep(subtitle, mode, false)).kind;
+
+  const runStep = async (subtitle: SubdlSubtitle, mode: TakeMode, quiet: boolean): Promise<Step> => {
     const target = fileOf(subtitle);
-    if (target === null || phaseOf(subtitle.url).kind === "working") return "idle";
+    if (target === null) return { kind: "idle", message: "It is for no listed episode" };
+    if (phaseOf(subtitle.url).kind === "working") return { kind: "idle", message: "It is being downloaded already" };
     const at = scope;
     setPhase(at, subtitle.url, { kind: "working", mode });
     try {
@@ -158,13 +179,44 @@ export function useSubdlDownloads(
         "The subtitle could not be downloaded",
       );
       if (downloaded.downloaded) onDownloaded();
-      if (downloaded.suggested !== null) return await take(subtitle, mode, downloaded.suggested);
+      if (downloaded.suggested !== null) return await takeStep(subtitle, mode, downloaded.suggested, quiet);
       setPhase(at, subtitle.url, { kind: "choose", mode, entries: downloaded.entries });
-      return "choose";
+      return { kind: "choose" };
     } catch (e: unknown) {
-      setPhase(at, subtitle.url, { kind: "error", mode, message: messageOf(e) });
-      return "error";
+      const message = messageOf(e);
+      setPhase(at, subtitle.url, { kind: "error", mode, message });
+      return { kind: "error", message };
     }
+  };
+
+  /**
+   * Adds each result to its one listed episode (the best result per episode, D169 addendum), one
+   * after the other, as a click on its row would but without a toast each: one that fails is left
+   * out and the rest goes on; an archive with several subtitles and none for the episode waits in
+   * its row ("Pick file"); `stop(key)` stops before the next one.
+   */
+  const addEach = async (
+    subtitles: readonly SubdlSubtitle[],
+    key: string,
+    onProgress: (done: number, total: number) => void,
+  ): Promise<PackOutcome> => {
+    const total = subtitles.length;
+    const outcome: PackOutcome = { added: [], failed: [], choose: [], stopped: null };
+    stops.current.delete(key);
+    for (const [done, subtitle] of subtitles.entries()) {
+      if (stops.current.delete(key)) {
+        outcome.stopped = { done, total };
+        break;
+      }
+      onProgress(done, total);
+      const path = fileOf(subtitle)?.path ?? subtitle.url;
+      const step = await runStep(subtitle, "addToFile", true);
+      if (step.kind === "done") outcome.added.push(path);
+      else if (step.kind === "choose") outcome.choose.push(path);
+      else outcome.failed.push({ path, message: step.message ?? "It did not start" });
+    }
+    stops.current.delete(key);
+    return outcome;
   };
 
   const cancel = (subtitle: SubdlSubtitle) => setPhase(scope, subtitle.url, IDLE);
@@ -196,7 +248,7 @@ export function useSubdlDownloads(
     const at = scope;
     const flags = flagsOf(subtitle);
     const total = takes.length;
-    const outcome: PackOutcome = { added: [], failed: [], stopped: null };
+    const outcome: PackOutcome = { added: [], failed: [], choose: [], stopped: null };
     stops.current.delete(subtitle.url);
     for (const [done, { path, entry }] of takes.entries()) {
       if (stops.current.delete(subtitle.url)) {
@@ -226,10 +278,13 @@ export function useSubdlDownloads(
     return outcome;
   };
 
-  /** Cancel while a pack is added: the subtitle being added finishes, the next ones are not. */
-  const stopPack = (subtitle: SubdlSubtitle) => stops.current.add(subtitle.url);
+  /**
+   * Cancel while a pack (key: its link) or the best results per episode (the key given to
+   * `addEach`) are added: the subtitle being added finishes, the next ones are not.
+   */
+  const stop = (key: string) => stops.current.add(key);
 
-  return { phaseOf, flagsOf, setFlags, run, take, cancel, fetchPack, addPack, stopPack };
+  return { phaseOf, flagsOf, setFlags, run, take, cancel, fetchPack, addPack, addEach, stop };
 }
 
 export type SubdlDownloads = ReturnType<typeof useSubdlDownloads>;

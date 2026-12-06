@@ -148,7 +148,7 @@ export function SubtitleDownload({
             variant="ghost"
             className="ml-auto h-7 px-2 text-xs"
             title="Stop after the subtitle being added"
-            onClick={() => downloads.stopPack(subtitle)}
+            onClick={() => downloads.stop(subtitle.url)}
           >
             Cancel
           </Button>

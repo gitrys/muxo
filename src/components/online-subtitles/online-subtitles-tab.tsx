@@ -5,6 +5,7 @@ import {
   type LibraryFile_Serialize,
   type SubdlAccount_Serialize as SubdlAccount,
   type SubdlFile_Serialize as SubdlFile,
+  type SubdlLanguageGroup_Serialize as SubdlGroup,
   type SubdlQuery_Deserialize as SubdlQuery,
   type SubdlResult_Serialize as SubdlResult,
   type SubdlSubtitle_Serialize as SubdlSubtitle,
@@ -18,7 +19,7 @@ import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
-import { useSubdlDownloads } from "@/hooks/use-subdl-downloads";
+import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
@@ -47,6 +48,7 @@ import { MOVIES_SECTION, groupFiles, revealed, seasonLabel, type FileGroups } fr
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
+import { SeasonBestDialog } from "./season-best-dialog";
 import { SubtitleDetails } from "./subtitle-details";
 import { SubtitleDownload } from "./subtitle-download";
 import { SubtitleResults } from "./subtitle-results";
@@ -181,6 +183,10 @@ export function OnlineSubtitlesTab({
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   /** A fetched pack in the season dialog (D169 addendum): which subtitle goes to which episode. */
   const [packFor, setPackFor] = useState<{ subtitle: SubdlSubtitle; season: Season; entries: string[] } | null>(null);
+  /** A language's best result per episode in its dialog (D169 addendum). */
+  const [bestFor, setBestFor] = useState<{ group: SubdlGroup; season: Season } | null>(null);
+  /** The best results of a language being added, one after the other; `key` stops it. */
+  const [batch, setBatch] = useState<{ key: string; language: string; done: number; total: number } | null>(null);
   /** Only the newest search may show its answer. */
   const counter = useRef(0);
   /** The search shown: downloads and their switches belong to it (D73). */
@@ -380,15 +386,33 @@ export function OnlineSubtitlesTab({
   const packOf = (subtitle: SubdlSubtitle) => (seasonShown && subtitle.covers.length > 1 ? subtitle.covers.length : null);
   const downloads = useSubdlDownloads(String(searchId), fileOf, refreshAccount);
 
-  /** Fetches a pack once and opens the season dialog with its subtitles (D169 addendum). */
-  const openPack = async (subtitle: SubdlSubtitle) => {
+  /** The season the shown search was for, with its listed episodes; `null` for any other search. */
+  const shownSeason = (): Season | null => {
     const id = last?.season?.id;
-    if (id === undefined) return;
-    const season = findSeason(
+    if (id === undefined) return null;
+    return findSeason(
       files.filter((f) => byPath.has(f.path)),
       id,
       isLocked,
     );
+  };
+
+  /** One toast for the season after adding a pack or the best results (D169 addendum). */
+  const seasonToast = (season: Season, outcome: PackOutcome) => {
+    const episode = (path: string) => season.episodes.find((e) => e.path === path)?.label.split(" · ")[0] ?? path;
+    const { text, tone } = packSummary(
+      season.title,
+      outcome.added,
+      outcome.failed.map((f) => ({ episode: episode(f.path), message: f.message })),
+      outcome.stopped,
+      outcome.choose.map(episode),
+    );
+    showToast(text, tone, outcome.added.length > 0 ? { label: "Show in Main", run: () => onShowSeason(season.id) } : undefined);
+  };
+
+  /** Fetches a pack once and opens the season dialog with its subtitles (D169 addendum). */
+  const openPack = async (subtitle: SubdlSubtitle) => {
+    const season = shownSeason();
     if (season === null) return;
     const entries = await downloads.fetchPack(subtitle);
     // A failed download shows in the details, with "Try again".
@@ -398,15 +422,30 @@ export function OnlineSubtitlesTab({
 
   /** Adds the pack as the dialog assigned it, then one toast for the season. */
   const addPack = async (subtitle: SubdlSubtitle, season: Season, groups: { path: string; files: string[] }[]) => {
-    const outcome = await downloads.addPack(subtitle, packTakes(groups));
-    const episode = (path: string) => season.episodes.find((e) => e.path === path)?.label.split(" · ")[0] ?? path;
-    const { text, tone } = packSummary(
-      season.title,
-      outcome.added,
-      outcome.failed.map((f) => ({ episode: episode(f.path), message: f.message })),
-      outcome.stopped,
-    );
-    showToast(text, tone, outcome.added.length > 0 ? { label: "Show in Main", run: () => onShowSeason(season.id) } : undefined);
+    seasonToast(season, await downloads.addPack(subtitle, packTakes(groups)));
+  };
+
+  /** All results of a language, whatever the filter shows: the dialog offers each of them. */
+  const wholeGroup = (group: SubdlGroup) => result?.groups.find((g) => g.code === group.code) ?? group;
+
+  /** "Add to episodes…" of a language: why it cannot start now, or `null`. */
+  const bestBlocked = (group: SubdlGroup): string | null => {
+    if (!hasKey) return "Add your SubDL API key in Settings first";
+    if (batch !== null) return `${batch.language} subtitles are being added`;
+    if (!wholeGroup(group).subtitles.some((s) => s.covers.length === 1)) {
+      return "No result here is for one listed episode alone";
+    }
+    return null;
+  };
+
+  /** Adds the best result chosen for each episode, one after the other, then one toast. */
+  const addBest = async (group: SubdlGroup, season: Season, subtitles: SubdlSubtitle[]) => {
+    const key = `best:${group.code}`;
+    const progress = (done: number, total: number) => setBatch({ key, language: group.name, done, total });
+    progress(0, subtitles.length);
+    const outcome = await downloads.addEach(subtitles, key, progress);
+    setBatch(null);
+    seasonToast(season, outcome);
   };
   // "Same release" names the file it was made for: the searched one, or an episode of the season.
   const fitName = seasonShown
@@ -730,6 +769,23 @@ export function OnlineSubtitlesTab({
                 SubDL has no subtitles for this search. Try other languages, or the title without year.
               </p>
             )}
+            {batch !== null && (
+              <div role="status" className="mx-5 mb-2 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+                <span className="tabular-nums">
+                  Adding {batch.language} subtitles: {batch.done + 1} of {batch.total}…
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto h-7 px-2 text-xs"
+                  title="Stop after the subtitle being added"
+                  onClick={() => downloads.stop(batch.key)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            )}
             {result && result.count > 0 && shownGroups.length === 0 && (
               <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
                 No result matches this filter.
@@ -746,6 +802,17 @@ export function OnlineSubtitlesTab({
                 onSelect={setSelectedUrl}
                 phaseOf={downloads.phaseOf}
                 blockedOf={blockedOf}
+                groupAction={
+                  seasonShown
+                    ? {
+                        blockedOf: bestBlocked,
+                        onRun: (group) => {
+                          const season = shownSeason();
+                          if (season !== null) setBestFor({ group: wholeGroup(group), season });
+                        },
+                      }
+                    : null
+                }
                 onDownload={(subtitle, mode) => void downloadFromRow(subtitle, mode)}
               />
             )}
@@ -770,6 +837,20 @@ export function OnlineSubtitlesTab({
           )}
         </div>
       </section>
+      {bestFor !== null && (
+        <SeasonBestDialog
+          season={bestFor.season}
+          group={bestFor.group}
+          files={byPath}
+          downloads={account?.downloads ?? null}
+          onCancel={() => setBestFor(null)}
+          onAdd={(subtitles) => {
+            const { group, season } = bestFor;
+            setBestFor(null);
+            void addBest(group, season, subtitles);
+          }}
+        />
+      )}
       {packFor !== null && (
         <SeasonSubtitlesDialog
           season={packFor.season}

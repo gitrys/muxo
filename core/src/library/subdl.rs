@@ -289,10 +289,14 @@ fn missing_languages(
         if of_language.iter().any(|k| full(*k)) {
             continue;
         }
+        let wants_full = wanted.iter().any(|(other, kind)| {
+            *kind == SubtitleKind::Full && other.as_str().eq_ignore_ascii_case(language.as_str())
+        });
         out.push(MissingLanguage {
             code,
             name: language.display_name(),
             only_forced: of_language.contains(&SubtitleKind::Forced),
+            sdh: !wants_full,
         });
     }
     out
@@ -305,6 +309,20 @@ mod tests {
 
     fn tag(code: &str) -> LanguageTag {
         LanguageTag::parse(code).unwrap()
+    }
+
+    /// P7b-2: the best result per episode follows the slot; SDH only when no Full slot wants it.
+    #[test]
+    fn a_missing_language_says_whether_only_sdh_is_wanted() {
+        let wanted = vec![
+            (tag("en"), SubtitleKind::Sdh),
+            (tag("en"), SubtitleKind::Full),
+            (tag("fr"), SubtitleKind::Sdh),
+            (tag("de"), SubtitleKind::Full),
+        ];
+        let missing = missing_languages(&wanted, &[]);
+        let sdh: Vec<(&str, bool)> = missing.iter().map(|m| (m.code.as_str(), m.sdh)).collect();
+        assert_eq!(sdh, [("EN", false), ("FR", true), ("DE", false)]);
     }
 
     #[test]

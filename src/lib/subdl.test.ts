@@ -12,9 +12,13 @@ import {
   parseSearchText,
   queryOf,
   actionsBlocked,
+  bestCandidates,
   coverText,
   downloadBlocked,
+  downloadsText,
+  episodeChoices,
   initialFlags,
+  quotaBlocked,
   quotaLevel,
   quotaText,
   resultColumns,
@@ -193,8 +197,8 @@ describe("results", () => {
   it("says which wanted languages are missing in one pill", () => {
     expect(missingLabel([])).toBeNull();
     const missing = [
-      { code: "EN", name: "English", onlyForced: false },
-      { code: "DE", name: "German", onlyForced: true },
+      { code: "EN", name: "English", onlyForced: false, sdh: false },
+      { code: "DE", name: "German", onlyForced: true, sdh: false },
     ];
     expect(missingLabel(missing)).toBe("Missing: EN · DE only forced");
     expect(missingTitle(missing)).toBe("English: no subtitle · German: only forced subtitles");
@@ -302,6 +306,81 @@ describe("download (D72)", () => {
       expect(packSummary(title, [], [], { done: 0, total: 4 })).toEqual({
         text: "No subtitle was added to Show · Season 1. Stopped after 0 of 4.",
         tone: "warning",
+      });
+    });
+
+    it("groups the episodes left out for the same reason and names those that wait for a choice", () => {
+      const limit = "SubDL's download limit is reached. Try again tomorrow.";
+      const summary = packSummary(
+        "Show · Season 1",
+        ["/1"],
+        [
+          { episode: "S01E05", message: limit },
+          { episode: "S01E06", message: limit },
+          { episode: "S01E03", message: "It is being remuxed." },
+        ],
+        null,
+        ["S01E04"],
+      );
+      expect(summary.text).toBe(
+        "Added 1 subtitle to 1 episode of Show · Season 1. Left out: S01E05, S01E06 (SubDL's download limit is reached. Try again tomorrow); S01E03 (It is being remuxed). Choose the subtitle in the details for S01E04.",
+      );
+      expect(summary.tone).toBe("warning");
+      expect(packSummary("T", ["/1"], [], null, ["S01E02"]).tone).toBe("warning");
+    });
+
+    describe("the best result per episode", () => {
+      const e1 = "/tv/S01E01.mkv";
+      const plain = subtitle({ url: "/plain.zip", covers: [e1] });
+      const hi = subtitle({ url: "/hi.zip", covers: [e1], suggested: { forced: false, hearingImpaired: true } });
+      const forced = subtitle({ url: "/forced.zip", covers: [e1], suggested: { forced: true, hearingImpaired: false } });
+      const same = subtitle({ url: "/same.zip", covers: [e1], fitsPaths: [e1], suggested: HI });
+      const other = subtitle({ url: "/e2.zip", covers: ["/tv/S01E02.mkv"] });
+      const pack = subtitle({ url: "/pack.zip", covers: [e1, "/tv/S01E02.mkv"] });
+      const all = [forced, hi, plain, other, pack, same];
+      const urls = (list: SubdlSubtitle_Serialize[]) => list.map((s) => s.url);
+
+      it("takes the same release first, a forced one last, HI as the rules want", () => {
+        expect(urls(bestCandidates(all, e1, false))).toEqual(["/same.zip", "/plain.zip", "/hi.zip", "/forced.zip"]);
+        expect(urls(bestCandidates(all, e1, true))).toEqual(["/same.zip", "/hi.zip", "/plain.zip", "/forced.zip"]);
+        expect(bestCandidates([pack, other], e1, false)).toEqual([]);
+      });
+
+      it("presets only episodes that lack the language and are free", () => {
+        const file = (path: string, missing: SubdlFile_Serialize["missing"]): SubdlFile_Serialize => ({
+          ...episode(1),
+          path,
+          missing,
+        });
+        const en = { code: "EN", name: "English", onlyForced: false, sdh: true };
+        const files = new Map([
+          [e1, file(e1, [en])],
+          ["/tv/S01E02.mkv", file("/tv/S01E02.mkv", [])],
+          ["/tv/S01E03.mkv", file("/tv/S01E03.mkv", [en])],
+        ]);
+        const choices = episodeChoices(
+          [
+            { path: e1, label: "S01E01", locked: false },
+            { path: "/tv/S01E02.mkv", label: "S01E02", locked: false },
+            { path: "/tv/S01E03.mkv", label: "S01E03", locked: true },
+          ],
+          files,
+          { code: "EN", name: "English", subtitles: [plain, hi, other] },
+        );
+        expect(choices.map((c) => [c.missing, c.chosen, c.candidates.length])).toEqual([
+          [true, "/hi.zip", 2],
+          [false, null, 1],
+          [true, null, 0],
+        ]);
+      });
+
+      it("counts the downloads against the quota", () => {
+        const quota = { today: 48, limit: 50, remaining: 2 };
+        expect(downloadsText(3, quota)).toBe("3 downloads · 2 left today");
+        expect(downloadsText(1, null)).toBe("1 download");
+        expect(quotaBlocked(3, quota)).toBe("Only 2 downloads left today: leave some episodes out");
+        expect(quotaBlocked(2, quota)).toBeNull();
+        expect(quotaBlocked(9, null)).toBeNull();
       });
     });
 
