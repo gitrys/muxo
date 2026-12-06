@@ -404,6 +404,25 @@ pub fn remove_copy(subtitle: &ExternalSubtitle) {
     }
 }
 
+/// For a subtitle added on its own (a saved export, a download): those [`Library::add_external`]
+/// skipped because their user file is added already lose their copy, and adding them failed
+/// instead of seeming to work (D34 addendum).
+///
+/// [`Library::add_external`]: crate::library::Library::add_external
+pub fn refuse_known(known: &[ExternalSubtitle]) -> Result<(), AppError> {
+    let Some(first) = known.first() else {
+        return Ok(());
+    };
+    known.iter().for_each(remove_copy);
+    let name = Path::new(&first.original).file_name().map_or_else(
+        || first.original.clone(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    Err(AppError::InvalidState(format!(
+        "{name} is added to this file already."
+    )))
+}
+
 /// Deletes the copies of a video that left the list.
 pub fn remove_folder(root: &Path, video: &Path) {
     let folder = folder_for(root, video);

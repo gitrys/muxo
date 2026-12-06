@@ -328,8 +328,8 @@ pub fn add_saved(
 ) -> Result<(), AppError> {
     let (_, next) = library::lock(library).externals_of(video)?;
     let added = external::import(mkvmerge, store, Path::new(video), saved, next, None)?;
-    library::lock(library).add_external(video, vec![added])?;
-    Ok(())
+    let known = library::lock(library).add_external(video, vec![added])?;
+    external::refuse_known(&known)
 }
 
 impl Subdl {

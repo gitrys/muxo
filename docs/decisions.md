@@ -618,6 +618,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Andere alte Kodierungen als Windows-1252 (z. B. kyrillisch, polnisch) werden nicht erkannt und falsch gelesen; dafür bräuchte es später eine Wahl je Spur.
   - Der Ordner der Kopien ist nicht einstellbar (anders als `added_subtitles_directory` der alten App).
   - Das Zuordnen zu Staffelfolgen (Inventar 7.2) bleibt „Später“.
+- **Nachtrag 2026-12-06 (Re-Audit, DS B4): IDs beim gleichzeitigen Hinzufügen.** Alle Wege (Hinzufügen von Hand, Analyse, „Add as track“ des Exports, SubDL) holen die nächste ID unter der Sperre der Liste, lesen die Kopie ohne Sperre und tragen sie danach ein. Zwei Untertitel derselben Datei, die gleichzeitig gelesen wurden, bekamen so dieselbe ID; `add_external` übersprang den zweiten still, Export und SubDL meldeten trotzdem Erfolg, die Kopie blieb verwaist. Jetzt vergibt `add_external` einer schon vergebenen ID die nächste freie (`id` und `track.id`; der Name der Kopie hängt nicht an der ID). Einen Untertitel, dessen Datei des Nutzers schon hinzugefügt ist, gibt es zurück: Die Aufrufer löschen seine Kopie, „Add subtitle…“ nennt ihn unter „added already“, Export und SubDL scheitern mit „… is added to this file already.“ (`external::refuse_known`). Test: `subtitles_added_at_the_same_time_both_stay` (`core/tests/external.rs`; ohne die neue ID fehlt der zweite Untertitel).
 
 ## D35 – UX-Verbesserungen aus dem Audit ta_01
 

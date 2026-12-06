@@ -360,13 +360,13 @@ impl ExtractKind {
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let (_, next) = library::lock(&self.library).externals_of(path)?;
         let added = external::import(&mkvmerge, store, Path::new(path), saved, next, None)?;
-        let snapshot = {
+        let (known, snapshot) = {
             let mut library = library::lock(&self.library);
-            library.add_external(path, vec![added])?;
-            library.snapshot()
+            let known = library.add_external(path, vec![added])?;
+            (known, library.snapshot())
         };
         (self.notify)(snapshot);
-        Ok(())
+        external::refuse_known(&known)
     }
 }
 

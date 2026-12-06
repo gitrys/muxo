@@ -136,8 +136,10 @@ pub fn analyze_with_subtitles(
                         library.set_result(file, result, stamp);
                         if let Some((added, failed)) = sidecars {
                             let key = file.to_string_lossy();
-                            if let Err(e) = library.add_external(&key, added) {
-                                log::warn!("Adding the subtitles of {key} failed: {e}");
+                            match library.add_external(&key, added) {
+                                // Added meanwhile from elsewhere (D34 addendum): the copy goes.
+                                Ok(known) => known.iter().for_each(external::remove_copy),
+                                Err(e) => log::warn!("Adding the subtitles of {key} failed: {e}"),
                             }
                             if !failed.is_empty() {
                                 library.note(&key, format!("Not added: {}", failed.join("; ")));

@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// The ID the next added subtitle gets: one more than the highest, from 1000 on (D34).
+fn next_external_id(external: &[ExternalSubtitle]) -> u32 {
+    external
+        .iter()
+        .map(|e| e.id.saturating_add(1))
+        .max()
+        .unwrap_or(external::FIRST_ID)
+        .max(external::FIRST_ID)
+}
+
 impl Library {
     /// The subtitles added to the listed file `path` and the ID the next one gets (D34): one more
     /// than the highest, from 1000 on.
@@ -10,39 +20,43 @@ impl Library {
             self.files.iter().find(|f| f.path == path).ok_or_else(|| {
                 AppError::InvalidState(format!("{path} is not in the file list."))
             })?;
-        let next = file
-            .external
-            .iter()
-            .map(|e| e.id.saturating_add(1))
-            .max()
-            .unwrap_or(external::FIRST_ID)
-            .max(external::FIRST_ID);
-        Ok((file.external.clone(), next))
+        Ok((file.external.clone(), next_external_id(&file.external)))
     }
 
-    /// Adds subtitle files to the listed file `path` (D34). One whose user file or ID is there
-    /// already is skipped. Its tracks join the proposal; a remux is no longer the last word.
+    /// Adds subtitle files to the listed file `path` (D34); their tracks join the proposal, a
+    /// remux is no longer the last word. The ID came from [`Library::externals_of`] before the
+    /// copy was read without the list: one another subtitle took meanwhile is replaced by the next
+    /// free one (DS B4, D34 addendum). Returns those skipped because their user file is added
+    /// already; the caller deletes their copies.
     pub fn add_external(
         &mut self,
         path: &str,
         added: Vec<ExternalSubtitle>,
-    ) -> Result<usize, AppError> {
+    ) -> Result<Vec<ExternalSubtitle>, AppError> {
         let file = self.listed_mut(path)?;
+        let mut skipped = Vec::new();
         let mut count = 0;
-        for subtitle in added {
-            let known = file
+        for mut subtitle in added {
+            if file
                 .external
                 .iter()
-                .any(|e| e.id == subtitle.id || e.original == subtitle.original);
-            if !known {
-                file.external.push(subtitle);
-                count += 1;
+                .any(|e| e.original == subtitle.original)
+            {
+                skipped.push(subtitle);
+                continue;
             }
+            if file.external.iter().any(|e| e.id == subtitle.id) {
+                let id = next_external_id(&file.external);
+                subtitle.id = id;
+                subtitle.track.id = id;
+            }
+            file.external.push(subtitle);
+            count += 1;
         }
         if count > 0 {
             self.after_external_change(path);
         }
-        Ok(count)
+        Ok(skipped)
     }
 
     /// Takes the added subtitle `id` from the listed file `path`, with the user's changes to its

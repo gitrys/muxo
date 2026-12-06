@@ -761,3 +761,76 @@ fn a_shift_by_hand_changes_the_copy_and_restore_undoes_it() {
     assert_eq!(fs::read(&copy).unwrap(), SRT_FR_1252);
     assert_eq!(added_subtitle(&library, &setup, first.id), first);
 }
+
+/// DS B4 (D34 addendum): two subtitles read at the same time get the same next ID, as the list is
+/// not held while the copy is read. Both stay, the second on the next free ID; one whose user file
+/// is added already comes back, and adding it on its own fails and deletes its copy.
+#[test]
+fn subtitles_added_at_the_same_time_both_stay() {
+    let setup = setup("external-same-time");
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+    let extra = setup.data.with_file_name("extra");
+    fs::create_dir_all(&extra).unwrap();
+    fs::write(extra.join("A.de.srt"), SRT_DE).unwrap();
+    fs::write(extra.join("B.en.srt"), SRT_DE).unwrap();
+    let mkvmerge = mkvmerge_path();
+    let import = |name: &str, id: u32| {
+        external::import(
+            &mkvmerge,
+            setup.store.root(),
+            &setup.film,
+            &extra.join(name),
+            id,
+            None,
+        )
+        .unwrap()
+    };
+
+    // The three subtitles next to the video took 1000 to 1002.
+    let (_, next) = library::lock(&library).externals_of(&setup.key).unwrap();
+    assert_eq!(next, 1003);
+    let (a, b) = (import("A.de.srt", next), import("B.en.srt", next));
+    for subtitle in [a, b] {
+        let known = library::lock(&library)
+            .add_external(&setup.key, vec![subtitle])
+            .unwrap();
+        assert!(known.is_empty());
+    }
+    let (tracks, _) = ready(&library::lock(&library), &setup.key);
+    let ids: Vec<(u32, Option<&str>)> = external(&tracks)
+        .iter()
+        .map(|t| (t.id, t.language_ietf.as_deref()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (1000, Some("de")),
+            (1001, Some("en")),
+            (1002, Some("fr")),
+            (1003, Some("de")),
+            (1004, Some("en")),
+        ]
+    );
+
+    // A.de.srt once more: skipped and returned; on its own it fails and its copy goes.
+    let again = import("A.de.srt", 1005);
+    let copy = again.copy().unwrap().to_path_buf();
+    assert!(copy.is_file());
+    let known = library::lock(&library)
+        .add_external(&setup.key, vec![again])
+        .unwrap();
+    assert_eq!(known.len(), 1);
+    let refused = external::refuse_known(&known).unwrap_err().to_string();
+    assert!(
+        refused.contains("A.de.srt is added to this file already"),
+        "{refused}"
+    );
+    assert!(!copy.exists());
+    assert_eq!(
+        external(&ready(&library::lock(&library), &setup.key).0).len(),
+        5
+    );
+}

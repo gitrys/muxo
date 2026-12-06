@@ -502,7 +502,7 @@ async fn add_subtitles(
         path: path.to_string_lossy().into_owned(),
         reason,
     };
-    let failed: Vec<SkippedPath> = imported
+    let mut failed: Vec<SkippedPath> = imported
         .known
         .iter()
         .map(|path| skipped(path, "added already".to_owned()))
@@ -513,10 +513,19 @@ async fn add_subtitles(
                 .map(|(path, e)| skipped(path, e.to_string())),
         )
         .collect();
-    let added = library::lock(&library).add_external(&path, imported.added)?;
+    let read = imported.added.len();
+    // Added meanwhile from elsewhere (D34 addendum): the copy goes again.
+    let known = library::lock(&library).add_external(&path, imported.added)?;
+    for subtitle in &known {
+        external::remove_copy(subtitle);
+        failed.push(skipped(
+            &PathBuf::from(&subtitle.original),
+            "added already".to_owned(),
+        ));
+    }
     send_library(&app);
     Ok(AddSubtitlesResult {
-        added: count(added),
+        added: count(read - known.len()),
         failed,
     })
 }

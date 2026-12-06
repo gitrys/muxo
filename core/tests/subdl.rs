@@ -936,12 +936,24 @@ fn add_to_file_adds_the_subtitle_as_a_track_and_leaves_no_file() {
         "{track:?}"
     );
     assert!(track.flags.forced, "{track:?}");
-    // The same file again adds no second track.
-    download::add_saved(&library, &mkvmerge, &store, &film, &file).unwrap();
+    // The same file again adds no second track, says so and leaves no second copy (D34 addendum).
+    let copies = |store: &Path| {
+        fs::read_dir(store)
+            .unwrap()
+            .flat_map(|dir| fs::read_dir(dir.unwrap().path()).unwrap())
+            .count()
+    };
+    let before_again = copies(&store);
+    let again = download::add_saved(&library, &mkvmerge, &store, &film, &file).unwrap_err();
+    assert!(
+        again.to_string().contains("is added to this file already"),
+        "{again}"
+    );
     assert_eq!(
         library::lock(&library).externals_of(&film).unwrap().0.len(),
         1
     );
+    assert_eq!(copies(&store), before_again);
     // Nothing new next to the film; a work folder left (as after a crash) goes on the next start.
     assert_eq!(fs::read_dir(&film_folder).unwrap().count(), before.len());
     assert!(file.is_file());
