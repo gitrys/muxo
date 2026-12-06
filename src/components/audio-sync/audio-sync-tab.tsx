@@ -1223,7 +1223,7 @@ export function AudioSyncTab({
             }}
           >
             <span className="text-xs text-muted-foreground">
-              Replace {ready} {ready === 1 ? "reference" : "references"}? The originals go to the Recycle Bin.
+              Replace {ready} {ready === 1 ? "reference" : "references"}? The originals go to the Recycle Bin; on a network drive they stay next to the new file.
             </span>
             <Button size="sm" autoFocus onClick={() => void addAll()}>
               Replace

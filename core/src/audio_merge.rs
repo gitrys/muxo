@@ -243,25 +243,56 @@ pub struct MergeOutcome {
     pub output: PathBuf,
     /// mkvmerge's warnings (exit code 1: written, but something was odd).
     pub warnings: Option<String>,
-    /// The original, when it could not be moved to the Recycle Bin and stays beside the file.
-    pub kept_original: Option<PathBuf>,
+    /// The original, when it did not go to the Recycle Bin and stays beside the file.
+    pub kept_original: Option<KeptOriginal>,
     /// Where the new track went among the reference's tracks ([`new_track_place`]).
     pub added_at: usize,
 }
 
-/// Puts files into the Recycle Bin; tests pass their own.
-pub type Trash = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
+/// An original that stays beside the new file, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptOriginal {
+    pub path: PathBuf,
+    pub why: NotRecycled,
+}
 
-/// The Recycle Bin of the system: Windows' own, the freedesktop trash on Linux (as D58).
-pub fn recycle(path: &Path) -> Result<(), String> {
-    trash::delete(path).map_err(|e| e.to_string())
+/// Why an original did not go to the Recycle Bin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotRecycled {
+    /// On a network drive there is no Recycle Bin, and deleting there is final (D58).
+    NetworkDrive,
+    /// The Recycle Bin refused it.
+    Failed(String),
+}
+
+/// Puts files into the Recycle Bin; tests pass their own.
+pub type Trash = dyn Fn(&Path) -> Result<(), NotRecycled> + Send + Sync;
+
+/// The Recycle Bin of the system: Windows' own, the freedesktop trash on Linux (as D58). On a
+/// network drive (in doubt too) the original stays: deleting there would be final.
+pub fn recycle(path: &Path) -> Result<(), NotRecycled> {
+    recycle_with(path, platform::is_network_path, |p| {
+        trash::delete(p).map_err(|e| e.to_string())
+    })
+}
+
+/// [`recycle`] with the network check and the deleting passed in.
+pub fn recycle_with(
+    path: &Path,
+    is_network: impl FnOnce(&Path) -> bool,
+    delete: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), NotRecycled> {
+    if is_network(path) {
+        return Err(NotRecycled::NetworkDrive);
+    }
+    delete(path).map_err(NotRecycled::Failed)
 }
 
 /// One merge, start to end; see [`merge`].
 pub struct Merge<'a> {
     pub mkvmerge: &'a Path,
     pub params: &'a MergeParams,
-    pub trash: &'a dyn Fn(&Path) -> Result<(), String>,
+    pub trash: &'a dyn Fn(&Path) -> Result<(), NotRecycled>,
 }
 
 fn io(path: &Path, e: &std::io::Error) -> AppError {
@@ -385,12 +416,21 @@ pub fn merge(
             }
             let kept_original = match trash(&original) {
                 Ok(()) => None,
-                Err(e) => {
-                    log::warn!(
-                        "{} could not be moved to the Recycle Bin: {e}",
-                        original.display()
-                    );
-                    Some(original)
+                Err(why) => {
+                    match &why {
+                        NotRecycled::NetworkDrive => log::info!(
+                            "{} stays: it is on a network drive, without a Recycle Bin",
+                            original.display()
+                        ),
+                        NotRecycled::Failed(e) => log::warn!(
+                            "{} could not be moved to the Recycle Bin: {e}",
+                            original.display()
+                        ),
+                    }
+                    Some(KeptOriginal {
+                        path: original,
+                        why,
+                    })
                 }
             };
             Ok(MergeOutcome {
@@ -565,11 +605,16 @@ pub fn finished_message(target: MergeTarget, outcome: &MergeOutcome) -> String {
         ),
         MergeTarget::ReplaceSource => format!("{file} now has the new audio track."),
     };
-    if let Some(original) = &outcome.kept_original {
-        message.push_str(&format!(
-            " The original could not be moved to the Recycle Bin and stays as {}.",
-            file_name(original)
-        ));
+    if let Some(kept) = &outcome.kept_original {
+        let name = file_name(&kept.path);
+        message.push_str(&match kept.why {
+            NotRecycled::NetworkDrive => format!(
+                " The original stays as {name}: on a network drive there is no Recycle Bin."
+            ),
+            NotRecycled::Failed(_) => {
+                format!(" The original could not be moved to the Recycle Bin and stays as {name}.")
+            }
+        });
     }
     if let Some(warnings) = &outcome.warnings {
         message.push_str(&format!(" mkvmerge warned: {warnings}"));
@@ -1049,14 +1094,59 @@ mod tests {
         let expected = format!("Saved as Film.mkv in {}.", Path::new("/out").display());
         assert_eq!(finished_message(MergeTarget::NewFile, &outcome), expected);
         let replaced = MergeOutcome {
-            kept_original: Some(PathBuf::from("/films/Film.muxo-t.original.mkv")),
+            kept_original: Some(KeptOriginal {
+                path: PathBuf::from("/films/Film.muxo-t.original.mkv"),
+                why: NotRecycled::Failed("refused".to_owned()),
+            }),
             warnings: Some("odd timestamps".to_owned()),
-            ..outcome
+            ..outcome.clone()
         };
         assert_eq!(
             finished_message(MergeTarget::ReplaceSource, &replaced),
             "Film.mkv now has the new audio track. The original could not be moved to the Recycle Bin and stays as Film.muxo-t.original.mkv. mkvmerge warned: odd timestamps"
         );
+        let on_network = MergeOutcome {
+            kept_original: Some(KeptOriginal {
+                path: PathBuf::from("/films/Film.muxo-t.original.mkv"),
+                why: NotRecycled::NetworkDrive,
+            }),
+            ..outcome
+        };
+        assert_eq!(
+            finished_message(MergeTarget::ReplaceSource, &on_network),
+            "Film.mkv now has the new audio track. The original stays as Film.muxo-t.original.mkv: on a network drive there is no Recycle Bin."
+        );
+    }
+
+    #[test]
+    fn on_a_network_drive_the_original_does_not_go_to_the_recycle_bin() {
+        let path = Path::new("/films/Film.muxo-t.original.mkv");
+        let mut deleted = false;
+        let result = recycle_with(
+            path,
+            |_| true,
+            |_| {
+                deleted = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err(NotRecycled::NetworkDrive));
+        assert!(!deleted, "nothing may be deleted on a network drive");
+
+        let mut deleted = Vec::new();
+        let result = recycle_with(
+            path,
+            |_| false,
+            |p| {
+                deleted.push(p.to_path_buf());
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(deleted, [path]);
+
+        let refused = recycle_with(path, |_| false, |_| Err("full".to_owned()));
+        assert_eq!(refused, Err(NotRecycled::Failed("full".to_owned())));
     }
 
     #[test]

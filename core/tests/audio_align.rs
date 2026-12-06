@@ -14,7 +14,9 @@ use std::sync::atomic::AtomicBool;
 use muxo_core::AppError;
 use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict, TrackAt};
-use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder};
+use muxo_core::audio_merge::{
+    self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder, NotRecycled,
+};
 use muxo_core::db::Db;
 use muxo_core::edits::TrackChange;
 use muxo_core::extract::{self, ExtractTools};
@@ -377,7 +379,7 @@ fn params(request: MergeRequest, output_dir: &Path) -> MergeParams {
     }
 }
 
-fn no_trash(path: &Path) -> Result<(), String> {
+fn no_trash(path: &Path) -> Result<(), NotRecycled> {
     panic!(
         "{} went to the Recycle Bin, but nothing should",
         path.display()
@@ -581,8 +583,9 @@ fn replacing_the_source_puts_the_original_into_the_recycle_bin() {
     fs::copy(fixture("reference.mkv"), &reference).unwrap();
     let bin = temp.0.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let trash = |path: &Path| -> Result<(), String> {
-        fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+    let trash = |path: &Path| -> Result<(), NotRecycled> {
+        fs::rename(path, bin.join(path.file_name().unwrap()))
+            .map_err(|e| NotRecycled::Failed(e.to_string()))
     };
     let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
     let params = params(
@@ -665,8 +668,9 @@ fn changes_to_a_replaced_source_stay_on_their_tracks() {
 
     let bin = temp.0.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let trash = |path: &Path| -> Result<(), String> {
-        fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+    let trash = |path: &Path| -> Result<(), NotRecycled> {
+        fs::rename(path, bin.join(path.file_name().unwrap()))
+            .map_err(|e| NotRecycled::Failed(e.to_string()))
     };
     let mkvmerge = locator.find(&mkvmerge::TOOL).unwrap();
     let params = params(
@@ -720,7 +724,9 @@ fn an_original_the_recycle_bin_refuses_stays_beside_the_file() {
     let temp = TempDir::new("merge-replace-kept");
     let reference = temp.0.join("Film.mkv");
     fs::copy(fixture("reference.mkv"), &reference).unwrap();
-    let refuse = |_: &Path| -> Result<(), String> { Err("no Recycle Bin here".to_owned()) };
+    let refuse = |_: &Path| -> Result<(), NotRecycled> {
+        Err(NotRecycled::Failed("no Recycle Bin here".to_owned()))
+    };
     let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
     let params = params(
         request(
@@ -743,7 +749,10 @@ fn an_original_the_recycle_bin_refuses_stays_beside_the_file() {
     )
     .unwrap();
     let original = temp.0.join("Film.muxo-test.original.mkv");
-    assert_eq!(outcome.kept_original.as_deref(), Some(original.as_path()));
+    assert_eq!(
+        outcome.kept_original.as_ref().map(|k| k.path.as_path()),
+        Some(original.as_path())
+    );
     assert_eq!(
         fs::read(&original).unwrap(),
         fs::read(fixture("reference.mkv")).unwrap()
