@@ -34,6 +34,7 @@ type JobActions = {
   /** Newest first, as the backend sends them. */
   /** The newest installation of each package, from the backend (D84). */
   toolJobs: ToolJob_Serialize[];
+  /** Why the last install or update was refused (D168). */
   actionError: string | null;
   onInstall: (pkg: ToolPackage) => void;
   /** Updates a package to its newest release (D67). */

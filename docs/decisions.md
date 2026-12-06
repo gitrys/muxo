@@ -2839,3 +2839,16 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `an_audio_merge_locks_the_file_only_while_it_waits_or_runs` (`work.rs`), `a_subtitle_track_takes_no_second_sync_or_processing` (`core/tests/jobs.rs`), `an_added_audio_track_brings_the_action_too` (`power.rs`). Die Anzeige in Main steht in `docs/e2e-pending.md`.
 
 ---
+
+## D168 – Rückmeldungen und Startstand im Fenster (Audit 2026-12-06, ta01 B4 und B6)
+
+*2026-12-06*
+
+**Kontext:** Eine Ablehnung von Cancel oder Retry eines Jobs (etwa „The job has finished already.“) landete in einem gemeinsamen `actionError` von `useJobs`. Main zeigte ihn nicht; der Untertitel-Tab und das Tools-Panel zeigten ihn später ohne Bezug, auch eine abgelehnte Tool-Installation im Untertitel-Tab und umgekehrt.
+
+**Entscheidung (Rückmeldungen):**
+- **Cancel und Retry eines Jobs:** Die Ablehnung erscheint als Toast mit Ton `warning` (bleibt bis zum Schließen, lässt sich kopieren). Das ist eine Ausnahme zu D33 („Fehler bleiben, wo sie entstehen“): Die Knöpfe stehen in der Jobleiste, in den Details, in der Gruppenansicht und im Tools-Panel, und keiner dieser Orte hat eine Fehlerzeile. Abgelehnte Server-Aktionen zeigen sich schon so. Einen Ton `error` gibt es nicht.
+- **Getrennte Zustände dort, wo sie gelesen werden:** `toolError` (Installation und Update, Tools-Panel) und `retryError` (Retry mehrerer Jobs, Untertitel-Tab, D117) statt eines gemeinsamen `actionError`.
+- Die Meldung baut `refusalOf` (`src/lib/backend.ts`) wie `unwrap`: die des Backends, oder „The request could not be sent: …“, wenn der Aufruf es nicht erreicht.
+
+**Tests:** `refusalOf` in `backend.test.ts`. Wo die Meldung erscheint, ist reine Oberfläche ohne Komponenten-Tests (ta09 B4) und steht in `docs/e2e-pending.md`.

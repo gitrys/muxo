@@ -19,6 +19,19 @@ export async function unwrap<T>(call: () => Promise<Outcome<T>>, failed: string)
   return result.data;
 }
 
+/**
+ * The refusal of a command as the message to show, or `null` when it went through; like `unwrap`
+ * for a call whose answer carries nothing to use.
+ */
+export async function refusalOf(call: () => Promise<Outcome<unknown>>, failed: string): Promise<string | null> {
+  try {
+    await unwrap(call, failed);
+    return null;
+  } catch (e: unknown) {
+    return messageOf(e);
+  }
+}
+
 /** The message of something thrown, for showing it. */
 export function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

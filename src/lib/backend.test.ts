@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inTurn, messageOf, unwrap } from "./backend";
+import { inTurn, messageOf, refusalOf, unwrap } from "./backend";
 
 describe("unwrap", () => {
   it("gives the data of a command that worked", async () => {
@@ -14,6 +14,20 @@ describe("unwrap", () => {
   it("names what failed when the backend was not reached", async () => {
     await expect(unwrap(() => Promise.reject(new Error("no window")), "The log settings could not be read")).rejects.toThrow(
       "The log settings could not be read: Error: no window",
+    );
+  });
+});
+
+describe("refusalOf", () => {
+  it("is null when the command went through", async () => {
+    await expect(refusalOf(() => Promise.resolve({ status: "ok" as const, data: null }), "Not sent")).resolves.toBeNull();
+  });
+
+  it("gives the backend's refusal and names a call that did not reach it (D168)", async () => {
+    const refused = { status: "error" as const, error: { message: "The job has finished already." } };
+    await expect(refusalOf(() => Promise.resolve(refused), "Not sent")).resolves.toBe("The job has finished already.");
+    await expect(refusalOf(() => Promise.reject(new Error("no window")), "Not sent")).resolves.toBe(
+      "Not sent: Error: no window",
     );
   });
 });

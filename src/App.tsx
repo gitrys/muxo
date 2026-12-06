@@ -839,7 +839,7 @@ export default function App() {
             isLocked={work.locked}
             playBlocked={mpvMissing ? "mpv was not found (Settings › Tools)" : null}
             confirmRemoval={confirmRemoval}
-            error={library.error ?? jobs.actionError}
+            error={library.error ?? jobs.retryError}
             back={back}
             // Links out of the tab lead back to it (D80 addendum).
             actions={{
@@ -883,7 +883,7 @@ export default function App() {
               onAnchorShown={() => setToolsAnchor(null)}
               back={back}
               toolJobs={work.view.toolJobs}
-              actionError={jobs.actionError}
+              actionError={jobs.toolError}
               onInstall={(pkg) => void jobs.installTool(pkg)}
               onUpdate={(pkg) => void jobs.updateTool(pkg)}
               updates={tools.updates}
