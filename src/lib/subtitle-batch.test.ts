@@ -19,6 +19,7 @@ import {
   processSummary,
   processTargets,
   removable,
+  removeBlocked,
   removeQuestion,
   restoreBlocked,
   retryableJob,
@@ -346,6 +347,20 @@ describe("the menu of several subtitles (D117)", () => {
     expect(retryableJob(job(1, "succeeded"))).toBeNull();
     expect(removable(job(1, "running"), false)).toBe(false);
     expect(removable(undefined, false)).toBe(true);
+  });
+
+  it("locks the trash in Main while a sync or HI removal of that subtitle waits or runs (D68 addendum)", () => {
+    const latest = latestJobs([
+      job(3, "running", { kind: JOB_KINDS.subtitleSync, subject: "/a.mkv", track: 1001 }),
+      job(2, "queued", { subject: "/a.mkv", track: 1000 }),
+      job(1, "succeeded", { subject: "/b.mkv", track: 1000 }),
+    ]);
+    expect(removeBlocked(latest, "/a.mkv", 1000)).toContain("Being synced or processed");
+    expect(removeBlocked(latest, "/a.mkv", 1001)).toContain("Being synced or processed");
+    // Another subtitle, a job that ended, a file without jobs: free.
+    expect(removeBlocked(latest, "/a.mkv", 1002)).toBeNull();
+    expect(removeBlocked(latest, "/b.mkv", 1000)).toBeNull();
+    expect(removeBlocked(latestJobs([]), "/a.mkv", 1000)).toBeNull();
   });
 
   it("asks before removing one or several, with or without a video", () => {

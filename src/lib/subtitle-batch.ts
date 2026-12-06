@@ -216,6 +216,22 @@ export function removable(job: Job_Serialize | undefined, locked: boolean): bool
   return !(job !== undefined && isActiveJob(job)) && !locked;
 }
 
+/** Why an added subtitle cannot be removed while a sync or HI removal of it waits or runs. */
+export const SUBTITLE_BUSY = "Being synced or processed: wait for it or cancel it first";
+
+/**
+ * Why the added subtitle `trackId` of `path` cannot be removed in Main now (DS B5, D68 addendum),
+ * from the newest job of each subtitle ([`latestJobs`]); null when it can. The backend refuses the
+ * same, a subtitle added again would get the old one's ID and copy.
+ */
+export function removeBlocked(
+  latest: ReadonlyMap<string, Job_Serialize>,
+  path: string,
+  trackId: number,
+): string | null {
+  return removable(latest.get(rowKey(path, trackId)), false) ? null : SUBTITLE_BUSY;
+}
+
 /** A subtitle of the tab for an action on one or several at once (D117). */
 export type SubtitleRef = { path: string; trackId: number; name: string; withoutVideo: boolean };
 

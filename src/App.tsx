@@ -85,6 +85,7 @@ import { analysisStoppedNotice, footerView, tmdbStoppedNotice } from "@/lib/acti
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
+import { latestJobs } from "@/lib/subtitle-batch";
 import { cn } from "@/lib/utils";
 
 /**
@@ -181,6 +182,8 @@ export default function App() {
   const tmdb = useTmdb();
   // The quick choices of the original-language dialog: the saved profiles' languages (D48).
   const quickLanguages = useMemo(() => profileLanguages(rules.saved), [rules.saved]);
+  // An added subtitle is not removed in Main while a sync or HI removal of it runs (D68 addendum).
+  const subtitleJobs = useMemo(() => latestJobs(jobs.jobs), [jobs.jobs]);
   const appearance = useAppearance();
   const zoomIndicator = useZoomInput(appearance.changeZoom);
   const servers = useServers();
@@ -919,6 +922,7 @@ export default function App() {
                 actions: fileActions,
                 history: library.history,
                 playBlocked: mpvMissing ? "mpv was not found" : null,
+                subtitleJobs,
               }}
               onOpenGroup={showGroup}
               onAddSubtitles={fileMenuActions.addSubtitlesToSeason}
@@ -943,6 +947,7 @@ export default function App() {
               actions={fileActions}
               history={library.history}
               playBlocked={mpvMissing ? "mpv was not found" : null}
+              subtitleJobs={subtitleJobs}
               reveal={reveal !== null && reveal.path === selected?.path ? reveal.track : null}
               onRevealed={clearReveal}
             />

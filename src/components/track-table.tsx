@@ -162,6 +162,8 @@ type TrackTableProps = {
   onRemoveExternal?: (trackId: number) => void;
   /** Puts an added subtitle back as it was added (D103). */
   onRestoreExternal?: (trackId: number) => void;
+  /** Why an added subtitle cannot be removed now (a sync of it runs, D68 addendum); null when it can. */
+  removeBlocked?: (trackId: number) => string | null;
   /** Opens the setting behind a reason (D54); without it the reasons have no links. */
   onOpenSource?: (source: ReasonSource, trackId: number) => void;
   /** Follows a link at a track to another part of the app (D80); without it no such links. */
@@ -212,6 +214,7 @@ export function TrackTable({
   animate = false,
   onRemoveExternal,
   onRestoreExternal,
+  removeBlocked,
   onOpenSource,
   onLink,
   reveal = null,
@@ -294,6 +297,7 @@ export function TrackTable({
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
         onRemoveExternal={onRemoveExternal && (() => onRemoveExternal(p.id))}
+        removeBlocked={removeBlocked?.(p.id) ?? null}
         onRestoreExternal={onRestoreExternal && (() => onRestoreExternal(p.id))}
       />
     );
@@ -789,6 +793,8 @@ type TrackRowProps = {
   onRevert: () => void;
   /** Takes an added subtitle file away (D34); only for such tracks. */
   onRemoveExternal?: () => void;
+  /** Why it cannot be taken away now (a sync of it runs, D68 addendum); null when it can. */
+  removeBlocked: string | null;
   /** Puts an added subtitle back as it was added (D103); only for such tracks. */
   onRestoreExternal?: () => void;
   /** Plays the file with this subtitle track in mpv (D64). */
@@ -827,6 +833,7 @@ function TrackRow({
   onChange,
   onRevert,
   onRemoveExternal,
+  removeBlocked,
   onRestoreExternal,
   onPlay,
   playBlocked,
@@ -899,7 +906,7 @@ function TrackRow({
           </span>
           <span role="cell">
             {track.external ? (
-              <AddedMark source={track.external} onRemove={onRemoveExternal} />
+              <AddedMark source={track.external} onRemove={onRemoveExternal} blocked={removeBlocked} />
             ) : (
               <KeepSwitch
                 track={track}
@@ -1095,7 +1102,17 @@ function typeDetail(track: Track_Serialize, proposal: TrackProposal_Serialize): 
  * kept until the bin takes it away. "Added" names it, with the file name in the tooltip; "Missing"
  * when Muxo's copy is gone (the remux is refused then; the tooltip says so).
  */
-function AddedMark({ source, onRemove }: { source: ExternalSource_Serialize; onRemove?: () => void }) {
+function AddedMark({
+  source,
+  onRemove,
+  blocked,
+}: {
+  source: ExternalSource_Serialize;
+  onRemove?: () => void;
+  /** Why it cannot be removed now (D68 addendum); null when it can. */
+  blocked: string | null;
+}) {
+  const label = `Remove the added subtitle ${source.fileName}`;
   return (
     <span className="flex items-center gap-1">
       {onRemove ? (
@@ -1103,8 +1120,9 @@ function AddedMark({ source, onRemove }: { source: ExternalSource_Serialize; onR
           size="sm"
           variant="ghost"
           className="h-6 w-8 shrink-0 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          aria-label={`Remove the added subtitle ${source.fileName}`}
-          title="Remove this added subtitle (the file on disk stays)"
+          aria-label={blocked === null ? label : `${label}: ${blocked}`}
+          title={blocked ?? "Remove this added subtitle (the file on disk stays)"}
+          disabled={blocked !== null}
           onClick={onRemove}
         >
           <Trash2 className="size-3.5" aria-hidden />

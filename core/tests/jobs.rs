@@ -14,7 +14,7 @@ use muxo_core::AppError;
 use muxo_core::db::{self, Db};
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot, Lane};
 use muxo_core::platform;
-use muxo_core::subtitle_process;
+use muxo_core::{subtitle_process, sync};
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -604,6 +604,46 @@ fn a_subtitle_track_takes_no_second_sync_or_processing() {
     wait_for(&jobs.snapshots, |s| {
         state_of(s, processing) == Some(JobState::Cancelled)
     });
+    jobs.manager.shutdown();
+}
+
+/// DS B5 (D68 addendum): an added subtitle is not changed or removed while a sync of it waits or
+/// runs; another track or file is free, and the lock goes with the job.
+#[test]
+fn a_subtitle_being_synced_is_locked_until_the_job_ends() {
+    let dir = TempDir::new("job-subtitle-lock");
+    let jobs = start_with(
+        Arc::new(Db::open_in(&dir.0).unwrap()),
+        vec![Arc::new(WaitAs(sync::JOB_KIND))],
+    );
+    let lock = |path: &str, track: u32| {
+        subtitle_process::ensure_no_subtitle_job(&jobs.manager, path, track)
+    };
+    assert!(lock("a.mkv", 1000).is_ok());
+    let sync = jobs
+        .manager
+        .enqueue_for_track(
+            sync::JOB_KIND,
+            "Sync",
+            Some("a.mkv"),
+            Some(1000),
+            &json!({}),
+        )
+        .unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, sync) == Some(JobState::Running)
+    });
+
+    let refused = lock("a.mkv", 1000).unwrap_err().to_string();
+    assert!(refused.contains("being synced or processed"), "{refused}");
+    assert!(lock("a.mkv", 1001).is_ok());
+    assert!(lock("b.mkv", 1000).is_ok());
+
+    jobs.manager.cancel(sync).unwrap();
+    wait_for(&jobs.snapshots, |s| {
+        state_of(s, sync) == Some(JobState::Cancelled)
+    });
+    assert!(lock("a.mkv", 1000).is_ok());
     jobs.manager.shutdown();
 }
 

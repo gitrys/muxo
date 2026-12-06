@@ -26,6 +26,27 @@ use crate::tools::ToolLocator;
 
 pub const JOB_KIND: &str = "subtitle-process";
 
+/// Refuses a change to the added subtitle `track_id` of `path` while a sync or processing of it
+/// waits or runs (D103, D104): it would write the same copy. Removing it is refused too (D68
+/// addendum): a subtitle added again would get the same ID and copy, and the old job would write
+/// its result there.
+pub fn ensure_no_subtitle_job(
+    jobs: &JobManager,
+    path: &str,
+    track_id: u32,
+) -> Result<(), AppError> {
+    if jobs
+        .find_active_on_track(&[sync::JOB_KIND, JOB_KIND], path, track_id)?
+        .is_some()
+    {
+        return Err(AppError::InvalidState(
+            "This subtitle is being synced or processed; wait for it or cancel it first."
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// What the window asks for one row of the Subtitles tab.
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

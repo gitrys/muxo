@@ -5,6 +5,7 @@ import type {
   FileWork_Serialize,
   FlagStyle,
   HistoryState_Serialize,
+  Job_Serialize,
   LibraryFile_Serialize,
   MoveDirection,
   ReasonSource,
@@ -33,6 +34,7 @@ import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan } from "@/lib/drop-pla
 import { countsLabel, keptTracks } from "@/lib/file-heading";
 import { formatSize } from "@/lib/folder-sidebar";
 import { sourceTarget } from "@/lib/reason-source";
+import { removeBlocked } from "@/lib/subtitle-batch";
 import { isLocked } from "@/lib/work";
 import type { HistoryAction } from "@/lib/history";
 import type { ReturnPoint, TrackReveal } from "@/lib/linked";
@@ -168,6 +170,8 @@ export type FileDetailsProps = {
   history: HistoryState_Serialize;
   /** Why mpv cannot play now (not found), or `null` (D64). */
   playBlocked: string | null;
+  /** The newest sync or HI removal of each added subtitle ([`latestJobs`]): none is removed while it runs. */
+  subtitleJobs: ReadonlyMap<string, Job_Serialize>;
   /** The track to show: again after a link into the settings (D54 addendum), or "Show in Main". */
   reveal: TrackReveal | null;
   onRevealed: () => void;
@@ -196,6 +200,7 @@ export function FileDetails({
   actions,
   history,
   playBlocked,
+  subtitleJobs,
   reveal,
   onRevealed,
   embedded = false,
@@ -411,6 +416,7 @@ export function FileDetails({
           confirmRemoval ? setRemoving({ path: file.path, trackId }) : actions.removeSubtitle(file.path, trackId)
         }
         onRestoreExternal={(trackId) => actions.restoreSubtitle(file.path, trackId)}
+        removeBlocked={(trackId) => removeBlocked(subtitleJobs, file.path, trackId)}
         onOpenSource={(source, trackId) => {
           const target = sourceTarget(source, null);
           if (target.kind === "originalLanguage") setLanguageOpen(true);
@@ -450,6 +456,8 @@ type FileContentProps = {
   onOpenWorkingFolder: () => void;
   onRemoveExternal: (trackId: number) => void;
   onRestoreExternal: (trackId: number) => void;
+  /** Why an added subtitle cannot be removed now (a sync of it runs, D68 addendum); null when it can. */
+  removeBlocked: (trackId: number) => string | null;
   onOpenSource: (source: ReasonSource, trackId: number) => void;
   onLink: (link: TrackLink, trackId: number) => void;
   reveal: TrackReveal | null;
@@ -476,6 +484,7 @@ function FileContent({
   onOpenWorkingFolder,
   onRemoveExternal,
   onRestoreExternal,
+  removeBlocked,
   onOpenSource,
   onLink,
   reveal,
@@ -562,6 +571,7 @@ function FileContent({
             animate={animate}
             onRemoveExternal={onRemoveExternal}
             onRestoreExternal={onRestoreExternal}
+            removeBlocked={removeBlocked}
             onOpenSource={onOpenSource}
             reveal={reveal}
             onRevealed={onRevealed}

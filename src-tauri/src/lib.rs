@@ -542,6 +542,8 @@ fn remove_subtitle(
     track_id: u32,
 ) -> Result<(), AppError> {
     jobs.ensure_not_remuxing(&path)?;
+    // A sync or HI removal still running would write the copy of a subtitle added again (DS B5).
+    ensure_no_subtitle_job(&jobs, &path, track_id)?;
     let removed = library::lock(&library).remove_external(&path, track_id)?;
     external::remove_copy(&removed);
     send_library(&app);
@@ -670,22 +672,12 @@ async fn reveal_loose_saved(
 
 /// Refuses a change to the added subtitle `track_id` of `path` while a sync or processing of it
 /// waits or runs (D103, D104): it would write the same copy.
+/// Without a job system nothing runs, so nothing is locked.
 fn ensure_no_subtitle_job(jobs: &Jobs, path: &str, track_id: u32) -> Result<(), AppError> {
-    if let Ok(manager) = jobs.manager()
-        && manager
-            .find_active_on_track(
-                &[sync::JOB_KIND, subtitle_process::JOB_KIND],
-                path,
-                track_id,
-            )?
-            .is_some()
-    {
-        return Err(AppError::InvalidState(
-            "This subtitle is being synced or processed; wait for it or cancel it first."
-                .to_owned(),
-        ));
+    match jobs.manager() {
+        Ok(manager) => subtitle_process::ensure_no_subtitle_job(manager, path, track_id),
+        Err(_) => Ok(()),
     }
-    Ok(())
 }
 
 /// The analysed tracks of the listed file `path`, and the copy and character set of its added
