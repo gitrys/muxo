@@ -957,6 +957,7 @@ export default function App() {
               onOpenGroup={showGroup}
               onAddSubtitles={fileMenuActions.addSubtitlesToSeason}
               onSearchOnline={fileMenuActions.searchSeasonOnline}
+              fileMenu={{ actions: fileMenuActions, asks: confirmRemoval }}
               onQuickEdit={(paths) => void remux.quickEdit(paths)}
               bulk={bulkEdit}
               onBulkChange={setBulkEdit}

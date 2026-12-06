@@ -4,6 +4,7 @@ import {
   ChevronsUpDown,
   FilePen,
   FolderOpen,
+  Ellipsis,
   Globe,
   RefreshCw,
   RotateCcw,
@@ -14,10 +15,13 @@ import {
 import type { LibraryFile_Serialize } from "@/bindings";
 import type { Work } from "@/lib/work";
 import { Button } from "@/components/ui/button";
-import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
+import { ContextMenuContent } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ContextMenuEntries, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { afterMenuCloses, countSuffix, fileMenu, removeFilesQuestion } from "@/lib/file-menu";
 import { NameList } from "@/components/name-list";
+import { cn } from "@/lib/utils";
 
 /** How many file names the Edit-in-place question lists before "and N more". */
 const MAX_NAMES = 8;
@@ -54,20 +58,7 @@ export type SeriesTreeActions = {
   collapse: () => void;
 };
 
-/**
- * The entries of the right-click menu for `files` (D52), as in the old app (`queue-row-menu.tsx`):
- * for one file adding a subtitle and showing it in its folder, then for all of them the original
- * language, taking back the changes, remux, edit in place, re-analyse and removing from the list.
- * An entry acts on the files it can (the count says how many) and is off when none can.
- */
-export function FileListMenu({
-  files,
-  work,
-  actions,
-  season = null,
-  tree = null,
-  asks,
-}: {
+export type FileMenuInput = {
   files: LibraryFile_Serialize[];
   work: Work;
   actions: FileMenuActions;
@@ -77,95 +68,144 @@ export function FileListMenu({
   season?: string | null;
   /** Opened on a series or season heading. */
   tree?: SeriesTreeActions | null;
-}) {
+};
+
+/**
+ * The entries of the file menu for `files` (D52), as in the old app (`queue-row-menu.tsx`): for
+ * one file adding a subtitle and showing it in its folder, then for all of them the original
+ * language, taking back the changes, remux, edit in place, re-analyse and removing from the list.
+ * An entry acts on the files it can (the count says how many) and is off when none can. Written
+ * once as data (D94), so the right-click and the "⋯" of a heading show the same (UI audit P10).
+ */
+export function fileMenuEntries({ files, work, actions, asks, season = null, tree = null }: FileMenuInput): MenuEntry[] {
   const menu = fileMenu(files, work);
   const paths = files.map((f) => f.path);
   const single = menu.single;
+  // A dialog waits until the menu is gone, or Radix's page lock can stay behind.
+  const afterMenu = (open: () => void) => () => void afterMenuCloses().then(open);
+  const entries: MenuEntry[] = [];
+  if (tree !== null) {
+    entries.push(
+      { kind: "item", key: "expand", label: "Expand all", icon: ChevronsUpDown, disabled: !tree.canExpand, onSelect: tree.expand },
+      { kind: "item", key: "collapse", label: "Collapse all", icon: ChevronsDownUp, disabled: !tree.canCollapse, onSelect: tree.collapse },
+      { kind: "separator", key: "tree-line" },
+    );
+  }
+  if (season !== null) {
+    entries.push(
+      {
+        kind: "item",
+        key: "season-subtitles",
+        label: "Add subtitles to episodes…",
+        icon: Captions,
+        onSelect: afterMenu(() => actions.addSubtitlesToSeason(season)),
+      },
+      {
+        kind: "item",
+        key: "season-online",
+        label: "Search subtitles online for this season",
+        icon: Search,
+        onSelect: () => actions.searchSeasonOnline(season),
+      },
+      { kind: "separator", key: "season-line" },
+    );
+  }
+  if (single) {
+    entries.push(
+      { kind: "item", key: "subtitle", label: "Add subtitle…", icon: Captions, disabled: !menu.addSubtitle, onSelect: () => actions.addSubtitle(single.path) },
+      { kind: "item", key: "online", label: "Search subtitles online", icon: Search, onSelect: () => actions.searchOnline(single.path) },
+      { kind: "item", key: "reveal", label: "Show in folder", icon: FolderOpen, disabled: !menu.reveal, onSelect: () => actions.reveal(single.path) },
+      { kind: "separator", key: "single-line" },
+    );
+  }
+  entries.push(
+    {
+      kind: "item",
+      key: "language",
+      label: `Original language…${countSuffix(menu.count)}`,
+      icon: Globe,
+      disabled: !menu.originalLanguage,
+      onSelect: afterMenu(() => actions.originalLanguage(paths)),
+    },
+    {
+      kind: "item",
+      key: "revert",
+      label: `Revert all changes${countSuffix(menu.revert.length)}`,
+      icon: RotateCcw,
+      disabled: menu.revert.length === 0,
+      onSelect: () => actions.revert(menu.revert),
+    },
+    { kind: "separator", key: "edit-line" },
+    {
+      kind: "item",
+      key: "remux",
+      label: `Remux${countSuffix(menu.remux.length)}`,
+      icon: Shuffle,
+      disabled: menu.remux.length === 0,
+      onSelect: () => actions.remux(menu.remux),
+    },
+    {
+      kind: "item",
+      key: "quick-edit",
+      label: `Edit in place${countSuffix(menu.quickEdit.length)}`,
+      icon: FilePen,
+      blocked: menu.quickEditWhy,
+      hint: "Write the changed names, languages and flags into the original files (no remux)",
+      onSelect: afterMenu(() => actions.quickEdit(menu.quickEdit)),
+    },
+    {
+      kind: "item",
+      key: "reanalyse",
+      label: `Re-analyse${countSuffix(menu.reanalyze.length)}`,
+      icon: RefreshCw,
+      disabled: menu.reanalyze.length === 0,
+      onSelect: () => actions.reanalyze(menu.reanalyze),
+    },
+    { kind: "separator", key: "remove-line" },
+    {
+      kind: "item",
+      key: "remove",
+      label: `Remove from list${asks ? "…" : ""}${countSuffix(menu.count)}`,
+      icon: Trash2,
+      destructive: true,
+      onSelect: afterMenu(() => actions.remove(paths)),
+    },
+  );
+  return entries;
+}
+
+/** The file menu as a right-click menu (D52). */
+export function FileListMenu(props: FileMenuInput) {
   return (
     <ContextMenuContent className="min-w-60">
-      {tree !== null && (
-        <>
-          <ContextMenuItem disabled={!tree.canExpand} onSelect={tree.expand}>
-            <ChevronsUpDown aria-hidden />
-            Expand all
-          </ContextMenuItem>
-          <ContextMenuItem disabled={!tree.canCollapse} onSelect={tree.collapse}>
-            <ChevronsDownUp aria-hidden />
-            Collapse all
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-        </>
-      )}
-      {season !== null && (
-        <>
-          <ContextMenuItem onSelect={() => void afterMenuCloses().then(() => actions.addSubtitlesToSeason(season))}>
-            <Captions aria-hidden />
-            Add subtitles to episodes…
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => actions.searchSeasonOnline(season)}>
-            <Search aria-hidden />
-            Search subtitles online for this season
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-        </>
-      )}
-      {single && (
-        <>
-          <ContextMenuItem disabled={!menu.addSubtitle} onSelect={() => actions.addSubtitle(single.path)}>
-            <Captions aria-hidden />
-            Add subtitle…
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => actions.searchOnline(single.path)}>
-            <Search aria-hidden />
-            Search subtitles online
-          </ContextMenuItem>
-          <ContextMenuItem disabled={!menu.reveal} onSelect={() => actions.reveal(single.path)}>
-            <FolderOpen aria-hidden />
-            Show in folder
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-        </>
-      )}
-      {/* A dialog waits until the menu is gone, or Radix's page lock can stay behind. */}
-      <ContextMenuItem
-        disabled={!menu.originalLanguage}
-        onSelect={() => void afterMenuCloses().then(() => actions.originalLanguage(paths))}
-      >
-        <Globe aria-hidden />
-        Original language…{countSuffix(menu.count)}
-      </ContextMenuItem>
-      <ContextMenuItem disabled={menu.revert.length === 0} onSelect={() => actions.revert(menu.revert)}>
-        <RotateCcw aria-hidden />
-        Revert all changes{countSuffix(menu.revert.length)}
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem disabled={menu.remux.length === 0} onSelect={() => actions.remux(menu.remux)}>
-        <Shuffle aria-hidden />
-        Remux{countSuffix(menu.remux.length)}
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={menu.quickEdit.length === 0}
-        title={menu.quickEditWhy ?? "Write the changed names, languages and flags into the original files (no remux)"}
-        onSelect={() => void afterMenuCloses().then(() => actions.quickEdit(menu.quickEdit))}
-      >
-        <FilePen aria-hidden />
-        Edit in place{countSuffix(menu.quickEdit.length)}
-        {menu.quickEditWhy && <span className="sr-only">: {menu.quickEditWhy}</span>}
-      </ContextMenuItem>
-      <ContextMenuItem disabled={menu.reanalyze.length === 0} onSelect={() => actions.reanalyze(menu.reanalyze)}>
-        <RefreshCw aria-hidden />
-        Re-analyse{countSuffix(menu.reanalyze.length)}
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem
-        className="text-destructive focus:text-destructive"
-        onSelect={() => void afterMenuCloses().then(() => actions.remove(paths))}
-      >
-        <Trash2 aria-hidden />
-        Remove from list{asks ? "…" : ""}{countSuffix(menu.count)}
-      </ContextMenuItem>
+      <ContextMenuEntries entries={fileMenuEntries(props)} />
     </ContextMenuContent>
   );
+}
+
+/**
+ * The file menu behind a "⋯" (UI audit P10): a section heading in Main, the head of the season
+ * view. `input` is read only when the menu opens, so a long list does not work out every heading's
+ * entries on each render.
+ */
+export function FileMenuButton({ label, input, className }: { label: string; input: () => FileMenuInput; className?: string }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="ghost" className={cn("h-6 w-6 shrink-0 p-0", className)} aria-label={label} title={label}>
+          <Ellipsis className="size-3.5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-60">
+        <LazyEntries input={input} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Mounted only while the menu is open. */
+function LazyEntries({ input }: { input: () => FileMenuInput }) {
+  return <DropdownMenuEntries entries={fileMenuEntries(input())} />;
 }
 
 /**

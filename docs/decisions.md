@@ -888,6 +888,13 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Begründung:** Dieselben Befehle wie die Knöpfe der Details und der Mehrfachauswahl, nur schneller erreichbar; eine reine Funktion entscheidet, was aktiv ist, damit Menü und Tests übereinstimmen.
 - **Folgen:** Geprüft mit Tests (`file-menu.test.ts`: Ziele, aktive Einträge, gesperrte Datei, Grund für Quick-Edit) und im Browser mit nachgebildetem Backend: Zeile außerhalb der Auswahl, Auswahl von zwei Dateien („(2)“), Staffel mit drei Folgen, Sprachdialog öffnen und schließen ohne zurückbleibende Sperre, Rückfrage vor Edit in place. Shift+F10 ließ sich im Browser-Test nur als `contextmenu`-Ereignis auf der Zeile mit Fokus prüfen; eine echte Taste prüft der manuelle Test.
 
+- **Nachtrag (2026-12-06, UI-Audit P10, D3): Einträge als Daten, „⋯“ an Gruppenköpfen.**
+  - **Eine Liste:** `fileMenuEntries` in `file-list-menu.tsx` liefert die Einträge als `MenuEntry` (D94), mit Einträgen, Reihenfolge, Zählungen und Sperren wie bisher. „Edit in place“ ohne passende Datei ist mit Grund gesperrt (Tooltip), „Remove from list“ rot. `FileListMenu` (Rechtsklick) zeichnet sie nur noch. Neue Einträge (z. B. Audio sync, P4) stehen damit an einer Stelle.
+  - **„⋯“ an den Köpfen in Main:** Movies, Serie und Staffel tragen rechts neben der Zahl ein „⋯“ (`FileMenuButton`) mit demselben Menü wie der Rechtsklick auf den Kopf: auf die gezeigten Dateien, mit „Expand/Collapse all“ und den Staffeleinträgen. Wie der Stift der Spurtabelle (D39) ist es nur beim Darüberfahren, bei Fokus und offen sichtbar und hält seinen Platz. Die Einträge entstehen erst beim Öffnen.
+  - **„⋯“ im Kopf der Staffelansicht** (D126), rechts neben Episodes/Bulk edit: dasselbe Menü für alle Folgen der gezeigten Staffel bzw. Serie, ohne „Expand/Collapse all“ (die Ansicht hat eigene Knöpfe für die Folgen). Die Knöpfe „Edit in place“, „Add subtitles…“ und „Search online“ bleiben.
+  - Ein Klick im Menü eines Kopfes gilt in der Dateiliste nicht als Klick ins Leere (React lässt ihn durch das Portal bis zur Liste steigen), die Mehrfachauswahl bleibt.
+  - Tests: `file-list-menu.test.ts` (Reihenfolge für eine Datei und für einen Kopf, Zählungen, Sperren, Grund bei „Edit in place“). Aussehen und Bedienung: `docs/e2e-pending.md`.
+
 ## D53 – Größe und Änderungsübersicht in der Dateiliste
 
 *2026-11-24*

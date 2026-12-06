@@ -4,6 +4,7 @@ import type { LibraryFile_Serialize, TrackEdit_Deserialize } from "@/bindings";
 import { BulkEditor, type AddedSubtitles } from "@/components/bulk-editor";
 import { FileDetails, type FileDetailsProps } from "@/components/file-details";
 import { FileLine } from "@/components/file-list";
+import { FileMenuButton, type FileMenuActions } from "@/components/file-list-menu";
 import {
   OriginalLanguageChip,
   OriginalLanguageDialog,
@@ -50,6 +51,7 @@ export function GroupView({
   added,
   reveal = null,
   onRevealed,
+  fileMenu,
 }: {
   group: ShownGroup;
   work: Work;
@@ -75,6 +77,8 @@ export function GroupView({
    * starts open, so the view is mounted anew for it. */
   reveal?: { path: string; track: TrackReveal } | null;
   onRevealed?: () => void;
+  /** The file menu of Main for all its episodes behind a "⋯" (UI audit P10); `asks`: removing asks first (D118). */
+  fileMenu?: { actions: FileMenuActions; asks: boolean };
 }) {
   const files = groupFilesOf(group);
   const shown = reveal?.path ?? null;
@@ -171,6 +175,21 @@ export function GroupView({
                 );
               })}
             </div>
+            {fileMenu !== undefined && (
+              // The same entries as a right-click on its heading in the list, for all its episodes; its
+              // own buttons above expand and collapse the episodes, so no "Expand all" here.
+              <FileMenuButton
+                label={`More for ${group.kind === "season" ? `${group.series.name}, ${seasonLabel(group.season.season)}` : group.series.name}`}
+                className="h-8 w-8"
+                input={() => ({
+                  files,
+                  work,
+                  actions: fileMenu.actions,
+                  asks: fileMenu.asks,
+                  season: group.kind === "season" ? group.season.id : null,
+                })}
+              />
+            )}
           </div>
         </div>
         {first !== undefined && (

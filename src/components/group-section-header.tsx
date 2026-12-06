@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { DROP_FRAME } from "@/lib/drop-plan";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,7 @@ export function SectionHeader({
   level = 1,
   dropRef,
   framed = false,
+  menu,
 }: {
   /** Which files a right-click on it acts on (D52). */
   group: string;
@@ -38,13 +40,21 @@ export function SectionHeader({
   dropRef?: (el: Element | null) => void;
   /** A drop would land here. */
   framed?: boolean;
+  /** A "⋯" with the menu of the section (UI audit P10), shown while the pointer or the focus is
+   * on the heading and while it is open; its place is kept, so nothing moves. */
+  menu?: ReactNode;
 }) {
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const text =
     level === 1 ? "text-xs font-bold tracking-wide text-foreground uppercase" : "text-xs font-semibold text-muted-foreground";
   const focus = "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
+  const menuSlot = menu !== undefined && (
+    <span className="flex shrink-0 opacity-0 group-hover/section:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100">
+      {menu}
+    </span>
+  );
   if (onSelect === undefined) {
-    return (
+    const toggle = (
       <button
         type="button"
         ref={dropRef}
@@ -53,7 +63,7 @@ export function SectionHeader({
         aria-expanded={expanded}
         className={cn(
           framed && DROP_FRAME,
-          "flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-accent",
+          "flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-accent",
           focus,
           level === 1 ? "pl-1" : "pl-4",
           text,
@@ -64,13 +74,21 @@ export function SectionHeader({
         <span className="ml-auto font-normal text-muted-foreground tabular-nums">{count}</span>
       </button>
     );
+    return menu === undefined ? (
+      toggle
+    ) : (
+      <div data-group={group} className="group/section flex w-full min-w-0 items-center">
+        {toggle}
+        {menuSlot}
+      </div>
+    );
   }
   return (
     <div
       ref={dropRef}
       data-group={group}
       className={cn(
-        "flex w-full items-center rounded-md border border-transparent",
+        "group/section flex w-full items-center rounded-md border border-transparent",
         level === 1 ? "pl-0.5" : "pl-3.5",
         selected && "border-primary/50 bg-primary/10",
         framed && DROP_FRAME,
@@ -101,6 +119,7 @@ export function SectionHeader({
         <span className="truncate">{label}</span>
         <span className="ml-auto font-normal text-muted-foreground tabular-nums">{count}</span>
       </button>
+      {menuSlot}
     </div>
   );
 }

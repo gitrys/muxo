@@ -11,7 +11,13 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { FileStatus_Serialize, FileWork_Serialize, LibraryFile_Serialize } from "@/bindings";
-import { FileListMenu, type FileMenuActions, type SeriesTreeActions } from "@/components/file-list-menu";
+import {
+  FileListMenu,
+  FileMenuButton,
+  type FileMenuActions,
+  type FileMenuInput,
+  type SeriesTreeActions,
+} from "@/components/file-list-menu";
 import { SectionHeader } from "@/components/group-section-header";
 import { RemuxStateLine } from "@/components/remux-status";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -274,16 +280,36 @@ export function FileList({
     event.preventDefault();
   }
   const menuFiles = menuPaths === null ? [] : files.filter((f) => menuPaths.includes(f.path));
-  const menuShow = menuGroup === null ? undefined : seriesOf(groups, menuGroup);
-  const menuTree: SeriesTreeActions | null =
-    menuShow === undefined
+  /** "Expand all" / "Collapse all" for the series of a heading; null for the movies. */
+  function treeFor(group: string | null): SeriesTreeActions | null {
+    const show = group === null ? undefined : seriesOf(groups, group);
+    return show === undefined
       ? null
       : {
-          canExpand: collapsed.has(menuShow.id) || menuShow.seasons.some((season) => collapsed.has(season.id)),
-          canCollapse: collapsed.has(menuShow.id) || menuShow.seasons.some((season) => !collapsed.has(season.id)),
-          expand: () => setCollapsed((prev) => expandSeries(prev, menuShow)),
-          collapse: () => setCollapsed((prev) => collapseSeasons(prev, menuShow)),
+          canExpand: collapsed.has(show.id) || show.seasons.some((season) => collapsed.has(season.id)),
+          canCollapse: collapsed.has(show.id) || show.seasons.some((season) => !collapsed.has(season.id)),
+          expand: () => setCollapsed((prev) => expandSeries(prev, show)),
+          collapse: () => setCollapsed((prev) => collapseSeasons(prev, show)),
         };
+  }
+  const menuTree = treeFor(menuGroup);
+  /** The "⋯" of a heading (UI audit P10): the same menu as a right-click on it, on its shown files. */
+  const headingMenu = (group: string, label: string) => (
+    <FileMenuButton
+      label={`More for ${label}`}
+      input={(): FileMenuInput => {
+        const paths = new Set(groupPaths.get(group) ?? []);
+        return {
+          files: files.filter((f) => paths.has(f.path)),
+          work,
+          actions: menu,
+          asks: confirmRemoval,
+          season: isSeasonId(group) ? group : null,
+          tree: treeFor(group),
+        };
+      }}
+    />
+  );
 
   // A click on empty space in the list gives it the focus (tabIndex -1, not a Tab stop): there
   // Ctrl+A selects every file shown and Esc clears, as on a row, instead of selecting page text.
@@ -438,8 +464,10 @@ export function FileList({
             tabIndex={-1}
             onKeyDown={onListKeyDown}
             onContextMenu={onContextMenu}
-            // A click on empty space clears the multi-selection like Esc; the open file stays.
+            // A click on empty space clears the multi-selection like Esc; the open file stays. A click
+            // in the menu of a heading's "⋯" bubbles here through its portal: not empty space.
             onClick={(event) => {
+              if (!event.currentTarget.contains(event.target as Node)) return;
               const onControl = (event.target as Element).closest("button, a, input");
               if (!onControl && selection.ids.size > 0) onChange(current, { ids: new Set(), anchor: selection.anchor });
             }}
@@ -469,6 +497,7 @@ export function FileList({
                   count={groups.movies.length}
                   expanded={!collapsed.has(MOVIES_SECTION)}
                   onToggle={() => toggle(MOVIES_SECTION)}
+                  menu={headingMenu(MOVIES_SECTION, "Movies")}
                 />
                 {!collapsed.has(MOVIES_SECTION) && (
                   <ul className="flex flex-col gap-0.5">{groups.movies.map((f) => renderRow(f, false))}</ul>
@@ -486,6 +515,7 @@ export function FileList({
                   onToggle={() => toggle(show.id)}
                   selected={selectedGroup === show.id}
                   onSelect={() => onSelectGroup(show.id)}
+                  menu={headingMenu(show.id, show.name)}
                 />
                 {!collapsed.has(show.id) &&
                   show.seasons.map((season) => (
@@ -502,6 +532,7 @@ export function FileList({
                         // Subtitles dropped here go to its episodes, through a dialog (D60).
                         dropRef={dropZone({ kind: "season", id: season.id })}
                         framed={dropOn === season.id}
+                        menu={headingMenu(season.id, `${show.name}, ${seasonLabel(season.season)}`)}
                       />
                       {!collapsed.has(season.id) && (
                         <ul className="flex flex-col gap-0.5">{season.files.map((f) => renderRow(f, true))}</ul>
