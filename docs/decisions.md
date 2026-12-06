@@ -2702,6 +2702,13 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `core/tests/settings.rs` (`collapsed_groups_are_tidied_and_survive_a_restart`), `file-groups.test.ts` (`keptCollapsed`: behält vorhandene und `movies`, entfernt verschwundene, behält per Suche oder Filter ausgeblendete). Neustart in der App: e2e-Eintrag.
 
 ---
+- **Nachtrag 2026-12-06 (Online subtitles gruppiert, UI-Audit P5 und P6, B1 und B5):** Die Liste im Online-Reiter war flach; bei zwei Serien mit je drei Staffeln standen 60 Zeilen ohne Ordnung untereinander. Jetzt:
+  - **Gemeinsamer Kopf:** `SectionHeader` steht in `src/components/group-section-header.tsx`; Main und Online nutzen ihn. In Main unverändert.
+  - **Klappzustand je Liste:** `GroupList` (`files`, `onlineSubtitles`) in `core/src/settings.rs`; `collapsed_groups(list)` und `set_collapsed_groups(list, ids)`. Main behält den Schlüssel `collapsed_groups` und damit seinen gespeicherten Zustand; Online hat `collapsed_groups_online`. Getrennt, weil eine Serie in Main zugeklappt sein kann, während man im Online-Reiter für sie sucht (offene Frage 1 im Audit, Empfehlung übernommen). `useCollapsedGroups(list)`.
+  - **Online-Liste:** „Movies“, Serien und Staffeln wie in Main (`groupFiles` über die Dateien aus Main, die das Backend als SubDL-Dateien liefert), dieselben Zeilen wie vorher. Ein Klick auf einen Kopf klappt; Serie oder Staffel lassen sich hier noch nicht wählen (kommt mit P7a). Die Abschnitte erscheinen erst nach dem Lesen des gespeicherten Zustands. „Search subtitles online“ aus Main klappt den Abschnitt der Datei auf (`revealed`, `file-groups.ts`).
+  - **Ladezustand:** Bis die Liste gelesen ist, steht „Loading files…“ statt „No files in the list“.
+  - Keine neuen Tasten (AGENTS §11).
+  - Tests: `each_grouped_list_keeps_its_own_collapsed_sections` (`core/tests/settings.rs`, auch dass Main den alten Schlüssel weiter liest), `revealed` in `file-groups.test.ts`. Das Aussehen steht in `docs/e2e-pending.md`.
 
 ## D161 – Remux in einen Ausgabeordner auf einem Server, der aus ist: gar nicht starten, sofort abbrechen
 

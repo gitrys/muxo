@@ -61,6 +61,7 @@ const SUBTITLE_TOOLS: &str = "subtitle_tools";
 const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 const COLLAPSED_GROUPS: &str = "collapsed_groups";
+const COLLAPSED_GROUPS_ONLINE: &str = "collapsed_groups_online";
 const FILE_NAMING: &str = "file_naming";
 const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
@@ -85,6 +86,27 @@ pub enum MpvPlacement {
     RightOfMuxo,
     LeftOfMuxo,
     System,
+}
+
+/// A list grouped by movies, series and seasons whose collapsed sections are kept (D160): each
+/// has its own, so collapsing a series in one leaves it open in the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupList {
+    /// The file list of Main.
+    Files,
+    /// The list of files on the Online subtitles tab.
+    OnlineSubtitles,
+}
+
+impl GroupList {
+    fn key(self) -> &'static str {
+        match self {
+            // The key from before there were several lists, so Main keeps its state.
+            GroupList::Files => COLLAPSED_GROUPS,
+            GroupList::OnlineSubtitles => COLLAPSED_GROUPS_ONLINE,
+        }
+    }
 }
 
 /// The mode of "Manual sync" (D104, D105): every line by the same time, or two scenes.
@@ -514,6 +536,8 @@ pub struct Settings {
     /// The sections of the file list that are collapsed, by id (`movies`, `series:…`,
     /// `season:…:N`, D160).
     collapsed_groups: Vec<String>,
+    /// The same for the list of the Online subtitles tab (D160 addendum).
+    collapsed_groups_online: Vec<String>,
     /// How remuxed files are named (D127).
     file_naming: FileNaming,
     /// The PC stays awake while jobs run (D133); on unless switched off.
@@ -583,6 +607,9 @@ impl Settings {
         );
         let collapsed_groups =
             checked_group_ids(read::<Vec<String>>(&db, COLLAPSED_GROUPS)?.unwrap_or_default());
+        let collapsed_groups_online = checked_group_ids(
+            read::<Vec<String>>(&db, COLLAPSED_GROUPS_ONLINE)?.unwrap_or_default(),
+        );
         let file_naming = read::<FileNaming>(&db, FILE_NAMING)?
             .map(FileNaming::checked_on_load)
             .unwrap_or_default();
@@ -616,6 +643,7 @@ impl Settings {
             log_auto_refresh,
             collapsed_profiles,
             collapsed_groups,
+            collapsed_groups_online,
             file_naming,
             keep_awake,
             after_jobs,
@@ -969,17 +997,27 @@ impl Settings {
         Ok(names)
     }
 
-    /// The collapsed sections of the file list, by id (D160).
-    pub fn collapsed_groups(&self) -> &[String] {
-        &self.collapsed_groups
+    /// The collapsed sections of `list`, by id (D160).
+    pub fn collapsed_groups(&self, list: GroupList) -> &[String] {
+        match list {
+            GroupList::Files => &self.collapsed_groups,
+            GroupList::OnlineSubtitles => &self.collapsed_groups_online,
+        }
     }
 
     /// Saves them as kept: trimmed, without empty ids and doubles. Which ids still name a section
     /// only the window knows; it sends only those (D160).
-    pub fn set_collapsed_groups(&mut self, ids: Vec<String>) -> Result<Vec<String>, AppError> {
+    pub fn set_collapsed_groups(
+        &mut self,
+        list: GroupList,
+        ids: Vec<String>,
+    ) -> Result<Vec<String>, AppError> {
         let ids = checked_group_ids(ids);
-        self.write(COLLAPSED_GROUPS, &ids)?;
-        self.collapsed_groups = ids.clone();
+        self.write(list.key(), &ids)?;
+        match list {
+            GroupList::Files => self.collapsed_groups = ids.clone(),
+            GroupList::OnlineSubtitles => self.collapsed_groups_online = ids.clone(),
+        }
         Ok(ids)
     }
 

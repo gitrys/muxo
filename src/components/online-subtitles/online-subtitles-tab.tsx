@@ -13,8 +13,10 @@ import {
   type TakeMode,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
+import { SectionHeader } from "@/components/group-section-header";
 import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
+import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads } from "@/hooks/use-subdl-downloads";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { messageOf, unwrap } from "@/lib/backend";
@@ -36,6 +38,7 @@ import {
   type SearchForm,
 } from "@/lib/subdl";
 import { blockedProps } from "@/lib/blocked";
+import { MOVIES_SECTION, groupFiles, revealed, seasonLabel, type FileGroups } from "@/lib/file-groups";
 import { cn } from "@/lib/utils";
 import { SubtitleDetails } from "./subtitle-details";
 import { SubtitleDownload } from "./subtitle-download";
@@ -87,6 +90,12 @@ function languagesOfAll(files: readonly SubdlFile[]): Language[] {
   return codes.map((code) => ({ code, on: true }));
 }
 
+/** The listed files the backend gave, grouped like Main's file list (D160 addendum). */
+function listedGroups(files: readonly LibraryFile_Serialize[], listed: readonly SubdlFile[]): FileGroups {
+  const paths = new Set(listed.map((f) => f.path));
+  return groupFiles(files.filter((f) => paths.has(f.path)));
+}
+
 const FILTERS: { id: ResultFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "fits", label: "Fits your file" },
@@ -100,7 +109,8 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
  * the rules want but they lack; in the middle the search and the results as a table by language
  * (D73); right (below on narrow windows) the chosen result and its download (D72).
  *
- * `files` only tells when the list changed; what the tab shows of a file comes from the backend.
+ * `files` tells when the list changed and how it is grouped (movies, series, seasons, as in Main);
+ * what the tab shows of a file comes from the backend.
  * `request`: "Search subtitles online" from the file list, for that file.
  */
 export function OnlineSubtitlesTab({
@@ -120,7 +130,15 @@ export function OnlineSubtitlesTab({
   const key = useSubdlKey(active);
   const hasKey = key.status !== null && key.status.state !== "none";
   const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
+  /** False until the list was read once (or could not be): until then it says "Loading". */
+  const [filesRead, setFilesRead] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
+  // Its own collapsed sections, kept across starts and apart from Main's (D160 addendum).
+  const collapse = useCollapsedGroups("onlineSubtitles");
+  const latestCollapse = useRef(collapse);
+  useEffect(() => {
+    latestCollapse.current = collapse;
+  });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [form, setForm] = useState<SearchForm>(EMPTY_FORM);
   const [languages, setLanguages] = useState<Language[] | null>(null);
@@ -192,19 +210,38 @@ export function OnlineSubtitlesTab({
       .then((list) => {
         if (!current) return;
         setSubdlFiles(list);
+        setFilesRead(true);
         setFilesError(null);
         if (request !== null && handled.current !== request.seq) {
           handled.current = request.seq;
           const file = list.find((f) => f.path === request.path);
-          if (file) pickFile(file);
+          if (file) {
+            pickFile(file);
+            // The file asked for is in sight, also in a collapsed series or season.
+            const { collapsed, set, ready } = latestCollapse.current;
+            const all = listedGroups(files, list);
+            const next = revealed(collapsed, all, file.path);
+            if (ready && next !== collapsed) set(next, all);
+          }
         }
       })
-      .catch((e: unknown) => current && setFilesError(messageOf(e)));
+      .catch((e: unknown) => {
+        if (!current) return;
+        setFilesRead(true);
+        setFilesError(messageOf(e));
+      });
     return () => {
       current = false;
     };
   }, [active, files, request, pickFile]);
 
+  const groups = useMemo(() => listedGroups(files, subdlFiles), [files, subdlFiles]);
+  const byPath = useMemo(() => new Map(subdlFiles.map((f) => [f.path, f])), [subdlFiles]);
+  const toggle = (id: string) => {
+    const next = new Set(collapse.collapsed);
+    if (!next.delete(id)) next.add(id);
+    collapse.set(next, groups);
+  };
   const selectedFile = subdlFiles.find((f) => f.path === selectedPath) ?? null;
   const shownLanguages = languages ?? languagesOfAll(subdlFiles);
   const chosen = shownLanguages.filter((l) => l.on).map((l) => l.code);
@@ -268,6 +305,52 @@ export function OnlineSubtitlesTab({
   const tmdbLabel = selectedFile && form.text === selectedFile.searchText ? selectedFile.tmdbLabel : null;
   const blocked = !hasKey ? "Add your SubDL API key in Settings first" : query === null ? "Enter a title to search for" : undefined;
 
+  /** The rows of a section, in its order; a file the backend did not give is left out. */
+  const fileRows = (sectionFiles: readonly LibraryFile_Serialize[]) => (
+    <ul className="flex flex-col gap-0.5">
+      {sectionFiles.map((listed) => {
+        const file = byPath.get(listed.path);
+        if (file === undefined) return null;
+        const selected = file.path === selectedPath;
+        const missing = missingLabel(file.missing);
+        return (
+          <li key={file.path}>
+            <button
+              type="button"
+              onClick={() => pickFile(file)}
+              aria-current={selected ? "true" : undefined}
+              title={file.path}
+              className={cn(
+                "flex w-full flex-col gap-0.5 rounded-md border border-transparent px-2.5 py-1.5 text-left transition-colors",
+                "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                selected && "border-primary/50 bg-primary/10 hover:bg-primary/15",
+              )}
+            >
+              <span className="truncate text-sm font-semibold">{file.name}</span>
+              {/* Label and languages share one line; what does not fit wraps instead of being cut. */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                <span className="max-w-full truncate text-xs text-muted-foreground">{file.label}</span>
+                {file.subtitleLanguages.map((l) => (
+                  <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
+                    <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
+                  </span>
+                ))}
+                {missing && (
+                  <span
+                    className="rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
+                    title={missingTitle(file.missing)}
+                  >
+                    {missing}
+                  </span>
+                )}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-1", !active && "hidden")}>
       <aside className="flex w-72 shrink-0 flex-col border-r" aria-label="Files to search for">
@@ -278,9 +361,11 @@ export function OnlineSubtitlesTab({
             {back !== null && <BackButton back={back} />}
           </div>
           <p className="text-xs text-muted-foreground">
-            {subdlFiles.length === 0
-              ? "No files in the list"
-              : `${subdlFiles.length} file${subdlFiles.length === 1 ? "" : "s"} · choose one to search`}
+            {!filesRead
+              ? "Loading files…"
+              : subdlFiles.length === 0
+                ? "No files in the list"
+                : `${subdlFiles.length} file${subdlFiles.length === 1 ? "" : "s"} · choose one to search`}
           </p>
         </div>
         {filesError && (
@@ -289,51 +374,61 @@ export function OnlineSubtitlesTab({
             {filesError}
           </p>
         )}
-        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5 scrollbar-gutter-stable">
-          {subdlFiles.length === 0 && (
-            <li className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 scrollbar-gutter-stable">
+          {!filesRead ? (
+            <p className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              Loading files…
+            </p>
+          ) : subdlFiles.length === 0 ? (
+            <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
               Add files in Main, or search by title.
-            </li>
+            </p>
+          ) : (
+            // The sections wait for the saved collapsed state, so they do not open and shut (D160).
+            collapse.ready && (
+              <>
+                {groups.movies.length > 0 && (
+                  <section aria-label="Movies" className="mb-2">
+                    <SectionHeader
+                      group={MOVIES_SECTION}
+                      label="Movies"
+                      count={groups.movies.length}
+                      expanded={!collapse.collapsed.has(MOVIES_SECTION)}
+                      onToggle={() => toggle(MOVIES_SECTION)}
+                    />
+                    {!collapse.collapsed.has(MOVIES_SECTION) && fileRows(groups.movies)}
+                  </section>
+                )}
+                {groups.series.map((show) => (
+                  <section key={show.id} aria-label={show.name} className="mb-2">
+                    <SectionHeader
+                      group={show.id}
+                      label={show.name}
+                      count={show.count}
+                      expanded={!collapse.collapsed.has(show.id)}
+                      onToggle={() => toggle(show.id)}
+                    />
+                    {!collapse.collapsed.has(show.id) &&
+                      show.seasons.map((season) => (
+                        <div key={season.id} role="group" aria-label={`${show.name}, ${seasonLabel(season.season)}`}>
+                          <SectionHeader
+                            group={season.id}
+                            label={seasonLabel(season.season)}
+                            count={season.files.length}
+                            expanded={!collapse.collapsed.has(season.id)}
+                            onToggle={() => toggle(season.id)}
+                            level={2}
+                          />
+                          {!collapse.collapsed.has(season.id) && fileRows(season.files)}
+                        </div>
+                      ))}
+                  </section>
+                ))}
+              </>
+            )
           )}
-          {subdlFiles.map((file) => {
-            const selected = file.path === selectedPath;
-            const missing = missingLabel(file.missing);
-            return (
-              <li key={file.path}>
-                <button
-                  type="button"
-                  onClick={() => pickFile(file)}
-                  aria-current={selected ? "true" : undefined}
-                  title={file.path}
-                  className={cn(
-                    "flex w-full flex-col gap-0.5 rounded-md border border-transparent px-2.5 py-1.5 text-left transition-colors",
-                    "hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-                    selected && "border-primary/50 bg-primary/10 hover:bg-primary/15",
-                  )}
-                >
-                  <span className="truncate text-sm font-semibold">{file.name}</span>
-                  {/* Label and languages share one line; what does not fit wraps instead of being cut. */}
-                  <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                    <span className="max-w-full truncate text-xs text-muted-foreground">{file.label}</span>
-                    {file.subtitleLanguages.map((l) => (
-                      <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
-                        <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
-                      </span>
-                    ))}
-                    {missing && (
-                      <span
-                        className="rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
-                        title={missingTitle(file.missing)}
-                      >
-                        {missing}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        </div>
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="SubDL search">

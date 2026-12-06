@@ -41,7 +41,7 @@ use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{
-    self, Appearance, AudioSyncLook, MpvPlacement, Settings, SpeechFromOpen, Theme,
+    self, Appearance, AudioSyncLook, GroupList, MpvPlacement, Settings, SpeechFromOpen, Theme,
 };
 use muxo_core::sound::{self, SoundKind, SoundParams, SoundPlayer};
 use muxo_core::speech;
@@ -3762,11 +3762,14 @@ fn set_collapsed_profiles(
     lock_settings(&settings).set_collapsed_profiles(names)
 }
 
-/// The collapsed sections of the file list, by id (D160).
+/// The collapsed sections of `list`, by id (D160).
 #[tauri::command]
 #[specta::specta]
-fn collapsed_groups(settings: State<'_, SharedSettings>) -> Result<Vec<String>, AppError> {
-    Ok(lock_settings(&settings).collapsed_groups().to_vec())
+fn collapsed_groups(
+    settings: State<'_, SharedSettings>,
+    list: GroupList,
+) -> Result<Vec<String>, AppError> {
+    Ok(lock_settings(&settings).collapsed_groups(list).to_vec())
 }
 
 /// Saves them; returns them as kept (trimmed, each once).
@@ -3774,9 +3777,10 @@ fn collapsed_groups(settings: State<'_, SharedSettings>) -> Result<Vec<String>, 
 #[specta::specta]
 fn set_collapsed_groups(
     settings: State<'_, SharedSettings>,
+    list: GroupList,
     ids: Vec<String>,
 ) -> Result<Vec<String>, AppError> {
-    lock_settings(&settings).set_collapsed_groups(ids)
+    lock_settings(&settings).set_collapsed_groups(list, ids)
 }
 
 /// Runs `work` on a background thread: for anything that touches a disk that may hang.

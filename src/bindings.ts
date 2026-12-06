@@ -580,10 +580,10 @@ export const commands = {
 	collapsedProfiles: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_profiles", undefined, options)),
 	/**  Saves them; returns them as kept (trimmed, each once). */
 	setCollapsedProfiles: (names: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_profiles", { names }, options)),
-	/**  The collapsed sections of the file list, by id (D160). */
-	collapsedGroups: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_groups", undefined, options)),
+	/**  The collapsed sections of `list`, by id (D160). */
+	collapsedGroups: (list: GroupList, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("collapsed_groups", { list }, options)),
 	/**  Saves them; returns them as kept (trimmed, each once). */
-	setCollapsedGroups: (ids: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_groups", { ids }, options)),
+	setCollapsedGroups: (list: GroupList, ids: string[], options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("set_collapsed_groups", { list, ids }, options)),
 	/**  Shows a listed file in the system's file manager. */
 	revealFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reveal_file", { path }, options)),
 	/**
@@ -2001,6 +2001,16 @@ export type ForcedByCues_Serialize = {
 	/**  The longest subtitle needs at least this many entries, so short clips prove nothing. */
 	minReference: number,
 };
+
+/**
+ *  A list grouped by movies, series and seasons whose collapsed sections are kept (D160): each
+ *  has its own, so collapsing a series in one leaves it open in the other.
+ */
+export type GroupList = 
+/**  The file list of Main. */
+"files" | 
+/**  The list of files on the Online subtitles tab. */
+"onlineSubtitles";
 
 /**  What is heard. */
 export type Hear = "reference" | "trackToAdd" | "both";

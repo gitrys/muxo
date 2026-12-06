@@ -11,7 +11,7 @@ use std::sync::Arc;
 use muxo_core::audio_play::Hear;
 use muxo_core::db::Db;
 use muxo_core::settings::{
-    AudioSyncLook, ManualSyncMode, MpvPlacement, Settings, SpeechFromOpen, SpeechMode,
+    AudioSyncLook, GroupList, ManualSyncMode, MpvPlacement, Settings, SpeechFromOpen, SpeechMode,
     SubtitleTools, SubtitleToolsTab, WaveFill, WaveShape,
 };
 use muxo_core::tmdb::TmdbLimits;
@@ -524,18 +524,21 @@ fn collapsed_groups_are_tidied_and_survive_a_restart() {
     let dir = TempDir::new("settings-collapsed-groups");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
     assert!(
-        settings.collapsed_groups().is_empty(),
+        settings.collapsed_groups(GroupList::Files).is_empty(),
         "all open until collapsed"
     );
     let ids = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
     let kept = settings
-        .set_collapsed_groups(ids(&[
-            "series:home for christmas",
-            " season:home for christmas:2 ",
-            "",
-            "series:home for christmas",
-            "movies",
-        ]))
+        .set_collapsed_groups(
+            GroupList::Files,
+            ids(&[
+                "series:home for christmas",
+                " season:home for christmas:2 ",
+                "",
+                "series:home for christmas",
+                "movies",
+            ]),
+        )
         .unwrap();
     let expected = ids(&[
         "series:home for christmas",
@@ -545,7 +548,55 @@ fn collapsed_groups_are_tidied_and_survive_a_restart() {
     assert_eq!(kept, expected);
     drop(settings);
     let settings = Settings::load(open(&dir.0)).unwrap();
-    assert_eq!(settings.collapsed_groups(), expected);
+    assert_eq!(settings.collapsed_groups(GroupList::Files), expected);
+}
+
+/// Each grouped list keeps its own collapsed sections (D160 addendum): collapsing a series on the
+/// Online subtitles tab leaves it open in Main, and Main keeps the state it saved before there
+/// were two lists (key `collapsed_groups`).
+#[test]
+fn each_grouped_list_keeps_its_own_collapsed_sections() {
+    let dir = TempDir::new("settings-collapsed-lists");
+    // The table first, then the value as a build before the Online list saved it.
+    drop(Settings::load(open(&dir.0)).unwrap());
+    let db = open(&dir.0);
+    db.write(|c| {
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES ('collapsed_groups', '[\"movies\"]')",
+            [],
+        )
+        .map(|_| ())
+    })
+    .unwrap();
+    let mut settings = Settings::load(db).unwrap();
+    let ids = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        settings.collapsed_groups(GroupList::Files),
+        ids(&["movies"])
+    );
+    assert!(
+        settings
+            .collapsed_groups(GroupList::OnlineSubtitles)
+            .is_empty()
+    );
+
+    settings
+        .set_collapsed_groups(GroupList::OnlineSubtitles, ids(&["series:dark"]))
+        .unwrap();
+    assert_eq!(
+        settings.collapsed_groups(GroupList::Files),
+        ids(&["movies"])
+    );
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        settings.collapsed_groups(GroupList::Files),
+        ids(&["movies"])
+    );
+    assert_eq!(
+        settings.collapsed_groups(GroupList::OnlineSubtitles),
+        ids(&["series:dark"])
+    );
 }
 
 #[test]

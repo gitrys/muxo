@@ -151,6 +151,24 @@ export function keptCollapsed(collapsed: ReadonlySet<string>, all: FileGroups): 
   return [...collapsed].filter((id) => existing.has(id));
 }
 
+/**
+ * `collapsed` with the sections that hold `path` opened, so a file chosen from elsewhere (the
+ * Online subtitles tab opened for a file, D71) is in sight; the same set when they are open.
+ */
+export function revealed(collapsed: ReadonlySet<string>, groups: FileGroups, path: string): ReadonlySet<string> {
+  const holding = groups.movies.some((f) => f.path === path)
+    ? [MOVIES_SECTION]
+    : groups.series.flatMap((show) =>
+        show.seasons
+          .filter((season) => season.files.some((f) => f.path === path))
+          .flatMap((season) => [show.id, season.id]),
+      );
+  if (!holding.some((id) => collapsed.has(id))) return collapsed;
+  const next = new Set(collapsed);
+  for (const id of holding) next.delete(id);
+  return next;
+}
+
 /** The series a section id belongs to: the series itself or the series of a season. */
 export function seriesOf(groups: FileGroups, id: string): SeriesGroup | undefined {
   return groups.series.find((show) => show.id === id || show.seasons.some((season) => season.id === id));

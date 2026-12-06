@@ -7,6 +7,7 @@ import {
   groupFiles,
   keptCollapsed,
   matchesQuery,
+  revealed,
   seasonLabel,
   seriesOf,
   visibleOrder,
@@ -138,6 +139,29 @@ describe("keptCollapsed", () => {
     const collapsed = new Set(["season:show:2", "series:another"]);
     expect(keptCollapsed(collapsed, shown)).toEqual(["series:another"]);
     expect(keptCollapsed(collapsed, all)).toEqual(["season:show:2", "series:another"]);
+  });
+});
+
+describe("revealed", () => {
+  const all = groupFiles([
+    file("Movie.mkv"),
+    episode("Show S01E01.mkv", "Show", 1, 1),
+    episode("Show S02E01.mkv", "Show", 2, 1),
+  ]);
+
+  it("opens the series and season of an episode, and leaves the rest as it is", () => {
+    const collapsed = new Set(["movies", "series:show", "season:show:2", "season:show:1"]);
+    expect([...revealed(collapsed, all, "/media/Show S02E01.mkv")]).toEqual(["movies", "season:show:1"]);
+  });
+
+  it("opens the movies for a movie", () => {
+    expect([...revealed(new Set(["movies", "series:show"]), all, "/media/Movie.mkv")]).toEqual(["series:show"]);
+  });
+
+  it("returns the same set when all is open or the file is not listed", () => {
+    const collapsed = new Set(["season:show:2"]);
+    expect(revealed(collapsed, all, "/media/Show S01E01.mkv")).toBe(collapsed);
+    expect(revealed(collapsed, all, "/media/Gone.mkv")).toBe(collapsed);
   });
 });
 
