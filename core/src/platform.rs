@@ -194,46 +194,47 @@ pub fn make_executable(path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// A program and its arguments as one line to copy into the system's shell (D90): quoted as
-/// Windows programs split their command line, or for a POSIX shell (bash) on Linux.
+/// A program and its arguments as one line to copy into the system's shell (D90): for
+/// PowerShell on Windows (the program after the call operator `&`, so a path in quotes runs),
+/// for a POSIX shell (bash) on Linux. Track and file names come from the files, so nothing in
+/// them may act as shell code (D90 addendum).
 pub fn command_line<S: AsRef<str>>(program: &str, args: &[S]) -> String {
-    let quote = if cfg!(windows) {
-        quote_windows
+    let (quote, start): (fn(&str) -> String, &str) = if cfg!(windows) {
+        (quote_powershell, "& ")
     } else {
-        quote_posix
+        (quote_posix, "")
     };
-    std::iter::once(quote(program))
+    let line = std::iter::once(quote(program))
         .chain(args.iter().map(|arg| quote(arg.as_ref())))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    format!("{start}{line}")
 }
 
-/// One argument as `CommandLineToArgvW` and the C runtime read it back: in double quotes when it
-/// is empty or holds blanks or quotes; a quote is escaped with a backslash, and backslashes
-/// right before a quote (or the closing one) are doubled.
-pub fn quote_windows(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\u{b}', '"']) {
+/// One argument for PowerShell: as it is when it holds only characters PowerShell leaves alone,
+/// else in single quotes, where nothing is expanded; a single quote (PowerShell also takes
+/// U+2018 to U+201B as one) is written twice. An argument starting with `-` stays as it is only
+/// with letters, digits and `-`: PowerShell splits forms like `-o.mkv` for programs.
+pub fn quote_powershell(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || r"_-./\:=+".contains(c);
+    let option = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let as_is = !arg.is_empty()
+        && if arg.starts_with('-') {
+            arg.chars().all(option)
+        } else {
+            arg.chars().all(plain)
+        };
+    if as_is {
         return arg.to_owned();
     }
-    let mut quoted = String::from("\"");
-    let mut backslashes = 0;
+    let mut quoted = String::from("'");
     for c in arg.chars() {
-        match c {
-            '\\' => backslashes += 1,
-            '"' => {
-                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
-                quoted.push('"');
-                backslashes = 0;
-            }
-            _ => {
-                quoted.push_str(&"\\".repeat(backslashes));
-                quoted.push(c);
-                backslashes = 0;
-            }
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(c);
         }
+        quoted.push(c);
     }
-    quoted.push_str(&"\\".repeat(backslashes * 2));
-    quoted.push('"');
+    quoted.push('\'');
     quoted
 }
 
@@ -1821,18 +1822,35 @@ mod tests {
     }
 
     #[test]
-    fn windows_arguments_are_quoted_as_programs_read_them_back() {
-        assert_eq!(quote_windows("--gui-mode"), "--gui-mode");
-        assert_eq!(quote_windows(r"C:\Films\a.mkv"), r"C:\Films\a.mkv");
+    fn powershell_arguments_are_quoted_so_nothing_in_them_runs() {
+        assert_eq!(quote_powershell("--gui-mode"), "--gui-mode");
+        assert_eq!(quote_powershell("0:ger"), "0:ger");
+        assert_eq!(quote_powershell(r"C:\Films\a.mkv"), r"C:\Films\a.mkv");
         assert_eq!(
-            quote_windows(r"C:\My Films\a.mkv"),
-            r#""C:\My Films\a.mkv""#
+            quote_powershell(r"C:\My Films\a.mkv"),
+            r"'C:\My Films\a.mkv'"
         );
-        assert_eq!(quote_windows(""), r#""""#);
-        assert_eq!(quote_windows(r#"2:say "hi""#), r#""2:say \"hi\"""#);
-        // Backslashes before a quote and before the closing quote are doubled.
-        assert_eq!(quote_windows(r#"a\"b"#), r#""a\\\"b""#);
-        assert_eq!(quote_windows(r"C:\My Folder\"), r#""C:\My Folder\\""#);
+        assert_eq!(quote_powershell(""), "''");
+        // A track name from a file must not end the quotes or start a command (D90 addendum).
+        assert_eq!(
+            quote_powershell(r#"2:Commentary" ; Start-Process calc #"#),
+            r#"'2:Commentary" ; Start-Process calc #'"#
+        );
+        assert_eq!(
+            quote_powershell("Film $(Start-Process calc).mkv"),
+            "'Film $(Start-Process calc).mkv'"
+        );
+        assert_eq!(quote_powershell("a`b"), "'a`b'");
+        assert_eq!(quote_powershell("a;b"), "'a;b'");
+        // Single quotes, also the typographic ones PowerShell reads as such, are doubled.
+        assert_eq!(quote_powershell("2:Director's cut"), "'2:Director''s cut'");
+        assert_eq!(
+            quote_powershell("2:Director\u{2019}s cut"),
+            "'2:Director\u{2019}\u{2019}s cut'"
+        );
+        // PowerShell would split these for a program.
+        assert_eq!(quote_powershell("-o.mkv"), "'-o.mkv'");
+        assert_eq!(quote_powershell("-a:b"), "'-a:b'");
     }
 
     #[test]
@@ -1852,9 +1870,20 @@ mod tests {
     fn a_command_line_quotes_program_and_arguments_for_the_system() {
         let line = command_line("mkvmerge", &["-o", "a b.mkv"]);
         let expected = if cfg!(windows) {
-            r#"mkvmerge -o "a b.mkv""#
+            "& mkvmerge -o 'a b.mkv'"
         } else {
             "mkvmerge -o 'a b.mkv'"
+        };
+        assert_eq!(line, expected);
+        // A program in a folder with blanks runs through the call operator.
+        let line = command_line(
+            r"C:\Program Files\MKVToolNix\mkvmerge.exe",
+            &["-o", "a.mkv"],
+        );
+        let expected = if cfg!(windows) {
+            r"& 'C:\Program Files\MKVToolNix\mkvmerge.exe' -o a.mkv"
+        } else {
+            r"'C:\Program Files\MKVToolNix\mkvmerge.exe' -o a.mkv"
         };
         assert_eq!(line, expected);
     }

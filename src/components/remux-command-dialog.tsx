@@ -56,7 +56,8 @@ export function RemuxCommandDialog({ path, name, onClose }: { path: string; name
             <p className="text-xs text-muted-foreground">
               Writes <span className="select-text break-all text-foreground">{command.output}</span>. The remux itself writes
               a “.partial.mkv” in the same folder first and gives it this name when mkvmerge has finished. Quoted for the
-              system’s shell (PowerShell on Windows, bash on Linux); in cmd.exe a “%” in a track name can act differently.
+              system’s shell (PowerShell on Windows, bash on Linux); the line does not work in cmd.exe, and a “"” in a track
+              name needs PowerShell 7.
             </p>
           </>
         )}
