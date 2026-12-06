@@ -7,8 +7,32 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.6.0] – 2026-12-06
+
 ### Added
 
+- **Audio sync tab:** line up an audio track from another release of the same film or episode
+  and add it to your file. Muxo measures the offset, says when the other release runs at another
+  speed or does not match, shows both tracks as waveforms with the offset over time and where
+  someone speaks (from the subtitles), and lets you correct it with the mouse, the keys or by hand.
+  Listen to the reference, the other track or both at once; the sound is prepared while measuring.
+  The new track goes into a new file or replaces the source (the original goes to the Recycle Bin).
+- **Audio sync for whole seasons:** with several files on each side Muxo pairs the episodes by
+  season and episode, measures them all, ticks the ones it is sure about and adds the tracks with
+  "Add tracks to N files". Choose the tracks to measure and to add for all episodes, and change them
+  for a single episode; measure with one track (German against German) and add another of the same
+  file (Norwegian).
+- **Compare two subtitle tracks:** "Compare cues…" in the menu of a subtitle track shows its cues
+  beside those of another track, lined up by time, to see which of two similar tracks is better.
+- **Frame rate of video tracks** in the track table and the bulk editor ("H.265 · 23.976 fps").
+- **Bulk editor:** set the language of a row in every episode, switch Enabled on or off, and add a
+  subtitle row as a track without hearing-impaired text in all episodes (right-click or "⋯"). A
+  series or season opens in the bulk editor, with a visible switch to the episode list.
+- **Same language:** Settings › Language correction › Same language lists codes that count as one
+  language, for example `nb` and `nn` as Norwegian (`no`), so such tracks count as the original
+  language TMDB names.
+- **Conditions on profile slots:** a slot can apply only if the file keeps no track in the
+  languages you name, for example English only if there is no German.
 - **Expand all and Collapse all in the list:** right-click a series or season heading to open the
   series with all its seasons, or to close its seasons so only they show.
 - **Switch off tracks no slot takes:** Settings › Rules › Profiles › Tracks no slot takes now offers
@@ -19,9 +43,43 @@ new features, a new patch version (0.1.1) only fixes.
   never the default slot. A slot with conditions can remove its tracks or switch them off when a
   condition is met ("If one is kept: Remove | Disable"). A switched-off slot shows pale in the
   editor and as "(off)" in the line of a folded profile.
+- **"Forced by cue count" has a switch:** turning it off keeps the share you set.
+- **Keep Muxo on top:** the pin in the header keeps Muxo's window above other windows, also after a
+  restart.
+- **Put a server to sleep after the jobs:** the "Then: …" menu beside the remux button can put a
+  server from Settings › Servers to sleep when all jobs are done, before the PC action. Keep-on
+  times per server (for example Monday 02:00–06:00 for a backup) keep it on.
+- **The file list remembers** which series and seasons are collapsed, across restarts.
+- **Job bar on every working tab:** Subtitles, Online subtitles and Audio sync show the same bar
+  with the running job and batch as Main, and it lists subtitle processing.
+
+### Changed
+
+- **Words that remove a subtitle:** the "dub keywords" are named for what they do: Settings › Rules
+  › Subtitle removal › Remove by title.
+- **Tracks removed everywhere move down** in the bulk editor, once the pointer leaves the table.
+- **One Muxo per data folder:** starting Muxo a second time on the same data folder only says that
+  it is running. Before, the second one took over the jobs of the first and deleted their partial
+  files.
+- **The suspend question names what writes:** "Suspend" on a server asks first while a remux,
+  Quick-Edit, added audio track or subtitle export waits or runs.
 
 ### Fixed
 
+- **Remux to a server that is off:** a remux to an output folder there fails at once and a cancel
+  ends it at once; before, it sat at 0 % for minutes and the banner counted cancelled files as done.
+- **Saving a subtitle to a sleeping server** no longer freezes the window.
+- **Original language during a remux:** it can no longer be changed while the file waits for or is
+  in a remux, where the file was then marked done without it.
+- **Added subtitles:** two added to a file at the same time both stay, and one being synced or
+  processed can no longer be removed until the job ends.
+- **Refused Cancel or Retry** of a job shows a message where you clicked; the tools panel and the
+  Subtitles tab no longer show each other's errors.
+- **Copied mkvmerge command:** the line from "Show mkvmerge command" is quoted for PowerShell, so a
+  track or file name with `$(…)` or quotes no longer runs as a command when pasted.
+- **Small display faults:** removed rows no longer count as selected in the Subtitles tab, blocked
+  buttons show their reason on hover, and a "Why" row in the track table opens without its text
+  showing through the rows below.
 - **Online subtitles with switched-off tracks:** the SubDL tab no longer counts a subtitle that
   Muxo switches off as present, and no longer looks for the language of a switched-off slot.
 - **Profile slots line up:** in Settings › Rules › Profiles the kind, Enabled, Default and
@@ -188,7 +246,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/gitrys/muxo/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gitrys/muxo/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gitrys/muxo/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/gitrys/muxo/compare/v0.2.0...v0.3.0

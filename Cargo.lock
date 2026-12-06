@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "muxo"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "jiff 1.0.1",
  "log",
@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "muxo-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cpal",
  "flate2",

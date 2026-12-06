@@ -711,7 +711,7 @@ export const events = {
 };
 
 /* Constants */
-export const APP_VERSION = "0.5.0" as const;
+export const APP_VERSION = "0.6.0" as const;
 
 export const EPISODE_PLACEHOLDERS = ["series","series_year","season","episode","source_name"] as const;
 
