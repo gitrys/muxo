@@ -245,6 +245,8 @@ pub struct MergeOutcome {
     pub warnings: Option<String>,
     /// The original, when it could not be moved to the Recycle Bin and stays beside the file.
     pub kept_original: Option<PathBuf>,
+    /// Where the new track went among the reference's tracks ([`new_track_place`]).
+    pub added_at: usize,
 }
 
 /// Puts files into the Recycle Bin; tests pass their own.
@@ -337,6 +339,7 @@ pub fn merge(
             "The written file is not as asked: {problem}. Nothing was changed."
         )));
     }
+    let added_at = new_track_place(&reference_tracks);
 
     match request.target {
         MergeTarget::NewFile => {
@@ -353,6 +356,7 @@ pub fn merge(
                 output: target,
                 warnings,
                 kept_original: None,
+                added_at,
             })
         }
         MergeTarget::ReplaceSource => {
@@ -393,6 +397,7 @@ pub fn merge(
                 output: reference.to_path_buf(),
                 warnings,
                 kept_original,
+                added_at,
             })
         }
     }
@@ -655,13 +660,14 @@ impl JobKind for MergeKind {
                 .file(&params.request.reference)
                 .is_some();
             if listed {
-                // Analysed again, so its tracks and proposal show the new track.
+                // Analysed again, so its tracks and proposal show the new track; the user's
+                // changes move with their tracks (D141 addendum).
                 let tools = AnalysisTools::find(&self.tools);
                 let stamp = FileStamp::of(&reference);
                 let result = analysis::analyze_file(&tools, &reference, None);
                 let snapshot = {
                     let mut library = library::lock(&self.library);
-                    library.set_result(&reference, result, stamp);
+                    library.set_result_after_merge(&reference, result, stamp, outcome.added_at);
                     library.snapshot()
                 };
                 (self.notify)(snapshot);
@@ -1038,6 +1044,7 @@ mod tests {
             output: PathBuf::from("/out/Film.mkv"),
             warnings: None,
             kept_original: None,
+            added_at: 2,
         };
         let expected = format!("Saved as Film.mkv in {}.", Path::new("/out").display());
         assert_eq!(finished_message(MergeTarget::NewFile, &outcome), expected);

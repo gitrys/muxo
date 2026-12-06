@@ -439,6 +439,47 @@ impl FileEdits {
         Ok(copy)
     }
 
+    /// The changes moved onto `tracks`, the file's tracks after an audio track was added at
+    /// `place` among its own (audio merge with "Replace source", D141 addendum): each own track
+    /// takes the ID of the same track in `tracks`, the new one gets no changes. `None` if there
+    /// are no changes or `tracks` are not the old ones with one audio track at `place`; the
+    /// changes are then dropped as for any other change of the tracks. Changes to added subtitle
+    /// files (D34) keep their IDs.
+    pub fn with_track_inserted(&self, place: usize, tracks: &[Track]) -> Option<FileEdits> {
+        if self.is_empty() {
+            return None;
+        }
+        let new = fingerprint(tracks);
+        let (before, rest) = new.split_at_checked(place)?;
+        let (added, after) = rest.split_first()?;
+        if added.kind != TrackKind::Audio || self.fingerprint.len() != before.len() + after.len() {
+            return None;
+        }
+        let same = |was: &TrackPrint, now: &TrackPrint| {
+            was.kind == now.kind
+                && was.codec == now.codec
+                && was.language == now.language
+                && was.language_ietf == now.language_ietf
+        };
+        let mut moved_to = BTreeMap::new();
+        for (was, now) in self.fingerprint.iter().zip(before.iter().chain(after)) {
+            if !same(was, now) {
+                return None;
+            }
+            moved_to.insert(was.id, now.id);
+        }
+        let new_id = |id: &u32| moved_to.get(id).copied().unwrap_or(*id);
+        Some(FileEdits {
+            tracks: self
+                .tracks
+                .iter()
+                .map(|(id, edits)| (new_id(id), edits.clone()))
+                .collect(),
+            order: self.order.iter().map(new_id).collect(),
+            fingerprint: new,
+        })
+    }
+
     /// Drops the changes to tracks `tracks` no longer has (an added subtitle removed since).
     pub fn keep_known(&mut self, tracks: &[Track]) {
         let known = |id: &u32| tracks.iter().any(|t| t.id == *id);
@@ -536,6 +577,93 @@ mod tests {
         // Switching a default off leaves the others alone.
         edits.change(&tracks, 2, TrackChange::Default(Some(false)));
         assert_eq!(edits.track(3).and_then(|t| t.default), Some(true));
+    }
+
+    /// Video 0, audio 1 (eng), audio 2 (ger), subtitles 3 (ger), and an added subtitle 1000.
+    fn merged_reference() -> Vec<Track> {
+        let mut added = track(crate::external::FIRST_ID, TrackKind::Subtitles, "eng");
+        added.external = Some(crate::mkvmerge::ExternalSource {
+            path: "copy.srt".to_owned(),
+            file_name: "film.srt".to_owned(),
+            source_id: 0,
+            charset: None,
+            missing: false,
+        });
+        vec![
+            track(0, TrackKind::Video, "und"),
+            track(1, TrackKind::Audio, "eng"),
+            track(2, TrackKind::Audio, "ger"),
+            track(3, TrackKind::Subtitles, "ger"),
+            added,
+        ]
+    }
+
+    /// `tracks` with a Norwegian audio track at `place` and the IDs mkvmerge then gives.
+    fn with_audio_at(tracks: &[Track], place: usize) -> Vec<Track> {
+        let mut own: Vec<Track> = tracks.iter().filter(|t| t.is_own()).cloned().collect();
+        own.insert(place, track(0, TrackKind::Audio, "nor"));
+        for (id, t) in own.iter_mut().enumerate() {
+            t.id = id as u32;
+        }
+        own
+    }
+
+    #[test]
+    fn changes_follow_their_tracks_when_an_audio_track_is_added() {
+        let before = merged_reference();
+        let mut edits = FileEdits::default();
+        edits.change(&before, 1, TrackChange::Name(Some("English".to_owned())));
+        edits.change(&before, 2, TrackChange::Default(Some(true)));
+        edits.change(&before, 3, TrackChange::Keep(Some(false)));
+        edits.change(&before, 1000, TrackChange::Forced(Some(true)));
+        edits.set_order(&before, TrackKind::Audio, vec![2, 1]);
+
+        // After the last audio track: the subtitle behind it moves from 3 to 4.
+        let after = with_audio_at(&before, 3);
+        let moved = edits.with_track_inserted(3, &after).expect("same tracks");
+        assert!(moved.fits(&after));
+        assert_eq!(
+            moved.track(1).and_then(|t| t.name.as_deref()),
+            Some("English")
+        );
+        assert_eq!(moved.track(2).and_then(|t| t.default), Some(true));
+        assert!(moved.track(3).is_none(), "the new track has no changes");
+        assert_eq!(moved.track(4).and_then(|t| t.keep), Some(false));
+        assert_eq!(moved.track(1000).and_then(|t| t.forced), Some(true));
+        assert_eq!(moved.order(), &[2, 1]);
+        assert_eq!(moved.count(), edits.count());
+
+        // Before the first audio track: every audio and subtitle ID moves.
+        let after = with_audio_at(&before, 1);
+        let moved = edits.with_track_inserted(1, &after).expect("same tracks");
+        assert_eq!(
+            moved.track(2).and_then(|t| t.name.as_deref()),
+            Some("English")
+        );
+        assert_eq!(moved.track(3).and_then(|t| t.default), Some(true));
+        assert_eq!(moved.order(), &[3, 2]);
+    }
+
+    #[test]
+    fn changes_are_not_moved_onto_other_tracks() {
+        let before = merged_reference();
+        let mut edits = FileEdits::default();
+        edits.change(&before, 2, TrackChange::Default(Some(true)));
+        let after = with_audio_at(&before, 3);
+
+        // Not where the track was added, or not an audio track there.
+        assert_eq!(edits.with_track_inserted(2, &after), None);
+        assert_eq!(edits.with_track_inserted(9, &after), None);
+        let mut subtitle_added = after.clone();
+        subtitle_added[3].kind = TrackKind::Subtitles;
+        assert_eq!(edits.with_track_inserted(3, &subtitle_added), None);
+        // Another track changed too, or no track was added.
+        let mut other_language = after.clone();
+        other_language[2].language = Some("fre".to_owned());
+        assert_eq!(edits.with_track_inserted(3, &other_language), None);
+        assert_eq!(edits.with_track_inserted(3, &before), None);
+        // Nothing to move.
+        assert_eq!(FileEdits::default().with_track_inserted(3, &after), None);
     }
 
     #[test]

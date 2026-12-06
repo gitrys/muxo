@@ -758,6 +758,25 @@ impl Library {
         true
     }
 
+    /// [`Library::set_result`] for a file an audio track was added to at `place` among its own
+    /// tracks ("Replace source", D141 addendum): the changes move onto the new track IDs instead
+    /// of being dropped, and are stored with the result.
+    pub fn set_result_after_merge(
+        &mut self,
+        path: &Path,
+        result: Result<Vec<Track>, AppError>,
+        stamp: Option<FileStamp>,
+        place: usize,
+    ) -> bool {
+        let key = path_key(path);
+        if let (Ok(tracks), Some(file)) = (&result, self.files.iter_mut().find(|f| f.path == key))
+            && let Some(moved) = file.edits.with_track_inserted(place, tracks)
+        {
+            file.edits = moved;
+        }
+        self.set_result(path, result, stamp)
+    }
+
     /// Drops the results of the listed files among `paths` and returns those to analyse again, in
     /// list order. Pending files are skipped (they wait already); a file that is gone becomes
     /// `Missing`. Paths that are not listed are ignored. Asks the disk while the list is borrowed:

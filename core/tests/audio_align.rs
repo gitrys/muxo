@@ -8,12 +8,17 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use muxo_core::AppError;
+use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict, TrackAt};
 use muxo_core::audio_merge::{self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder};
+use muxo_core::db::Db;
+use muxo_core::edits::TrackChange;
 use muxo_core::extract::{self, ExtractTools};
+use muxo_core::library::{FileStamp, FileStatus, Library};
 use muxo_core::mkvmerge::{self, TrackKind};
 use muxo_core::speech::{SpeechLane, SpeechSide, SpeechSource};
 use muxo_core::subtitles::{drift, srt};
@@ -614,6 +619,100 @@ fn replacing_the_source_puts_the_original_into_the_recycle_bin() {
     );
     // Only the file and the bin are left.
     assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 2);
+}
+
+/// The proposal for track `id` of the listed `key`: its name, whether the user set it, whether
+/// it is kept and whether the user set that.
+fn proposed(library: &Library, key: &str, id: u32) -> (Option<String>, bool, bool, bool) {
+    let file = library.file(key).unwrap();
+    let FileStatus::Ready { proposal, .. } = &file.status else {
+        panic!("not analysed: {:?}", file.status);
+    };
+    let track = proposal.tracks.iter().find(|t| t.id == id).unwrap();
+    (
+        track.name.value.clone(),
+        track.name.manual,
+        track.keep,
+        track.keep_manual,
+    )
+}
+
+/// D141 addendum: the user's changes to a listed file move with its tracks when "Replace source"
+/// adds an audio track before its subtitles, instead of being dropped.
+#[test]
+fn changes_to_a_replaced_source_stay_on_their_tracks() {
+    let temp = TempDir::new("merge-replace-edits");
+    let film = temp.0.join("Film.mkv");
+    fs::copy(repo_root().join("tests/fixtures/edge/anime-ja.mkv"), &film).unwrap();
+    let key = film.to_string_lossy().into_owned();
+    let locator = locator();
+    let tools = AnalysisTools::find(&locator);
+    let db = Arc::new(Db::open_in(&temp.0.join("data")).unwrap());
+
+    // Listed and analysed: video 0, audio 1 and 2, subtitles 3 to 5.
+    let (mut library, _) = Library::load(db.clone()).unwrap();
+    library.add_pending(vec![film.clone()]);
+    let analysed = analysis::analyze_file(&tools, &film, None);
+    assert!(library.set_result(&film, analysed, FileStamp::of(&film)));
+    let edits = [
+        (2, TrackChange::Name(Some("Commentary".to_owned()))),
+        (3, TrackChange::Name(Some("Signs".to_owned()))),
+        (5, TrackChange::Keep(Some(false))),
+    ];
+    for (id, change) in edits {
+        library.edit_track(&key, id, change).unwrap();
+    }
+
+    let bin = temp.0.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let trash = |path: &Path| -> Result<(), String> {
+        fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+    };
+    let mkvmerge = locator.find(&mkvmerge::TOOL).unwrap();
+    let params = params(
+        request(
+            &fixture("dub-early.ac3"),
+            0,
+            480,
+            &key,
+            MergeTarget::ReplaceSource,
+        ),
+        &temp.0,
+    );
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &trash,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome.added_at, 3);
+    let analysed = analysis::analyze_file(&tools, &film, None);
+    assert!(library.set_result_after_merge(&film, analysed, FileStamp::of(&film), 3));
+    assert_eq!(library.file(&key).unwrap().notice, None, "nothing dropped");
+
+    // As stored: read the list again.
+    drop(library);
+    let (library, _) = Library::load(db).unwrap();
+    // Only what the user set is checked; whether the rules keep a track is theirs.
+    let (name, manual, _, keep_manual) = proposed(&library, &key, 2);
+    assert_eq!(
+        (name.as_deref(), manual, keep_manual),
+        (Some("Commentary"), true, false)
+    );
+    // The new track has none of the changes; the subtitles behind it moved up by one ID.
+    let (_, manual, _, keep_manual) = proposed(&library, &key, 3);
+    assert_eq!((manual, keep_manual), (false, false));
+    let (name, manual, _, keep_manual) = proposed(&library, &key, 4);
+    assert_eq!(
+        (name.as_deref(), manual, keep_manual),
+        (Some("Signs"), true, false)
+    );
+    let (_, _, kept, keep_manual) = proposed(&library, &key, 6);
+    assert_eq!((kept, keep_manual), (false, true), "removed by hand");
 }
 
 #[test]
