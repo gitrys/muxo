@@ -2016,7 +2016,9 @@ export type GroupList =
 /**  The file list of Main. */
 "files" | 
 /**  The list of files on the Online subtitles tab. */
-"onlineSubtitles";
+"onlineSubtitles" | 
+/**  The table of the Subtitles tab (UI audit P9). */
+"subtitles";
 
 /**  What is heard. */
 export type Hear = "reference" | "trackToAdd" | "both";

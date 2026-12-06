@@ -62,6 +62,7 @@ const LOG_AUTO_REFRESH: &str = "log_auto_refresh";
 const COLLAPSED_PROFILES: &str = "collapsed_profiles";
 const COLLAPSED_GROUPS: &str = "collapsed_groups";
 const COLLAPSED_GROUPS_ONLINE: &str = "collapsed_groups_online";
+const COLLAPSED_GROUPS_SUBTITLES: &str = "collapsed_groups_subtitles";
 const FILE_NAMING: &str = "file_naming";
 const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
@@ -97,6 +98,8 @@ pub enum GroupList {
     Files,
     /// The list of files on the Online subtitles tab.
     OnlineSubtitles,
+    /// The table of the Subtitles tab (UI audit P9).
+    Subtitles,
 }
 
 impl GroupList {
@@ -105,6 +108,7 @@ impl GroupList {
             // The key from before there were several lists, so Main keeps its state.
             GroupList::Files => COLLAPSED_GROUPS,
             GroupList::OnlineSubtitles => COLLAPSED_GROUPS_ONLINE,
+            GroupList::Subtitles => COLLAPSED_GROUPS_SUBTITLES,
         }
     }
 }
@@ -538,6 +542,8 @@ pub struct Settings {
     collapsed_groups: Vec<String>,
     /// The same for the list of the Online subtitles tab (D160 addendum).
     collapsed_groups_online: Vec<String>,
+    /// The same for the table of the Subtitles tab (UI audit P9).
+    collapsed_groups_subtitles: Vec<String>,
     /// How remuxed files are named (D127).
     file_naming: FileNaming,
     /// The PC stays awake while jobs run (D133); on unless switched off.
@@ -610,6 +616,9 @@ impl Settings {
         let collapsed_groups_online = checked_group_ids(
             read::<Vec<String>>(&db, COLLAPSED_GROUPS_ONLINE)?.unwrap_or_default(),
         );
+        let collapsed_groups_subtitles = checked_group_ids(
+            read::<Vec<String>>(&db, COLLAPSED_GROUPS_SUBTITLES)?.unwrap_or_default(),
+        );
         let file_naming = read::<FileNaming>(&db, FILE_NAMING)?
             .map(FileNaming::checked_on_load)
             .unwrap_or_default();
@@ -644,6 +653,7 @@ impl Settings {
             collapsed_profiles,
             collapsed_groups,
             collapsed_groups_online,
+            collapsed_groups_subtitles,
             file_naming,
             keep_awake,
             after_jobs,
@@ -1002,6 +1012,7 @@ impl Settings {
         match list {
             GroupList::Files => &self.collapsed_groups,
             GroupList::OnlineSubtitles => &self.collapsed_groups_online,
+            GroupList::Subtitles => &self.collapsed_groups_subtitles,
         }
     }
 
@@ -1017,6 +1028,7 @@ impl Settings {
         match list {
             GroupList::Files => self.collapsed_groups = ids.clone(),
             GroupList::OnlineSubtitles => self.collapsed_groups_online = ids.clone(),
+            GroupList::Subtitles => self.collapsed_groups_subtitles = ids.clone(),
         }
         Ok(ids)
     }

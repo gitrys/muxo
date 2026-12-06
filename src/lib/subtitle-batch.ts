@@ -1,4 +1,5 @@
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type LooseRow_Serialize } from "@/bindings";
+import { MOVIES_SECTION, groupFiles } from "@/lib/file-groups";
 import { syncRefused } from "@/lib/subtitle-sync";
 
 /**
@@ -95,6 +96,76 @@ export function batchRows(files: LibraryFile_Serialize[], loose: LooseRow_Serial
     });
   }
   return rows;
+}
+
+/** The section of the subtitles without a video (D116), after the movies and series (UI audit P9). */
+export const NO_VIDEO_SECTION = "no-video";
+
+export type RowSeason = { id: string; season: number; rows: BatchRow[] };
+export type RowSeries = { id: string; name: string; count: number; seasons: RowSeason[] };
+
+/**
+ * The rows grouped like Main's file list (UI audit P9): movies, then series in seasons and
+ * episodes (`groupFiles`, same section ids), then the subtitles without a video. The subtitles of
+ * one video stay together in track order.
+ */
+export type RowGroups = { movies: BatchRow[]; series: RowSeries[]; loose: BatchRow[] };
+
+export function groupRows(rows: BatchRow[], files: LibraryFile_Serialize[]): RowGroups {
+  const byPath = new Map<string, BatchRow[]>();
+  const loose: BatchRow[] = [];
+  for (const row of rows) {
+    if (row.videoName === null) {
+      loose.push(row);
+      continue;
+    }
+    const list = byPath.get(row.path);
+    if (list) list.push(row);
+    else byPath.set(row.path, [row]);
+  }
+  const groups = groupFiles(files.filter((f) => byPath.has(f.path)));
+  const rowsOf = (videos: LibraryFile_Serialize[]) => videos.flatMap((f) => byPath.get(f.path) ?? []);
+  return {
+    movies: rowsOf(groups.movies),
+    series: groups.series.map((show) => {
+      const seasons = show.seasons.map((s) => ({ id: s.id, season: s.season, rows: rowsOf(s.files) }));
+      return { id: show.id, name: show.name, count: seasons.reduce((sum, s) => sum + s.rows.length, 0), seasons };
+    }),
+    loose,
+  };
+}
+
+/**
+ * The rows in screen order; with `collapsed`, only those shown (Shift ranges and the column boxes
+ * act on these, as Ctrl+A in Main). Without it all rows, for "‹ n of m ›" in the editor.
+ */
+export function rowsInOrder(groups: RowGroups, collapsed: ReadonlySet<string> = new Set()): BatchRow[] {
+  const order: BatchRow[] = [];
+  if (!collapsed.has(MOVIES_SECTION)) order.push(...groups.movies);
+  for (const show of groups.series) {
+    if (collapsed.has(show.id)) continue;
+    for (const season of show.seasons) if (!collapsed.has(season.id)) order.push(...season.rows);
+  }
+  if (!collapsed.has(NO_VIDEO_SECTION)) order.push(...groups.loose);
+  return order;
+}
+
+/**
+ * `collapsed` with the sections that hold the rows `keys` opened, so rows chosen from elsewhere
+ * (Bulk edit, the editor) are in sight; the same set when they are open already.
+ */
+export function revealedRows(collapsed: ReadonlySet<string>, groups: RowGroups, keys: readonly string[]): ReadonlySet<string> {
+  const wanted = new Set(keys);
+  const has = (rows: BatchRow[]) => rows.some((r) => wanted.has(r.key));
+  const holding = [
+    ...(has(groups.movies) ? [MOVIES_SECTION] : []),
+    ...groups.series.flatMap((show) => show.seasons.filter((s) => has(s.rows)).flatMap((s) => [show.id, s.id])),
+    ...(has(groups.loose) ? [NO_VIDEO_SECTION] : []),
+  ];
+  if (!holding.some((id) => collapsed.has(id))) return collapsed;
+  const next = new Set(collapsed);
+  for (const id of holding) next.delete(id);
+  return next;
 }
 
 /** What the user ticked for a row; `audio` null: the default audio track of the video. */

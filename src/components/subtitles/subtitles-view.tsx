@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   Captions,
   ChevronRight,
@@ -31,6 +31,7 @@ import {
   type ToolPackage,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
+import { SectionHeader } from "@/components/group-section-header";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -52,6 +53,8 @@ import { useSyncSettings } from "@/components/settings/sync-settings";
 import { cueCache } from "@/hooks/use-cues";
 import { noCues, type CueItem } from "@/lib/cue-cache";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
+import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
+import { MOVIES_SECTION, groupFiles, seasonLabel } from "@/lib/file-groups";
 import { HiPreviewDialog } from "@/components/subtitles/hi-preview-dialog";
 import type { SubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { appDropZoneRef, type DragItem } from "@/lib/app-drag";
@@ -60,16 +63,20 @@ import { DROP_FRAME } from "@/lib/drop-plan";
 import { countSuffix } from "@/lib/file-menu";
 import {
   batchCounts,
+  NO_VIDEO_SECTION,
   batchRows,
   blockedReason,
   columnState,
   isActiveJob,
+  groupRows,
   keysBetween,
   latestJobs,
   listedSelection,
   menuTargets,
   multiMenu,
   neighbour,
+  revealedRows,
+  rowsInOrder,
   NO_VIDEO_SYNC,
   processTargets,
   removable,
@@ -204,7 +211,25 @@ export function SubtitlesView({
   back: BackTarget | null;
   actions: SubtitlesViewActions;
 }) {
-  const rows = useMemo(() => batchRows(files, loose), [files, loose]);
+  // Grouped like Main's file list (UI audit P9): `rows` are all rows in screen order, `shownRows`
+  // leave out collapsed sections. Collapsing only hides: processing and the counts take all rows.
+  const groups = useMemo(() => groupRows(batchRows(files, loose), files), [files, loose]);
+  const rows = useMemo(() => rowsInOrder(groups), [groups]);
+  const collapse = useCollapsedGroups("subtitles");
+  const shownRows = useMemo(() => rowsInOrder(groups, collapse.collapsed), [groups, collapse.collapsed]);
+  // The sections of all files are kept, so a series whose subtitles are gone for a while keeps its state.
+  const allGroups = useMemo(() => groupFiles(files), [files]);
+  const setCollapsed = (next: ReadonlySet<string>) => collapse.set(next, allGroups, [NO_VIDEO_SECTION]);
+  const toggleSection = (id: string) => {
+    const next = new Set(collapse.collapsed);
+    if (!next.delete(id)) next.add(id);
+    setCollapsed(next);
+  };
+  /** Opens the collapsed sections that hold `keys`, so those rows are in sight. */
+  const revealKeys = (keys: readonly string[]) => {
+    const next = revealedRows(collapse.collapsed, groups, keys);
+    if (next !== collapse.collapsed) setCollapsed(next);
+  };
   const fileOf = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const latest = useMemo(() => latestJobs(jobs), [jobs]);
   const statusOf = (key: string) => rowStatus(latest.get(key));
@@ -259,7 +284,8 @@ export function SubtitlesView({
   const anchors = useRef<Record<Column, string | null>>({ selected: null, hi: null, sync: null });
   function tick(column: Column, row: BatchRow, on: boolean, event: MouseEvent<HTMLInputElement>) {
     const anchor = anchors.current[column];
-    const keys = event.shiftKey && anchor !== null ? keysBetween(rows, anchor, row.key) : [row.key];
+    // Over the shown rows, as Shift in Main: rows in a collapsed section stay as they are.
+    const keys = event.shiftKey && anchor !== null ? keysBetween(shownRows, anchor, row.key) : [row.key];
     if (!event.shiftKey) anchors.current[column] = row.key;
     if (column === "selected") return setSelectedKeys(keys, on);
     // Rows that cannot do it or are busy keep their ticks.
@@ -279,7 +305,8 @@ export function SubtitlesView({
 
   const ticked = (column: Column) => (key: string) =>
     column === "selected" ? selected.has(key) : intentOf(key)[column];
-  const workable = rows.filter((r) => r.srt && !r.missing);
+  // The column boxes act on the shown rows, as Ctrl+A in Main (UI audit P9).
+  const workable = shownRows.filter((r) => r.srt && !r.missing);
   // A subtitle without a video has nothing to sync to (D116).
   const syncable = workable.filter((r) => r.videoName !== null);
 
@@ -421,6 +448,14 @@ export function SubtitlesView({
     setEditing(null);
     showToast("The subtitle is no longer in the list.", "info");
   }, [active, editing, rows, setEditing]);
+  // Rows asked for from elsewhere (Bulk edit, UI audit P9) are in sight, also in collapsed
+  // sections; once the saved state is read, so it does not undo the opening.
+  const { reveal, setReveal } = batch;
+  useEffect(() => {
+    if (reveal === null || !collapse.ready) return;
+    revealKeys(reveal);
+    setReveal(null);
+  });
   // The lines Visual sync starts on (setting, D105 addendum); the 5th from each end until read.
   const visualLines = sync.settings.value?.visualLines ?? { fromStart: 5, fromEnd: 5 };
   const visualOpen = batch.editorTab === "timing" && toolsPanel.tools.manualMode === "visual";
@@ -649,6 +684,212 @@ export function SubtitlesView({
     </>
   );
 
+  /** One row of the table (D74). */
+  function rowLine(row: BatchRow) {
+    const intent = intentOf(row.key);
+    const file = fileOf.get(row.path);
+    const choices = file === undefined ? [] : audioChoices(file);
+    const audio = rowAudio(file, row.trackId, intent);
+    const status = statusOf(row.key);
+    const active = status.job !== null && isActiveJob(status.job);
+    const locked = isLocked(row.path);
+    const blocked = locked ? "The video waits for or is in a remux, Quick-Edit or audio merge." : blockedReason(row, intent, audio);
+    const rowDisabled = active || !row.srt || row.missing;
+    const engineMissing = intent.sync ? (chosenEngine?.missing ?? (chosenEngine === null ? "No sync engine is available." : null)) : null;
+    const processWhy = active
+      ? "Waiting or running"
+      : !(intent.hi || intent.sync)
+        ? "Tick Remove HI or Sync first"
+        : (blocked ?? engineMissing);
+    const canProcess = processWhy === null;
+    return (
+      <tr
+        key={row.key}
+        data-row-key={row.key}
+        // A double-click on the row, not on one of its controls, opens it in the editor (D108).
+        onDoubleClick={(e) => {
+          if (!(e.target instanceof Element) || e.target.closest("button, input, select, a, [role='menuitem']") === null) {
+            openEditor(row);
+          }
+        }}
+        className={cn("border-b hover:bg-muted/50", selected.has(row.key) && "bg-primary/10")}
+      >
+        <td className="px-2 py-1.5">
+          <input
+            type="checkbox"
+            className={CHECKBOX}
+            aria-label={`Select ${row.fileName}`}
+            checked={selected.has(row.key)}
+            onClick={(e) => tick("selected", row, e.currentTarget.checked, e)}
+            onChange={() => {}}
+          />
+        </td>
+        <td className="min-w-0 px-2 py-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className="truncate font-mono text-2xs"
+              title={`${row.fileName}\nDouble-click the row: open it`}
+            >
+              {row.fileName}
+            </span>
+            {row.language && (
+              <span className="shrink-0 rounded-sm border px-1 text-2xs uppercase leading-4 text-muted-foreground">
+                {row.language}
+              </span>
+            )}
+          </div>
+          {(row.missing || !row.srt) && (
+            <span className="flex items-center gap-1 text-2xs text-warning">
+              <TriangleAlert className="h-3 w-3" aria-hidden />
+              {row.missing ? "Muxo's copy is missing" : "Not SRT: play and remove only"}
+            </span>
+          )}
+        </td>
+        <td className="min-w-0 px-2 py-1.5">
+          {row.videoName === null ? (
+            <span
+              className="block truncate italic text-muted-foreground"
+              title={`Not added to a video: Process removes its HI and saves it next to the file as name.no-hi.srt${row.savedTo === null ? "" : `
+Last saved: ${row.savedTo}`}`}
+            >
+              No video
+            </span>
+          ) : (
+            <span className="block truncate" title={row.videoName}>
+              {row.videoName}
+            </span>
+          )}
+        </td>
+        <td className="px-2 py-1.5">
+          {choices.length > 0 ? (
+            <select
+              aria-label={`Audio track for ${row.fileName}`}
+              className="h-7 w-full rounded-md border bg-background px-1.5 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              value={audio === null ? "" : String(audio)}
+              disabled={rowDisabled}
+              onChange={(e) => setIntent([row.key], { audio: Number(e.target.value) })}
+            >
+              {choices.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span
+              className="text-muted-foreground"
+              title={row.videoName === null ? "No video" : "The video has no audio track"}
+            >
+              —
+            </span>
+          )}
+        </td>
+        <td className="px-2 py-1.5">
+          <span className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className={CHECKBOX}
+              aria-label={`Remove HI from ${row.fileName}`}
+              title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
+              checked={intent.hi}
+              disabled={rowDisabled}
+              onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
+              onChange={() => {}}
+            />
+            {row.srt && !row.missing && (
+              <HiPreviewButton
+                count={hiCounts.get(row.key)}
+                countError={hiCountError}
+                name={row.fileName}
+                onOpen={() => setPreviewKey(row.key)}
+              />
+            )}
+          </span>
+        </td>
+        <td className="px-2 py-1.5">
+          <input
+            type="checkbox"
+            className={CHECKBOX}
+            aria-label={`Sync ${row.fileName}`}
+            title={
+              row.videoName === null
+                ? NO_VIDEO_SYNC
+                : !row.srt || row.missing
+                  ? (blockedReason(row, intent, audio) ?? undefined)
+                  : undefined
+            }
+            checked={intent.sync}
+            disabled={rowDisabled || row.videoName === null}
+            onClick={(e) => tick("sync", row, e.currentTarget.checked, e)}
+            onChange={() => {}}
+          />
+        </td>
+        <td className="min-w-0 px-2 py-1.5">
+          <StatusCell status={status} />
+        </td>
+        <td className="px-2 py-1.5">
+          <div className="flex items-center justify-end gap-1">
+            {(() => {
+              // Blocked with its reason in the tooltip (style guide §7), not `disabled`.
+              const blocked = blockedProps(processWhy, "Process", "Process this subtitle", "outline");
+              return (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  {...blocked}
+                  className={cn("h-6 px-2 text-xs", blocked.className)}
+                  onClick={() => {
+                    if (canProcess) processRows([row]);
+                  }}
+                >
+                  Process
+                </Button>
+              );
+            })()}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 gap-0.5 px-2 text-xs"
+              title="Open this subtitle: its cues, timing by hand, HI preview"
+              onClick={() => openEditor(row)}
+            >
+              Edit
+              <ChevronRight className="size-3.5" aria-hidden />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label={`More for ${row.fileName}`}>
+                  <Ellipsis className="size-3.5" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-52">
+                <DropdownMenuEntries entries={rowMenu(row)} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+
+  /** The heading row of a section (UI audit P9), as in Main and the Online list (D160). */
+  function sectionLine(id: string, label: string, count: number, level: 1 | 2 = 1) {
+    return (
+      <tr key={id} className="border-b">
+        <td colSpan={8} className="px-1 py-0.5">
+          <SectionHeader
+            group={id}
+            label={label}
+            count={count}
+            expanded={!collapse.collapsed.has(id)}
+            onToggle={() => toggleSection(id)}
+            level={level}
+          />
+        </td>
+      </tr>
+    );
+  }
+
   // The editor of one subtitle (D108) takes the whole tab while open; the list keeps its state.
   const previousKey = cuesRow === null ? null : neighbour(rows, cuesRow.key, -1);
   const nextKey = cuesRow === null ? null : neighbour(rows, cuesRow.key, 1);
@@ -660,7 +901,11 @@ export function SubtitlesView({
         place={{ index: rows.findIndex((r) => r.key === cuesRow.key) + 1, count: rows.length }}
         onPrevious={previousKey === null ? null : () => setEditing(previousKey)}
         onNext={nextKey === null ? null : () => setEditing(nextKey)}
-        onBack={() => setEditing(null)}
+        onBack={() => {
+          // The row just edited is in sight again, also if "‹ ›" led into a collapsed section.
+          revealKeys([cuesRow.key]);
+          setEditing(null);
+        }}
         tab={batch.editorTab}
         onTab={batch.setEditorTab}
         audio={{
@@ -827,9 +1072,9 @@ export function SubtitlesView({
                     <tr>
                       <th className={HEAD}>
                         <TriBox
-                          state={columnState(rows, ticked("selected"))}
+                          state={columnState(shownRows, ticked("selected"))}
                           label="Select all"
-                          onChange={(on) => setSelectedKeys(rows.map((r) => r.key), on)}
+                          onChange={(on) => setSelectedKeys(shownRows.map((r) => r.key), on)}
                         />
                       </th>
                       <th className={HEAD}>Subtitle</th>
@@ -866,192 +1111,27 @@ export function SubtitlesView({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => {
-                      const intent = intentOf(row.key);
-                      const file = fileOf.get(row.path);
-                      const choices = file === undefined ? [] : audioChoices(file);
-                      const audio = rowAudio(file, row.trackId, intent);
-                      const status = statusOf(row.key);
-                      const active = status.job !== null && isActiveJob(status.job);
-                      const locked = isLocked(row.path);
-                      const blocked = locked ? "The video waits for or is in a remux, Quick-Edit or audio merge." : blockedReason(row, intent, audio);
-                      const rowDisabled = active || !row.srt || row.missing;
-                      const engineMissing = intent.sync ? (chosenEngine?.missing ?? (chosenEngine === null ? "No sync engine is available." : null)) : null;
-                      const processWhy = active
-                        ? "Waiting or running"
-                        : !(intent.hi || intent.sync)
-                          ? "Tick Remove HI or Sync first"
-                          : (blocked ?? engineMissing);
-                      const canProcess = processWhy === null;
-                      return (
-                        <tr
-                          key={row.key}
-                          data-row-key={row.key}
-                          // A double-click on the row, not on one of its controls, opens it in the editor (D108).
-                          onDoubleClick={(e) => {
-                            if (!(e.target instanceof Element) || e.target.closest("button, input, select, a, [role='menuitem']") === null) {
-                              openEditor(row);
-                            }
-                          }}
-                          className={cn("border-b hover:bg-muted/50", selected.has(row.key) && "bg-primary/10")}
-                        >
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="checkbox"
-                              className={CHECKBOX}
-                              aria-label={`Select ${row.fileName}`}
-                              checked={selected.has(row.key)}
-                              onClick={(e) => tick("selected", row, e.currentTarget.checked, e)}
-                              onChange={() => {}}
-                            />
-                          </td>
-                          <td className="min-w-0 px-2 py-1.5">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                className="truncate font-mono text-2xs"
-                                title={`${row.fileName}\nDouble-click the row: open it`}
-                              >
-                                {row.fileName}
-                              </span>
-                              {row.language && (
-                                <span className="shrink-0 rounded-sm border px-1 text-2xs uppercase leading-4 text-muted-foreground">
-                                  {row.language}
-                                </span>
-                              )}
-                            </div>
-                            {(row.missing || !row.srt) && (
-                              <span className="flex items-center gap-1 text-2xs text-warning">
-                                <TriangleAlert className="h-3 w-3" aria-hidden />
-                                {row.missing ? "Muxo's copy is missing" : "Not SRT: play and remove only"}
-                              </span>
-                            )}
-                          </td>
-                          <td className="min-w-0 px-2 py-1.5">
-                            {row.videoName === null ? (
-                              <span
-                                className="block truncate italic text-muted-foreground"
-                                title={`Not added to a video: Process removes its HI and saves it next to the file as name.no-hi.srt${row.savedTo === null ? "" : `
-Last saved: ${row.savedTo}`}`}
-                              >
-                                No video
-                              </span>
-                            ) : (
-                              <span className="block truncate" title={row.videoName}>
-                                {row.videoName}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-2 py-1.5">
-                            {choices.length > 0 ? (
-                              <select
-                                aria-label={`Audio track for ${row.fileName}`}
-                                className="h-7 w-full rounded-md border bg-background px-1.5 text-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                                value={audio === null ? "" : String(audio)}
-                                disabled={rowDisabled}
-                                onChange={(e) => setIntent([row.key], { audio: Number(e.target.value) })}
-                              >
-                                {choices.map((c) => (
-                                  <option key={c.id} value={String(c.id)}>
-                                    {c.label}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span
-                                className="text-muted-foreground"
-                                title={row.videoName === null ? "No video" : "The video has no audio track"}
-                              >
-                                —
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <span className="flex items-center gap-1.5">
-                              <input
-                                type="checkbox"
-                                className={CHECKBOX}
-                                aria-label={`Remove HI from ${row.fileName}`}
-                                title={!row.srt || row.missing ? (blockedReason(row, intent, audio) ?? undefined) : undefined}
-                                checked={intent.hi}
-                                disabled={rowDisabled}
-                                onClick={(e) => tick("hi", row, e.currentTarget.checked, e)}
-                                onChange={() => {}}
-                              />
-                              {row.srt && !row.missing && (
-                                <HiPreviewButton
-                                  count={hiCounts.get(row.key)}
-                                  countError={hiCountError}
-                                  name={row.fileName}
-                                  onOpen={() => setPreviewKey(row.key)}
-                                />
-                              )}
-                            </span>
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="checkbox"
-                              className={CHECKBOX}
-                              aria-label={`Sync ${row.fileName}`}
-                              title={
-                                row.videoName === null
-                                  ? NO_VIDEO_SYNC
-                                  : !row.srt || row.missing
-                                    ? (blockedReason(row, intent, audio) ?? undefined)
-                                    : undefined
-                              }
-                              checked={intent.sync}
-                              disabled={rowDisabled || row.videoName === null}
-                              onClick={(e) => tick("sync", row, e.currentTarget.checked, e)}
-                              onChange={() => {}}
-                            />
-                          </td>
-                          <td className="min-w-0 px-2 py-1.5">
-                            <StatusCell status={status} />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <div className="flex items-center justify-end gap-1">
-                              {(() => {
-                                // Blocked with its reason in the tooltip (style guide §7), not `disabled`.
-                                const blocked = blockedProps(processWhy, "Process", "Process this subtitle", "outline");
-                                return (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    {...blocked}
-                                    className={cn("h-6 px-2 text-xs", blocked.className)}
-                                    onClick={() => {
-                                      if (canProcess) processRows([row]);
-                                    }}
-                                  >
-                                    Process
-                                  </Button>
-                                );
-                              })()}
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-6 gap-0.5 px-2 text-xs"
-                                title="Open this subtitle: its cues, timing by hand, HI preview"
-                                onClick={() => openEditor(row)}
-                              >
-                                Edit
-                                <ChevronRight className="size-3.5" aria-hidden />
-                              </Button>
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label={`More for ${row.fileName}`}>
-                                    <Ellipsis className="size-3.5" aria-hidden />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="min-w-52">
-                                  <DropdownMenuEntries entries={rowMenu(row)} />
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {/* The sections wait for the saved collapsed state, so they do not open and shut (D160). */}
+                    {collapse.ready && (
+                      <>
+                        {groups.movies.length > 0 && sectionLine(MOVIES_SECTION, "Movies", groups.movies.length)}
+                        {groups.movies.length > 0 && !collapse.collapsed.has(MOVIES_SECTION) && groups.movies.map(rowLine)}
+                        {groups.series.map((show) => (
+                          <Fragment key={show.id}>
+                            {sectionLine(show.id, show.name, show.count)}
+                            {!collapse.collapsed.has(show.id) &&
+                              show.seasons.map((season) => (
+                                <Fragment key={season.id}>
+                                  {sectionLine(season.id, seasonLabel(season.season), season.rows.length, 2)}
+                                  {!collapse.collapsed.has(season.id) && season.rows.map(rowLine)}
+                                </Fragment>
+                              ))}
+                          </Fragment>
+                        ))}
+                        {groups.loose.length > 0 && sectionLine(NO_VIDEO_SECTION, "Without a video", groups.loose.length)}
+                        {groups.loose.length > 0 && !collapse.collapsed.has(NO_VIDEO_SECTION) && groups.loose.map(rowLine)}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>

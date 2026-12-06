@@ -597,6 +597,29 @@ fn each_grouped_list_keeps_its_own_collapsed_sections() {
         settings.collapsed_groups(GroupList::OnlineSubtitles),
         ids(&["series:dark"])
     );
+    assert!(
+        settings.collapsed_groups(GroupList::Subtitles).is_empty(),
+        "the Subtitles tab has its own (UI audit P9)"
+    );
+
+    let mut settings = settings;
+    settings
+        .set_collapsed_groups(GroupList::Subtitles, ids(&["no-video", "movies"]))
+        .unwrap();
+    drop(settings);
+    let settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(
+        settings.collapsed_groups(GroupList::Subtitles),
+        ids(&["no-video", "movies"])
+    );
+    assert_eq!(
+        settings.collapsed_groups(GroupList::Files),
+        ids(&["movies"])
+    );
+    assert_eq!(
+        settings.collapsed_groups(GroupList::OnlineSubtitles),
+        ids(&["series:dark"])
+    );
 }
 
 #[test]

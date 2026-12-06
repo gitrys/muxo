@@ -43,6 +43,9 @@ export function useSubtitleBatch() {
   // kept while another tab of Muxo is shown, not over a restart.
   const [editing, setEditing] = useState<string | null>(null);
   const [editorTab, setEditorTab] = useState<EditorTab>("timing");
+  // Rows to bring into sight, asked for from elsewhere (Bulk edit, UI audit P9): the tab opens
+  // their collapsed sections and clears it.
+  const [reveal, setReveal] = useState<readonly string[] | null>(null);
 
   /** Queues the rows; a refused row keeps its ticks and is named in the message. */
   const process = useCallback(async (requests: ProcessRequest[]) => {
@@ -141,6 +144,8 @@ export function useSubtitleBatch() {
     setEditing,
     editorTab,
     setEditorTab,
+    reveal,
+    setReveal,
     process,
     stop,
     subtitleFilesIn,

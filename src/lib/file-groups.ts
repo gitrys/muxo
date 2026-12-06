@@ -140,10 +140,11 @@ export function collapseSeasons(collapsed: ReadonlySet<string>, show: SeriesGrou
 /**
  * The collapsed ids worth keeping (D160): the movies and the series and seasons that exist. Pass
  * the groups of all files, not only the shown ones, so sections hidden by the search, a filter or
- * "Hide done" keep their state.
+ * "Hide done" keep their state. `extra`: sections of the list besides those (the subtitles
+ * without a video in the Subtitles tab, UI audit P9).
  */
-export function keptCollapsed(collapsed: ReadonlySet<string>, all: FileGroups): string[] {
-  const existing = new Set<string>([MOVIES_SECTION]);
+export function keptCollapsed(collapsed: ReadonlySet<string>, all: FileGroups, extra: readonly string[] = []): string[] {
+  const existing = new Set<string>([MOVIES_SECTION, ...extra]);
   for (const show of all.series) {
     existing.add(show.id);
     for (const season of show.seasons) existing.add(season.id);

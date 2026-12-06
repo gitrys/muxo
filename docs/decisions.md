@@ -2718,6 +2718,13 @@ Anhören in der App: e2e-Eintrag.
   - Keine neuen Tasten (AGENTS §11).
   - Tests: `each_grouped_list_keeps_its_own_collapsed_sections` (`core/tests/settings.rs`, auch dass Main den alten Schlüssel weiter liest), `revealed` in `file-groups.test.ts`. Das Aussehen steht in `docs/e2e-pending.md`.
 
+- **Nachtrag (2026-12-06, UI-Audit P9, C10): Subtitles-Tab gruppiert wie Main.**
+  - **Reihenfolge und Abschnitte:** Die Tabelle zeigt Movies, dann Serie › Staffel › Folge (`groupFiles`, dieselben Abschnitts-IDs), zuletzt „Without a video“ (D116, ID `no-video`). Die Untertitel eines Videos bleiben in Spurreihenfolge zusammen (`groupRows`, `rowsInOrder` in `subtitle-batch.ts`). Die Köpfe sind `SectionHeader` in einer eigenen Tabellenzeile über alle Spalten; die Zahl ist die Anzahl der Untertitel.
+  - **Eigener Klappzustand:** `GroupList::Subtitles`, gespeichert unter `collapsed_groups_subtitles`; Main und Online behalten ihre Schlüssel. `keptCollapsed` nimmt zusätzliche Abschnitte der Liste (hier `no-video`); behalten werden die Abschnitte aller Dateien, nicht nur derer mit Untertiteln.
+  - **Was Einklappen ändert (Entscheidung des Nutzers, Variante A):** Shift-Bereiche und die Kopfkästchen „Select all“, „Remove HI for all“ und „Sync all“ wirken nur auf die gezeigten Zeilen, wie Shift und Strg+A in Main. Schon gesetzte Haken in eingeklappten Abschnitten bleiben, „Process N“, die Fußleiste und die Zählungen nehmen weiter alle Zeilen; „‹ n of m ›“ im Editor geht über alle Zeilen in der neuen Reihenfolge.
+  - **Aufklappen beim Hinspringen:** „Open N added subtitle(s) in Subtitles tab“ (P8) klappt die Abschnitte dieser Zeilen auf (`reveal` im Batch-Zustand, `revealedRows`), ebenso „Back“ aus dem Editor den Abschnitt der zuletzt bearbeiteten Zeile.
+  - Tests: `subtitle-batch.test.ts` (Reihenfolge trotz anderer Reihenfolge beim Hinzufügen, eingeklappte Abschnitte, Aufklappen), `file-groups.test.ts` (zusätzliche Abschnitte), `core/tests/settings.rs` (dritte Liste über einen Neustart). Aussehen der Köpfe in der Tabelle: `docs/e2e-pending.md`.
+
 ## D161 – Remux in einen Ausgabeordner auf einem Server, der aus ist: gar nicht starten, sofort abbrechen
 
 *2026-12-06*

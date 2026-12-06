@@ -10,6 +10,7 @@ const NONE: ReadonlySet<string> = new Set();
 const LIST_NAME: Record<GroupList, string> = {
   files: "The collapsed sections of the file list",
   onlineSubtitles: "The collapsed sections of the Online subtitles list",
+  subtitles: "The collapsed sections of the Subtitles tab",
 };
 
 /**
@@ -32,9 +33,10 @@ export function useCollapsedGroups(list: GroupList) {
 
   const kept = useMemo(() => (value === null ? null : new Set(value)), [value]);
 
-  const set = (next: ReadonlySet<string>, all: FileGroups) => {
+  /** `extra`: sections of the list besides movies, series and seasons (see `keptCollapsed`). */
+  const set = (next: ReadonlySet<string>, all: FileGroups, extra: readonly string[] = []) => {
     setShown(next);
-    const ids = keptCollapsed(next, all);
+    const ids = keptCollapsed(next, all, extra);
     saving.current = saving.current.then(async () => {
       await save(() => commands.setCollapsedGroups(list, ids));
     });

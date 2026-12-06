@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type LooseRow_Serialize } from "@/bindings";
 import {
+  NO_VIDEO_SECTION,
   addedKeys,
   batchCounts,
   batchRows,
@@ -8,6 +9,7 @@ import {
   canGoWithoutVideo,
   columnState,
   groupByVideo,
+  groupRows,
   keysBetween,
   listedSelection,
   latestJobs,
@@ -25,7 +27,9 @@ import {
   restoreBlocked,
   retryableJob,
   rowAudio,
+  revealedRows,
   rowKey,
+  rowsInOrder,
   rowStatus,
   withoutVideo,
 } from "./subtitle-batch";
@@ -390,5 +394,40 @@ describe("open added subtitles from Bulk edit (UI audit P8)", () => {
 
   it("is empty when none is listed there, so the menu shows no entry", () => {
     expect(addedKeys(members, new Set([rowKey("E02.mkv", 4)]))).toEqual([]);
+  });
+});
+
+describe("the Subtitles tab grouped like Main (UI audit P9)", () => {
+  type Series = NonNullable<LibraryFile_Serialize["series"]>;
+  const show = (season: number, episode: number): Series => ({ name: "Dark", key: "dark", season, episode, lastEpisode: null });
+  const video = (path: string, series: Series | null, tracks: Added[]) => ({ ...file(path, path.slice(1), tracks), series });
+  // Added in this order: the second episode before the first, a movie in between.
+  const videos = [
+    video("/dark2.mkv", show(1, 2), [added(1000, "/data/d2.srt", "D2.srt")]),
+    video("/movie.mkv", null, [added(1000, "/data/m.srt", "M.srt")]),
+    video("/dark1.mkv", show(1, 1), [added(1000, "/data/d1.en.srt", "D1.en.srt"), added(1001, "/data/d1.de.srt", "D1.de.srt")]),
+    video("/dark-s2.mkv", show(2, 1), [added(1000, "/data/s2.srt", "S2.srt")]),
+  ];
+  const groups = groupRows(batchRows(videos, [loose("/own/x.srt", "x.srt")]), videos);
+  const names = (rows: { fileName: string }[]) => rows.map((r) => r.fileName);
+
+  it("puts movies first, then series by season and episode, then the subtitles without a video", () => {
+    expect(names(rowsInOrder(groups))).toEqual(["M.srt", "D1.en.srt", "D1.de.srt", "D2.srt", "S2.srt", "x.srt"]);
+    expect(groups.series.map((s) => [s.id, s.count, s.seasons.map((x) => x.id)])).toEqual([
+      ["series:dark", 4, ["season:dark:1", "season:dark:2"]],
+    ]);
+  });
+
+  it("leaves out the rows of collapsed sections from the shown ones", () => {
+    expect(names(rowsInOrder(groups, new Set(["season:dark:1", NO_VIDEO_SECTION])))).toEqual(["M.srt", "S2.srt"]);
+    expect(names(rowsInOrder(groups, new Set(["series:dark", "movies"])))).toEqual(["x.srt"]);
+  });
+
+  it("opens the sections holding rows chosen from elsewhere, and only those", () => {
+    const collapsed = new Set(["series:dark", "season:dark:1", "season:dark:2", NO_VIDEO_SECTION]);
+    const next = revealedRows(collapsed, groups, [rowKey("/dark1.mkv", 1001), rowKey("/own/x.srt", 1000)]);
+    expect([...next]).toEqual(["season:dark:2"]);
+    const open = new Set<string>();
+    expect(revealedRows(open, groups, [rowKey("/dark1.mkv", 1000)])).toBe(open);
   });
 });

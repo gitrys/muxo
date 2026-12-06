@@ -125,6 +125,12 @@ describe("keptCollapsed", () => {
     expect(keptCollapsed(collapsed, all)).toEqual(["movies", "series:show", "season:show:2", "series:another"]);
   });
 
+  it("keeps the extra sections of a list, and only those (the Subtitles tab, UI audit P9)", () => {
+    const collapsed = new Set(["no-video", "other", "series:show"]);
+    expect(keptCollapsed(collapsed, all, ["no-video"])).toEqual(["no-video", "series:show"]);
+    expect(keptCollapsed(collapsed, all)).toEqual(["series:show"]);
+  });
+
   it("drops series and seasons that are gone, and keeps the movies without movies", () => {
     const collapsed = new Set(["movies", "series:gone", "season:gone:1", "season:show:3", "season:show:1"]);
     expect(keptCollapsed(collapsed, groupFiles([episode("Show S01E01.mkv", "Show", 1, 1)]))).toEqual([

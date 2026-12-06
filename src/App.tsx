@@ -972,6 +972,7 @@ export default function App() {
                   subtitleBatch.setEditing(null);
                   subtitleBatch.clearSelection();
                   subtitleBatch.setSelectedKeys(keys, true);
+                  subtitleBatch.setReveal(keys);
                   jump({ tab: "subtitles" });
                 },
               }}
