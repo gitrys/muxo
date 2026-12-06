@@ -50,6 +50,8 @@ Kein Eintrag ist vollständig durch automatische Tests abgedeckt: jeder enthält
 
 ## Vorschlag: streichen
 
+**Umgesetzt am 2026-12-06 (Fix-Plan 4, Teilplan 6):** Die 8 Einträge sind aus `docs/e2e-pending.md` gestrichen, Nr. 155 mit seinen Unterpunkten. Übernommen: die Restschritte von Nr. 18 in Nr. 30 (D48), von Nr. 52 und 53 in Nr. 86 (D96), die ±1-ms-Knöpfe von Nr. 157 in Nr. 158 (D147). Die Nummern dieses Berichts gelten für den Stand b95478e.
+
 Alle 8 Urteile in der Stichprobe bestätigt. Vor dem Streichen die genannten Restschritte in den Nachfolge-Eintrag übernehmen (Spalte „Vorher“).
 
 | Nr. | Eintrag | Begründung/Evidenz | Vorher |
