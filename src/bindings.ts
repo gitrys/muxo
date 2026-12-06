@@ -5101,8 +5101,8 @@ export type WorkView_Deserialize = {
 	ready: string[],
 	batch?: RemuxBatch_Deserialize | null,
 	/**
-	 *  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a
-	 *  suspend, D51).
+	 *  Jobs that write the user's files and wait or run ([`WRITING_KINDS`]): asked before a
+	 *  suspend (D51).
 	 */
 	writing: number,
 	/**  The other work running now, in the order the bottom bar shows it. */
@@ -5129,8 +5129,8 @@ export type WorkView_Serialize = {
 	ready: string[],
 	batch: RemuxBatch_Serialize | null,
 	/**
-	 *  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a
-	 *  suspend, D51).
+	 *  Jobs that write the user's files and wait or run ([`WRITING_KINDS`]): asked before a
+	 *  suspend (D51).
 	 */
 	writing: number,
 	/**  The other work running now, in the order the bottom bar shows it. */

@@ -36,7 +36,8 @@ pub type Notify = Box<dyn Fn(PowerState) + Send + Sync>;
 pub const COUNTDOWN: Duration = Duration::from_secs(60);
 
 /// The jobs that write the user's files: only after these does the action come (D134), not after
-/// an analysis alone. Audio sync's added track writes the file too (D167).
+/// an analysis alone. Audio sync's added track writes the file too (D167); a subtitle export
+/// writes only an SRT and brings no action (D134 addendum).
 const WRITE_KINDS: [&str; 3] = [remux::JOB_KIND, quick_edit::JOB_KIND, audio_merge::JOB_KIND];
 
 /// What the PC does when all jobs are done after a remux, Quick-Edit or added audio track (D134).
@@ -718,6 +719,19 @@ mod tests {
         s.power.set_after_jobs(AfterJobs::Sleep);
         s.power.jobs_changed(&[analysis(JobState::Running)]);
         s.power.jobs_changed(&[analysis(JobState::Succeeded)]);
+        assert!(s.power.state().countdown.is_none());
+        assert!(s.acted.recv_timeout(NOT_IN).is_err());
+    }
+
+    /// D134 addendum: a subtitle export writes only an SRT and brings no action.
+    #[test]
+    fn an_export_alone_brings_no_action() {
+        let s = setup(false, false, SHORT);
+        s.power.set_after_jobs(AfterJobs::Sleep);
+        s.power
+            .jobs_changed(&[job(crate::extract::JOB_KIND, JobState::Running)]);
+        s.power
+            .jobs_changed(&[job(crate::extract::JOB_KIND, JobState::Succeeded)]);
         assert!(s.power.state().countdown.is_none());
         assert!(s.acted.recv_timeout(NOT_IN).is_err());
     }

@@ -47,6 +47,15 @@ impl WriteKind {
     }
 }
 
+/// The jobs that write the user's files, asked about before a server is put to sleep (D51
+/// addendum): remux and Quick-Edit, the audio merge (D141) and the subtitle export (D65).
+const WRITING_KINDS: [&str; 4] = [
+    remux::JOB_KIND,
+    quick_edit::JOB_KIND,
+    audio_merge::JOB_KIND,
+    extract::JOB_KIND,
+];
+
 /// Where one file stands with its remux or Quick-Edit (D27, D28).
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(
@@ -220,8 +229,8 @@ pub struct WorkView {
     /// The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]).
     pub ready: Vec<String>,
     pub batch: Option<RemuxBatch>,
-    /// Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a
-    /// suspend, D51).
+    /// Jobs that write the user's files and wait or run ([`WRITING_KINDS`]): asked before a
+    /// suspend (D51).
     pub writing: u32,
     /// The other work running now, in the order the bottom bar shows it.
     pub activities: Vec<Activity>,
@@ -306,7 +315,7 @@ pub fn work_view(jobs: &[Job], files: &[LibraryFile]) -> WorkView {
     view.batch = remux_batch(jobs);
     view.writing = u32::try_from(
         jobs.iter()
-            .filter(|job| WriteKind::of(job).is_some() && is_active(job))
+            .filter(|job| WRITING_KINDS.contains(&job.kind.as_str()) && is_active(job))
             .count(),
     )
     .unwrap_or(u32::MAX);
@@ -1143,5 +1152,23 @@ mod tests {
         ];
         assert_eq!(work_view(&jobs, &[]).writing, 2);
         assert_eq!(work_view(&[], &[]).writing, 0);
+    }
+
+    /// ta01 B3 (D51 addendum): an audio merge and a subtitle export write files too.
+    #[test]
+    fn writing_counts_audio_merges_and_exports() {
+        let merge = Job {
+            kind: audio_merge::JOB_KIND.to_owned(),
+            ..job(1, "/a.mkv", JobState::Running)
+        };
+        let export = Job {
+            kind: extract::JOB_KIND.to_owned(),
+            ..job(2, "/b.mkv", JobState::Queued)
+        };
+        let done = Job {
+            kind: audio_merge::JOB_KIND.to_owned(),
+            ..job(3, "/c.mkv", JobState::Succeeded)
+        };
+        assert_eq!(work_view(&[merge, export, done], &[]).writing, 2);
     }
 }

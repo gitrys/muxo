@@ -28,7 +28,7 @@ export function ServerMenu({
   onOpenSettings,
 }: {
   servers: ReturnType<typeof useServers>;
-  /** Remux and Quick-Edit jobs queued or running. */
+  /** Jobs that write the user's files, queued or running (remux, Quick-Edit, audio merge, export). */
   writing: number;
   onOpenSettings: () => void;
 }) {
@@ -118,8 +118,9 @@ export function ServerMenu({
           <div className="flex flex-col gap-2 pr-8">
             <DialogTitle>Suspend {asking?.name}?</DialogTitle>
             <DialogDescription>
-              {writing === 1 ? "A remux, Quick-Edit or audio merge is" : `${writing} remuxes, Quick-Edits or audio merges are`} running or
-              waiting. If they write to {asking?.name}, they fail when it falls asleep.
+              {writing === 1 ? "A job that writes files is" : `${writing} jobs that write files are`} running or
+              waiting (remux, Quick-Edit, adding audio, saving a subtitle). If they write to {asking?.name}, they fail
+              when it falls asleep.
             </DialogDescription>
           </div>
           <div className="mt-2 flex justify-end gap-2">
