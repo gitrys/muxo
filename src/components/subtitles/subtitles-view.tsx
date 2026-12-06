@@ -361,6 +361,12 @@ export function SubtitlesView({
     else actions.remove(list.map(subtitleRef));
   };
   const ask = confirmRemoval ? "…" : "";
+  // The rows "Restore original" for several asks about (D118); one row restores at once.
+  const [restoring, setRestoring] = useState<BatchRow[] | null>(null);
+  const askRestore = (list: BatchRow[]) => {
+    if (confirmRemoval && list.length > 1) setRestoring(list);
+    else actions.restore(list.map(subtitleRef));
+  };
   const shownError =
     batch.error ??
     error ??
@@ -627,10 +633,10 @@ export function SubtitlesView({
       {
         kind: "item",
         key: "restore",
-        label: `Restore original${countSuffix(menu.restore.length)}`,
+        label: `Restore original${countSuffix(menu.restore.length)}${menu.restore.length > 1 ? ask : ""}`,
         icon: Undo2,
         blocked: menu.restore.length === 0 ? "None of these subtitles can be restored now." : null,
-        onSelect: () => actions.restore(menu.restore.map(subtitleRef)),
+        onSelect: () => askRestore(menu.restore),
       },
       ...(menu.retry.length > 0
         ? [
@@ -1209,6 +1215,14 @@ Last saved: ${row.savedTo}`}`}
           subtitles={removing}
           onConfirm={() => actions.remove(removing.map(subtitleRef))}
           onClose={() => setRemoving(null)}
+        />
+      )}
+      {restoring !== null && (
+        <RemoveSubtitlesDialog
+          subtitles={restoring}
+          restore
+          onConfirm={() => actions.restore(restoring.map(subtitleRef))}
+          onClose={() => setRestoring(null)}
         />
       )}
     </section>

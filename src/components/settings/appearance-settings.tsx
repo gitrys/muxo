@@ -224,7 +224,7 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
       <SettingsSection title="Questions">
         <SettingRow
           name="Ask before removing"
-          hint="Removing a subtitle (in the Subtitles tab or at its track in Main), files from the list (menu or Delete key) or a server asks first. Off: it is removed at once. Edit in place and suspending a server while jobs run always ask."
+          hint="Removing a subtitle (in the Subtitles tab or at its track in Main), files from the list (menu or Delete key) or a server, and restoring the originals of several subtitles in the Subtitles tab, ask first. Off: it is removed at once. Edit in place and suspending a server while jobs run always ask."
           disabled={busy}
           onReset={current.confirmRemoval ? null : () => void appearance.save({ ...current, confirmRemoval: true })}
         >

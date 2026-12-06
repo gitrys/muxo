@@ -361,6 +361,27 @@ export function removeQuestion(rows: Pick<BatchRow, "fileName" | "videoName">[])
   };
 }
 
+/**
+ * The question before "Restore original" for several subtitles (D103, D118): only from the menu
+ * of several rows, while Settings › Appearance › Ask before removing is on. One row restores at
+ * once; so do the editor and Main.
+ */
+export function restoreQuestion(rows: Pick<BatchRow, "fileName">[]): { title: string; description: string } {
+  const first = rows[0];
+  if (rows.length === 1 && first !== undefined) {
+    return {
+      title: `Restore ${first.fileName}?`,
+      description:
+        "Muxo's copy goes back to the subtitle as it was added: HI removal, syncs and shifts done on it are undone. Your own file stays as it is.",
+    };
+  }
+  return {
+    title: `Restore ${rows.length} subtitles?`,
+    description:
+      "Muxo's copies go back to the subtitles as they were added: HI removal, syncs and shifts done on them are undone. Your own files stay as they are.",
+  };
+}
+
 /** The keys from `from` to `to` in row order (Shift+click on a checkbox column, as in the old app). */
 export function keysBetween(rows: BatchRow[], from: string, to: string): string[] {
   const a = rows.findIndex((row) => row.key === from);

@@ -25,6 +25,7 @@ import {
   removeBlocked,
   removeQuestion,
   restoreBlocked,
+  restoreQuestion,
   retryableJob,
   rowAudio,
   revealedRows,
@@ -377,6 +378,14 @@ describe("the menu of several subtitles (D117)", () => {
     expect(removeQuestion([withVideo!, rows[1]!]).description).toMatch(/^They are no longer added/);
     expect(removeQuestion([withVideo!, withoutVideoRow!]).description).toMatch(/^Those added to a video/);
     expect(removeQuestion([withoutVideoRow!, withoutVideoRow!]).description).toMatch(/^They leave the list/);
+  });
+
+  it("asks before restoring several, naming what is undone (D118)", () => {
+    const [first, second] = rows;
+    expect(restoreQuestion([first!, second!]).title).toBe("Restore 2 subtitles?");
+    expect(restoreQuestion([first!, second!]).description).toContain("HI removal, syncs and shifts");
+    expect(restoreQuestion([first!, second!]).description).toContain("Your own files stay");
+    expect(restoreQuestion([first!]).title).toBe("Restore A.en.srt?");
   });
 });
 
