@@ -960,3 +960,30 @@ fn lapse_without_speech_fails_with_its_reason() {
     );
     assert_eq!(fs::read(&copy).unwrap(), before);
 }
+
+/// Muxo's Python loads no module from the working directory (ta08 B3): `-c` and `-m` would put it
+/// first on `sys.path`, so a `json.py` there would run in place of the real one.
+#[test]
+fn muxos_python_ignores_modules_in_the_working_directory() {
+    let locator = locator();
+    let python = locator.find(&tools::PYTHON).unwrap();
+    let dir = TempDir::new("python-safe-path");
+    let marker = dir.0.join("planted-ran");
+    fs::write(
+        dir.0.join("json.py"),
+        "open(__file__.replace('json.py', 'planted-ran'), 'w').close()\n",
+    )
+    .unwrap();
+    let output = std::process::Command::new(&python)
+        .args(["-c", "import json; print(json.dumps(1))"])
+        .envs(muxo_core::python_env::run_env(&python))
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!marker.exists(), "json.py from the working directory ran");
+}

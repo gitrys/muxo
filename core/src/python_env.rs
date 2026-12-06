@@ -82,11 +82,13 @@ pub fn env_root(python: &Path) -> Option<PathBuf> {
 }
 
 /// Environment variables for every run of Muxo's Python: no packages from the user's own
-/// site-packages, no pip configuration of the user's, UTF-8 output (ffsubsync prints with `rich`),
+/// site-packages, none from the working directory (`-c` and `-m` would put it first on
+/// `sys.path`), no pip configuration of the user's, UTF-8 output (ffsubsync prints with `rich`),
 /// and torch's cache inside the environment (silero, D70) instead of the user's home.
 pub fn run_env(python: &Path) -> Vec<(&'static str, OsString)> {
     let mut vars: Vec<(&'static str, OsString)> = vec![
         ("PYTHONNOUSERSITE", "1".into()),
+        ("PYTHONSAFEPATH", "1".into()),
         ("PYTHONUTF8", "1".into()),
         ("PYTHONIOENCODING", "utf-8".into()),
         ("PIP_CONFIG_FILE", platform::NULL_DEVICE.into()),
