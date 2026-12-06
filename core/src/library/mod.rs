@@ -75,7 +75,8 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
         "ALTER TABLE library_files ADD COLUMN external_subtitles TEXT;",
         // v8: analysed files are read once more for the frame rate of their video tracks (D163):
         // forgetting the size and time of change makes the stored result count as outdated. The
-        // user's changes, TMDB answers and remux marks stay.
+        // user's changes and TMDB answers stay; the new analysis drops the remux mark (`set_result`,
+        // D27), so remuxed files show as not remuxed (D163, addendum).
         "UPDATE library_files SET file_size = NULL, file_modified = NULL WHERE status = 'ready';",
     ],
 };

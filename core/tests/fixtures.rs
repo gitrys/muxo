@@ -359,11 +359,18 @@ fn check_program_reports_a_file_that_does_not_run_as_broken() {
 fn locate_tool_tells_where_mkvmerge_was_found() {
     let (path, source) = platform::locate_tool(&mkvmerge::TOOL, &[repo_root()]).unwrap();
     assert!(path.is_file());
-    // tools/ (Windows checkout) or the PATH (Linux package); the env var is not set in tests.
-    assert!(
-        matches!(source, ToolSource::ToolsFolder | ToolSource::Path),
-        "{source:?}"
-    );
+    match std::env::var_os("MUXO_MKVMERGE") {
+        // Set for a run without tools/, e.g. in a worktree (AGENTS.md §9).
+        Some(var) => {
+            assert_eq!(source, ToolSource::EnvVar);
+            assert_eq!(path, std::path::PathBuf::from(var));
+        }
+        // tools/ (Windows checkout) or the PATH (Linux package).
+        None => assert!(
+            matches!(source, ToolSource::ToolsFolder | ToolSource::Path),
+            "{source:?}"
+        ),
+    }
 }
 
 // --- A folder chosen under Settings › Tools (D30) --------------------------------------------------

@@ -2273,6 +2273,11 @@ mod tests {
         let lapse = root.join("tools").join("lapse");
         fs::create_dir_all(&lapse).unwrap();
         fs::write(lapse.join(platform::executable_name("lapse")), "").unwrap();
+        // Chosen for its package, so a MUXO_LAPSE of the test run does not win (D30).
+        locator.set_folders(tools::ToolFolders {
+            lapse: Some(lapse.to_string_lossy().into_owned()),
+            ..Default::default()
+        });
         let input = EngineInput {
             reference: Path::new("audio.wav"),
             subtitle: Path::new("input.srt"),
