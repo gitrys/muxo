@@ -2069,6 +2069,14 @@ mod tests {
         )
         .unwrap();
         let locator = ToolLocator::new(vec![root.clone()]);
+        // Chosen for their packages, so a MUXO_FFMPEG or MUXO_PYTHON of the test run does not win
+        // over the stand-ins (D30).
+        let folder = |path: &Path| Some(path.to_string_lossy().into_owned());
+        locator.set_folders(tools::ToolFolders {
+            ffmpeg: folder(&ffmpeg),
+            python: python.parent().and_then(folder),
+            ..Default::default()
+        });
         (root, locator)
     }
 
@@ -2276,7 +2284,7 @@ mod tests {
         // Chosen for its package, so a MUXO_LAPSE of the test run does not win (D30).
         locator.set_folders(tools::ToolFolders {
             lapse: Some(lapse.to_string_lossy().into_owned()),
-            ..Default::default()
+            ..locator.folders()
         });
         let input = EngineInput {
             reference: Path::new("audio.wav"),
@@ -2489,7 +2497,13 @@ mod tests {
 
     #[test]
     fn a_missing_python_names_the_package() {
-        let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-tools")]);
+        let empty = std::env::temp_dir().join("muxo-test-no-tools");
+        let locator = ToolLocator::new(vec![empty.clone()]);
+        // An empty folder chosen for Python, so a MUXO_PYTHON of the test run does not find one.
+        locator.set_folders(tools::ToolFolders {
+            python: Some(empty.join("python").to_string_lossy().into_owned()),
+            ..Default::default()
+        });
         let infos = engine_infos(&locator, false);
         let ffsubsync = infos.iter().find(|e| e.id == "ffsubsync").unwrap();
         assert_eq!(

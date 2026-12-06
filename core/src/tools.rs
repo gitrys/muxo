@@ -885,7 +885,12 @@ mod tests {
         assert!(install_hint(python, InstallRoute::Apt).contains("tools/python/"));
         // Only below the roots: a Python on the PATH lacks the engines (D69).
         let locator = ToolLocator::new(vec![std::env::temp_dir().join("muxo-test-no-python")]);
-        match locator.locate(&PYTHON) {
+        // Without its environment variable, so a MUXO_PYTHON of the test run does not answer.
+        let unset = Tool {
+            env_var: "MUXO_TEST_NEVER_SET",
+            ..PYTHON
+        };
+        match locator.locate(&unset) {
             Err(AppError::ToolNotFound(message)) => {
                 assert!(
                     message.contains("Install it in the Tools view"),

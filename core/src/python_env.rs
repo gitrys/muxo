@@ -951,6 +951,13 @@ mod tests {
         python
     }
 
+    /// Muxo's Python without its environment variable, so a MUXO_PYTHON of the test run does not
+    /// replace the search under test.
+    const PYTHON_UNSET: crate::platform::Tool = crate::platform::Tool {
+        env_var: "MUXO_TEST_NEVER_SET",
+        ..tools::PYTHON
+    };
+
     #[test]
     fn the_python_current_txt_names_is_the_one_found() {
         let dir = TempDir::new("locate");
@@ -960,18 +967,18 @@ mod tests {
         let roots = vec![dir.0.clone()];
         // Without a pointer: none, and never one from the PATH.
         assert!(matches!(
-            locate(&tools::PYTHON, &roots),
+            locate(&PYTHON_UNSET, &roots),
             Err(AppError::ToolNotFound(_))
         ));
         set_current(&python_dir, "3.12.15-1").unwrap();
-        assert_eq!(locate(&tools::PYTHON, &roots).unwrap().0, older);
+        assert_eq!(locate(&PYTHON_UNSET, &roots).unwrap().0, older);
         set_current(&python_dir, "3.12.16-2").unwrap();
-        let (found, source) = locate(&tools::PYTHON, &roots).unwrap();
+        let (found, source) = locate(&PYTHON_UNSET, &roots).unwrap();
         assert_eq!((found, source), (newer, ToolSource::ToolsFolder));
         assert!(!python_dir.join(CURRENT_PART).exists());
         // A pointer that is no plain name counts as none.
         fs::write(python_dir.join(CURRENT), "../3.12.16-2\n").unwrap();
-        assert!(locate(&tools::PYTHON, &roots).is_err());
+        assert!(locate(&PYTHON_UNSET, &roots).is_err());
     }
 
     #[test]
