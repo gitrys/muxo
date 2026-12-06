@@ -26,6 +26,7 @@ function server(id: number, name: string, sshReady: boolean): Server {
     suspendVia: "polkit",
     sshReady,
     suspendPermission: "unknown",
+    keepOn: [],
   };
 }
 

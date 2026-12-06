@@ -715,7 +715,7 @@ export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
 
 export const JOB_KINDS = {"analysis":"analyze-files","audioAlign":"audio-align","audioMerge":"audio-merge","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
 
-export const NEW_SERVER = {"address":"","broadcast":"255.255.255.255","checkPort":22,"mac":"","name":"","sshPort":22,"sshUser":"","suspendVia":"polkit","wolPort":9} as const;
+export const NEW_SERVER = {"address":"","broadcast":"255.255.255.255","checkPort":22,"keepOn":[],"mac":"","name":"","sshPort":22,"sshUser":"","suspendVia":"polkit","wolPort":9} as const;
 
 export const RECENT_LOG_LINES = 2000 as const;
 
@@ -2286,6 +2286,20 @@ export type KeepAudio =
 "untilClosed";
 
 /**
+ *  A time in which Muxo does not put the server to sleep after the jobs (D165), e.g. while its
+ *  backup runs: on the given days from `from` to `to`, in the local time of this PC. A `to` before
+ *  `from` runs past midnight into the next day.
+ */
+export type KeepOnTime = {
+	/**  1 = Monday … 7 = Sunday, each once, in order once checked. */
+	days: number[],
+	/**  Minutes after midnight. */
+	from: number,
+	/**  Minutes after midnight; the minute itself no longer counts. */
+	to: number,
+};
+
+/**
  *  Where a kept track stands among the kept tracks: in the file's order and in the proposed one
  *  (both from 1). Removed tracks do not count, so removing a track alone moves nothing.
  */
@@ -3622,6 +3636,8 @@ export type Server = {
 	sshReady: boolean,
 	/**  Whether the server lets the user suspend; known only after a suspend from Muxo. */
 	suspendPermission: SuspendPermission,
+	/**  Times Muxo does not put it to sleep after the jobs (D165). */
+	keepOn: KeepOnTime[],
 };
 
 /**  A server as the settings send it; not trusted until [`ServerInput::check`]. */
@@ -3635,6 +3651,8 @@ export type ServerInput = {
 	sshUser: string,
 	sshPort: number,
 	suspendVia: SuspendVia,
+	/**  Times Muxo does not put it to sleep after the jobs (D165). */
+	keepOn: KeepOnTime[],
 };
 
 export type ServerState = 

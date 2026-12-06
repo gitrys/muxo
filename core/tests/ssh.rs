@@ -13,7 +13,9 @@ use std::time::Duration;
 use muxo_core::AppError;
 use muxo_core::secrets::{SecretStore, SecretVault, StoreError};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
-use muxo_core::servers::{ServerInput, Servers, SharedServers, SuspendPermission, SuspendVia};
+use muxo_core::servers::{
+    KeepOnTime, ServerInput, Servers, SharedServers, SuspendPermission, SuspendVia,
+};
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg, Response, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
@@ -284,6 +286,7 @@ fn servers_with(port: u16, via: SuspendVia) -> (SharedServers, u32) {
             ssh_user: USER.to_owned(),
             ssh_port: port,
             suspend_via: via,
+            keep_on: Vec::new(),
         })
         .unwrap();
     (Arc::new(Mutex::new(servers)), server.id)
@@ -328,6 +331,57 @@ fn set_up_adds_a_restricted_key_and_suspend_runs_with_it() {
     // The install command, then suspend: the test ran no command.
     assert_eq!(commands.last().unwrap(), "systemctl suspend");
     assert_eq!(commands.len(), 2);
+}
+
+/// D165: in a keep-on time the server stays on after the jobs, without a connection; outside it
+/// goes to sleep as usual.
+#[test]
+fn after_the_jobs_a_keep_on_time_keeps_the_server_on() {
+    let running = start(&[MethodKind::Password, MethodKind::PublicKey]);
+    let (servers, id) = servers_with(running.port, SuspendVia::Polkit);
+    let keys = SshKeys::new(Arc::new(Vault::new(true)));
+    ssh::set_up(&servers, &keys, id, PASSWORD).unwrap();
+    let mut input = {
+        let server = servers.lock().unwrap().get(id).unwrap().clone();
+        ServerInput {
+            name: server.name,
+            address: server.address,
+            mac: server.mac,
+            broadcast: server.broadcast,
+            wol_port: server.wol_port,
+            check_port: server.check_port,
+            ssh_user: server.ssh_user,
+            ssh_port: server.ssh_port,
+            suspend_via: server.suspend_via,
+            keep_on: Vec::new(),
+        }
+    };
+    input.keep_on = vec![KeepOnTime {
+        days: vec![1],
+        from: 120,
+        to: 360,
+    }];
+    servers.lock().unwrap().update(id, &input).unwrap();
+    let before = running.server.recorded.lock().unwrap().commands.len();
+
+    // Monday 03:00.
+    assert_eq!(
+        message(ssh::sleep_after_jobs(&servers, &keys, id, 1, 180)),
+        "NAS stays on: Mon 02:00–06:00 is a keep-on time."
+    );
+    assert_eq!(
+        running.server.recorded.lock().unwrap().commands.len(),
+        before,
+        "no command reached the server"
+    );
+
+    // Monday 06:00: the time is over.
+    assert_eq!(
+        ssh::sleep_after_jobs(&servers, &keys, id, 1, 360).unwrap(),
+        SuspendOutcome::Confirmed
+    );
+    let commands = running.server.recorded.lock().unwrap().commands.clone();
+    assert_eq!(commands.last().unwrap(), "systemctl suspend");
 }
 
 #[test]
@@ -391,6 +445,7 @@ fn a_changed_host_key_is_refused() {
         ssh_user: USER.to_owned(),
         ssh_port: first.port,
         suspend_via: SuspendVia::Polkit,
+        keep_on: Vec::new(),
     };
     // Changing only the check port keeps the setup; pointing SSH elsewhere would void it, so
     // the other server is reached through the remembered host key check instead.

@@ -12,7 +12,9 @@ use std::time::Duration;
 use muxo_core::AppError;
 use muxo_core::db::Db;
 use muxo_core::servers::monitor::{self, ServerMonitor, ServerState, ServerStatus};
-use muxo_core::servers::{ServerInput, Servers, SuspendPermission, SuspendVia, wol};
+use muxo_core::servers::{
+    KeepOnTime, MAX_KEEP_ON_TIMES, ServerInput, Servers, SuspendPermission, SuspendVia, wol,
+};
 
 /// A fresh data folder per test; removed when dropped (best effort).
 struct TempDir(PathBuf);
@@ -43,7 +45,95 @@ fn input(name: &str, address: &str, check_port: u16) -> ServerInput {
         ssh_user: String::new(),
         ssh_port: 22,
         suspend_via: SuspendVia::Polkit,
+        keep_on: Vec::new(),
     }
+}
+
+fn time(days: &[u8], from: u16, to: u16) -> KeepOnTime {
+    KeepOnTime {
+        days: days.to_vec(),
+        from,
+        to,
+    }
+}
+
+#[test]
+fn a_keep_on_time_covers_its_days_and_runs_past_midnight() {
+    // Monday 02:00–06:00: from counts, to does not.
+    let backup = time(&[1], 120, 360);
+    assert!(backup.covers(1, 120));
+    assert!(backup.covers(1, 359));
+    assert!(!backup.covers(1, 360));
+    assert!(!backup.covers(1, 119));
+    assert!(!backup.covers(2, 200), "another day");
+    // Sunday 23:00–01:00: the part after midnight is Monday's, even across the week's end.
+    let late = time(&[7], 23 * 60, 60);
+    assert!(late.covers(7, 23 * 60 + 30));
+    assert!(late.covers(1, 30));
+    assert!(!late.covers(1, 60));
+    assert!(
+        !late.covers(7, 30),
+        "Sunday's early morning belongs to Saturday"
+    );
+    assert!(!late.covers(6, 23 * 60 + 30));
+    assert_eq!(backup.label(), "Mon 02:00–06:00");
+    assert_eq!(time(&[1, 4], 23 * 60, 65).label(), "Mon, Thu 23:00–01:05");
+}
+
+#[test]
+fn keep_on_times_are_checked_saved_and_keep_the_ssh_setup() {
+    let dir = TempDir::new("keep-on");
+    let db = Arc::new(Db::open_in(&dir.0).unwrap());
+    let mut servers = Servers::load(Arc::clone(&db)).unwrap();
+    let base = ServerInput {
+        ssh_user: "media".to_owned(),
+        ..input("NAS", "nas", 22)
+    };
+    let id = servers.add(&base).unwrap().id;
+    servers.set_host_key(id, "ssh-ed25519 AAAA").unwrap();
+    servers.set_ssh_ready(id, true).unwrap();
+    let with_times = ServerInput {
+        keep_on: vec![time(&[4, 1, 1], 120, 360), time(&[7], 23 * 60, 60)],
+        ..base.clone()
+    };
+    let server = servers.update(id, &with_times).unwrap();
+    assert_eq!(
+        server.keep_on,
+        [time(&[1, 4], 120, 360), time(&[7], 23 * 60, 60)],
+        "days sorted, each once"
+    );
+    assert!(server.ssh_ready, "keep-on times do not void the setup");
+    assert_eq!(
+        server.keep_on_at(4, 200).map(KeepOnTime::label).as_deref(),
+        Some("Mon, Thu 02:00–06:00")
+    );
+    assert!(server.keep_on_at(4, 400).is_none());
+    drop(servers);
+
+    let servers = Servers::load(Arc::clone(&db)).unwrap();
+    let loaded = servers.get(id).unwrap().clone();
+    assert_eq!(loaded.keep_on, server.keep_on, "they survive a restart");
+    assert!(loaded.ssh_ready);
+
+    let refused = |times: Vec<KeepOnTime>| match Servers::in_memory().add(&ServerInput {
+        keep_on: times,
+        ..base.clone()
+    }) {
+        Err(AppError::InvalidInput(message)) => message,
+        other => panic!("expected InvalidInput, got {other:?}"),
+    };
+    assert!(refused(vec![time(&[], 120, 360)]).contains("at least one day"));
+    assert!(refused(vec![time(&[8], 120, 360)]).contains("Monday to Sunday"));
+    assert!(refused(vec![time(&[1], 120, 120)]).contains("same minute"));
+    assert!(refused(vec![time(&[1], 120, 24 * 60)]).contains("23:59"));
+    assert!(refused(vec![time(&[1], 120, 360); MAX_KEEP_ON_TIMES + 1]).contains("at most"));
+
+    // A row whose times cannot be read (a hand edit) keeps the server, without times.
+    db.write(|t| t.execute("UPDATE servers SET keep_on = 'not json'", []))
+        .unwrap();
+    drop(servers);
+    let servers = Servers::load(db).unwrap();
+    assert!(servers.get(id).unwrap().keep_on.is_empty());
 }
 
 #[test]
@@ -308,7 +398,7 @@ fn servers_saved_before_ssh_are_migrated_with_the_defaults() {
     drop(connection);
 
     let db = Arc::new(Db::open_in(&dir.0).unwrap());
-    assert_eq!(muxo_core::db::schema_version(&db, "servers").unwrap(), 3);
+    assert_eq!(muxo_core::db::schema_version(&db, "servers").unwrap(), 4);
     let servers = Servers::load(db).unwrap();
     let nas = &servers.list()[0];
     assert_eq!(
@@ -318,6 +408,7 @@ fn servers_saved_before_ssh_are_migrated_with_the_defaults() {
     assert_eq!(nas.suspend_via, SuspendVia::Polkit);
     assert!(!nas.ssh_ready && nas.host_key.is_none());
     assert_eq!(nas.suspend_permission, SuspendPermission::Unknown);
+    assert!(nas.keep_on.is_empty(), "no keep-on times (D165)");
 }
 
 #[test]

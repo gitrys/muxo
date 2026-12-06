@@ -4804,8 +4804,8 @@ fn analyse_tool_failures_again(app: &AppHandle, jobs: &Jobs, library: SharedLibr
 }
 
 /// Puts a server to sleep for the action after the jobs (D162), as the server's button does: by
-/// SSH, then the online check looks often. The servers are managed after the power, so they are
-/// looked up when it runs.
+/// SSH, then the online check looks often; in one of its keep-on times it stays on (D165), by this
+/// PC's local time. The servers are managed after the power, so they are looked up when it runs.
 fn server_suspender(app: &AppHandle) -> muxo_core::power::SuspendServer {
     let app = app.clone();
     Box::new(move |id| {
@@ -4817,7 +4817,8 @@ fn server_suspender(app: &AppHandle) -> muxo_core::power::SuspendServer {
                 "The servers are not loaded; see the log.".to_owned(),
             ));
         };
-        let outcome = ssh::suspend(&servers, &keys, id)?;
+        let (weekday, minute) = local_weekday_minute();
+        let outcome = ssh::sleep_after_jobs(&servers, &keys, id, weekday, minute)?;
         if let Some(monitor) = app.try_state::<Monitor>()
             && let Some(monitor) = &monitor.0
         {
@@ -4826,6 +4827,16 @@ fn server_suspender(app: &AppHandle) -> muxo_core::power::SuspendServer {
         log::info!("Server {id} put to sleep after the jobs: {outcome:?}");
         Ok(())
     })
+}
+
+/// Weekday (1 = Monday) and minute after midnight in this PC's time zone, for keep-on times
+/// (D165). Without a known zone jiff takes UTC and logs why.
+fn local_weekday_minute() -> (u8, u16) {
+    let now = jiff::ZonedDateTime::now();
+    let weekday = u8::try_from(now.weekday().to_monday_one_offset()).unwrap_or(1);
+    let hour = u16::try_from(now.hour()).unwrap_or(0);
+    let minute = u16::try_from(now.minute()).unwrap_or(0);
+    (weekday, hour * 60 + minute)
 }
 
 /// Sends `PowerChanged` (D133).

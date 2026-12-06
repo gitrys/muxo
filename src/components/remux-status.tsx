@@ -39,6 +39,7 @@ import {
   serverNote,
 } from "@/lib/power";
 import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
+import { keepOnLabel } from "@/lib/servers";
 import { cn } from "@/lib/utils";
 
 const BAR_FILL: Record<FooterTone, string> = {
@@ -448,6 +449,11 @@ function AfterJobsMenu({
                         {note && <TriangleAlert className="size-3 text-warning" aria-hidden />}
                       </span>
                       {note && <span className="text-2xs whitespace-normal text-muted-foreground">{note}</span>}
+                      {note === null && s.keepOn.length > 0 && (
+                        <span className="text-2xs whitespace-normal text-muted-foreground">
+                          Keeps on {s.keepOn.map(keepOnLabel).join("; ")}
+                        </span>
+                      )}
                     </span>
                   </DropdownMenuRadioItem>
                 );

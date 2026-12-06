@@ -281,6 +281,36 @@ pub fn suspend(
     Ok(outcome)
 }
 
+/// Puts server `id` to sleep once all jobs are done (D162), unless `minute` (after midnight) on
+/// `weekday` (1 = Monday, this PC's local time) lies in one of its keep-on times (D165): then it
+/// stays on, without any connection, and the message says which time. The server's own button
+/// suspends regardless: a click is meant.
+pub fn sleep_after_jobs(
+    servers: &SharedServers,
+    keys: &SshKeys,
+    id: u32,
+    weekday: u8,
+    minute: u16,
+) -> Result<SuspendOutcome, AppError> {
+    {
+        let list = lock(servers);
+        let server = list.get(id)?;
+        if let Some(time) = server.keep_on_at(weekday, minute) {
+            log::info!(
+                "{} stays on after the jobs: {} is a keep-on time",
+                server.name,
+                time.label()
+            );
+            return Err(AppError::InvalidState(format!(
+                "{} stays on: {} is a keep-on time.",
+                server.name,
+                time.label()
+            )));
+        }
+    }
+    suspend(servers, keys, id)
+}
+
 /// Forgets the setup of server `id`: its key in the keyring and the host key. The line on the
 /// server stays until removed there (the guide shows how).
 pub fn reset(servers: &SharedServers, keys: &SshKeys, id: u32) -> Result<(), AppError> {

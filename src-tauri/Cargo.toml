@@ -20,6 +20,10 @@ muxo-core = { path = "../core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 log = "0.4.35"
+# Weekday and time of day on this PC, for the keep-on times of a server (D165); already in the
+# tree through `trash`, Unlicense OR MIT. Not chrono: unmaintained (RUSTSEC-2026-0543). The
+# system's time zone; on Windows with the bundled zone data, which Windows itself does not have.
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 serde.workspace = true
 specta.workspace = true
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }

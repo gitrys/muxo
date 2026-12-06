@@ -38,6 +38,8 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
          ALTER TABLE servers ADD COLUMN ssh_set_up_at INTEGER;",
         // D51: whether a suspend from Muxo showed that the server lets the user suspend.
         "ALTER TABLE servers ADD COLUMN suspend_permission TEXT NOT NULL DEFAULT 'unknown';",
+        // D165: times the server is not put to sleep after the jobs, as JSON ([`KeepOnTime`]).
+        "ALTER TABLE servers ADD COLUMN keep_on TEXT NOT NULL DEFAULT '[]';",
     ],
 };
 
@@ -79,6 +81,88 @@ pub const MAX_NAME_CHARS: usize = 100;
 const MAX_ADDRESS_CHARS: usize = 253;
 /// Longest SSH user name; Linux allows 32 characters.
 const MAX_USER_CHARS: usize = 32;
+
+/// Keep-on times a server may have (D165).
+pub const MAX_KEEP_ON_TIMES: usize = 20;
+
+/// Minutes in a day: a keep-on time starts and ends below this.
+const MINUTES_PER_DAY: u16 = 24 * 60;
+
+const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// A time in which Muxo does not put the server to sleep after the jobs (D165), e.g. while its
+/// backup runs: on the given days from `from` to `to`, in the local time of this PC. A `to` before
+/// `from` runs past midnight into the next day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepOnTime {
+    /// 1 = Monday … 7 = Sunday, each once, in order once checked.
+    pub days: Vec<u8>,
+    /// Minutes after midnight.
+    pub from: u16,
+    /// Minutes after midnight; the minute itself no longer counts.
+    pub to: u16,
+}
+
+impl KeepOnTime {
+    /// Sorts the days and drops doubles; refuses what cannot be meant.
+    fn checked(&self) -> Result<KeepOnTime, String> {
+        let mut days = self.days.clone();
+        days.sort_unstable();
+        days.dedup();
+        if days.is_empty() {
+            return Err("A keep-on time needs at least one day.".to_owned());
+        }
+        if days.iter().any(|day| !(1..=7).contains(day)) {
+            return Err("A keep-on time has a day that is not Monday to Sunday.".to_owned());
+        }
+        if self.from >= MINUTES_PER_DAY || self.to >= MINUTES_PER_DAY {
+            return Err("A keep-on time must be between 00:00 and 23:59.".to_owned());
+        }
+        if self.from == self.to {
+            return Err(format!(
+                "The keep-on time {} starts and ends at the same minute.",
+                clock(self.from)
+            ));
+        }
+        Ok(KeepOnTime {
+            days,
+            from: self.from,
+            to: self.to,
+        })
+    }
+
+    /// Whether `minute` (after midnight) on `weekday` (1 = Monday) lies in this time. The part of
+    /// a time past midnight belongs to the day after each of its days, Sunday to Monday too.
+    pub fn covers(&self, weekday: u8, minute: u16) -> bool {
+        if self.from < self.to {
+            return self.days.contains(&weekday) && (self.from..self.to).contains(&minute);
+        }
+        let previous = if weekday == 1 { 7 } else { weekday - 1 };
+        (self.days.contains(&weekday) && minute >= self.from)
+            || (self.days.contains(&previous) && minute < self.to)
+    }
+
+    /// E.g. "Mon 02:00–06:00" or "Mon, Thu 23:00–01:00".
+    pub fn label(&self) -> String {
+        let days: Vec<&str> = self
+            .days
+            .iter()
+            .filter_map(|day| DAY_NAMES.get(usize::from(*day).wrapping_sub(1)).copied())
+            .collect();
+        format!(
+            "{} {}–{}",
+            days.join(", "),
+            clock(self.from),
+            clock(self.to)
+        )
+    }
+}
+
+/// "02:05" for 125 minutes after midnight.
+fn clock(minutes: u16) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
 /// Where a magic packet usually goes: the whole local network (the settings start with it).
 const DEFAULT_BROADCAST: &str = "255.255.255.255";
 
@@ -141,12 +225,21 @@ pub struct Server {
     pub ssh_ready: bool,
     /// Whether the server lets the user suspend; known only after a suspend from Muxo.
     pub suspend_permission: SuspendPermission,
+    /// Times Muxo does not put it to sleep after the jobs (D165).
+    pub keep_on: Vec<KeepOnTime>,
     /// The server's host key as first seen, in OpenSSH format; a different one is refused.
     #[serde(skip)]
     pub host_key: Option<String>,
 }
 
 impl Server {
+    /// The keep-on time `minute` (after midnight) on `weekday` (1 = Monday) lies in, if any (D165).
+    pub fn keep_on_at(&self, weekday: u8, minute: u16) -> Option<&KeepOnTime> {
+        self.keep_on
+            .iter()
+            .find(|time| time.covers(weekday, minute))
+    }
+
     /// The fields that, when changed, make the setup void: another host, user or command.
     fn ssh_target(&self) -> (&str, &str, u16, SuspendVia) {
         (
@@ -171,6 +264,8 @@ pub struct ServerInput {
     pub ssh_user: String,
     pub ssh_port: u16,
     pub suspend_via: SuspendVia,
+    /// Times Muxo does not put it to sleep after the jobs (D165).
+    pub keep_on: Vec<KeepOnTime>,
 }
 
 impl ServerInput {
@@ -188,6 +283,7 @@ impl ServerInput {
             ssh_user: String::new(),
             ssh_port: 22,
             suspend_via: SuspendVia::default(),
+            keep_on: Vec::new(),
         }
     }
 
@@ -236,6 +332,17 @@ impl ServerInput {
                 return invalid(format!("The {label} must be between 1 and 65535."));
             }
         }
+        if self.keep_on.len() > MAX_KEEP_ON_TIMES {
+            return invalid(format!(
+                "A server can have at most {MAX_KEEP_ON_TIMES} keep-on times."
+            ));
+        }
+        let keep_on = self
+            .keep_on
+            .iter()
+            .map(KeepOnTime::checked)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(AppError::InvalidInput)?;
         Ok(Server {
             id,
             name: name.to_owned(),
@@ -249,9 +356,15 @@ impl ServerInput {
             suspend_via: self.suspend_via,
             ssh_ready: false,
             suspend_permission: SuspendPermission::Unknown,
+            keep_on,
             host_key: None,
         })
     }
+}
+
+/// The keep-on times as stored in the table.
+fn keep_on_json(times: &[KeepOnTime]) -> rusqlite::Result<String> {
+    serde_json::to_string(times).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
 /// An SSH user name, or "" (no suspend). It goes into the shell commands of the guide and into
@@ -308,7 +421,8 @@ impl Servers {
         let rows: Vec<Row> = db.read(|c| {
             let mut statement = c.prepare(
                 "SELECT id, name, address, mac, broadcast, wol_port, check_port, ssh_user,
-                 ssh_port, suspend_via, host_key, ssh_set_up_at, suspend_permission FROM servers
+                 ssh_port, suspend_via, host_key, ssh_set_up_at, suspend_permission, keep_on
+                 FROM servers
                  ORDER BY position, id",
             )?;
             statement
@@ -317,6 +431,7 @@ impl Servers {
                         Ok(u16::try_from(r.get::<_, i64>(i)?).unwrap_or(0))
                     };
                     let via: String = r.get(9)?;
+                    let keep_on: String = r.get(13)?;
                     Ok((
                         r.get::<_, u32>(0)?,
                         ServerInput {
@@ -331,6 +446,8 @@ impl Servers {
                             // An unknown way (a newer Muxo) falls back to the default; the
                             // command on the server does not change by that.
                             suspend_via: SuspendVia::from_key(&via).unwrap_or_default(),
+                            // Unreadable JSON (a hand edit) counts as no keep-on times.
+                            keep_on: serde_json::from_str(&keep_on).unwrap_or_default(),
                         },
                         r.get::<_, Option<String>>(10)?,
                         r.get::<_, Option<i64>>(11)?.is_some(),
@@ -381,8 +498,8 @@ impl Servers {
                     t.execute(
                         "INSERT INTO servers
                          (name, address, mac, broadcast, wol_port, check_port, ssh_user, ssh_port,
-                          suspend_via, position)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                          suspend_via, position, keep_on)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                         params![
                             checked.name,
                             checked.address,
@@ -393,7 +510,8 @@ impl Servers {
                             checked.ssh_user,
                             checked.ssh_port,
                             checked.suspend_via.key(),
-                            position
+                            position,
+                            keep_on_json(&checked.keep_on)?
                         ],
                     )?;
                     Ok(t.last_insert_rowid())
@@ -433,7 +551,7 @@ impl Servers {
                      wol_port = ?6, check_port = ?7, ssh_user = ?8, ssh_port = ?9,
                      suspend_via = ?10, host_key = ?11,
                      ssh_set_up_at = CASE WHEN ?12 THEN ssh_set_up_at ELSE NULL END,
-                     suspend_permission = ?13
+                     suspend_permission = ?13, keep_on = ?14
                      WHERE id = ?1",
                     params![
                         id,
@@ -448,7 +566,8 @@ impl Servers {
                         server.suspend_via.key(),
                         server.host_key,
                         server.ssh_ready,
-                        server.suspend_permission.key()
+                        server.suspend_permission.key(),
+                        keep_on_json(&server.keep_on)?
                     ],
                 )
             })?;

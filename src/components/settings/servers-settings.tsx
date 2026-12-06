@@ -1,11 +1,21 @@
 import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { CircleAlert, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
-import { commands, type Server, type ServerInput, type SuspendVia } from "@/bindings";
+import { CircleAlert, LoaderCircle, Pencil, Plus, Trash2, X } from "lucide-react";
+import { commands, type KeepOnTime, type Server, type ServerInput, type SuspendVia } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import type { useServers } from "@/hooks/use-servers";
 import { SERVER_LIST } from "@/lib/navigation";
-import { dotClass, NEW_SERVER, STATE_LABEL } from "@/lib/servers";
+import {
+  clockOf,
+  dotClass,
+  MAX_KEEP_ON_TIMES,
+  minutesOf,
+  NEW_KEEP_ON,
+  NEW_SERVER,
+  STATE_LABEL,
+  toggleDay,
+  WEEK_DAYS,
+} from "@/lib/servers";
 import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import { ServerGuide } from "./server-guide";
@@ -254,6 +264,7 @@ function ServerForm({
     sshUser: initial.sshUser,
     sshPort: initial.sshPort,
     suspendVia: initial.suspendVia,
+    keepOn: initial.keepOn,
   });
   // Used once for the setup and dropped with the form; never kept anywhere (D51).
   const [password, setPassword] = useState("");
@@ -411,6 +422,11 @@ function ServerForm({
           }
         </Field>
       </div>
+      <KeepOnEditor
+        times={draft.keepOn}
+        disabled={busy}
+        onChange={(keepOn) => setDraft((d) => ({ ...d, keepOn }))}
+      />
       {voidsSetUp && (
         <p className="text-xs text-warning">
           This changes where or how Muxo suspends the server: enter the SSH password to set it up again.
@@ -426,6 +442,105 @@ function ServerForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The times Muxo does not put the server to sleep after the jobs (D165), e.g. while its backup
+ * runs: days as toggle buttons, from and to as time fields. Checked by the backend on save.
+ */
+function KeepOnEditor({
+  times,
+  disabled,
+  onChange,
+}: {
+  times: KeepOnTime[];
+  disabled: boolean;
+  onChange: (times: KeepOnTime[]) => void;
+}) {
+  const change = (index: number, next: Partial<KeepOnTime>) =>
+    onChange(times.map((time, i) => (i === index ? { ...time, ...next } : time)));
+  return (
+    <div role="group" aria-label="Keep on after the jobs" className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium">Keep on after the jobs</span>
+      <span className="text-2xs text-muted-foreground">
+        In these times Muxo does not put this server to sleep after the jobs, e.g. while its backup runs. A clicked
+        Suspend still works. Times are this PC&apos;s local time; an end before the start runs past midnight.
+      </span>
+      {times.map((time, index) => (
+        <div key={index} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="inline-flex rounded-lg bg-muted p-0.5">
+            {WEEK_DAYS.map((d) => {
+              const on = time.days.includes(d.day);
+              return (
+                <button
+                  key={d.day}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={d.name}
+                  title={d.name}
+                  disabled={disabled}
+                  className={cn(
+                    "rounded-md px-1.5 py-0.5 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
+                    on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => change(index, { days: toggleDay(time.days, d.day) })}
+                >
+                  {d.short}
+                </button>
+              );
+            })}
+          </span>
+          <label className="flex items-center gap-1.5">
+            From
+            <input
+              type="time"
+              className={FIELD}
+              value={clockOf(time.from)}
+              disabled={disabled}
+              onChange={(e) => {
+                const from = minutesOf(e.target.value);
+                if (from !== null) change(index, { from });
+              }}
+            />
+          </label>
+          <label className="flex items-center gap-1.5">
+            to
+            <input
+              type="time"
+              className={FIELD}
+              value={clockOf(time.to)}
+              disabled={disabled}
+              onChange={(e) => {
+                const to = minutesOf(e.target.value);
+                if (to !== null) change(index, { to });
+              }}
+            />
+          </label>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Remove this keep-on time"
+            title="Remove this keep-on time"
+            disabled={disabled}
+            onClick={() => onChange(times.filter((_, i) => i !== index))}
+          >
+            <X aria-hidden />
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || times.length >= MAX_KEEP_ON_TIMES}
+          onClick={() => onChange([...times, NEW_KEEP_ON])}
+        >
+          <Plus aria-hidden />
+          Add a time
+        </Button>
+      </div>
+    </div>
   );
 }
 
