@@ -640,7 +640,8 @@ impl JobKind for RemuxKind {
     fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError> {
         let params: RemuxParams = serde_json::from_value(params.clone())
             .map_err(|e| AppError::Internal(format!("Invalid remux parameters: {e}.")))?;
-        // The proposal as it is now: changes are locked while the job is queued or running.
+        // The proposal as it is now. Changes by hand, the original language among them, are
+        // locked while the job is queued or running (D27); rules and TMDB answers are not.
         let ((name, tracks, proposal), planned) = {
             let library = library::lock(&self.library);
             (
@@ -850,6 +851,28 @@ pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError
         )));
     }
     Ok(())
+}
+
+/// [`ensure_not_remuxing`] for a change that applies to all of `paths` at once, e.g. the original
+/// language of several files or of a series (D27): refused as a whole while any of them waits
+/// for or is in such a job, with that file's reason when it is the only one.
+pub fn ensure_none_remuxing(jobs: &JobManager, paths: &[String]) -> Result<(), AppError> {
+    let mut locked = Vec::new();
+    for path in paths {
+        match ensure_not_remuxing(jobs, path) {
+            Ok(()) => {}
+            Err(e @ AppError::InvalidState(_)) => locked.push(e),
+            Err(other) => return Err(other),
+        }
+    }
+    match locked.len() {
+        0 => Ok(()),
+        1 => Err(locked.remove(0)),
+        n => Err(AppError::InvalidState(format!(
+            "{n} of these files wait for or are in a remux, Quick-Edit or audio merge. \
+             Change them after that."
+        ))),
+    }
 }
 
 /// A tag no other partial file has: the time in nanoseconds, plus a counter for calls within one.

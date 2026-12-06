@@ -147,7 +147,11 @@ export function GroupView({
         </div>
         {first !== undefined && (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <OriginalLanguageChip file={first} onOpen={() => setLanguageOpen(true)} />
+            <OriginalLanguageChip
+              file={first}
+              locked={files.some((f) => work.locked(f.path))}
+              onOpen={() => setLanguageOpen(true)}
+            />
             <OriginalLanguageSource file={first} />
           </div>
         )}

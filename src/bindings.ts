@@ -93,12 +93,14 @@ export const commands = {
 	reanalyzeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("reanalyze_files", { paths }, options)),
 	/**
 	 *  Sets the original language of listed files by hand (`null`: automatic again) and makes their
-	 *  proposals again. Returns how many of `paths` are listed.
+	 *  proposals again. Returns how many of `paths` are listed. Refused while one of them waits for
+	 *  or is in a remux (D27): the remux writes the proposal it read at its start.
 	 */
 	setOriginalLanguage: (paths: string[], language: string | null, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_original_language", { paths, language }, options)),
 	/**
 	 *  Sets the original language of a whole series by hand (`null`: automatic again); it also
-	 *  applies to episodes added later. Returns how many listed files belong to the series.
+	 *  applies to episodes added later. Returns how many listed files belong to the series. Refused
+	 *  while an episode waits for or is in a remux (D27), like [`set_original_language`].
 	 */
 	setSeriesOriginalLanguage: (seriesKey: string, language: string | null, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_series_original_language", { seriesKey, language }, options)),
 	/**

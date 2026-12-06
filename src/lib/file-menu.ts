@@ -24,6 +24,8 @@ export type FileMenu = {
   reanalyze: string[];
   /** Files with changes by hand to take back. */
   revert: string[];
+  /** The original language can be set: none of the files waits for or is in a remux (D27). */
+  originalLanguage: boolean;
   /** A single file that can take a subtitle file or be shown in its folder. */
   addSubtitle: boolean;
   reveal: boolean;
@@ -44,6 +46,7 @@ export function fileMenu(files: LibraryFile_Serialize[], work: Work): FileMenu {
     quickEditWhy: quickEdit.length > 0 ? null : quickEditWhy(single !== null, singleActions?.quickEdit ?? null),
     reanalyze: allowed("reanalyse"),
     revert: allowed("revert"),
+    originalLanguage: files.every((f) => !work.locked(f.path)),
     addSubtitle: singleActions?.addSubtitle === true,
     reveal: singleActions?.reveal === true,
   };

@@ -27,14 +27,28 @@ const LANGUAGE_CHIP = cn(
  * The original language of the open file in its details heading (D40, D49), as in the old app: a
  * chip with the code that opens the dialog. Where it comes from follows the other chips.
  */
-export function OriginalLanguageChip({ file, onOpen }: { file: LibraryFile_Serialize; onOpen: () => void }) {
+export function OriginalLanguageChip({
+  file,
+  onOpen,
+  locked = false,
+}: {
+  file: LibraryFile_Serialize;
+  onOpen: () => void;
+  /** A file it applies to waits for or is in a remux; the backend refuses the change then (D27). */
+  locked?: boolean;
+}) {
   const { code } = languageSource(file);
   return (
     <button
       type="button"
       onClick={onOpen}
-      title="Original language (from TMDB or set by you): decides which tracks are kept. Click to change."
-      className={LANGUAGE_CHIP}
+      disabled={locked}
+      title={
+        locked
+          ? "Original language: locked while a remux or edit waits or runs. Change it after that."
+          : "Original language (from TMDB or set by you): decides which tracks are kept. Click to change."
+      }
+      className={cn(LANGUAGE_CHIP, "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-card")}
     >
       Original language: <span className="font-semibold uppercase">{code ?? "—"}</span>
       <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden />

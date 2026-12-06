@@ -10,6 +10,15 @@ impl Library {
             .any(|f| f.series.as_ref().is_some_and(|s| s.key == key))
     }
 
+    /// The paths of the listed files of the series with this key.
+    pub fn series_paths(&self, key: &str) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|f| f.series.as_ref().is_some_and(|s| s.key == key))
+            .map(|f| f.path.clone())
+            .collect()
+    }
+
     /// Sets (`Some`) or clears (`None`) the original language of the listed files among `paths`
     /// and makes their proposals again. Returns how many were listed.
     pub fn set_original_language(

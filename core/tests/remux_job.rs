@@ -218,6 +218,73 @@ impl JobKind for Blocking {
     }
 }
 
+/// The original language of several files or of a series (D27): one change to all of them, so
+/// one file in a remux refuses it as a whole.
+#[test]
+fn a_change_to_several_files_is_refused_while_one_of_them_is_remuxed() {
+    let dir = TempDir::new("remux-lock-many");
+    let (db, library, film) = library_with_film(&dir.0);
+    let second = dir.0.join("media").join("Second.mkv");
+    fs::copy(
+        repo_root().join("tests/fixtures/movies/test-de-movie.mkv"),
+        &second,
+    )
+    .unwrap();
+    let added = library::lock(&library).add_pending(vec![second.clone()]);
+    let tools = AnalysisTools {
+        mkvmerge: Ok(mkvmerge_path()),
+        ffprobe: None,
+    };
+    analysis::analyze(
+        &library,
+        &added.to_analyze,
+        &tools,
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    let second = second.to_string_lossy().into_owned();
+    let both = vec![film.clone(), second.clone()];
+    let jobs = JobManager::start(db, vec![Arc::new(Blocking)], |_| {}).unwrap();
+    assert!(remux::ensure_none_remuxing(&jobs, &both).is_ok());
+
+    remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &dir.0,
+        std::slice::from_ref(&film),
+    )
+    .unwrap();
+    // One of them: its own reason.
+    let error = remux::ensure_none_remuxing(&jobs, &both).unwrap_err();
+    assert!(
+        matches!(&error, AppError::InvalidState(m) if m.starts_with("Film.mkv is being remuxed")),
+        "{error:?}"
+    );
+    assert!(remux::ensure_none_remuxing(&jobs, std::slice::from_ref(&second)).is_ok());
+
+    // Both (the second waits behind the first): how many.
+    remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &dir.0,
+        std::slice::from_ref(&second),
+    )
+    .unwrap();
+    let error = remux::ensure_none_remuxing(&jobs, &both).unwrap_err();
+    assert!(
+        matches!(&error, AppError::InvalidState(m) if m.starts_with("2 of these files wait for")),
+        "{error:?}"
+    );
+
+    for job in jobs.snapshot().unwrap().jobs {
+        jobs.cancel(job.id).unwrap();
+    }
+    wait_for(&jobs, all_ended);
+    assert!(remux::ensure_none_remuxing(&jobs, &both).is_ok());
+    jobs.shutdown();
+}
+
 #[test]
 fn changes_are_locked_while_a_file_is_remuxed() {
     let dir = TempDir::new("remux-lock");

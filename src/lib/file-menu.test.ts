@@ -95,6 +95,17 @@ describe("fileMenu", () => {
     expect(menu.reveal).toBe(false);
   });
 
+  it("locks the original language while one of the files waits for or is in a remux (D27)", () => {
+    const files = [ready("/a", 0, null), ready("/b", 0, null)];
+    expect(fileMenu(files, work({})).originalLanguage).toBe(true);
+    const busy = workFrom({
+      ...EMPTY_WORK_VIEW,
+      files: [{ path: "/b", work: { state: "waiting", job: 1, kind: "remux" } }],
+    });
+    expect(fileMenu(files, busy).originalLanguage).toBe(false);
+    expect(fileMenu([ready("/a", 0, null)], busy).originalLanguage).toBe(true);
+  });
+
   it("says why one file cannot be edited in place", () => {
     const why = (quickEdit: FileActions_Serialize["quickEdit"]) =>
       fileMenu([ready("/a", 0, null)], work({ "/a": { reveal: true, quickEdit } })).quickEditWhy;

@@ -87,6 +87,14 @@ impl Jobs {
             Err(_) => Ok(()),
         }
     }
+
+    /// Like [`Self::ensure_not_remuxing`], for a change to all of `paths` at once.
+    fn ensure_none_remuxing(&self, paths: &[String]) -> Result<(), AppError> {
+        match self.manager() {
+            Ok(jobs) => remux::ensure_none_remuxing(jobs, paths),
+            Err(_) => Ok(()),
+        }
+    }
 }
 
 /// App settings that are not rules (D27), e.g. the output folder.
@@ -828,12 +836,14 @@ async fn reanalyze_files(
 }
 
 /// Sets the original language of listed files by hand (`null`: automatic again) and makes their
-/// proposals again. Returns how many of `paths` are listed.
+/// proposals again. Returns how many of `paths` are listed. Refused while one of them waits for
+/// or is in a remux (D27): the remux writes the proposal it read at its start.
 #[tauri::command]
 #[specta::specta]
 fn set_original_language(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
     paths: Vec<String>,
     language: Option<String>,
 ) -> Result<u32, AppError> {
@@ -841,18 +851,25 @@ fn set_original_language(
         .as_deref()
         .map(LanguageTag::from_input)
         .transpose()?;
-    let listed = library::lock(&library).set_original_language(&paths, language);
+    let listed = {
+        let mut guard = library::lock(&library);
+        // Under the list's lock, as when a remux is queued: nothing slips in between.
+        jobs.ensure_none_remuxing(&paths)?;
+        guard.set_original_language(&paths, language)
+    };
     send_library(&app);
     Ok(count(listed))
 }
 
 /// Sets the original language of a whole series by hand (`null`: automatic again); it also
-/// applies to episodes added later. Returns how many listed files belong to the series.
+/// applies to episodes added later. Returns how many listed files belong to the series. Refused
+/// while an episode waits for or is in a remux (D27), like [`set_original_language`].
 #[tauri::command]
 #[specta::specta]
 fn set_series_original_language(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
+    jobs: State<'_, Jobs>,
     series_key: String,
     language: Option<String>,
 ) -> Result<u32, AppError> {
@@ -868,6 +885,8 @@ fn set_series_original_language(
                 "No listed file belongs to the series \"{series_key}\"."
             )));
         }
+        // Under the list's lock, as when a remux is queued: nothing slips in between.
+        jobs.ensure_none_remuxing(&guard.series_paths(&series_key))?;
         guard.set_series_language(&series_key, language)
     };
     send_library(&app);

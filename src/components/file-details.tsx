@@ -245,7 +245,7 @@ export function FileDetails({
   });
   const chips = (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <OriginalLanguageChip file={file} onOpen={() => setLanguageOpen(true)} />
+      <OriginalLanguageChip file={file} locked={locked} onOpen={() => setLanguageOpen(true)} />
       {kept?.videoFormat && (
         <span className={INFO_CHIP} title="Video format">
           {kept.videoFormat}

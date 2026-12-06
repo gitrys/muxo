@@ -121,7 +121,10 @@ export function FileListMenu({
         </>
       )}
       {/* A dialog waits until the menu is gone, or Radix's page lock can stay behind. */}
-      <ContextMenuItem onSelect={() => void afterMenuCloses().then(() => actions.originalLanguage(paths))}>
+      <ContextMenuItem
+        disabled={!menu.originalLanguage}
+        onSelect={() => void afterMenuCloses().then(() => actions.originalLanguage(paths))}
+      >
         <Globe aria-hidden />
         Original language…{countSuffix(menu.count)}
       </ContextMenuItem>
