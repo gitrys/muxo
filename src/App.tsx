@@ -806,6 +806,8 @@ export default function App() {
           active={tab === "online"}
           files={files}
           request={onlineRequest}
+          isLocked={isLocked}
+          onShowSeason={(group) => jump({ tab: "main", view: "files", path: null, track: null, dialog: null, group })}
           onOpenSettings={() => jump({ tab: "settings", page: "subdl", anchor: SUBDL_KEY })}
           back={tab === "online" ? back : null}
         />

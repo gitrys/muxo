@@ -50,22 +50,29 @@ function Flag({
  * "Export…" (D96). The state lives in the tab (D73), so the row buttons share it. With several
  * subtitles in the archive and none fitting the file's episode the user picks one here.
  * `file`: the listed file it goes to (the searched file, or the episode of a season, D169);
- * `blocked`: why it cannot be downloaded, or `null` (`downloadBlocked`).
+ * `blocked`: why "Add" and "Export…" cannot start, or `null` each (`actionsBlocked`).
+ * `pack`: in a search for a season, how many listed episodes a pack covers; "Add" then fetches it
+ * and asks which subtitle goes to which episode (`onAddPack`, D169 addendum).
  */
 export function SubtitleDownload({
   subtitle,
   file,
   blocked,
+  pack,
+  onAddPack,
   downloads,
 }: {
   subtitle: SubdlSubtitle;
   file: SubdlFile | null;
-  blocked: string | null;
+  blocked: { add: string | null; export: string | null };
+  pack: number | null;
+  onAddPack: () => void;
   downloads: SubdlDownloads;
 }) {
   const phase = downloads.phaseOf(subtitle.url);
   const flags = downloads.flagsOf(subtitle);
   const working = phase.kind === "working";
+  const add = () => (pack === null ? void downloads.run(subtitle, "addToFile") : onAddPack());
   const hints = subtitle.hints;
 
   return (
@@ -103,25 +110,59 @@ export function SubtitleDownload({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          disabled={blocked !== null || working}
-          title={blocked ?? (file ? `Add it as a subtitle track of ${file.name}` : undefined)}
-          onClick={() => void downloads.run(subtitle, "addToFile")}
+          disabled={blocked.add !== null || working}
+          title={
+            blocked.add ??
+            (pack !== null
+              ? `Download it once and choose which of its subtitles goes to which of the ${pack} episodes`
+              : file
+                ? `Add it as a subtitle track of ${file.name}`
+                : undefined)
+          }
+          onClick={add}
         >
           {working && phase.mode === "addToFile" ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
-          Add to file
+          {pack === null ? "Add to file" : `Add to ${pack} episodes…`}
         </Button>
         <Button
           size="sm"
           variant="outline"
-          disabled={blocked !== null || working}
-          title={blocked ?? "Save the subtitle file where you choose"}
+          disabled={blocked.export !== null || working}
+          title={blocked.export ?? "Save the subtitle file where you choose"}
           onClick={() => void downloads.run(subtitle, "saveOnly")}
         >
           {working && phase.mode === "saveOnly" ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
           Export…
         </Button>
       </div>
-      {blocked && <p className="text-xs text-muted-foreground">{blocked}.</p>}
+      {(blocked.add ?? blocked.export) && <p className="text-xs text-muted-foreground">{blocked.add ?? blocked.export}.</p>}
+
+      {phase.kind === "working" && phase.progress && (
+        <div role="status" className="flex items-center gap-2 text-xs">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+          <span className="tabular-nums">
+            Adding {phase.progress.done + 1} of {phase.progress.total}…
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-7 px-2 text-xs"
+            title="Stop after the subtitle being added"
+            onClick={() => downloads.stopPack(subtitle)}
+          >
+            Cancel
+          </Button>
+        </div>
+      )}
+
+      {phase.kind === "packed" && (
+        <p role="status" className={cn("flex items-start gap-2 text-xs", phase.added === phase.total ? "text-success" : "text-warning")}>
+          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span>
+            Added {phase.added} of {phase.total} subtitles to the episodes.
+          </span>
+        </p>
+      )}
 
       {phase.kind === "choose" && file && (
         <div className="flex flex-col gap-1.5 rounded-md bg-muted/40 p-2.5">
@@ -164,8 +205,8 @@ export function SubtitleDownload({
             size="sm"
             variant="outline"
             className="h-7 shrink-0 px-2 text-xs"
-            disabled={blocked !== null}
-            onClick={() => void downloads.run(subtitle, phase.mode)}
+            disabled={(phase.mode === "addToFile" ? blocked.add : blocked.export) !== null}
+            onClick={() => (phase.mode === "addToFile" ? add() : void downloads.run(subtitle, phase.mode))}
           >
             Try again
           </Button>

@@ -11,12 +11,15 @@ import {
   missingTitle,
   parseSearchText,
   queryOf,
+  actionsBlocked,
   coverText,
   downloadBlocked,
   initialFlags,
   quotaLevel,
   quotaText,
   resultColumns,
+  packSummary,
+  packTakes,
   savedText,
   seasonSearch,
   targetFile,
@@ -261,9 +264,45 @@ describe("download (D72)", () => {
       expect(targetFile(one, episode(1), false, files)?.name).toBe("Show.S01E01.mkv");
       expect(downloadBlocked(targetFile(one, null, true, files), true, one.covers)).toBeNull();
       expect(downloadBlocked(null, true, pack.covers)).toMatch(/covers 2 listed episodes/);
+      // A pack is added to its episodes through the dialog; exporting it waits for one episode.
+      expect(actionsBlocked(null, true, pack.covers).add).toBeNull();
+      expect(actionsBlocked(null, true, pack.covers).export).toMatch(/covers 2 listed episodes/);
+      expect(actionsBlocked(null, false, pack.covers).add).toMatch(/API key/);
+      expect(actionsBlocked(null, true, none.covers).add).toMatch(/none of the listed episodes/);
+      const single = actionsBlocked(targetFile(one, null, true, files), true, one.covers);
+      expect(single).toEqual({ add: null, export: null });
       expect(downloadBlocked(null, true, none.covers)).toMatch(/none of the listed episodes/);
       expect(downloadBlocked(null, false, pack.covers)).toMatch(/API key/);
       expect([coverText(one), coverText(pack), coverText(none)]).toEqual(["1 listed", "2 listed", "not listed"]);
+    });
+
+    it("takes a pack's subtitles per episode as the dialog assigned them", () => {
+      expect(
+        packTakes([
+          { path: "/tv/S01E01.mkv", files: ["a/E01.srt", "a/E01.sdh.srt"] },
+          { path: "/tv/S01E02.mkv", files: ["a/E02.srt"] },
+        ]),
+      ).toEqual([
+        { path: "/tv/S01E01.mkv", entry: "a/E01.srt" },
+        { path: "/tv/S01E01.mkv", entry: "a/E01.sdh.srt" },
+        { path: "/tv/S01E02.mkv", entry: "a/E02.srt" },
+      ]);
+    });
+
+    it("tells in one toast what the pack gave, what was left out and where it stopped", () => {
+      const title = "Show · Season 1";
+      expect(packSummary(title, ["/1", "/1", "/2"], [], null)).toEqual({
+        text: "Added 3 subtitles to 2 episodes of Show · Season 1.",
+        tone: "info",
+      });
+      expect(packSummary(title, ["/1"], [{ episode: "S01E02", message: "It is being remuxed." }], null)).toEqual({
+        text: "Added 1 subtitle to 1 episode of Show · Season 1. Left out: S01E02 (It is being remuxed).",
+        tone: "warning",
+      });
+      expect(packSummary(title, [], [], { done: 0, total: 4 })).toEqual({
+        text: "No subtitle was added to Show · Season 1. Stopped after 0 of 4.",
+        tone: "warning",
+      });
     });
 
     it("shows Fit, Episode and the buttons", () => {

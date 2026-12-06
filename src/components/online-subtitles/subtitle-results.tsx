@@ -89,7 +89,26 @@ function RowDownloadState({ phase }: { phase: DownloadPhase }) {
     case "idle":
       return null;
     case "working":
-      return <Loader2 className="mr-1 h-4 w-4 animate-spin text-primary" aria-label="Downloading" />;
+      return phase.progress ? (
+        <span className="mr-1 flex items-center gap-1 text-2xs tabular-nums text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
+          {phase.progress.done}/{phase.progress.total}
+        </span>
+      ) : (
+        <Loader2 className="mr-1 h-4 w-4 animate-spin text-primary" aria-label="Downloading" />
+      );
+    case "packed":
+      return (
+        <span
+          className={cn(
+            "mr-1 rounded-pill px-1.5 text-2xs font-medium",
+            phase.added === phase.total ? "bg-success/15 text-success" : "bg-warning/15 text-warning",
+          )}
+          title={`Added ${phase.added} of ${phase.total} subtitles`}
+        >
+          Added {phase.added}
+        </span>
+      );
     case "done":
       return (
         <span
@@ -131,11 +150,13 @@ function SubtitleRow({
   selected: boolean;
   onSelect: (url: string) => void;
   phase: DownloadPhase;
-  /** Why the row buttons are off, or `null`. */
-  blocked: string | null;
+  /** Why the row buttons are off, or `null` each. */
+  blocked: { add: string | null; export: string | null };
   onDownload: (subtitle: SubdlSubtitle, mode: TakeMode) => void;
 }) {
   const working = phase.kind === "working";
+  // A pack in a search for a season goes to its listed episodes through the dialog (D169 addendum).
+  const pack = columns.listed && subtitle.covers.length > 1 ? subtitle.covers.length : null;
   const download = (mode: TakeMode) => (event: MouseEvent) => {
     // The buttons do their own thing; the row's click only selects.
     event.stopPropagation();
@@ -225,8 +246,8 @@ function SubtitleRow({
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Export…"
-                title={blocked ?? "Download and save the subtitle file where you choose"}
-                disabled={blocked !== null}
+                title={blocked.export ?? "Download and save the subtitle file where you choose"}
+                disabled={blocked.export !== null}
                 onClick={download("saveOnly")}
                 className="text-muted-foreground"
               >
@@ -236,9 +257,14 @@ function SubtitleRow({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                aria-label="Add to file"
-                title={blocked ?? "Download, save and add it as a subtitle track"}
-                disabled={blocked !== null}
+                aria-label={pack === null ? "Add to file" : `Add to ${pack} episodes…`}
+                title={
+                  blocked.add ??
+                  (pack === null
+                    ? "Download, save and add it as a subtitle track"
+                    : `Download it once and choose which of its subtitles goes to which of the ${pack} episodes`)
+                }
+                disabled={blocked.add !== null}
                 onClick={download("addToFile")}
               >
                 <Plus className="h-4 w-4" aria-hidden />
@@ -269,8 +295,8 @@ export function SubtitleResults({
   selectedUrl: string | null;
   onSelect: (url: string) => void;
   phaseOf: (url: string) => DownloadPhase;
-  /** Why the buttons of a row are off, or `null`. */
-  blockedOf: (subtitle: SubdlSubtitle) => string | null;
+  /** Why the buttons of a row are off, or `null` each (`actionsBlocked`). */
+  blockedOf: (subtitle: SubdlSubtitle) => { add: string | null; export: string | null };
   onDownload: (subtitle: SubdlSubtitle, mode: TakeMode) => void;
 }) {
   const template = gridTemplate(columns);

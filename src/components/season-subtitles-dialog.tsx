@@ -34,15 +34,20 @@ export function MarkedName({ name, code }: { name: string; code: CodeSpan | null
  * the backend), the user can change that or leave one out, "Add" gives each episode its subtitles.
  * Language and flags come from the file name as for every added subtitle (D34); they are changed
  * in the track table afterwards, not here.
+ * `title` and `description`: another heading and note, for a SubDL pack (D169 addendum).
  */
 export function SeasonSubtitlesDialog({
   season,
   subtitles,
+  title,
+  description,
   onAdd,
   onCancel,
 }: {
   season: Season;
   subtitles: string[];
+  title?: string;
+  description?: string;
   onAdd: (groups: { path: string; files: string[] }[]) => void;
   onCancel: () => void;
 }) {
@@ -88,10 +93,10 @@ export function SeasonSubtitlesDialog({
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
       <DialogContent className="flex max-h-[85vh] w-[44rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
         <div className="flex flex-col gap-2 pr-8">
-          <DialogTitle>Add subtitles to {season.title}</DialogTitle>
+          <DialogTitle>{title ?? `Add subtitles to ${season.title}`}</DialogTitle>
           <DialogDescription>
-            Each subtitle goes to the episode its name names; change it where needed. Language and flags come
-            from the file name, as for every added subtitle – change them in the track table afterwards.
+            {description ??
+              "Each subtitle goes to the episode its name names; change it where needed. Language and flags come from the file name, as for every added subtitle – change them in the track table afterwards."}
           </DialogDescription>
         </div>
         {assignment === null ? (

@@ -15,6 +15,7 @@ import {
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { SectionHeader } from "@/components/group-section-header";
 import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
+import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads } from "@/hooks/use-subdl-downloads";
@@ -22,14 +23,16 @@ import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
   EMPTY_FORM,
+  actionsBlocked,
   cachedText,
-  downloadBlocked,
   filterCounts,
   filterGroups,
   formOf,
   languageCode,
   missingLabel,
   missingTitle,
+  packSummary,
+  packTakes,
   queryOf,
   quotaText,
   resultColumns,
@@ -41,6 +44,8 @@ import {
 } from "@/lib/subdl";
 import { blockedProps } from "@/lib/blocked";
 import { MOVIES_SECTION, groupFiles, revealed, seasonLabel, type FileGroups } from "@/lib/file-groups";
+import { findSeason, type Season } from "@/lib/season-subtitles";
+import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import { SubtitleDetails } from "./subtitle-details";
 import { SubtitleDownload } from "./subtitle-download";
@@ -111,7 +116,7 @@ export type OnlineRequest = { kind: "file"; path: string; seq: number } | { kind
 interface LastSearch {
   query: SubdlQuery;
   path: string | null;
-  season: string[] | null;
+  season: { id: string; paths: string[] } | null;
 }
 
 const FILTERS: { id: ResultFilter; label: string }[] = [
@@ -130,17 +135,23 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
  * `files` tells when the list changed and how it is grouped (movies, series, seasons, as in Main);
  * what the tab shows of a file comes from the backend.
  * `request`: "Search subtitles online" from the file list, for that file or season (D169).
+ * `isLocked`: an episode a pack cannot go to now (being written, as in D60); `onShowSeason`: the
+ * toast after adding a pack shows the season in Main (D169 addendum).
  */
 export function OnlineSubtitlesTab({
   active,
   files,
   request,
+  isLocked,
+  onShowSeason,
   onOpenSettings,
   back,
 }: {
   active: boolean;
   files: readonly LibraryFile_Serialize[];
   request: OnlineRequest | null;
+  isLocked: (file: LibraryFile_Serialize) => boolean;
+  onShowSeason: (seasonId: string) => void;
   onOpenSettings: () => void;
   /** After a link was followed to this tab: where "Back to …" leads (D80). */
   back: BackTarget | null;
@@ -168,6 +179,8 @@ export function OnlineSubtitlesTab({
   const [last, setLast] = useState<LastSearch | null>(null);
   const [filter, setFilter] = useState<ResultFilter>("all");
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
+  /** A fetched pack in the season dialog (D169 addendum): which subtitle goes to which episode. */
+  const [packFor, setPackFor] = useState<{ subtitle: SubdlSubtitle; season: Season; entries: string[] } | null>(null);
   /** Only the newest search may show its answer. */
   const counter = useRef(0);
   /** The search shown: downloads and their switches belong to it (D73). */
@@ -198,7 +211,8 @@ export function OnlineSubtitlesTab({
     setLast({ query, path, season });
     try {
       const result = await unwrap(
-        () => (season !== null ? commands.subdlSearchSeason(query, season, refresh) : commands.subdlSearch(query, path, refresh)),
+        () =>
+          season !== null ? commands.subdlSearchSeason(query, season.paths, refresh) : commands.subdlSearch(query, path, refresh),
         "The SubDL search failed",
       );
       // The backend counted the search on the quota it last read (D85).
@@ -235,7 +249,7 @@ export function OnlineSubtitlesTab({
       setForm(start.form);
       setLanguages(start.query.languages.map((code) => ({ code, on: true })));
       setFilter("all");
-      if (canSearch) void run({ query: start.query, path: null, season: episodes.map((e) => e.path) }, false);
+      if (canSearch) void run({ query: start.query, path: null, season: { id, paths: episodes.map((e) => e.path) } }, false);
       else {
         counter.current++;
         setSearch({ phase: "idle" });
@@ -297,15 +311,15 @@ export function OnlineSubtitlesTab({
   };
   const selectedFile = subdlFiles.find((f) => f.path === selectedPath) ?? null;
   const seasonFiles = selectedSeason === null ? [] : seasonEpisodes(groups, selectedSeason, byPath);
-  /** The paths of the season chosen, or `null` when none is. */
-  const seasonPaths = selectedSeason === null ? null : seasonFiles.map((f) => f.path);
+  /** The season chosen with its listed episodes, or `null` when none is. */
+  const seasonTarget = selectedSeason === null ? null : { id: selectedSeason, paths: seasonFiles.map((f) => f.path) };
   const shownLanguages = languages ?? languagesOfAll(subdlFiles);
   const chosen = shownLanguages.filter((l) => l.on).map((l) => l.code);
 
   const query = queryOf(form, chosen);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (query !== null && hasKey) void run({ query, path: selectedPath, season: seasonPaths }, false);
+    if (query !== null && hasKey) void run({ query, path: selectedPath, season: seasonTarget }, false);
   };
 
   const openTitle = (title: SubdlTitle) => {
@@ -326,7 +340,7 @@ export function OnlineSubtitlesTab({
           languages: chosen,
         },
         path: selectedPath,
-        season: seasonPaths,
+        season: seasonTarget,
       },
       false,
     );
@@ -361,14 +375,46 @@ export function OnlineSubtitlesTab({
   );
   const fileOf = (subtitle: SubdlSubtitle) => targetFile(subtitle, searchedFile, seasonShown, byPath);
   const blockedOf = (subtitle: SubdlSubtitle) =>
-    downloadBlocked(fileOf(subtitle), hasKey, seasonShown ? subtitle.covers : null);
+    actionsBlocked(fileOf(subtitle), hasKey, seasonShown ? subtitle.covers : null);
+  /** In a search for a season, how many listed episodes a pack covers; `null` for any other result. */
+  const packOf = (subtitle: SubdlSubtitle) => (seasonShown && subtitle.covers.length > 1 ? subtitle.covers.length : null);
   const downloads = useSubdlDownloads(String(searchId), fileOf, refreshAccount);
+
+  /** Fetches a pack once and opens the season dialog with its subtitles (D169 addendum). */
+  const openPack = async (subtitle: SubdlSubtitle) => {
+    const id = last?.season?.id;
+    if (id === undefined) return;
+    const season = findSeason(
+      files.filter((f) => byPath.has(f.path)),
+      id,
+      isLocked,
+    );
+    if (season === null) return;
+    const entries = await downloads.fetchPack(subtitle);
+    // A failed download shows in the details, with "Try again".
+    if (entries === null) setSelectedUrl(subtitle.url);
+    else setPackFor({ subtitle, season, entries });
+  };
+
+  /** Adds the pack as the dialog assigned it, then one toast for the season. */
+  const addPack = async (subtitle: SubdlSubtitle, season: Season, groups: { path: string; files: string[] }[]) => {
+    const outcome = await downloads.addPack(subtitle, packTakes(groups));
+    const episode = (path: string) => season.episodes.find((e) => e.path === path)?.label.split(" · ")[0] ?? path;
+    const { text, tone } = packSummary(
+      season.title,
+      outcome.added,
+      outcome.failed.map((f) => ({ episode: episode(f.path), message: f.message })),
+      outcome.stopped,
+    );
+    showToast(text, tone, outcome.added.length > 0 ? { label: "Show in Main", run: () => onShowSeason(season.id) } : undefined);
+  };
   // "Same release" names the file it was made for: the searched one, or an episode of the season.
   const fitName = seasonShown
     ? (byPath.get(selectedSubtitle?.fitsPaths[0] ?? "")?.name ?? null)
     : (searchedFile?.name ?? null);
   // A row button whose archive needs a choice or that failed shows that in the details.
   const downloadFromRow = async (subtitle: SubdlSubtitle, mode: TakeMode) => {
+    if (mode === "addToFile" && packOf(subtitle) !== null) return openPack(subtitle);
     const outcome = await downloads.run(subtitle, mode);
     if (outcome === "choose" || outcome === "error") setSelectedUrl(subtitle.url);
   };
@@ -715,6 +761,8 @@ export function OnlineSubtitlesTab({
                   subtitle={selectedSubtitle}
                   file={fileOf(selectedSubtitle)}
                   blocked={blockedOf(selectedSubtitle)}
+                  pack={packOf(selectedSubtitle)}
+                  onAddPack={() => void openPack(selectedSubtitle)}
                   downloads={downloads}
                 />
               )}
@@ -722,6 +770,20 @@ export function OnlineSubtitlesTab({
           )}
         </div>
       </section>
+      {packFor !== null && (
+        <SeasonSubtitlesDialog
+          season={packFor.season}
+          subtitles={packFor.entries}
+          title={`Add the pack to ${packFor.season.title}`}
+          description="Each subtitle of the pack goes to the episode its name names; change it where needed. Language, forced and HI come from SubDL and the switches of the result; the name in the pack wins where it says forced or HI."
+          onCancel={() => setPackFor(null)}
+          onAdd={(groups) => {
+            const { subtitle, season } = packFor;
+            setPackFor(null);
+            void addPack(subtitle, season, groups);
+          }}
+        />
+      )}
     </div>
   );
 }

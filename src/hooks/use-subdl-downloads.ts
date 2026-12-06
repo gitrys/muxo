@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   commands,
@@ -14,10 +14,20 @@ import { showToast } from "@/lib/toasts";
 
 export type DownloadPhase =
   | { kind: "idle" }
-  | { kind: "working"; mode: TakeMode }
+  /** `progress`: adding a pack to its episodes, how many of them are through (D169 addendum). */
+  | { kind: "working"; mode: TakeMode; progress?: { done: number; total: number } }
   | { kind: "choose"; mode: TakeMode; entries: ArchiveEntry[] }
   | { kind: "error"; mode: TakeMode; message: string }
-  | { kind: "done"; mode: TakeMode; saved: Saved };
+  | { kind: "done"; mode: TakeMode; saved: Saved }
+  /** A pack added to episodes of a season; the toast tells the details. */
+  | { kind: "packed"; mode: TakeMode; added: number; total: number };
+
+/** What adding a pack gave: the episode of each subtitle added, the ones left out, where Cancel stopped. */
+export interface PackOutcome {
+  added: string[];
+  failed: { path: string; message: string }[];
+  stopped: { done: number; total: number } | null;
+}
 
 export interface DownloadFlags {
   forced: boolean;
@@ -53,6 +63,8 @@ export function useSubdlDownloads(
 ) {
   const [state, setState] = useState<State>({});
   const entries = state[scope] ?? NONE;
+  /** Links of packs whose adding was cancelled; checked before each next subtitle. */
+  const stops = useRef(new Set<string>());
 
   const update = useCallback(
     (at: string, url: string, change: (entry: Entry) => Entry) =>
@@ -157,7 +169,67 @@ export function useSubdlDownloads(
 
   const cancel = (subtitle: SubdlSubtitle) => setPhase(scope, subtitle.url, IDLE);
 
-  return { phaseOf, flagsOf, setFlags, run, take, cancel };
+  /**
+   * Fetches the archive of a pack for the season dialog (D169 addendum): the names of its
+   * subtitles, or `null` when that failed (its phase says why) or it is busy.
+   */
+  const fetchPack = async (subtitle: SubdlSubtitle): Promise<string[] | null> => {
+    if (phaseOf(subtitle.url).kind === "working") return null;
+    const at = scope;
+    setPhase(at, subtitle.url, { kind: "working", mode: "addToFile" });
+    try {
+      const downloaded = await unwrap(() => commands.subdlDownload(subtitle.url, null), "The subtitle could not be downloaded");
+      if (downloaded.downloaded) onDownloaded();
+      setPhase(at, subtitle.url, IDLE);
+      return downloaded.entries.map((e) => e.name);
+    } catch (e: unknown) {
+      setPhase(at, subtitle.url, { kind: "error", mode: "addToFile", message: messageOf(e) });
+      return null;
+    }
+  };
+
+  /**
+   * Adds the subtitles of a fetched pack to the episodes the dialog chose, one after the other:
+   * one that fails is left out and the rest goes on; `stopPack` stops before the next one.
+   */
+  const addPack = async (subtitle: SubdlSubtitle, takes: readonly { path: string; entry: string }[]): Promise<PackOutcome> => {
+    const at = scope;
+    const flags = flagsOf(subtitle);
+    const total = takes.length;
+    const outcome: PackOutcome = { added: [], failed: [], stopped: null };
+    stops.current.delete(subtitle.url);
+    for (const [done, { path, entry }] of takes.entries()) {
+      if (stops.current.delete(subtitle.url)) {
+        outcome.stopped = { done, total };
+        break;
+      }
+      setPhase(at, subtitle.url, { kind: "working", mode: "addToFile", progress: { done, total } });
+      const request = {
+        path,
+        url: subtitle.url,
+        entry,
+        language: subtitle.language,
+        forced: flags.forced,
+        hearingImpaired: flags.hearingImpaired,
+        mode: "addToFile" as const,
+        target: null,
+      };
+      try {
+        await unwrap(() => commands.subdlTake(request), "The subtitle could not be taken");
+        outcome.added.push(path);
+      } catch (e: unknown) {
+        outcome.failed.push({ path, message: messageOf(e) });
+      }
+    }
+    stops.current.delete(subtitle.url);
+    setPhase(at, subtitle.url, { kind: "packed", mode: "addToFile", added: outcome.added.length, total });
+    return outcome;
+  };
+
+  /** Cancel while a pack is added: the subtitle being added finishes, the next ones are not. */
+  const stopPack = (subtitle: SubdlSubtitle) => stops.current.add(subtitle.url);
+
+  return { phaseOf, flagsOf, setFlags, run, take, cancel, fetchPack, addPack, stopPack };
 }
 
 export type SubdlDownloads = ReturnType<typeof useSubdlDownloads>;

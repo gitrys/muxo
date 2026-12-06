@@ -206,10 +206,51 @@ export function downloadBlocked(
   if (!hasKey) return "Add your SubDL API key in Settings first";
   if (covers !== null && covers.length === 0) return "It is for none of the listed episodes";
   if (covers !== null && covers.length > 1) {
-    return `It covers ${covers.length} listed episodes: choose one episode on the left to add it`;
+    return `It covers ${covers.length} listed episodes: choose one episode on the left to take it for that one`;
   }
   if (file === null) return "Choose the file on the left the subtitle is for";
   return null;
+}
+
+/**
+ * Why "Add" and "Export…" of a result cannot start, or `null` each. A pack in a search for a
+ * season (`covers` with several listed episodes) is added to them through the season dialog
+ * (D169 addendum); exporting it takes one episode, so that waits for a search for one.
+ */
+export function actionsBlocked(
+  file: SubdlFile | null,
+  hasKey: boolean,
+  covers: readonly string[] | null,
+): { add: string | null; export: string | null } {
+  const one = downloadBlocked(file, hasKey, covers);
+  if (covers === null || covers.length < 2) return { add: one, export: one };
+  return { add: hasKey ? null : downloadBlocked(null, false), export: one };
+}
+
+/** A pack's subtitles as the season dialog assigned them: one take per entry, in episode order. */
+export function packTakes(groups: readonly { path: string; files: readonly string[] }[]): { path: string; entry: string }[] {
+  return groups.flatMap((group) => group.files.map((entry) => ({ path: group.path, entry })));
+}
+
+/**
+ * The one toast after adding a pack (D169 addendum) instead of one per episode: what was added
+ * to how many episodes, what was left out and why, and where it stopped after Cancel.
+ */
+export function packSummary(
+  title: string,
+  added: readonly string[],
+  failed: readonly { episode: string; message: string }[],
+  stopped: { done: number; total: number } | null,
+): { text: string; tone: "info" | "warning" } {
+  const episodes = new Set(added).size;
+  const parts = [
+    added.length === 0
+      ? `No subtitle was added to ${title}.`
+      : `Added ${added.length} subtitle${added.length === 1 ? "" : "s"} to ${episodes} episode${episodes === 1 ? "" : "s"} of ${title}.`,
+  ];
+  if (failed.length > 0) parts.push(`Left out: ${failed.map((f) => `${f.episode} (${f.message.replace(/\.$/, "")})`).join("; ")}.`);
+  if (stopped !== null) parts.push(`Stopped after ${stopped.done} of ${stopped.total}.`);
+  return { text: parts.join(" "), tone: failed.length > 0 || stopped !== null ? "warning" : "info" };
 }
 
 /**
