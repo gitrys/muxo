@@ -89,8 +89,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * Main window with its tabs (D26): Main has the file list (added by dialog or drop, kept across
- * restarts) and the track table, Settings the rules, full width. The footer of Main still shows
- * the measurements of the feasibility test (D14).
+ * restarts) and the track table, Settings the rules, full width. The bar at the bottom shows the
+ * jobs on every tab but Settings (D125 addendum).
  */
 export default function App() {
   const library = useLibrary();
@@ -950,14 +950,22 @@ export default function App() {
         </main>
       </div>
 
-      {tab === "main" && (
+      {/* On every working tab, so what runs and "After jobs" stay in sight; the output folder and
+          the remux button only on Main, whose selection the button takes (D125 addendum). */}
+      {tab !== "settings" && (
         <RemuxBar
-          outputDir={remux.outputDir}
-          count={remuxCount}
-          scope={remuxScope}
-          onChooseOutputDir={() => void remux.chooseOutputDir(selected?.path ?? null)}
-          onOpenOutputDir={() => void remux.openOutputDir()}
-          onRemux={() => void remux.remux(remuxSelected ? [...selection.ids] : groupReady)}
+          remux={
+            tab === "main"
+              ? {
+                  outputDir: remux.outputDir,
+                  count: remuxCount,
+                  scope: remuxScope,
+                  onChooseOutputDir: () => void remux.chooseOutputDir(selected?.path ?? null),
+                  onOpenOutputDir: () => void remux.openOutputDir(),
+                  onRemux: () => void remux.remux(remuxSelected ? [...selection.ids] : groupReady),
+                }
+              : null
+          }
           footer={footerView(work.view, jobs.jobs, files, lastWrite)}
           afterJobs={power.state?.afterJobs ?? "nothing"}
           powerOffers={power.offers}

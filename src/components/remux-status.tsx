@@ -227,16 +227,28 @@ function FooterRowView({
   );
 }
 
+/** The part of the bottom bar only Main has: the output folder and the remux button. */
+export type RemuxPart = {
+  outputDir: string | null;
+  /** Files the button remuxes: the selected ones, the shown series or season (D126), or all ready
+   * ones. The files to review first show in the quick filter "Review" of the file list (D41). */
+  count: number;
+  /** What it takes, for its words ([`remuxButtonText`]). */
+  scope: RemuxScope;
+  onChooseOutputDir: () => void;
+  onOpenOutputDir: () => void;
+  onRemux: () => void;
+};
+
 /**
- * The bar at the bottom of Main: on the left two rows, "Job" for what runs now and "Batch" for
- * all of it (D125, replacing the activities of D38 and the notice in the details); then the
- * output folder with "Change…" and the remux button. Its height never changes: 49 px as before,
- * two rows of 18 px between 6 px of padding.
+ * The bar at the bottom of the working tabs: on the left two rows, "Job" for what runs now and
+ * "Batch" for all of it (D125, replacing the activities of D38 and the notice in the details);
+ * then, on Main only, the output folder with "Change…" and the remux button; the menu of what
+ * the PC does after the jobs everywhere (D125 addendum). Its height never changes: 49 px as
+ * before, two rows of 18 px between 6 px of padding.
  */
 export function RemuxBar({
-  outputDir,
-  count,
-  scope,
+  remux,
   footer,
   afterJobs,
   powerOffers,
@@ -249,16 +261,9 @@ export function RemuxBar({
   onCancel,
   onRetry,
   onReveal,
-  onChooseOutputDir,
-  onOpenOutputDir,
-  onRemux,
 }: {
-  outputDir: string | null;
-  /** Files the button remuxes: the selected ones, the shown series or season (D126), or all ready
-   * ones. The files to review first show in the quick filter "Review" of the file list (D41). */
-  count: number;
-  /** What it takes, for its words ([`remuxButtonText`]). */
-  scope: RemuxScope;
+  /** The output folder and the remux button; null on the tabs besides Main. */
+  remux: RemuxPart | null;
   /** What the two rows show ([`footerView`]). */
   footer: FooterView;
   /** What the PC does when all jobs are done (D134), switched in the menu beside the button. */
@@ -278,9 +283,6 @@ export function RemuxBar({
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onReveal: (path: string) => void;
-  onChooseOutputDir: () => void;
-  onOpenOutputDir: () => void;
-  onRemux: () => void;
 }) {
   const handlers = { onCancel, onRetry, onReveal };
   return (
@@ -298,31 +300,35 @@ export function RemuxBar({
           {...handlers}
         />
       </div>
-      <span aria-hidden className="h-7 w-px shrink-0 bg-border" />
-      <span className="flex min-w-0 shrink items-center gap-1.5">
-        <span className="shrink-0">Output folder:</span>
-        {outputDir === null ? (
-          <span className="italic">not chosen</span>
-        ) : (
-          <span className="min-w-0 truncate select-text text-foreground" title={outputDir}>
-            {outputDir}
+      {remux !== null && (
+        <>
+          <span aria-hidden className="h-7 w-px shrink-0 bg-border" />
+          <span className="flex min-w-0 shrink items-center gap-1.5">
+            <span className="shrink-0">Output folder:</span>
+            {remux.outputDir === null ? (
+              <span className="italic">not chosen</span>
+            ) : (
+              <span className="min-w-0 truncate select-text text-foreground" title={remux.outputDir}>
+                {remux.outputDir}
+              </span>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              disabled={remux.outputDir === null}
+              onClick={remux.onOpenOutputDir}
+              aria-label="Open the output folder"
+            >
+              <FolderOpen aria-hidden />
+              Open
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={remux.onChooseOutputDir}>
+              Change…
+            </Button>
           </span>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 shrink-0 px-2 text-xs"
-          disabled={outputDir === null}
-          onClick={onOpenOutputDir}
-          aria-label="Open the output folder"
-        >
-          <FolderOpen aria-hidden />
-          Open
-        </Button>
-        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={onChooseOutputDir}>
-          Change…
-        </Button>
-      </span>
+        </>
+      )}
       <AfterJobsMenu
         value={afterJobs}
         offers={powerOffers}
@@ -333,10 +339,12 @@ export function RemuxBar({
         onServer={onAfterJobsServer}
         onSettings={onPowerSettings}
       />
-      <Button size="sm" className="shrink-0" disabled={count === 0} onClick={onRemux}>
-        <Shuffle aria-hidden />
-        {remuxButtonText(count, scope)}
-      </Button>
+      {remux !== null && (
+        <Button size="sm" className="shrink-0" disabled={remux.count === 0} onClick={remux.onRemux}>
+          <Shuffle aria-hidden />
+          {remuxButtonText(remux.count, remux.scope)}
+        </Button>
+      )}
     </footer>
   );
 }

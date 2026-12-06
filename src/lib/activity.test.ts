@@ -77,6 +77,25 @@ describe("activities", () => {
     expect(align).toMatchObject({ key: "audioAlign", label: "Lining up audio", detail: "Decoding the other track… 40 %", progress: 0.56 });
     expect(merge).toMatchObject({ key: "audioMerge", label: "Adding 2 audio tracks", detail: "Waiting…", cancel: [3, 2] });
   });
+
+  it("names processing in the Subtitles tab and preparing sound in Audio sync (UI audit C1)", () => {
+    const [processing, sound] = activities(
+      view({
+        activities: [
+          activity("subtitleProcess", { count: 3, title: "Process a.srt", message: "Removing HI…", progress: 0, cancel: [7, 6, 5] }),
+          activity("audioSound", { title: "Prepare the sound of film.mkv", queued: true }),
+        ],
+      }),
+    );
+    expect(processing).toEqual({
+      key: "subtitleProcess",
+      label: "Processing 3 subtitles",
+      detail: "Removing HI…",
+      progress: 0,
+      cancel: [7, 6, 5],
+    });
+    expect(sound).toMatchObject({ key: "audioSound", label: "Preparing audio to hear", detail: "Waiting…" });
+  });
 });
 
 describe("notices of stopped work", () => {

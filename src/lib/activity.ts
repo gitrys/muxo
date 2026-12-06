@@ -1,7 +1,7 @@
 /**
- * What runs in the background and what stopped (D38): the bar at the bottom of Main shows what
- * runs, a toast tells what stopped. The backend says what that is (D83, D84); here only the
- * words are made.
+ * What runs in the background and what stopped (D38): the bar at the bottom of the working tabs
+ * shows what runs (D125 addendum), a toast tells what stopped. The backend says what that is
+ * (D83, D84); here only the words are made.
  */
 import type {
   Activity_Serialize,
@@ -15,7 +15,7 @@ import type { Notice } from "@/lib/toasts";
 
 /** One running piece of work, as the bottom bar shows it. */
 export type Activity = {
-  key: "analysis" | "tmdb" | "subtitles" | "sync" | "silero" | "audioAlign" | "audioMerge";
+  key: Activity_Serialize["kind"];
   /** "Analysis", "TMDB lookup", "Syncing 2 subtitles". */
   label: string;
   /** What it does now, e.g. "Analysed 120 of 451 files"; null when nothing more is known. */
@@ -53,6 +53,14 @@ function part(activity: Activity_Serialize): Activity {
         progress,
         cancel,
       };
+    case "subtitleProcess":
+      return {
+        key: "subtitleProcess",
+        label: count === 1 ? "Processing a subtitle" : `Processing ${count} subtitles`,
+        detail: waitingOr(activity, activity.title),
+        progress,
+        cancel,
+      };
     case "silero":
       return { key: "silero", label: "Setting up silero", detail: waitingOr(activity, "Starting…"), progress, cancel };
     case "audioAlign":
@@ -67,6 +75,14 @@ function part(activity: Activity_Serialize): Activity {
       return {
         key: "audioMerge",
         label: count === 1 ? "Adding audio" : `Adding ${count} audio tracks`,
+        detail: waitingOr(activity, activity.title),
+        progress,
+        cancel,
+      };
+    case "audioSound":
+      return {
+        key: "audioSound",
+        label: "Preparing audio to hear",
         detail: waitingOr(activity, activity.title),
         progress,
         cancel,

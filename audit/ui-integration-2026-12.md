@@ -2,7 +2,7 @@
 
 *2026-12-06 · Stand: Commit `b95478e` (D164) · Auftrag: Gesamtreview der UI, Schwerpunkt Audio Sync, Online subtitles, Subtitles-Tab und übergreifende Muster*
 
-> **Stand 2026-12-06 (nach dem Audit):** P3 umgesetzt (C2, C3, C4, A3, A8; C4 zusätzlich am Knopf „Search“ der Online subtitles). A5 ist teilweise überholt: Seit `1a99d5a` (D141-Nachtrag) behält „Replace source“ die Änderungen von Hand. P2 umgesetzt (D167): A5 Sperre in Main während des Einmuxens, A6 „After jobs“ auch nach Audio-Merge (das Power-Menü steht weiter nur auf Main, siehe P1), C7 dieselbe Prüfung für beide Wege zum Sync.
+> **Stand 2026-12-06 (nach dem Audit):** P3 umgesetzt (C2, C3, C4, A3, A8; C4 zusätzlich am Knopf „Search“ der Online subtitles). A5 ist teilweise überholt: Seit `1a99d5a` (D141-Nachtrag) behält „Replace source“ die Änderungen von Hand. P2 umgesetzt (D167): A5 Sperre in Main während des Einmuxens, A6 „After jobs“ auch nach Audio-Merge (das Power-Menü steht weiter nur auf Main, siehe P1), C7 dieselbe Prüfung für beide Wege zum Sync. P1 umgesetzt (D125-Nachtrag): D1 Fußleiste mit Job/Batch und „Then: …“ auf allen Arbeitsreitern (Ausgabeordner und Remux-Knopf nur auf Main), C1 Untertitel-Verarbeitung und das Vorbereiten zum Anhören in der Leiste.
 
 ## Grundlage und Grenzen
 

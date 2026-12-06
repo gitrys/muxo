@@ -750,11 +750,15 @@ export type ActivityKind = "analysis" | "tmdb" |
 /**  Subtitles saved as SRT (D65), all as one part. */
 "subtitles" | 
 /**  Subtitles synced to the audio (D68), all as one part. */
-"sync" | "silero" | 
+"sync" | 
+/**  Subtitles processed in the Subtitles tab (D74), all as one part. */
+"subtitleProcess" | "silero" | 
 /**  Audio tracks lined up (D141). */
 "audioAlign" | 
 /**  Audio tracks added to files (D141). */
-"audioMerge";
+"audioMerge" | 
+/**  The sound of a pair prepared for hearing in Audio sync (D155). */
+"audioSound";
 
 /**  One kind of work running now. */
 export type Activity_Deserialize = {
@@ -5096,7 +5100,10 @@ export type WorkView_Deserialize = {
 	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
 	ready: string[],
 	batch?: RemuxBatch_Deserialize | null,
-	/**  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a suspend, D51). */
+	/**
+	 *  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a
+	 *  suspend, D51).
+	 */
 	writing: number,
 	/**  The other work running now, in the order the bottom bar shows it. */
 	activities: Activity_Deserialize[],
@@ -5121,7 +5128,10 @@ export type WorkView_Serialize = {
 	/**  The files "Remux N ready" takes, in list order ([`remux::ready_for_remux`]). */
 	ready: string[],
 	batch: RemuxBatch_Serialize | null,
-	/**  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a suspend, D51). */
+	/**
+	 *  Remux, Quick-Edit and audio-merge jobs that wait or run: they write files (asked before a
+	 *  suspend, D51).
+	 */
 	writing: number,
 	/**  The other work running now, in the order the bottom bar shows it. */
 	activities: Activity_Serialize[],

@@ -12,8 +12,8 @@ use crate::jobs::{Job, JobState};
 use crate::library::{FileStatus, LibraryFile, Remuxed};
 use crate::proposal::QuickEditBlocker;
 use crate::{
-    analysis, audio_align, audio_merge, extract, python_env, quick_edit, remux, sync, tmdb,
-    tool_install,
+    analysis, audio_align, audio_merge, extract, python_env, quick_edit, remux, sound,
+    subtitle_process, sync, tmdb, tool_install,
 };
 
 /// Which job writes a file.
@@ -159,11 +159,15 @@ pub enum ActivityKind {
     Subtitles,
     /// Subtitles synced to the audio (D68), all as one part.
     Sync,
+    /// Subtitles processed in the Subtitles tab (D74), all as one part.
+    SubtitleProcess,
     Silero,
     /// Audio tracks lined up (D141).
     AudioAlign,
     /// Audio tracks added to files (D141).
     AudioMerge,
+    /// The sound of a pair prepared for hearing in Audio sync (D155).
+    AudioSound,
 }
 
 /// One kind of work running now.
@@ -375,9 +379,16 @@ fn add_other_work(view: &mut WorkView, jobs: &[Job], files: &[LibraryFile]) {
         // Saving has no progress of its own worth showing (D65).
         grouped(jobs, extract::JOB_KIND, ActivityKind::Subtitles, false),
         grouped(jobs, sync::JOB_KIND, ActivityKind::Sync, true),
+        grouped(
+            jobs,
+            subtitle_process::JOB_KIND,
+            ActivityKind::SubtitleProcess,
+            true,
+        ),
         single(jobs, python_env::SILERO_JOB_KIND, ActivityKind::Silero),
         grouped(jobs, audio_align::JOB_KIND, ActivityKind::AudioAlign, true),
         grouped(jobs, audio_merge::JOB_KIND, ActivityKind::AudioMerge, true),
+        grouped(jobs, sound::JOB_KIND, ActivityKind::AudioSound, true),
     ]
     .into_iter()
     .flatten()
@@ -1048,6 +1059,32 @@ mod tests {
             .activities
             .is_empty()
         );
+
+        // Processing in the Subtitles tab and preparing sound in Audio sync showed nowhere in the
+        // bottom bar (UI audit C1, D125 addendum): now they do, in the bar's order.
+        let mut processing = of_kind(12, subtitle_process::JOB_KIND, JobState::Running);
+        processing.progress = Some(0.5);
+        let jobs = [
+            of_kind(14, sound::JOB_KIND, JobState::Running),
+            of_kind(13, subtitle_process::JOB_KIND, JobState::Queued),
+            processing,
+            of_kind(11, subtitle_process::JOB_KIND, JobState::Succeeded),
+            of_kind(10, audio_merge::JOB_KIND, JobState::Queued),
+        ];
+        let view = work_view(&jobs, &[]);
+        let kinds: Vec<ActivityKind> = view.activities.iter().map(|a| a.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ActivityKind::SubtitleProcess,
+                ActivityKind::AudioMerge,
+                ActivityKind::AudioSound
+            ]
+        );
+        let process = &view.activities[0];
+        assert_eq!((process.count, process.job), (2, 12));
+        assert_eq!(process.progress, Some(0.5));
+        assert_eq!(process.cancel, vec![13, 12]);
     }
 
     #[test]
