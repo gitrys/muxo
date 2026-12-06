@@ -2789,3 +2789,20 @@ Anhören in der App: e2e-Eintrag.
 **Tests:** `core/tests/servers.rs` (Tag und Ränder, über Mitternacht auch Sonntag → Montag, Text; Prüfung, Sortieren, Speichern und Neustart, SSH-Einrichtung bleibt, unlesbares JSON), `core/tests/ssh.rs` (in der Ruhezeit kein Befehl am Server und die Meldung, danach Suspend), `servers.test.ts` (Uhrzeit hin und zurück, Tage umschalten, Text, neuer Server ohne Ruhezeiten). Formular und echter Server: e2e-Eintrag.
 
 ---
+
+## D166 – Ein Muxo je Datenordner (Audit 2026-12-06, Datensicherheit B2)
+
+*2026-12-06*
+
+**Kontext:** Muxo hatte keine Sperre gegen eine zweite Instanz. Ein zweiter Start auf denselben Datenordner erklärte beim Start alle laufenden Jobs der ersten Instanz für unterbrochen (`JobManager::recover_interrupted`). Dabei räumte er ihre Reste weg, beim Remux die `.partial.mkv`, und begann die wartenden Jobs parallel zur ersten Instanz (entgegen D132). Beide Instanzen schrieben außerdem dieselben Zeilen der Liste mit ihrem jeweiligen Stand.
+
+**Entscheidung:**
+- **Sperre pro Datenordner, nicht pro App:** `core/src/instance_lock.rs` (`InstanceLock::acquire`) sperrt `muxo.lock` im Datenordner mit der Dateisperre des Systems (`File::try_lock`, std). Die Sperre gilt, solange der Prozess die Datei offen hält, und endet mit ihm, auch nach einem Absturz. So bleibt keine veraltete Sperre zurück. Builds mit verschiedenen Datenordnern, etwa zwei Checkouts oder ein Testlauf neben der benutzten App, laufen weiter nebeneinander. Da std das Verhalten auf Windows und Linux gleich abbildet, steht das nicht im Plattform-Modul.
+- **Zeitpunkt:** `run()` holt die Sperre direkt nach dem Datenordner und vor Datenbank, Liste und Jobs. Nur das Log ist dann schon offen.
+- **Zweiter Start:** `tell_already_running` startet statt der App einen Tauri-Builder nur mit dem Dialog-Plugin. Er zeigt „Muxo is already running with this data folder: … Switch to the open window.“ und endet nach dem Schließen. Das Hauptfenster aus der Konfiguration bleibt unsichtbar, weil nur `restore_window` in `setup` der App es zeigt. Die Meldung läuft in einem eigenen Thread, weil `blocking_show` auf die Ereignisschleife des Hauptthreads wartet. `generate_context!` steht nur einmal in `run()`, sonst wären die Dateien der Oberfläche doppelt in der exe.
+- **Lässt sich die Sperrdatei nicht anlegen** (z. B. keine Schreibrechte), startet Muxo mit einer Warnung im Log ohne Sperre. Die Datenbank im selben Ordner scheitert dann ohnehin mit eigener Meldung.
+- **Nicht gewählt:** `tauri-plugin-single-instance`, das das offene Fenster nach vorn holt. Es wäre eine neue Dependency und sperrt nach App-ID, also auch Dev-Builds in verschiedenen Ordnern.
+
+**Tests:** `a_second_muxo_on_the_same_data_folder_is_refused_until_the_first_ends` (`instance_lock.rs`: zweite Sperre abgelehnt, anderer Ordner frei, nach dem Ende der ersten wieder frei). `[VERIFIED]` von Hand unter Windows mit der Debug-exe: Der zweite Start zeigt nur den Dialog (Fensterklasse `#32770`, Text mit Pfad), ohne Hauptfenster. Nach dem Schließen endet er, die erste Instanz läuft weiter. Linux und der Fall mit laufendem Remux stehen in `docs/e2e-pending.md`.
+
+---

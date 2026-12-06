@@ -16,6 +16,7 @@ pub mod extract;
 pub mod ffprobe;
 pub mod file_cache;
 pub mod folders;
+pub mod instance_lock;
 pub mod jobs;
 pub mod language;
 pub mod library;

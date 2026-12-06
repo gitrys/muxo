@@ -18,6 +18,7 @@ use muxo_core::folders::favorites::CheckedFolder;
 use muxo_core::folders::{
     self, Favorite, FavoriteListing, Favorites, FolderSidebar, FolderWatcher, Lister, TrashResult,
 };
+use muxo_core::instance_lock::InstanceLock;
 use muxo_core::jobs::{self, Job, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
 use muxo_core::library::{
@@ -5255,10 +5256,47 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("EPISODE_PLACEHOLDERS", output_name::EPISODE_PLACEHOLDERS)
 }
 
+/// Another Muxo runs with this data folder (D166): says so in a message and ends, without
+/// touching the database or the jobs. The main window from the configuration stays hidden: only
+/// `restore_window` shows it, and that runs in the app's `setup`, not here.
+fn tell_already_running(data_dir: &Path, context: tauri::Context<tauri::Wry>) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+    log::info!(
+        "Another Muxo runs with the data folder {}; this one ends",
+        data_dir.display()
+    );
+    let message = format!(
+        "Muxo is already running with this data folder:\n{}\n\nSwitch to the open window.",
+        data_dir.display()
+    );
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            // Not on the main thread: the message waits for the event loop, which runs there.
+            std::thread::spawn(move || {
+                handle
+                    .dialog()
+                    .message(message)
+                    .title("Muxo")
+                    .kind(MessageDialogKind::Info)
+                    .blocking_show();
+                handle.exit(0);
+            });
+            Ok(())
+        })
+        .run(context);
+    if let Err(e) = result {
+        eprintln!("Muxo is already running with this data folder; the message failed: {e}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let data_dir = platform::data_dir();
     // First, so that a panic anywhere later leaves a trace (D20).
-    let log_dir = match platform::data_dir() {
+    let log_dir = match &data_dir {
         Ok(dir) => {
             let log_dir = dir.join("logs");
             crash_log::install(log_dir.clone());
@@ -5274,6 +5312,24 @@ pub fn run() {
         }
     };
     log::info!("Muxo {} started", env!("CARGO_PKG_VERSION"));
+    // Once: it holds the frontend's files, which a second call would put into the app twice.
+    let context = tauri::generate_context!();
+    // One Muxo per data folder (D166), before the database and the jobs are touched. Held until
+    // `run` returns; the system ends the lock with the process in any case.
+    let _instance = match data_dir.as_deref() {
+        Ok(dir) => match InstanceLock::acquire(dir) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => {
+                tell_already_running(dir, context);
+                return;
+            }
+            Err(e) => {
+                log::warn!("{e} A second Muxo on this data folder is not kept out.");
+                None
+            }
+        },
+        Err(_) => None,
+    };
     let managed_log_dir = LogDir(log_dir.clone());
     let builder = specta_builder();
 
@@ -5542,7 +5598,7 @@ pub fn run() {
             start_tmdb_lookup(&app.state::<Jobs>(), &library, &secrets);
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .run(context);
 
     if let Err(e) = result {
         // Tauri could not start or stopped with an error (e.g. no WebView). There is no window to
