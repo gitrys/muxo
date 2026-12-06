@@ -929,6 +929,8 @@ export default function App() {
               bulk={bulkEdit}
               onBulkChange={setBulkEdit}
               onEditTracks={(edits, text) => void library.editTracks(edits, text)}
+              onAddWithoutHi={(plan) => void library.addWithoutHi(plan)}
+              onHiRules={() => jump({ tab: "settings", page: "subtitle-files", anchor: HI_RULES })}
             />
           ) : (
             <FileDetails

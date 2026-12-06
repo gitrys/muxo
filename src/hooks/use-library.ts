@@ -19,6 +19,7 @@ import { describeApplied } from "@/lib/same-tracks";
 import { inTurn } from "@/lib/backend";
 import type { SubtitleRef } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
+import { type NoHiPlan, type NoHiRefusal, noHiText } from "@/lib/bulk-tracks";
 
 const EMPTY: LibrarySnapshot_Serialize = {
   files: [],
@@ -336,6 +337,25 @@ export function useLibrary() {
     }
   }, []);
 
+  /**
+   * Adds the subtitle tracks of a bulk editor row without HI as tracks (D66, D164): one job each,
+   * as at a single track; one note says in how many episodes they run and what was left out.
+   */
+  const addWithoutHi = useCallback(async (plan: NoHiPlan) => {
+    setError(null);
+    const refused: NoHiRefusal[] = [];
+    for (const target of plan.targets) {
+      try {
+        const result = await commands.extractSubtitle(target.path, target.trackId, "addNoHi", null);
+        if (result.status === "error") refused.push({ target, reason: result.error.message });
+      } catch (e: unknown) {
+        refused.push({ target, reason: `Adding the subtitle failed: ${String(e)}` });
+      }
+    }
+    const note = noHiText(plan, refused);
+    showToast(note.text, note.warning ? "warning" : "info");
+  }, []);
+
   /** Syncs an added subtitle to an audio track (D68); resolves to the job id, or null on failure. */
   const syncSubtitle = useCallback(
     async (path: string, trackId: number, audioTrackId: number, engine: string): Promise<number | null> => {
@@ -609,6 +629,7 @@ export function useLibrary() {
     revertAllEdits,
     playWithSubtitle,
     extractSubtitle,
+    addWithoutHi,
     syncSubtitle,
     stepHistory,
     revealFile,

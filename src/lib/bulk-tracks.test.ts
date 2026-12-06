@@ -15,6 +15,11 @@ import {
   keepEditsText,
   languageEdits,
   languageEditsText,
+  noHiBlocked,
+  noHiLabel,
+  noHiNote,
+  noHiPlan,
+  noHiText,
   rowTitle,
 } from "./bulk-tracks";
 import { findGroup, type ShownGroup } from "./group-view";
@@ -473,5 +478,90 @@ describe("bulkTracks", () => {
       original: { on: false, manual: false },
       enabled: { on: false, manual: false },
     });
+  });
+});
+
+describe("Add as track without HI for a row (D164)", () => {
+  const PGS = "HDMV PGS is an image subtitle; it cannot become text.";
+  const ADDED = "An added subtitle is a file already.";
+  /** Season 9 with the backend's reasons per subtitle track, by episode and track. */
+  const withReasons = (reasons: Record<string, Record<number, string>>) => {
+    const files = FILES.map((file) => ({
+      ...file,
+      facts: {
+        ...file.facts,
+        subtitles: Object.entries(reasons[file.path] ?? {}).map(([track, reason]) => ({
+          track: Number(track),
+          srt: false,
+          processBlocked: null,
+          saveBlocked: reason,
+          cuesBlocked: null,
+          restoreBlocked: null,
+          syncAudio: null,
+        })),
+      },
+    }));
+    const found = findGroup(files, "season:show:9");
+    if (found === null) throw new Error("no season 9");
+    const columns = bulkColumns(found);
+    return noHiPlan(row(bulkView(columns, tracksOf), "Subtitles · EN-GB · SDH"), columns);
+  };
+
+  it("takes every subtitle track of the row when the backend gives no reason against it", () => {
+    const plan = withReasons({});
+    expect(plan.title).toBe("Subtitles · EN-GB · SDH");
+    expect(plan.targets).toEqual([
+      { path: "/tv/Show S09E01.mkv", trackId: 4 },
+      { path: "/tv/Show S09E02.mkv", trackId: 3 },
+      // Two tracks of the kind in one episode: both, as one episode in the label.
+      { path: "/tv/Show S09E04.mkv", trackId: 2 },
+      { path: "/tv/Show S09E04.mkv", trackId: 3 },
+    ]);
+    expect(noHiLabel(plan)).toBe("Add as track without HI in 3 episodes");
+    expect(noHiNote(plan)).toBeNull();
+    expect(noHiBlocked(plan)).toBeNull();
+  });
+
+  it("leaves out the tracks the backend refuses, each reason once with its count", () => {
+    const plan = withReasons({
+      "/tv/Show S09E01.mkv": { 4: ADDED },
+      "/tv/Show S09E04.mkv": { 2: PGS, 3: PGS },
+    });
+    expect(plan.targets).toEqual([{ path: "/tv/Show S09E02.mkv", trackId: 3 }]);
+    expect(noHiLabel(plan)).toBe("Add as track without HI in 1 episode");
+    expect(noHiNote(plan)).toBe(`3 left out: ${ADDED} (1×) ${PGS} (2×)`);
+    expect(noHiBlocked(plan)).toBeNull();
+  });
+
+  it("is blocked with the reason when it takes no track", () => {
+    const plan = withReasons({
+      "/tv/Show S09E01.mkv": { 4: PGS },
+      "/tv/Show S09E02.mkv": { 3: PGS },
+      "/tv/Show S09E04.mkv": { 2: PGS, 3: PGS },
+    });
+    expect(plan.targets).toEqual([]);
+    expect(noHiLabel(plan)).toBe("Add as track without HI");
+    expect(noHiBlocked(plan)).toBe(PGS);
+  });
+
+  it("says in how many episodes the jobs run and what was left out, also by the backend", () => {
+    const plan = withReasons({ "/tv/Show S09E01.mkv": { 4: PGS } });
+    expect(noHiText(plan, [])).toEqual({
+      text: `Adding Subtitles · EN-GB · SDH without HI in 2 episodes. 1 left out: ${PGS}`,
+      warning: true,
+    });
+    const busy = "S09E02 is being remuxed.";
+    expect(noHiText(plan, [{ target: { path: "/tv/Show S09E02.mkv", trackId: 3 }, reason: busy }])).toEqual({
+      text: `Adding Subtitles · EN-GB · SDH without HI in 1 episode. 2 left out: ${PGS} (1×) ${busy} (1×)`,
+      warning: true,
+    });
+    expect(noHiText(withReasons({}), [])).toEqual({
+      text: "Adding Subtitles · EN-GB · SDH without HI in 3 episodes",
+      warning: false,
+    });
+    const single = withReasons({ "/tv/Show S09E01.mkv": { 4: PGS }, "/tv/Show S09E04.mkv": { 2: PGS, 3: PGS } });
+    expect(noHiText(single, [{ target: { path: "/tv/Show S09E02.mkv", trackId: 3 }, reason: busy }]).text).toBe(
+      `Subtitles · EN-GB · SDH was not added without HI. 4 left out: ${PGS} (3×) ${busy} (1×)`,
+    );
   });
 });

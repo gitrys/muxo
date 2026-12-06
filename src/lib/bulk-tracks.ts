@@ -481,3 +481,83 @@ export function keepEditsText(row: BulkRow, edits: readonly KeepEdit[]): string 
   const verb = edits[0]?.keep ? "Keep" : "Remove";
   return `${verb} ${rowTitle(row)} in ${episodes} ${episodes === 1 ? "episode" : "episodes"}`;
 }
+
+/** A subtitle track of one episode that "Add as track without HI" takes (D66, D164). */
+export type NoHiTarget = { path: string; trackId: number };
+
+/**
+ * What "Add as track without HI" does with a row of the bulk editor (D164): the subtitle tracks it
+ * takes, and why it leaves out the others (an image subtitle, an added subtitle), each reason once
+ * with its count, first seen first. The reasons are the backend's (`facts.subtitles`, D85); a
+ * track without one is left to the backend, which refuses it when it must.
+ */
+export type NoHiPlan = {
+  title: string;
+  targets: NoHiTarget[];
+  skipped: { reason: string; count: number }[];
+};
+
+export function noHiPlan(row: BulkRow, columns: readonly BulkColumn[]): NoHiPlan {
+  const files = new Map(columns.flatMap((c) => c.files).map((f) => [f.path, f]));
+  const targets: NoHiTarget[] = [];
+  const skipped = new Map<string, number>();
+  for (const { path, track } of row.members) {
+    if (track.kind !== "subtitles") continue;
+    const reason = files.get(path)?.facts.subtitles.find((c) => c.track === track.id)?.saveBlocked ?? null;
+    if (reason === null) targets.push({ path, trackId: track.id });
+    else skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+  }
+  return {
+    title: rowTitle(row),
+    targets,
+    skipped: [...skipped].map(([reason, count]) => ({ reason, count })),
+  };
+}
+
+const episodesText = (count: number) => `${count} ${count === 1 ? "episode" : "episodes"}`;
+
+/** "Add as track without HI in 7 episodes"; without a count when it takes nothing. */
+export function noHiLabel(plan: NoHiPlan): string {
+  const episodes = new Set(plan.targets.map((t) => t.path)).size;
+  return episodes === 0 ? "Add as track without HI" : `Add as track without HI in ${episodesText(episodes)}`;
+}
+
+/** "2 left out: A (1×) B (1×)", or the reason alone for one left out; `null` for none. */
+function leftOutText(skipped: readonly { reason: string; count: number }[]): string | null {
+  const total = skipped.reduce((sum, s) => sum + s.count, 0);
+  if (total === 0) return null;
+  if (total === 1) return `1 left out: ${skipped[0]?.reason ?? ""}`;
+  const reasons = skipped.map((s) => (skipped.length === 1 ? s.reason : `${s.reason} (${s.count}×)`));
+  return `${total} left out: ${reasons.join(" ")}`;
+}
+
+/** The note under the entry: what it leaves out and why; `null` when it takes every track. */
+export function noHiNote(plan: NoHiPlan): string | null {
+  return leftOutText(plan.skipped);
+}
+
+/** Why the entry cannot be chosen: it takes no track; `null` when it takes one. */
+export function noHiBlocked(plan: NoHiPlan): string | null {
+  if (plan.targets.length > 0) return null;
+  return plan.skipped.map((s) => s.reason).join(" ") || "There is no subtitle track to take.";
+}
+
+/** A track the backend refused to queue, with its message. */
+export type NoHiRefusal = { target: NoHiTarget; reason: string };
+
+/**
+ * The note after queueing (D164): in how many episodes the jobs run, and what was left out, by the
+ * plan and by the backend's refusals (e.g. an episode in a remux); `warning` when anything was.
+ */
+export function noHiText(plan: NoHiPlan, refused: readonly NoHiRefusal[]): { text: string; warning: boolean } {
+  const isRefused = (t: NoHiTarget) => refused.some((r) => r.target.path === t.path && r.target.trackId === t.trackId);
+  const episodes = new Set(plan.targets.filter((t) => !isRefused(t)).map((t) => t.path)).size;
+  const skipped = new Map(plan.skipped.map((s) => [s.reason, s.count]));
+  for (const { reason } of refused) skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+  const left = leftOutText([...skipped].map(([reason, count]) => ({ reason, count })));
+  const done =
+    episodes === 0
+      ? `${plan.title} was not added without HI`
+      : `Adding ${plan.title} without HI in ${episodesText(episodes)}`;
+  return { text: left === null ? done : `${done}. ${left}`, warning: left !== null };
+}

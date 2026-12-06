@@ -2751,3 +2751,20 @@ Anhören in der App: e2e-Eintrag.
 **Nachtrag (Bulk-Editor, Wunsch des Nutzers):** Die Unterzeile einer Videozeile im Bulk-Editor zeigt die Bildrate nach dem Codec („H.265 · 23.976 fps“), in Matrix und Compact. Haben die Folgen verschiedene Raten, stehen alle da, zuerst gesehene zuerst („23.976 fps, 25 fps“); Folgen ohne Rate zählen nicht mit. Die Rate wird in `bulkTracks` formatiert (`BulkTrack.frameRate`, `BulkRow.frameRates`). Tests: `bulk-tracks.test.ts`.
 
 ---
+
+## D164 – Menü an Untertitelzeilen im Bulk-Editor: „Add as track without HI“ für alle Folgen (Wunsch des Nutzers)
+
+*2026-12-06*
+
+**Kontext:** In der Spurtabelle einer Datei gibt es „Add as track without HI“ (D66) im Menü einer Untertitelspur. Der Nutzer wollte das auch im Bulk-Editor, für die Spur einer Zeile in allen Folgen auf einmal.
+
+**Entscheidung:**
+- **Menü:** Eine Untertitelzeile hat ein Menü per Rechtsklick und über „⋯“ neben dem Titel (dieselben Einträge, D94; „⋯“ ist der Weg für die Tastatur), in Matrix und Compact. Video-, Audio- und andere Zeilen haben (noch) keins.
+- **Eintrag:** „Add as track without HI in N episodes“ legt für jede Spur der Zeile über den bestehenden Befehl `extract_subtitle` (`addNoHi`) einen Job an, wie an einer einzelnen Spur. Zwei Spuren der Art in einer Folge bekommen beide eine Kopie. Was Muxo auslässt, entscheidet der Grund des Backends (`facts.subtitles.saveBlocked`, D85: Bilduntertitel, hinzugefügte Untertitel); er steht als Notiz unter dem Eintrag („3 left out: … (2×) … (1×)“). Nimmt er keine Spur, ist er mit dem Grund gesperrt. Darunter „Rules for “without HI”…“ (D80), ohne Rücksprung, weil der für eine Datei gedacht ist.
+- **Rückmeldung:** Die Jobs werden nacheinander angelegt; danach ein Toast „Adding … without HI in N episodes“, mit „N left out: …“ als Warnung, wenn etwas ausgelassen oder vom Backend abgelehnt wurde (z. B. eine Folge im Remux). Die Jobs selbst melden sich wie bisher.
+- **Logik:** rein in `bulk-tracks.ts` (`noHiPlan`, `noHiLabel`, `noHiNote`, `noHiBlocked`, `noHiText`), Aufruf über `addWithoutHi` in `use-library.ts`. Kein neuer Befehl im Backend.
+- **Nicht gewählt (vorerst):** „Nur in dieser Staffel/Folge“ per Rechtsklick auf eine Zelle; „Export as SRT“ für viele Dateien (bräuchte einen Zielordner); Menüs für andere Zeilen.
+
+**Tests:** `bulk-tracks.test.ts` (alle Spuren ohne Grund, Auslassen mit Zählung je Grund, gesperrt ohne Spur, Toast-Text mit Ablehnungen des Backends). Menü und Jobs in der laufenden App: e2e-Eintrag.
+
+---

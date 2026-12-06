@@ -1,7 +1,10 @@
 import { Fragment, type FocusEvent, type KeyboardEvent, useId, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Minus, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Minus, Settings2, X } from "lucide-react";
 import type { TrackEdit_Deserialize } from "@/bindings";
 import { RowMotion } from "@/components/row-motion";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import {
   BULK_FLAG_TITLES,
   type BulkCell,
@@ -24,6 +27,11 @@ import {
   keepEditsText,
   languageEdits,
   languageEditsText,
+  type NoHiPlan,
+  noHiBlocked,
+  noHiLabel,
+  noHiNote,
+  noHiPlan,
   rowTitle,
 } from "@/lib/bulk-tracks";
 import type { ShownGroup } from "@/lib/group-view";
@@ -40,11 +48,16 @@ import { cn } from "@/lib/utils";
  * like the group in the track table (D136). While the pointer or the keyboard focus is in the
  * table the order holds, so a click never moves another row under the pointer; leaving it lets
  * the rows glide to their places.
+ *
+ * A subtitle row has a menu, by a right-click or its "⋯" (D94, D164): "Add as track without HI"
+ * for every episode that has the track, as at a single track (D66).
  */
 export function BulkEditor({
   group,
   onEdit,
   onOpenGroup,
+  onAddWithoutHi,
+  onHiRules,
   removedCollapsed = false,
   animate = false,
 }: {
@@ -53,6 +66,10 @@ export function BulkEditor({
   onEdit: (edits: TrackEdit_Deserialize[], text: string) => void;
   /** Shows one season of a series, episode by episode. */
   onOpenGroup: (id: string) => void;
+  /** Adds the subtitle tracks of a row without HI as tracks (D164); without it, no row menu. */
+  onAddWithoutHi?: (plan: NoHiPlan) => void;
+  /** Opens the rules of "without HI" in the settings (D80). */
+  onHiRules?: () => void;
   /** The removed rows start collapsed (setting "Removed tracks", D32). */
   removedCollapsed?: boolean;
   /** The setting "Animate changes" (D99). */
@@ -139,6 +156,7 @@ export function BulkEditor({
         layout={layout}
         season={season}
         open={open.has(row.key)}
+        menu={rowMenu(row, view.columns, onAddWithoutHi, onHiRules)}
         onToggle={() => toggle(row.key)}
         onClick={send}
       />
@@ -344,6 +362,7 @@ function BulkRowView({
   layout,
   season,
   open,
+  menu,
   onToggle,
   onClick,
 }: {
@@ -353,6 +372,8 @@ function BulkRowView({
   layout: BulkLayout;
   season: boolean;
   open: boolean;
+  /** Its menu by a right-click and "⋯" (D164); `null` for none. */
+  menu: readonly MenuEntry[] | null;
   onToggle: () => void;
   onClick: (row: BulkRow, column: BulkColumn | null) => void;
 }) {
@@ -370,73 +391,132 @@ function BulkRowView({
     .join(" · ");
   const removed = row.tracks - row.kept;
   return (
-    <tr data-motion={`row:${row.key}`} className="*:border-b last:*:border-b-0">
-      <td className="px-2 py-1.5 align-middle">
-        <button
-          type="button"
-          aria-label={keepLabel}
-          title={keepLabel}
-          disabled={row.fixed}
-          onClick={() => onClick(row, null)}
-          className={cn(
-            "flex h-6 w-8 items-center justify-center rounded-md border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-            STATE_CLASS[state],
-            row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
-          )}
-        >
-          <Icon className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      </td>
-      <td className="max-w-80 px-2 py-1.5 align-middle">
-        <div className="flex items-center gap-1">
-          {row.opens ? (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label={row.fixed ? `Language of ${title}` : `Language and flags of ${title}`}
-              title={`${open ? "Hide" : "Show"} the language${row.fixed ? "" : " and the flags"}`}
-              onClick={onToggle}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} aria-hidden />
-            </button>
-          ) : (
-            <span className="w-5 shrink-0" aria-hidden />
-          )}
-          <div className="min-w-0">
-            <div className={cn("truncate font-semibold", state === "removed" && "text-muted-foreground line-through")}>
-              {title}
-            </div>
-            {detail !== "" && (
-              <div className="truncate text-xs text-muted-foreground" title={detail}>
-                {detail}
-              </div>
+    <ContextMenuArea entries={menu}>
+      <tr data-motion={`row:${row.key}`} className="*:border-b last:*:border-b-0">
+        <td className="px-2 py-1.5 align-middle">
+          <button
+            type="button"
+            aria-label={keepLabel}
+            title={keepLabel}
+            disabled={row.fixed}
+            onClick={() => onClick(row, null)}
+            className={cn(
+              "flex h-6 w-8 items-center justify-center rounded-md border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              STATE_CLASS[state],
+              row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
             )}
-          </div>
-        </div>
-      </td>
-      {layout === "matrix" ? (
-        columns.map((column, i) => (
-          <td key={column.id} className="px-0.5 py-1.5 text-center align-middle">
-            <MatrixCell
-              row={row}
-              title={title}
-              column={column}
-              cell={row.cells[i]}
-              season={season}
-              onClick={() => onClick(row, column)}
-            />
-          </td>
-        ))
-      ) : (
-        <td className="px-2 py-1.5 align-middle text-xs whitespace-nowrap tabular-nums">
-          <span className={row.episodes < episodes ? "font-semibold text-warning" : "text-muted-foreground"}>
-            {row.episodes} of {episodes} {episodes === 1 ? "episode" : "episodes"}
-          </span>
-          {removed > 0 && <span className="text-destructive"> · {removed} removed</span>}
+          >
+            <Icon className="h-3.5 w-3.5" aria-hidden />
+          </button>
         </td>
-      )}
-    </tr>
+        <td className="max-w-80 px-2 py-1.5 align-middle">
+          <div className="flex items-center gap-1">
+            {row.opens ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-label={row.fixed ? `Language of ${title}` : `Language and flags of ${title}`}
+                title={`${open ? "Hide" : "Show"} the language${row.fixed ? "" : " and the flags"}`}
+                onClick={onToggle}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} aria-hidden />
+              </button>
+            ) : (
+              <span className="w-5 shrink-0" aria-hidden />
+            )}
+            <div className="min-w-0">
+              <div className={cn("truncate font-semibold", state === "removed" && "text-muted-foreground line-through")}>
+                {title}
+              </div>
+              {detail !== "" && (
+                <div className="truncate text-xs text-muted-foreground" title={detail}>
+                  {detail}
+                </div>
+              )}
+            </div>
+            {menu !== null && <RowMenuButton title={title} entries={menu} />}
+          </div>
+        </td>
+        {layout === "matrix" ? (
+          columns.map((column, i) => (
+            <td key={column.id} className="px-0.5 py-1.5 text-center align-middle">
+              <MatrixCell
+                row={row}
+                title={title}
+                column={column}
+                cell={row.cells[i]}
+                season={season}
+                onClick={() => onClick(row, column)}
+              />
+            </td>
+          ))
+        ) : (
+          <td className="px-2 py-1.5 align-middle text-xs whitespace-nowrap tabular-nums">
+            <span className={row.episodes < episodes ? "font-semibold text-warning" : "text-muted-foreground"}>
+              {row.episodes} of {episodes} {episodes === 1 ? "episode" : "episodes"}
+            </span>
+            {removed > 0 && <span className="text-destructive"> · {removed} removed</span>}
+          </td>
+        )}
+      </tr>
+    </ContextMenuArea>
+  );
+}
+
+/**
+ * The menu of a subtitle row (D164): "Add as track without HI" for the episodes that have the
+ * track, with what it leaves out and why below it, and the rules of "without HI" (D80). `null`
+ * for other rows, and without `onAddWithoutHi`.
+ */
+function rowMenu(
+  row: BulkRow,
+  columns: readonly BulkColumn[],
+  onAddWithoutHi?: (plan: NoHiPlan) => void,
+  onHiRules?: () => void,
+): MenuEntry[] | null {
+  if (row.kind !== "subtitles" || !onAddWithoutHi) return null;
+  const plan = noHiPlan(row, columns);
+  const blocked = noHiBlocked(plan);
+  const note = blocked ?? noHiNote(plan);
+  return [
+    {
+      kind: "item",
+      key: "add-no-hi",
+      label: noHiLabel(plan),
+      icon: FilePlus2,
+      blocked,
+      onSelect: () => onAddWithoutHi(plan),
+    },
+    ...(note !== null ? [{ kind: "note" as const, key: "left-out", text: note }] : []),
+    ...(onHiRules
+      ? [
+          { kind: "separator" as const, key: "rules-line" },
+          { kind: "item" as const, key: "rules", label: "Rules for “without HI”…", icon: Settings2, onSelect: onHiRules },
+        ]
+      : []),
+  ];
+}
+
+/** "⋯" at a row: the same entries as a right-click on it (D94), reachable by the keyboard. */
+function RowMenuButton({ title, entries }: { title: string; entries: readonly MenuEntry[] }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label={`More for ${title}`}
+          title="More for this row"
+        >
+          <Ellipsis className="size-3.5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuEntries entries={entries} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

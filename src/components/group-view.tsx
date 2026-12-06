@@ -11,6 +11,7 @@ import {
 } from "@/components/original-language-dialog";
 import { FileWorkActions, QuickEditButton } from "@/components/remux-status";
 import { Button } from "@/components/ui/button";
+import type { NoHiPlan } from "@/lib/bulk-tracks";
 import { episodeCode, seasonLabel } from "@/lib/file-groups";
 import {
   type ShownGroup,
@@ -42,6 +43,8 @@ export function GroupView({
   bulk,
   onBulkChange,
   onEditTracks,
+  onAddWithoutHi,
+  onHiRules,
 }: {
   group: ShownGroup;
   work: Work;
@@ -55,6 +58,10 @@ export function GroupView({
   bulk: boolean;
   onBulkChange: (on: boolean) => void;
   onEditTracks: (edits: TrackEdit_Deserialize[], text: string) => void;
+  /** Adds the subtitle tracks of a bulk editor row without HI as tracks (D164). */
+  onAddWithoutHi?: (plan: NoHiPlan) => void;
+  /** Opens the rules of "without HI" in the settings (D80). */
+  onHiRules?: () => void;
 }) {
   const files = groupFilesOf(group);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => initiallyOpen(files, work));
@@ -196,6 +203,8 @@ export function GroupView({
           group={group}
           onEdit={onEditTracks}
           onOpenGroup={onOpenGroup}
+          onAddWithoutHi={onAddWithoutHi}
+          onHiRules={onHiRules}
           removedCollapsed={details.removedCollapsed}
           animate={details.animate}
         />
