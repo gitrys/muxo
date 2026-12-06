@@ -222,9 +222,23 @@ pub trait JobKind: Send + Sync {
     fn run(&self, params: &serde_json::Value, context: &JobContext<'_>) -> Result<(), AppError>;
 
     /// Called on start for a job of this kind that was running when the app stopped, before it
-    /// is marked interrupted: undo half-done work here.
+    /// is marked interrupted: undo half-done work here. Work on the user's files goes through
+    /// [`clean_up_in_background`]: they may be on a server that is off.
     fn recover(&self, _params: &serde_json::Value) -> Result<(), AppError> {
         Ok(())
+    }
+}
+
+/// Runs the clean-up after an interrupted job on a thread named `name`, without waiting (D161):
+/// `recover` runs while Muxo starts, and Windows waits about 40 s for a server that is off. Only
+/// for the user's files; Muxo's own work folders are cleaned at once, as a queued job may use
+/// them right after the start.
+pub fn clean_up_in_background(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(work)
+    {
+        log::warn!("Cleaning up after an interrupted job ({name}) did not start: {e}");
     }
 }
 

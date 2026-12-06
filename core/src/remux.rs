@@ -701,12 +701,7 @@ impl JobKind for RemuxKind {
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         if let Ok(params) = serde_json::from_value::<RemuxParams>(params.clone()) {
             let partial = params.partial();
-            let spawned = std::thread::Builder::new()
-                .name("remux-cleanup".to_owned())
-                .spawn(move || remove_partial(&partial));
-            if let Err(e) = spawned {
-                log::warn!("The partial file of an interrupted remux stays: {e}");
-            }
+            crate::jobs::clean_up_in_background("remux-cleanup", move || remove_partial(&partial));
         }
         Ok(())
     }

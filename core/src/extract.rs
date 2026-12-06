@@ -452,7 +452,9 @@ impl JobKind for ExtractKind {
     }
 
     /// A temporary file left by a crash goes; the next run starts afresh. For "Add …" that is the
-    /// whole work folder: only one job runs at a time, so what is there belongs to none.
+    /// whole work folder: only one job runs at a time, so what is there belongs to none. The part
+    /// file beside an export target goes in the background (D161): it may be on a server that is
+    /// off.
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         let Ok(params) = serde_json::from_value::<ExtractParams>(params.clone()) else {
             return Ok(());
@@ -463,12 +465,14 @@ impl JobKind for ExtractKind {
             }
             return Ok(());
         }
-        let Some(target) = params.target.as_deref().map(Path::new) else {
+        let Some(target) = params.target.map(PathBuf::from) else {
             return Ok(());
         };
-        if let (Some(folder), Some(name)) = (target.parent(), target.file_name()) {
-            let _ = fs::remove_file(part_path(folder, &name.to_string_lossy()));
-        }
+        crate::jobs::clean_up_in_background("subtitle-extract-cleanup", move || {
+            if let (Some(folder), Some(name)) = (target.parent(), target.file_name()) {
+                let _ = fs::remove_file(part_path(folder, &name.to_string_lossy()));
+            }
+        });
         Ok(())
     }
 }

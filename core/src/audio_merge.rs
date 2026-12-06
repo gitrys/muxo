@@ -728,10 +728,13 @@ impl JobKind for MergeKind {
     }
 
     /// The app stopped during the merge: the partial file goes, and a reference caught between
-    /// the two renames is put back.
+    /// the two renames is put back. In the background (D161): the reference may be on a server
+    /// that is off.
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         if let Ok(params) = serde_json::from_value::<MergeParams>(params.clone()) {
-            recover_files(&params);
+            crate::jobs::clean_up_in_background("audio-merge-cleanup", move || {
+                recover_files(&params);
+            });
         }
         Ok(())
     }

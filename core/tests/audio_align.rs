@@ -999,3 +999,38 @@ fn the_lines_of_each_source_come_with_the_measurement() {
         "{refused:?}"
     );
 }
+
+/// Cleaning up after a "Replace source" merge interrupted on a server that is off does not hold up
+/// Muxo's start (D161 addendum): a test address nobody answers (TEST-NET-1), where Windows waits
+/// about 40 s. Only Windows reads the server from the path.
+#[cfg(windows)]
+#[test]
+fn cleaning_up_after_a_merge_on_a_server_that_is_off_does_not_wait() {
+    use muxo_core::jobs::JobKind;
+    let params = params(
+        request(
+            r"C:\media\dub.mkv",
+            1,
+            0,
+            r"\\192.0.2.1\films\Film.mkv",
+            MergeTarget::ReplaceSource,
+        ),
+        Path::new(r"\\192.0.2.1\films"),
+    );
+    let trash: Arc<audio_merge::Trash> = Arc::new(no_trash);
+    let kind = audio_merge::MergeKind::new(
+        Arc::new(std::sync::Mutex::new(Library::in_memory())),
+        Arc::default(),
+        Arc::new(|_| {}),
+        trash,
+        Vec::new(),
+    );
+    let started = std::time::Instant::now();
+    kind.recover(&serde_json::to_value(&params).unwrap())
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "it waited {:?}",
+        started.elapsed()
+    );
+}

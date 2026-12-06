@@ -370,3 +370,48 @@ fn the_tidy_up_on_start_keeps_the_copies_of_listed_loose_subtitles() {
     assert!(!orphan.exists());
     s.jobs.shutdown();
 }
+
+/// Cleaning up after HI removal of a loose subtitle on a server that is off does not hold up
+/// Muxo's start (D161 addendum): its part file lies beside the subtitle, here on a test address
+/// nobody answers (TEST-NET-1), where Windows waits about 40 s.
+#[cfg(windows)]
+#[test]
+fn cleaning_up_beside_a_loose_subtitle_on_a_server_that_is_off_does_not_wait() {
+    let dir = TempDir::new("loose-recover-unreachable");
+    let local = dir.0.join("Film.en.srt");
+    fs::write(&local, clean()).unwrap();
+    let store = SubtitleStore::new(dir.0.join("data/subtitles"), true);
+    let mut subtitle = external::import(
+        &mkvmerge(),
+        &store.loose_root(),
+        &local,
+        &local,
+        LOOSE_ID,
+        None,
+    )
+    .unwrap();
+    let unreachable = r"\\192.0.2.1\films\Film.en.srt";
+    subtitle.original = unreachable.to_owned();
+    let library = Arc::new(Mutex::new(Library::in_memory()));
+    assert_eq!(library::lock(&library).add_loose(vec![subtitle]).len(), 1);
+    let kind = ProcessKind::new(
+        library,
+        Arc::default(),
+        dir.0.join("data/temp"),
+        Arc::new(|_| {}),
+    );
+    let params = ProcessParams {
+        path: unreachable.to_owned(),
+        track_id: LOOSE_ID,
+        remove_hi: Some(HiRules::default()),
+        sync: None,
+    };
+    let started = Instant::now();
+    kind.recover(&serde_json::to_value(&params).unwrap())
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "it waited {:?}",
+        started.elapsed()
+    );
+}

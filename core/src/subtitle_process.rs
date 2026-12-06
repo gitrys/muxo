@@ -539,16 +539,22 @@ impl JobKind for ProcessKind {
         context.finish(&said.join(" "), ended)
     }
 
-    /// A work folder and a half-written copy left by a crash go; the copy itself is whole.
+    /// A work folder and a half-written copy left by a crash go; the copy itself is whole. The
+    /// work folder at once, as a queued job may use it right after; the part files in the
+    /// background (D161), as one lies beside a loose subtitle, maybe on a server that is off.
     fn recover(&self, params: &serde_json::Value) -> Result<(), AppError> {
         let _ = fs::remove_dir_all(self.work_dir());
         if let Ok(params) = serde_json::from_value::<ProcessParams>(params.clone())
             && let Ok(target) = self.target(&params)
         {
-            let _ = fs::remove_file(part_of(&target.copy));
-            if let Some(part) = target.loose.and_then(|l| loose_part(&l.original).ok()) {
-                let _ = fs::remove_file(part);
-            }
+            let copy_part = part_of(&target.copy);
+            let loose = target.loose.map(|l| l.original);
+            crate::jobs::clean_up_in_background("subtitle-process-cleanup", move || {
+                let _ = fs::remove_file(copy_part);
+                if let Some(part) = loose.and_then(|original| loose_part(&original).ok()) {
+                    let _ = fs::remove_file(part);
+                }
+            });
         }
         Ok(())
     }

@@ -545,3 +545,32 @@ fn the_job_reports_what_it_saved() {
         "{copies:?}"
     );
 }
+
+/// Cleaning up after an export interrupted on a server that is off does not hold up Muxo's start
+/// (D161 addendum): a test address nobody answers (TEST-NET-1), where Windows waits about 40 s.
+#[cfg(windows)]
+#[test]
+fn cleaning_up_after_an_export_on_a_server_that_is_off_does_not_wait() {
+    let kind = ExtractKind::new(
+        Arc::new(Mutex::new(Library::in_memory())),
+        Arc::default(),
+        None,
+        None,
+        Arc::new(|_| {}),
+    );
+    let params = ExtractParams {
+        path: r"C:\media\Film.mkv".to_owned(),
+        track_id: 2,
+        mode: ExtractMode::Srt,
+        target: Some(r"\\192.0.2.1\films\Film.en.srt".to_owned()),
+        rules: HiRules::default(),
+    };
+    let started = Instant::now();
+    kind.recover(&serde_json::to_value(&params).unwrap())
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "it waited {:?}",
+        started.elapsed()
+    );
+}
