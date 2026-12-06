@@ -19,6 +19,7 @@ use crate::language::LanguageTag;
 use crate::library::{self, FileStamp, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
+use crate::reach;
 use crate::remux;
 use crate::tools::ToolLocator;
 
@@ -482,6 +483,27 @@ pub fn destination(request: &MergeRequest, output_dir: Option<&Path>) -> Result<
     }
 }
 
+/// The two files of `request` and the folder chosen for a new file, asked without stalling
+/// (D114, D161 for the merge): a server that is off is reported within seconds instead of holding
+/// up the caller until the system gives up. `offline_server` names the server a path is on when
+/// it is known to be off. Run before [`enqueue`], away from the main thread.
+pub fn check_reachable(
+    request: &MergeRequest,
+    offline_server: impl Fn(&Path) -> Option<String>,
+) -> Result<(), AppError> {
+    for path in [&request.reference, &request.other] {
+        let path = Path::new(path);
+        reach::check_path(path, offline_server(path))?;
+    }
+    if request.target == MergeTarget::NewFile
+        && let NewFileFolder::Chosen { path } = &request.folder
+    {
+        let folder = Path::new(path);
+        reach::check_folder(folder, offline_server(folder))?;
+    }
+    Ok(())
+}
+
 /// Queues a merge: refused while the reference waits for or is in a remux, Quick-Edit or merge.
 /// `output_dir` is the output folder of the settings ([`destination`]).
 pub fn enqueue(
@@ -706,6 +728,62 @@ mod tests {
             target: MergeTarget::NewFile,
             folder: NewFileFolder::OutputFolder,
         }
+    }
+
+    /// A file or a chosen folder on a server that does not answer (D161 for the merge): refused
+    /// within seconds, not after the system gave up. 192.0.2.1 is a test address nobody answers.
+    #[cfg(windows)]
+    #[test]
+    fn a_merge_with_a_place_on_a_server_that_does_not_answer_is_refused_at_once() {
+        let local =
+            std::env::temp_dir().join(format!("muxo-test-merge-reach-{}", std::process::id()));
+        fs::create_dir_all(&local).unwrap();
+        let file = local.join("ref.mkv");
+        fs::write(&file, "").unwrap();
+        let file = file.to_string_lossy().into_owned();
+        let unreachable = r"\\192.0.2.1\films\a.mkv".to_owned();
+
+        let cases = [
+            MergeRequest {
+                reference: unreachable.clone(),
+                other: file.clone(),
+                ..request()
+            },
+            MergeRequest {
+                reference: file.clone(),
+                other: unreachable,
+                ..request()
+            },
+            MergeRequest {
+                reference: file.clone(),
+                other: file.clone(),
+                folder: NewFileFolder::Chosen {
+                    path: r"\\192.0.2.1\films".to_owned(),
+                },
+                ..request()
+            },
+        ];
+        for case in cases {
+            let start = std::time::Instant::now();
+            let result = check_reachable(&case, |_| None);
+            let took = start.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(4),
+                "it waited {took:?}"
+            );
+            assert!(
+                matches!(&result, Err(AppError::Io(m)) if m.contains("does not answer")),
+                "{result:?}"
+            );
+        }
+        // Reachable files and the output folder (checked by the job) pass.
+        let fine = MergeRequest {
+            reference: file.clone(),
+            other: file,
+            ..request()
+        };
+        assert!(check_reachable(&fine, |_| None).is_ok());
+        let _ = fs::remove_dir_all(&local);
     }
 
     fn strings(args: &[OsString]) -> Vec<String> {

@@ -166,6 +166,22 @@ pub fn export_path(video: &Path, track: &Track, no_hi: bool) -> Result<PathBuf, 
     Ok(free_path(folder, &srt_name(video, track, no_hi)))
 }
 
+/// [`export_path`] asked without stalling (D114): the video's folder first, with a time limit, so
+/// a server that is off is reported within seconds; then the free name. Run away from the main
+/// thread.
+pub fn reachable_export_path(
+    video: &Path,
+    track: &Track,
+    no_hi: bool,
+    offline_server: Option<String>,
+) -> Result<PathBuf, AppError> {
+    let folder = video
+        .parent()
+        .ok_or_else(|| AppError::InvalidInput(format!("{} has no folder.", video.display())))?;
+    crate::reach::check_folder(folder, offline_server)?;
+    export_path(video, track, no_hi)
+}
+
 /// A place the user chose to export a subtitle to (D96): a full path, ending in `.extension`, in
 /// a folder that exists, not a folder itself. The save dialog asked about an existing file
 /// already, so one may be replaced.

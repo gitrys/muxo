@@ -230,6 +230,8 @@ export const commands = {
 	/**
 	 *  Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
 	 *  picks another place: next to the video, under a free name (D96). The save dialog starts there.
+	 *  The folder is asked in the background, without the list's lock (D114): on the main thread a
+	 *  server that is off froze the window.
 	 */
 	subtitleExportPath: (path: string, trackId: number, mode: ExtractMode, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("subtitle_export_path", { path, trackId, mode }, options)),
 	/**
@@ -323,7 +325,9 @@ export const commands = {
 	audioSyncSound: (reference: string, referenceTrack: number, other: string, otherTrack: number, options?: InvokeOptions) => typedError<SoundReady, AppError>(__TAURI_INVOKE("audio_sync_sound", { reference, referenceTrack, other, otherTrack }, options)),
 	/**
 	 *  Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
-	 *  goes into the folder the request chooses (D142 addendum).
+	 *  goes into the folder the request chooses (D142 addendum). The files and a chosen folder are
+	 *  asked in the background first (D114, D161): on the main thread a server that is off froze the
+	 *  window.
 	 */
 	startAudioMerge: (request: MergeRequest_Deserialize, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("start_audio_merge", { request }, options)),
 	/**

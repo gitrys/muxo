@@ -2472,26 +2472,37 @@ async fn play_subtitle_at(
 
 /// Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user
 /// picks another place: next to the video, under a free name (D96). The save dialog starts there.
+/// The folder is asked in the background, without the list's lock (D114): on the main thread a
+/// server that is off froze the window.
 #[tauri::command]
 #[specta::specta]
-fn subtitle_export_path(
+async fn subtitle_export_path(
+    app: AppHandle,
     library: State<'_, SharedLibrary>,
     path: String,
     track_id: u32,
     mode: extract::ExtractMode,
 ) -> Result<String, AppError> {
-    let library = library::lock(&library);
-    let file = library
-        .file(&path)
-        .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
-    let library::FileStatus::Ready { tracks, .. } = &file.status else {
-        return Err(AppError::InvalidState(format!(
-            "{} is not analysed yet.",
-            file.name
-        )));
+    let track = {
+        let library = library::lock(&library);
+        let file = library
+            .file(&path)
+            .ok_or_else(|| AppError::InvalidState(format!("{path} is not in the file list.")))?;
+        let library::FileStatus::Ready { tracks, .. } = &file.status else {
+            return Err(AppError::InvalidState(format!(
+                "{} is not analysed yet.",
+                file.name
+            )));
+        };
+        extract::extractable(tracks, track_id)?.clone()
     };
-    let track = extract::extractable(tracks, track_id)?;
-    let target = extract::export_path(Path::new(&path), track, mode != extract::ExtractMode::Srt)?;
+    let video = PathBuf::from(path);
+    let no_hi = mode != extract::ExtractMode::Srt;
+    let target = run_blocking("Finding a place for the subtitle", move || {
+        let offline = offline_server_in(&app, &video);
+        extract::reachable_export_path(&video, &track, no_hi, offline)
+    })
+    .await?;
     Ok(target.to_string_lossy().into_owned())
 }
 
@@ -2907,15 +2918,23 @@ async fn start_audio_align(
 }
 
 /// Adds an audio track to a file, moved by an offset (D141), as a job; returns its id. A new file
-/// goes into the folder the request chooses (D142 addendum).
+/// goes into the folder the request chooses (D142 addendum). The files and a chosen folder are
+/// asked in the background first (D114, D161): on the main thread a server that is off froze the
+/// window.
 #[tauri::command]
 #[specta::specta]
-fn start_audio_merge(
+async fn start_audio_merge(
+    app: AppHandle,
     jobs: State<'_, Jobs>,
     settings: State<'_, SharedSettings>,
     request: MergeRequest,
 ) -> Result<u32, AppError> {
     let output_dir = lock_settings(&settings).output_dir().map(Path::to_path_buf);
+    let request = run_blocking("Checking the files", move || {
+        audio_merge::check_reachable(&request, |path| offline_server_in(&app, path))?;
+        Ok(request)
+    })
+    .await?;
     audio_merge::enqueue(jobs.manager()?, request, output_dir.as_deref())
 }
 

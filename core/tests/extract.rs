@@ -109,6 +109,31 @@ fn others(dir: &Path, video: &Path) -> Vec<String> {
     names
 }
 
+/// The place the save dialog offers, for a video on a server that does not answer (D114): within
+/// seconds, not after the system gave up. 192.0.2.1 is a test address nobody answers.
+#[cfg(windows)]
+#[test]
+fn the_export_place_of_a_video_on_a_server_that_does_not_answer_is_refused_at_once() {
+    let dir = TempDir::new("extract-unreachable");
+    let (video, tracks) = copy_of(&dir.0, "movies/test-subtitle-types.mkv");
+    let track = first(&tracks, "SubRip/SRT");
+    let far = Path::new(r"\\192.0.2.1\films\Film.mkv");
+
+    let start = Instant::now();
+    let result = extract::reachable_export_path(far, &track, false, None);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(4), "it waited {took:?}");
+    assert!(
+        matches!(&result, Err(AppError::Io(m)) if m.contains("does not answer")),
+        "{result:?}"
+    );
+    // Next to a video that is there: the same place as before.
+    assert_eq!(
+        extract::reachable_export_path(&video, &track, false, None).unwrap(),
+        extract::export_path(&video, &track, false).unwrap()
+    );
+}
+
 #[test]
 fn an_srt_track_is_saved_next_to_the_video_with_all_its_cues() {
     let dir = TempDir::new("extract-srt");
