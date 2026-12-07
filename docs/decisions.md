@@ -2944,3 +2944,17 @@ Anhören in der App: e2e-Eintrag.
 - Nicht in der CI: die Integrationstests in `core/tests/` (brauchen MKVToolNix, ffmpeg, alass, Muxos Python, LAPSE, mpv), Windows (lokal geprüft, AGENTS §9) und `tauri build` mit Installer.
 - Rust `stable` statt der lokalen Version: Ein neuer clippy-Lint zeigt sich in der CI zuerst; dann lokal `rustup update`.
 - Nach dem Push wird der Lauf einmal geprüft (AGENTS §11).
+
+## D171 – Komponententests mit jsdom (ta09 B4)
+
+*2026-12-07*
+
+**Kontext:** Alle Frontend-Tests waren `*.test.ts` und liefen ohne DOM; Verhalten von Komponenten (Rückfragen, Dialoge, Tastatur) war nur von Hand oder per E2E prüfbar. `[VERIFIED]` Vier Fix-Commits begründen einen fehlenden Test genau damit (`a30f1a3`, `7c31db5`, `b9b46c0`, `44a710e`). Szenario aus dem Audit (`audit/2026-12-06_ta09_testing.md`, B4): Ein Refactoring nimmt die Rückfrage vor „Edit in place“ heraus, Typecheck, Lint und Tests bleiben grün, und ein Klick schreibt ohne Nachfrage in die Originaldatei.
+
+**Entscheidung:**
+- Vitest mit zwei Projekten in `vite.config.ts`: `logic` (`src/**/*.test.ts`, Node, wie bisher) und `dom` (`src/**/*.test.tsx`, jsdom, Setup `src/test/setup-dom.ts`). `npm test` startet beide; die vorhandenen Tests bleiben ohne DOM.
+- jsdom statt happy-dom: Radix und Testing Library werden vor allem damit getestet; die ersten Tests brauchten keine Ergänzungen (kein `ResizeObserver`, kein `hasPointerCapture`). Kein `jest-dom`, die Tests prüfen mit normalem `expect`.
+- Neue `devDependencies`, alle MIT und nicht in der ausgelieferten App: `@testing-library/react` 16.3, `@testing-library/dom` 10.4, `@testing-library/user-event` 14.6, `jsdom` 31.0.
+- Bindings werden nur gemockt, wenn ein Test einen Command auslöst; Laden lassen sie sich in jsdom ohne Tauri.
+- Erste Tests: `QuickEditButton` (`src/components/remux-status.test.tsx`) und `RemoveSubtitlesDialog` (`src/components/subtitles/remove-subtitles-dialog.test.tsx`). Gegenprobe: Ruft „Edit in place“ `onConfirm` direkt auf, schlagen vier der fünf QuickEdit-Tests fehl.
+- Grenze: jsdom ist nicht WebView2. Layout, Fokus durch Zeiger (`a30f1a3`), Timing und Abläufe nur in der laufenden App (mpv, Fenster) bleiben Einträge in `docs/e2e-pending.md`.

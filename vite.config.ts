@@ -28,9 +28,21 @@ export default defineConfig({
   },
 
   test: {
-    include: ["src/**/*.test.{ts,tsx}"],
     // Vitest replaces CSS with an empty string, `?raw` too. The colour scheme tests (src/themes/*.test.ts, D76)
     // read the scheme files and src/index.css as text, so these pass through.
     css: { include: [/src[\\/]themes[\\/][\w-]+\.css/, /src[\\/]index\.css/] },
+    // Logic tests run without a DOM; component tests (*.test.tsx) render into jsdom (D171).
+    projects: [
+      { extends: true, test: { name: "logic", include: ["src/**/*.test.ts"] } },
+      {
+        extends: true,
+        test: {
+          name: "dom",
+          include: ["src/**/*.test.tsx"],
+          environment: "jsdom",
+          setupFiles: ["src/test/setup-dom.ts"],
+        },
+      },
+    ],
   },
 });
