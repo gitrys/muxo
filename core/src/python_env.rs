@@ -756,6 +756,17 @@ fn check_link(link: &Path, target: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// The shim is built in with LF in every checkout (`.gitattributes`): `silero_ready` compares
+    /// it byte for byte with the file a Muxo wrote, so a build from a CRLF checkout took a
+    /// finished silero for unfinished (T1).
+    #[test]
+    fn the_silero_shim_has_the_same_bytes_in_every_checkout() {
+        assert!(
+            !SILERO_SHIM.contains(char::from(13)),
+            "silero_hubconf.py was checked out with CRLF"
+        );
+    }
+
     struct TempDir(PathBuf);
 
     impl TempDir {
