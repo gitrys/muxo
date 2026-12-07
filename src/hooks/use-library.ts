@@ -383,8 +383,8 @@ export function useLibrary() {
 
   /**
    * Several changes to tracks of several files as one step of the history (D128), from the bulk
-   * editor; the new proposals arrive with `LibraryChanged`. Files left out are named in a warning
-   * after `text`, which says what was changed.
+   * editor; the new proposals arrive with `LibraryChanged`. A toast says what was changed (`text`,
+   * D157); files left out make it a warning that names them.
    */
   const editTracks = useCallback(async (edits: TrackEdit_Deserialize[], text: string) => {
     if (edits.length === 0) return;
@@ -393,6 +393,7 @@ export function useLibrary() {
       const result = await commands.editTracks(edits);
       if (result.status === "error") setError(result.error.message);
       else if (result.data.skipped.length > 0) showToast(`${text}. ${describeLeftOut(result.data.skipped)}`, "warning");
+      else showToast(text, "info");
     } catch (e: unknown) {
       setError(`Changing the tracks failed: ${String(e)}`);
     }

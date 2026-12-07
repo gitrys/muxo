@@ -85,10 +85,21 @@ describe("useLibrary: changes from the bulk editor (D128, D157)", () => {
   ];
   const TEXT = "Set the language of Audio · NB to no in 2 episodes";
 
-  it("sends all changes as one step and shows no toast when every episode took them", async () => {
+  it("sends all changes as one step and says what was changed when every episode took them", async () => {
     const { result } = renderHook(() => useLibrary());
     await act(() => result.current.editTracks(EDITS, TEXT));
     expect(vi.mocked(commands.editTracks).mock.lastCall).toEqual([EDITS]);
+    expect(currentToasts().map((t) => [t.text, t.tone])).toEqual([[TEXT, "info"]]);
+  });
+
+  it("shows a refusal as the error, never as a done change", async () => {
+    vi.mocked(commands.editTracks).mockResolvedValueOnce({
+      status: "error",
+      error: { kind: "internal", message: "The library is busy" },
+    });
+    const { result } = renderHook(() => useLibrary());
+    await act(() => result.current.editTracks(EDITS, TEXT));
+    expect(result.current.error).toBe("The library is busy");
     expect(currentToasts()).toEqual([]);
   });
 
