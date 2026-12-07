@@ -83,7 +83,7 @@ export function OffsetChart({
           <svg
             width={width}
             height={height}
-            className="block overflow-visible text-[10px]"
+            className="block overflow-visible text-2xs"
             role="group"
             aria-label="Offset each measured window found, over the reference's time"
           >

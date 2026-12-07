@@ -261,7 +261,7 @@ export function BulkEditor({
                   view.columns.map((column) => (
                     <th key={column.id} scope="col" className="px-0.5 py-1.5 text-center font-semibold">
                       {season ? (
-                        <span title={column.title} className="text-[10px] tabular-nums">
+                        <span title={column.title} className="text-2xs tabular-nums">
                           {column.label.replace(/^E/, "")}
                         </span>
                       ) : (
@@ -269,7 +269,7 @@ export function BulkEditor({
                           type="button"
                           title={`Show ${column.title} episode by episode`}
                           onClick={() => onOpenGroup(column.id)}
-                          className="inline-flex h-6 items-center rounded-md border px-1.5 text-[11px] text-foreground hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                          className="inline-flex h-6 items-center rounded-md border px-1.5 text-2xs text-foreground hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           {column.label}
                           <ChevronRight className="h-3 w-3" aria-hidden />
@@ -578,7 +578,7 @@ function MatrixCell({
       disabled={row.fixed}
       onClick={onClick}
       className={cn(
-        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-[11px] tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-2xs tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         width,
         STATE_CLASS[state],
         row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
@@ -619,7 +619,7 @@ function EmptyCell({
       title={label}
       aria-label={label}
       className={cn(
-        "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed align-middle text-[11px] text-muted-foreground",
+        "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed align-middle text-2xs text-muted-foreground",
         cellWidth(season),
       )}
     >
@@ -776,7 +776,7 @@ function FlagMatrixCell({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-[11px] tabular-nums hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-2xs tabular-nums hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         cellWidth(season),
         FLAG_STATE_CLASS[state],
       )}
