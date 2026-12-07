@@ -246,6 +246,39 @@ fn a_taken_name_gets_a_number_and_the_source_stays() {
     );
 }
 
+/// A name that cannot be checked is not free (DS B8): `exists()` said "not there" for any error,
+/// and the rename after it replaces what is there.
+#[test]
+fn a_name_that_cannot_be_checked_is_not_taken_as_free() {
+    let unreadable = PathBuf::from(format!("films{}out", char::from(0)));
+    let refused = remux::target_path(&unreadable, "Film");
+    assert!(
+        matches!(&refused, Err(AppError::Io(m)) if m.contains("could not check whether")),
+        "{refused:?}"
+    );
+}
+
+/// The written file takes a name nobody has, reserved first: a file there stays as it is (DS B8).
+#[test]
+fn the_new_file_takes_a_free_name_and_never_replaces_one() {
+    let dir = TempDir::new("remux-free-name");
+    let taken = dir.0.join("Film.mkv");
+    fs::write(&taken, b"the user's film").unwrap();
+    let partial = dir.0.join("Film.muxo-1.partial.mkv");
+    fs::write(&partial, b"new").unwrap();
+
+    let named = remux::move_into_free_name(&partial, &dir.0, "Film").unwrap();
+    assert_eq!(named, dir.0.join("Film (2).mkv"));
+    assert_eq!(fs::read(&named).unwrap(), b"new");
+    assert_eq!(fs::read(&taken).unwrap(), b"the user's film");
+    assert!(!partial.exists());
+
+    // Without a written file nothing keeps the reserved name.
+    let gone = dir.0.join("Gone.muxo-2.partial.mkv");
+    assert!(remux::move_into_free_name(&gone, &dir.0, "Gone").is_err());
+    assert!(!dir.0.join("Gone.mkv").exists());
+}
+
 #[test]
 fn a_failed_or_cancelled_remux_leaves_no_partial_file() {
     let dir = TempDir::new("remux-fail");

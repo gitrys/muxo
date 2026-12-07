@@ -287,29 +287,93 @@ pub fn command(
     })
 }
 
-/// A free name in `output_dir` for a remuxed file named `stem` (D127): `stem.mkv`, else with
-/// " (2)", " (3)" and so on. Never the source itself (it exists, so it is never free).
-pub fn target_path(output_dir: &Path, stem: &str) -> Result<PathBuf, AppError> {
+/// The names a remuxed file named `stem` may get in `output_dir` (D127), in order: `stem.mkv`,
+/// then with " (2)", " (3)" and so on.
+fn candidate_names(output_dir: &Path, stem: &str) -> impl Iterator<Item = PathBuf> {
     let stem = if stem.trim().is_empty() {
-        "output"
+        "output".to_owned()
     } else {
-        stem
+        stem.to_owned()
     };
-    for n in 1..=9999 {
-        let name = if n == 1 {
+    let dir = output_dir.to_path_buf();
+    (1..=9999).map(move |n| {
+        dir.join(if n == 1 {
             format!("{stem}.mkv")
         } else {
             format!("{stem} ({n}).mkv")
-        };
-        let path = output_dir.join(name);
-        if !path.exists() {
-            return Ok(path);
-        }
-    }
-    Err(AppError::Io(format!(
+        })
+    })
+}
+
+fn no_free_name(output_dir: &Path, stem: &str) -> AppError {
+    AppError::Io(format!(
         "{} has no free name for {stem}.mkv; tidy up the folder.",
         output_dir.display()
-    )))
+    ))
+}
+
+fn not_checked(path: &Path, e: &std::io::Error) -> AppError {
+    AppError::Io(format!(
+        "Muxo could not check whether {} is free: {e}.",
+        path.display()
+    ))
+}
+
+/// A free name in `output_dir` for a remuxed file named `stem` (D127), as shown before a remux:
+/// `stem.mkv`, else with " (2)", " (3)" and so on. Never the source itself (it exists, so it is
+/// never free); a name that cannot be checked is an error, not free (DS B8). The remux itself
+/// takes its name with [`move_into_free_name`].
+pub fn target_path(output_dir: &Path, stem: &str) -> Result<PathBuf, AppError> {
+    for path in candidate_names(output_dir, stem) {
+        match path.try_exists() {
+            Ok(false) => return Ok(path),
+            Ok(true) => {}
+            Err(e) => return Err(not_checked(&path, &e)),
+        }
+    }
+    Err(no_free_name(output_dir, stem))
+}
+
+/// Gives the written `partial` the first free name of [`target_path`] and returns it. The name is
+/// taken with `create_new` first, as SubDL does, so a file that is there (or appears meanwhile)
+/// is never replaced: only Muxo's own empty stand-in is (DS B8). On failure the stand-in and
+/// `partial` go.
+pub fn move_into_free_name(
+    partial: &Path,
+    output_dir: &Path,
+    stem: &str,
+) -> Result<PathBuf, AppError> {
+    let mut taken = None;
+    for path in candidate_names(output_dir, stem) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {
+                taken = Some(path);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                remove_partial(partial);
+                return Err(not_checked(&path, &e));
+            }
+        }
+    }
+    let Some(target) = taken else {
+        remove_partial(partial);
+        return Err(no_free_name(output_dir, stem));
+    };
+    fs::rename(partial, &target).map_err(|e| {
+        let _ = fs::remove_file(&target);
+        remove_partial(partial);
+        AppError::Io(format!(
+            "The new file could not be named {}: {e}.",
+            target.display()
+        ))
+    })?;
+    Ok(target)
 }
 
 /// The partial file of a remux in `output_dir`: `Name.muxo-<tag>.partial.mkv` (the tag is the
@@ -539,14 +603,7 @@ pub fn remux_file(
     );
     match output.exit_code {
         Some(code @ (0 | 1)) if partial.is_file() => {
-            let target = target_path(output_dir, stem).inspect_err(|_| remove_partial(partial))?;
-            fs::rename(partial, &target).map_err(|e| {
-                remove_partial(partial);
-                AppError::Io(format!(
-                    "The new file could not be named {}: {e}.",
-                    target.display()
-                ))
-            })?;
+            let target = move_into_free_name(partial, output_dir, stem)?;
             // The new file stays whatever the check finds: it is written, and often usable.
             let differences = match mkvmerge::identify(mkvmerge, &target) {
                 Ok(written) => differences(tracks, proposal, &written),

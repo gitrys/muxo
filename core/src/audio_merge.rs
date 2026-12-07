@@ -374,15 +374,7 @@ pub fn merge(
 
     match request.target {
         MergeTarget::NewFile => {
-            let target = remux::target_path(output_dir, &new_file_stem(request))
-                .inspect_err(|_| remux::remove_partial(&partial))?;
-            fs::rename(&partial, &target).map_err(|e| {
-                remux::remove_partial(&partial);
-                AppError::Io(format!(
-                    "The new file could not be named {}: {e}.",
-                    target.display()
-                ))
-            })?;
+            let target = remux::move_into_free_name(&partial, output_dir, &new_file_stem(request))?;
             Ok(MergeOutcome {
                 output: target,
                 warnings,
