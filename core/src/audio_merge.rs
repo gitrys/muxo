@@ -484,14 +484,29 @@ pub fn recover_files(params: &MergeParams) {
     }
     let reference = Path::new(&params.request.reference);
     let original = params.original();
-    if original.is_file() && !reference.exists() {
-        match fs::rename(&original, reference) {
+    if original.is_file() {
+        put_back(&original, reference, reference.try_exists());
+    }
+}
+
+/// Renames `original` back to `reference` only when the query `reference_there` said for sure
+/// that the name is free. When it is taken, the swap was done and both files stay (ta09 B6); when
+/// the query failed, both stay too: the rename would replace a new file that is there (DS B8).
+fn put_back(original: &Path, reference: &Path, reference_there: std::io::Result<bool>) {
+    match reference_there {
+        Ok(false) => match fs::rename(original, reference) {
             Ok(()) => log::info!("{} was put back after a stop.", reference.display()),
             Err(e) => log::warn!(
                 "{} could not be put back after a stop: {e}",
                 reference.display()
             ),
-        }
+        },
+        Ok(true) => {}
+        Err(e) => log::warn!(
+            "Muxo could not check whether {} is there ({e}); the original stays as {}.",
+            reference.display(),
+            original.display()
+        ),
     }
 }
 
@@ -1216,6 +1231,26 @@ mod tests {
         assert_eq!(fs::read(&reference).unwrap(), b"new");
         assert_eq!(fs::read(&original).unwrap(), b"the user's film");
         assert!(!partial.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The query for the reference's name failed after the swap (a share's hiccup): nothing is
+    /// renamed, so the new file is not replaced by the original (DS B8). Taking the error for
+    /// "not there", as `exists()` did, would put the original over it.
+    #[test]
+    fn a_failed_query_after_the_swap_leaves_both_files() {
+        let dir = swap_dir("merge-recover-unchecked");
+        let reference = dir.join("film.mkv");
+        let original = original_path(&reference, "t4");
+        fs::write(&reference, b"new").unwrap();
+        fs::write(&original, b"original").unwrap();
+        put_back(
+            &original,
+            &reference,
+            Err(std::io::Error::other("the share did not answer")),
+        );
+        assert_eq!(fs::read(&reference).unwrap(), b"new");
+        assert_eq!(fs::read(&original).unwrap(), b"original");
         fs::remove_dir_all(&dir).unwrap();
     }
 
