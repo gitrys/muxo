@@ -18,6 +18,7 @@ use crate::db::{Db, TableMigrations};
 use crate::edits::{FileEdits, MoveDirection, TrackChange};
 use crate::external::{self, ExternalSubtitle};
 use crate::ffprobe;
+use crate::jobs::ActiveJobs;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{Track, TrackKind};
 use crate::output_name::FileNaming;
@@ -35,6 +36,7 @@ mod facts;
 pub use facts::{AddedSubtitle, FileFacts, OriginalSource};
 mod edits;
 mod history;
+mod job_lock;
 pub use edits::{EditsApplied, LayoutCheck, TrackEdit};
 pub use history::{Direction, HistoryState, HistoryStepped, MAX_STEPS};
 mod languages;
@@ -436,6 +438,9 @@ pub struct Library {
     /// Settings › File names (D127), given by the app from its settings: the remux and the TMDB
     /// lookup read them here.
     file_naming: FileNaming,
+    /// The jobs whose files no change by hand may touch (ta09 B2); `None` without a job system,
+    /// when nothing is remuxed and so nothing is locked.
+    job_lock: Option<ActiveJobs>,
 }
 
 impl Library {

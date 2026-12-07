@@ -353,7 +353,7 @@ fn quick_edit_and_remux_exclude_each_other() {
     .unwrap();
     assert_eq!(started.queued, 1);
 
-    let error = remux::ensure_not_remuxing(&jobs, &path).unwrap_err();
+    let error = remux::ensure_not_remuxing(&jobs.active_jobs(), &path).unwrap_err();
     assert!(
         matches!(&error, AppError::InvalidState(m) if m.starts_with("Film.mkv is being edited in place")),
         "{error:?}"
@@ -376,6 +376,6 @@ fn quick_edit_and_remux_exclude_each_other() {
     let id = jobs.snapshot().unwrap().jobs[0].id;
     jobs.cancel(id).unwrap();
     wait_for(&jobs, all_ended);
-    assert!(remux::ensure_not_remuxing(&jobs, &path).is_ok());
+    assert!(remux::ensure_not_remuxing(&jobs.active_jobs(), &path).is_ok());
     jobs.shutdown();
 }

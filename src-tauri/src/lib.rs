@@ -79,19 +79,13 @@ impl Jobs {
         self.0.as_ref().map_err(Clone::clone)
     }
 
-    /// Refuses a change to `path` while it is queued for or in a remux (Inventar 3.10). Without
-    /// a job system nothing is remuxed, so nothing is locked.
+    /// Refuses work on `path` while it is queued for or in a remux (Inventar 3.10). Without a job
+    /// system nothing is remuxed, so nothing is locked. Changes by hand to the proposal need no
+    /// call: the library refuses them itself (ta09 B2). This one is for the subtitle commands,
+    /// which check before they copy files or queue a job.
     fn ensure_not_remuxing(&self, path: &str) -> Result<(), AppError> {
         match self.manager() {
-            Ok(jobs) => remux::ensure_not_remuxing(jobs, path),
-            Err(_) => Ok(()),
-        }
-    }
-
-    /// Like [`Self::ensure_not_remuxing`], for a change to all of `paths` at once.
-    fn ensure_none_remuxing(&self, paths: &[String]) -> Result<(), AppError> {
-        match self.manager() {
-            Ok(jobs) => remux::ensure_none_remuxing(jobs, paths),
+            Ok(jobs) => remux::ensure_not_remuxing(&jobs.active_jobs(), path),
             Err(_) => Ok(()),
         }
     }
@@ -844,7 +838,6 @@ async fn reanalyze_files(
 fn set_original_language(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     paths: Vec<String>,
     language: Option<String>,
 ) -> Result<u32, AppError> {
@@ -852,12 +845,7 @@ fn set_original_language(
         .as_deref()
         .map(LanguageTag::from_input)
         .transpose()?;
-    let listed = {
-        let mut guard = library::lock(&library);
-        // Under the list's lock, as when a remux is queued: nothing slips in between.
-        jobs.ensure_none_remuxing(&paths)?;
-        guard.set_original_language(&paths, language)
-    };
+    let listed = library::lock(&library).set_original_language(&paths, language)?;
     send_library(&app);
     Ok(count(listed))
 }
@@ -870,7 +858,6 @@ fn set_original_language(
 fn set_series_original_language(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     series_key: String,
     language: Option<String>,
 ) -> Result<u32, AppError> {
@@ -886,9 +873,7 @@ fn set_series_original_language(
                 "No listed file belongs to the series \"{series_key}\"."
             )));
         }
-        // Under the list's lock, as when a remux is queued: nothing slips in between.
-        jobs.ensure_none_remuxing(&guard.series_paths(&series_key))?;
-        guard.set_series_language(&series_key, language)
+        guard.set_series_language(&series_key, language)?
     };
     send_library(&app);
     Ok(count(episodes))
@@ -901,12 +886,10 @@ fn set_series_original_language(
 fn edit_track(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     path: String,
     track_id: u32,
     change: TrackChange,
 ) -> Result<(), AppError> {
-    jobs.ensure_not_remuxing(&path)?;
     library::lock(&library).edit_track(&path, track_id, change)?;
     send_library(&app);
     Ok(())
@@ -919,12 +902,10 @@ fn edit_track(
 fn move_track(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     path: String,
     track_id: u32,
     direction: MoveDirection,
 ) -> Result<(), AppError> {
-    jobs.ensure_not_remuxing(&path)?;
     library::lock(&library).move_track(&path, track_id, direction)?;
     send_library(&app);
     Ok(())
@@ -1116,11 +1097,9 @@ fn reset_rules(app: AppHandle, library: State<'_, SharedLibrary>) -> Result<Rule
 fn revert_edits(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     path: String,
     track_id: Option<u32>,
 ) -> Result<(), AppError> {
-    jobs.ensure_not_remuxing(&path)?;
     library::lock(&library).revert_edits(&path, track_id)?;
     send_library(&app);
     Ok(())
@@ -1145,13 +1124,10 @@ fn same_tracks(
 fn apply_edits(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     source: String,
     targets: Vec<String>,
 ) -> Result<EditsApplied, AppError> {
-    let (free, locked) = split_locked(&jobs, targets);
-    let mut outcome = library::lock(&library).apply_edits(&source, &free)?;
-    outcome.skipped.extend(locked);
+    let outcome = library::lock(&library).apply_edits(&source, &targets)?;
     if outcome.applied > 0 {
         send_library(&app);
     }
@@ -1167,22 +1143,9 @@ fn apply_edits(
 fn edit_tracks(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     edits: Vec<TrackEdit>,
 ) -> Result<EditsApplied, AppError> {
-    let mut paths: Vec<String> = Vec::new();
-    for edit in &edits {
-        if !paths.contains(&edit.path) {
-            paths.push(edit.path.clone());
-        }
-    }
-    let (free, locked) = split_locked(&jobs, paths);
-    let free_edits: Vec<TrackEdit> = edits
-        .into_iter()
-        .filter(|e| free.contains(&e.path))
-        .collect();
-    let mut outcome = library::lock(&library).edit_tracks(&free_edits);
-    outcome.skipped.extend(locked);
+    let outcome = library::lock(&library).edit_tracks(&edits)?;
     if outcome.applied > 0 {
         send_library(&app);
     }
@@ -1196,39 +1159,13 @@ fn edit_tracks(
 fn revert_all_edits(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
     paths: Vec<String>,
 ) -> Result<EditsApplied, AppError> {
-    let (free, skipped) = split_locked(&jobs, paths);
-    let reverted = library::lock(&library).revert_all_edits(&free);
-    if reverted > 0 {
+    let outcome = library::lock(&library).revert_all_edits(&paths)?;
+    if outcome.applied > 0 {
         send_library(&app);
     }
-    Ok(EditsApplied {
-        applied: u32::try_from(reverted).unwrap_or(u32::MAX),
-        skipped,
-    })
-}
-
-/// The paths not in a remux, and those that are, with the reason.
-fn split_locked(jobs: &Jobs, paths: Vec<String>) -> (Vec<String>, Vec<SkippedPath>) {
-    let mut free = Vec::new();
-    let mut locked = Vec::new();
-    for path in paths {
-        match jobs.ensure_not_remuxing(&path) {
-            Ok(()) => free.push(path),
-            Err(e) => locked.push(SkippedPath {
-                path,
-                reason: match e {
-                    AppError::InvalidState(_) => {
-                        "Waits for or is in a remux, Quick-Edit or audio merge".to_owned()
-                    }
-                    other => other.to_string(),
-                },
-            }),
-        }
-    }
-    (free, locked)
+    Ok(outcome)
 }
 
 /// Takes the user's last change back (D63), across all files; refused while one of its files is
@@ -1238,9 +1175,8 @@ fn split_locked(jobs: &Jobs, paths: Vec<String>) -> (Vec<String>, Vec<SkippedPat
 fn undo_change(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
 ) -> Result<HistoryStepped, AppError> {
-    step_history(&app, &library, &jobs, Direction::Undo)
+    step_history(&app, &library, Direction::Undo)
 }
 
 /// Makes the change taken back last again (D63); refused while one of its files is in a remux.
@@ -1249,23 +1185,16 @@ fn undo_change(
 fn redo_change(
     app: AppHandle,
     library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
 ) -> Result<HistoryStepped, AppError> {
-    step_history(&app, &library, &jobs, Direction::Redo)
+    step_history(&app, &library, Direction::Redo)
 }
 
 fn step_history(
     app: &AppHandle,
     library: &SharedLibrary,
-    jobs: &Jobs,
     direction: Direction,
 ) -> Result<HistoryStepped, AppError> {
-    let mut guard = library::lock(library);
-    for path in guard.history_paths(direction) {
-        jobs.ensure_not_remuxing(&path)?;
-    }
-    let stepped = guard.step_history(direction)?;
-    drop(guard);
+    let stepped = library::lock(library).step_history(direction)?;
     send_library(app);
     Ok(stepped)
 }
@@ -4799,7 +4728,7 @@ fn start_jobs(
             library_notifier(&library_sender),
         )),
         Arc::new(TmdbLookupKind::new(
-            library,
+            Arc::clone(&library),
             tmdb_client,
             secrets,
             library_notifier(&library_sender),
@@ -4813,6 +4742,8 @@ fn start_jobs(
             log::warn!("Sending JobsChanged failed: {e}");
         }
     })?;
+    // From now on the library refuses changes by hand to files in a remux (ta09 B2).
+    library::lock(&library).lock_during_jobs(manager.active_jobs());
     // The jobs of the last session, in case the start reported none (D83).
     match manager.snapshot() {
         Ok(snapshot) => {

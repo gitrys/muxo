@@ -483,8 +483,9 @@ fn an_original_language_set_by_hand_survives_a_restart() {
         Some("Other original")
     );
 
-    let listed =
-        library.set_original_language(&[key(&files[0]), "not listed".to_owned()], Some(lang("de")));
+    let listed = library
+        .set_original_language(&[key(&files[0]), "not listed".to_owned()], Some(lang("de")))
+        .unwrap();
     assert_eq!(listed, 1);
     assert_eq!(
         proposal_of(&library, &files[0]).profile.as_deref(),
@@ -505,7 +506,9 @@ fn an_original_language_set_by_hand_survives_a_restart() {
     assert_eq!(proposal.profile.as_deref(), Some("German original"));
 
     // "Automatic" again: back to the file's flags, saved as well.
-    library.set_original_language(&[key(&files[0])], None);
+    library
+        .set_original_language(&[key(&files[0])], None)
+        .unwrap();
     drop(library);
     let (library, _) = Library::load(open(&dir.0)).unwrap();
     assert_eq!(file_of(&library, &files[0]).original_language, None);
@@ -526,7 +529,9 @@ fn a_series_language_applies_to_every_episode_also_later_ones() {
     assert!(!library.has_series("another show"));
 
     assert_eq!(
-        library.set_series_language(&series.key, Some(lang("en"))),
+        library
+            .set_series_language(&series.key, Some(lang("en")))
+            .unwrap(),
         1
     );
     let reason = proposal_of(&library, &first).original_language_reason;
@@ -543,7 +548,9 @@ fn a_series_language_applies_to_every_episode_also_later_ones() {
     );
 
     // The file's own setting wins over the series.
-    library.set_original_language(&[key(&second)], Some(lang("de")));
+    library
+        .set_original_language(&[key(&second)], Some(lang("de")))
+        .unwrap();
     assert_eq!(
         proposal_of(&library, &second).original_language,
         Some(lang("de"))
@@ -554,7 +561,7 @@ fn a_series_language_applies_to_every_episode_also_later_ones() {
     );
 
     // Clearing the series leaves the file's own setting.
-    assert_eq!(library.set_series_language(&series.key, None), 2);
+    assert_eq!(library.set_series_language(&series.key, None).unwrap(), 2);
     assert_eq!(file_of(&library, &first).series_language, None);
     assert!(
         !proposal_of(&library, &first)
@@ -574,7 +581,9 @@ fn a_series_language_stays_when_its_episodes_are_removed() {
     add_and_analyze(&dir.0, std::slice::from_ref(&first));
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     let series = file_of(&library, &first).series.unwrap();
-    library.set_series_language(&series.key, Some(lang("ja")));
+    library
+        .set_series_language(&series.key, Some(lang("ja")))
+        .unwrap();
     library.remove(&[key(&first)]);
     drop(library);
 
@@ -1533,7 +1542,9 @@ fn a_remux_result_survives_a_restart_and_ends_with_a_change_by_hand() {
     library.mark_remuxed(&a, &outcome("out/a.mkv"));
     library.set_rules(RuleSet::default()).unwrap();
     assert!(remuxed_of(&library, &files[0]).is_some());
-    library.set_original_language(std::slice::from_ref(&a), Some(lang("fr")));
+    library
+        .set_original_language(std::slice::from_ref(&a), Some(lang("fr")))
+        .unwrap();
     assert_eq!(remuxed_of(&library, &files[0]), None);
 
     library.mark_remuxed(&a, &outcome("out/a.mkv"));
@@ -1689,7 +1700,9 @@ fn an_applied_change_the_rules_give_there_anyway_is_dropped() {
     add_and_analyze(&dir.0, &[a.clone(), b.clone()]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     // In b English is the original, so the rules keep its English audio track (2) by themselves.
-    library.set_original_language(&[key(&b)], Some(lang("en")));
+    library
+        .set_original_language(&[key(&b)], Some(lang("en")))
+        .unwrap();
     let kept_in_b = |library: &Library| {
         proposal_of(library, &b)
             .tracks
@@ -1740,7 +1753,9 @@ fn bulk_changes_are_one_step_saved_together_and_skip_files_without_tracks() {
     };
     assert_eq!(kept(&library, &a), (true, false));
 
-    let outcome = library.edit_tracks(&[remove(&a, 1), remove(&b, 1), remove(&late, 1)]);
+    let outcome = library
+        .edit_tracks(&[remove(&a, 1), remove(&b, 1), remove(&late, 1)])
+        .unwrap();
     assert_eq!(outcome.applied, 2);
     let skipped: Vec<&str> = outcome.skipped.iter().map(|s| s.path.as_str()).collect();
     assert_eq!(skipped, [key(&late)]);
@@ -1776,7 +1791,7 @@ fn a_bulk_change_the_rules_give_anyway_is_dropped_and_no_step() {
         track_id: 1,
         change: TrackChange::Keep(Some(true)),
     };
-    let outcome = library.edit_tracks(&[keep(&a), keep(&b)]);
+    let outcome = library.edit_tracks(&[keep(&a), keep(&b)]).unwrap();
     assert_eq!(outcome.applied, 2);
     assert_eq!(edit_count(&library, &a), 0);
     assert_eq!(edit_count(&library, &b), 0);
@@ -1889,7 +1904,7 @@ fn applying_reverting_several_and_an_original_language_are_one_step_each() {
             .manual
     );
 
-    library.revert_all_edits(&[key(&a), key(&b)]);
+    library.revert_all_edits(&[key(&a), key(&b)]).unwrap();
     assert_eq!(
         library.history().undo.as_deref(),
         Some("Revert all changes · 2 files")
@@ -1900,7 +1915,9 @@ fn applying_reverting_several_and_an_original_language_are_one_step_each() {
     assert_eq!(edit_count(&library, &a), 1);
     assert_eq!(edit_count(&library, &b), 1);
 
-    library.set_original_language(&[key(&a), key(&b)], Some(lang("en")));
+    library
+        .set_original_language(&[key(&a), key(&b)], Some(lang("en")))
+        .unwrap();
     assert_eq!(
         library.history().undo.as_deref(),
         Some("Original language EN · 2 files")
@@ -1917,7 +1934,9 @@ fn a_series_language_is_undone_without_touching_the_episodes_changes() {
     add_and_analyze(&dir.0, &files);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     let series = file_of(&library, &files[0]).series.unwrap().key;
-    library.set_series_language(&series, Some(lang("ja")));
+    library
+        .set_series_language(&series, Some(lang("ja")))
+        .unwrap();
     assert!(
         library
             .history()

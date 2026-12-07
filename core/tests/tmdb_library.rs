@@ -162,8 +162,12 @@ fn films_and_series_are_looked_up_once_unless_set_by_hand() {
     );
 
     // Set by hand: nothing to look up for it.
-    library.set_original_language(&[key(&film)], LanguageTag::parse("en"));
-    library.set_series_language("test show", LanguageTag::parse("en"));
+    library
+        .set_original_language(&[key(&film)], LanguageTag::parse("en"))
+        .unwrap();
+    library
+        .set_series_language("test show", LanguageTag::parse("en"))
+        .unwrap();
     assert!(library.tmdb_targets().is_empty());
 }
 
@@ -186,7 +190,9 @@ fn tmdb_wins_over_the_file_flag_and_loses_to_a_language_set_by_hand() {
         "TMDB wins over the flag"
     );
 
-    library.set_original_language(&[key(&film)], LanguageTag::parse("ja"));
+    library
+        .set_original_language(&[key(&film)], LanguageTag::parse("ja"))
+        .unwrap();
     assert_eq!(original_of(&library, &film).0.as_deref(), Some("ja"));
 
     // A series answer applies to its episodes.
@@ -198,7 +204,7 @@ fn tmdb_wins_over_the_file_flag_and_loses_to_a_language_set_by_hand() {
         at_ms: 0,
         by_hand: false,
     };
-    library.set_original_language(&[key(&film)], None);
+    library.set_original_language(&[key(&film)], None).unwrap();
     library.set_tmdb(&Target::File(key(&film)), none);
     assert_eq!(original_of(&library, &film), flag);
 }

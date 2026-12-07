@@ -8,7 +8,7 @@ impl Library {
     /// its proposal again.
     pub fn edit_track(&mut self, path: &str, id: u32, change: TrackChange) -> Result<(), AppError> {
         let change = checked_change(change)?;
-        let before = self.before_file_change(path, "Change", Some(id));
+        let before = self.before_file_change(path, "Change", Some(id))?;
         self.change_track(path, id, change)?;
         self.after_edit(path);
         self.record(before);
@@ -18,14 +18,21 @@ impl Library {
     /// Applies several changes of the user, to tracks of several listed files, as one step of the
     /// history and saved together (D128): the bulk editor of a season or series. Each goes the way
     /// of [`Library::edit_track`]; a change that cannot be made (file not analysed, track gone)
-    /// leaves its file out with the reason, the others still apply.
-    pub fn edit_tracks(&mut self, edits: &[TrackEdit]) -> EditsApplied {
+    /// leaves its file out with the reason, the others still apply; so does a file in a remux
+    /// (ta09 B2).
+    pub fn edit_tracks(&mut self, edits: &[TrackEdit]) -> Result<EditsApplied, AppError> {
         let mut paths: Vec<String> = Vec::new();
         for edit in edits {
             if !paths.contains(&edit.path) {
                 paths.push(edit.path.clone());
             }
         }
+        let (paths, locked) = self.split_free(paths);
+        let edits: Vec<TrackEdit> = edits
+            .iter()
+            .filter(|e| paths.contains(&e.path))
+            .cloned()
+            .collect();
         // The step is named after the files that can take a change: analysed ones.
         let ready = |path: &str| {
             self.file(path)
@@ -55,11 +62,11 @@ impl Library {
             n => format!("{n} tracks"),
         };
         let label = format!("{verb} {tracks} · {}", history::files_words(&names));
-        let before = self.before_change(label, &paths, None);
+        let before = self.before_change(label, &paths, None)?;
 
         let mut changed: Vec<String> = Vec::new();
         let mut skipped: Vec<SkippedPath> = Vec::new();
-        for edit in edits {
+        for edit in &edits {
             let done = checked_change(edit.change.clone())
                 .and_then(|change| self.change_track(&edit.path, edit.track_id, change));
             match done {
@@ -94,10 +101,11 @@ impl Library {
             });
         }
         self.record(before);
-        EditsApplied {
+        skipped.extend(locked);
+        Ok(EditsApplied {
             applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
             skipped,
-        }
+        })
     }
 
     /// One change of the user to track `id` of `path`, without a step of the history and not
@@ -157,7 +165,7 @@ impl Library {
         id: u32,
         direction: MoveDirection,
     ) -> Result<(), AppError> {
-        let before = self.before_file_change(path, "Move", Some(id));
+        let before = self.before_file_change(path, "Move", Some(id))?;
         let file = self.listed_mut(path)?;
         let FileStatus::Ready { tracks, proposal } = &file.status else {
             return Err(AppError::InvalidState(format!(
@@ -195,8 +203,8 @@ impl Library {
     /// Drops the user's changes to track `id` of `path`, or to the whole file (`None`).
     pub fn revert_edits(&mut self, path: &str, id: Option<u32>) -> Result<(), AppError> {
         let before = match id {
-            Some(id) => self.before_file_change(path, "Revert", Some(id)),
-            None => self.before_file_change(path, "Revert all changes", None),
+            Some(id) => self.before_file_change(path, "Revert", Some(id))?,
+            None => self.before_file_change(path, "Revert all changes", None)?,
         };
         let file = self.listed_mut(path)?;
         match id {
@@ -209,8 +217,11 @@ impl Library {
     }
 
     /// Drops the user's changes to each listed file among `paths`, as one step of the history
-    /// (D63); saved together. Returns how many files had changes.
-    pub fn revert_all_edits(&mut self, paths: &[String]) -> usize {
+    /// (D63); saved together. `applied`: how many files had changes; a file in a remux is left
+    /// out with the reason (ta09 B2).
+    pub fn revert_all_edits(&mut self, paths: &[String]) -> Result<EditsApplied, AppError> {
+        let (paths, locked) = self.split_free(paths.to_vec());
+        let paths = paths.as_slice();
         let rules = Arc::clone(&self.rules);
         let names: Vec<String> = self
             .files
@@ -222,7 +233,7 @@ impl Library {
             format!("Revert all changes · {}", history::files_words(&names)),
             paths,
             None,
-        );
+        )?;
         let mut saved = Vec::new();
         for file in self
             .files
@@ -248,7 +259,10 @@ impl Library {
             });
         }
         self.record(before);
-        saved.len()
+        Ok(EditsApplied {
+            applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
+            skipped: locked,
+        })
     }
 
     /// After the changes of a listed file changed: new proposal, notice cleared, no longer
@@ -380,11 +394,13 @@ impl Library {
             .filter(|t| t.as_str() != source)
             .cloned()
             .collect();
-        let before = self.before_change(String::new(), &others, None);
+        // A target in a remux is left out, like every other that no longer fits (ta09 B2).
+        let (others, locked) = self.split_free(others);
+        let before = self.before_change(String::new(), &others, None)?;
         let rules = Arc::clone(&self.rules);
         let mut saved: Vec<(String, Option<String>)> = Vec::new();
         let mut skipped: Vec<SkippedPath> = Vec::new();
-        for target in targets.iter().filter(|t| t.as_str() != source) {
+        for target in &others {
             let skip = |reason: String| SkippedPath {
                 path: target.clone(),
                 reason,
@@ -432,6 +448,7 @@ impl Library {
             },
         );
         self.record(before.with_label(label));
+        skipped.extend(locked);
         Ok(EditsApplied {
             applied: u32::try_from(saved.len()).unwrap_or(u32::MAX),
             skipped,

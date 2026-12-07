@@ -106,13 +106,29 @@ impl History {
 }
 
 impl Library {
-    /// The state of the listed files among `paths` (and of the series `series`) before a change.
+    /// The state of the listed files among `paths` (and of the series `series`) before a change by
+    /// hand. Refused while one of them, or an episode of `series`, waits for or is in a remux,
+    /// Quick-Edit or audio merge (ta09 B2): every change by hand takes its step of the history
+    /// here, so none can pass the lock.
     pub(super) fn before_change(
         &self,
         label: String,
         paths: &[String],
         series: Option<&str>,
-    ) -> Step {
+    ) -> Result<Step, AppError> {
+        match series {
+            Some(key) => {
+                let mut all = paths.to_vec();
+                all.extend(self.series_paths(key));
+                self.ensure_all_free(&all)?;
+            }
+            None => self.ensure_all_free(paths)?,
+        }
+        Ok(self.state_of(label, paths, series))
+    }
+
+    /// The state of the listed files among `paths` (and of the series `series`), unchecked.
+    fn state_of(&self, label: String, paths: &[String], series: Option<&str>) -> Step {
         Step {
             label,
             files: self
@@ -131,7 +147,12 @@ impl Library {
 
     /// The state of the listed file `path` before a change to it, named "Change audio track 2 ·
     /// a.mkv" (`verb` and track `id`) or "Revert all changes · a.mkv" (no track).
-    pub(super) fn before_file_change(&self, path: &str, verb: &str, id: Option<u32>) -> Step {
+    pub(super) fn before_file_change(
+        &self,
+        path: &str,
+        verb: &str,
+        id: Option<u32>,
+    ) -> Result<Step, AppError> {
         let label = match self.file(path) {
             Some(file) => {
                 let what = match (id, &file.status) {
@@ -151,7 +172,7 @@ impl Library {
     /// The same files and series as `step`, as they are now.
     fn now_of(&self, step: &Step) -> Step {
         let paths: Vec<String> = step.files.iter().map(|f| f.path.clone()).collect();
-        self.before_change(
+        self.state_of(
             step.label.clone(),
             &paths,
             step.series.as_ref().map(|(key, _)| key.as_str()),
@@ -176,22 +197,23 @@ impl Library {
         self.history.state()
     }
 
-    /// The files the next undo or redo changes, so the caller can check they are not in a remux.
-    pub fn history_paths(&self, direction: Direction) -> Vec<String> {
-        let stack = match direction {
-            Direction::Undo => &self.history.undo,
-            Direction::Redo => &self.history.redo,
-        };
-        stack
-            .last()
-            .map(|s| s.files.iter().map(|f| f.path.clone()).collect())
-            .unwrap_or_default()
-    }
-
     /// Takes the last change back (undo) or makes the last one taken back again (redo). A file no
     /// longer listed, or whose tracks changed since, is left out; the others go the way of a change
     /// by hand: new proposal, no longer remuxed, saved together.
     pub fn step_history(&mut self, direction: Direction) -> Result<HistoryStepped, AppError> {
+        // Like a change by hand, refused while one of its files, or an episode of its series,
+        // waits for or is in a remux (ta09 B2).
+        let next = match direction {
+            Direction::Undo => self.history.undo.last(),
+            Direction::Redo => self.history.redo.last(),
+        };
+        if let Some(step) = next {
+            let mut paths: Vec<String> = step.files.iter().map(|f| f.path.clone()).collect();
+            if let Some((key, _)) = &step.series {
+                paths.extend(self.series_paths(key));
+            }
+            self.ensure_all_free(&paths)?;
+        }
         let popped = match direction {
             Direction::Undo => self.history.undo.pop(),
             Direction::Redo => self.history.redo.pop(),

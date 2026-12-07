@@ -257,6 +257,8 @@ impl Library {
                 loose,
                 // The app gives Settings › File names right after loading (D127).
                 file_naming: FileNaming::default(),
+                // The app gives the job system once it has started.
+                job_lock: None,
             },
             to_analyze,
         ))

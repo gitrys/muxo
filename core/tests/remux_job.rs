@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::db::Db;
+use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
-use muxo_core::library::{self, Library};
+use muxo_core::language::LanguageTag;
+use muxo_core::library::{self, Direction, EditsApplied, Library, TrackEdit};
 use muxo_core::output_name::FileNaming;
 use muxo_core::remux::{self, RemuxKind, RemuxParams};
 use muxo_core::tmdb::{LocalTitle, Target, TmdbFound, TmdbMatch, TmdbType};
@@ -246,7 +248,7 @@ fn a_change_to_several_files_is_refused_while_one_of_them_is_remuxed() {
     let second = second.to_string_lossy().into_owned();
     let both = vec![film.clone(), second.clone()];
     let jobs = JobManager::start(db, vec![Arc::new(Blocking)], |_| {}).unwrap();
-    assert!(remux::ensure_none_remuxing(&jobs, &both).is_ok());
+    assert!(remux::ensure_none_remuxing(&jobs.active_jobs(), &both).is_ok());
 
     remux::enqueue_remux(
         &jobs,
@@ -256,12 +258,14 @@ fn a_change_to_several_files_is_refused_while_one_of_them_is_remuxed() {
     )
     .unwrap();
     // One of them: its own reason.
-    let error = remux::ensure_none_remuxing(&jobs, &both).unwrap_err();
+    let error = remux::ensure_none_remuxing(&jobs.active_jobs(), &both).unwrap_err();
     assert!(
         matches!(&error, AppError::InvalidState(m) if m.starts_with("Film.mkv is being remuxed")),
         "{error:?}"
     );
-    assert!(remux::ensure_none_remuxing(&jobs, std::slice::from_ref(&second)).is_ok());
+    assert!(
+        remux::ensure_none_remuxing(&jobs.active_jobs(), std::slice::from_ref(&second)).is_ok()
+    );
 
     // Both (the second waits behind the first): how many.
     remux::enqueue_remux(
@@ -271,7 +275,7 @@ fn a_change_to_several_files_is_refused_while_one_of_them_is_remuxed() {
         std::slice::from_ref(&second),
     )
     .unwrap();
-    let error = remux::ensure_none_remuxing(&jobs, &both).unwrap_err();
+    let error = remux::ensure_none_remuxing(&jobs.active_jobs(), &both).unwrap_err();
     assert!(
         matches!(&error, AppError::InvalidState(m) if m.starts_with("2 of these files wait for")),
         "{error:?}"
@@ -281,7 +285,148 @@ fn a_change_to_several_files_is_refused_while_one_of_them_is_remuxed() {
         jobs.cancel(job.id).unwrap();
     }
     wait_for(&jobs, all_ended);
-    assert!(remux::ensure_none_remuxing(&jobs, &both).is_ok());
+    assert!(remux::ensure_none_remuxing(&jobs.active_jobs(), &both).is_ok());
+    jobs.shutdown();
+}
+
+/// Every change by hand is refused by the library itself while its file waits for or is in a
+/// remux (ta09 B2): no command has to remember the lock. Files left out of a change to several
+/// are named with the reason; the file, its changes and the history stay as they were.
+#[test]
+fn every_change_by_hand_is_refused_while_the_file_is_remuxed() {
+    let dir = TempDir::new("remux-lock-library");
+    let (db, library, episode) = library_with(&dir.0, "Show - S01E01.mkv");
+    let other = dir.0.join("media").join("Show - S01E02.mkv");
+    fs::copy(
+        repo_root().join("tests/fixtures/movies/test-de-movie.mkv"),
+        &other,
+    )
+    .unwrap();
+    let added = library::lock(&library).add_pending(vec![other.clone()]);
+    analysis::analyze(
+        &library,
+        &added.to_analyze,
+        &AnalysisTools {
+            mkvmerge: Ok(mkvmerge_path()),
+            ffprobe: None,
+        },
+        1,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+    );
+    let other = other.to_string_lossy().into_owned();
+    let series = {
+        let lib = library::lock(&library);
+        lib.file(&episode)
+            .unwrap()
+            .series
+            .as_ref()
+            .unwrap()
+            .key
+            .clone()
+    };
+
+    // Steps to take back and make again that change the episode, and changes on the other file
+    // to apply to it.
+    {
+        let mut lib = library::lock(&library);
+        let step = |lib: &mut Library, path: &str, id: u32, keep: bool| {
+            let before = lib.history();
+            lib.edit_track(path, id, TrackChange::Keep(Some(keep)))
+                .unwrap();
+            assert_ne!(
+                lib.history(),
+                before,
+                "the change to track {id} made no step"
+            );
+        };
+        step(&mut lib, &other, 6, false);
+        step(&mut lib, &episode, 6, false);
+        step(&mut lib, &episode, 2, true);
+        lib.step_history(Direction::Undo).unwrap();
+        assert!(lib.history().undo.is_some() && lib.history().redo.is_some());
+    }
+
+    let jobs = JobManager::start(db, vec![Arc::new(Blocking)], |_| {}).unwrap();
+    remux::enqueue_remux(
+        &jobs,
+        &library::lock(&library),
+        &dir.0,
+        std::slice::from_ref(&episode),
+    )
+    .unwrap();
+    // Without the job system's lock given, nothing is locked (no job system, no remux).
+    assert!(library::lock(&library).ensure_free(&episode).is_ok());
+    library::lock(&library).lock_during_jobs(jobs.active_jobs());
+
+    let mut lib = library::lock(&library);
+    let file_before = lib.file(&episode).cloned();
+    let history_before = lib.history();
+    let refused = |result: Result<(), AppError>, what: &str| match result {
+        Err(AppError::InvalidState(m)) => assert!(
+            m.starts_with("Show - S01E01.mkv is being remuxed"),
+            "{what}: {m}"
+        ),
+        other => panic!("{what} was not refused: {other:?}"),
+    };
+    let left_out = |outcome: Result<EditsApplied, AppError>, what: &str| {
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.applied, 0, "{what}");
+        assert_eq!(outcome.skipped.len(), 1, "{what}");
+        assert_eq!(outcome.skipped[0].path, episode, "{what}");
+        assert_eq!(
+            outcome.skipped[0].reason, "Waits for or is in a remux, Quick-Edit or audio merge",
+            "{what}"
+        );
+    };
+    refused(
+        lib.edit_track(&episode, 3, TrackChange::Keep(Some(false))),
+        "edit_track",
+    );
+    refused(lib.move_track(&episode, 3, MoveDirection::Up), "move_track");
+    refused(lib.revert_edits(&episode, None), "revert_edits");
+    refused(
+        lib.set_original_language(
+            std::slice::from_ref(&episode),
+            Some(LanguageTag::from_input("en").unwrap()),
+        )
+        .map(drop),
+        "set_original_language",
+    );
+    refused(
+        lib.set_series_language(&series, Some(LanguageTag::from_input("en").unwrap()))
+            .map(drop),
+        "set_series_language",
+    );
+    refused(lib.step_history(Direction::Undo).map(drop), "undo");
+    refused(lib.step_history(Direction::Redo).map(drop), "redo");
+    left_out(
+        lib.edit_tracks(&[TrackEdit {
+            path: episode.clone(),
+            track_id: 3,
+            change: TrackChange::Keep(Some(false)),
+        }]),
+        "edit_tracks",
+    );
+    left_out(
+        lib.revert_all_edits(std::slice::from_ref(&episode)),
+        "revert_all_edits",
+    );
+    left_out(
+        lib.apply_edits(&other, std::slice::from_ref(&episode)),
+        "apply_edits",
+    );
+    assert_eq!(lib.file(&episode).cloned(), file_before);
+    assert_eq!(lib.history(), history_before);
+    drop(lib);
+
+    // Once the remux has ended, the same change goes through.
+    let id = jobs.snapshot().unwrap().jobs[0].id;
+    jobs.cancel(id).unwrap();
+    wait_for(&jobs, all_ended);
+    library::lock(&library)
+        .edit_track(&episode, 3, TrackChange::Keep(Some(false)))
+        .unwrap();
     jobs.shutdown();
 }
 
@@ -290,7 +435,7 @@ fn changes_are_locked_while_a_file_is_remuxed() {
     let dir = TempDir::new("remux-lock");
     let (db, library, film) = library_with_film(&dir.0);
     let jobs = JobManager::start(db, vec![Arc::new(Blocking)], |_| {}).unwrap();
-    assert!(remux::ensure_not_remuxing(&jobs, &film).is_ok());
+    assert!(remux::ensure_not_remuxing(&jobs.active_jobs(), &film).is_ok());
 
     let started = remux::enqueue_remux(
         &jobs,
@@ -300,7 +445,7 @@ fn changes_are_locked_while_a_file_is_remuxed() {
     )
     .unwrap();
     assert_eq!(started.queued, 1);
-    let error = remux::ensure_not_remuxing(&jobs, &film).unwrap_err();
+    let error = remux::ensure_not_remuxing(&jobs.active_jobs(), &film).unwrap_err();
     assert!(
         matches!(&error, AppError::InvalidState(m) if m.starts_with("Film.mkv is being remuxed")),
         "{error:?}"
@@ -326,7 +471,7 @@ fn changes_are_locked_while_a_file_is_remuxed() {
     let id = jobs.snapshot().unwrap().jobs[0].id;
     jobs.cancel(id).unwrap();
     wait_for(&jobs, all_ended);
-    assert!(remux::ensure_not_remuxing(&jobs, &film).is_ok());
+    assert!(remux::ensure_not_remuxing(&jobs.active_jobs(), &film).is_ok());
     jobs.shutdown();
 }
 

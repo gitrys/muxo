@@ -556,7 +556,7 @@ pub fn enqueue(
     request: MergeRequest,
     output_dir: Option<&Path>,
 ) -> Result<u32, AppError> {
-    remux::ensure_not_remuxing(jobs, &request.reference)?;
+    remux::ensure_not_remuxing(&jobs.active_jobs(), &request.reference)?;
     if let Some(language) = request.language.as_deref() {
         LanguageTag::from_input(language)?;
     }

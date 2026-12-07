@@ -550,20 +550,16 @@ impl JobManager {
 
     /// The id of a queued or running job of `kind` for `subject`, if there is one.
     pub fn find_active(&self, kind: &str, subject: &str) -> Result<Option<u32>, AppError> {
-        self.inner.db.read(|c| {
-            c.query_row(
-                "SELECT id FROM jobs WHERE kind = ?1 AND subject = ?2 AND state IN (?3, ?4)
-                 ORDER BY id LIMIT 1",
-                params![
-                    kind,
-                    subject,
-                    JobState::Queued.as_str(),
-                    JobState::Running.as_str()
-                ],
-                |r| r.get(0),
-            )
-            .optional()
-        })
+        self.active_jobs().find_active(kind, subject)
+    }
+
+    /// A handle that looks up queued and running jobs, for the library's lock on files in a job
+    /// (ta09 B2). It holds only the database: the job kinds hold the library, so the manager
+    /// itself in the library would make a cycle.
+    pub fn active_jobs(&self) -> ActiveJobs {
+        ActiveJobs {
+            db: Arc::clone(&self.inner.db),
+        }
     }
 
     /// The id of a queued or running job of one of `kinds` on `track` of `subject`, if there is
@@ -600,6 +596,38 @@ impl JobManager {
             // The worker catches panics of jobs; a panic here would be a bug in the loop itself.
             let _ = handle.join();
         }
+    }
+}
+
+/// Looks up queued and running jobs (see [`JobManager::active_jobs`]).
+#[derive(Clone)]
+pub struct ActiveJobs {
+    db: Arc<Db>,
+}
+
+impl std::fmt::Debug for ActiveJobs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActiveJobs")
+    }
+}
+
+impl ActiveJobs {
+    /// The id of a queued or running job of `kind` for `subject`, if there is one.
+    pub fn find_active(&self, kind: &str, subject: &str) -> Result<Option<u32>, AppError> {
+        self.db.read(|c| {
+            c.query_row(
+                "SELECT id FROM jobs WHERE kind = ?1 AND subject = ?2 AND state IN (?3, ?4)
+                 ORDER BY id LIMIT 1",
+                params![
+                    kind,
+                    subject,
+                    JobState::Queued.as_str(),
+                    JobState::Running.as_str()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+        })
     }
 }
 

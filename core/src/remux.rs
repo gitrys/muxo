@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::jobs::{JobContext, JobKind, JobManager, Lane};
+use crate::jobs::{ActiveJobs, JobContext, JobKind, JobManager, Lane};
 use crate::language::{self, LanguageTag};
 use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
@@ -872,7 +872,7 @@ pub fn busy_reason(jobs: &JobManager, path: &str) -> Result<Option<&'static str>
 /// Refuses changes to a file while it waits for or is in a remux or Quick-Edit (Inventar 3.10):
 /// the job takes the proposal when it starts, and a change meanwhile would be lost or half
 /// applied.
-pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError> {
+pub fn ensure_not_remuxing(jobs: &ActiveJobs, path: &str) -> Result<(), AppError> {
     let name = || {
         Path::new(path)
             .file_name()
@@ -908,7 +908,7 @@ pub fn ensure_not_remuxing(jobs: &JobManager, path: &str) -> Result<(), AppError
 /// [`ensure_not_remuxing`] for a change that applies to all of `paths` at once, e.g. the original
 /// language of several files or of a series (D27): refused as a whole while any of them waits
 /// for or is in such a job, with that file's reason when it is the only one.
-pub fn ensure_none_remuxing(jobs: &JobManager, paths: &[String]) -> Result<(), AppError> {
+pub fn ensure_none_remuxing(jobs: &ActiveJobs, paths: &[String]) -> Result<(), AppError> {
     let mut locked = Vec::new();
     for path in paths {
         match ensure_not_remuxing(jobs, path) {

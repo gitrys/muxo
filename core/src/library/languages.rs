@@ -20,12 +20,13 @@ impl Library {
     }
 
     /// Sets (`Some`) or clears (`None`) the original language of the listed files among `paths`
-    /// and makes their proposals again. Returns how many were listed.
+    /// and makes their proposals again. Returns how many were listed. Refused as a whole while one
+    /// of them waits for or is in a remux (D27, ta09 B2).
     pub fn set_original_language(
         &mut self,
         paths: &[String],
         language: Option<LanguageTag>,
-    ) -> usize {
+    ) -> Result<usize, AppError> {
         let names: Vec<String> = self
             .files
             .iter()
@@ -40,7 +41,7 @@ impl Library {
             ),
             paths,
             None,
-        );
+        )?;
         let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let mut changed = Vec::new();
         for file in self
@@ -68,13 +69,18 @@ impl Library {
             });
         }
         self.record(before);
-        changed.len()
+        Ok(changed.len())
     }
 
     /// Sets (`Some`) or clears (`None`) the original language of a whole series (by series key).
     /// It applies to every listed episode without its own setting, and to episodes added later.
-    /// Returns how many listed files belong to the series.
-    pub fn set_series_language(&mut self, key: &str, language: Option<LanguageTag>) -> usize {
+    /// Returns how many listed files belong to the series. Refused while one of them waits for or
+    /// is in a remux (D27, ta09 B2).
+    pub fn set_series_language(
+        &mut self,
+        key: &str,
+        language: Option<LanguageTag>,
+    ) -> Result<usize, AppError> {
         let name = self
             .files
             .iter()
@@ -92,10 +98,10 @@ impl Library {
             ),
             &[],
             Some(key),
-        );
+        )?;
         let count = self.apply_series_language(key, language).len();
         self.record(before);
-        count
+        Ok(count)
     }
 
     /// Sets the series language without a step of the history (also for undo and redo, D63);
