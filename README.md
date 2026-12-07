@@ -122,6 +122,9 @@ cargo fmt --all --check
 cargo test --workspace   # needs mkvmerge and ffprobe, see below
 ```
 
+GitHub Actions runs these checks on Linux for every push to `main` (`.github/workflows/ci.yml`),
+with the unit tests only (`cargo test --workspace --lib`) and `cargo deny check`.
+
 The tests in `core/tests/` run against the small, synthetic MKV files in `tests/fixtures/` and need
 `mkvmerge` and `ffprobe`: in `tools/`, on the `PATH`, or via `MUXO_MKVMERGE` and `MUXO_FFPROBE`.
 `cargo test` also regenerates the TypeScript bindings in `src/bindings.ts`.

@@ -1,0 +1,77 @@
+# Checks on Linux for every push to main (ta09 B5, D170): the Linux branches of the code are
+# otherwise only built in occasional WSL runs; Windows is checked locally before each push.
+#
+# Not run here:
+# - the integration tests in core/tests/: they need MKVToolNix, ffmpeg, alass, Muxo's Python,
+#   LAPSE and mpv (AGENTS.md section 9), so `cargo test` runs only the unit tests (--lib);
+# - Windows;
+# - `tauri build` with installers.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Tauri's WebKitGTK, ALSA for the sound output (cpal), D-Bus for the keyring.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev \
+            libasound2-dev libdbus-1-dev pkg-config build-essential
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Frontend
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          # Typecheck and build; Tauri needs dist/ to compile.
+          npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --workspace --lib
+
+      # The unit tests write src/bindings.ts; a difference means they were not generated again.
+      - name: Bindings up to date
+        run: git diff --exit-code -- src/bindings.ts
+
+  # Its own job: a new security advisory turns it red without any change of ours.
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

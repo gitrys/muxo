@@ -307,6 +307,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Nachtrag 2026-12-01 (D109):** `windows-sys` 0.61 (MIT OR Apache-2.0), nur unter Windows, nur in `core`, für das Kind-Fenster von mpv. Die Crate ist über Tauri schon im Baum; `Cargo.lock` bekommt nur die Kante `muxo-core → windows-sys`, keine neue Crate und keine neue Lizenz.
 - **Nachtrag 2026-12-01 (D109):** `cargo deny check` schlug ohne Zutun von Muxo an: RUSTSEC-2026-0620, ein Rechenfehler im AVX-512-Teil von `curve25519-dalek` 5.0.0 (über `russh`, SSH zu Servern, D51). Betroffen ist nur ein Build mit `--cfg curve25519_dalek_backend="avx512"` oder mit `target_feature=+avx512ifma,+avx512vl` bzw. `-C target-cpu=native` auf einem AVX-512-Rechner; Muxo baut ohne diese Optionen. Deshalb steht die Meldung mit dieser Begründung in `deny.toml` unter `ignore`. Sobald `russh` eine Version ohne die Meldung nutzt, kommt die Ausnahme wieder raus.
 - **Nachtrag 2026-12-05 (D154):** `cpal` 0.18.2 (Apache-2.0) gibt den Ton von Audio Sync aus (WASAPI unter Windows, ALSA unter Linux über `alsa` (Apache-2.0/MIT) und `alsa-sys` (MIT)), `rtrb` 0.4.1 (MIT OR Apache-2.0) ist der lock-freie Puffer zwischen Mischer und Callback. Keine neue Lizenz, `cargo deny check` grün. Unter Linux braucht der Build die ALSA-Header (`libasound2-dev`, README).
+- **Nachtrag 2026-12-07 (D170):** `cargo deny check` läuft jetzt auch in der CI, als eigener Job bei jedem Push auf `main`.
 
 ## D22 – Spurvorschläge: Regel-Engine (MVP 3a)
 
@@ -2929,3 +2930,16 @@ Anhören in der App: e2e-Eintrag.
 - **Übernehmen** (`addEach`): nacheinander wie ein Klick auf „Add to file“ der Zeile, aber ohne Toast je Folge; jede Zeile zeigt ihren Stand. Hat ein Archiv mehrere Untertitel und keiner trägt die Folge, wartet die Zeile auf „Pick file“ wie bisher, die Meldung nennt die Folge. Fortschritt über der Tabelle („Adding English subtitles: 3 of 8…“) mit „Cancel“ vor der nächsten Folge; währenddessen sind die Knöpfe der anderen Sprachen gesperrt. Commands wie D72.
 - **Meldung** wie beim Paket, jetzt mit Folgen gleicher Ursache zusammengefasst und „Choose the subtitle in the details for …“.
 - **Tests:** `library/subdl.rs` `a_missing_language_says_whether_only_sdh_is_wanted`; `subdl.test.ts`: Rangfolge mit und ohne SDH, Vorauswahl (fehlt, vorhanden, gesperrt), Kontingent, Zusammenfassen in der Meldung. Dialog und Ablauf stehen in `docs/e2e-pending.md`.
+
+## D170 – CI auf Linux (ta09 B5)
+
+*2026-12-07*
+
+**Kontext:** Ohne CI wurden die Linux-Zweige (`cfg(unix)`, `cfg(not(windows))`, vor allem in `core/src/platform.rs`) nur bei gelegentlichen WSL-Läufen gebaut. `[VERIFIED]` `6e90d69` behob „clippy failed on Linux“ rund 29 Stunden nach dem Commit, der es auslöste; weitere Commits nennen ungebaute Linux-Zweige (Audit `audit/2026-12-06_ta09_testing.md`, B5).
+
+**Entscheidung:** `.github/workflows/ci.yml`, bei jedem Push auf `main` und von Hand (`workflow_dispatch`), keine Pull Requests (AGENTS §4).
+- Job `checks` auf `ubuntu-24.04`: Systembibliotheken (WebKitGTK für Tauri, ALSA für `cpal`, D-Bus für `keyring`, dazu `libxdo`, `libssl`, `librsvg2`), Node 24 mit `npm ci`, `npm run lint`, `npm test`, `npm run build` (mit Typecheck; erzeugt `dist/`, das Tauri beim Kompilieren verlangt), dann Rust `stable` mit `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib` und zuletzt `git diff --exit-code -- src/bindings.ts` (die Unit-Tests schreiben die Bindings; ein Unterschied heißt, sie wurden nicht neu erzeugt).
+- Job `deny`: `cargo deny check` mit `deny.toml` (D21). Eigener Job, weil eine neue Sicherheitsmeldung ihn ohne eigene Änderung rot machen kann.
+- Nicht in der CI: die Integrationstests in `core/tests/` (brauchen MKVToolNix, ffmpeg, alass, Muxos Python, LAPSE, mpv), Windows (lokal geprüft, AGENTS §9) und `tauri build` mit Installer.
+- Rust `stable` statt der lokalen Version: Ein neuer clippy-Lint zeigt sich in der CI zuerst; dann lokal `rustup update`.
+- Nach dem Push wird der Lauf einmal geprüft (AGENTS §11).
