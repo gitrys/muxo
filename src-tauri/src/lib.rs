@@ -69,6 +69,10 @@ use tauri::{AppHandle, Manager, State};
 use tauri_specta::{Builder, ErrorHandlingMode, Event, collect_commands, collect_events};
 
 mod commands;
+use commands::app::{
+    LastToolUpdates, LogDir, MAIN_WINDOW, apply_start_background, apply_theme, apply_zoom,
+    restore_window, save_window, window_saver,
+};
 use commands::audio::{AlignCache, AudioSound, DecodedLimit};
 use commands::mpv::{CueMpv, MpvPin, let_embedded_mpv_take_the_mouse, mpv_window, screens_of};
 use commands::subtitles::{CueCache, SUBTITLE_PREVIEWS, movable_subtitle};
@@ -260,93 +264,6 @@ pub struct FolderChanged {
     rel_path: String,
 }
 
-/// What the PC's power does now (D133); later changes arrive as `PowerChanged`.
-#[tauri::command]
-#[specta::specta]
-fn power_state(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
-    Ok(power.state())
-}
-
-/// Saves "Keep the PC awake while jobs run" (D133); it holds or lets go at once. Not on the main
-/// thread: under Linux taking the hold waits a moment for `systemd-inhibit`.
-#[tauri::command]
-#[specta::specta]
-async fn set_keep_awake(
-    settings: State<'_, SharedSettings>,
-    power: State<'_, SharedPower>,
-    on: bool,
-) -> Result<PowerState, AppError> {
-    let on = lock_settings(&settings).set_keep_awake(on)?;
-    let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.set_keep_awake(on))
-        .await
-        .map_err(|e| AppError::Internal(format!("Keeping the PC awake failed: {e}.")))
-}
-
-/// Saves what the PC does when all jobs are done after a remux (D134); a waiting countdown takes
-/// it at once, "Nothing" stops it.
-#[tauri::command]
-#[specta::specta]
-async fn set_after_jobs(
-    settings: State<'_, SharedSettings>,
-    power: State<'_, SharedPower>,
-    action: AfterJobs,
-) -> Result<PowerState, AppError> {
-    let action = lock_settings(&settings).set_after_jobs(action)?;
-    let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.set_after_jobs(action))
-        .await
-        .map_err(|e| AppError::Internal(format!("Saving the action after the jobs failed: {e}.")))
-}
-
-/// What the system offers of the actions after the jobs now (D134 addendum 2), for greying out
-/// the ones it does not; asked each time, hibernation can be turned off while Muxo runs.
-#[tauri::command]
-#[specta::specta]
-async fn power_offers(power: State<'_, SharedPower>) -> Result<PowerOffers, AppError> {
-    let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.offers())
-        .await
-        .map_err(|e| AppError::Internal(format!("Asking the system failed: {e}.")))
-}
-
-/// Stops the countdown before the action after the jobs (D134); the setting stays.
-#[tauri::command]
-#[specta::specta]
-async fn cancel_after_jobs(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
-    let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.cancel())
-        .await
-        .map_err(|e| AppError::Internal(format!("Cancelling the action failed: {e}.")))
-}
-
-/// Saves the server put to sleep when all jobs are done after a remux (D162); a waiting countdown
-/// takes it at once, `None` stops it unless an action is chosen.
-#[tauri::command]
-#[specta::specta]
-async fn set_after_jobs_server(
-    settings: State<'_, SharedSettings>,
-    power: State<'_, SharedPower>,
-    id: Option<u32>,
-) -> Result<PowerState, AppError> {
-    let id = lock_settings(&settings).set_after_jobs_server(id)?;
-    let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.set_after_jobs_server(id))
-        .await
-        .map_err(|e| AppError::Internal(format!("Saving the server after the jobs failed: {e}.")))
-}
-
-/// Does the waiting action after the jobs at once (D134). Returns after it: after a sleep, once
-/// the PC is awake again; the state then carries a failure, if any.
-#[tauri::command]
-#[specta::specta]
-async fn after_jobs_now(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
-    let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.act_now())
-        .await
-        .map_err(|e| AppError::Internal(format!("The action after the jobs failed: {e}.")))?
-}
-
 fn saved_output_dir(settings: &SharedSettings) -> Result<PathBuf, AppError> {
     lock_settings(settings)
         .output_dir()
@@ -403,423 +320,6 @@ async fn run_blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| AppError::Internal(format!("{what} failed: {e}.")))?
-}
-
-/// The folder of `muxo.log` and `crash.log`; `None` without a data folder.
-struct LogDir(Option<PathBuf>);
-
-/// The log as the settings show it (D33).
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct LogSettings {
-    pub level: LogLevel,
-    /// Where the log files are; `None` when there is no data folder.
-    pub folder: Option<String>,
-}
-
-#[tauri::command]
-#[specta::specta]
-fn log_settings(
-    settings: State<'_, SharedSettings>,
-    log_dir: State<'_, LogDir>,
-) -> Result<LogSettings, AppError> {
-    Ok(LogSettings {
-        level: lock_settings(&settings).log_level(),
-        folder: log_dir.0.as_ref().map(|dir| dir.display().to_string()),
-    })
-}
-
-/// Saves the level; it applies from the next message on.
-#[tauri::command]
-#[specta::specta]
-fn set_log_level(
-    settings: State<'_, SharedSettings>,
-    level: LogLevel,
-) -> Result<LogLevel, AppError> {
-    let settings = &mut lock_settings(&settings);
-    let level = settings.set_log_level(level)?;
-    apply_log_level(settings);
-    log::info!("Log level set to {level:?}");
-    Ok(level)
-}
-
-/// The newest lines of the log for Settings › Logging (D95), read from the end of the files.
-#[tauri::command]
-#[specta::specta]
-async fn recent_log(log_dir: State<'_, LogDir>) -> Result<logging::RecentLog, AppError> {
-    let dir = log_dir.0.clone().ok_or_else(|| {
-        AppError::InvalidState("There is no log: the data folder is not available.".to_owned())
-    })?;
-    run_blocking("Reading the log", move || {
-        logging::recent_lines(&dir, logging::RECENT_LINES, logging::RECENT_BYTES)
-    })
-    .await
-}
-
-/// Whether Settings › Logging reads the recent log lines again by itself (D95).
-#[tauri::command]
-#[specta::specta]
-fn log_auto_refresh(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
-    Ok(lock_settings(&settings).log_auto_refresh())
-}
-
-/// Switches it on or off; kept for the next start.
-#[tauri::command]
-#[specta::specta]
-fn set_log_auto_refresh(settings: State<'_, SharedSettings>, on: bool) -> Result<bool, AppError> {
-    lock_settings(&settings).set_log_auto_refresh(on)
-}
-
-/// Opens the folder of the log files in the file manager.
-#[tauri::command]
-#[specta::specta]
-fn open_log_folder(log_dir: State<'_, LogDir>) -> Result<(), AppError> {
-    let dir = log_dir.0.as_ref().ok_or_else(|| {
-        AppError::InvalidState(
-            "There is no log folder: the data folder is not available.".to_owned(),
-        )
-    })?;
-    std::fs::create_dir_all(dir)
-        .map_err(|e| AppError::Internal(format!("The log folder could not be made: {e}.")))?;
-    platform::open_folder(dir)
-}
-
-/// Checks MKVToolNix and ffmpeg anew on every call: where each program is and which version it
-/// reports, with a hint for what is missing.
-#[tauri::command]
-#[specta::specta]
-async fn tool_status(
-    tools: State<'_, SharedTools>,
-    updates: State<'_, LastToolUpdates>,
-) -> Result<ToolsStatus, AppError> {
-    check_tools(Arc::clone(&tools), updates.get()).await
-}
-
-/// The answer of the last update check (D67), so every tools status says what is pending (D84).
-#[derive(Default)]
-struct LastToolUpdates(Mutex<Vec<tool_install::ToolUpdate>>);
-
-impl LastToolUpdates {
-    fn get(&self) -> Vec<tool_install::ToolUpdate> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-async fn check_tools(
-    locator: SharedTools,
-    updates: Vec<tool_install::ToolUpdate>,
-) -> Result<ToolsStatus, AppError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut status = tools::check_tools(&locator);
-        tool_install::apply_pending_updates(&mut status, &updates);
-        status
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("Checking the tools failed: {e}.")))
-}
-
-/// Chooses the folder of a tool package, or the automatic search with `folder` null (D30). Files
-/// that failed for want of a tool are analysed again, as after an installation. Returns the
-/// tools checked anew.
-#[tauri::command]
-#[specta::specta]
-async fn set_tool_folder(
-    app: AppHandle,
-    settings: State<'_, SharedSettings>,
-    tools: State<'_, SharedTools>,
-    library: State<'_, SharedLibrary>,
-    jobs: State<'_, Jobs>,
-    // Named `tool` like in `install_tool`: `package` is reserved in TypeScript's strict mode.
-    tool: ToolPackage,
-    folder: Option<String>,
-) -> Result<ToolsStatus, AppError> {
-    {
-        let settings = &mut lock_settings(&settings);
-        settings.set_tool_folder(tool, folder.as_deref())?;
-        apply_tool_folders(settings, &tools);
-    }
-    analyse_tool_failures_again(&app, &jobs, Arc::clone(&library));
-    let updates = app.state::<LastToolUpdates>().get();
-    check_tools(Arc::clone(&tools), updates).await
-}
-
-/// The look of the app: theme and how removed tracks show (D32).
-#[tauri::command]
-#[specta::specta]
-fn appearance(settings: State<'_, SharedSettings>) -> Result<Appearance, AppError> {
-    Ok(lock_settings(&settings).appearance())
-}
-
-/// Saves the look; the theme also goes to the window frame, the zoom to the webview (D78). The
-/// page itself switches its colours.
-#[tauri::command]
-#[specta::specta]
-fn set_appearance(
-    app: AppHandle,
-    settings: State<'_, SharedSettings>,
-    appearance: Appearance,
-) -> Result<Appearance, AppError> {
-    let appearance = lock_settings(&settings).set_appearance(appearance)?;
-    apply_theme(&app, appearance.theme);
-    apply_zoom(&app, appearance.zoom);
-    Ok(appearance)
-}
-
-/// Zooms the whole page to `percent` (D78). Like the theme, a failure leaves the setting saved and
-/// is logged; the page then keeps its size.
-fn apply_zoom(app: &AppHandle, percent: u16) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
-        return;
-    };
-    if let Err(e) = window.set_zoom(f64::from(percent) / 100.0) {
-        log::warn!("The interface zoom could not be set: {e}");
-    }
-}
-
-/// The label of the one window, as in tauri.conf.json.
-const MAIN_WINDOW: &str = "main";
-
-/// Whether the main window stays above all other windows (D135).
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-struct OnTop {
-    on: bool,
-    /// Why the system does not allow it (Wayland); the pin is locked then.
-    blocked: Option<String>,
-}
-
-fn on_top_of(window: &tauri::WebviewWindow) -> Result<OnTop, AppError> {
-    let on = window.is_always_on_top().map_err(|e| {
-        AppError::Internal(format!("Could not ask whether Muxo stays on top: {e}."))
-    })?;
-    Ok(OnTop {
-        on,
-        blocked: platform::on_top_blocked(),
-    })
-}
-
-fn main_window(app: &AppHandle) -> Result<tauri::WebviewWindow, AppError> {
-    app.get_webview_window(MAIN_WINDOW)
-        .ok_or_else(|| AppError::Internal("The main window is gone.".to_owned()))
-}
-
-/// Whether the window stays on top (D135), for the pin in the header.
-#[tauri::command]
-#[specta::specta]
-fn on_top(app: AppHandle) -> Result<OnTop, AppError> {
-    on_top_of(&main_window(&app)?)
-}
-
-/// Keeps the window above all others or stops it (D135), and saves that with its place, so the
-/// next start opens the same way. Returns what the window does now.
-#[tauri::command]
-#[specta::specta]
-fn set_on_top(app: AppHandle, on: bool) -> Result<OnTop, AppError> {
-    if let Some(reason) = platform::on_top_blocked() {
-        return Err(AppError::InvalidState(reason));
-    }
-    let window = main_window(&app)?;
-    window.set_always_on_top(on).map_err(|e| {
-        AppError::Internal(format!("Could not change whether Muxo stays on top: {e}."))
-    })?;
-    save_window(&app);
-    on_top_of(&window)
-}
-
-/// Gives the window frame (title bar) the chosen theme; `System` leaves it to the system.
-fn apply_theme(app: &AppHandle, theme: Theme) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
-        return;
-    };
-    let native = match theme {
-        Theme::System => None,
-        Theme::Light => Some(tauri::Theme::Light),
-        Theme::Dark => Some(tauri::Theme::Dark),
-    };
-    if let Err(e) = window.set_theme(native) {
-        log::warn!("The window theme could not be set: {e}");
-    }
-}
-
-/// Colours the window in the theme's background before it shows, so it is not white until the
-/// page has painted (D81). After `apply_theme`: for `System` the window reports the system's
-/// choice then.
-fn apply_start_background(app: &AppHandle, theme: Theme) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
-        return;
-    };
-    let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
-    let [r, g, b] = theme.start_background(system_dark);
-    if let Err(e) = window.set_background_color(Some(tauri::window::Color(r, g, b, 255))) {
-        log::warn!("The window background could not be set: {e}");
-    }
-}
-
-/// Puts the window where it was last closed, if that still fits a screen, and shows it. Without a
-/// saved or fitting place it keeps the size from tauri.conf.json.
-fn restore_window(app: &AppHandle, saved: Option<WindowState>) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
-        return;
-    };
-    if let Some(state) = saved {
-        let screens = screens_of(&window);
-        if state.fits(&screens) {
-            let placed = window
-                .set_size(tauri::PhysicalSize::new(state.width, state.height))
-                .and_then(|()| window.set_position(tauri::PhysicalPosition::new(state.x, state.y)))
-                .and_then(|()| {
-                    if state.maximized {
-                        window.maximize()
-                    } else {
-                        Ok(())
-                    }
-                });
-            if let Err(e) = placed {
-                log::warn!("The window could not be put back where it was: {e}");
-            }
-        }
-        // Also when the place no longer fits: the pin does not depend on it (D135).
-        if state.on_top
-            && platform::on_top_blocked().is_none()
-            && let Err(e) = window.set_always_on_top(true)
-        {
-            log::warn!("The window could not be kept on top again: {e}");
-        }
-    }
-    if let Err(e) = window.show() {
-        log::warn!("The window could not be shown: {e}");
-    }
-}
-
-/// Saves where the main window is: when it closes, and shortly after it was moved or resized, so
-/// a hard end (crash, `tauri dev` rebuilding) keeps it too. A maximized window keeps the size and
-/// place it had before, to return to; a minimized one is not saved (its position is off screen
-/// then).
-fn save_window(app: &AppHandle) {
-    let (Some(window), Some(settings)) = (
-        app.get_webview_window(MAIN_WINDOW),
-        app.try_state::<SharedSettings>(),
-    ) else {
-        return;
-    };
-    // Asked before the lock of the settings is taken: these calls wait for the main thread, where
-    // synchronous commands may be waiting for that lock.
-    if window.is_minimized().unwrap_or(false) {
-        return;
-    }
-    let maximized = window.is_maximized().unwrap_or(false);
-    let on_top = window.is_always_on_top().unwrap_or(false);
-    let current = window.outer_position().ok().zip(window.inner_size().ok());
-    let mut settings = lock_settings(&settings);
-    let state = match (maximized, settings.window()) {
-        (true, Some(before)) => WindowState {
-            maximized: true,
-            on_top,
-            ..before
-        },
-        _ => {
-            let Some((position, size)) = current else {
-                return;
-            };
-            WindowState {
-                x: position.x,
-                y: position.y,
-                width: size.width,
-                height: size.height,
-                maximized,
-                on_top,
-            }
-        }
-    };
-    if let Err(e) = settings.set_window(state) {
-        log::warn!("The window position could not be saved: {e}");
-    }
-}
-
-/// While the window is dragged, its place is saved at most this often; the last place always.
-const WINDOW_SAVE_INTERVAL: Duration = Duration::from_millis(500);
-
-/// Starts the saver of the window's place. Without it the place is saved only on close.
-fn window_saver(app: &AppHandle) -> Option<WindowSaver> {
-    let app = app.clone();
-    match Coalescer::start("window", WINDOW_SAVE_INTERVAL, move || save_window(&app)) {
-        Ok(saver) => Some(WindowSaver(saver)),
-        Err(e) => {
-            log::warn!("The window position is saved only on close: {e}");
-            None
-        }
-    }
-}
-
-/// All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
-/// when the database could not be opened at start.
-#[tauri::command]
-#[specta::specta]
-fn jobs_snapshot(jobs: State<'_, Jobs>) -> Result<JobsSnapshot, AppError> {
-    jobs.manager()?.snapshot()
-}
-
-/// Cancels a queued job, or asks a running one to stop.
-#[tauri::command]
-#[specta::specta]
-fn cancel_job(jobs: State<'_, Jobs>, id: u32) -> Result<(), AppError> {
-    jobs.manager()?.cancel(id)
-}
-
-/// Queues a failed, cancelled or interrupted job again.
-#[tauri::command]
-#[specta::specta]
-fn retry_job(jobs: State<'_, Jobs>, id: u32) -> Result<(), AppError> {
-    jobs.manager()?.retry(id)
-}
-
-/// Queues the download and installation of a tool package (Windows only, D15). Returns the job id;
-/// progress arrives with `JobsChanged`.
-#[tauri::command]
-#[specta::specta]
-fn install_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppError> {
-    // Named `tool`, not `package`: the bindings use the name as is, and `package` is a reserved
-    // word in TypeScript's strict mode.
-    tool_install::enqueue_install(jobs.manager()?, tool)
-}
-
-/// Queues an update of a package to its newest release (D67); the same job as an installation.
-#[tauri::command]
-#[specta::specta]
-fn update_tool(jobs: State<'_, Jobs>, tool: ToolPackage) -> Result<u32, AppError> {
-    tool_install::enqueue_update(jobs.manager()?, tool)
-}
-
-/// Looks up the newest release of every package Muxo can install, against the one found (D67).
-/// Goes to the internet, so only when the user asks for it.
-#[tauri::command]
-#[specta::specta]
-async fn check_tool_updates(
-    tools: State<'_, SharedTools>,
-    last: State<'_, LastToolUpdates>,
-) -> Result<UpdateCheck, AppError> {
-    let locator = Arc::clone(&tools);
-    let check = tauri::async_runtime::spawn_blocking(move || {
-        let mut status = muxo_core::tools::check_tools(&locator);
-        let updates = tool_install::check_updates(&tool_install::HttpTransport::default(), &status);
-        tool_install::apply_pending_updates(&mut status, &updates);
-        UpdateCheck { updates, status }
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("Looking for updates failed: {e}.")))?;
-    *last.0.lock().unwrap_or_else(PoisonError::into_inner) = check.updates.clone();
-    Ok(check)
-}
-
-/// What an update check found, and the tools with the updates pending from it (D67, D84).
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateCheck {
-    updates: Vec<tool_install::ToolUpdate>,
-    status: ToolsStatus,
 }
 
 /// The audio syncs cut out, at the start (D101, D122): "until Muxo closes" empties the folder;
@@ -1233,14 +733,6 @@ fn work_sender(app: &AppHandle, library: &SharedLibrary) -> Result<SharedWork, A
     Ok(work)
 }
 
-/// Where the files stand with remux and Quick-Edit, for the first render; later changes arrive
-/// as `WorkChanged` (D83).
-#[tauri::command]
-#[specta::specta]
-fn work_view(work: State<'_, SharedWork>) -> Result<WorkView, AppError> {
-    Ok(work.view())
-}
-
 /// For commands: sends the file list before the command returns, as the window expects (D36).
 /// Must not be called while holding the lock of the list.
 fn send_library(app: &AppHandle) {
@@ -1313,13 +805,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::mpv::set_mpv_placement,
             commands::mpv::mpv_on_top,
             commands::mpv::set_mpv_on_top,
-            power_state,
-            set_keep_awake,
-            set_after_jobs,
-            set_after_jobs_server,
-            power_offers,
-            cancel_after_jobs,
-            after_jobs_now,
+            commands::app::power_state,
+            commands::app::set_keep_awake,
+            commands::app::set_after_jobs,
+            commands::app::set_after_jobs_server,
+            commands::app::power_offers,
+            commands::app::cancel_after_jobs,
+            commands::app::after_jobs_now,
             commands::mpv::mpv_in_editor,
             commands::mpv::set_mpv_in_editor,
             commands::subtitles::subtitle_export_path,
@@ -1411,8 +903,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::folders::collapsed_groups,
             commands::folders::set_collapsed_groups,
             commands::folders::reveal_file,
-            tool_status,
-            set_tool_folder,
+            commands::app::tool_status,
+            commands::app::set_tool_folder,
             commands::services::tmdb_limits,
             commands::services::file_naming,
             commands::services::default_file_naming,
@@ -1421,23 +913,23 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::saved_as,
             commands::services::default_tmdb_limits,
             commands::services::set_tmdb_limits,
-            appearance,
-            set_appearance,
-            on_top,
-            set_on_top,
-            log_settings,
-            set_log_level,
-            recent_log,
-            log_auto_refresh,
-            set_log_auto_refresh,
-            open_log_folder,
-            jobs_snapshot,
-            work_view,
-            cancel_job,
-            retry_job,
-            install_tool,
-            update_tool,
-            check_tool_updates,
+            commands::app::appearance,
+            commands::app::set_appearance,
+            commands::app::on_top,
+            commands::app::set_on_top,
+            commands::app::log_settings,
+            commands::app::set_log_level,
+            commands::app::recent_log,
+            commands::app::log_auto_refresh,
+            commands::app::set_log_auto_refresh,
+            commands::app::open_log_folder,
+            commands::app::jobs_snapshot,
+            commands::app::work_view,
+            commands::app::cancel_job,
+            commands::app::retry_job,
+            commands::app::install_tool,
+            commands::app::update_tool,
+            commands::app::check_tool_updates,
             commands::servers::servers,
             commands::servers::add_server,
             commands::servers::update_server,

@@ -201,7 +201,7 @@ Alle Befehle laufen im Repository-Hauptverzeichnis (dort liegt auch der Cargo-Wo
 Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus zwei Crates:
 
 - `core/` (Crate `muxo-core`, im Code `muxo_core`): die eigentliche App-Logik (Datenmodell, SQLite, Jobs, Tool-Steuerung, Regeln, Spurvorschläge, Plattform-Modul). Keine Abhängigkeit zu Tauri. Heißt nicht `core`, weil der Name mit Rusts eingebauter `core`-Bibliothek kollidiert.
-- `src-tauri/` (Crate `muxo`): die App-Schicht, im Folgenden `app`. Dünne Tauri-Schicht: nimmt Commands entgegen, ruft `core` auf und schickt Events an React. Registriert Commands über `tauri-specta`.
+- `src-tauri/` (Crate `muxo`): die App-Schicht, im Folgenden `app`. Dünne Tauri-Schicht: nimmt Commands entgegen, ruft `core` auf und schickt Events an React. Registriert Commands über `tauri-specta`. Die Commands stehen nach Themen in `src-tauri/src/commands/` (`files`, `subtitles`, `audio`, `mpv`, `folders`, `servers`, `services`, `app`); `lib.rs` behält den gemeinsamen Zustand, die Events, den Start und die Command-Liste.
 - `src/`: React-Oberfläche; `src/bindings.ts` wird von `tauri-specta` erzeugt (nie von Hand ändern), `src/lib/utils.ts` enthält `cn()`
 - `tests/fixtures/`: kleine, echte MKV-Testdateien für die Tests von `core`
 - `tools/`: externe Tool-Binaries (nicht im Git)
