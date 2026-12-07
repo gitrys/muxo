@@ -6,4 +6,5 @@ pub(crate) mod files;
 pub(crate) mod folders;
 pub(crate) mod mpv;
 pub(crate) mod servers;
+pub(crate) mod services;
 pub(crate) mod subtitles;
