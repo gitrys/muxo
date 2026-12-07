@@ -169,7 +169,7 @@ function RecentLog() {
             <RefreshCw aria-hidden />
             Refresh
           </Button>
-          {text !== "" && <CopyButton text={text} />}
+          {text !== "" && <CopyButton text={text} label="Copy the log lines" />}
         </>
       }
     >

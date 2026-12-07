@@ -164,7 +164,7 @@ export function Command({ text }: { text: string }) {
       <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-2xs whitespace-pre select-text">
         {text}
       </pre>
-      <CopyButton text={text} className="shrink-0" />
+      <CopyButton text={text} label="Copy the command" className="shrink-0" />
     </div>
   );
 }

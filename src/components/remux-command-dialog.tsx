@@ -62,7 +62,7 @@ export function RemuxCommandDialog({ path, name, onClose }: { path: string; name
           </>
         )}
         <div className="flex items-center justify-end gap-2">
-          {command !== null && <CopyButton text={command.line} />}
+          {command !== null && <CopyButton text={command.line} label="Copy the command" />}
           <Button size="sm" variant="outline" onClick={onClose}>
             Close
           </Button>

@@ -29,7 +29,7 @@ const MAX_NAMES = 8;
 /** What the right-click menu of the file list can do (D52); the app wires it to the commands. */
 export type FileMenuActions = {
   remux: (paths: string[]) => void;
-  /** Asks first while Ask before removing is on (`RemoveFilesDialog`, D118), then removes. */  /** Asks first (`QuickEditDialog`), then writes into these files. */
+  /** Asks first (`QuickEditDialog`), then writes into these files. */
   quickEdit: (paths: string[]) => void;
   reanalyze: (paths: string[]) => void;
   /** Takes back the changes by hand of these files. */

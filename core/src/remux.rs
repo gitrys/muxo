@@ -1007,6 +1007,57 @@ mod tests {
             .collect()
     }
 
+    /// An added subtitle (D34): Muxo's copy at `path`, its text in `charset` as detected.
+    fn added_subtitle(id: u32, path: &str, charset: Option<&str>) -> Track {
+        let mut track = source_track(id, TrackKind::Subtitles, "SubRip/SRT", "fr", "");
+        track.external = Some(ExternalSource {
+            path: path.to_owned(),
+            file_name: path.to_owned(),
+            source_id: 0,
+            charset: charset.map(str::to_owned),
+            missing: false,
+        });
+        track
+    }
+
+    /// ta09 B7: the detected character set reaches mkvmerge for its own input only, so umlauts
+    /// of a Windows-1252 SRT stay right without reading the new file back.
+    #[test]
+    fn an_added_subtitle_gives_mkvmerge_its_character_set() {
+        let (mut tracks, _) = planned();
+        tracks.push(added_subtitle(1000, "copies/fr.srt", Some("windows-1252")));
+        tracks.push(added_subtitle(1001, "copies/utf16.srt", None));
+        let mut rules = RuleSet::default();
+        rules.profiles.clear();
+        let proposal = crate::proposal::propose(&tracks, &rules);
+        let args: Vec<String> = arguments(
+            &tracks,
+            &proposal,
+            Path::new("film.mkv"),
+            Path::new("out.mkv"),
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        let fr = args.iter().position(|a| a == "copies/fr.srt").unwrap();
+        let charset = args.iter().position(|a| a == "--sub-charset").unwrap();
+        assert!(charset < fr, "{args:?}");
+        assert_eq!(args[charset + 1], "0:windows-1252");
+        assert!(
+            !args[charset + 2..fr]
+                .iter()
+                .any(|a| a.ends_with(".srt") || a == "film.mkv"),
+            "the character set belongs to the French copy: {args:?}"
+        );
+        assert_eq!(
+            args.iter().filter(|a| *a == "--sub-charset").count(),
+            1,
+            "{args:?}"
+        );
+        assert!(args.iter().any(|a| a == "copies/utf16.srt"), "{args:?}");
+    }
+
     #[test]
     fn a_file_as_planned_has_no_differences() {
         let (tracks, proposal) = planned();

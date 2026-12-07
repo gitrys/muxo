@@ -69,14 +69,14 @@ describe("RemuxCommandDialog (D90)", () => {
     expect(screen.getByRole("status").textContent).toBe("Making the command…");
     expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
     answer({ status: "ok", data: command });
-    expect(await screen.findByRole("button", { name: /Copy/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Copy the command" })).toBeTruthy();
   });
 
   it("copies exactly the shown line", async () => {
     const { user } = renderDialog();
     // userEvent.setup() puts its own clipboard on the navigator; watch what reaches it.
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
-    await user.click(await screen.findByRole("button", { name: /Copy/ }));
+    await user.click(await screen.findByRole("button", { name: "Copy the command" }));
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.lastCall).toEqual([command.line]);
     expect(await screen.findByText("Copied")).toBeTruthy();
