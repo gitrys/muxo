@@ -3,5 +3,6 @@
 
 pub(crate) mod audio;
 pub(crate) mod files;
+pub(crate) mod folders;
 pub(crate) mod mpv;
 pub(crate) mod subtitles;
