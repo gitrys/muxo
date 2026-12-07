@@ -291,9 +291,11 @@ pub fn import(
             folder.display()
         ))
     })?;
-    let copy = free_name(&folder, &file_name);
-    fs::write(&copy, &content)
-        .map_err(|e| AppError::Io(format!("{} could not be copied: {e}.", original.display())))?;
+    let copy = reserve_name(&folder, &file_name)?;
+    fs::write(&copy, &content).map_err(|e| {
+        let _ = fs::remove_file(&copy);
+        AppError::Io(format!("{} could not be copied: {e}.", original.display()))
+    })?;
 
     // The subtitle as added stays next to the copy, for "Restore original" (D103).
     let read = fs::write(backup_of(&copy), &content)
@@ -423,17 +425,27 @@ fn read_copy(
     Ok(track)
 }
 
-/// `name` in `folder`, else "name (2).ext" and so on.
-fn free_name(folder: &Path, name: &str) -> PathBuf {
-    let first = folder.join(name);
-    if !first.exists() {
-        return first;
-    }
+/// Takes `name` in `folder`, else "name (2).ext" and so on, with an empty file made by
+/// `create_new`, so another copy there is never replaced (DS B8). The caller removes it if
+/// writing fails.
+fn reserve_name(folder: &Path, name: &str) -> Result<PathBuf, AppError> {
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-    (2..)
-        .map(|n| folder.join(format!("{stem} ({n}).{ext}")))
-        .find(|path| !path.exists())
-        .unwrap_or(first)
+    let numbered = (2..=9999).map(|n| folder.join(format!("{stem} ({n}).{ext}")));
+    for path in std::iter::once(folder.join(name)).chain(numbered) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(crate::remux::not_checked(&path, &e)),
+        }
+    }
+    Err(AppError::Io(format!(
+        "{} has no free name for {name}.",
+        folder.display()
+    )))
 }
 
 /// Deletes Muxo's copy of an added subtitle (never the user's file) and its folder once empty.

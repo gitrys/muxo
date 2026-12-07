@@ -192,17 +192,31 @@ fn no_hi_name(original: &Path) -> String {
     format!("{stem}.no-hi.srt")
 }
 
+/// Where the result of a subtitle without a video is saved (D116), see [`loose_target`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LooseTarget {
+    pub path: PathBuf,
+    /// Muxo has just taken the name with an empty file (DS B8); it goes again if saving fails.
+    pub reserved: bool,
+}
+
 /// Where the result of the subtitle without a video `original` is saved (D116): the file saved
 /// for it before, which is Muxo's own and is replaced; else `<name>.no-hi.srt` next to it (next
-/// to its archive), with a number when that name is taken: never over another file.
-pub fn loose_target(original: &Path, saved_before: Option<&Path>) -> Result<PathBuf, AppError> {
+/// to its archive), with a number when that name is taken: never over another file. That name is
+/// taken at once with an empty file, so nothing that appears meanwhile is replaced either, and a
+/// name that cannot be checked is an error (DS B8).
+pub fn loose_target(original: &Path, saved_before: Option<&Path>) -> Result<LooseTarget, AppError> {
     if let Some(before) = saved_before {
-        return Ok(before.to_path_buf());
+        return Ok(LooseTarget {
+            path: before.to_path_buf(),
+            reserved: false,
+        });
     }
-    Ok(crate::extract::free_path(
-        &loose_folder(original)?,
-        &no_hi_name(original),
-    ))
+    let path = crate::extract::reserve_free_path(&loose_folder(original)?, &no_hi_name(original))?;
+    Ok(LooseTarget {
+        path,
+        reserved: true,
+    })
 }
 
 /// The temporary file a result for `original` is written to before it gets its name; one per
@@ -212,15 +226,20 @@ fn loose_part(original: &Path) -> Result<PathBuf, AppError> {
 }
 
 /// Saves Muxo's copy `copy` as `target` for the subtitle without a video `original`, in one step:
-/// a failure leaves `target` as it was.
-pub fn save_loose(original: &Path, copy: &Path, target: &Path) -> Result<(), AppError> {
+/// a failure leaves a file saved before as it was and removes a name just reserved for it.
+pub fn save_loose(original: &Path, copy: &Path, target: &LooseTarget) -> Result<(), AppError> {
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
-    let part = loose_part(original)?;
-    fs::copy(copy, &part).map_err(|e| io(&part, e))?;
-    fs::rename(&part, target).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(target, e)
-    })
+    let saved = loose_part(original).and_then(|part| {
+        fs::copy(copy, &part).map_err(|e| io(&part, e))?;
+        fs::rename(&part, &target.path).map_err(|e| {
+            let _ = fs::remove_file(&part);
+            io(&target.path, e)
+        })
+    });
+    if saved.is_err() && target.reserved {
+        let _ = fs::remove_file(&target.path);
+    }
+    saved
 }
 
 /// Why HI removal and sync cannot work on `track` (D66, D68, D85), from what the file list knows,
@@ -430,6 +449,7 @@ impl ProcessKind {
         }
         let saved = loose_target(&loose.original, loose.saved_to.as_deref())?;
         save_loose(&loose.original, &target.copy, &saved)?;
+        let saved = saved.path;
         let snapshot = {
             let mut library = library::lock(&self.library);
             library.loose_saved(&params.path, saved.to_string_lossy().into_owned())?;

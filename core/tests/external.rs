@@ -762,6 +762,38 @@ fn a_shift_by_hand_changes_the_copy_and_restore_undoes_it() {
     assert_eq!(added_subtitle(&library, &setup, first.id), first);
 }
 
+/// Two subtitles of the same name get two copies: the second takes "name (2)", reserved first, and
+/// the first copy stays as it was (DS B8).
+#[test]
+fn a_second_subtitle_of_the_same_name_never_replaces_the_first_copy() {
+    let setup = setup("external-same-name");
+    let mkvmerge = mkvmerge_path();
+    let second_text = SRT_DE.replace("Hallo", "Servus");
+    let mut copies = Vec::new();
+    for (folder, text, id) in [("one", SRT_DE, 1000), ("two", second_text.as_str(), 1001)] {
+        let folder = setup.data.with_file_name(folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("A.de.srt"), text).unwrap();
+        let added = external::import(
+            &mkvmerge,
+            setup.store.root(),
+            &setup.film,
+            &folder.join("A.de.srt"),
+            id,
+            None,
+        )
+        .unwrap();
+        copies.push(added.copy().unwrap().to_path_buf());
+    }
+    let names: Vec<_> = copies
+        .iter()
+        .map(|c| c.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["A.de.srt", "A.de (2).srt"]);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), SRT_DE);
+    assert_eq!(fs::read_to_string(&copies[1]).unwrap(), second_text);
+}
+
 /// DS B4 (D34 addendum): two subtitles read at the same time get the same next ID, as the list is
 /// not held while the copy is read. Both stay, the second on the next free ID; one whose user file
 /// is added already comes back, and adding it on its own fails and deletes its copy.

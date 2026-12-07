@@ -278,14 +278,48 @@ fn the_name_takes_the_language_and_never_an_existing_file() {
     );
 
     assert_eq!(
-        extract::free_path(&dir.0, "a.ID7.de.srt"),
+        extract::free_path(&dir.0, "a.ID7.de.srt").unwrap(),
         dir.0.join("a.ID7.de.srt")
     );
     fs::write(dir.0.join("a.ID7.de.srt"), "x").unwrap();
     fs::write(dir.0.join("a.ID7.de.2.srt"), "x").unwrap();
     assert_eq!(
-        extract::free_path(&dir.0, "a.ID7.de.srt"),
+        extract::free_path(&dir.0, "a.ID7.de.srt").unwrap(),
         dir.0.join("a.ID7.de.3.srt")
+    );
+}
+
+/// A name that cannot be checked is not free (DS B8): `exists()` said "not there" for any error,
+/// and whatever wrote there next could replace what is there.
+#[test]
+fn a_name_that_cannot_be_checked_is_neither_offered_nor_taken() {
+    let unreadable = PathBuf::from(format!("films{}out", char::from(0)));
+    for refused in [
+        extract::free_path(&unreadable, "Film.ID3.de.srt"),
+        extract::reserve_free_path(&unreadable, "Film.ID3.de.srt"),
+    ] {
+        assert!(
+            matches!(&refused, Err(AppError::Io(m)) if m.contains("could not check whether")),
+            "{refused:?}"
+        );
+    }
+}
+
+/// A free name is taken at once with an empty file; a file there stays as it is (DS B8).
+#[test]
+fn a_reserved_name_skips_a_taken_one_and_is_held_by_an_empty_file() {
+    let dir = TempDir::new("extract-reserve");
+    let taken = dir.0.join("Film.de.ass");
+    fs::write(&taken, "the user's").unwrap();
+
+    let reserved = extract::reserve_free_path(&dir.0, "Film.de.ass").unwrap();
+    assert_eq!(reserved, dir.0.join("Film.de.2.ass"));
+    assert_eq!(fs::read(&reserved).unwrap(), b"");
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "the user's");
+    // Held: the next one goes past it.
+    assert_eq!(
+        extract::reserve_free_path(&dir.0, "Film.de.ass").unwrap(),
+        dir.0.join("Film.de.3.ass")
     );
 }
 

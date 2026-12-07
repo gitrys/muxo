@@ -5,7 +5,7 @@
 //! it is then exported to the place the user chose, or with "Add to file" added like "Add
 //! subtitle…" under a name Muxo reads again (D34), leaving only Muxo's copy (D96).
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -16,7 +16,7 @@ use specta::Type;
 
 use super::{Subdl, flag_hints};
 use crate::AppError;
-use crate::extract::{checked_target, free_path};
+use crate::extract::{checked_target, free_path, reserve_free_path};
 use crate::folders::archive;
 use crate::library::{self, Library};
 use crate::{external, series, sidecar};
@@ -220,27 +220,7 @@ fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, AppErro
             folder.display()
         ))
     })?;
-    let mut target = free_path(folder, name);
-    let mut attempts = 0;
-    loop {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-        {
-            Ok(_) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 5 => {
-                attempts += 1;
-                target = free_path(folder, name);
-            }
-            Err(e) => {
-                return Err(AppError::Io(format!(
-                    "{} could not be written: {e}.",
-                    target.display()
-                )));
-            }
-        }
-    }
+    let target = reserve_free_path(folder, name)?;
     let file_name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -519,7 +499,7 @@ impl Subdl {
             .parent()
             .ok_or_else(|| AppError::InvalidInput(format!("{} has no folder.", video.display())))?;
         Ok(ExportPlace {
-            path: free_path(folder, &planned.name)
+            path: free_path(folder, &planned.name)?
                 .to_string_lossy()
                 .into_owned(),
             extension: planned.extension,

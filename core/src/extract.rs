@@ -17,6 +17,7 @@ use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::library::{self, FileStatus, Library, LibrarySnapshot};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
+use crate::remux;
 use crate::subtitles::hi::{self, HiRules};
 use crate::tools::{self, ToolLocator};
 
@@ -106,22 +107,58 @@ pub fn srt_name(video: &Path, track: &Track, no_hi: bool) -> String {
     format!("{stem}.ID{}.{language}{hi}.srt", track.id)
 }
 
-/// A path for `name` in `folder` that no file has: `name`, else "Film.ID3.de.2.srt" and so on;
-/// the number goes before the extension, whatever it is ("Film.de.2.ass", D72). Nothing the user
-/// has is overwritten.
-pub fn free_path(folder: &Path, name: &str) -> PathBuf {
-    let first = folder.join(name);
-    if !first.exists() {
-        return first;
-    }
+/// The names [`free_path`] and [`reserve_free_path`] try for `name` in `folder`: `name`, then
+/// "Film.ID3.de.2.srt" and so on; the number goes before the extension, whatever it is
+/// ("Film.de.2.ass", D72).
+fn candidates<'a>(folder: &'a Path, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
     let (base, extension) = match name.rsplit_once('.') {
         Some((base, extension)) if !base.is_empty() => (base, format!(".{extension}")),
         _ => (name, String::new()),
     };
-    (2u32..)
-        .map(|n| folder.join(format!("{base}.{n}{extension}")))
-        .find(|path| !path.exists())
-        .unwrap_or(first)
+    std::iter::once(folder.join(name))
+        .chain((2..=MAX_NUMBER).map(move |n| folder.join(format!("{base}.{n}{extension}"))))
+}
+
+/// The highest number a free name gets before Muxo gives up.
+const MAX_NUMBER: u32 = 9999;
+
+fn no_free_name(folder: &Path, name: &str) -> AppError {
+    AppError::Io(format!(
+        "{} has no free name for {name}; tidy up the folder.",
+        folder.display()
+    ))
+}
+
+/// A path for `name` in `folder` that no file has, as offered in the save dialog (D96). A name
+/// that cannot be checked is an error, not free (DS B8). Nothing is written: whatever writes
+/// there takes the name with [`reserve_free_path`] or asks first.
+pub fn free_path(folder: &Path, name: &str) -> Result<PathBuf, AppError> {
+    for path in candidates(folder, name) {
+        match path.try_exists() {
+            Ok(false) => return Ok(path),
+            Ok(true) => {}
+            Err(e) => return Err(remux::not_checked(&path, &e)),
+        }
+    }
+    Err(no_free_name(folder, name))
+}
+
+/// Takes the first free name of [`free_path`] with an empty file made by `create_new` and returns
+/// it, so a file that is there (or appears meanwhile) is never replaced: what is written then
+/// replaces only Muxo's own empty stand-in (DS B8). The caller removes it if writing fails.
+pub fn reserve_free_path(folder: &Path, name: &str) -> Result<PathBuf, AppError> {
+    for path in candidates(folder, name) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(remux::not_checked(&path, &e)),
+        }
+    }
+    Err(no_free_name(folder, name))
 }
 
 /// True if stream `id` of `video` is a subtitle for ffmpeg too, so `-map 0:<id>` takes the track
@@ -163,7 +200,7 @@ pub fn export_path(video: &Path, track: &Track, no_hi: bool) -> Result<PathBuf, 
     let folder = video
         .parent()
         .ok_or_else(|| AppError::InvalidInput(format!("{} has no folder.", video.display())))?;
-    Ok(free_path(folder, &srt_name(video, track, no_hi)))
+    free_path(folder, &srt_name(video, track, no_hi))
 }
 
 /// [`export_path`] asked without stalling (D114): the video's folder first, with a time limit, so

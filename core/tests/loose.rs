@@ -19,7 +19,7 @@ use muxo_core::library::{self, LOOSE_ID, Library, LibrarySnapshot};
 use muxo_core::subtitle_process::{self, ProcessKind, ProcessParams, ProcessSync};
 use muxo_core::subtitles::hi::HiRules;
 use muxo_core::tools::ToolLocator;
-use muxo_core::{mkvmerge, platform};
+use muxo_core::{AppError, mkvmerge, platform};
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -310,6 +310,37 @@ fn a_loose_subtitle_is_copied_kept_over_a_restart_and_removed_without_the_users_
     let db = Arc::new(Db::open_in(&dir.0.join("data")).unwrap());
     let (library, _) = Library::load(db).unwrap();
     assert!(library.loose_paths().is_empty());
+}
+
+/// A name next to the user's file that cannot be checked is not free (DS B8): `exists()` said
+/// "not there" for any error, and the rename after it replaces what is there.
+#[test]
+fn a_name_for_the_result_that_cannot_be_checked_is_not_taken_as_free() {
+    let original = PathBuf::from(format!("films{}out", char::from(0))).join("Film.en.srt");
+    let refused = subtitle_process::loose_target(&original, None);
+    assert!(
+        matches!(&refused, Err(AppError::Io(m)) if m.contains("could not check whether")),
+        "{refused:?}"
+    );
+}
+
+/// The name is taken before saving; a save that fails gives it back, so no empty file stays next
+/// to the user's (DS B8).
+#[test]
+fn a_failed_first_save_leaves_no_reserved_name_behind() {
+    let dir = TempDir::new("loose-reserve");
+    let original = dir.0.join("Film.en.srt");
+    fs::write(&original, "x").unwrap();
+
+    let target = subtitle_process::loose_target(&original, None).unwrap();
+    assert!(target.reserved);
+    assert_eq!(target.path, dir.0.join("Film.en.no-hi.srt"));
+    assert!(target.path.is_file(), "the name is held at once");
+
+    let missing_copy = dir.0.join("no such copy.srt");
+    assert!(subtitle_process::save_loose(&original, &missing_copy, &target).is_err());
+    assert!(!target.path.exists(), "the reserved name is given back");
+    assert_eq!(fs::read_to_string(&original).unwrap(), "x");
 }
 
 #[test]

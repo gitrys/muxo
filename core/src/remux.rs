@@ -312,7 +312,8 @@ fn no_free_name(output_dir: &Path, stem: &str) -> AppError {
     ))
 }
 
-fn not_checked(path: &Path, e: &std::io::Error) -> AppError {
+/// The error for a name whose query failed: it is not free (DS B8).
+pub(crate) fn not_checked(path: &Path, e: &std::io::Error) -> AppError {
     AppError::Io(format!(
         "Muxo could not check whether {} is free: {e}.",
         path.display()
