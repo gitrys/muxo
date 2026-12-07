@@ -572,42 +572,13 @@ async fn add_loose_subtitles(
     let (added, mut failed) = tauri::async_runtime::spawn_blocking(move || {
         // A subtitle inside a RAR or 7z archive is read with 7-Zip (D61).
         let seven_zip = locator.seven_zip().map(|(path, _)| path);
-        let root = store.loose_root();
-        let mut added: Vec<external::ExternalSubtitle> = Vec::new();
-        let mut failed = Vec::new();
-        for file in files {
-            let original = PathBuf::from(&file);
-            let skip = |reason: &str| SkippedPath {
-                path: file.clone(),
-                reason: reason.to_owned(),
-            };
-            if known.contains(&file) || added.iter().any(|a| a.original == file) {
-                failed.push(skip("in the list already"));
-                continue;
-            }
-            let srt = original
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
-            if !srt {
-                failed.push(skip(
-                    "only SRT subtitles can be worked on without a video (HI removal)",
-                ));
-                continue;
-            }
-            // The user's file is the key of its folder, as a video is for added subtitles.
-            match external::import(
-                &mkvmerge,
-                &root,
-                &original,
-                &original,
-                library::LOOSE_ID,
-                seven_zip.as_deref(),
-            ) {
-                Ok(subtitle) => added.push(subtitle),
-                Err(e) => failed.push(skip(&e.to_string())),
-            }
-        }
-        (added, failed)
+        external::import_loose(
+            &mkvmerge,
+            &store.loose_root(),
+            files,
+            &known,
+            seven_zip.as_deref(),
+        )
     })
     .await
     .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
@@ -1758,67 +1729,8 @@ const AUDIO_TICK_PAUSED: Duration = Duration::from_millis(100);
 /// At most this often the page is told where Audio sync's sound is, while nothing else changed.
 const AUDIO_EVENT_EVERY: Duration = Duration::from_millis(100);
 
-/// The pair Audio sync's sound was opened for (D155); another file or track opens it anew.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SoundFiles {
-    reference: String,
-    reference_track_id: u32,
-    add: String,
-    add_track_id: u32,
-}
-
-impl SoundFiles {
-    fn of(wish: &AudioWish) -> SoundFiles {
-        SoundFiles {
-            reference: wish.reference_path.clone(),
-            reference_track_id: wish.reference_track_id,
-            add: wish.add_path.clone(),
-            add_track_id: wish.add_track_id,
-        }
-    }
-}
-
-/// Audio sync's sound while it is open (D155): the pair, its player, and the flag that ends its
-/// watcher.
-struct SoundSession {
-    files: SoundFiles,
-    player: Arc<Mutex<SoundPlayer>>,
-    stop: Arc<AtomicBool>,
-}
-
-#[derive(Default)]
-struct AudioSound(Mutex<Option<SoundSession>>);
-
-impl AudioSound {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SoundSession>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The player opened for `files`, if it still plays.
-    fn player_for(&self, files: &SoundFiles) -> Option<Arc<Mutex<SoundPlayer>>> {
-        self.lock()
-            .as_ref()
-            .filter(|s| s.files == *files && !s.stop.load(std::sync::atomic::Ordering::Relaxed))
-            .map(|s| Arc::clone(&s.player))
-    }
-
-    /// Ends the sound: its watcher lets go of the player, which stops the sound card's stream.
-    fn end(&self) {
-        if let Some(session) = self.lock().take() {
-            session
-                .stop
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    /// Forgets the session whose watcher stopped with `stop`, not a newer one.
-    fn forget(&self, stop: &Arc<AtomicBool>) {
-        let mut session = self.lock();
-        if session.as_ref().is_some_and(|s| Arc::ptr_eq(&s.stop, stop)) {
-            *session = None;
-        }
-    }
-}
+/// Audio sync's sound while it is open (D155), kept by `core` (ta06 B3).
+type AudioSound = sound::SoundSessions;
 
 fn lock_player(player: &Mutex<SoundPlayer>) -> std::sync::MutexGuard<'_, SoundPlayer> {
     player.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1948,7 +1860,7 @@ async fn audio_sync_play(
     audio_sound: State<'_, AudioSound>,
     wish: AudioWish,
 ) -> Result<(), AppError> {
-    let files = SoundFiles::of(&wish);
+    let files = sound::SoundFiles::of(&wish);
     let player = match audio_sound.player_for(&files) {
         Some(player) => player,
         // To stand still, nothing needs to open (a pause for files no longer shown, say).
@@ -1965,11 +1877,7 @@ async fn audio_sync_play(
             let player = Arc::new(Mutex::new(player));
             let stop = Arc::new(AtomicBool::new(false));
             watch_sound(app.clone(), Arc::clone(&player), Arc::clone(&stop));
-            *audio_sound.lock() = Some(SoundSession {
-                files,
-                player: Arc::clone(&player),
-                stop,
-            });
+            audio_sound.start(files, Arc::clone(&player), stop);
             player
         }
     };

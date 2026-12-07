@@ -198,6 +198,56 @@ impl Setup {
     }
 }
 
+/// What "Add subtitles" in the Subtitles tab takes without a video (D116): SRT files not listed
+/// yet, each once; the others are named with the reason.
+#[test]
+fn only_new_srt_files_are_taken_without_a_video() {
+    let dir = TempDir::new("loose-import");
+    let media = dir.0.join("media");
+    fs::create_dir_all(&media).unwrap();
+    let path = |name: &str| media.join(name).to_string_lossy().into_owned();
+    fs::write(media.join("New.en.srt"), clean()).unwrap();
+    fs::write(media.join("Listed.en.srt"), clean()).unwrap();
+    fs::write(
+        media.join("Styled.en.ass"),
+        "[Script Info]
+",
+    )
+    .unwrap();
+    let store = SubtitleStore::new(dir.0.join("data/subtitles"), true);
+
+    let (added, failed) = external::import_loose(
+        &mkvmerge(),
+        &store.loose_root(),
+        vec![
+            path("New.en.srt"),
+            path("New.en.srt"),
+            path("Styled.en.ass"),
+            path("Listed.en.srt"),
+        ],
+        &[path("Listed.en.srt")],
+        None,
+    );
+
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].original, path("New.en.srt"));
+    let reasons: Vec<(String, &str)> = failed
+        .iter()
+        .map(|f| (f.path.clone(), f.reason.as_str()))
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![
+            (path("New.en.srt"), "in the list already"),
+            (
+                path("Styled.en.ass"),
+                "only SRT subtitles can be worked on without a video (HI removal)"
+            ),
+            (path("Listed.en.srt"), "in the list already"),
+        ]
+    );
+}
+
 #[test]
 fn the_table_of_loose_subtitles_is_made() {
     let dir = TempDir::new("loose-table");

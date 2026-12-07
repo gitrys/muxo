@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppError;
 use crate::audio_align::{self, TrackAt};
-use crate::audio_play::Hear;
+use crate::audio_play::{AudioWish, Hear};
 use crate::jobs::{JobContext, JobKind};
 use crate::tools::ToolLocator;
 
@@ -956,9 +956,138 @@ fn build<T: SizedSample + FromSample<f32>>(
     )
 }
 
+/// The pair Audio sync's sound was opened for (D155); another file or track opens it anew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundFiles {
+    pub reference: String,
+    pub reference_track_id: u32,
+    pub add: String,
+    pub add_track_id: u32,
+}
+
+impl SoundFiles {
+    pub fn of(wish: &AudioWish) -> SoundFiles {
+        SoundFiles {
+            reference: wish.reference_path.clone(),
+            reference_track_id: wish.reference_track_id,
+            add: wish.add_path.clone(),
+            add_track_id: wish.add_track_id,
+        }
+    }
+}
+
+/// Audio sync's sound while it is open (D155): the pair, its player, and the flag that ends its
+/// watcher.
+struct SoundSession<P> {
+    files: SoundFiles,
+    player: Arc<Mutex<P>>,
+    stop: Arc<AtomicBool>,
+}
+
+/// The one open sound of Audio sync (D155), if any. Generic over the player, so it is tested
+/// without a sound card.
+pub struct SoundSessions<P = SoundPlayer>(Mutex<Option<SoundSession<P>>>);
+
+impl<P> Default for SoundSessions<P> {
+    fn default() -> Self {
+        SoundSessions(Mutex::new(None))
+    }
+}
+
+impl<P> SoundSessions<P> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SoundSession<P>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The player opened for `files`, if it still plays.
+    pub fn player_for(&self, files: &SoundFiles) -> Option<Arc<Mutex<P>>> {
+        self.lock()
+            .as_ref()
+            .filter(|s| s.files == *files && !s.stop.load(Ordering::Relaxed))
+            .map(|s| Arc::clone(&s.player))
+    }
+
+    /// Keeps `player` as the sound of `files`; `stop` ends its watcher. End an open one first.
+    pub fn start(&self, files: SoundFiles, player: Arc<Mutex<P>>, stop: Arc<AtomicBool>) {
+        *self.lock() = Some(SoundSession {
+            files,
+            player,
+            stop,
+        });
+    }
+
+    /// Ends the sound: its watcher lets go of the player, which stops the sound card's stream.
+    pub fn end(&self) {
+        if let Some(session) = self.lock().take() {
+            session.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Forgets the session whose watcher stopped with `stop`, not a newer one.
+    pub fn forget(&self, stop: &Arc<AtomicBool>) {
+        let mut session = self.lock();
+        if session.as_ref().is_some_and(|s| Arc::ptr_eq(&s.stop, stop)) {
+            *session = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pair(add_track_id: u32) -> SoundFiles {
+        SoundFiles {
+            reference: "a.mkv".to_owned(),
+            reference_track_id: 1,
+            add: "b.mkv".to_owned(),
+            add_track_id,
+        }
+    }
+
+    /// The open player is used again only for the same pair and while it still plays (D155).
+    #[test]
+    fn the_open_sound_is_used_again_only_for_its_pair_while_it_plays() {
+        let sessions = SoundSessions::<u8>::default();
+        assert!(sessions.player_for(&pair(2)).is_none());
+        let player = Arc::new(Mutex::new(7));
+        let stop = Arc::new(AtomicBool::new(false));
+        sessions.start(pair(2), Arc::clone(&player), Arc::clone(&stop));
+        let found = sessions.player_for(&pair(2)).unwrap();
+        assert!(Arc::ptr_eq(&found, &player));
+        assert!(sessions.player_for(&pair(3)).is_none());
+        // A watcher that stopped by itself (sound card gone) leaves a player that no longer plays.
+        stop.store(true, Ordering::Relaxed);
+        assert!(sessions.player_for(&pair(2)).is_none());
+    }
+
+    /// Ending the sound tells its watcher to stop and leaves no session.
+    #[test]
+    fn ending_the_sound_stops_its_watcher() {
+        let sessions = SoundSessions::<u8>::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        sessions.start(pair(2), Arc::new(Mutex::new(0)), Arc::clone(&stop));
+        sessions.end();
+        assert!(stop.load(Ordering::Relaxed));
+        let again = Arc::new(AtomicBool::new(false));
+        sessions.start(pair(2), Arc::new(Mutex::new(0)), Arc::clone(&again));
+        assert!(sessions.player_for(&pair(2)).is_some());
+    }
+
+    /// The watcher of an older sound, stopping late, does not forget the newer one (ta06 B3).
+    #[test]
+    fn an_old_watcher_does_not_forget_a_newer_sound() {
+        let sessions = SoundSessions::<u8>::default();
+        let old = Arc::new(AtomicBool::new(false));
+        sessions.start(pair(2), Arc::new(Mutex::new(0)), Arc::clone(&old));
+        sessions.end();
+        let new = Arc::new(AtomicBool::new(false));
+        sessions.start(pair(3), Arc::new(Mutex::new(1)), Arc::clone(&new));
+        sessions.forget(&old);
+        assert!(sessions.player_for(&pair(3)).is_some());
+        sessions.forget(&new);
+        assert!(sessions.player_for(&pair(3)).is_none());
+    }
 
     /// 1000 frames a second: one frame is a millisecond, the fade 5 frames.
     const RATE: u32 = 1000;

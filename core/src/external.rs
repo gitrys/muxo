@@ -14,6 +14,7 @@ use crate::AppError;
 use crate::folders;
 use crate::language::LanguageTag;
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
+use crate::scan::SkippedPath;
 use crate::sidecar;
 
 /// The ID of the first added subtitle of a file; mkvmerge numbers a file's own tracks from 0.
@@ -212,6 +213,54 @@ pub fn import_all(
         }
     }
     imported
+}
+
+/// Copies the subtitles without a video among `files` (D116) into `root` and reads them, each
+/// keyed by the user's file as a video keys its added subtitles. SRT only, as the HI removal reads
+/// only SRT. A file in `known` (in the list already) or given twice is left out, like one that
+/// cannot be read, with the reason. Called off the main thread: copies may go over the network.
+pub fn import_loose(
+    mkvmerge: &Path,
+    root: &Path,
+    files: Vec<String>,
+    known: &[String],
+    seven_zip: Option<&Path>,
+) -> (Vec<ExternalSubtitle>, Vec<SkippedPath>) {
+    let mut added: Vec<ExternalSubtitle> = Vec::new();
+    let mut failed = Vec::new();
+    for file in files {
+        let original = PathBuf::from(&file);
+        let skip = |reason: &str| SkippedPath {
+            path: file.clone(),
+            reason: reason.to_owned(),
+        };
+        if known.contains(&file) || added.iter().any(|a| a.original == file) {
+            failed.push(skip("in the list already"));
+            continue;
+        }
+        let srt = original
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
+        if !srt {
+            failed.push(skip(
+                "only SRT subtitles can be worked on without a video (HI removal)",
+            ));
+            continue;
+        }
+        // The user's file is the key of its folder, as a video is for added subtitles.
+        match import(
+            mkvmerge,
+            root,
+            &original,
+            &original,
+            crate::library::LOOSE_ID,
+            seven_zip,
+        ) {
+            Ok(subtitle) => added.push(subtitle),
+            Err(e) => failed.push(skip(&e.to_string())),
+        }
+    }
+    (added, failed)
 }
 
 /// Copies `original` into the folder of `video` and reads the copy: one subtitle track, with

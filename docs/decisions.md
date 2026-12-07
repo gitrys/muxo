@@ -1806,6 +1806,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Tests `core/tests/loose.rs`: Tabelle angelegt; Kopie, Neustart, nicht doppelt, Entfernen ohne die Datei des Nutzers; Speichern neben der Datei ohne fremde zu überschreiben, eigene ersetzen, Restore; saubere Datei speichert auch beim zweiten Lauf nichts (Gegenprobe mit dem alten „immer geändert“: schlägt fehl); Sync abgelehnt; Aufräumen behält gelistete Kopien.
   - Frontend-Tests `src/lib/subtitle-batch.test.ts` (Zeilen ohne Video, Sync-Sperre, Aufteilen der Wahl im Dialog, nur SRT). Dialog, Menüs und Editor prüft der Nutzer in der App (`docs/e2e-pending.md`).
   - Später: einen losen Untertitel nachträglich einem Video zuordnen (Verarbeitetes mitnehmen), „Shift“ ohne mpv, andere Formate als SRT.
+- **Nachtrag 2026-12-07 (ta06 B3):** Die Auswahl beim Hinzufügen (nur SRT, schon gelistete und doppelt übergebene Dateien mit Grund ausgelassen) steht jetzt als `external::import_loose` in `core` und ist dort getestet (`only_new_srt_files_are_taken_without_a_video`); der Command behält nur den Hintergrund-Thread und das Eintragen in die Liste. Verhalten unverändert.
 
 ## D117 – Rechtsklick auf mehrere ausgewählte Untertitel (Wunsch des Nutzers)
 
@@ -2626,6 +2627,7 @@ Anhören unter Windows und WSLg: e2e-Eintrag.
 - `audio-sync.test.ts`: `playBlocker` mit Tonzustand, `soundStatus`, `earsLabel`, `ears` im Wunsch
 
 Anhören in der App: e2e-Eintrag.
+- **Nachtrag 2026-12-07 (ta06 B3):** Die Verwaltung des offenen Tons liegt jetzt in `core`: `sound::SoundFiles` und `sound::SoundSessions<P>` mit `player_for`, `start`, `end` und `forget`, generisch über den Player, damit Unit-Tests ohne Soundkarte laufen (gleiches Paar, Stopp gesetzt, ein alter Watcher vergisst keine neuere Sitzung). Die App nutzt `SoundSessions<SoundPlayer>`; Verhalten unverändert.
 
 ---
 
