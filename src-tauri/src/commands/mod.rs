@@ -2,3 +2,4 @@
 //! command list stay in `lib.rs`; each module takes what it needs from there with `use crate::*`.
 
 pub(crate) mod files;
+pub(crate) mod subtitles;
