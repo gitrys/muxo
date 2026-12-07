@@ -1,9 +1,11 @@
 # Checks on Linux for every push to main (ta09 B5, D170): the Linux branches of the code are
 # otherwise only built in occasional WSL runs; Windows is checked locally before each push.
 #
+# The job `integration` runs the integration tests in core/tests/ with MKVToolNix and ffmpeg.
+#
 # Not run here:
-# - the integration tests in core/tests/: they need MKVToolNix, ffmpeg, alass, Muxo's Python,
-#   LAPSE and mpv (AGENTS.md section 9), so `cargo test` runs only the unit tests (--lib);
+# - the integration tests that need alass, Muxo's Python, LAPSE, mpv or the internet (the list
+#   in the job `integration`);
 # - Windows;
 # - `tauri build` with installers.
 
@@ -66,6 +68,48 @@ jobs:
       # The unit tests write src/bindings.ts; a difference means they were not generated again.
       - name: Bindings up to date
         run: git diff --exit-code -- src/bindings.ts
+
+  # The integration tests in core/tests/ against the real fixtures, with MKVToolNix and ffmpeg in
+  # the PATH (D170 addendum). Its own job: it runs beside `checks` and needs no WebKit.
+  integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # ALSA for the sound output (cpal), D-Bus for the keyring; ffmpeg as Ubuntu ships it.
+      # MKVToolNix from its own repository: Ubuntu's 82.0 is older than the 102.0 Muxo asks for.
+      - name: Install system libraries and tools
+        run: |
+          sudo wget -q -O /etc/apt/keyrings/gpg-pub-moritzbunkus.gpg \
+            https://mkvtoolnix.download/gpg-pub-moritzbunkus.gpg
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/gpg-pub-moritzbunkus.gpg] https://mkvtoolnix.download/ubuntu/ noble main" \
+            | sudo tee /etc/apt/sources.list.d/mkvtoolnix.download.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libdbus-1-dev pkg-config build-essential mkvtoolnix ffmpeg
+          mkvmerge --version
+          ffmpeg -version | head -n 1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Every file in core/tests/ except these; a new file runs too and fails with a hint if it
+      # needs a tool that is missing here.
+      - name: Integration tests
+        run: |
+          skip=(
+            mpv_ipc          # mpv
+            subtitle_process # alass
+            sync             # alass, Muxo's Python, LAPSE
+            tool_install     # downloads from the internet, mpv, LAPSE
+          )
+          args=()
+          for file in core/tests/*.rs; do
+            name=$(basename "$file" .rs)
+            [[ " ${skip[*]} " == *" $name "* ]] || args+=(--test "$name")
+          done
+          cargo test -p muxo-core "${args[@]}"
 
   # Its own job: a new security advisory turns it red without any change of ours.
   deny:
