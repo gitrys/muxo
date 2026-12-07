@@ -2559,6 +2559,7 @@ Der Ablauf in der App: e2e-Eintrag.
 - `core/tests/settings.rs`: Standard, Grenzen, Neustart, gespeicherte Werte außerhalb der Grenzen oder unlesbar
 
 Die Seite in der App: e2e-Eintrag.
+- **Nachtrag 2026-12-07 (Re-Audit, ta06 B2): Grenzen und Standardwerte kommen aus Rust.** Settings › Audio sync (Grenze des dekodierten Tons, D153) und Settings › Sync (Grenze und Standard des ausgeschnittenen Tons, D122; Startzeilen von Visual sync, D105) hatten Grenzen und Standardwerte von Hand aus Rust kopiert. Jetzt gibt `lib.rs` sie per `.constant(...)` aus (`DECODED_LIMIT_DEFAULT_GB`/`_MIN_GB`/`_MAX_GB`, `AUDIO_LIMIT_MIN_GB`/`_MAX_GB`, `KEEP_AUDIO_DEFAULT`, `VISUAL_LINE_MAX`, `VISUAL_LINES_DEFAULT`), wie schon `ZOOM_LIMITS`, und die Felder nutzen nur diese. Ändert ein Plan eine Grenze in Rust, folgt die Oberfläche mit den neu erzeugten Bindings. Prüfung durch den Build: Fehlt eine Konstante, scheitert der Typecheck.
 
 ---
 

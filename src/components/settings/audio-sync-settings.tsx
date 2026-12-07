@@ -1,13 +1,8 @@
 import { CircleAlert, LoaderCircle } from "lucide-react";
-import { commands } from "@/bindings";
+import { commands, DECODED_LIMIT_DEFAULT_GB, DECODED_LIMIT_MAX_GB, DECODED_LIMIT_MIN_GB } from "@/bindings";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { SettingRow, SettingsSection } from "./settings-form";
 import { DecimalField } from "./sync-settings";
-
-/** The bounds of the kept decoded audio, as `audio_align::DECODED_LIMIT_*` (D153). */
-const DECODED_LIMIT_DEFAULT_GB = 20;
-const DECODED_LIMIT_MIN_GB = 1;
-const DECODED_LIMIT_MAX_GB = 500;
 
 /** Settings › Audio sync (D153): how much of the audio the measurements decoded (and kept to hear, D155) is kept. */
 export function AudioSyncSettings() {

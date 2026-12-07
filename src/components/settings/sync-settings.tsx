@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, Wrench } from "lucide-react";
 import {
+  AUDIO_LIMIT_MAX_GB,
+  AUDIO_LIMIT_MIN_GB,
   type AudioKeeping_Serialize,
   commands,
   type EngineInfo_Serialize,
   type EngineOption_Serialize,
+  KEEP_AUDIO_DEFAULT,
   type KeepAudio,
   type OptionValue,
   type SyncSettings_Serialize,
   type ToolPackage,
+  VISUAL_LINE_MAX,
+  VISUAL_LINES_DEFAULT,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
@@ -208,11 +213,6 @@ export function SyncSettings({
   );
 }
 
-/** The lines Visual sync starts on when nothing else is set (backend: `VisualLines::default`). */
-const VISUAL_LINES_DEFAULT = 5;
-/** Largest line number (backend: `VISUAL_LINE_MAX`). */
-const VISUAL_LINE_MAX = 99;
-
 /**
  * "Visual sync" on the settings page (D105 addendum): the lines its two scenes start on, the
  * `n`-th from the start and from the end. Saved with the sync settings; only on this page, not in
@@ -247,9 +247,9 @@ export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
           hint={row.hint}
           disabled={settings.busy}
           onReset={
-            row.value === VISUAL_LINES_DEFAULT
+            row.value === VISUAL_LINES_DEFAULT[row.key]
               ? null
-              : () => save({ ...current, visualLines: { ...lines, [row.key]: VISUAL_LINES_DEFAULT } })
+              : () => save({ ...current, visualLines: { ...lines, [row.key]: VISUAL_LINES_DEFAULT[row.key] } })
           }
         >
           <DecimalField
@@ -266,12 +266,6 @@ export function VisualSyncSettings({ sync }: { sync: SyncSettingsState }) {
     </SettingsSection>
   );
 }
-
-/** How long cut-out audio is kept by default (backend: `AudioKeeping::default`). */
-const KEEP_AUDIO_DEFAULT: AudioKeeping_Serialize = { until: "untilDone", limitGb: 5 };
-/** The range of the limit (backend: `AUDIO_LIMIT_MIN_GB`, `AUDIO_LIMIT_MAX_GB`). */
-const AUDIO_LIMIT_MIN_GB = 1;
-const AUDIO_LIMIT_MAX_GB = 500;
 
 const KEEP_AUDIO_CHOICES: { value: KeepAudio; label: string }[] = [
   { value: "untilDone", label: "Until the file is done" },

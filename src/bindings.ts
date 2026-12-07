@@ -719,6 +719,16 @@ export const events = {
 /* Constants */
 export const APP_VERSION = "0.6.0" as const;
 
+export const AUDIO_LIMIT_MAX_GB = 500 as const;
+
+export const AUDIO_LIMIT_MIN_GB = 1 as const;
+
+export const DECODED_LIMIT_DEFAULT_GB = 20 as const;
+
+export const DECODED_LIMIT_MAX_GB = 500 as const;
+
+export const DECODED_LIMIT_MIN_GB = 1 as const;
+
 export const EPISODE_PLACEHOLDERS = ["series","series_year","season","episode","source_name"] as const;
 
 export const FILM_PLACEHOLDERS = ["title","year","original_title","source_name"] as const;
@@ -726,6 +736,8 @@ export const FILM_PLACEHOLDERS = ["title","year","original_title","source_name"]
 export const FILTERABLE_KINDS = ["video","subtitle","archive","other"] as const;
 
 export const JOB_KINDS = {"analysis":"analyze-files","audioAlign":"audio-align","audioMerge":"audio-merge","quickEdit":"quick-edit-file","remux":"remux-file","sileroInstall":"silero-install","subtitleExtract":"subtitle-extract","subtitleProcess":"subtitle-process","subtitleSync":"subtitle-sync","tmdbLookup":"tmdb-lookup","toolInstall":"tool-install"} as const;
+
+export const KEEP_AUDIO_DEFAULT = {"limitGb":5,"until":"untilDone"} as const;
 
 export const NEW_SERVER = {"address":"","broadcast":"255.255.255.255","checkPort":22,"keepOn":[],"mac":"","name":"","sshPort":22,"sshUser":"","suspendVia":"polkit","wolPort":9} as const;
 
@@ -744,6 +756,10 @@ export const TITLE_LANGUAGES = [{"code":"de-DE","name":"German (de-DE)"},{"code"
 export const TRACK_FLAGS = {"audio":["default","hearingImpaired","commentary","original","enabled"],"other":["default","original","enabled"],"subtitles":["default","forced","hearingImpaired","commentary","original","enabled"],"video":["default","original","enabled"]} as const;
 
 export const VIDEO_EXTENSIONS = ["mkv","mp4","avi","mov","wmv","m4v","mpg","mpeg","flv","ts","webm","m2ts","mts","vob","ogv","3gp","asf","rm","rmvb","divx","xvid","mk3d","mka","mks"] as const;
+
+export const VISUAL_LINES_DEFAULT = {"fromEnd":5,"fromStart":5} as const;
+
+export const VISUAL_LINE_MAX = 99 as const;
 
 export const ZOOM_LIMITS = {"default":100,"max":130,"min":70} as const;
 

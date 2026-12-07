@@ -5314,6 +5314,19 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("TITLE_LANGUAGES", output_name::TITLE_LANGUAGES)
         .constant("FILM_PLACEHOLDERS", output_name::FILM_PLACEHOLDERS)
         .constant("EPISODE_PLACEHOLDERS", output_name::EPISODE_PLACEHOLDERS)
+        // The bounds and defaults of Settings › Audio sync and › Sync, as the backend checks them
+        // (ta06 B2): the fields take no other values than the backend keeps.
+        .constant(
+            "DECODED_LIMIT_DEFAULT_GB",
+            audio_align::DECODED_LIMIT_DEFAULT_GB,
+        )
+        .constant("DECODED_LIMIT_MIN_GB", audio_align::DECODED_LIMIT_MIN_GB)
+        .constant("DECODED_LIMIT_MAX_GB", audio_align::DECODED_LIMIT_MAX_GB)
+        .constant("AUDIO_LIMIT_MIN_GB", sync::AUDIO_LIMIT_MIN_GB)
+        .constant("AUDIO_LIMIT_MAX_GB", sync::AUDIO_LIMIT_MAX_GB)
+        .constant("KEEP_AUDIO_DEFAULT", sync::AudioKeeping::default())
+        .constant("VISUAL_LINE_MAX", sync::VISUAL_LINE_MAX)
+        .constant("VISUAL_LINES_DEFAULT", sync::VisualLines::default())
 }
 
 /// Another Muxo runs with this data folder (D166): says so in a message and ends, without
