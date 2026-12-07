@@ -14,12 +14,6 @@ no-default-features = false
 unmaintained = "workspace"
 unsound = "workspace"
 yanked = "deny"
-ignore = [
-    # curve25519-dalek 5.0.0 (through russh): a bug in its AVX-512 backend only, which a build
-    # enables with --cfg curve25519_dalek_backend="avx512" or target features avx512ifma/avx512vl
-    # (target-cpu=native). Muxo builds with neither. Out again once russh moves on (D21 addendum).
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; Muxo does not build it (D21)" },
-]
 
 [licenses]
 # Muxo is GPL-3.0-or-later; every licence here is compatible with it (never GPL-2.0-only).
