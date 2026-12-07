@@ -299,6 +299,35 @@ fn io(path: &Path, e: &std::io::Error) -> AppError {
     AppError::Io(format!("{}: {e}.", path.display()))
 }
 
+/// Puts the written `partial` in the place of `reference`: the reference is renamed to
+/// `original` first. When the new file cannot take its place, the original is renamed back and
+/// `partial` goes; when even that fails, both stay and the message names them.
+fn swap_in(partial: &Path, reference: &Path, original: &Path) -> Result<(), AppError> {
+    fs::rename(reference, original).map_err(|e| {
+        remux::remove_partial(partial);
+        io(reference, &e)
+    })?;
+    if let Err(e) = fs::rename(partial, reference) {
+        return Err(match fs::rename(original, reference) {
+            Ok(()) => {
+                remux::remove_partial(partial);
+                AppError::Io(format!(
+                    "The new file could not take the place of {}: {e}. The original is unchanged.",
+                    reference.display()
+                ))
+            }
+            // Neither name could be fixed: both files stay, and the message names them.
+            Err(back) => AppError::Io(format!(
+                "The new file could not take the place of {} ({e}), and the original could not be put back ({back}). The original is {}, the new file {}.",
+                reference.display(),
+                original.display(),
+                partial.display()
+            )),
+        });
+    }
+    Ok(())
+}
+
 /// Writes the file into the partial file, checks it ([`check_written`]) and then names it: a free
 /// name in the output folder, or the reference's (the reference renamed to
 /// [`original_path`] first, then to the Recycle Bin). Any failure before the swap deletes the
@@ -384,28 +413,7 @@ pub fn merge(
         }
         MergeTarget::ReplaceSource => {
             let original = params.original();
-            fs::rename(reference, &original).map_err(|e| {
-                remux::remove_partial(&partial);
-                io(reference, &e)
-            })?;
-            if let Err(e) = fs::rename(&partial, reference) {
-                return Err(match fs::rename(&original, reference) {
-                    Ok(()) => {
-                        remux::remove_partial(&partial);
-                        AppError::Io(format!(
-                            "The new file could not take the place of {}: {e}. The original is unchanged.",
-                            reference.display()
-                        ))
-                    }
-                    // Neither name could be fixed: both files stay, and the message names them.
-                    Err(back) => AppError::Io(format!(
-                        "The new file could not take the place of {} ({e}), and the original could not be put back ({back}). The original is {}, the new file {}.",
-                        reference.display(),
-                        original.display(),
-                        partial.display()
-                    )),
-                });
-            }
+            swap_in(&partial, reference, &original)?;
             let kept_original = match trash(&original) {
                 Ok(()) => None,
                 Err(why) => {
@@ -1173,6 +1181,64 @@ mod tests {
         assert_eq!(fs::read(&reference).unwrap(), b"original");
         assert!(!params.original().exists());
         assert!(!params.partial().exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn swap_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("muxo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The new file cannot take the place of the reference (here: it is gone): the reference is
+    /// back under its name as it was, and nothing of the swap is left (ta09 B6).
+    #[test]
+    fn a_failed_swap_puts_the_reference_back_unchanged() {
+        let dir = swap_dir("merge-swap-fails");
+        let reference = dir.join("Film.mkv");
+        let original = original_path(&reference, "t2");
+        let partial = dir.join("Film.muxo-t2.partial.mkv");
+        fs::write(&reference, b"the user's film").unwrap();
+
+        let failed = swap_in(&partial, &reference, &original);
+        assert!(
+            matches!(&failed, Err(AppError::Io(m)) if m.ends_with("The original is unchanged.")),
+            "{failed:?}"
+        );
+        assert_eq!(fs::read(&reference).unwrap(), b"the user's film");
+        assert!(!original.exists());
+        assert!(!partial.exists());
+
+        // And the swap itself: the new file in the reference's place, the original beside it.
+        fs::write(&partial, b"new").unwrap();
+        swap_in(&partial, &reference, &original).unwrap();
+        assert_eq!(fs::read(&reference).unwrap(), b"new");
+        assert_eq!(fs::read(&original).unwrap(), b"the user's film");
+        assert!(!partial.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Muxo stopped after the swap, before the Recycle Bin: the new file and the original both
+    /// stay as they are; nothing is lost and the original stays visible (ta09 B6).
+    #[test]
+    fn a_stop_after_the_swap_leaves_both_files() {
+        let dir = swap_dir("merge-recover-after-swap");
+        let reference = dir.join("film.mkv");
+        let params = MergeParams {
+            request: MergeRequest {
+                reference: reference.to_string_lossy().into_owned(),
+                target: MergeTarget::ReplaceSource,
+                ..request()
+            },
+            output_dir: dir.to_string_lossy().into_owned(),
+            tag: "t3".to_owned(),
+        };
+        fs::write(&reference, b"new").unwrap();
+        fs::write(params.original(), b"original").unwrap();
+        recover_files(&params);
+        assert_eq!(fs::read(&reference).unwrap(), b"new");
+        assert_eq!(fs::read(params.original()).unwrap(), b"original");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
