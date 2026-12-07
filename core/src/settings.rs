@@ -510,6 +510,9 @@ fn checked_decoded_gb(gb: u32) -> u32 {
 #[derive(Debug, Default)]
 pub struct Settings {
     db: Option<Arc<Db>>,
+    /// Why the saved settings could not be read at start ([`Settings::unsaved`]): every change is
+    /// refused with it, so none seems saved that is lost on closing (DS B9).
+    unsaved: Option<String>,
     output_dir: Option<PathBuf>,
     tool_folders: ToolFolders,
     tmdb_limits: TmdbLimits,
@@ -559,6 +562,15 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The defaults, when the saved settings could not be read (`reason`): shown, but every change
+    /// is refused with the reason, as the file list warns in the same case (DS B9).
+    pub fn unsaved(reason: &AppError) -> Settings {
+        Settings {
+            unsaved: Some(reason.to_string()),
+            ..Settings::in_memory()
+        }
+    }
+
     /// Settings that are not saved (no database).
     pub fn in_memory() -> Settings {
         Settings {
@@ -632,6 +644,7 @@ impl Settings {
         let decoded_audio_gb = read::<u32>(&db, DECODED_AUDIO_GB)?.map(checked_decoded_gb);
         Ok(Settings {
             db: Some(db),
+            unsaved: None,
             output_dir,
             tool_folders,
             tmdb_limits,
@@ -1035,6 +1048,12 @@ impl Settings {
 
     /// Saves one setting; without a database only the memory changes.
     fn write(&self, key: &str, value: &impl Serialize) -> Result<(), AppError> {
+        if let Some(reason) = &self.unsaved {
+            return Err(AppError::InvalidState(format!(
+                "Settings are not saved: they could not be read when Muxo started ({reason}). \
+                 Restart Muxo."
+            )));
+        }
         let Some(db) = &self.db else {
             return Ok(());
         };

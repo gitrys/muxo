@@ -1029,3 +1029,27 @@ fn file_naming_starts_with_the_defaults_is_checked_and_survives_a_restart() {
         &FileNaming::default()
     );
 }
+
+/// Settings that could not be read at start refuse every change with the reason (DS B9): before,
+/// Muxo took the defaults in memory, and each change said it was saved and was lost on closing.
+#[test]
+fn unreadable_settings_refuse_changes_instead_of_losing_them() {
+    let dir = TempDir::new("settings-unreadable");
+    let db = open(&dir.0);
+    db.write(|t| {
+        t.execute("DROP TABLE settings", [])?;
+        t.execute("CREATE TABLE settings (other TEXT)", [])
+    })
+    .unwrap();
+    let error = Settings::load(Arc::clone(&db)).expect_err("a broken table cannot be read");
+
+    let mut settings = Settings::unsaved(&error);
+    let output = repo_root().join("out");
+    let refused = settings.set_output_dir(&output.to_string_lossy());
+    assert!(
+        matches!(&refused, Err(AppError::InvalidState(m))
+            if m.contains("not saved") && m.contains("Restart Muxo")),
+        "{refused:?}"
+    );
+    assert_eq!(settings.output_dir(), None);
+}

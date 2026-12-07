@@ -5494,7 +5494,7 @@ pub fn run() {
                     });
                     let settings = Settings::load(Arc::clone(&db)).unwrap_or_else(|e| {
                         log::error!("The settings could not be read: {e}");
-                        Settings::in_memory()
+                        Settings::unsaved(&e)
                     });
                     apply_log_level(&settings);
                     apply_tool_folders(&settings, &tools);
@@ -5568,6 +5568,7 @@ pub fn run() {
                 }
                 Err(e) => {
                     let library: SharedLibrary = Arc::new(Mutex::new(Library::unsaved(&e)));
+                    let settings = Settings::unsaved(&e);
                     let work = work_sender(handle, &library)?;
                     let sender = library_sender(handle, &library, &work)?;
                     (
@@ -5576,7 +5577,7 @@ pub fn run() {
                         sender,
                         work,
                         Vec::new(),
-                        Settings::in_memory(),
+                        settings,
                         Arc::new(Tmdb::new(Arc::new(tmdb::HttpTransport::default()), None)),
                     )
                 }

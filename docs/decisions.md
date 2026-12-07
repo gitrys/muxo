@@ -550,6 +550,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - Die Umgebungsvariablen `MUXO_*` bleiben für Entwicklung und Tests; ein gewählter Ordner geht ihnen vor.
   - Der Ausgabeordner bleibt in der Remux-Leiste (D27) und steht nicht zusätzlich in den Einstellungen.
   - Ob der Ordnerdialog unter Linux (Wayland) sauber öffnet, zeigt der Fenstertest; er ist derselbe wie beim Ausgabeordner.
+- **Nachtrag 2026-12-07 (Re-Audit, DS B9): Nicht lesbare Einstellungen lehnen Änderungen ab.** Scheiterte `Settings::load` beim Start, nahm Muxo still die Standardwerte im Speicher; jede Änderung meldete Erfolg und war nach dem Schließen weg. Jetzt `Settings::unsaved(reason)` (wie `Library::unsaved`): Standardwerte werden gezeigt, jede Änderung wird abgelehnt mit „Settings are not saved: they could not be read when Muxo started (…). Restart Muxo.“; die Anzeige bleibt beim alten Wert, weil die Setter erst schreiben und dann übernehmen. Gilt auch, wenn die Datenbank gar nicht geöffnet werden kann (dann warnt zusätzlich die Dateiliste). `Settings::in_memory()` bleibt für Tests. Auch das Speichern der Fensterlage beim Schließen scheitert dann; das steht im Log. Test: `unreadable_settings_refuse_changes_instead_of_losing_them` (`core/tests/settings.rs`, mit kaputter Tabelle `settings`).
 
 ## D31 – Ausschlüsse beim Einlesen (MVP 7b)
 
