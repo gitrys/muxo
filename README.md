@@ -132,7 +132,7 @@ The tests in `core/tests/` run against the small, synthetic MKV files in `tests/
 ## Project layout
 
 - `core/` (crate `muxo-core`): the application logic, without Tauri: data model, SQLite, jobs,
-  tools, rules and suggestions, platform differences (`core/src/platform.rs`).
+  tools, rules and suggestions, platform differences (`core/src/platform/`).
 - `src-tauri/` (crate `muxo`): the thin Tauri layer with commands and events.
 - `src/`: the React interface (TypeScript, Tailwind, Radix).
 - `docs/decisions.md`: architecture and technical decisions with their reasons (in German).
