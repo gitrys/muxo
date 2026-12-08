@@ -3,6 +3,7 @@ import {
   appear,
   appearSpans,
   glide,
+  isShown,
   motionRows,
   rowShifts,
   rowTops,
@@ -25,6 +26,10 @@ interface RowMotionProps {
  * comes after it. Reading where a row is on the screen includes a glide still running, so a quick
  * next change goes on from there instead of jumping. Scrolling or zooming between two changes
  * moves nothing: only the moment of a change is measured.
+ *
+ * A hidden area (the details stay mounted but hidden behind Online subtitles and Audio sync)
+ * measures every row at 0; showing it again is a change, so the rows would glide in from the top
+ * of the window. Nothing glides when the area is hidden before or after a change.
  */
 export class RowMotion extends Component<RowMotionProps> {
   private area: HTMLDivElement | null = null;
@@ -35,7 +40,7 @@ export class RowMotion extends Component<RowMotionProps> {
   }
 
   getSnapshotBeforeUpdate(): RowTops | null {
-    return this.active() && this.area ? rowTops(motionRows(this.area)) : null;
+    return this.active() && this.area && isShown(this.area) ? rowTops(motionRows(this.area)) : null;
   }
 
   componentDidUpdate(_props: RowMotionProps, _state: unknown, before: RowTops | null) {
@@ -43,6 +48,7 @@ export class RowMotion extends Component<RowMotionProps> {
     // Where the rows are now without the glides of the last change: the place they go to.
     for (const animation of this.running) animation.cancel();
     this.running = [];
+    if (!isShown(this.area)) return;
     const rows = motionRows(this.area);
     const { moved, added } = rowShifts(before, rowTops(rows));
     for (const [key, shift] of moved) {

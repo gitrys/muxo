@@ -123,6 +123,16 @@ export function motionRows(area: HTMLElement): Map<string, HTMLElement> {
   return rows;
 }
 
+/**
+ * Whether the animated area is on the page: a hidden ancestor (`display: none`) leaves it no box,
+ * and every row would measure 0. The area itself is `display: contents` and never has a box, so
+ * its parent is asked.
+ */
+export function isShown(area: HTMLElement): boolean {
+  const parent = area.parentElement;
+  return parent !== null && parent.getClientRects().length > 0;
+}
+
 /** Where each row is on the screen now, a running glide included. */
 export function rowTops(rows: ReadonlyMap<string, HTMLElement>): Map<string, number> {
   const tops = new Map<string, number>();

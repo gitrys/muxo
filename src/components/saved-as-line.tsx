@@ -3,6 +3,29 @@ import { ChevronDown, CircleAlert } from "lucide-react";
 import { commands, type LibraryFile_Serialize, type SavedAs } from "@/bindings";
 import { cn } from "@/lib/utils";
 
+/** How many answers `known` keeps; the oldest goes first. */
+const KNOWN_MAX = 500;
+/**
+ * The last answer for each file and state, so details shown anew (back from Subtitles or Settings)
+ * show the name at once. It is asked again all the same: a changed file name template has no part
+ * in the key, and its answer replaces the old one a moment later.
+ */
+const known = new Map<string, SavedAs>();
+
+function remember(key: string, savedAs: SavedAs) {
+  known.delete(key);
+  known.set(key, savedAs);
+  for (const oldest of known.keys()) {
+    if (known.size <= KNOWN_MAX) break;
+    known.delete(oldest);
+  }
+}
+
+/** Forgets the remembered answers; for tests. */
+export function forgetSavedAs() {
+  known.clear();
+}
+
 /**
  * The name a remux of `file` writes now, with why (D127): template, title source, " (2)" when the
  * name is taken. Asked again when the file's name, series, TMDB answers or remux change; after
@@ -10,7 +33,10 @@ import { cn } from "@/lib/utils";
  */
 export function SavedAsLine({ file }: { file: LibraryFile_Serialize }) {
   const key = JSON.stringify([file.path, file.name, file.series, file.tmdb, file.seriesTmdb, file.remuxed]);
-  const [answer, setAnswer] = useState<{ key: string; savedAs: SavedAs } | null>(null);
+  const [answer, setAnswer] = useState<{ key: string; savedAs: SavedAs } | null>(() => {
+    const savedAs = known.get(key);
+    return savedAs === undefined ? null : { key, savedAs };
+  });
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -22,6 +48,7 @@ export function SavedAsLine({ file }: { file: LibraryFile_Serialize }) {
       .then((result) => {
         if (!active) return;
         if (result.status === "ok") {
+          remember(key, result.data);
           setAnswer({ key, savedAs: result.data });
           setError(null);
         } else {
@@ -44,8 +71,20 @@ export function SavedAsLine({ file }: { file: LibraryFile_Serialize }) {
       </p>
     );
   }
-  // The last answer stays while a new one is asked, so the line does not jump.
-  if (answer === null) return null;
+  // The last answer stays while a new one is asked, so the line does not jump. Before the first
+  // one the line holds its place, so the tracks below do not move down when the name comes.
+  if (answer === null) {
+    return (
+      <p className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground" aria-busy>
+        <span className="shrink-0">Remux saves as</span>
+        <span className="truncate">…</span>
+        <span className="invisible inline-flex shrink-0 items-center gap-0.5 px-1" aria-hidden>
+          Why
+          <ChevronDown className="h-3 w-3" />
+        </span>
+      </p>
+    );
+  }
   const { savedAs } = answer;
   return (
     <div className="flex min-w-0 flex-col gap-1">
