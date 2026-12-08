@@ -70,6 +70,7 @@ function audio(id: number, language: string, codec: string, channels: number, is
     number: id + 1,
     external: null,
     frameDurationNs: null,
+    audioProfile: null,
   };
 }
 const GERMAN = audio(1, "de", "AC-3", 6, true);

@@ -535,6 +535,7 @@ mod tests {
             cues: None,
             cues_estimated: false,
             frame_duration_ns: None,
+            audio_profile: None,
             number: None,
             external: None,
         }

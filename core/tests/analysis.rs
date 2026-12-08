@@ -98,6 +98,32 @@ fn without_tags_and_index_ffprobe_counts() {
     assert_eq!(subtitle_cues(&tracks), vec![(None, false), (None, false)]);
 }
 
+#[test]
+fn ffprobe_gives_the_audio_profiles_without_changing_the_codec() {
+    // DTS, TrueHD, E-AC-3, FLAC, AAC, AC-3, AAC, AC-3, none of them Atmos or DTS:X (D178).
+    let file = fixture("edge/audio-codecs.mkv");
+    let audio = |tools: &AnalysisTools| {
+        analysis::analyze_file(tools, &file, None)
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .map(|t| (t.codec.clone(), t.audio_profile.clone(), t.format()))
+            .collect::<Vec<_>>()
+    };
+    let with = audio(&all_tools());
+    let of = |codec: &str| with.iter().find(|(c, _, _)| c == codec).unwrap().clone();
+    assert_eq!(of("DTS"), ("DTS".into(), Some("DTS".into()), "DTS".into()));
+    // ffprobe names no profile for an E-AC-3 without Atmos.
+    assert_eq!(of("E-AC-3"), ("E-AC-3".into(), None, "E-AC-3".into()));
+    assert_eq!(of("AAC").1.as_deref(), Some("LC"));
+    assert!(with.iter().all(|(codec, _, format)| codec == format));
+
+    // Without ffprobe nothing is read and the analysis still succeeds.
+    let without = audio(&without_ffprobe());
+    assert_eq!(without.len(), with.len());
+    assert!(without.iter().all(|(_, profile, _)| profile.is_none()));
+}
+
 fn pending_library(files: &[PathBuf]) -> Mutex<Library> {
     let library = Mutex::new(Library::in_memory());
     library::lock(&library).add_pending(files.to_vec());

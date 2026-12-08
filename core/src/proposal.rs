@@ -663,7 +663,9 @@ pub fn propose_with(
             proposal.codec = if info.track.kind == TrackKind::Subtitles {
                 rules.subtitle_duplicates.format_name(&info.track.codec)
             } else {
-                rules.naming.codec_label(info.track.kind, &info.track.codec)
+                rules
+                    .naming
+                    .codec_label(info.track.kind, &info.track.format())
             };
             proposal.channels = info.track.channels.map(|n| rules.naming.channels_label(n));
             proposal
@@ -884,7 +886,7 @@ impl<'a> Info<'a> {
             language: self.language_decision(),
             name: self.name_decision(),
             // Set with the rules by `propose_with`.
-            codec: self.track.codec.clone(),
+            codec: self.track.format(),
             channels: None,
             changes: TrackChanges::default(),
             movable: Movable::default(),
@@ -1042,7 +1044,7 @@ impl<'a> Info<'a> {
             language: self.language_decision(),
             name: self.name_decision(),
             // Set with the rules by `propose_with`.
-            codec: self.track.codec.clone(),
+            codec: self.track.format(),
             channels: None,
             changes: TrackChanges::default(),
             movable: Movable::default(),
@@ -1182,7 +1184,7 @@ fn name_by_rules(
                 _ => "",
             };
             // `{codec}` in the audio template: the audio list (D92).
-            let codec = naming.codec_label(TrackKind::Audio, &track.codec);
+            let codec = naming.codec_label(TrackKind::Audio, &track.format());
             let channels = track
                 .channels
                 .map(|n| naming.channels_label(n))
@@ -1433,6 +1435,7 @@ fn sample_track(
         cues: None,
         cues_estimated: false,
         frame_duration_ns: None,
+        audio_profile: None,
         number: None,
         external: None,
     }
@@ -1537,7 +1540,7 @@ fn describe_sample(
     ];
     parts.extend(language::of_track(track).map(|l| l.display_name()));
     if track.kind == TrackKind::Audio {
-        parts.push(track.codec.clone());
+        parts.push(track.format());
         parts.extend(track.channels.map(|n| format!("{n} ch")));
         if track.flags.commentary {
             parts.push("commentary flag".to_owned());
@@ -2137,7 +2140,7 @@ fn choose_defaults(
 
 /// Ranks audio tracks of one slot: channels first, lossless and object-based formats a bit higher.
 fn audio_score(track: &Track) -> u32 {
-    let codec = track.codec.to_lowercase();
+    let codec = track.format().to_lowercase();
     let mut score = track.channels.unwrap_or(0) * 10;
     if codec.contains("truehd") || codec.contains("atmos") {
         score += 50;
@@ -2179,6 +2182,7 @@ mod tests {
             cues: None,
             cues_estimated: false,
             frame_duration_ns: None,
+            audio_profile: None,
             number: None,
             external: None,
         }
@@ -3413,6 +3417,32 @@ mod tests {
             ("ALAC", Some("10 ch"))
         );
         assert_eq!(get(&p, 0).channels, None);
+    }
+
+    #[test]
+    fn e_ac_3_with_atmos_is_named_and_ranked_as_atmos() {
+        // mkvmerge says "E-AC-3" for both; only ffprobe's profile tells Atmos (D178).
+        let e_ac_3 = |id: u32, profile: Option<&str>| {
+            let mut t = audio(id, "en");
+            t.codec = "E-AC-3".to_owned();
+            t.channels = Some(6);
+            t.audio_profile = profile.map(str::to_owned);
+            t
+        };
+        let tracks = [
+            video(),
+            e_ac_3(1, None),
+            e_ac_3(2, Some("Dolby Digital Plus + Dolby Atmos")),
+        ];
+        let p = propose_default(&tracks);
+        // The default rules keep the best English track: Atmos beats the same channels without.
+        assert_eq!(kept_ids(&p), [0, 2]);
+        assert_eq!(get(&p, 2).codec, "EAC3 Atmos");
+        assert_eq!(get(&p, 1).codec, "EAC3");
+        assert_eq!(
+            get(&p, 2).name.value.as_deref(),
+            Some("English EAC3 Atmos 5.1")
+        );
     }
 
     #[test]

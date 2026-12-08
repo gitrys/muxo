@@ -379,6 +379,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Folgen:**
   - Fast jede Spur bekommt einen neuen Namen; die Spalte „Changes“ zeigt das.
   - Ob mkvmerge bei echten Dateien „DTS-HD Master Audio“ oder „TrueHD Atmos“ meldet, zeigen die synthetischen Testdateien nicht; die Formattabelle enthält diese Namen für den Fall. Sonst folgt eine Erkennung über ffprobe (`profile`).
+  - **Nachtrag (2026-12-08):** mkvmerge meldet „TrueHD Atmos“ selbst, E-AC-3 mit Atmos aber nur als „E-AC-3“. Die Erkennung über ffprobe ist mit D178 umgesetzt.
   - Vorlagen, Tabellen und die Video-Regel werden mit dem Regel-Editor (3d) einstellbar.
 - **Nachtrag 3d-3 (2026-11-22):** Vorlagen, Video-Regel, Kanal- und Codec-Namen sind auf der Seite „Track names“ einstellbar. Erlaubte Platzhalter je Spurart stehen in `rules::{VIDEO,AUDIO,SUBTITLE}_PLACEHOLDERS`; `RuleSet::checked` lehnt jeden anderen `{…}` ab, weil er sonst wörtlich in jedem Namen stünde (ein Tippfehler wie `{chanels}`). Leere Vorlagen bleiben erlaubt und bedeuten „kein Name“; eine Option „Namen aus der Datei behalten“ gibt es weiterhin nur für Video.
 
@@ -3091,3 +3092,16 @@ Anhören in der App: e2e-Eintrag.
 - **Nicht umgesetzt:** Selbst-Update. Vorher bräuchte es eine Signatur, die die Herkunft prüft; SHA-256 aus demselben Release prüft nur die Vollständigkeit.
 
 **Tests:** `core/src/app_update.rs` mit einem Test-Transport (Tag lesen, keine Version abgelehnt, nur höhere Version ist neuer, Adresse aus der Version, einmal am Tag und immer auf Knopfdruck, Fehler wird gemerkt und die gefundene Version bleibt); `platform` (nur `https://`); `core/tests/settings.rs` (Standard, Speichern und Laden); `use-app-update.test.tsx` (Notice nur, wenn die Suche jetzt lief und Neueres fand; Statuszeile); `about-settings.test.tsx` (Schalter, „Check now“, „Release page“, Fehler). Gegenprobe: Ohne die 24-Stunden-Grenze schlagen zwei Tests fehl. Browser öffnen und Hinweis beim Start prüft der e2e-Eintrag.
+
+## D178 – Atmos und DTS:X über das Profil von ffprobe (Meldung des Nutzers)
+
+**Kontext:** Eine WEB-DL-Spur E-AC-3 mit Atmos hieß in Muxo „English EAC3 5.1“ (alte App: „… Atmos“). mkvmerge meldet sie nur als „E-AC-3“; ffprobe nennt `profile: "Dolby Digital Plus + Dolby Atmos"`. Die in D24 angekündigte Erkennung fehlte.
+
+**Entscheidung:**
+- **Eigenes Feld:** `Track::audio_profile` hält das Profil der Audiospuren (`None`: nicht gefragt oder ohne Profil; ältere gespeicherte Ergebnisse lesen sich so, ohne Migration). `codec` bleibt mkvmerges Name, weil Remux, Quick-Edit, Audio-Merge und `edits.fits` ihn mit einem frischen `mkvmerge -J` vergleichen.
+- **Format:** `Track::format()` hängt „ Atmos“ an, wenn das Profil Atmos nennt und der Codec nicht („E-AC-3 Atmos“), bzw. „ / DTS:X“ („DTS-HD Master Audio / DTS:X“); sonst der Codec. Damit greifen die vorhandenen Einträge der Codec-Liste („EAC3 Atmos“, „DTS-HD MA + DTS:X“). Das Format nutzen das Label in der Spurtabelle, `{codec}` im Namen, die Begründung, die Rangfolge auf einem Platz (`audio_score`: Atmos +50 wie TrueHD Atmos) und die gesehenen Werte (D46).
+- **Abfrage:** Nur bei einer E-AC-3- oder DTS-Spur fragt die Analyse ffprobe nach `stream=index,codec_type,profile` (nur die Köpfe, rund 0,03 s je Datei); TrueHD Atmos meldet mkvmerge selbst. Ein Fehler wird geloggt, die Spur zeigt dann den mkvmerge-Codec wie vorher. Zuordnung über Index == Spur-ID wie beim Zählen der Untertitel.
+- **Bestand:** Bereits analysierte Dateien bekommen das Profil nur per „Re-analyse“ (vom Nutzer so gewählt); Änderungen bleiben dabei, weil `codec` gleich bleibt.
+- **Offen:** DTS:X ist nur mit einer angenommenen Antwort („DTS-HD MA + DTS:X“) getestet; eine echte Datei fehlt. Audio sync liest Spuren selbst mit mkvmerge und zeigt dort weiter „E-AC-3“.
+
+**Tests:** `ffprobe` (aufgezeichnete Antwort einer Atmos-Datei, Zuordnung nur bei Audiospuren, nur E-AC-3 und DTS fragen), `mkvmerge` (Format ohne doppeltes „Atmos“, DTS:X, ohne Profil; altes JSON ohne Feld), `proposal` (Label und Name „EAC3 Atmos“, Atmos vor gleicher EAC3), `core/tests/analysis.rs` (echtes ffprobe an `edge/audio-codecs.mkv`: Profile gelesen, Format unverändert; ohne ffprobe leer), `track-table-type-detail.test.ts` (Tooltip nennt Profil). Gegenprobe: Ohne `format()` im Label kommt „EAC3“ statt „EAC3 Atmos“. Echte Atmos-Dateien kann ffmpeg nicht erzeugen; das prüft der e2e-Eintrag.

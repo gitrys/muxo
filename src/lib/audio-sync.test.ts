@@ -64,6 +64,7 @@ function track(id: number, extra: Partial<Track_Serialize> = {}): Track_Serializ
     cues: null,
     cuesEstimated: false,
     frameDurationNs: null,
+    audioProfile: null,
     number: id + 1,
     external: null,
     ...extra,

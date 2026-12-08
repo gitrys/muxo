@@ -68,6 +68,7 @@ function subtitleTrack(id: number, fileName: string): Track_Serialize {
     number: null,
     external: { path: `C:\\Muxo\\copies\\${fileName}`, fileName, sourceId: 0, charset: null, missing: false },
     frameDurationNs: null,
+    audioProfile: null,
   };
 }
 function check(track: number, restoreBlocked: string | null = null): SubtitleCheck_Serialize {

@@ -75,6 +75,11 @@ pub struct Track {
     /// in results saved before D163.
     #[serde(default)]
     pub frame_duration_ns: Option<u32>,
+    /// Audio tracks: ffprobe's `profile` ("Dolby Digital Plus + Dolby Atmos"), which tells what
+    /// mkvmerge's codec name leaves out (D178); `None` when not asked or unknown. Missing in
+    /// results saved before D178.
+    #[serde(default)]
+    pub audio_profile: Option<String>,
 }
 
 impl Track {
@@ -82,6 +87,24 @@ impl Track {
     /// as the file's tracks and addressed as `0:<id>` by mkvmerge (ta_06 B9).
     pub fn is_own(&self) -> bool {
         self.external.is_none()
+    }
+
+    /// The format shown and named by the rules (D178): mkvmerge's codec, with Atmos or DTS:X added
+    /// when ffprobe's profile has it and the codec does not ("E-AC-3 Atmos"). `codec` itself stays
+    /// mkvmerge's name, which remux and Quick-Edit compare with a fresh `mkvmerge -J`.
+    pub fn format(&self) -> String {
+        let Some(profile) = self.audio_profile.as_deref() else {
+            return self.codec.clone();
+        };
+        let profile = profile.to_ascii_lowercase();
+        let codec = self.codec.to_ascii_lowercase();
+        if profile.contains("atmos") && !codec.contains("atmos") {
+            format!("{} Atmos", self.codec)
+        } else if profile.contains("dts:x") && !codec.contains("dts:x") {
+            format!("{} / DTS:X", self.codec)
+        } else {
+            self.codec.clone()
+        }
     }
 }
 
@@ -256,6 +279,7 @@ impl From<RawTrack> for Track {
             number: p.number,
             external: None,
             frame_duration_ns,
+            audio_profile: None,
             id: raw.id,
             kind,
             codec: raw.codec,
@@ -312,6 +336,38 @@ mod tests {
         let track: Track = serde_json::from_str(json).unwrap();
         assert_eq!((track.cues, track.cues_estimated), (None, false));
         assert_eq!(track.frame_duration_ns, None);
+        assert_eq!(track.audio_profile, None);
+    }
+
+    #[test]
+    fn the_format_adds_what_ffprobe_s_profile_tells() {
+        let with = |codec: &str, profile: Option<&str>| {
+            let mut track = raw("audio", None);
+            track.codec = codec.to_owned();
+            track.audio_profile = profile.map(str::to_owned);
+            track.format()
+        };
+        // mkvmerge -J reads both as "E-AC-3" (D178).
+        assert_eq!(
+            with("E-AC-3", Some("Dolby Digital Plus + Dolby Atmos")),
+            "E-AC-3 Atmos"
+        );
+        assert_eq!(with("E-AC-3", Some("Dolby Digital Plus")), "E-AC-3");
+        assert_eq!(with("E-AC-3", None), "E-AC-3");
+        // mkvmerge names TrueHD Atmos itself: no second "Atmos".
+        assert_eq!(
+            with("TrueHD Atmos", Some("Dolby TrueHD + Dolby Atmos")),
+            "TrueHD Atmos"
+        );
+        // As the default audio list names it ("DTS-HD Master Audio / DTS:X").
+        assert_eq!(
+            with("DTS-HD Master Audio", Some("DTS-HD MA + DTS:X")),
+            "DTS-HD Master Audio / DTS:X"
+        );
+        assert_eq!(
+            with("DTS-HD Master Audio", Some("DTS-HD MA")),
+            "DTS-HD Master Audio"
+        );
     }
 
     /// A track as `mkvmerge -J` writes it, with `default_duration` when given.

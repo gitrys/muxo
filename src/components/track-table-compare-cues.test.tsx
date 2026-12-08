@@ -23,6 +23,7 @@ function track(id: number, name: string, codec: string): Track_Serialize {
     number: id,
     external: null,
     frameDurationNs: null,
+    audioProfile: null,
   };
 }
 const unchanged = (value: boolean) => ({ value, reason: null, source: null, manual: false });

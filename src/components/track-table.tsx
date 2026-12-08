@@ -1103,11 +1103,15 @@ function SourceLink({
 }
 
 /**
- * The tooltip of the codec line: the codec (and mkvmerge's name if it differs), the frame rate
- * (D163) and the channels.
+ * The tooltip of the codec line: the codec (and mkvmerge's name if it differs, with ffprobe's
+ * profile that adds Atmos or DTS:X, D178), the frame rate (D163) and the channels.
  */
-function typeDetail(track: Track_Serialize, proposal: TrackProposal_Serialize): string {
-  const codec = proposal.codec === track.codec ? track.codec : `${proposal.codec} (${track.codec} in the file)`;
+export function typeDetail(track: Track_Serialize, proposal: TrackProposal_Serialize): string {
+  const profile = track.audioProfile ? `, profile "${track.audioProfile}"` : "";
+  const codec =
+    proposal.codec === track.codec && profile === ""
+      ? track.codec
+      : `${proposal.codec} (${track.codec} in the file${profile})`;
   const frameRate = formatFrameRate(track.frameDurationNs);
   const withRate = frameRate === null ? codec : `${codec}, ${frameRate}`;
   return track.channels == null ? withRate : `${withRate}, ${track.channels} channels`;

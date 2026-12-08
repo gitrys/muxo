@@ -45,7 +45,7 @@ pub fn default_workers() -> usize {
 }
 
 /// Analyses one file. A failing ffprobe only leaves the subtitle counts unknown (the table shows
-/// that); the tracks are still valid.
+/// that) and the audio profiles unread; the tracks are still valid.
 pub fn analyze_file(
     tools: &AnalysisTools,
     file: &Path,
@@ -61,6 +61,20 @@ pub fn analyze_file(
             Err(error @ AppError::Cancelled(_)) => return Err(error),
             // No log file yet; stderr shows it in development, the table shows "unknown".
             Err(error) => log::warn!("Counting subtitles of {} failed: {error}", file.display()),
+        }
+    }
+    // Atmos in E-AC-3 and DTS:X only show in ffprobe's profile (D178); without it the track
+    // shows mkvmerge's codec, as before.
+    if let Some(ffprobe) = &tools.ffprobe
+        && ffprobe::needs_profiles(&tracks)
+    {
+        match ffprobe::audio_profiles(ffprobe, file, cancel) {
+            Ok(profiles) => ffprobe::fill_audio_profiles(&mut tracks, &profiles),
+            Err(error @ AppError::Cancelled(_)) => return Err(error),
+            Err(error) => log::warn!(
+                "Reading the audio formats of {} failed: {error}",
+                file.display()
+            ),
         }
     }
     Ok(tracks)

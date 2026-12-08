@@ -77,6 +77,7 @@ function trackOf(spec: Spec): Track_Serialize {
     number: null,
     external: null,
     frameDurationNs: spec.frameNs ?? null,
+    audioProfile: null,
   };
 }
 

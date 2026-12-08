@@ -28,7 +28,7 @@ pub const MIGRATIONS: TableMigrations = TableMigrations {
 pub enum SeenKind {
     /// The channel count of an audio track, as text ("6").
     Channels,
-    /// mkvmerge's codec name.
+    /// The track's format: mkvmerge's codec name, with Atmos or DTS:X from ffprobe (D178).
     Codec,
 }
 
@@ -77,7 +77,7 @@ fn keys_of(tracks: &[Track]) -> BTreeSet<Key> {
         .filter(|t| t.is_own() && t.kind != TrackKind::Other)
     {
         let kind = track_kind_text(track.kind);
-        keys.insert((SeenKind::Codec, kind, track.codec.clone()));
+        keys.insert((SeenKind::Codec, kind, track.format()));
         if let (TrackKind::Audio, Some(channels)) = (track.kind, track.channels) {
             keys.insert((SeenKind::Channels, kind, channels.to_string()));
         }
@@ -195,6 +195,7 @@ mod tests {
             cues: None,
             cues_estimated: false,
             frame_duration_ns: None,
+            audio_profile: None,
             number: None,
             external: None,
         }

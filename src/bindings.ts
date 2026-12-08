@@ -3725,7 +3725,7 @@ export type Saved_Serialize = {
 export type SeenKind = 
 /**  The channel count of an audio track, as text ("6"). */
 "channels" | 
-/**  mkvmerge's codec name. */
+/**  The track's format: mkvmerge's codec name, with Atmos or DTS:X from ffprobe (D178). */
 "codec";
 
 /**  One value and the number of files it was seen in. */
@@ -5123,6 +5123,12 @@ export type Track_Deserialize = {
 	 *  in results saved before D163.
 	 */
 	frameDurationNs?: number | null,
+	/**
+	 *  Audio tracks: ffprobe's `profile` ("Dolby Digital Plus + Dolby Atmos"), which tells what
+	 *  mkvmerge's codec name leaves out (D178); `None` when not asked or unknown. Missing in
+	 *  results saved before D178.
+	 */
+	audioProfile?: string | null,
 };
 
 export type Track_Serialize = {
@@ -5160,6 +5166,12 @@ export type Track_Serialize = {
 	 *  in results saved before D163.
 	 */
 	frameDurationNs: number | null,
+	/**
+	 *  Audio tracks: ffprobe's `profile` ("Dolby Digital Plus + Dolby Atmos"), which tells what
+	 *  mkvmerge's codec name leaves out (D178); `None` when not asked or unknown. Missing in
+	 *  results saved before D178.
+	 */
+	audioProfile: string | null,
 };
 
 export type TrashFailure = {
