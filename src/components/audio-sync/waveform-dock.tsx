@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { Keyboard, LoaderCircle, Pause, Play } from "lucide-react";
+import { Keyboard, LoaderCircle, Pause, Play, RotateCcw, SlidersHorizontal } from "lucide-react";
 import {
   commands,
   type AudioSyncLook_Serialize,
@@ -31,6 +31,7 @@ import {
   MAX_HEIGHT_PERCENT,
   MIN_HEIGHT_PERCENT,
   covers,
+  DEFAULT_LOOK,
   ONSET_MAX_SPAN_MS,
   onsetMarks,
   onsetsLoad,
@@ -550,7 +551,6 @@ type Press = { pointer: number; x: number; atMs: number; marking: boolean };
 function Slider({
   name,
   nameClass,
-  grow,
   shown,
   title,
   ...input
@@ -559,8 +559,6 @@ function Slider({
   nameClass?: string;
   /** Explains the slider on hover. */
   title?: string;
-  /** Takes the room the row has left. */
-  grow?: boolean;
   shown?: ReactNode;
   min: number;
   max: number;
@@ -572,10 +570,7 @@ function Slider({
   onValue: (value: number) => void;
 }) {
   return (
-    <label
-      className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", grow && "min-w-48 flex-1 @min-[76rem]:min-w-0")}
-      title={title}
-    >
+    <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title={title}>
       <span className={nameClass}>{name}</span>
       <input
         type="range"
@@ -590,6 +585,145 @@ function Slider({
       />
       {shown !== undefined && <span className="w-10 tabular-nums">{shown}</span>}
     </label>
+  );
+}
+
+/**
+ * The look of the waves behind “View” (D176): height, shape, speech, the two opacities and how the
+ * other release is drawn. It stays open while they change; Esc, a click beside it or “View” closes
+ * it. The tab's keys keep working meanwhile (`data-keeps-keys`), so playing goes on.
+ */
+export function LookPopover({
+  kept,
+  onKeep,
+  off,
+  noSpeech,
+}: {
+  kept: AudioSyncLook_Serialize;
+  onKeep: (change: Partial<AudioSyncLook_Serialize>) => void;
+  /** Nothing to look at yet. */
+  off: boolean;
+  /** No subtitles tell where someone speaks. */
+  noSpeech: boolean;
+}) {
+  const reset = () =>
+    onKeep({
+      heightPercent: DEFAULT_LOOK.heightPercent,
+      referenceAlpha: DEFAULT_LOOK.referenceAlpha,
+      otherAlpha: DEFAULT_LOOK.otherAlpha,
+      shape: DEFAULT_LOOK.shape,
+      fill: DEFAULT_LOOK.fill,
+      speech: DEFAULT_LOOK.speech,
+    });
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" title="Height, shape and colors of the waves">
+          <SlidersHorizontal aria-hidden />
+          View
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        aria-label="Look of the waveforms"
+        data-keeps-keys=""
+        className="flex w-96 flex-col gap-2.5"
+      >
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Look of the waveforms
+          </span>
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={off} onClick={reset}>
+            <RotateCcw aria-hidden />
+            Reset look
+          </Button>
+        </div>
+        <Slider
+          name="Height"
+          nameClass="w-28"
+          label="Height of the waveforms"
+          className="min-w-0 flex-1 accent-primary"
+          min={MIN_HEIGHT_PERCENT}
+          max={MAX_HEIGHT_PERCENT}
+          step={10}
+          value={kept.heightPercent}
+          disabled={off}
+          shown={`${kept.heightPercent}%`}
+          onValue={(heightPercent) => onKeep({ heightPercent })}
+        />
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="w-28">Shape</span>
+          <SegmentedControl<Shape>
+            label="Shape of the waveforms"
+            value={kept.shape}
+            disabled={off}
+            options={[
+              { value: "envelope", label: "Envelope", title: "Loudness over 10 ms, the peaks faint behind it" },
+              { value: "peaks", label: "Peaks", title: "Lowest and highest sample of each column" },
+            ]}
+            onChange={(shape) => onKeep({ shape })}
+          />
+        </span>
+        <span
+          className="flex items-center gap-1.5 text-xs text-muted-foreground"
+          title={noSpeech ? "Choose subtitles under “Speech from” and measure to see where someone speaks" : undefined}
+        >
+          <span className="w-28">Speech</span>
+          <SegmentedControl<SpeechMode>
+            label="Speech in the waveforms"
+            value={kept.speech}
+            disabled={off || noSpeech}
+            options={[
+              { value: "gray", label: "Gray out", title: "The waves gray where someone speaks, with the subtitle lines" },
+              { value: "mark", label: "Mark", title: "Only the subtitle lines" },
+              { value: "off", label: "Off" },
+            ]}
+            onChange={(speech) => onKeep({ speech })}
+          />
+        </span>
+        <div className="h-px bg-border" />
+        <Slider
+          name="Reference"
+          nameClass="w-28 text-category-audio"
+          label="Opacity of the reference"
+          className="min-w-0 flex-1 accent-category-audio"
+          min={0}
+          max={100}
+          step={5}
+          value={kept.referenceAlpha}
+          disabled={off}
+          shown={kept.referenceAlpha}
+          onValue={(referenceAlpha) => onKeep({ referenceAlpha })}
+        />
+        <Slider
+          name="Other release"
+          nameClass="w-28 text-waveform-added"
+          label="Opacity of the other release"
+          className="min-w-0 flex-1 accent-waveform-added"
+          min={0}
+          max={100}
+          step={5}
+          value={kept.otherAlpha}
+          disabled={off}
+          shown={kept.otherAlpha}
+          onValue={(otherAlpha) => onKeep({ otherAlpha })}
+        />
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="w-28 text-waveform-added">Other drawn as</span>
+          <SegmentedControl<Fill>
+            label="Other release drawn as"
+            value={kept.fill}
+            disabled={off}
+            options={[
+              { value: "filled", label: "Filled" },
+              { value: "outline", label: "Outline", title: "Only its contour, so the reference shows through" },
+            ]}
+            onChange={(fill) => onKeep({ fill })}
+          />
+        </span>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -643,12 +777,6 @@ export function WaveformDock({
   // Kept for the next measurement and start by the tab (D148). The envelope and an outlined track
   // to add keep the two apart at close views (D143 addendum); speech by the subtitles (D144).
   const { heightPercent: percent, referenceAlpha, otherAlpha, shape, fill, speech } = kept;
-  const setPercent = (heightPercent: number) => onKeep({ heightPercent });
-  const setReferenceAlpha = (alpha: number) => onKeep({ referenceAlpha: alpha });
-  const setOtherAlpha = (alpha: number) => onKeep({ otherAlpha: alpha });
-  const setShape = (next: Shape) => onKeep({ shape: next });
-  const setFill = (next: Fill) => onKeep({ fill: next });
-  const setSpeech = (next: SpeechMode) => onKeep({ speech: next });
   const look = { percent, referenceAlpha, otherAlpha, shape, fill, speech };
   const noSpeech = lanes === null || lanes.speech.length === 0;
 
@@ -656,109 +784,26 @@ export function WaveformDock({
   const ready = lanes !== null && view !== null;
   const off = !ready;
 
-  // Two rows once there is room (D145): Height over Zoom, Position over Play, Loop and Hear (D146
-  // addendum 2), the two opacities, the two ways of drawing, then Speech and the offset alone;
-  // narrower, they wrap as one row.
+  // Position over the whole width under the waves, then one row with what aligning needs all the
+  // time: playing, hearing, the offset and Zoom (D176). The look of the waves sits behind “View”;
+  // narrower, the row wraps.
   const controls = (loading: boolean) => (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 @min-[76rem]:grid @min-[76rem]:grid-cols-[auto_minmax(6rem,1fr)_auto_auto_auto_auto] @min-[76rem]:gap-x-3">
-      <Slider
-        name="Height"
-        nameClass="w-11"
-        label="Height of the waveforms"
-        className="w-20 accent-primary"
-        min={MIN_HEIGHT_PERCENT}
-        max={MAX_HEIGHT_PERCENT}
-        step={10}
-        value={percent}
-        disabled={off}
-        shown={`${percent}%`}
-        onValue={setPercent}
-      />
-      <Slider
-        name="Position"
-        nameClass="w-12"
-        label="Place in the reference"
-        grow
-        className="min-w-0 flex-1 accent-primary"
+    <div className="flex flex-col gap-1.5">
+      <input
+        type="range"
+        aria-label="Place in the reference"
+        title="Place in the reference"
+        className="w-full accent-primary"
         min={0}
         max={ready ? Math.max(0, durationMs - view.spanMs) : 0}
         step={ready ? Math.max(1, Math.round(view.spanMs / 20)) : 1}
         value={ready ? view.fromMs : 0}
         disabled={!ready || view.spanMs >= durationMs}
-        onValue={(value) => ready && onView(clampView({ fromMs: value, spanMs: view.spanMs }, durationMs))}
-      />
-      <Slider
-        name="Reference"
-        nameClass="w-20 text-category-audio"
-        label="Opacity of the reference"
-        className="w-16 accent-category-audio"
-        min={0}
-        max={100}
-        step={5}
-        value={referenceAlpha}
-        disabled={off}
-        onValue={setReferenceAlpha}
-      />
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="w-20">Shape</span>
-        <SegmentedControl<Shape>
-          label="Shape of the waveforms"
-          value={shape}
-          disabled={off}
-          options={[
-            { value: "envelope", label: "Envelope", title: "Loudness over 10 ms, the peaks faint behind it" },
-            { value: "peaks", label: "Peaks", title: "Lowest and highest sample of each column" },
-          ]}
-          onChange={setShape}
-        />
-      </span>
-      <span
-        className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        title={noSpeech ? "Choose subtitles under “Speech from” and measure to see where someone speaks" : undefined}
-      >
-        <span className="w-12">Speech</span>
-        <SegmentedControl<SpeechMode>
-          label="Speech in the waveforms"
-          value={speech}
-          disabled={off || noSpeech}
-          options={[
-            { value: "gray", label: "Gray out", title: "The waves gray where someone speaks, with the subtitle lines" },
-            { value: "mark", label: "Mark", title: "Only the subtitle lines" },
-            { value: "off", label: "Off" },
-          ]}
-          onChange={setSpeech}
-        />
-      </span>
-      <span className="ml-auto flex items-center gap-1.5">
-        <span className="flex w-4 justify-center">
-          {loading && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" aria-label="Loading the waveforms" />}
-        </span>
-        {[-100, -10, -1].map((step) => (
-          <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
-        ))}
-        <span className="min-w-20 text-center text-sm font-semibold tabular-nums" aria-label="Offset of the other release">
-          {ready ? formatOffset(offsetMs) : "–"}
-        </span>
-        {[1, 10, 100].map((step) => (
-          <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
-        ))}
-      </span>
-      <Slider
-        name="Zoom"
-        nameClass="w-11"
-        label="Zoom"
-        className="w-20 accent-primary"
-        min={0}
-        max={ZOOM_STEPS}
-        step={1}
-        value={ready ? sliderFromSpan(view.spanMs, durationMs) : 0}
-        disabled={off}
-        shown={ready ? formatSpan(view.spanMs) : "–"}
-        onValue={(value) =>
-          ready && onView(centerOn(view.fromMs + view.spanMs / 2, spanFromSlider(value, durationMs), durationMs))
+        onChange={(event) =>
+          ready && onView(clampView({ fromMs: Number(event.target.value), spanMs: view.spanMs }, durationMs))
         }
       />
-      <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <Button
           size="sm"
           className="w-32"
@@ -838,51 +883,52 @@ export function WaveformDock({
             />
           </span>
         )}
-      </span>
-      <Slider
-        name="Other release"
-        nameClass="w-20 text-waveform-added"
-        label="Opacity of the other release"
-        className="w-16 accent-waveform-added"
-        min={0}
-        max={100}
-        step={5}
-        value={otherAlpha}
-        disabled={off}
-        onValue={setOtherAlpha}
-      />
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="w-20 text-waveform-added">Other release</span>
-        <SegmentedControl<Fill>
-          label="Other release drawn as"
-          value={fill}
-          disabled={off}
-          options={[
-            { value: "filled", label: "Filled" },
-            { value: "outline", label: "Outline", title: "Only its contour, so the reference shows through" },
-          ]}
-          onChange={setFill}
-        />
-      </span>
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-auto h-7 px-2 text-xs @min-[76rem]:col-start-6 @min-[76rem]:justify-self-end"
-            title="The keys of this tab"
-          >
-            <Keyboard aria-hidden />
-            Keys
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent side="top" align="end" className="flex w-[30rem] flex-col gap-2">
-          <KeyLines lines={AUDIO_SYNC_LINES} />
-          <p className="text-xs text-muted-foreground">
-            Not while typing in a field. Space and the arrows stay with a focused button, slider or switch.
-          </p>
-        </PopoverContent>
-      </Popover>
+        <span className="ml-auto flex items-center gap-1.5">
+          <span className="flex w-4 justify-center">
+            {loading && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" aria-label="Loading the waveforms" />}
+          </span>
+          {[-100, -10, -1].map((step) => (
+            <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
+          ))}
+          <span className="min-w-20 text-center text-sm font-semibold tabular-nums" aria-label="Offset of the other release">
+            {ready ? formatOffset(offsetMs) : "–"}
+          </span>
+          {[1, 10, 100].map((step) => (
+            <Nudge key={step} step={step} disabled={off || disabled} onClick={() => onOffset(offsetMs + step)} />
+          ))}
+        </span>
+        <span className="ml-auto flex items-center gap-2">
+          <Slider
+            name="Zoom"
+            label="Zoom"
+            className="w-20 accent-primary"
+            min={0}
+            max={ZOOM_STEPS}
+            step={1}
+            value={ready ? sliderFromSpan(view.spanMs, durationMs) : 0}
+            disabled={off}
+            shown={ready ? formatSpan(view.spanMs) : "–"}
+            onValue={(value) =>
+              ready && onView(centerOn(view.fromMs + view.spanMs / 2, spanFromSlider(value, durationMs), durationMs))
+            }
+          />
+          <LookPopover kept={kept} onKeep={onKeep} off={off} noSpeech={noSpeech} />
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" title="The keys of this tab">
+                <Keyboard aria-hidden />
+                Keys
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent side="top" align="end" className="flex w-[30rem] flex-col gap-2">
+              <KeyLines lines={AUDIO_SYNC_LINES} />
+              <p className="text-xs text-muted-foreground">
+                Not while typing in a field. Space and the arrows stay with a focused button, slider or switch.
+              </p>
+            </PopoverContent>
+          </Popover>
+        </span>
+      </div>
     </div>
   );
 

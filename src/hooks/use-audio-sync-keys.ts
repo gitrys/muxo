@@ -5,7 +5,7 @@ import type { AudioSyncAction } from "@/lib/shortcuts";
 /**
  * The keys of the Audio sync tab (D147), as in the user's two-mpv test script: Space, the arrows,
  * 1/2/3, L and ; : , . [ ]. Only while the tab is shown; text fields, dialogs, menus and focused
- * controls keep their keys (`audioSyncKeyAction`).
+ * controls keep their keys (`audioSyncKeyAction`), but not a panel marked `data-keeps-keys`.
  */
 export function useAudioSyncKeys(enabled: boolean, onKey: (action: AudioSyncAction) => void) {
   const act = useRef(onKey);
@@ -25,7 +25,9 @@ export function useAudioSyncKeys(enabled: boolean, onKey: (action: AudioSyncActi
               isContentEditable: element.isContentEditable,
               role: element.getAttribute("role"),
             };
-      const overlayOpen = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null;
+      // A panel marked `data-keeps-keys` (the look behind “View”, D176) leaves the keys to the tab.
+      const overlayOpen =
+        document.querySelector('[role="dialog"]:not([data-keeps-keys]), [role="alertdialog"], [role="menu"]') !== null;
       const action = audioSyncKeyAction(event, target, overlayOpen);
       if (action === null) return;
       // Space and the arrows would scroll the page too.

@@ -3066,3 +3066,14 @@ Anhören in der App: e2e-Eintrag.
 - **Schmales Fenster:** Ist der Tab schmaler als 64 rem, stehen die Einstellungen unter den Wellen, alles scrollt zusammen, die Trennlinien sind aus.
 
 **Tests:** `core/tests/settings.rs` (Speichern und Laden der neuen Werte, Grenzen, ein alter Wert ohne sie bekommt die Standardwerte). Komponententests in `audio-sync-tab.test.tsx`: Files und Diagramm einklappen, speichern, „Reset layout“; Files bleibt offen ohne zweite Datei; die gespeicherten Größen gelten, Ziehen und Doppelklick speichern, die Linien nehmen keinen Fokus. Gegenprobe: Ohne die Regel „offen, solange eine Datei fehlt“ schlägt der Test fehl. Zeichnen der Wellen in wechselnder Höhe, Lage und Wayland prüft der e2e-Eintrag.
+
+## D176 – Audio Sync: Aussehen der Wellen hinter „View“ (Wunsch des Nutzers)
+
+**Kontext:** Die Wellen-Leiste hatte 15 Bedienelemente in drei Zeilen (D143, D145, D146, D148). Was die Wellen aussehen lässt (Höhe, Form, Sprache, die zwei Deckkräfte, gefüllt/Umriss), stand zwischen dem, was man beim Abgleichen ständig braucht. Der Nutzer wollte das Aussehen hinter einem Knopf, dessen Fenster beim Einstellen offen bleibt; was man oft wechselt, bleibt draußen (Mockup „Wellen-Leiste mit View-Knopf“ auf der Leinwand „Audio sync – Layout-Varianten“).
+
+**Entscheidung:**
+- **Unter den Wellen** steht „Position“ als Regler über die ganze Breite, darunter eine Zeile: Play, Loop, Hear, Ears, Other track, die Knöpfe ±1/10/100 mit dem Versatz, Zoom, „View“ und „Keys“. Ist der Platz knapp, bricht die Zeile um; das Grid ab 76 rem (D145) entfällt.
+- **Hinter „View“** (Radix-Popover, öffnet nach oben, rechtsbündig): Height, Shape, Speech; die Deckkraft der Referenz und der anderen Fassung; „Other release“ gefüllt oder als Umriss; „Reset look“ setzt nur diese sechs Werte auf den Standard (Hear, Ears und das Layout bleiben). Das Fenster bleibt offen, solange darin etwas geändert wird, und schließt mit Esc, einem Klick daneben oder „View“. Gespeichert wird wie bisher in `AudioSyncLook` (D148), ohne neue Felder.
+- **Tasten bei offenem „View“:** Die Tasten des Tabs (D147) gehen weiter, damit man beim Einstellen abspielen und pausieren kann. Das Fenster trägt `data-keeps-keys`, und `use-audio-sync-keys.ts` zählt ein so markiertes `role="dialog"` nicht als offenes Fenster. Ein fokussierter Regler oder Schalter im Fenster behält Leertaste und Pfeile wie überall (`usesKeys`). „Keys“, andere Dialoge und Menüs sperren die Tasten wie bisher; Zurück per Maus bleibt bei offenem Fenster gesperrt.
+
+**Tests:** `waveform-dock.test.tsx`: Das Fenster bleibt nach Height, „Peaks“ und „Outline“ offen, alle drei werden gespeichert, Esc schließt es; „Reset look“ setzt genau die sechs Werte. `useAudioSyncKeys`: Leertaste spielt bei offenem „View“, nicht bei einem anderen Dialog. Gegenprobe: Ohne `:not([data-keeps-keys])` schlägt der Leertasten-Test fehl. Lage über den Wellen und Umbruch prüft der e2e-Eintrag.
