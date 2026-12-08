@@ -677,13 +677,13 @@ pub fn extract_tree(
                     .map_err(|e| tool_install::io_error(&target, e))?;
             }
             tar::EntryType::Symlink if platform::SYMLINKS => {
-                let link = entry
+                let points_to = entry
                     .link_name()
                     .map_err(unreadable)?
                     .ok_or_else(|| refused(&path, "a link without a target"))?;
-                check_link(&relative, &link).map_err(|reason| refused(&path, &reason))?;
+                check_link(&relative, &points_to).map_err(|reason| refused(&path, &reason))?;
                 parent_ready(&target)?;
-                platform::make_symlink(&link, &target)
+                platform::make_symlink(&points_to, &target)
                     .map_err(|e| tool_install::io_error(&target, e))?;
             }
             other => {

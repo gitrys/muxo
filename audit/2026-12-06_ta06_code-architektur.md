@@ -166,6 +166,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** Ein künftiger Aufrufer liest die Namen wie bei std (`link` = neuer Link) und vertauscht die Argumente → unter Windows nicht prüfbar (`SYMLINKS` false) → unter Linux entstünde der Link am falschen Ort.
 - **Gegenprüfung:** **abgeschwächt** (P4 bleibt): Der Doc-Kommentar nennt die Bedeutung, das Risiko besteht nur beim Lesen der Signatur allein.
 - **Vorschlag:** Parameter in `(points_to, at)` umbenennen. Aufwand: sehr klein.
+- **Erledigt 2026-12-08:** `make_symlink(points_to, at)` in `core/src/platform/mod.rs`, der Doc-Kommentar nennt die std-Namen; am Aufrufer heißt die Variable `points_to`.
 
 ## Seit dem letzten Audit behoben
 

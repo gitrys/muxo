@@ -278,16 +278,16 @@ pub const NULL_DEVICE: &str = if cfg!(windows) { "nul" } else { "/dev/null" };
 /// they need rights a user often lacks, and no tool Muxo installs there needs them.
 pub const SYMLINKS: bool = cfg!(unix);
 
-/// Creates the symbolic link `target` pointing to `link`. Fails with `Unsupported` where
-/// [`SYMLINKS`] is false.
-pub fn make_symlink(link: &Path, target: &Path) -> std::io::Result<()> {
+/// Creates a symbolic link at `at` that points to `points_to` (std calls them `original` and
+/// `link`). Fails with `Unsupported` where [`SYMLINKS`] is false.
+pub fn make_symlink(points_to: &Path, at: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(link, target)
+        std::os::unix::fs::symlink(points_to, at)
     }
     #[cfg(not(unix))]
     {
-        let _ = (link, target);
+        let _ = (points_to, at);
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "Muxo creates no links on this system",
