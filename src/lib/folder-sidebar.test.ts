@@ -81,6 +81,20 @@ describe("names and labels", () => {
     });
   });
 
+  it("never ends the head with a space, which the browser would drop", () => {
+    // Showed as "EnglishEAC3 Atmos 5.1" in the track table.
+    expect(splitForMiddleTruncation("English EAC3 Atmos 5.1", 14)).toEqual({
+      head: "English",
+      tail: " EAC3 Atmos 5.1",
+    });
+    expect(splitForMiddleTruncation("Full German   (SRT) forced", 14)).toEqual({
+      head: "Full German",
+      tail: "   (SRT) forced",
+    });
+    // A head of spaces only is no head.
+    expect(splitForMiddleTruncation("   EAC3 Atmos 5.1", 14)).toEqual({ head: "", tail: "   EAC3 Atmos 5.1" });
+  });
+
   it("formats sizes", () => {
     expect(formatSize(null)).toBe("");
     expect(formatSize(0)).toBe("");

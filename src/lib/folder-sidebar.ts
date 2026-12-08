@@ -104,10 +104,15 @@ export function extensionLabel(name: string): string {
 /** Characters kept at the end of a long name, so "….de.forced.srt" stays readable. */
 export const NAME_TAIL = 16;
 
-/** A long name split so the head can shrink with an ellipsis while the tail stays whole. */
+/**
+ * A long name split so the head can shrink with an ellipsis while the tail stays whole. Spaces at
+ * the cut go to the tail: the head is its own `nowrap` box, whose spaces at the end the browser
+ * drops ("English" + "EAC3 …" showed as "EnglishEAC3"), while the tail keeps them (`whitespace-pre`).
+ */
 export function splitForMiddleTruncation(name: string, tail = NAME_TAIL): { head: string; tail: string } {
   if (name.length <= tail) return { head: "", tail: name };
-  return { head: name.slice(0, name.length - tail), tail: name.slice(name.length - tail) };
+  const head = name.slice(0, name.length - tail).trimEnd();
+  return { head, tail: name.slice(head.length) };
 }
 
 /** "1.4 GB", "820 KB", "12 B"; nothing for an unknown size. */
