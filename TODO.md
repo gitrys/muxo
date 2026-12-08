@@ -83,7 +83,6 @@
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - Gestrichen 2026-12-08 (Entscheidung des Nutzers): eigene mpv-Steuerleiste im Editor; mpvs eigene Leiste (Plan 20, D109-Nachtrag) bleibt
 - [x] Erstes Release 0.1.0 für Windows (portables ZIP), `CHANGELOG.md` und Ablauf in `docs/releasing.md`
-- [ ] Changelog ab 0.2.0 aus den Commit-Nachrichten erzeugen (`git-cliff`), nicht von Hand pflegen
 - [x] Audio Sync (Wunsch des Nutzers, D141, D142, D143): zweite Tonspur messen, ausrichten und einmuxen
   - [x] Plan 1: Backend (Messen mit Tempo-Erkennung, Schreiben als neue Datei oder Ersatz, Jobs, Commands)
   - [x] Plan 2: Tab „Audio Sync“, Grundform (Dateien und Spuren wählen, Messen, Ergebnis, Versatz-Feld, Sprache/Name/Standard, Ziel, Schreiben)
