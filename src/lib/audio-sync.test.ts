@@ -31,6 +31,9 @@ import {
   speechOptions,
   speechSources,
   speechSummary,
+  speedOf,
+  stretchable,
+  stretchSummary,
   stretchOf,
   targetText,
   trackOptions,
@@ -221,24 +224,65 @@ describe("resultSummary", () => {
       detail: "2 of 3 windows agree",
       adopt: true,
     });
-    expect(writeWarning(result())).toBeNull();
+    expect(writeWarning(result(), true)).toBeNull();
   });
 
-  it("warns about another speed with the frame rates, and does not take its offset", () => {
-    const pal = resultSummary(result({ verdict: "tempo", ratio: 1.0427, frameRates: [25, 23.976023976] }));
+  it("takes the offset of another speed while the track is stretched (D174)", () => {
+    const tempo = result({ verdict: "tempo", offsetMs: 834, ratio: 1.0427, frameRates: [25, 23.976023976] });
+    const pal = resultSummary(tempo, true);
+    expect(pal).toMatchObject({ tone: "success", title: "Runs at another speed (25 → 23.976 fps): stretched, +0.834 s", adopt: true });
+    expect(pal.detail).not.toContain("later version");
+    expect(writeWarning(tempo, true)).toBeNull();
+    // Stretched by default.
+    expect(resultSummary(tempo).adopt).toBe(true);
+  });
+
+  it("warns about another speed moved alone, and does not take its offset", () => {
+    const tempo = result({ verdict: "tempo", ratio: 1.0427, frameRates: [25, 23.976023976] });
+    const pal = resultSummary(tempo, false);
     expect(pal.tone).toBe("warning");
     expect(pal.title).toBe("Runs at another speed (25 → 23.976 fps)");
     expect(pal.adopt).toBe(false);
-    expect(resultSummary(result({ verdict: "tempo", ratio: 1.01, frameRates: null })).title).toBe(
+    expect(resultSummary(result({ verdict: "tempo", ratio: 1.01, frameRates: null }), false).title).toBe(
       "Runs at another speed (×1.0100)",
     );
-    expect(writeWarning(result({ verdict: "tempo" }))).not.toBeNull();
+    expect(writeWarning(tempo, false)).not.toBeNull();
+  });
+
+  it("does not stretch by a factor out of range", () => {
+    const far = result({ verdict: "tempo", ratio: 1.5, frameRates: null });
+    expect(stretchable(far)).toBe(false);
+    expect(resultSummary(far, true)).toMatchObject({ tone: "warning", adopt: false });
+    expect(writeWarning(far, true)).not.toBeNull();
+    expect(speedOf(far, true, "resample", "flac")).toBeNull();
   });
 
   it("calls an unsure measurement no offset to go by", () => {
     const unsure = resultSummary(result({ verdict: "unsure" }));
     expect(unsure).toMatchObject({ tone: "warning", title: "No reliable offset", adopt: false });
     expect(unsure.detail).toContain("differ in cut");
+  });
+});
+
+describe("stretching (D174)", () => {
+  const tempo = result({ verdict: "tempo", offsetMs: 834, ratio: 1.0427, frameRates: [25, 23.976023976] });
+
+  it("asks for the measured factor with the pitch and format chosen", () => {
+    expect(speedOf(tempo, true, "keepPitch", "opus")).toEqual({ ratio: 1.0427, pitch: "keepPitch", format: "opus" });
+  });
+
+  it("asks for none when not stretched or for a constant offset", () => {
+    expect(speedOf(tempo, false, "resample", "flac")).toBeNull();
+    expect(speedOf(result(), true, "resample", "flac")).toBeNull();
+    expect(speedOf(null, true, "resample", "flac")).toBeNull();
+  });
+
+  it("names the stretch in the line above the waves", () => {
+    const speed = { ratio: 1.0427, pitch: "resample" as const, format: "flac" as const };
+    expect(stretchSummary(tempo, speed)).toBe("stretched 25 → 23.976 fps, Resample, FLAC");
+    expect(
+      newTrackSummary({ offsetMs: 834, language: "de", name: "", target: "newFile", folder: { kind: "outputFolder" }, stretch: stretchSummary(tempo, speed) }),
+    ).toBe("+0.834 s · stretched 25 → 23.976 fps, Resample, FLAC · de · own name · new file in the output folder");
   });
 });
 

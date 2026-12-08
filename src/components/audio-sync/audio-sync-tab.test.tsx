@@ -639,3 +639,94 @@ describe("AudioSyncTab: track choice for all episodes and per episode (D152)", (
     expect(shownOption(rowTrack("S01E01", "reference", BD(1)))).toBe(`As for all: ${GERMAN_LABEL}`);
   });
 });
+
+/** Another speed (PAL 25 → 23.976 fps) found by all of `of` windows, all on its sloped line (D174). */
+function tempoAligned(id: number, offsetMs: number, of = 30): Job_Serialize {
+  const result: AlignResult_Serialize = {
+    verdict: "tempo",
+    offsetMs,
+    ratio: 1.0427,
+    frameRates: [25, 23.976023976],
+    points: Array.from({ length: of }, (_, i) => ({ atMs: i * 10_000, offsetMs: offsetMs + i * 427, confidence: 2, used: true })),
+    referenceMs: 1_000_000,
+    otherMs: 959_000,
+    speech: [],
+  };
+  return job(id, "succeeded", { outcome: { kind: "audioAligned", result } });
+}
+
+describe("AudioSyncTab: stretching a track at another speed (D174)", () => {
+  /** S01E01 runs at another speed, S01E02 and S01E03 have a constant offset. */
+  async function palSeason() {
+    const tab = await season();
+    await userEvent.click(measureAll());
+    await waitFor(() => expect(commands.startAudioAlign).toHaveBeenCalledTimes(3));
+    tab.setJobs([tempoAligned(101, 834), aligned(102, -480, 29), aligned(103, 900, 30)]);
+    return tab;
+  }
+  const stretch = () => screen.getByRole<HTMLInputElement>("checkbox", { name: "Stretch 25 → 23.976 fps" });
+  const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Offset in milliseconds" });
+
+  it("stretches by default: the offset is taken and “Add track” asks for Resample and FLAC", async () => {
+    await palSeason();
+    fireEvent.doubleClick(row("S01E01").getByText("S01E01"));
+    expect(stretch().checked).toBe(true);
+    expect(field().value).toBe("834");
+    expect(screen.queryByText(/drift apart/)).toBeNull();
+    await userEvent.click(button("Add track"));
+    await waitFor(() => expect(commands.startAudioMerge).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(commands.startAudioMerge).mock.lastCall?.[0]).toMatchObject({
+      reference: BD(1),
+      offsetMs: 834,
+      speed: { ratio: 1.0427, pitch: "resample", format: "flac" },
+    });
+  });
+
+  it("sends the pitch and format chosen", async () => {
+    await palSeason();
+    fireEvent.doubleClick(row("S01E01").getByText("S01E01"));
+    await userEvent.click(screen.getByRole("radio", { name: "Keep pitch" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Format of a stretched track" }), "opus");
+    await userEvent.click(button("Add track"));
+    await waitFor(() => expect(commands.startAudioMerge).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(commands.startAudioMerge).mock.lastCall?.[0]).toMatchObject({
+      speed: { ratio: 1.0427, pitch: "keepPitch", format: "opus" },
+    });
+  });
+
+  it("only moves the track once stretching is off, and warns", async () => {
+    await palSeason();
+    fireEvent.doubleClick(row("S01E01").getByText("S01E01"));
+    await userEvent.click(stretch());
+    expect(screen.getByText(/drift apart/)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Keep pitch" })).toBeNull();
+    // The offset of the stretched track no longer fills the field.
+    expect(field().value).toBe("0");
+    await userEvent.type(field(), "{backspace}700");
+    await userEvent.click(button("Add track"));
+    await waitFor(() => expect(commands.startAudioMerge).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(commands.startAudioMerge).mock.lastCall?.[0]).toMatchObject({ offsetMs: 700, speed: null });
+  });
+
+  it("shows no speed for a constant offset and asks for no stretch", async () => {
+    await palSeason();
+    fireEvent.doubleClick(row("S01E02").getByText("S01E02"));
+    expect(screen.queryByRole("checkbox", { name: /^Stretch/ })).toBeNull();
+    await userEvent.click(button("Add track"));
+    await waitFor(() => expect(commands.startAudioMerge).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(commands.startAudioMerge).mock.lastCall?.[0]).toMatchObject({ offsetMs: -480, speed: null });
+  });
+
+  it("ticks a sure episode at another speed and writes each with its own stretch", async () => {
+    await palSeason();
+    expect(tick("S01E01").checked).toBe(true);
+    await userEvent.click(screen.getByRole("radio", { name: "Keep pitch" }));
+    await userEvent.click(button("Add tracks to 3 files"));
+    await waitFor(() => expect(commands.startAudioMerge).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(commands.startAudioMerge).mock.calls.map(([r]) => [r.reference, r.offsetMs, r.speed])).toEqual([
+      [BD(1), 834, { ratio: 1.0427, pitch: "keepPitch", format: "flac" }],
+      [BD(2), -480, null],
+      [BD(3), 900, null],
+    ]);
+  });
+});

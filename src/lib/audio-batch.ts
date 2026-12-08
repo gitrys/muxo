@@ -9,7 +9,10 @@ import type {
   Job_Serialize,
   MergeTarget,
   NewFileFolder,
+  PitchMode,
+  SpeedChange_Deserialize,
   SpeechSource,
+  StretchFormat,
   Track_Serialize,
 } from "@/bindings";
 import {
@@ -24,13 +27,16 @@ import {
   speechFor,
   speechOptions,
   speechSources,
+  speedOf,
+  speedWords,
+  stretchable,
   writeBlocker,
   type JobPhase,
   type Slot,
   type SpeechChoice,
   type SpeechOption,
 } from "@/lib/audio-sync";
-import type { Marking, View } from "@/lib/audio-view";
+import { fitLine, type Marking, type View } from "@/lib/audio-view";
 import { languageLabel } from "@/lib/language-dialog";
 
 /** What the single view keeps for one pair: as typed, chosen and started there. */
@@ -57,6 +63,8 @@ export type PairState = {
   markingState: (Marking & { seq: number }) | null;
   /** Ticked for "Add tracks to N files" (D151); `null`: as the measurement suggests. */
   checked: boolean | null;
+  /** A track at another speed is added only moved, not stretched (D174). */
+  stretchOff: boolean;
 };
 
 export const FRESH_STATE: PairState = {
@@ -73,6 +81,7 @@ export const FRESH_STATE: PairState = {
   speechChoice: { reference: null, other: null },
   markingState: null,
   checked: null,
+  stretchOff: false,
 };
 
 /** A row of the list. `id` stays while files are added or chosen, so its state stays with it. */
@@ -314,9 +323,20 @@ export type Shared = {
   referenceKind: string | null;
   otherKind: string | null;
   addKind: string | null;
+  /** How a track at another speed is stretched and encoded (D174), in the list and every episode. */
+  pitch: PitchMode;
+  format: StretchFormat;
 };
 
-export const NOTHING_SHARED: Shared = { language: "", name: "", referenceKind: null, otherKind: null, addKind: null };
+export const NOTHING_SHARED: Shared = {
+  language: "",
+  name: "",
+  referenceKind: null,
+  otherKind: null,
+  addKind: null,
+  pitch: "resample",
+  format: "flac",
+};
 
 /** What follows from a pair's state, the tracks of its files and the jobs: the same for its row and the single view. */
 export type PairFacts = {
@@ -339,8 +359,12 @@ export type PairFacts = {
   anyAlignJob: Job_Serialize | undefined;
   alignPhase: JobPhase | null;
   result: AlignResult_Serialize | null;
-  /** The measured offset when it can be taken over as it is. */
+  /** The measured offset when it can be taken over as it is (with another speed: while stretched). */
   measured: number | null;
+  /** A track at another speed is stretched when added (D174); does not count for a constant offset. */
+  stretching: boolean;
+  /** The stretch "Add track" asks for; `null` for a constant offset or when not stretched. */
+  speed: SpeedChange_Deserialize | null;
   offsetShown: string;
   offsetMs: number | null;
   mergeJob: Job_Serialize | undefined;
@@ -393,7 +417,8 @@ export function factsOf(
   const alignJob = current ? anyAlignJob : undefined;
   const alignPhase = current ? jobPhase(alignJob, "Measuring") : null;
   const result = alignResultOf(alignJob);
-  const measured = result !== null && resultSummary(result).adopt ? result.offsetMs : null;
+  const stretching = !s.stretchOff;
+  const measured = result !== null && resultSummary(result, stretching).adopt ? result.offsetMs : null;
   const offsetShown = !s.offset.edited && measured !== null ? String(measured) : s.offset.text;
   const mergeJob = jobOf(s.merge?.id ?? null);
   const otherKey = pair.other !== null && addTrack !== null ? JSON.stringify([pair.other, addTrack]) : "";
@@ -418,6 +443,8 @@ export function factsOf(
     alignPhase,
     result,
     measured,
+    stretching,
+    speed: speedOf(result, stretching, shared.pitch, shared.format),
     offsetShown,
     offsetMs: parseOffset(offsetShown),
     offsetChosen: s.offset.edited || measured !== null,
@@ -479,8 +506,26 @@ export function confidenceOf(result: AlignResult_Serialize): Confidence {
         detail: `${agree}, within ±${spread} ms`,
       };
     }
-    case "tempo":
-      return { tone: "warning", label: "Other speed", share, detail: `${agree}; the tracks run at different speeds` };
+    case "tempo": {
+      // Sure only with the frame rates known: a factor without them may be a measuring error (D174).
+      const rates = result.frameRates?.[0] != null && result.frameRates[1] != null;
+      if (!stretchable(result) || !rates) {
+        return { tone: "warning", label: "Other speed", share, detail: `${agree}; the tracks run at different speeds` };
+      }
+      const line = fitLine(used);
+      const spread =
+        line === null
+          ? 0
+          : Math.round(used.reduce((most, p) => Math.max(most, Math.abs(p.offsetMs - (line.atZeroMs + line.slope * p.atMs))), 0));
+      const sure = share >= SURE_SHARE && spread <= SURE_SPREAD_MS;
+      const words = speedWords(result) ?? "";
+      return {
+        tone: sure ? "success" : "warning",
+        label: `${Math.round(share * 100)} % · ${words.replace(" fps", "")}`,
+        share,
+        detail: `${agree}, within ±${spread} ms of the line; runs at another speed (${words})`,
+      };
+    }
     case "unsure":
       return { tone: "warning", label: "No reliable offset", share: null, detail: agree };
   }

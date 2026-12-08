@@ -7,11 +7,14 @@ import {
   type Job_Serialize,
   type MergeTarget,
   type NewFileFolder,
+  type PitchMode,
   type SoundReady,
+  type SpeedChange_Deserialize,
   type SpeechLane,
   type SpeechSide,
   type SpeechSource,
   type Stretch,
+  type StretchFormat,
   type Track_Serialize,
 } from "@/bindings";
 import { fileName } from "@/components/season-subtitles-dialog";
@@ -250,12 +253,40 @@ function fps(rate: number | null): string | null {
   return rate === null ? null : String(Number(rate.toFixed(3)));
 }
 
+/** How far Muxo stretches a track (D174, `RATIO_RANGE` in `audio_merge.rs`). */
+const RATIO_LOW = 0.8;
+const RATIO_HIGH = 1.25;
+
+/** The speed change of a measurement in words: "25 → 23.976 fps", else the factor "×1.0427"; `null` without one. */
+export function speedWords(result: AlignResult_Serialize): string | null {
+  const [other, reference] = result.frameRates ?? [null, null];
+  if (fps(other) !== null && fps(reference) !== null) return `${fps(other)} → ${fps(reference)} fps`;
+  return result.ratio === null ? null : `×${result.ratio.toFixed(4)}`;
+}
+
+/** A measurement of another speed whose track Muxo can stretch (D174): a factor in its range, not 1. */
+export function stretchable(result: AlignResult_Serialize | null): boolean {
+  const ratio = result?.ratio ?? null;
+  return (
+    result?.verdict === "tempo" &&
+    ratio !== null &&
+    Number.isFinite(ratio) &&
+    ratio >= RATIO_LOW &&
+    ratio <= RATIO_HIGH &&
+    Math.abs(ratio - 1) > 1e-9
+  );
+}
+
 /**
  * What a measurement says (D142): its tone, a title, a detail line, and whether its offset fills
- * the offset field. Only a constant offset does: with another speed the offset belongs to the
- * stretched track (plan 5), and an unsure one is no offset to go by.
+ * the offset field. A constant offset does; with another speed the offset belongs to the stretched
+ * track, so it does while the track is stretched (D174). An unsure one is no offset to go by.
  */
-export function resultSummary(result: AlignResult_Serialize): {
+export function resultSummary(
+  result: AlignResult_Serialize,
+  /** The track is stretched when added (D174); only counts for another speed. */
+  stretching = true,
+): {
   tone: "success" | "warning";
   title: string;
   detail: string;
@@ -266,15 +297,29 @@ export function resultSummary(result: AlignResult_Serialize): {
     case "constant":
       return { tone: "success", title: `Constant offset: ${formatOffset(result.offsetMs)}`, detail: agree, adopt: true };
     case "tempo": {
-      const [other, reference] = result.frameRates ?? [null, null];
-      const rates = fps(other) !== null && fps(reference) !== null ? ` (${fps(other)} → ${fps(reference)} fps)` : "";
-      const factor = rates === "" && result.ratio !== null ? ` (×${result.ratio.toFixed(4)})` : "";
-      return {
-        tone: "warning",
-        title: `Runs at another speed${rates}${factor}`,
-        detail: `${agree}. Moved alone it fits only one place; stretching comes in a later version.`,
-        adopt: false,
-      };
+      const words = speedWords(result);
+      const speed = `Runs at another speed${words === null ? "" : ` (${words})`}`;
+      if (!stretchable(result)) {
+        return {
+          tone: "warning",
+          title: speed,
+          detail: `${agree}. Muxo stretches a track by a factor from ${RATIO_LOW} to ${RATIO_HIGH} only; moved alone it fits only one place.`,
+          adopt: false,
+        };
+      }
+      return stretching
+        ? {
+            tone: "success",
+            title: `${speed}: stretched, ${formatOffset(result.offsetMs)}`,
+            detail: `${agree}. The track is stretched to the reference's speed and re-encoded when added.`,
+            adopt: true,
+          }
+        : {
+            tone: "warning",
+            title: speed,
+            detail: `${agree}. Moved alone it fits only one place; stretch it under “New track”.`,
+            adopt: false,
+          };
     }
     case "unsure":
       return {
@@ -286,9 +331,32 @@ export function resultSummary(result: AlignResult_Serialize): {
   }
 }
 
-/** The warning beside "Add track" when the measurement found another speed. */
-export function writeWarning(result: AlignResult_Serialize | null): string | null {
-  return result?.verdict === "tempo" ? "The tracks run at different speeds: moved alone, they drift apart." : null;
+/** The warning beside "Add track" when the measurement found another speed and the track is not stretched. */
+export function writeWarning(result: AlignResult_Serialize | null, stretching: boolean): string | null {
+  if (result?.verdict !== "tempo" || (stretching && stretchable(result))) return null;
+  return "The tracks run at different speeds: moved alone, they drift apart.";
+}
+
+/**
+ * The stretch "Add track" asks for (D174): the measured factor with the pitch and format chosen,
+ * while the track is stretched; `null` for a constant offset or when it is not.
+ */
+export function speedOf(
+  result: AlignResult_Serialize | null,
+  stretching: boolean,
+  pitch: PitchMode,
+  format: StretchFormat,
+): SpeedChange_Deserialize | null {
+  if (!stretching || result === null || !stretchable(result)) return null;
+  return { ratio: result.ratio, pitch, format };
+}
+
+/** The stretch in the line above the waves: "stretched 25 → 23.976 fps, Resample, FLAC". */
+export function stretchSummary(result: AlignResult_Serialize, speed: SpeedChange_Deserialize): string {
+  const pitch = speed.pitch === "keepPitch" ? "Keep pitch" : "Resample";
+  const format = speed.format === "ac3" ? "AC-3" : speed.format === "opus" ? "Opus" : "FLAC";
+  const by = speedWords(result);
+  return [by === null ? "stretched" : `stretched ${by}`, pitch, format].join(", ");
 }
 
 /** The file's name without its last extension. */
@@ -350,6 +418,8 @@ export function newTrackSummary(state: {
   name: string;
   target: MergeTarget;
   folder: NewFileFolder | null;
+  /** How the track is stretched (D174), from `stretchSummary`; `null` when it is not. */
+  stretch?: string | null;
 }): string {
   const offset = state.offsetMs === null ? "no valid offset" : formatOffset(state.offsetMs);
   const language = state.language.trim() === "" ? "own language" : state.language.trim();
@@ -364,7 +434,7 @@ export function newTrackSummary(state: {
           : state.folder.kind === "besideReference"
             ? "new file beside the reference"
             : `new file in ${fileName(state.folder.path)}`;
-  return [offset, language, name, where].join(" · ");
+  return [offset, ...(state.stretch == null ? [] : [state.stretch]), language, name, where].join(" · ");
 }
 
 /** The question before replacing the reference. */

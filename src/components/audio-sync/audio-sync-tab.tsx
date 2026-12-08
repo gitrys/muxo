@@ -20,6 +20,8 @@ import {
   type Hear,
   type Job_Serialize,
   type MergeTarget,
+  type PitchMode,
+  type StretchFormat,
   type Track_Serialize,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
@@ -44,7 +46,10 @@ import {
   resultSummary,
   sameSound,
   speechChanged,
+  speedWords,
+  stretchable,
   stretchOf,
+  stretchSummary,
   targetText,
   trackOptions,
   wishOf,
@@ -350,7 +355,7 @@ export function AudioSyncTab({
   const patch = (id: number, change: (state: PairState) => Partial<PairState>) =>
     setPairs((before) => before.map((p) => (p.id === id ? { ...p, state: { ...p.state, ...change(p.state) } } : p)));
   const patchOpen = (change: Partial<PairState>) => patch(pair.id, () => change);
-  const summary = result === null ? null : resultSummary(result);
+  const summary = result === null ? null : resultSummary(result, facts.stretching);
   const confidence = result === null ? null : confidenceOf(result);
 
   const typeOffset = (text: string) => patchOpen({ offset: { text, edited: true } });
@@ -700,6 +705,8 @@ export function AudioSyncTab({
       target: mergeTarget,
       // Unused when the reference is replaced.
       folder: folder ?? { kind: "outputFolder" as const },
+      // A track at another speed is stretched with its own measured factor (D174).
+      speed: f.speed,
     };
     try {
       const job = await unwrap(() => commands.startAudioMerge(request), "Adding the track could not start");
@@ -729,7 +736,7 @@ export function AudioSyncTab({
   const askingNow = asking && shownTarget === "replaceSource";
   const next = dropGroup(pairs);
   const question = slots.reference === null ? "" : replaceQuestion(slots.reference);
-  const warning = writeWarning(result);
+  const warning = writeWarning(result, facts.stretching);
 
   const lanes =
     result !== null && align !== null && slots.reference !== null && referenceTrack !== null && slots.other !== null && otherTrack !== null
@@ -939,7 +946,14 @@ export function AudioSyncTab({
   const trackSummary =
     slots.reference === null
       ? "Choose the files and measure; the track is added from here."
-      : newTrackSummary({ offsetMs, language, name, target: shownTarget, folder });
+      : newTrackSummary({
+          offsetMs,
+          language,
+          name,
+          target: shownTarget,
+          folder,
+          stretch: result !== null && facts.speed !== null ? stretchSummary(result, facts.speed) : null,
+        });
 
   // An episode of the list (D150): its place, the way back and to the next one (as D108).
   const episode = listing && openRow !== null ? rows.findIndex((r) => r.pair.id === openRow.pair.id) : -1;
@@ -971,6 +985,44 @@ export function AudioSyncTab({
       if (event.button === MOUSE_BACK && !overlayOpen()) setOpenId(null);
     },
   };
+
+  /** How a track at another speed is stretched (D174): the same for every row, in an episode and in the list. */
+  const stretchChoice = (disabled: boolean) => (
+    <>
+      <SegmentedControl<PitchMode>
+        label="Pitch of a stretched track"
+        value={shared.pitch}
+        disabled={disabled}
+        options={[
+          {
+            value: "resample",
+            label: "Resample",
+            title: "Speed and pitch change together: undoes the PAL speed-up, which raised the pitch. Right for most releases.",
+          },
+          {
+            value: "keepPitch",
+            label: "Keep pitch",
+            title: "Only the speed changes (Rubber Band): for a release whose pitch was already corrected.",
+          },
+        ]}
+        onChange={(pitch) => setShared({ ...shared, pitch })}
+      />
+      <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Stretching re-encodes the track">
+        Format
+        <select
+          aria-label="Format of a stretched track"
+          className={cn(SELECT, "h-7 w-auto text-xs")}
+          disabled={disabled}
+          value={shared.format}
+          onChange={(event) => setShared({ ...shared, format: event.target.value as StretchFormat })}
+        >
+          <option value="flac">FLAC (lossless)</option>
+          <option value="ac3">AC-3</option>
+          <option value="opus">Opus</option>
+        </select>
+      </label>
+    </>
+  );
 
   /** "Save as" and the folder of a new file: the same for every row, in an episode and in the list (D151). */
   const saveAs = (shown: MergeTarget, blocked: string | null, disabled: boolean, onTarget: () => void) => (
@@ -1144,6 +1196,12 @@ export function AudioSyncTab({
           />
         </label>
         {saveAs(target, null, writingAny, () => setAskingAll(false))}
+        {rows.some((r) => stretchable(r.facts.result)) && (
+          <span className="flex flex-wrap items-center gap-2" title="For the episodes that run at another speed (D174)">
+            <span className="text-xs text-muted-foreground">Stretch</span>
+            {stretchChoice(writingAny)}
+          </span>
+        )}
         <span className="flex-1" />
         <span className="text-xs text-muted-foreground tabular-nums">
           {batch.ticked.length} ticked · {ready} ready
@@ -1467,6 +1525,29 @@ export function AudioSyncTab({
               >
                 {saveAs(shownTarget, notReplaceable, writing, () => setAsking(false))}
               </SettingRow>
+              {result !== null && stretchable(result) && (
+                <SettingRow
+                  name="Speed"
+                  stacked
+                  hint={
+                    facts.stretching
+                      ? "The track is stretched to the reference's speed and re-encoded, so it fits from start to end. Pitch and format count for every episode."
+                      : "The track is only moved: it fits at one place and drifts apart from there."
+                  }
+                >
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className={CHECKBOX}
+                      disabled={writing}
+                      checked={facts.stretching}
+                      onChange={(event) => patchOpen({ stretchOff: !event.target.checked })}
+                    />
+                    Stretch {speedWords(result)}
+                  </label>
+                  {facts.stretching && <div className="flex flex-wrap items-center gap-2">{stretchChoice(writing)}</div>}
+                </SettingRow>
+              )}
             </SettingsSection>
 
           </div>

@@ -216,6 +216,21 @@ describe("confidenceOf", () => {
     expect(confidenceOf(result([[1000, true], [1020, true]])).tone).toBe("warning");
   });
 
+  it("rates another speed by the windows on its sloped line, with the frame rates known (D174)", () => {
+    const pal = { verdict: "tempo" as const, ratio: 1.0427, frameRates: [25, 23.976023976] as [number, number] };
+    const sure = confidenceOf(result([[1000, true], [1043, true], [1086, true], [1129, true], [400, false]], pal));
+    expect(sure).toEqual({
+      tone: "success",
+      label: "80 % · 25 → 23.976",
+      share: 0.8,
+      detail: "4 of 5 windows agree, within ±0 ms of the line; runs at another speed (25 → 23.976 fps)",
+    });
+    // Off the line by more than the spread allowed.
+    expect(confidenceOf(result([[1000, true], [1063, true], [1086, true], [1129, true]], pal)).tone).toBe("warning");
+    // A factor without frame rates may be a measuring error: checked by hand.
+    expect(confidenceOf(result([[1000, true], [1043, true]], { ...pal, frameRates: null })).label).toBe("Other speed");
+  });
+
   it("names another speed and an unsure measurement", () => {
     expect(confidenceOf(result([[1000, true]], { verdict: "tempo" })).label).toBe("Other speed");
     const unsure = confidenceOf(result([[0, false]], { verdict: "unsure" }));
@@ -237,6 +252,25 @@ describe("factsOf, wantsMeasuring, statusOf", () => {
     expect(statusOf(measured, facts)).toEqual({ text: "Measured", tone: "muted" });
     const typed = { ...measured, state: { ...measured.state, offset: { text: "-20", edited: true } } };
     expect(factsOf(typed, loaded, jobs, new Map(), NONE).offsetMs).toBe(-20);
+  });
+
+  it("takes the offset of another speed with the stretch, unless stretching is off (D174)", () => {
+    const pal = { verdict: "tempo" as const, offsetMs: 834, ratio: 1.0427, frameRates: [25, 23.976023976] as [number, number] };
+    const tempo = { kind: "audioAligned" as const, result: result([[1000, true], [1043, true]], pal) };
+    const jobs = (id: number | null) => (id === 3 ? job(3, "succeeded", { outcome: tempo }) : undefined);
+    const facts = factsOf(measured, loaded, jobs, new Map(), NONE);
+    expect(facts.offsetMs).toBe(834);
+    expect(facts.speed).toEqual({ ratio: 1.0427, pitch: "resample", format: "flac" });
+    const chosen = factsOf(measured, loaded, jobs, new Map(), { ...NONE, pitch: "keepPitch", format: "ac3" });
+    expect(chosen.speed).toEqual({ ratio: 1.0427, pitch: "keepPitch", format: "ac3" });
+    const off = { ...measured, state: { ...measured.state, stretchOff: true } };
+    const moved = factsOf(off, loaded, jobs, new Map(), NONE);
+    expect(moved.speed).toBeNull();
+    expect(moved.offsetChosen).toBe(false);
+    expect(batchBlocker(off, moved, "newFile", { kind: "outputFolder" })).toBe("Measure first or type the offset");
+    // A constant offset asks for no stretch.
+    const constant = (id: number | null) => (id === 3 ? job(3, "succeeded", { outcome }) : undefined);
+    expect(factsOf(measured, loaded, constant, new Map(), NONE).speed).toBeNull();
   });
 
   it("measures a pair not measured, or whose measurement failed, but not one waiting or missing a file", () => {
