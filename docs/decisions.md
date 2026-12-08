@@ -2983,3 +2983,28 @@ Anhören in der App: e2e-Eintrag.
 - `power.rs`: wach halten (D133), ausschalten und Angebote (D134), drei `unsafe`-Stellen.
 - Die öffentliche API bleibt gleich (`pub use` je Unterdatei), kein Aufrufer ändert sich; die Unterdateien holen mit `use super::*` die Importe von `mod.rs`. Der Code ist nur verschoben, die `#[expect(unsafe_code, reason)]` sind wortgleich. Die Tests stehen bei ihrem Code (24, davon je System 21).
 - Ältere Einträge hier nennen weiter `core/src/platform.rs`; gemeint ist jetzt der Ordner.
+
+## D173 – Content Security Policy (ta08 B4)
+
+*2026-12-08*
+
+**Kontext:** `app.security.csp` war `null`. Heute rendert die Oberfläche nichts Fremdes als HTML, aber jeder der Commands (Papierkorb, Exporte, Ausschalten) ist aus der WebView aufrufbar. Eine künftige XSS-Lücke hätte ohne CSP freie Hand (Audit `audit/2026-12-06_ta08_security.md`, B4).
+
+**Entscheidung:** CSP in `src-tauri/tauri.conf.json`, je Direktive:
+- `default-src 'self'`, `script-src 'self'`, `font-src 'self'`.
+- `style-src 'self' 'unsafe-inline'`: Radix (`react-remove-scroll-bar` über `react-style-singleton`) legt beim Öffnen von Menüs und Dialogen `<style>`-Tags an; dazu kommen `style`-Attribute aus React.
+- `img-src 'self' data: https://image.tmdb.org`: TMDB-Poster und ein `data:image/svg+xml` im gebauten JS.
+- `connect-src ipc: http://ipc.localhost`: Tauris IPC (Linux bzw. Windows).
+- `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`.
+- `dangerousDisableAssetCspModification: ["style-src"]`: Tauri fügt sonst Nonces und Hashes in `style-src` ein, sobald `index.html` ein `<style>` enthält. Mit einer Nonce ignoriert der Browser `'unsafe-inline'`, und die Style-Tags von Radix würden still blockiert (Scroll-Sperre und Ausrichtung der Menüs fehlen). Heute hat `index.html` kein `<style>`, die Einstellung ist eine Sicherung für später. Schwächer wird die CSP dadurch nicht, weil `'unsafe-inline'` ohnehin gilt. `script-src` behält Tauris Hashes und Nonces.
+- Kein `devCsp`: Im Desktop-Dev-Modus lädt die WebView `devUrl` direkt von Vite, Tauri setzt dort keinen Header (`tauri` 2.13, `protocol/tauri.rs`, Proxy nur mobil) `[INFERRED]`. Die CSP wirkt also nur im gebauten Programm; Probleme zeigen sich nicht in `npm run tauri dev`.
+
+**Prüfung (2026-12-08, Windows, Debug-Build mit `tauri build --debug`, eigener Datenordner, CDP über `--remote-debugging-port`):**
+- Header wie oben; Tauri hängt an `script-src` einen Hash an, `style-src` bleibt unverändert.
+- Oberfläche startet, IPC über `http://ipc.localhost` (kein Rückfall auf `postMessage`), Radix-Menü öffnet mit seinem `<style>`-Tag, TMDB-Bild und `data:`-SVG laden.
+- Blockiert: Bild von einem anderen Host, Inline-`<script>`, `setTimeout` mit String (`eval`).
+- Nicht geprüft: Linux (WebKitGTK), ein offener Dialog (nur das Menü, beide nutzen dieselbe Scroll-Sperre), jeder Bildschirm einzeln. Dafür der Rundgang in `docs/e2e-pending.md`.
+
+**Folgen:**
+- Neue Quellen von außen (z. B. ein weiterer Bild-Host, Web-Fonts, ein Worker) brauchen einen Eintrag hier und in `tauri.conf.json`; sonst fehlen sie im gebauten Programm, im Dev-Modus aber nicht.
+- `eval`, `new Function` und Inline-Skripte sind im gebauten Programm verboten.
