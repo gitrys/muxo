@@ -42,8 +42,8 @@ function rules(second = false): RuleSet_Serialize {
     preset: null,
     originalLanguages: ["en"],
     audio: [
-      { language: "original", default: true, conditions: [], enabled: true, whenMet: "remove" },
-      { language: { code: "de" }, default: false, conditions: [], enabled: true, whenMet: "remove" },
+      { language: "original", default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
+      { language: { code: "de" }, default: false, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
     ],
     subtitles: [
       {
@@ -62,7 +62,7 @@ function rules(second = false): RuleSet_Serialize {
     name: OTHER,
     preset: null,
     originalLanguages: ["de"],
-    audio: [{ language: "original", default: true, conditions: [], enabled: true, whenMet: "remove" }],
+    audio: [{ language: "original", default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false }],
     subtitles: [],
   };
   return {
@@ -393,5 +393,20 @@ describe("ProfilesEditor: tracks no slot takes", () => {
     expect(document.activeElement).toBe(radio("Disable"));
     await user.keyboard("{ArrowRight}{ArrowRight}");
     expect(radio("Keep").getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("ProfilesEditor: Best only (D181)", () => {
+  it("is a box of each audio slot, off until ticked", async () => {
+    const user = userEvent.setup();
+    render(<Editor />);
+    const box = await screen.findByRole("checkbox", { name: `${audio(2)}: best only` });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: `${audio(1)}: best only` }) as HTMLInputElement).checked).toBe(false);
+    await user.click(box);
+    expect((screen.getByRole("checkbox", { name: `${audio(2)}: best only` }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: `${audio(1)}: best only` }) as HTMLInputElement).checked).toBe(false);
+    // Subtitle slots have no such box: their duplicates follow Subtitle formats (D25).
+    expect(screen.queryByRole("checkbox", { name: `${slot(1)}: best only` })).toBeNull();
   });
 });

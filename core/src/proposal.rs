@@ -1943,6 +1943,7 @@ fn decide_keep(
         .collect();
 
     remove_duplicate_formats(infos, &mut keep, &rules.subtitle_duplicates);
+    keep_best_audio(infos, &mut keep, profile, source);
     apply_slot_conditions(infos, &mut keep, profile, source, original);
 
     // Never remove every audio track by rule: keep the best one the user left to the rules (most
@@ -2154,6 +2155,180 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
             };
             keep[i] = Keep::rule(false, Why::new(reason, ReasonSource::SubtitleFormats));
         }
+    }
+}
+
+/// "Best only" on an audio slot (D181): of the slot's main audio tracks (not commentary, not
+/// SDH) the rules keep, a track goes when another one is a better copy of the same sound (see
+/// `better_copy`). Tracks the user kept by hand are left alone; tracks the rules switched off are
+/// compared among themselves.
+fn keep_best_audio(
+    infos: &[Info<'_>],
+    keep: &mut [Keep],
+    profile: &Profile,
+    source: Option<ReasonSource>,
+) {
+    type Key = (usize, bool, String);
+    let mut groups: Vec<(Key, Vec<usize>)> = Vec::new();
+    for (i, info) in infos.iter().enumerate() {
+        let Some((slot, _, _)) = &info.slot else {
+            continue;
+        };
+        let best_only = profile.audio.get(*slot).is_some_and(|s| s.best_only);
+        let main = matches!(info.audio_kind, Some((SubtitleKind::Full, _)));
+        if info.track.kind != TrackKind::Audio
+            || !best_only
+            || !main
+            || !keep[i].keep
+            || keep[i].manual
+        {
+            continue;
+        }
+        let key = (
+            *slot,
+            keep[i].disable,
+            sound_title(info.track.name.as_deref()),
+        );
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, members)) => members.push(i),
+            None => groups.push((key, vec![i])),
+        }
+    }
+    for ((slot, _, _), members) in groups {
+        let label = infos[members[0]]
+            .slot
+            .as_ref()
+            .map_or(String::new(), |(_, _, label)| label.clone());
+        let goes: Vec<(usize, usize)> = members
+            .iter()
+            .filter_map(|&b| {
+                members
+                    .iter()
+                    .copied()
+                    .filter(|&a| better_copy(&infos[a], &infos[b]))
+                    .max_by_key(|&a| {
+                        let t = infos[a].track;
+                        (audio_quality(t), t.channels, std::cmp::Reverse(a))
+                    })
+                    .map(|a| (b, a))
+            })
+            .collect();
+        for (b, a) in goes {
+            let better = infos[a].track;
+            let channels = better
+                .channels
+                .map_or(String::new(), |n| format!(", {n} channels"));
+            keep[b] = Keep::rule(
+                false,
+                Why {
+                    text: format!(
+                        "Removed: track {} ({}{channels}) is a better copy of the same sound; slot {} of {} ({label}) keeps the best only",
+                        better.id,
+                        better.format(),
+                        slot + 1,
+                        profile.name
+                    ),
+                    source,
+                },
+            );
+        }
+    }
+}
+
+/// Whether `a` is a better copy of the sound of `b` (D181): at least as good a format
+/// (`audio_quality`) and at least as many channels; stereo and mono only give way to the same
+/// count, since a 2.0 track next to a 5.1 one may be the original mix. With the same format and
+/// channels the first in the file stays. Without a channel count nothing is compared.
+fn better_copy(a: &Info<'_>, b: &Info<'_>) -> bool {
+    let (Some(ca), Some(cb)) = (a.track.channels, b.track.channels) else {
+        return false;
+    };
+    let (qa, qb) = (audio_quality(a.track), audio_quality(b.track));
+    if a.index == b.index || qa < qb || ca < cb || (ca != cb && cb < 6) {
+        return false;
+    }
+    qa > qb || ca > cb || a.index < b.index
+}
+
+/// How good an audio format is for "Best only" (D181), higher is better: lossless first, then
+/// object-based (Atmos, DTS:X), then the codec's step.
+fn audio_quality(track: &Track) -> (bool, bool, u8) {
+    let format = track.format().to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| format.contains(w));
+    let lossless = has(&[
+        "truehd",
+        "dts-hd master",
+        "dts-hd ma",
+        "flac",
+        "pcm",
+        "alac",
+    ]);
+    let object = has(&["atmos", "dts:x"]);
+    let step = if lossless {
+        7
+    } else if has(&["dts-hd high", "dts-hd hra"]) {
+        6
+    } else if has(&["dts"]) {
+        5
+    } else if has(&["e-ac-3", "eac3"]) {
+        4
+    } else if has(&["ac-3", "ac3"]) {
+        3
+    } else if has(&["aac", "opus", "vorbis"]) {
+        2
+    } else if has(&["mp3", "mp2"]) {
+        1
+    } else {
+        0
+    };
+    (lossless, object, step)
+}
+
+/// Words of an audio title that only name the format or the channels (D181).
+const FORMAT_WORDS: &[&str] = &[
+    "dd", "ddp", "dd+", "dolby", "digital", "plus", "ac3", "ac-3", "eac3", "e-ac3", "e-ac-3",
+    "dts", "dts-hd", "dts-es", "dts:x", "dtsx", "ma", "hra", "master", "audio", "truehd", "atmos",
+    "flac", "pcm", "lpcm", "alac", "aac", "opus", "mp3", "mp2", "vorbis", "surround", "stereo",
+    "mono", "ch",
+];
+
+/// A track's title without the words for format and channels, lower case (D181): "BTM DD 5.1"
+/// and "BTM DTS-HD Master" are both "btm", "Kinosynchro DTS" and "TV-Synchro AC3" stay apart.
+fn sound_title(title: Option<&str>) -> String {
+    let words = title
+        .unwrap_or("")
+        .split(|c: char| c.is_whitespace() || "()[],_/|".contains(c))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .filter_map(|word| {
+            let word = without_channels(&word);
+            let bitrate = word
+                .strip_suffix("kbps")
+                .or_else(|| word.strip_suffix("kbit"))
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            (!word.is_empty() && !bitrate && !FORMAT_WORDS.contains(&word)).then(|| word.to_owned())
+        })
+        .collect::<Vec<_>>();
+    words.join(" ")
+}
+
+/// A word without channels at its end: "ddp5.1" → "ddp", "5.1ch" and "2ch" → "", "7.1" → "";
+/// other words stay as they are ("dutch").
+fn without_channels(word: &str) -> &str {
+    let bare = word.strip_suffix("ch").unwrap_or(word);
+    if word.len() > bare.len() && !bare.is_empty() && bare.bytes().all(|b| b.is_ascii_digit()) {
+        return "";
+    }
+    let bytes = bare.as_bytes();
+    let n = bytes.len();
+    if n >= 3
+        && bytes[n - 1].is_ascii_digit()
+        && bytes[n - 2] == b'.'
+        && bytes[n - 3].is_ascii_digit()
+    {
+        &bare[..n - 3]
+    } else {
+        word
     }
 }
 
@@ -4198,6 +4373,7 @@ mod tests {
             }],
             enabled: true,
             when_met: rules::WhenMet::Remove,
+            best_only: false,
         });
         let fallback = rules::SubtitleCondition {
             language: de_condition(),
@@ -4336,6 +4512,141 @@ mod tests {
             &[(1, TrackChange::Enabled(Some(false)))],
         );
         assert!(!get(&by_hand, 1).enabled.value && get(&by_hand, 1).enabled.manual);
+    }
+
+    // --- Best only on audio slots (D181) ----------------------------------------------------------
+
+    /// "English original" with Best only on both audio slots (en, de).
+    fn best_only() -> RuleSet {
+        let mut rules = RuleSet::default();
+        for slot in &mut rules.profiles[0].audio {
+            slot.best_only = true;
+        }
+        rules
+    }
+
+    fn sound(id: u32, language: &str, codec: &str, channels: u32, name: &str) -> Track {
+        let mut t = if language == "en" {
+            original_audio(id, language)
+        } else {
+            audio(id, language)
+        };
+        t.codec = codec.to_owned();
+        t.channels = Some(channels);
+        t.name = (!name.is_empty()).then(|| name.to_owned());
+        t
+    }
+
+    /// "The Odyssey": DTS-HD MA and AC3 in English, DTS and AC3 in German, all 5.1.
+    fn odyssey() -> [Track; 5] {
+        [
+            video(),
+            sound(1, "en", "DTS-HD Master Audio", 6, "BTM DTS-HD Master"),
+            sound(2, "en", "AC-3", 6, "BTM DD 5.1"),
+            sound(7, "de", "DTS", 6, "BTM DTS 5.1"),
+            sound(8, "de", "AC-3", 6, "BTM DD 5.1"),
+        ]
+    }
+
+    #[test]
+    fn best_only_removes_the_worse_copy_of_each_language() {
+        let p = propose(&odyssey(), &best_only());
+        assert_eq!(kept_ids(&p), [0, 1, 7]);
+        assert_eq!(
+            get(&p, 2).keep_reason,
+            "Removed: track 1 (DTS-HD Master Audio, 6 channels) is a better copy of the same sound; slot 1 of English original (audio en) keeps the best only"
+        );
+        assert!(
+            get(&p, 8)
+                .keep_reason
+                .starts_with("Removed: track 7 (DTS, 6 channels)")
+        );
+        // Off, as in rules stored before: all stay.
+        assert_eq!(
+            kept_ids(&propose(&odyssey(), &RuleSet::default())),
+            [0, 1, 2, 7, 8]
+        );
+    }
+
+    #[test]
+    fn best_only_takes_atmos_before_the_same_codec_without() {
+        let mut atmos = sound(1, "en", "E-AC-3", 6, "BTM DDP5.1 Atmos");
+        atmos.audio_profile = Some("Dolby Digital Plus + Dolby Atmos".to_owned());
+        let plain = sound(2, "en", "E-AC-3", 6, "BTM DDP5.1");
+        let p = propose(&[video(), plain, atmos], &best_only());
+        assert_eq!(kept_ids(&p), [0, 1]);
+    }
+
+    #[test]
+    fn best_only_keeps_stereo_next_to_surround() {
+        // A 2.0 track may be the original mix; it only gives way to one with the same channels.
+        let tracks = [
+            video(),
+            sound(1, "en", "TrueHD Atmos", 8, ""),
+            sound(2, "en", "AC-3", 6, ""),
+            sound(3, "en", "AC-3", 2, ""),
+            sound(4, "en", "FLAC", 2, ""),
+        ];
+        let p = propose(&tracks, &best_only());
+        // AC3 5.1 goes next to TrueHD 7.1, AC3 2.0 next to FLAC 2.0.
+        assert_eq!(kept_ids(&p), [0, 1, 4]);
+        // A better format with fewer channels does not push out the one with more.
+        let tracks = [
+            video(),
+            sound(1, "en", "FLAC", 2, ""),
+            sound(2, "en", "AC-3", 6, ""),
+        ];
+        assert_eq!(kept_ids(&propose(&tracks, &best_only())), [0, 2, 1]);
+    }
+
+    #[test]
+    fn best_only_keeps_another_version_by_its_title() {
+        let tracks = [
+            video(),
+            sound(1, "en", "AC-3", 6, ""),
+            sound(7, "de", "DTS", 6, "Kinosynchro DTS"),
+            sound(8, "de", "AC-3", 6, "TV-Synchro AC3"),
+        ];
+        let p = propose(&tracks, &best_only());
+        assert!(get(&p, 7).keep && get(&p, 8).keep);
+    }
+
+    #[test]
+    fn best_only_takes_the_first_of_equal_copies_and_leaves_commentary() {
+        let mut commentary = sound(3, "en", "AC-3", 6, "");
+        commentary.flags.commentary = true;
+        let tracks = [
+            video(),
+            sound(1, "en", "AC-3", 6, ""),
+            sound(2, "en", "AC-3", 6, ""),
+            commentary,
+        ];
+        let p = propose(&tracks, &best_only());
+        assert!(get(&p, 1).keep && !get(&p, 2).keep && get(&p, 3).keep);
+    }
+
+    #[test]
+    fn best_only_leaves_what_you_kept() {
+        let p = propose_rules_edited(
+            &odyssey(),
+            &best_only(),
+            &[(2, TrackChange::Keep(Some(true)))],
+        );
+        assert!(get(&p, 2).keep && !get(&p, 8).keep);
+    }
+
+    #[test]
+    fn sound_title_drops_only_format_and_channels() {
+        assert_eq!(sound_title(Some("BTM DD 5.1")), "btm");
+        assert_eq!(sound_title(Some("BTM DTS-HD Master")), "btm");
+        assert_eq!(sound_title(Some("BTM DDP5.1 Atmos")), "btm");
+        assert_eq!(
+            sound_title(Some("English (AC3, 640kbps, 5.1ch)")),
+            "english"
+        );
+        assert_eq!(sound_title(Some("Dutch 2ch")), "dutch");
+        assert_eq!(sound_title(Some("BTM DDP5.1 ES")), "btm es");
+        assert_eq!(sound_title(None), "");
     }
 
     #[test]

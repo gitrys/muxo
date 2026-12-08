@@ -203,13 +203,13 @@ export function newProfile(profiles: readonly Profile_Serialize[]): Profile_Seri
     name: newProfileName(profiles),
     preset: null,
     originalLanguages: [],
-    audio: [{ language: "original", default: true, conditions: [], enabled: true, whenMet: "remove" }],
+    audio: [{ language: "original", default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false }],
     subtitles: [],
   };
 }
 
 export function newAudioSlot(): AudioSlot_Serialize {
-  return { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove" };
+  return { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove", bestOnly: false };
 }
 
 export function newSubtitleSlot(): SubtitleSlot_Serialize {

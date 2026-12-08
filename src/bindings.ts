@@ -1227,6 +1227,12 @@ export type AudioSlot_Deserialize = {
 	enabled?: boolean,
 	/**  What a met condition does to the slot's tracks (D139). */
 	whenMet?: WhenMet,
+	/**
+	 *  Of the slot's main audio tracks, a worse copy of the same sound goes (D181): same title
+	 *  apart from codec and channels, at most as many channels, a worse or equal format. Off in
+	 *  rules stored before.
+	 */
+	bestOnly?: boolean,
 };
 
 export type AudioSlot_Serialize = {
@@ -1245,6 +1251,12 @@ export type AudioSlot_Serialize = {
 	enabled: boolean,
 	/**  What a met condition does to the slot's tracks (D139). */
 	whenMet: WhenMet,
+	/**
+	 *  Of the slot's main audio tracks, a worse copy of the same sound goes (D181): same title
+	 *  apart from codec and channels, at most as many channels, a worse or equal format. Off in
+	 *  rules stored before.
+	 */
+	bestOnly: boolean,
 };
 
 /**

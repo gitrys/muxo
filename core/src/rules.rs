@@ -147,6 +147,11 @@ pub struct AudioSlot {
     /// What a met condition does to the slot's tracks (D139).
     #[serde(default)]
     pub when_met: WhenMet,
+    /// Of the slot's main audio tracks, a worse copy of the same sound goes (D181): same title
+    /// apart from codec and channels, at most as many channels, a worse or equal format. Off in
+    /// rules stored before.
+    #[serde(default)]
+    pub best_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -1195,6 +1200,7 @@ fn audio(language: LanguageRef, default: bool) -> AudioSlot {
         conditions: Vec::new(),
         enabled: true,
         when_met: WhenMet::Remove,
+        best_only: false,
     }
 }
 
@@ -1492,6 +1498,29 @@ mod tests {
         assert!(
             json.contains(r#""conditions":[{"language":{"code":"de"},"kind":"fullOrSdh"}]"#),
             "{json}"
+        );
+    }
+
+    #[test]
+    fn best_only_is_off_unless_stored_on() {
+        let stored = serde_json::json!({ "profiles": [{
+            "name": "P", "originalLanguages": [],
+            "audio": [
+                { "language": "original", "default": true },
+                { "language": { "code": "de" }, "default": false, "bestOnly": true },
+            ],
+            "subtitles": [],
+        }]});
+        let rules: RuleSet = serde_json::from_value(stored).unwrap();
+        assert!(!rules.profiles[0].audio[0].best_only);
+        assert!(rules.profiles[0].audio[1].best_only);
+        let json = serde_json::to_value(&rules.profiles[0].audio[1]).unwrap();
+        assert_eq!(json["bestOnly"], true);
+        assert!(
+            RuleSet::default()
+                .profiles
+                .iter()
+                .all(|p| p.audio.iter().all(|s| !s.best_only))
         );
     }
 

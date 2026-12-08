@@ -1260,6 +1260,7 @@ fn rules_keeping_english_audio(library: &Library, path: &Path) -> RuleSet {
         conditions: Vec::new(),
         enabled: true,
         when_met: WhenMet::Remove,
+        best_only: false,
     });
     rules
 }

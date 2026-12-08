@@ -208,6 +208,7 @@ fn profiles_tell_language_variants_apart() {
                 conditions: Vec::new(),
                 enabled: true,
                 when_met: WhenMet::Remove,
+                best_only: false,
             }],
             subtitles: vec![
                 SubtitleSlot {

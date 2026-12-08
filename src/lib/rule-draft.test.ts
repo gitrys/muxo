@@ -130,7 +130,7 @@ describe("profiles", () => {
     expect(newProfileName([profile("German original")])).toBe("New profile");
     expect(newProfileName([profile("new profile"), profile("New profile 2")])).toBe("New profile 3");
     expect(newProfile([]).audio).toEqual([
-      { language: "original", default: true, conditions: [], enabled: true, whenMet: "remove" },
+      { language: "original", default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
     ]);
   });
 
@@ -171,8 +171,8 @@ describe("folded profiles", () => {
     const english: Profile_Serialize = {
       ...profile("English original", ["en"]),
       audio: [
-        { language: { code: "en" }, default: true, conditions: [], enabled: true, whenMet: "remove" },
-        { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove" },
+        { language: { code: "en" }, default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
+        { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
       ],
       subtitles: [
         { language: { code: "en" }, kind: "forced", default: true, conditions: [], enabled: true, whenMet: "remove" },
@@ -190,8 +190,8 @@ describe("folded profiles", () => {
     const english: Profile_Serialize = {
       ...profile("English original", ["en"]),
       audio: [
-        { ...slot, language: { code: "en" }, default: true },
-        { ...slot, language: { code: "de" }, default: false, enabled: false },
+        { ...slot, language: { code: "en" }, default: true, bestOnly: false },
+        { ...slot, language: { code: "de" }, default: false, enabled: false, bestOnly: false },
       ],
       subtitles: [
         { ...slot, language: { code: "en" }, kind: "forced", default: true },

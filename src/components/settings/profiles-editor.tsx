@@ -149,6 +149,8 @@ const SWITCHED_OFF = "opacity-60";
 
 const ENABLED_TITLE = "Off: the slot keeps its tracks in their place, but switched off (Enabled and Default off)";
 const NO_DEFAULT_TITLE = "A switched-off slot is never the Default slot";
+const BEST_ONLY_TITLE =
+  "On: of the slot's main tracks with the same title apart from codec and channels, a worse copy goes (AC3 5.1 next to DTS-HD MA 5.1). A 2.0 track next to a 5.1 one stays.";
 
 /** Which slots show their conditions (D137), as "<list>-<slot>" keys: kept until Muxo restarts. */
 let openSlotKeys: readonly string[] = [];
@@ -514,7 +516,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. Conditions can only switch tracks off or remove them, never on. A slot with Enabled on switches its tracks on, also those the file switched off; with Enabled off it keeps them in their place, but switched off, and is never the Default slot. One audio track always stays on."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. Conditions can only switch tracks off or remove them, never on. A slot with Enabled on switches its tracks on, also those the file switched off; with Enabled off it keeps them in their place, but switched off, and is never the Default slot. With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format (lossless, then Atmos or DTS:X, then DTS, E-AC-3, AC-3, AAC); a stereo or mono track only goes next to one with the same channels. One audio track always stays on."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -562,6 +564,14 @@ function ProfileRows({
                     onChange={(checked) =>
                       onChange((p) => ({ ...p, audio: withDefaultSlot(p.audio, slotIndex, checked) }))
                     }
+                  />
+                  <SlotBox
+                    text="Best only"
+                    checked={slot.bestOnly}
+                    label={label}
+                    disabled={disabled}
+                    title={BEST_ONLY_TITLE}
+                    onChange={(bestOnly) => setSlot({ ...slot, bestOnly })}
                   />
                   <ConditionsButton
                     texts={slot.conditions.map((c) => conditionText(c, slot.language))}
