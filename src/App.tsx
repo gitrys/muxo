@@ -308,7 +308,7 @@ export default function App() {
     revertEdits: (path, trackId) => void library.revertEdits(path, trackId),
     applyEditsToOthers: setApplyFrom,
     stepHistory: (action) => void stepHistory(action),
-    play: (path, trackId) => void library.playWithSubtitle(path, trackId),
+    play: (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
     extract: (path, trackId, mode) => void library.extractSubtitle(path, trackId, mode),
     sync: (path, trackId) => setSyncFor({ path, trackId }),
     openWorkingFolder: (path) => void library.openWorkingFolder(path),

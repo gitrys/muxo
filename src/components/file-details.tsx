@@ -24,6 +24,7 @@ import { FileWorkActions, QuickEditButton, RemuxStateLine } from "@/components/r
 import { CompareCuesDialog } from "@/components/compare-cues-dialog";
 import { CuesDialog, trackLabel } from "@/components/cues-dialog";
 import { SavedAsLine } from "@/components/saved-as-line";
+import { NO_INTENT, rowAudio } from "@/lib/subtitle-batch";
 import { RemoveSubtitlesDialog } from "@/components/subtitles/remove-subtitles-dialog";
 import { TrackTable } from "@/components/track-table";
 import { Button } from "@/components/ui/button";
@@ -132,8 +133,11 @@ export type FileActions = {
   applyEditsToOthers: (path: string) => void;
   /** Undo or redo of the last change, across all files (D63). */
   stepHistory: (action: HistoryAction) => void;
-  /** Plays the file with a subtitle track in mpv (D64). */
-  play: (path: string, trackId: number) => void;
+  /**
+   * Plays the file with a subtitle track in mpv (D64), with the audio track `audioTrackId`, or
+   * mpv's own choice for `null`.
+   */
+  play: (path: string, trackId: number, audioTrackId: number | null) => void;
   /** Saves a subtitle track as SRT (D65), also without HI or added as a track (D66). */
   extract: (path: string, trackId: number, mode: ExtractMode) => void;
   /** Opens the dialog that syncs an added subtitle to the audio (D68). */
@@ -409,7 +413,8 @@ export function FileDetails({
         onApplyToOthers={() => actions.applyEditsToOthers(file.path)}
         history={history}
         onHistory={actions.stepHistory}
-        onPlay={(trackId) => actions.play(file.path, trackId)}
+        // With the audio in the subtitle's language, as a sync of it takes (D68, D120).
+        onPlay={(trackId) => actions.play(file.path, trackId, rowAudio(file, trackId, NO_INTENT))}
         onExtract={(trackId, mode) => actions.extract(file.path, trackId, mode)}
         onSync={(trackId) => actions.sync(file.path, trackId)}
         onOpenWorkingFolder={() => actions.openWorkingFolder(file.path)}
