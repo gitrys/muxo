@@ -35,12 +35,14 @@ import {
   onsetMarks,
   onsetsLoad,
   otherRange,
+  ownAt,
   OVERVIEW_BUCKETS,
   overviewSuffices,
   panBy,
   peakOf,
   peaksLoad,
   peaksServe,
+  placedAt,
   rowAt,
   rulerTicks,
   scaledHeight,
@@ -56,6 +58,7 @@ import {
   type Marking,
   type Span,
   type SpeechMode,
+  type Placement,
   type View,
 } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
@@ -133,6 +136,9 @@ const WHEEL_ZOOM = 1.25;
 const FAINT_PEAKS = 0.22;
 /** How strongly speech grayed out still shows, as a share of the track's opacity. */
 const GRAYED = 0.35;
+
+/** The reference, on its own time. */
+const IN_PLACE: Placement = { shiftMs: 0, ratio: 1 };
 /** How far the mouse moves before a press marks instead of clicking, in CSS pixels. */
 const MARK_MIN_PX = 4;
 /** The marked stretch shows this strongly over the waves. */
@@ -296,7 +302,7 @@ function useSchemeStamp(): number {
 }
 
 /**
- * One track to draw: its peaks moved by `shiftMs` (the closer ones, and the overview wherever they
+ * One track to draw: its peaks placed by `place` (the closer ones, and the overview wherever they
  * do not reach yet), its colour and opacity, its onsets.
  */
 type Layer = {
@@ -305,7 +311,7 @@ type Layer = {
   /** Only the contour, so the track below shows through. */
   outline: boolean;
   peak: number;
-  shiftMs: number;
+  place: Placement;
   color: string;
   alpha: number;
   onsets: OnsetCurve | null;
@@ -314,8 +320,8 @@ type Layer = {
   speech: readonly Line[] | null;
 };
 
-/** A row of subtitle lines: on the time of its file, moved by `shiftMs`, in its track's colour. */
-type Row = { label: string; lines: readonly Line[]; shiftMs: number; color: string };
+/** A row of subtitle lines: on the time of its file, placed by `place`, in its track's colour. */
+type Row = { label: string; lines: readonly Line[]; place: Placement; color: string };
 
 /**
  * Draws both tracks over each other on the reference's time of `view`, their onsets, the rows of
@@ -382,8 +388,8 @@ function drawDock(
       const loud = drawn.envelope[i];
       const startMs = drawn.span.fromMs + (length * i) / count;
       const endMs = drawn.span.fromMs + (length * (i + 1)) / count;
-      const x0 = toPx(startMs + layer.shiftMs, view, width);
-      const x1 = toPx(endMs + layer.shiftMs, view, width);
+      const x0 = toPx(placedAt(startMs, layer.place), view, width);
+      const x1 = toPx(placedAt(endMs, layer.place), view, width);
       if (
         high === null ||
         high === undefined ||
@@ -454,9 +460,9 @@ function drawDock(
   const markWidth = Math.max(1, Math.round(2 * ratio));
   for (const layer of layers) {
     if (layer.onsets === null) continue;
-    for (const mark of onsetMarks(layer.onsets, view, layer.shiftMs, width)) {
+    for (const mark of onsetMarks(layer.onsets, view, layer.place, width)) {
       const size = Math.max(ratio, mark.strength * (zone - ratio));
-      const grayed = layer.speech !== null && inLines(layer.speech, toMs(mark.x, view, width) - layer.shiftMs);
+      const grayed = layer.speech !== null && inLines(layer.speech, ownAt(toMs(mark.x, view, width), layer.place));
       context.fillStyle = grayed ? gray : layer.color;
       context.globalAlpha = grayed ? GRAYED : 1;
       context.fillRect(mark.x, layer.onsetEdge === "top" ? waveTop : waveBottom - size, markWidth, size);
@@ -472,7 +478,7 @@ function drawDock(
     context.fillStyle = token("--muted");
     context.fillRect(0, top + ratio, width, rowHeight - 2 * ratio);
     const edge = Math.max(1, Math.round(2 * ratio));
-    for (const bar of lineBars(row.lines, view, row.shiftMs, width, edge)) {
+    for (const bar of lineBars(row.lines, view, row.place, width, edge)) {
       context.fillStyle = row.color;
       context.globalAlpha = 0.35;
       context.fillRect(bar.x, top + 3 * ratio, bar.width, rowHeight - 6 * ratio);
@@ -586,7 +592,7 @@ function Slider({
 
 /**
  * The waveform dock of the "Audio sync" tab (D143): the reference and the track to add over each
- * other on the reference's time, the second one moved by `offsetMs`, each scaled to its own
+ * other on the reference's time, the second one moved by `offsetMs` (and stretched by `ratio`, D174), each scaled to its own
  * loudest sample and with its own opacity; their onsets as marks at the top and the bottom.
  * Dragging marks a stretch, a click sets the line where playing starts (D145); the ± buttons move
  * the track to add like typing the offset. ▶ Play plays both from the line, a marked
@@ -597,6 +603,7 @@ export function WaveformDock({
   lanes,
   view,
   offsetMs,
+  ratio = 1,
   disabled,
   marking,
   kept,
@@ -611,6 +618,8 @@ export function WaveformDock({
   /** Where the dock looks; `null` before a measurement. */
   view: View | null;
   offsetMs: number;
+  /** How much longer the track to add plays, stretched as it is written (D174); 1 as it is. */
+  ratio?: number;
   /** Moving the track is off (while it is written). */
   disabled: boolean;
   /** What the mouse set, for this measurement (the tab keeps it, as it plays from it). */
@@ -878,6 +887,7 @@ export function WaveformDock({
           lanes={lanes}
           view={view}
           offsetMs={offsetMs}
+          ratio={ratio}
           look={look}
           marking={marking}
           onView={onView}
@@ -929,6 +939,7 @@ function MeasuredWaves({
   lanes,
   view,
   offsetMs,
+  ratio,
   look,
   marking,
   onView,
@@ -939,6 +950,7 @@ function MeasuredWaves({
   lanes: DockLanes;
   view: View;
   offsetMs: number;
+  ratio: number;
   look: { percent: number; referenceAlpha: number; otherAlpha: number; shape: Shape; fill: Fill; speech: SpeechMode };
   marking: Marking;
   onView: (view: View) => void;
@@ -969,9 +981,11 @@ function MeasuredWaves({
   const pixels = width * (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
 
   const referenceSpan = { fromMs: view.fromMs, toMs: view.fromMs + view.spanMs };
-  const otherSpan = otherRange(view, offsetMs);
+  // The track to add as it is written: stretched (D174), then moved.
+  const otherPlace = useMemo(() => ({ shiftMs: offsetMs, ratio }), [offsetMs, ratio]);
+  const otherSpan = otherRange(view, otherPlace);
   const referencePeaks = useLanePeaks(reference, seq, referenceSpan, view.spanMs, pixels);
-  const otherPeaks = useLanePeaks(other, seq, otherSpan, view.spanMs, pixels);
+  const otherPeaks = useLanePeaks(other, seq, otherSpan, otherSpan.toMs - otherSpan.fromMs, pixels);
   const marked = view.spanMs <= ONSET_MAX_SPAN_MS && width > 0;
   const referenceOnsets = useOnsets(reference, seq, marked ? referenceSpan : null);
   const otherOnsets = useOnsets(other, seq, marked ? otherSpan : null);
@@ -979,7 +993,7 @@ function MeasuredWaves({
   useEffect(() => {
     if (canvas.current === null || width <= 0) return;
     const grayed = look.speech === "gray";
-    const row = (shiftMs: number, color: string) => (s: DockSpeech): Row => ({ label: s.label, lines: s.lines, shiftMs, color });
+    const row = (place: Placement, color: string) => (s: DockSpeech): Row => ({ label: s.label, lines: s.lines, place, color });
     drawDock(
       canvas.current,
       width,
@@ -989,7 +1003,7 @@ function MeasuredWaves({
           detail: referencePeaks.detail,
           peak: referencePeaks.peak,
           outline: false,
-          shiftMs: 0,
+          place: IN_PLACE,
           color: token("--category-audio"),
           alpha: look.referenceAlpha / 100,
           onsets: referenceOnsets.curve,
@@ -1001,7 +1015,7 @@ function MeasuredWaves({
           detail: otherPeaks.detail,
           peak: otherPeaks.peak,
           outline: look.fill === "outline",
-          shiftMs: offsetMs,
+          place: otherPlace,
           color: token("--waveform-added"),
           alpha: look.otherAlpha / 100,
           onsets: otherOnsets.curve,
@@ -1010,8 +1024,8 @@ function MeasuredWaves({
         },
       ],
       {
-        top: topSpeech.map(row(0, token("--category-audio"))),
-        bottom: bottomSpeech.map(row(offsetMs, token("--waveform-added"))),
+        top: topSpeech.map(row(IN_PLACE, token("--category-audio"))),
+        bottom: bottomSpeech.map(row(otherPlace, token("--waveform-added"))),
       },
       view,
       look.percent,
@@ -1028,7 +1042,7 @@ function MeasuredWaves({
     referenceOnsets.curve,
     otherOnsets.curve,
     view,
-    offsetMs,
+    otherPlace,
     look.percent,
     look.referenceAlpha,
     look.otherAlpha,
@@ -1095,11 +1109,11 @@ function MeasuredWaves({
     const box = event.currentTarget.getBoundingClientRect();
     const row = rowAt(event.clientY - box.top, topSpeech.length, bottomSpeech.length, box.height, RULER_HEIGHT);
     if (row !== null) {
-      const shiftMs = row.side === "top" ? 0 : offsetMs;
+      const place = row.side === "top" ? IN_PLACE : otherPlace;
       const rows = row.side === "top" ? topSpeech : bottomSpeech;
-      const line = lineAt(rows[row.index]?.lines ?? [], start.atMs - shiftMs);
+      const line = lineAt(rows[row.index]?.lines ?? [], ownAt(start.atMs, place));
       if (line !== null) {
-        const mark = markOf(line[0] + shiftMs, line[1] + shiftMs, durationMs);
+        const mark = markOf(placedAt(line[0], place), placedAt(line[1], place), durationMs);
         onMarking({ mark, cursorMs: mark.fromMs });
         return;
       }

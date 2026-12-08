@@ -234,15 +234,18 @@ impl Track for FileTrack {
 }
 
 /// How the two tracks are mixed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mix {
     /// Frames the track to add is delayed by, as `mkvmerge --sync`: at frame `n` of the reference
-    /// it plays its own frame `n - offset`; negative plays it earlier.
+    /// it plays its own frame `n - offset`; negative plays it earlier. Counted after stretching.
     pub offset: i64,
     pub hear: Hear,
     /// How much of the reference goes to the left ear, 0 to 100; the track to add the other way
     /// round: 50 puts both on both ears alike, 100 the reference left and the track to add right.
     pub ears: u8,
+    /// How much longer the track to add plays, stretched as when written with Resample (D174):
+    /// at frame `n` of the reference it plays its own frame `(n - offset) / ratio`. 1 plays it as it is.
+    pub ratio: f64,
 }
 
 impl Default for Mix {
@@ -251,7 +254,18 @@ impl Default for Mix {
             offset: 0,
             hear: Hear::Both,
             ears: 50,
+            ratio: 1.0,
         }
+    }
+}
+
+/// A factor Muxo stretches by when it plays, as when it writes (D174); anything else plays the
+/// track as it is.
+fn playable_ratio(ratio: f64) -> f64 {
+    if ratio.is_finite() && crate::audio_merge::RATIO_RANGE.contains(&ratio) {
+        ratio
+    } else {
+        1.0
     }
 }
 
@@ -294,6 +308,8 @@ pub struct Mixer<T: Track> {
     pending: Vec<Mark>,
     reference_buf: Vec<f32>,
     other_buf: Vec<f32>,
+    /// The track to add's own frames a stretched stretch is made of.
+    stretch_buf: Vec<f32>,
     old: Vec<f32>,
 }
 
@@ -311,6 +327,7 @@ impl<T: Track> Mixer<T> {
             pending: Vec::new(),
             reference_buf: Vec::new(),
             other_buf: Vec::new(),
+            stretch_buf: Vec::new(),
             old: Vec::new(),
         }
     }
@@ -473,14 +490,42 @@ impl<T: Track> Mixer<T> {
         Ok(())
     }
 
+    /// Fills `other_buf` with the track to add stretched by `ratio` from its stretched frame
+    /// `from` on: frame `k` is its own frame `(from + k) / ratio`, between two frames linearly.
+    /// Each position is worked out from whole frames, so nothing adds up over a long film.
+    fn stretched(&mut self, from: i64, ratio: f64) -> Result<(), AppError> {
+        let n = self.other_buf.len();
+        let first = (from as f64 / ratio).floor() as i64;
+        // The own frames the stretched ones lie between, and one more for the last.
+        let own = ((n as f64) / ratio).ceil() as usize + 2;
+        let mut source = std::mem::take(&mut self.stretch_buf);
+        source.resize(own, 0.0);
+        self.other.read(first, &mut source)?;
+        for (k, out) in self.other_buf.iter_mut().enumerate() {
+            let at = (from + k as i64) as f64 / ratio - first as f64;
+            let i = at.floor().max(0.0) as usize;
+            let part = (at - i as f64) as f32;
+            let a = source.get(i).copied().unwrap_or(0.0);
+            let b = source.get(i + 1).copied().unwrap_or(0.0);
+            *out = a + (b - a) * part;
+        }
+        self.stretch_buf = source;
+        Ok(())
+    }
+
     /// The stereo frames of the reference from `position` on, mixed as `mix` says.
     fn mixed(&mut self, position: i64, mix: Mix, out: &mut [f32]) -> Result<(), AppError> {
         let n = out.len() / 2;
         self.reference_buf.resize(n, 0.0);
         self.other_buf.resize(n, 0.0);
         self.reference.read(position, &mut self.reference_buf)?;
-        self.other
-            .read(position - mix.offset, &mut self.other_buf)?;
+        let ratio = playable_ratio(mix.ratio);
+        if ratio == 1.0 {
+            self.other
+                .read(position - mix.offset, &mut self.other_buf)?;
+        } else {
+            self.stretched(position - mix.offset, ratio)?;
+        }
         let left = f32::from(mix.ears.min(100)) / 100.0;
         for ((frame, r), o) in out
             .as_chunks_mut::<2>()
@@ -685,6 +730,12 @@ impl SoundPlayer {
 
     pub fn set_hear(&mut self, hear: Hear) -> Result<(), AppError> {
         self.mix.hear = hear;
+        self.send(Command::Mix(self.mix))
+    }
+
+    /// How much longer the track to add plays (see [`Mix::ratio`]); 1 plays it as it is.
+    pub fn set_ratio(&mut self, ratio: f64) -> Result<(), AppError> {
+        self.mix.ratio = playable_ratio(ratio);
         self.send(Command::Mix(self.mix))
     }
 
@@ -1135,6 +1186,7 @@ mod tests {
                 offset: -late,
                 hear: Hear::Both,
                 ears: 100,
+                ..Mix::default()
             });
             m.play(0);
             let (frames, _) = rendered(&mut m, 1500);
@@ -1145,6 +1197,83 @@ mod tests {
         }
     }
 
+    /// The frames of `values` that are loud.
+    fn loud(values: impl Iterator<Item = f32>) -> Vec<usize> {
+        values
+            .enumerate()
+            .filter(|(_, v)| v.abs() > 0.5)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Plays `m` in pieces of `piece` frames, as the sound card asks for them, up to `frames`.
+    fn rendered_in_pieces(
+        m: &mut Mixer<MemoryTrack>,
+        frames: usize,
+        piece: usize,
+    ) -> Vec<(f32, f32)> {
+        let mut all = Vec::with_capacity(frames);
+        while all.len() < frames {
+            let (part, _) = rendered(m, piece.min(frames - all.len()));
+            all.extend(part);
+        }
+        all
+    }
+
+    #[test]
+    fn a_stretched_track_lines_up_at_the_start_and_the_end() {
+        // The track to add runs faster (26/25, like PAL): its clicks at 500 and 38_500 are 520
+        // and 40_040 stretched, so with 480 frames' delay they fall on the reference's at 1000
+        // and 40_520. Left: the reference, right: the track to add.
+        let ratio = 26.0 / 25.0;
+        let mut reference = click(42_000, 1000);
+        reference[40_520] = i16::MAX;
+        let mut other = click(40_000, 500);
+        other[38_500] = i16::MAX;
+        let mut m = mixer(reference, other);
+        let mix = Mix {
+            offset: 480,
+            hear: Hear::Both,
+            ears: 100,
+            ratio,
+        };
+        m.set_mix(mix);
+        m.play(0);
+        // In odd pieces, so a stretch read across their borders counts too.
+        let frames = rendered_in_pieces(&mut m, 41_000, 333);
+        assert_eq!(loud(frames.iter().map(|f| f.0)), vec![1000, 40_520]);
+        assert_eq!(loud(frames.iter().map(|f| f.1)), vec![1000, 40_520]);
+
+        // Counter-check: moved alone, the click at the end comes 1540 frames early.
+        let mut moved = mixer(click(42_000, 1000), {
+            let mut other = click(40_000, 500);
+            other[38_500] = i16::MAX;
+            other
+        });
+        moved.set_mix(Mix {
+            ratio: 1.0,
+            offset: 500,
+            ..mix
+        });
+        moved.play(0);
+        let frames = rendered_in_pieces(&mut moved, 41_000, 333);
+        assert_eq!(loud(frames.iter().map(|f| f.1)), vec![1000, 39_000]);
+    }
+
+    #[test]
+    fn a_factor_out_of_range_plays_the_track_as_it_is() {
+        let mut m = mixer(click(2000, 500), click(2000, 500));
+        m.set_mix(Mix {
+            hear: Hear::Both,
+            ears: 100,
+            ratio: 3.0,
+            ..Mix::default()
+        });
+        m.play(0);
+        let (frames, _) = rendered(&mut m, 1500);
+        assert_eq!(loud(frames.iter().map(|f| f.1)), vec![500]);
+    }
+
     #[test]
     fn outside_the_tracks_there_is_silence() {
         let mut m = mixer(vec![8000; 100], vec![8000; 50]);
@@ -1153,6 +1282,7 @@ mod tests {
             offset: 80,
             hear: Hear::TrackToAdd,
             ears: 50,
+            ..Mix::default()
         });
         m.play(0);
         let (frames, marks) = rendered(&mut m, 200);
@@ -1185,6 +1315,7 @@ mod tests {
                 offset: 0,
                 hear: Hear::Both,
                 ears,
+                ..Mix::default()
             });
             m.play(0);
             let (frames, _) = rendered(&mut m, 50);
@@ -1202,6 +1333,7 @@ mod tests {
                 offset: 0,
                 hear: Hear::Both,
                 ears,
+                ..Mix::default()
             });
             m.play(0);
             let (frames, _) = rendered(&mut m, 80);
@@ -1217,6 +1349,7 @@ mod tests {
                 offset: 0,
                 hear,
                 ears: 100,
+                ..Mix::default()
             });
             m.play(0);
             let (frames, _) = rendered(&mut m, 50);
@@ -1240,6 +1373,7 @@ mod tests {
             offset: 0,
             hear: Hear::Reference,
             ears: 50,
+            ..Mix::default()
         });
         m.set_range(Some(Range {
             from: 100,
@@ -1297,6 +1431,7 @@ mod tests {
             offset: 0,
             hear: Hear::Reference,
             ears: 50,
+            ..Mix::default()
         });
         m.set_range(Some(Range {
             from: 100,
@@ -1325,6 +1460,7 @@ mod tests {
             offset: 0,
             hear: Hear::Reference,
             ears: 50,
+            ..Mix::default()
         });
         m.play(0);
         rendered(&mut m, 100);
@@ -1349,6 +1485,7 @@ mod tests {
             offset: 300,
             hear: Hear::TrackToAdd,
             ears: 50,
+            ..Mix::default()
         });
         let (frames, _) = rendered(&mut m, 20);
         for (i, frame) in frames.iter().enumerate().skip(5) {

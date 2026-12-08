@@ -61,11 +61,29 @@ export function panBy(view: View, share: number, durationMs: number): View {
 }
 
 /**
- * The stretch of the second track under `view`: a positive offset delays it (as `mkvmerge
- * --sync`), so the reference's time `t` shows its time `t − offset`.
+ * Where a track's own time lies on the reference's: stretched by `ratio` (D174; 1 as it is), then
+ * moved by `shiftMs` (a positive offset delays it, as `mkvmerge --sync`).
  */
-export function otherRange(view: View, offsetMs: number): { fromMs: number; toMs: number } {
-  return { fromMs: view.fromMs - offsetMs, toMs: view.fromMs + view.spanMs - offsetMs };
+export type Placement = { shiftMs: number; ratio: number };
+
+/** A track moved by `shiftMs`, not stretched. */
+export function movedBy(shiftMs: number): Placement {
+  return { shiftMs, ratio: 1 };
+}
+
+/** The reference's time of the track's own time `ms`. */
+export function placedAt(ms: number, place: Placement): number {
+  return ms * place.ratio + place.shiftMs;
+}
+
+/** The track's own time at the reference's time `ms`. */
+export function ownAt(ms: number, place: Placement): number {
+  return (ms - place.shiftMs) / place.ratio;
+}
+
+/** The stretch of the second track under `view`, in its own time: the reference's time `t` shows its time `(t − offset) / ratio`. */
+export function otherRange(view: View, place: Placement): { fromMs: number; toMs: number } {
+  return { fromMs: ownAt(view.fromMs, place), toMs: ownAt(view.fromMs + view.spanMs, place) };
 }
 
 /** How many slices a lane `widthPx` device pixels wide asks for: a sample in each at least. */
@@ -239,19 +257,19 @@ const ONSET_FLOOR = 0.15;
 
 /**
  * The onsets of a track to mark, one per pixel column at most: where they lie in a lane `widthPx`
- * wide showing `view` (the track moved by `shiftMs`), and how strong, against the strongest in view.
+ * wide showing `view` (the track placed by `place`), and how strong, against the strongest in view.
  */
 export function onsetMarks(
   curve: Pick<OnsetCurve, "startMs" | "stepMs" | "values">,
   view: View,
-  shiftMs: number,
+  place: Placement,
   widthPx: number,
 ): { x: number; strength: number }[] {
   const columns = new Map<number, number>();
   curve.values.forEach((value, i) => {
     // A value that is not a number (NaN) arrives as null: no onset there.
     if (value === null || value <= 0) return;
-    const x = Math.floor(toPx(curve.startMs + i * curve.stepMs + shiftMs, view, widthPx));
+    const x = Math.floor(toPx(placedAt(curve.startMs + i * curve.stepMs, place), view, widthPx));
     if (x < 0 || x >= widthPx) return;
     columns.set(x, Math.max(columns.get(x) ?? 0, value));
   });
@@ -450,20 +468,20 @@ export function rowAt(
 }
 
 /**
- * The bars of `lines` (their own time, moved by `shiftMs`) that show in `view` on a canvas `widthPx`
+ * The bars of `lines` (their own time, placed by `place`) that show in `view` on a canvas `widthPx`
  * wide, in pixels; at least `minPx` wide, so a short line still shows.
  */
 export function lineBars(
   lines: readonly Line[],
   view: View,
-  shiftMs: number,
+  place: Placement,
   widthPx: number,
   minPx = 2,
 ): { x: number; width: number }[] {
   const bars: { x: number; width: number }[] = [];
   for (const [start, end] of lines) {
-    const x0 = toPx(start + shiftMs, view, widthPx);
-    const x1 = toPx(end + shiftMs, view, widthPx);
+    const x0 = toPx(placedAt(start, place), view, widthPx);
+    const x1 = toPx(placedAt(end, place), view, widthPx);
     if (x1 < 0 || x0 > widthPx) continue;
     bars.push({ x: x0, width: Math.max(minPx, x1 - x0) });
   }

@@ -1257,6 +1257,11 @@ export type AudioWish_Deserialize = {
 	atMs?: number | null,
 	playing: boolean,
 	stretch?: Stretch | null,
+	/**
+	 *  How much longer the track to add plays, stretched as when it is written (D174,
+	 *  [`crate::audio_merge::SpeedChange::ratio`]); `None` plays it as it is.
+	 */
+	ratio?: number | null,
 };
 
 /**
@@ -1276,6 +1281,11 @@ export type AudioWish_Serialize = {
 	atMs: number | null,
 	playing: boolean,
 	stretch: Stretch | null,
+	/**
+	 *  How much longer the track to add plays, stretched as when it is written (D174,
+	 *  [`crate::audio_merge::SpeedChange::ratio`]); `None` plays it as it is.
+	 */
+	ratio: number | null,
 };
 
 /**

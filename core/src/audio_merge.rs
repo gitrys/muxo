@@ -92,7 +92,7 @@ pub struct SpeedChange {
 const STRETCH_SHARE: f64 = 0.8;
 
 /// The ratios a track may be stretched by: frame rate changes lie far inside.
-const RATIO_RANGE: std::ops::RangeInclusive<f64> = 0.8..=1.25;
+pub(crate) const RATIO_RANGE: std::ops::RangeInclusive<f64> = 0.8..=1.25;
 
 /// What the window asks for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

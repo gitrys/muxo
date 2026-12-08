@@ -503,7 +503,7 @@ describe("playing", () => {
 
   it("asks for the measured tracks with the sound of the tab, and sees what is already asked", () => {
     const lanes = { reference: { path: "/ref.mkv", track: 1 }, other: { path: "/dub.ac3", track: 0 } };
-    const sound = { offsetMs: 6011, hear: "both" as const, ears: 70, stretch: stretchOf(mark, true) };
+    const sound = { offsetMs: 6011, hear: "both" as const, ears: 70, stretch: stretchOf(mark, true), ratio: null };
     const wish = wishOf(lanes, sound, true, 30_000);
     expect(wish).toEqual({
       referencePath: "/ref.mkv",
@@ -514,6 +514,7 @@ describe("playing", () => {
       hear: "both",
       ears: 70,
       stretch: { fromMs: 30_000, toMs: 31_200, looped: true },
+      ratio: null,
       playing: true,
       atMs: 30_000,
     });
@@ -524,6 +525,15 @@ describe("playing", () => {
     expect(sameSound(wish, { ...sound, stretch: stretchOf(mark, false) })).toBe(false);
     expect(sameSound(wish, { ...sound, stretch: null })).toBe(false);
     expect(sameSound(wishOf(lanes, { ...sound, stretch: null }, false, null), { ...sound, stretch: null })).toBe(true);
+  });
+
+  it("asks for the track stretched while it is written stretched (D174)", () => {
+    const lanes = { reference: { path: "/ref.mkv", track: 1 }, other: { path: "/dub.ac3", track: 0 } };
+    const sound = { offsetMs: 834, hear: "both" as const, ears: 50, stretch: null, ratio: 1.0427 };
+    const wish = wishOf(lanes, sound, true, null);
+    expect(wish.ratio).toBe(1.0427);
+    expect(sameSound(wish, sound)).toBe(true);
+    expect(sameSound(wish, { ...sound, ratio: null })).toBe(false);
   });
 
 });

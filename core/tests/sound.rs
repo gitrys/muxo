@@ -142,6 +142,7 @@ fn mixed_with_the_measured_offset_both_tracks_lie_on_each_other() {
         offset: i64::from(measured.offset_ms) * i64::from(RATE) / 1000,
         hear: Hear::Both,
         ears: 100,
+        ..Mix::default()
     });
     mixer.play(0);
     let mut out = vec![0.0; 40 * RATE as usize * 2];
@@ -169,6 +170,96 @@ fn mixed_with_the_measured_offset_both_tracks_lie_on_each_other() {
         best.abs() <= 1,
         "best fit {best} samples away from the measured offset {} ms",
         measured.offset_ms
+    );
+}
+
+/// The lag (in samples, within ±`window` ms) at which `right` fits `left` best over `from_s..to_s`.
+fn best_lag(left: &[f32], right: &[f32], from_s: usize, to_s: usize, window_ms: i64) -> i64 {
+    let window = window_ms * RATE as i64 / 1000;
+    let (from, to) = (from_s * RATE as usize, to_s * RATE as usize);
+    let best_of = |lags: &mut dyn Iterator<Item = i64>| {
+        lags.max_by(|a, b| {
+            correlation(left, right, *a, from, to)
+                .total_cmp(&correlation(left, right, *b, from, to))
+        })
+        .unwrap()
+    };
+    let coarse = best_of(&mut (-window..=window).step_by(4));
+    best_of(&mut (coarse - 4..=coarse + 4))
+}
+
+/// The PAL dub (25 fps against the reference's 23.976) mixed with the measured offset, stretched by
+/// `ratio` (`None`: the exact one for the measured factor, as written): (left, right) = (reference, dub).
+fn pal_mixed(temp: &TempDir, ratio: Option<f64>) -> (Vec<f32>, Vec<f32>) {
+    let (reference, other) = (fixture("reference.mkv"), fixture("dub-pal.mkv"));
+    let measured = audio_align::align(
+        &AlignParams {
+            reference: reference.to_string_lossy().into_owned(),
+            reference_track: 1,
+            other: other.to_string_lossy().into_owned(),
+            other_track: 1,
+            reference_speech: Vec::new(),
+            other_speech: Vec::new(),
+        },
+        &temp.0,
+        u64::MAX,
+        None,
+        &temp.0.join("cues"),
+        &locator(),
+        None,
+        &|_, _| {},
+    )
+    .unwrap();
+    assert_eq!(measured.verdict, audio_align::AlignVerdict::Tempo);
+    let ratio = ratio.unwrap_or_else(|| muxo_core::audio_merge::exact_ratio(measured.ratio));
+    let mut mixer = Mixer::new(
+        FileTrack::open(&prepare(&temp.0, &reference, u64::MAX)).unwrap(),
+        FileTrack::open(&prepare(&temp.0, &other, u64::MAX)).unwrap(),
+        RATE,
+    );
+    mixer.set_mix(Mix {
+        offset: i64::from(measured.offset_ms) * i64::from(RATE) / 1000,
+        hear: Hear::Both,
+        ears: 100,
+        ratio,
+    });
+    mixer.play(0);
+    let mut out = vec![0.0; 44 * RATE as usize * 2];
+    // In pieces, as the sound card asks for them.
+    for piece in out.chunks_mut(2 * 1024) {
+        mixer.render(piece).unwrap();
+    }
+    (
+        out.iter().step_by(2).copied().collect(),
+        out.iter().skip(1).step_by(2).copied().collect(),
+    )
+}
+
+#[test]
+fn a_pal_dub_played_stretched_lies_on_the_reference_at_the_start_and_the_end() {
+    // D174: heard as it is written, the dub fits from start to end.
+    let temp = TempDir::new("sound-pal");
+    let (left, right) = pal_mixed(&temp, None);
+    let start = best_lag(&left, &right, 3, 13, 20);
+    let end = best_lag(&left, &right, 30, 40, 20);
+    println!("stretched: best fit {start} samples at the start, {end} at the end");
+    let ms = RATE as i64 / 1000;
+    assert!(start.abs() <= 2 * ms, "start {start} samples off");
+    assert!(end.abs() <= 2 * ms, "end {end} samples off");
+    // No drift: the end lies where the start does, to a quarter of a millisecond.
+    assert!(
+        (end - start).abs() <= ms / 4,
+        "drifted from {start} to {end} samples"
+    );
+
+    // Counter-check: moved alone, the end lies more than the ±20 ms looked at away, so the best
+    // fit sticks to an edge of the window or anywhere but 0.
+    let (left, right) = pal_mixed(&temp, Some(1.0));
+    let end = best_lag(&left, &right, 30, 40, 20);
+    println!("moved alone: best fit {end} samples at the end");
+    assert!(
+        end.abs() > 2 * ms,
+        "moved alone the end fits too ({end} samples)"
     );
 }
 

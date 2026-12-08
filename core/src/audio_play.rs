@@ -28,7 +28,7 @@ pub struct Stretch {
 /// numbers them), the offset (positive: the track to add later, as `mkvmerge --sync`), what is
 /// heard, how much of the reference goes to the left ear with both heard (0–100, D155), where to
 /// jump (`None`: stay), whether it plays, and the marked stretch.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioWish {
     pub reference_path: String,
@@ -41,4 +41,8 @@ pub struct AudioWish {
     pub at_ms: Option<u32>,
     pub playing: bool,
     pub stretch: Option<Stretch>,
+    /// How much longer the track to add plays, stretched as when it is written (D174,
+    /// [`crate::audio_merge::SpeedChange::ratio`]); `None` plays it as it is.
+    #[serde(default)]
+    pub ratio: Option<f64>,
 }

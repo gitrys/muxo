@@ -766,7 +766,10 @@ export function AudioSyncTab({
   const playerOpen = player !== null && playKey !== null && player.key === playKey;
   const playing = playerOpen && player.playing;
   const sound: PlaySound | null =
-    offsetMs === null ? null : { offsetMs, hear, ears, stretch: stretchOf(marking.mark, loop) };
+    offsetMs === null
+      ? null
+      : // Heard stretched while it is written stretched; Keep pitch is heard resampled (D174).
+        { offsetMs, hear, ears, stretch: stretchOf(marking.mark, loop), ratio: facts.speed?.ratio ?? null };
 
   // The sound to hear (D155): a measurement keeps it; what is missing the backend prepares as a job.
   const { soundNow, askSoundAgain } = useSoundReady(
@@ -1002,7 +1005,7 @@ export function AudioSyncTab({
           {
             value: "keepPitch",
             label: "Keep pitch",
-            title: "Only the speed changes (Rubber Band): for a release whose pitch was already corrected.",
+            title: "Only the speed changes (Rubber Band): for a release whose pitch was already corrected. Play hears it resampled; the timing is the same.",
           },
         ]}
         onChange={(pitch) => setShared({ ...shared, pitch })}
@@ -1678,6 +1681,7 @@ export function AudioSyncTab({
         lanes={lanes}
         view={view}
         offsetMs={offsetMs ?? result?.offsetMs ?? 0}
+        ratio={facts.speed?.ratio ?? 1}
         disabled={writing}
         marking={marking}
         kept={look}

@@ -150,6 +150,7 @@ pub(crate) fn apply_wish(player: &mut SoundPlayer, wish: &AudioWish) -> Result<(
     player.set_offset(i64::from(wish.offset_ms))?;
     player.set_hear(wish.hear)?;
     player.set_ears(wish.ears)?;
+    player.set_ratio(wish.ratio.unwrap_or(1.0))?;
     player.set_range(
         wish.stretch
             .map(|s| (i64::from(s.from_ms), i64::from(s.to_ms), s.looped)),

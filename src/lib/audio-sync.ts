@@ -544,7 +544,8 @@ export function stretchOf(mark: Span | null, loop: boolean): Stretch | null {
 /** The two tracks played (D146), as the measurement names them. */
 export type PlayLanes = { reference: { path: string; track: number }; other: { path: string; track: number } };
 /** What the tab sets of the sound: the offset, what is heard and on which ear (D155), the stretch. */
-export type PlaySound = { offsetMs: number; hear: Hear; ears: number; stretch: Stretch | null };
+/** `ratio`: the track to add plays stretched as when written (D174); `null` as it is. */
+export type PlaySound = { offsetMs: number; hear: Hear; ears: number; stretch: Stretch | null; ratio: number | null };
 
 /** What is asked of Muxo's sound (D155): the sound, playing or not, and where to jump (`null`: stay). */
 export function wishOf(lanes: PlayLanes, sound: PlaySound, playing: boolean, atMs: number | null): AudioWish_Deserialize {
@@ -557,6 +558,7 @@ export function wishOf(lanes: PlayLanes, sound: PlaySound, playing: boolean, atM
     hear: sound.hear,
     ears: sound.ears,
     stretch: sound.stretch,
+    ratio: sound.ratio,
     playing,
     atMs,
   };
@@ -570,7 +572,13 @@ export function sameSound(wish: AudioWish_Deserialize, sound: PlaySound): boolea
     asked === null || wanted === null
       ? asked === wanted
       : asked.fromMs === wanted.fromMs && asked.toMs === wanted.toMs && asked.looped === wanted.looped;
-  return wish.offsetMs === sound.offsetMs && wish.hear === sound.hear && wish.ears === sound.ears && sameStretch;
+  return (
+    wish.offsetMs === sound.offsetMs &&
+    wish.hear === sound.hear &&
+    wish.ears === sound.ears &&
+    (wish.ratio ?? null) === sound.ratio &&
+    sameStretch
+  );
 }
 
 /** The parts of the focused element that decide whether a key of the tab belongs to it. */

@@ -17,7 +17,10 @@ import {
   lineBars,
   markOf,
   MAX_BUCKETS,
+  movedBy,
   otherRange,
+  ownAt,
+  placedAt,
   onsetMarks,
   onsetsLoad,
   overviewSuffices,
@@ -85,8 +88,16 @@ describe("views", () => {
 
   it("reads the second track where the offset puts it", () => {
     // Delayed by 6 s: at 10 s of the reference it plays its own 4 s.
-    expect(otherRange({ fromMs: 10_000, spanMs: 2000 }, 6000)).toEqual({ fromMs: 4000, toMs: 6000 });
-    expect(otherRange({ fromMs: 0, spanMs: 2000 }, -1250)).toEqual({ fromMs: 1250, toMs: 3250 });
+    expect(otherRange({ fromMs: 10_000, spanMs: 2000 }, movedBy(6000))).toEqual({ fromMs: 4000, toMs: 6000 });
+    expect(otherRange({ fromMs: 0, spanMs: 2000 }, movedBy(-1250))).toEqual({ fromMs: 1250, toMs: 3250 });
+    // Stretched (D174): the track to add runs 26/25 faster, so the reference's 10.48–10.74 s show
+    // its own 10–10.25 s, after 0.48 s of delay.
+    const stretched = { shiftMs: 480, ratio: 26 / 25 };
+    const range = otherRange({ fromMs: 10_880, spanMs: 260 }, stretched);
+    expect(range.fromMs).toBeCloseTo(10_000, 6);
+    expect(range.toMs).toBeCloseTo(10_250, 6);
+    expect(placedAt(range.toMs, stretched)).toBeCloseTo(11_140, 6);
+    expect(ownAt(placedAt(1234, stretched), stretched)).toBeCloseTo(1234, 6);
   });
 
   it("asks for a slice a pixel, a sample each at least", () => {
@@ -197,24 +208,24 @@ describe("waveform dock", () => {
     const curve = { startMs: 1000, stepMs: 10, values: [0, 2, 8, 1, null, 0, 4, 0.5] };
     const view = { fromMs: 1000, spanMs: 100 };
     // 10 px per 10 ms; values 0, null and below a share of 0.15 are left out.
-    expect(onsetMarks(curve, view, 0, 100)).toEqual([
+    expect(onsetMarks(curve, view, movedBy(0), 100)).toEqual([
       { x: 10, strength: 0.25 },
       { x: 20, strength: 1 },
       { x: 60, strength: 0.5 },
     ]);
     // The second track moved by +30 ms: its onsets appear 30 px later, those past the edge drop.
-    expect(onsetMarks(curve, view, 30, 100)).toEqual([
+    expect(onsetMarks(curve, view, movedBy(30), 100)).toEqual([
       { x: 40, strength: 0.25 },
       { x: 50, strength: 1 },
       { x: 90, strength: 0.5 },
     ]);
     // 20 ms per pixel: several values in one column count once, with the strongest.
-    expect(onsetMarks(curve, view, 0, 5)).toEqual([
+    expect(onsetMarks(curve, view, movedBy(0), 5)).toEqual([
       { x: 0, strength: 0.25 },
       { x: 1, strength: 1 },
       { x: 3, strength: 0.5 },
     ]);
-    expect(onsetMarks({ startMs: 0, stepMs: 10, values: [] }, view, 0, 100)).toEqual([]);
+    expect(onsetMarks({ startMs: 0, stepMs: 10, values: [] }, view, movedBy(0), 100)).toEqual([]);
   });
 
   it("spaces the ruler to the width", () => {
@@ -342,12 +353,12 @@ describe("speech lines", () => {
       [15_000, 15_001],
       [30_000, 31_000],
     ];
-    expect(lineBars(lines, view, 0, 1000)).toEqual([
+    expect(lineBars(lines, view, movedBy(0), 1000)).toEqual([
       { x: -100, width: 300 },
       { x: 500, width: 2 },
     ]);
     // Moved 1 s later: the first bar starts on the left edge.
-    expect(lineBars(lines, view, 1000, 1000)[0]).toEqual({ x: 0, width: 300 });
+    expect(lineBars(lines, view, movedBy(1000), 1000)[0]).toEqual({ x: 0, width: 300 });
   });
 
   it("finds the line a moment lies within, the end not counting", () => {
