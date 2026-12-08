@@ -5,7 +5,7 @@ import type { LibraryFile_Serialize } from "@/bindings";
 import { QuickEditDialog, RemoveFilesDialog } from "./file-list-menu";
 
 // The dialogs show only path and name.
-const file = (name: string) => ({ path: `D:\${name}`, name }) as unknown as LibraryFile_Serialize;
+const file = (name: string) => ({ path: `D:\\${name}`, name }) as unknown as LibraryFile_Serialize;
 const three = [file("A.mkv"), file("B.mkv"), file("C.mkv")];
 
 describe("QuickEditDialog (D28)", () => {
@@ -24,6 +24,20 @@ describe("QuickEditDialog (D28)", () => {
 
     await user.click(screen.getByRole("button", { name: "Write to 3 files" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the first eight names with their path as tooltip, then “and N more” (D117)", () => {
+    const ten = Array.from({ length: 10 }, (_, i) => file(`E${i + 1}.mkv`));
+    render(<QuickEditDialog files={ten} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+
+    const items = screen.getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([...ten.slice(0, 8).map((f) => f.name), "and 2 more"]);
+    expect(items.slice(0, 8).map((li) => li.getAttribute("title"))).toEqual(ten.slice(0, 8).map((f) => f.path));
+  });
+
+  it("lists a single file too", () => {
+    render(<QuickEditDialog files={[file("A.mkv")]} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole("listitem").getAttribute("title")).toBe("D:\\A.mkv");
   });
 });
 

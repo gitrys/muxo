@@ -23,9 +23,6 @@ import { afterMenuCloses, countSuffix, fileMenu, removeFilesQuestion } from "@/l
 import { NameList } from "@/components/name-list";
 import { cn } from "@/lib/utils";
 
-/** How many file names the Edit-in-place question lists before "and N more". */
-const MAX_NAMES = 8;
-
 /** What the right-click menu of the file list can do (D52); the app wires it to the commands. */
 export type FileMenuActions = {
   remux: (paths: string[]) => void;
@@ -222,7 +219,6 @@ export function QuickEditDialog({
   onCancel: () => void;
 }) {
   const n = files.length;
-  const shown = files.slice(0, MAX_NAMES);
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
       <DialogContent className="w-[30rem] gap-3 px-5 pt-4 pb-4">
@@ -234,14 +230,7 @@ export function QuickEditDialog({
             {n === 1 ? "file" : "files"} – no remux, no new file. Revert cannot undo it.
           </DialogDescription>
         </div>
-        <ul className="flex flex-col gap-0.5 text-xs">
-          {shown.map((f) => (
-            <li key={f.path} className="truncate" title={f.path}>
-              {f.name}
-            </li>
-          ))}
-          {n > shown.length && <li className="text-muted-foreground">and {n - shown.length} more</li>}
-        </ul>
+        <NameList names={files.map((f) => ({ key: f.path, name: f.name, title: f.path }))} />
         <div className="mt-1 flex justify-end gap-2">
           <Button size="sm" variant="outline" autoFocus onClick={onCancel}>
             Cancel
