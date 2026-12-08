@@ -31,7 +31,8 @@ pub(crate) fn library_snapshot(
 
 /// Adds files and folders (folders searched in all depths for video files, D17, without what the
 /// exclusions name, D31). Returns once the files are listed; the analysis continues in the
-/// background and reports each file with `LibraryChanged`.
+/// background and reports each file with `LibraryChanged`. A path whose server is off or does not
+/// answer is reported as skipped at once, not searched (ta06 B5).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn add_paths(
@@ -46,8 +47,13 @@ pub(crate) async fn add_paths(
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     let exclusions = lock_settings(&settings).exclusions().clone();
 
+    let asking = app.clone();
     let found = run_blocking("Searching the folders", move || {
-        Ok(scan::collect_video_files_excluding(&paths, &exclusions))
+        Ok(scan::collect_reachable_video_files(
+            &paths,
+            &exclusions,
+            |path| reach::check_host(path, offline_server_in(&asking, path)),
+        ))
     })
     .await?;
 

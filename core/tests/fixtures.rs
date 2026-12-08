@@ -72,6 +72,38 @@ fn scan_ignores_other_files_and_skips_missing_paths() {
     assert!(!result.files.is_empty());
 }
 
+/// A folder whose server does not answer is reported at once with the reason and not searched
+/// (ta06 B5); the other folders are still searched.
+#[test]
+fn scan_skips_a_path_the_reach_check_refuses() {
+    let (movies, edge) = (fixture("movies"), fixture("edge"));
+    let refused = movies.clone();
+    let result = scan::collect_reachable_video_files(
+        &[movies.clone(), edge.clone()],
+        &scan::Exclusions::default(),
+        |path| {
+            if path == refused {
+                Err(AppError::Io("The server NAS is off.".to_owned()))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(
+        result.skipped,
+        vec![scan::SkippedPath {
+            path: movies.display().to_string(),
+            reason: "The server NAS is off.".to_owned(),
+        }]
+    );
+    assert!(!result.files.is_empty());
+    assert!(
+        result.files.iter().all(|f| f.starts_with(&edge)),
+        "{:?}",
+        result.files
+    );
+}
+
 /// Only on Unix: Windows has no simple way to make a folder unreadable for its own user.
 #[cfg(unix)]
 #[test]

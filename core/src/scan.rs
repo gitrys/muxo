@@ -173,6 +173,17 @@ pub fn collect_video_files(paths: &[PathBuf]) -> ScanResult {
 /// the user gave is never left out: a chosen file is added and a chosen folder searched, whatever
 /// their names.
 pub fn collect_video_files_excluding(paths: &[PathBuf], exclusions: &Exclusions) -> ScanResult {
+    collect_reachable_video_files(paths, exclusions, |_| Ok(()))
+}
+
+/// Like [`collect_video_files_excluding`], asking `reachable` first for each path given: one it
+/// refuses (e.g. the server is off, `reach::check_host`) is reported with the reason and not
+/// searched, so it does not wait for the system's time limits (ta06 B5).
+pub fn collect_reachable_video_files(
+    paths: &[PathBuf],
+    exclusions: &Exclusions,
+    reachable: impl Fn(&Path) -> Result<(), AppError>,
+) -> ScanResult {
     let mut scan = Scan {
         exclusions,
         found: BTreeSet::new(),
@@ -181,6 +192,13 @@ pub fn collect_video_files_excluding(paths: &[PathBuf], exclusions: &Exclusions)
         excluded_folders: BTreeSet::new(),
     };
     for path in paths {
+        if let Err(error) = reachable(path) {
+            scan.skipped.push(SkippedPath {
+                path: path.display().to_string(),
+                reason: error.to_string(),
+            });
+            continue;
+        }
         match std::fs::metadata(path) {
             Err(error) => scan.skipped.push(skip(path, &error)),
             Ok(metadata) if metadata.is_dir() => scan.dir(path),
