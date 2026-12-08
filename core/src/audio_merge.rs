@@ -1,6 +1,7 @@
 //! Adding an audio track of another file to a reference file, moved by an offset (D141): with
-//! `mkvmerge --sync`, so the track is copied as it is, not encoded again. The result is a new file,
-//! or it replaces the reference: written beside it, checked, then put in its place while the
+//! `mkvmerge --sync`, so the track is copied as it is, not encoded again. A track that runs at
+//! another speed is first stretched and encoded again with ffmpeg (D174). The result is a new
+//! file, or it replaces the reference: written beside it, checked, then put in its place while the
 //! original goes to the Recycle Bin.
 
 use std::ffi::OsString;
@@ -21,7 +22,8 @@ use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
 use crate::reach;
 use crate::remux;
-use crate::tools::ToolLocator;
+use crate::subtitles::drift;
+use crate::tools::{self, ToolLocator};
 
 pub const JOB_KIND: &str = "audio-merge";
 
@@ -49,8 +51,51 @@ pub enum NewFileFolder {
     Chosen { path: String },
 }
 
+/// How a stretched track keeps its pitch (D174).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PitchMode {
+    /// Speed and pitch change together, as when the track is played slower: undoes the classic
+    /// PAL speed-up, which raised the pitch.
+    #[default]
+    Resample,
+    /// Only the speed changes (Rubber Band): for a release whose pitch was already corrected.
+    KeepPitch,
+}
+
+/// What a stretched track is encoded as (D174).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StretchFormat {
+    /// Lossless, 24 bit.
+    #[default]
+    Flac,
+    /// 640 kbit/s, 256 for mono and stereo; at most 6 channels.
+    Ac3,
+    /// 96 kbit/s per channel.
+    Opus,
+}
+
+/// Stretching the track before it is added (D174): it becomes `ratio` times as long
+/// ([`crate::audio_align::AlignResult::ratio`], 25/23.976 for PAL speed-up).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedChange {
+    pub ratio: f64,
+    #[serde(default)]
+    pub pitch: PitchMode,
+    #[serde(default)]
+    pub format: StretchFormat,
+}
+
+/// The part of a merge's progress that stretching takes (D174).
+const STRETCH_SHARE: f64 = 0.8;
+
+/// The ratios a track may be stretched by: frame rate changes lie far inside.
+const RATIO_RANGE: std::ops::RangeInclusive<f64> = 0.8..=1.25;
+
 /// What the window asks for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeRequest {
     pub reference: String,
@@ -68,6 +113,9 @@ pub struct MergeRequest {
     /// Where a new file goes; unused when the reference is replaced.
     #[serde(default)]
     pub folder: NewFileFolder,
+    /// Stretch the track first (D174); `None` moves it only. Requests saved before have none.
+    #[serde(default)]
+    pub speed: Option<SpeedChange>,
 }
 
 /// What a job keeps: the request, where the new file goes, and the tag of its partial file (so
@@ -92,6 +140,271 @@ impl MergeParams {
     fn original(&self) -> PathBuf {
         original_path(Path::new(&self.request.reference), &self.tag)
     }
+
+    fn stretched(&self) -> PathBuf {
+        stretched_path(
+            Path::new(&self.output_dir),
+            Path::new(&self.request.reference),
+            &self.tag,
+        )
+    }
+}
+
+/// Where the stretched track waits for mkvmerge: beside the partial file,
+/// `Name.muxo-<tag>.stretched.mka`.
+pub fn stretched_path(output_dir: &Path, reference: &Path, tag: &str) -> PathBuf {
+    let stem = reference
+        .file_stem()
+        .map_or_else(|| "output".to_owned(), |s| s.to_string_lossy().into_owned());
+    output_dir.join(format!("{stem}.muxo-{tag}.stretched.mka"))
+}
+
+/// The ratio a track is stretched by: when `ratio` is that of two known frame rates
+/// ([`drift::frame_rates_for`]), their exact one (23.976 is 24000/1001), as a measured ratio is
+/// only close (D174): 0.00001 off is 70 ms at the end of a two-hour film. Else `ratio` itself.
+pub fn exact_ratio(ratio: f64) -> f64 {
+    let exact = |rate: f64| {
+        if (rate - 23.976).abs() < 0.001 {
+            24_000.0 / 1001.0
+        } else {
+            rate
+        }
+    };
+    match drift::frame_rates_for(ratio) {
+        Some((from, to)) => exact(from) / exact(to),
+        None => ratio,
+    }
+}
+
+/// A stretch Muxo can do: inside [`RATIO_RANGE`], and not 1 (that is moving only).
+pub fn check_speed(speed: &SpeedChange) -> Result<(), AppError> {
+    if !speed.ratio.is_finite() || !RATIO_RANGE.contains(&speed.ratio) {
+        return Err(AppError::InvalidInput(format!(
+            "A track can be stretched by a factor from {} to {}, not {:.5}.",
+            RATIO_RANGE.start(),
+            RATIO_RANGE.end(),
+            speed.ratio
+        )));
+    }
+    if (speed.ratio - 1.0).abs() < 1e-9 {
+        return Err(AppError::InvalidInput(
+            "A factor of 1 does not stretch the track; add it without stretching.".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The format can hold a track of `channels`: AC-3 has at most 6.
+pub fn check_channels(format: StretchFormat, channels: Option<u32>) -> Result<(), AppError> {
+    match (format, channels) {
+        (StretchFormat::Ac3, Some(n)) if n > 6 => Err(AppError::InvalidInput(format!(
+            "AC-3 holds at most 6 channels, the track has {n}. Choose FLAC or Opus."
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// ffmpeg's filter: the track on the file's time line, as it was measured
+/// (`aresample=async=1:first_pts=0`, D141), then stretched. With Rubber Band the timing is exact
+/// (D174); without it, Resample rounds the sample rate (a few ms over hours) and Keep pitch takes
+/// `atempo`.
+pub fn stretch_filter(speed: &SpeedChange, rubberband: bool, channels: Option<u32>) -> String {
+    let tempo = format!("{:.12}", 1.0 / speed.ratio);
+    let stretch = match (speed.pitch, rubberband) {
+        (PitchMode::Resample, true) => format!("rubberband=tempo={tempo}:pitch={tempo}"),
+        (PitchMode::Resample, false) => format!(
+            "aresample=48000,asetrate={},aresample=48000",
+            (48_000.0 / speed.ratio).round() as u32
+        ),
+        (PitchMode::KeepPitch, true) => format!("rubberband=tempo={tempo}:channels=together"),
+        (PitchMode::KeepPitch, false) => format!("atempo={tempo}"),
+    };
+    let mut filter = format!("aresample=async=1:first_pts=0,{stretch}");
+    // libopus takes 5.1 and 7.1, not their "side" forms: the channels are only named anew.
+    if speed.format == StretchFormat::Opus {
+        match channels {
+            Some(6) => filter.push_str(",channelmap=channel_layout=5.1"),
+            Some(8) => filter.push_str(",channelmap=channel_layout=7.1"),
+            _ => {}
+        }
+    }
+    filter
+}
+
+/// ffmpeg's arguments to stretch track `id` of `other` into `output` (Matroska audio), reporting
+/// how far it is on stdout (`-progress`). The track keeps its language and name.
+pub fn stretch_arguments(
+    other: &Path,
+    id: u32,
+    speed: &SpeedChange,
+    rubberband: bool,
+    channels: Option<u32>,
+    output: &Path,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "-nostdin".into(),
+        "-v".into(),
+        "error".into(),
+        "-nostats".into(),
+        "-progress".into(),
+        "pipe:1".into(),
+        "-y".into(),
+        "-i".into(),
+        other.into(),
+        "-map".into(),
+        format!("0:{id}").into(),
+        "-vn".into(),
+        "-sn".into(),
+        "-dn".into(),
+        "-af".into(),
+        stretch_filter(speed, rubberband, channels).into(),
+    ];
+    let codec: Vec<String> = match speed.format {
+        StretchFormat::Flac => ["flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24"]
+            .map(str::to_owned)
+            .to_vec(),
+        StretchFormat::Ac3 => {
+            let rate = if channels.unwrap_or(2) > 2 {
+                "640k"
+            } else {
+                "256k"
+            };
+            vec!["ac3".to_owned(), "-b:a".to_owned(), rate.to_owned()]
+        }
+        StretchFormat::Opus => vec![
+            "libopus".to_owned(),
+            "-b:a".to_owned(),
+            format!("{}k", 96 * channels.unwrap_or(2).max(1)),
+        ],
+    };
+    args.push("-c:a".into());
+    args.extend(codec.into_iter().map(OsString::from));
+    args.extend(["-f".into(), "matroska".into(), output.into()]);
+    args
+}
+
+/// ffmpeg, and whether it has the `rubberband` filter (D174).
+pub struct Stretcher<'a> {
+    pub locator: &'a ToolLocator,
+    pub ffmpeg: PathBuf,
+    pub rubberband: bool,
+}
+
+impl<'a> Stretcher<'a> {
+    /// Finds ffmpeg and asks it for its filters; a build without Rubber Band stretches all the
+    /// same ([`stretch_filter`]).
+    pub fn find(locator: &'a ToolLocator) -> Result<Stretcher<'a>, AppError> {
+        let ffmpeg = locator.find(&tools::FFMPEG)?;
+        let rubberband = has_filter(&ffmpeg, "rubberband");
+        if !rubberband {
+            log::info!(
+                "{} has no rubberband filter: stretching rounds the rate or takes atempo",
+                ffmpeg.display()
+            );
+        }
+        Ok(Stretcher {
+            locator,
+            ffmpeg,
+            rubberband,
+        })
+    }
+}
+
+/// Whether `ffmpeg -filters` lists `name`; `false` when ffmpeg does not answer.
+fn has_filter(ffmpeg: &Path, name: &str) -> bool {
+    match platform::run(
+        ffmpeg,
+        ["-hide_banner", "-filters"],
+        std::time::Duration::from_secs(15),
+    ) {
+        Ok(output) => filters_list(&String::from_utf8_lossy(&output.stdout), name),
+        Err(e) => {
+            log::warn!("ffmpeg did not list its filters: {e}");
+            false
+        }
+    }
+}
+
+/// Whether the text of `ffmpeg -filters` (" .. rubberband  A->A  Apply …") lists `name`.
+fn filters_list(text: &str, name: &str) -> bool {
+    text.lines()
+        .any(|line| line.split_whitespace().nth(1) == Some(name))
+}
+
+/// Deletes a file when dropped: the stretched track goes however the merge ends.
+struct RemovedAfter(PathBuf);
+
+impl Drop for RemovedAfter {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Stretches the request's track into `output` ([`stretch_arguments`]), reporting how far it is
+/// (0 to 1) when ffprobe knows the length. A failure or a cancel removes `output`.
+fn stretch_track(
+    stretcher: &Stretcher<'_>,
+    request: &MergeRequest,
+    speed: &SpeedChange,
+    channels: Option<u32>,
+    output: &Path,
+    cancel: Option<&AtomicBool>,
+    mut progress: impl FnMut(f64),
+) -> Result<(), AppError> {
+    let other = Path::new(&request.other);
+    let id = request.other_track;
+    let length_us = crate::sync::video_length_us(other, stretcher.locator, cancel)?
+        .map(|length| length * speed.ratio);
+    let args = stretch_arguments(other, id, speed, stretcher.rubberband, channels, output);
+    let run = platform::run_streaming_with(
+        &stretcher.ffmpeg,
+        &args,
+        &[],
+        platform::Streams::Stdout,
+        cancel,
+        |line| {
+            if let Some(fraction) =
+                length_us.and_then(|length| crate::sync::cut_progress(line, length))
+            {
+                progress(fraction);
+            }
+        },
+    );
+    let output_run = run.inspect_err(|_| {
+        let _ = fs::remove_file(output);
+    })?;
+    if output_run.exit_code != Some(0) || !output.is_file() {
+        let _ = fs::remove_file(output);
+        let errors = platform::ProcessOutput {
+            stdout: Vec::new(),
+            ..output_run
+        };
+        return Err(AppError::ToolFailed(format!(
+            "ffmpeg could not stretch the audio track: {}",
+            errors.messages()
+        )));
+    }
+    Ok(())
+}
+
+/// How the window names a stretch: "stretched 23.976 → 25 fps (Resample, FLAC)".
+pub fn stretch_words(speed: &SpeedChange, rubberband: bool) -> String {
+    let by = match drift::frame_rates_for(speed.ratio) {
+        Some((from, to)) => format!("{from} → {to} fps"),
+        None => format!("×{:.5}", speed.ratio),
+    };
+    let pitch = match (speed.pitch, rubberband) {
+        (PitchMode::Resample, true) => "Resample",
+        (PitchMode::Resample, false) => "Resample without Rubber Band",
+        (PitchMode::KeepPitch, true) => "Keep pitch",
+        (PitchMode::KeepPitch, false) => "Keep pitch with atempo, as ffmpeg has no Rubber Band",
+    };
+    let format = match speed.format {
+        StretchFormat::Flac => "FLAC",
+        StretchFormat::Ac3 => "AC-3",
+        StretchFormat::Opus => "Opus",
+    };
+    format!("stretched {by} ({pitch}, {format})")
 }
 
 /// Where the reference waits while the new file takes its name: `Name.muxo-<tag>.original.mkv`.
@@ -144,15 +457,34 @@ pub fn arguments(
     reference_tracks: &[Track],
     output: &Path,
 ) -> Vec<OsString> {
+    arguments_for(
+        request,
+        language,
+        reference_tracks,
+        output,
+        Path::new(&request.other),
+        request.other_track,
+    )
+}
+
+/// [`arguments`] with the track taken from `source`, track `id`: the stretched file (track 0)
+/// instead of the other file (D174).
+fn arguments_for(
+    request: &MergeRequest,
+    language: Option<&LanguageTag>,
+    reference_tracks: &[Track],
+    output: &Path,
+    source: &Path,
+    id: u32,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "--gui-mode".into(),
         "-o".into(),
         output.into(),
         "--track-order".into(),
-        track_order(reference_tracks, request.other_track).into(),
+        track_order(reference_tracks, id).into(),
     ];
     args.push(request.reference.clone().into());
-    let id = request.other_track;
     for option in [
         "--no-video",
         "--no-subtitles",
@@ -177,7 +509,7 @@ pub fn arguments(
     }
     args.push("--default-track-flag".into());
     args.push(format!("{id}:0").into());
-    args.push(request.other.clone().into());
+    args.push(source.into());
     args
 }
 
@@ -247,6 +579,8 @@ pub struct MergeOutcome {
     pub kept_original: Option<KeptOriginal>,
     /// Where the new track went among the reference's tracks ([`new_track_place`]).
     pub added_at: usize,
+    /// How the track was stretched ([`stretch_words`]), if it was.
+    pub stretched: Option<String>,
 }
 
 /// An original that stays beside the new file, and why.
@@ -293,6 +627,8 @@ pub struct Merge<'a> {
     pub mkvmerge: &'a Path,
     pub params: &'a MergeParams,
     pub trash: &'a dyn Fn(&Path) -> Result<(), NotRecycled>,
+    /// ffmpeg for a request with [`MergeRequest::speed`]; `None` refuses one.
+    pub stretch: Option<&'a Stretcher<'a>>,
 }
 
 fn io(path: &Path, e: &std::io::Error) -> AppError {
@@ -341,6 +677,7 @@ pub fn merge(
         mkvmerge,
         params,
         trash,
+        stretch,
     } = *merge;
     let request = &params.request;
     let reference = Path::new(&request.reference);
@@ -366,13 +703,56 @@ pub fn merge(
     let reference_tracks = mkvmerge::identify_cancellable(mkvmerge, reference, cancel)?;
     let other_tracks = mkvmerge::identify_cancellable(mkvmerge, other, cancel)?;
     check_audio(&other_tracks, request.other_track, other)?;
+    let channels = other_tracks
+        .iter()
+        .find(|t| t.id == request.other_track)
+        .and_then(|t| t.channels);
 
     // A partial file of an earlier, interrupted try is replaced.
     remux::remove_partial(&partial);
-    let args = arguments(request, language.as_ref(), &reference_tracks, &partial);
+    // Stretched first (D174): ffmpeg takes most of the time, mkvmerge the rest.
+    let stretched = params.stretched();
+    let _removed = RemovedAfter(stretched.clone());
+    let (source, source_id, share, stretched_words) = match &request.speed {
+        Some(speed) => {
+            check_speed(speed)?;
+            check_channels(speed.format, channels)?;
+            let speed = &SpeedChange {
+                ratio: exact_ratio(speed.ratio),
+                ..*speed
+            };
+            let stretcher = stretch.ok_or_else(|| {
+                AppError::Internal("Stretching the track needs ffmpeg.".to_owned())
+            })?;
+            stretch_track(
+                stretcher,
+                request,
+                speed,
+                channels,
+                &stretched,
+                cancel,
+                |fraction| progress(fraction * STRETCH_SHARE),
+            )?;
+            (
+                stretched.as_path(),
+                0,
+                STRETCH_SHARE,
+                Some(stretch_words(speed, stretcher.rubberband)),
+            )
+        }
+        None => (other, request.other_track, 0.0, None),
+    };
+    let args = arguments_for(
+        request,
+        language.as_ref(),
+        &reference_tracks,
+        &partial,
+        source,
+        source_id,
+    );
     let output = platform::run_streaming(mkvmerge, &args, cancel, |line| {
         if let Some(p) = remux::progress_of(line) {
-            progress(p);
+            progress(share + p * (1.0 - share));
         }
     })
     .inspect_err(|_| remux::remove_partial(&partial))?;
@@ -409,6 +789,7 @@ pub fn merge(
                 warnings,
                 kept_original: None,
                 added_at,
+                stretched: stretched_words,
             })
         }
         MergeTarget::ReplaceSource => {
@@ -438,6 +819,7 @@ pub fn merge(
                 warnings,
                 kept_original,
                 added_at,
+                stretched: stretched_words,
             })
         }
     }
@@ -479,6 +861,7 @@ pub fn check_audio(tracks: &[Track], id: u32, file: &Path) -> Result<(), AppErro
 /// the original is still there. The partial file goes.
 pub fn recover_files(params: &MergeParams) {
     remux::remove_partial(&params.partial());
+    let _ = fs::remove_file(params.stretched());
     if params.request.target != MergeTarget::ReplaceSource {
         return;
     }
@@ -575,6 +958,9 @@ pub fn enqueue(
     if let Some(language) = request.language.as_deref() {
         LanguageTag::from_input(language)?;
     }
+    if let Some(speed) = &request.speed {
+        check_speed(speed)?;
+    }
     let reference = Path::new(&request.reference);
     if !reference.is_file() {
         return Err(AppError::Io(format!(
@@ -620,6 +1006,9 @@ pub fn finished_message(target: MergeTarget, outcome: &MergeOutcome) -> String {
         ),
         MergeTarget::ReplaceSource => format!("{file} now has the new audio track."),
     };
+    if let Some(stretched) = &outcome.stretched {
+        message.push_str(&format!(" The track was {stretched}."));
+    }
     if let Some(kept) = &outcome.kept_original {
         let name = file_name(&kept.path);
         message.push_str(&match kept.why {
@@ -681,6 +1070,10 @@ impl JobKind for MergeKind {
             .map_err(|e| AppError::Internal(format!("Invalid merge parameters: {e}.")))?;
         context.check_cancelled()?;
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
+        let stretcher = match params.request.speed {
+            Some(_) => Some(Stretcher::find(&self.tools)?),
+            None => None,
+        };
         let reference = PathBuf::from(&params.request.reference);
         let name = file_name(&reference);
         let report = |fraction: f64, message: &str| {
@@ -688,13 +1081,19 @@ impl JobKind for MergeKind {
                 log::warn!("Storing the progress of job {} failed: {e}", context.id());
             }
         };
-        report(0.0, &format!("Adding the audio track to {name}…"));
+        let doing = if params.request.speed.is_some() {
+            "Stretching and adding the audio track to"
+        } else {
+            "Adding the audio track to"
+        };
+        report(0.0, &format!("{doing} {name}…"));
         let mut last_percent = 0;
         let outcome = merge(
             &Merge {
                 mkvmerge: &mkvmerge,
                 params: &params,
                 trash: self.trash.as_ref(),
+                stretch: stretcher.as_ref(),
             },
             Some(context.cancel_flag()),
             // Every report writes the database: once per percent is enough.
@@ -702,10 +1101,7 @@ impl JobKind for MergeKind {
                 let percent = (fraction * 100.0).round() as u32;
                 if percent != last_percent {
                     last_percent = percent;
-                    report(
-                        fraction,
-                        &format!("Adding the audio track to {name}… {percent} %"),
-                    );
+                    report(fraction, &format!("{doing} {name}… {percent} %"));
                 }
             },
         )?;
@@ -796,6 +1192,7 @@ mod tests {
             name: Some("Deutsch".to_owned()),
             target: MergeTarget::NewFile,
             folder: NewFileFolder::OutputFolder,
+            speed: None,
         }
     }
 
@@ -1108,6 +1505,7 @@ mod tests {
             warnings: None,
             kept_original: None,
             added_at: 2,
+            stretched: None,
         };
         let expected = format!("Saved as Film.mkv in {}.", Path::new("/out").display());
         assert_eq!(finished_message(MergeTarget::NewFile, &outcome), expected);
@@ -1275,5 +1673,206 @@ mod tests {
         assert_eq!(fs::read(&reference).unwrap(), b"new");
         assert_eq!(fs::read(params.original()).unwrap(), b"original");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn speed(ratio: f64, pitch: PitchMode, format: StretchFormat) -> SpeedChange {
+        SpeedChange {
+            ratio,
+            pitch,
+            format,
+        }
+    }
+
+    const PAL: f64 = 25.0 / 23.976;
+
+    #[test]
+    fn a_measured_ratio_snaps_to_the_exact_one_of_its_frame_rates() {
+        let exact = 25.0 * 1001.0 / 24_000.0;
+        assert!((exact_ratio(1.04268) - exact).abs() < 1e-12);
+        assert!((exact_ratio(24.0 / 25.0) - 0.96).abs() < 1e-12);
+        assert!((exact_ratio(1.001) - 1001.0 / 1000.0).abs() < 1e-12);
+        // No pair of frame rates: the ratio as measured.
+        assert_eq!(exact_ratio(1.02), 1.02);
+    }
+
+    #[test]
+    fn only_a_ratio_in_range_and_other_than_1_stretches() {
+        let ok = |ratio| check_speed(&speed(ratio, PitchMode::Resample, StretchFormat::Flac));
+        assert!(ok(PAL).is_ok());
+        assert!(ok(0.96).is_ok());
+        assert!(ok(1.0).is_err());
+        assert!(ok(1.3).is_err());
+        assert!(ok(0.7).is_err());
+        assert!(ok(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn ac3_refuses_more_than_six_channels() {
+        let refused = check_channels(StretchFormat::Ac3, Some(8)).unwrap_err();
+        assert!(refused.to_string().contains("FLAC or Opus"), "{refused}");
+        assert!(check_channels(StretchFormat::Ac3, Some(6)).is_ok());
+        assert!(check_channels(StretchFormat::Flac, Some(8)).is_ok());
+        assert!(check_channels(StretchFormat::Opus, Some(8)).is_ok());
+        assert!(check_channels(StretchFormat::Ac3, None).is_ok());
+    }
+
+    #[test]
+    fn the_filter_puts_the_track_on_its_time_line_then_stretches_it() {
+        let tempo = format!("{:.12}", 1.0 / PAL);
+        let flac = |pitch, rubberband| {
+            stretch_filter(&speed(PAL, pitch, StretchFormat::Flac), rubberband, Some(2))
+        };
+        assert_eq!(
+            flac(PitchMode::Resample, true),
+            format!("aresample=async=1:first_pts=0,rubberband=tempo={tempo}:pitch={tempo}")
+        );
+        assert_eq!(
+            flac(PitchMode::KeepPitch, true),
+            format!("aresample=async=1:first_pts=0,rubberband=tempo={tempo}:channels=together")
+        );
+        // Without Rubber Band: the rate rounded, or atempo.
+        assert_eq!(
+            flac(PitchMode::Resample, false),
+            "aresample=async=1:first_pts=0,aresample=48000,asetrate=46034,aresample=48000"
+        );
+        assert_eq!(
+            flac(PitchMode::KeepPitch, false),
+            format!("aresample=async=1:first_pts=0,atempo={tempo}")
+        );
+    }
+
+    #[test]
+    fn opus_gets_5_1_and_7_1_named_as_it_takes_them() {
+        let opus = |channels| {
+            stretch_filter(
+                &speed(PAL, PitchMode::Resample, StretchFormat::Opus),
+                true,
+                channels,
+            )
+        };
+        assert!(opus(Some(6)).ends_with(",channelmap=channel_layout=5.1"));
+        assert!(opus(Some(8)).ends_with(",channelmap=channel_layout=7.1"));
+        assert!(!opus(Some(2)).contains("channelmap"));
+        let flac = stretch_filter(
+            &speed(PAL, PitchMode::Resample, StretchFormat::Flac),
+            true,
+            Some(6),
+        );
+        assert!(!flac.contains("channelmap"));
+    }
+
+    #[test]
+    fn the_encoder_follows_the_format_and_the_channels() {
+        let args = |format, channels| {
+            strings(&stretch_arguments(
+                Path::new("dub.mkv"),
+                2,
+                &speed(PAL, PitchMode::Resample, format),
+                true,
+                channels,
+                Path::new("out.mka"),
+            ))
+        };
+        let flac = args(StretchFormat::Flac, Some(6));
+        let at = |args: &[String], option: &str| {
+            let i = args.iter().position(|a| a == option).unwrap();
+            args[i + 1].clone()
+        };
+        assert_eq!(at(&flac, "-map"), "0:2");
+        assert_eq!(at(&flac, "-i"), "dub.mkv");
+        assert_eq!(at(&flac, "-c:a"), "flac");
+        assert_eq!(at(&flac, "-sample_fmt"), "s32");
+        assert_eq!(at(&flac, "-bits_per_raw_sample"), "24");
+        assert_eq!(at(&flac, "-f"), "matroska");
+        assert_eq!(flac.last().map(String::as_str), Some("out.mka"));
+        assert_eq!(at(&args(StretchFormat::Ac3, Some(6)), "-b:a"), "640k");
+        assert_eq!(at(&args(StretchFormat::Ac3, Some(2)), "-b:a"), "256k");
+        assert_eq!(at(&args(StretchFormat::Opus, Some(6)), "-c:a"), "libopus");
+        assert_eq!(at(&args(StretchFormat::Opus, Some(6)), "-b:a"), "576k");
+        assert_eq!(at(&args(StretchFormat::Opus, None), "-b:a"), "192k");
+    }
+
+    #[test]
+    fn the_filter_list_of_ffmpeg_is_read_by_name() {
+        let text = " .. atempo            A->A       Adjust audio tempo.\n \
+                    .. rubberband        A->A       Apply time-stretching and pitch-shifting.\n";
+        assert!(filters_list(text, "rubberband"));
+        assert!(filters_list(text, "atempo"));
+        assert!(!filters_list(text, "rubber"));
+        assert!(!filters_list(
+            " .. atempo   A->A  Adjust audio tempo.\n",
+            "rubberband"
+        ));
+    }
+
+    #[test]
+    fn the_stretched_track_lies_beside_the_partial_file_and_goes_after_a_stop() {
+        let dir = std::env::temp_dir().join(format!("muxo-stretch-recover-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let params = MergeParams {
+            request: request(),
+            output_dir: dir.to_string_lossy().into_owned(),
+            tag: "t1".to_owned(),
+        };
+        let stretched = params.stretched();
+        assert_eq!(stretched, dir.join("ref.muxo-t1.stretched.mka"));
+        fs::write(&stretched, b"x").unwrap();
+        recover_files(&params);
+        assert!(!stretched.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_request_saved_before_moves_only() {
+        let old = serde_json::json!({
+            "reference": "ref.mkv",
+            "other": "dub.ac3",
+            "otherTrack": 0,
+            "offsetMs": 100,
+            "language": null,
+            "name": null,
+            "target": "newFile"
+        });
+        let request: MergeRequest = serde_json::from_value(old).unwrap();
+        assert_eq!(request.speed, None);
+        let stretched: MergeRequest = serde_json::from_value(serde_json::json!({
+            "reference": "ref.mkv",
+            "other": "dub.ac3",
+            "otherTrack": 0,
+            "offsetMs": 100,
+            "language": null,
+            "name": null,
+            "target": "newFile",
+            "speed": { "ratio": 1.0427 }
+        }))
+        .unwrap();
+        let speed = stretched.speed.unwrap();
+        assert_eq!(speed.pitch, PitchMode::Resample);
+        assert_eq!(speed.format, StretchFormat::Flac);
+    }
+
+    #[test]
+    fn the_message_names_the_stretch() {
+        let words = stretch_words(&speed(PAL, PitchMode::Resample, StretchFormat::Flac), true);
+        assert_eq!(words, "stretched 25 → 23.976 fps (Resample, FLAC)");
+        let fallback = stretch_words(
+            &speed(1.02, PitchMode::KeepPitch, StretchFormat::Opus),
+            false,
+        );
+        assert_eq!(
+            fallback,
+            "stretched ×1.02000 (Keep pitch with atempo, as ffmpeg has no Rubber Band, Opus)"
+        );
+        let outcome = MergeOutcome {
+            output: PathBuf::from("/films/Film.mkv"),
+            warnings: None,
+            kept_original: None,
+            added_at: 2,
+            stretched: Some(words),
+        };
+        assert_eq!(
+            finished_message(MergeTarget::ReplaceSource, &outcome),
+            "Film.mkv now has the new audio track. The track was stretched 25 → 23.976 fps (Resample, FLAC)."
+        );
     }
 }

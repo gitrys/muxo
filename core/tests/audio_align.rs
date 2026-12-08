@@ -15,7 +15,8 @@ use muxo_core::AppError;
 use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::audio_align::{self, AlignParams, AlignResult, AlignVerdict, TrackAt};
 use muxo_core::audio_merge::{
-    self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder, NotRecycled,
+    self, Merge, MergeParams, MergeRequest, MergeTarget, NewFileFolder, NotRecycled, PitchMode,
+    SpeedChange, StretchFormat, Stretcher,
 };
 use muxo_core::db::Db;
 use muxo_core::edits::TrackChange;
@@ -368,6 +369,7 @@ fn request(
         name: Some("Deutsch".to_owned()),
         target,
         folder: NewFileFolder::OutputFolder,
+        speed: None,
     }
 }
 
@@ -406,6 +408,7 @@ fn merged_lines_up(other: &str, other_track: u32, offset_ms: i32, name: &str) {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &no_trash,
+            stretch: None,
         },
         None,
         |_| {},
@@ -434,6 +437,192 @@ fn merged_lines_up(other: &str, other_track: u32, offset_ms: i32, name: &str) {
     let again = measure(&cache.0, &output, 1, &output, 2);
     assert_eq!(again.verdict, AlignVerdict::Constant, "{again:?}");
     assert_near(again.offset_ms, 0, 20);
+}
+
+/// The PAL dub measured against the reference, and a request to add it stretched as measured
+/// (D174) with `pitch` and `format`, as a new file in `dir`.
+fn pal_request(dir: &Path, pitch: PitchMode, format: StretchFormat) -> MergeParams {
+    let cache = TempDir::new(&format!(
+        "{}-measure",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let measured = measure(
+        &cache.0,
+        &fixture("reference.mkv"),
+        1,
+        &fixture("dub-pal.mkv"),
+        1,
+    );
+    assert_eq!(measured.verdict, AlignVerdict::Tempo, "{measured:?}");
+    let mut request = request(
+        &fixture("dub-pal.mkv"),
+        1,
+        measured.offset_ms,
+        &fixture("reference.mkv"),
+        MergeTarget::NewFile,
+    );
+    request.speed = Some(SpeedChange {
+        ratio: measured.ratio,
+        pitch,
+        format,
+    });
+    params(request, dir)
+}
+
+/// Writes the PAL dub stretched (D174), then checks the new file: the added track in `codec`
+/// with its language and name, nothing left beside it, and, lined up again against the
+/// reference's own track, at the same speed and in place.
+fn stretched_lines_up(pitch: PitchMode, format: StretchFormat, codec: &str, name: &str) {
+    let temp = TempDir::new(name);
+    let locator = locator();
+    let mkvmerge = locator.find(&mkvmerge::TOOL).unwrap();
+    let stretcher = Stretcher::find(&locator).unwrap();
+    let params = pal_request(&temp.0, pitch, format);
+    let mut reported = Vec::new();
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+            stretch: Some(&stretcher),
+        },
+        None,
+        |fraction| reported.push(fraction),
+    )
+    .unwrap();
+    assert!(
+        reported.windows(2).all(|w| w[0] <= w[1]),
+        "the progress only grows: {reported:?}"
+    );
+    assert!(
+        reported.iter().any(|f| *f > 0.0 && *f <= 0.8),
+        "stretching reports its part: {reported:?}"
+    );
+    let words = outcome.stretched.clone().unwrap();
+    assert!(words.starts_with("stretched 25 → 23.976 fps"), "{words}");
+    let written = mkvmerge::identify(&mkvmerge, &outcome.output).unwrap();
+    assert_eq!(written.len(), 3);
+    let added = &written[2];
+    assert_eq!(added.kind, TrackKind::Audio);
+    assert!(
+        added.codec.contains(codec),
+        "{} is not {codec}",
+        added.codec
+    );
+    assert_eq!(added.language_ietf.as_deref(), Some("de"));
+    assert_eq!(added.name.as_deref(), Some("Deutsch"));
+    assert!(!added.flags.default, "the added track is no default");
+    // The stretched track and the partial file are gone: only the new file is left.
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+
+    let cache = TempDir::new(&format!("{name}-cache"));
+    let output = outcome.output.to_string_lossy().into_owned();
+    let again = measure(&cache.0, &output, 1, &output, 2);
+    assert_eq!(again.verdict, AlignVerdict::Constant, "{again:?}");
+    assert_near(again.offset_ms, 0, 20);
+}
+
+#[test]
+fn a_pal_dub_stretched_by_resampling_lines_up_in_the_new_file() {
+    stretched_lines_up(
+        PitchMode::Resample,
+        StretchFormat::Flac,
+        "FLAC",
+        "stretch-resample-flac",
+    );
+}
+
+#[test]
+fn a_pal_dub_stretched_keeping_its_pitch_lines_up_in_the_new_file() {
+    stretched_lines_up(
+        PitchMode::KeepPitch,
+        StretchFormat::Flac,
+        "FLAC",
+        "stretch-keep-flac",
+    );
+}
+
+#[test]
+fn a_stretched_track_can_be_ac3_or_opus() {
+    stretched_lines_up(
+        PitchMode::Resample,
+        StretchFormat::Ac3,
+        "AC-3",
+        "stretch-resample-ac3",
+    );
+    stretched_lines_up(
+        PitchMode::Resample,
+        StretchFormat::Opus,
+        "Opus",
+        "stretch-resample-opus",
+    );
+}
+
+/// The counter-check: moved alone, the PAL dub still runs at another speed in the new file.
+#[test]
+fn a_pal_dub_moved_alone_still_runs_at_another_speed() {
+    let temp = TempDir::new("stretch-none");
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let mut params = pal_request(&temp.0, PitchMode::Resample, StretchFormat::Flac);
+    params.request.speed = None;
+    let outcome = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+            stretch: None,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome.stretched, None);
+    let cache = TempDir::new("stretch-none-cache");
+    let output = outcome.output.to_string_lossy().into_owned();
+    let again = measure(&cache.0, &output, 1, &output, 2);
+    assert_eq!(again.verdict, AlignVerdict::Tempo, "{again:?}");
+}
+
+#[test]
+fn a_cancel_while_stretching_leaves_nothing_behind() {
+    let temp = TempDir::new("stretch-cancel");
+    let locator = locator();
+    let mkvmerge = locator.find(&mkvmerge::TOOL).unwrap();
+    let stretcher = Stretcher::find(&locator).unwrap();
+    let params = pal_request(&temp.0, PitchMode::KeepPitch, StretchFormat::Flac);
+    let cancel = AtomicBool::new(false);
+    let result = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+            stretch: Some(&stretcher),
+        },
+        Some(&cancel),
+        // Stopped at the first report of ffmpeg.
+        |_| cancel.store(true, std::sync::atomic::Ordering::SeqCst),
+    );
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+}
+
+#[test]
+fn a_request_to_stretch_without_ffmpeg_is_refused() {
+    let temp = TempDir::new("stretch-no-ffmpeg");
+    let mkvmerge = locator().find(&mkvmerge::TOOL).unwrap();
+    let params = pal_request(&temp.0, PitchMode::Resample, StretchFormat::Flac);
+    let result = audio_merge::merge(
+        &Merge {
+            mkvmerge: &mkvmerge,
+            params: &params,
+            trash: &no_trash,
+            stretch: None,
+        },
+        None,
+        |_| {},
+    );
+    assert!(matches!(result, Err(AppError::Internal(_))), "{result:?}");
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
 }
 
 #[test]
@@ -470,6 +659,7 @@ fn merged_into(dir: &Path, folder: NewFileFolder) -> (PathBuf, String) {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &no_trash,
+            stretch: None,
         },
         None,
         |_| {},
@@ -542,6 +732,7 @@ fn the_new_track_goes_after_the_audio_tracks_of_a_reference_with_subtitles() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &no_trash,
+            stretch: None,
         },
         None,
         |_| {},
@@ -603,6 +794,7 @@ fn replacing_the_source_puts_the_original_into_the_recycle_bin() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &trash,
+            stretch: None,
         },
         None,
         |_| {},
@@ -688,6 +880,7 @@ fn changes_to_a_replaced_source_stay_on_their_tracks() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &trash,
+            stretch: None,
         },
         None,
         |_| {},
@@ -743,6 +936,7 @@ fn an_original_the_recycle_bin_refuses_stays_beside_the_file() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &refuse,
+            stretch: None,
         },
         None,
         |_| {},
@@ -782,6 +976,7 @@ fn a_cancelled_merge_leaves_nothing_behind() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &no_trash,
+            stretch: None,
         },
         Some(&cancel),
         |_| {},
@@ -813,6 +1008,7 @@ fn a_video_track_is_not_taken_as_audio() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &no_trash,
+            stretch: None,
         },
         None,
         |_| {},
@@ -849,6 +1045,7 @@ fn only_an_mkv_is_replaced() {
             mkvmerge: &mkvmerge,
             params: &params,
             trash: &no_trash,
+            stretch: None,
         },
         None,
         |_| {},

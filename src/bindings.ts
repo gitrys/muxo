@@ -2647,6 +2647,8 @@ export type MergeRequest_Deserialize = {
 	target: MergeTarget,
 	/**  Where a new file goes; unused when the reference is replaced. */
 	folder?: NewFileFolder,
+	/**  Stretch the track first (D174); `None` moves it only. Requests saved before have none. */
+	speed?: SpeedChange_Deserialize | null,
 };
 
 /**  What the window asks for. */
@@ -2667,6 +2669,8 @@ export type MergeRequest_Serialize = {
 	target: MergeTarget,
 	/**  Where a new file goes; unused when the reference is replaced. */
 	folder: NewFileFolder,
+	/**  Stretch the track first (D174); `None` moves it only. Requests saved before have none. */
+	speed: SpeedChange_Serialize | null,
 };
 
 /**  Where the result goes. */
@@ -3014,6 +3018,16 @@ export type PinArea = {
 	height: number | null,
 	covered: boolean,
 };
+
+/**  How a stretched track keeps its pitch (D174). */
+export type PitchMode = 
+/**
+ *  Speed and pitch change together, as when the track is played slower: undoes the classic
+ *  PAL speed-up, which raised the pitch.
+ */
+"resample" | 
+/**  Only the speed changes (Rubber Band): for a release whose pitch was already corrected. */
+"keepPitch";
 
 /**
  *  What the window asks to play (D64, D75, D100): the listed file, its subtitle track and the
@@ -3809,6 +3823,32 @@ export type SpeechSource =
 /**  An SRT file timed to the file. */
 { kind: "file"; path: string };
 
+/**
+ *  Stretching the track before it is added (D174): it becomes `ratio` times as long
+ *  ([`crate::audio_align::AlignResult::ratio`], 25/23.976 for PAL speed-up).
+ */
+export type SpeedChange = SpeedChange_Serialize | SpeedChange_Deserialize;
+
+/**
+ *  Stretching the track before it is added (D174): it becomes `ratio` times as long
+ *  ([`crate::audio_align::AlignResult::ratio`], 25/23.976 for PAL speed-up).
+ */
+export type SpeedChange_Deserialize = {
+	ratio: number | null,
+	pitch?: PitchMode,
+	format?: StretchFormat,
+};
+
+/**
+ *  Stretching the track before it is added (D174): it becomes `ratio` times as long
+ *  ([`crate::audio_align::AlignResult::ratio`], 25/23.976 for PAL speed-up).
+ */
+export type SpeedChange_Serialize = {
+	ratio: number | null,
+	pitch: PitchMode,
+	format: StretchFormat,
+};
+
 /**  The servers after a setup, and the host key the server showed ("SHA256:…"). */
 export type SshSetUp = {
 	servers: Server[],
@@ -3838,6 +3878,15 @@ export type Stretch = {
 	toMs: number,
 	looped: boolean,
 };
+
+/**  What a stretched track is encoded as (D174). */
+export type StretchFormat = 
+/**  Lossless, 24 bit. */
+"flac" | 
+/**  640 kbit/s, 256 for mono and stereo; at most 6 channels. */
+"ac3" | 
+/**  96 kbit/s per channel. */
+"opus";
 
 /**  The account's daily quotas (D72). */
 export type SubdlAccount = SubdlAccount_Serialize | SubdlAccount_Deserialize;

@@ -1370,7 +1370,7 @@ pub(crate) fn decode_audio(
 /// The length of `video` in microseconds, from its header with ffprobe, for the percentage of
 /// cutting out the audio (D123). `None` when ffprobe is missing or gives no length: the audio is
 /// cut out all the same, only without a percentage. A cancel ends the sync.
-fn video_length_us(
+pub(crate) fn video_length_us(
     video: &Path,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
@@ -1426,7 +1426,7 @@ fn parse_length_us(text: &str) -> Option<f64> {
 
 /// How far ffmpeg is, from its `-progress` line `out_time_us=…` and the video's length in
 /// microseconds: 0 to 1. Other lines, "N/A" and the negative times at the start give `None`.
-fn cut_progress(line: &str, length_us: f64) -> Option<f64> {
+pub(crate) fn cut_progress(line: &str, length_us: f64) -> Option<f64> {
     let done: f64 = line.trim().strip_prefix("out_time_us=")?.parse().ok()?;
     (done.is_finite() && done >= 0.0).then(|| (done / length_us).min(1.0))
 }

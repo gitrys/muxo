@@ -3008,3 +3008,33 @@ Anhören in der App: e2e-Eintrag.
 **Folgen:**
 - Neue Quellen von außen (z. B. ein weiterer Bild-Host, Web-Fonts, ein Worker) brauchen einen Eintrag hier und in `tauri.conf.json`; sonst fehlen sie im gebauten Programm, im Dev-Modus aber nicht.
 - `eval`, `new Function` und Inline-Skripte sind im gebauten Programm verboten.
+
+## D174 – Audio Sync: Spuren mit anderem Tempo strecken (Wunsch des Nutzers, Plan 5)
+
+*2026-12-08*
+
+**Kontext:** Audio sync erkennt eine Spur mit anderem Tempo (`AlignVerdict::Tempo`, z. B. PAL 25 fps gegen 23,976 fps, D141), konnte sie aber nur verschieben: Sie lief dann auseinander. Plan 5 aus D141 streckt sie beim Schreiben. Plan 5a (dieser Eintrag) ist das Backend; 5b (Oberfläche) und 5c (gestreckt anhören und sehen) folgen als Nachträge.
+
+**Entscheidungen des Nutzers:** Tonhöhe wählbar, Standard Resample; Format FLAC als Standard, AC-3 und Opus zur Wahl; Anhören und Wellen gestreckt gehören dazu.
+
+**Entscheidung:**
+- **Request:** `MergeRequest.speed: Option<SpeedChange>` mit `ratio` (wie `AlignResult.ratio`: so viel länger wird die Spur), `pitch` (`Resample` | `KeepPitch`) und `format` (`Flac` | `Ac3` | `Opus`). Ohne `speed` wird verschoben wie bisher; gespeicherte Jobs ohne das Feld lesen sich so. Erlaubt ist ein Faktor von 0,8 bis 1,25, nicht 1 (`check_speed`, auch schon beim Einreihen).
+- **Exakter Faktor:** Liegt der Faktor bei zwei bekannten Bildraten (`drift::frame_rates_for`), nimmt das Backend deren exaktes Verhältnis (23,976 = 24000/1001, `exact_ratio`). Der gemessene Faktor ist nur nah dran; 0,00001 daneben sind am Ende eines Films von zwei Stunden 70 ms.
+- **Ablauf** (`audio_merge::merge`): Erst schreibt ffmpeg die gewählte Spur gestreckt nach `<Ausgabeordner>/<Name>.muxo-<tag>.stretched.mka` (neben der Teil-Datei), dann nimmt mkvmerge diese Datei (Spur 0) mit dem gemessenen `--sync` statt der Originalspur. Die Zwischendatei geht in jedem Fall weg (Erfolg, Fehler, Abbruch; nach einem Absturz `recover_files`). Fortschritt: Strecken 0–80 % (`-progress`, Länge über ffprobe mal Faktor), mkvmerge 80–100 %. Meldung des Jobs „Stretching and adding the audio track to …“, Erfolgsmeldung mit „The track was stretched 25 → 23.976 fps (Resample, FLAC).“
+- **Filter** (`stretch_filter`): zuerst `aresample=async=1:first_pts=0`, also dieselbe Zeitachse wie beim Messen (D141), dann:
+  - Resample: `rubberband=tempo=1/r:pitch=1/r`.
+  - Keep pitch: `rubberband=tempo=1/r:channels=together`.
+  - Ohne `rubberband` im ffmpeg des Nutzers (`ffmpeg -filters`, `Stretcher::find`): Resample über `aresample=48000,asetrate=<gerundet>,aresample=48000`, Keep pitch über `atempo`; die Meldung nennt das.
+- **Kodieren:** FLAC 24 Bit; AC-3 640 kbit/s (256 bei Mono und Stereo), höchstens 6 Kanäle (sonst Ablehnung mit „Choose FLAC or Opus“); Opus 96 kbit/s je Kanal, 5.1 und 7.1 über `channelmap` nur umbenannt (libopus nimmt die „side“-Formen nicht). Kanallayout, Samplerate, Sprache und Name der Spur bleiben.
+- **Messung der Ketten** (2026-12-08, Klicks jede Minute in 20 min, Faktor 25025/24000, hochgerechnet auf 3 h; Ton mit Sinus, Störanteil THD+N):
+  - `asetrate` gerundet: −8 ms (48 kHz) bzw. −75 ms (44,1 kHz) auf 3 h, weil `asetrate` nur ganze Raten nimmt. Ausgleich mit `atempo` dazu: −21 ms Versatz, 2,5 ms Streuung.
+  - `rubberband` mit Tempo = Tonhöhe: 0,0 ms Drift bei beiden Raten, Versatz 0,04 ms; Klang wie Resampling (−76 bis −78 dB, 200 Hz bis 6 kHz).
+  - `rubberband` nur Tempo: Klicks 0,07 ± 0,9 ms; der Störanteil bei Mischtönen (−17 bis −21 dB) ist der des Zeitstreckens überhaupt, `atempo` liegt gleichauf.
+- **Keine neue Dependency:** Muxos ffmpeg (gyan.dev essentials) und das von Ubuntu haben `rubberband`, `atempo`, `flac`, `ac3`, `libopus`.
+
+**Nicht gewählt:** `mkvmerge --sync` mit Faktor (`o/p`): verschiebt nur die Zeitstempel, die Samples bleiben gleich lang; `asetrate` als Standard (Drift über Spielfilmlänge); Ausgleich mit `atempo` (fester Versatz).
+
+**Folgen:**
+- Tests: Unit in `audio_merge.rs` (exakter Faktor, Bereich, AC-3-Kanäle, Filter je Tonhöhe und mit/ohne Rubber Band, Opus-Layout, Encoder-Argumente, Filterliste, Aufräumen nach Stopp, alte Requests, Meldung). Integration in `core/tests/audio_align.rs` mit `dub-pal.mkv`: gemessen, gestreckt geschrieben (Resample und Keep pitch mit FLAC, Resample mit AC-3 und Opus), dann die neue Spur gegen die der Referenz nachgemessen: `Constant`, ±20 ms um 0. Gegenprobe: nur verschoben bleibt es `Tempo`; ohne Strecken im Filter schlägt der Test fehl. Abbruch während ffmpeg und Strecken ohne ffmpeg lassen nichts liegen.
+- Die Oberfläche schickt `speed` erst mit Plan 5b; bis dahin ändert sich für den Nutzer nichts.
+- Die Testdatei ist 45 s Stereo; lange Dateien und 5.1 prüft der Handtest.
