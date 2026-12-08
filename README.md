@@ -54,13 +54,14 @@ Linux: build from source (see below).
   jobs run the PC stays awake, and when they are done Muxo can shut it down, hibernate or put it
   to sleep, and put a server to sleep over SSH (with keep-on times, for example for a backup).
 - **External subtitles:** add SRT files to a remux, from disk, from archives, per season, or found
-  online via SubDL.
+  online via SubDL, also for a whole season at once.
 - **Subtitles tab:** an editor for single subtitles with an mpv preview, removing hearing-impaired
   text (also for subtitle files without a video), and timing sync with LAPSE, alass, ffsubsync or
   autosubsync. Two subtitle tracks of a file can be compared cue by cue.
 - **Audio sync tab:** add an audio track from another release of the same film or season. Muxo
   measures the offset, shows both tracks as waveforms, lets you listen to both at once and correct
-  the offset, and adds the track to one file or to all episodes of a season at once.
+  the offset, and adds the track to one file or to all episodes of a season at once. A release at
+  another speed (PAL) is stretched to fit.
 - **Tools:** Muxo finds MKVToolNix, ffmpeg, mpv, LAPSE, alass and 7-Zip, shows their versions and,
   on Windows, downloads and installs MKVToolNix, ffmpeg and mpv itself (with checksum, backup and
   rollback); LAPSE, alass and the Python sync engines it installs on both systems. On Linux it shows

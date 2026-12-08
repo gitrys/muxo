@@ -7,6 +7,62 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.7.0] – 2026-12-08
+
+### Added
+
+- **Audio sync stretches a track at another speed:** a release that runs at another speed (PAL
+  25 fps against 23.976 fps) is now stretched to the reference's speed and re-encoded when it is
+  added, so it fits from start to end instead of drifting apart. Under "New track" › Speed choose
+  Resample (speed and pitch together, which undoes the PAL speed-up) or Keep pitch, and FLAC,
+  AC-3 or Opus. Play and the waveforms show the track stretched before it is written. In a season,
+  episodes at another speed that measure surely are ticked, and each is stretched by its own
+  factor.
+- **Search a whole season online:** right-click a season heading in Main, use "Search online" in
+  the season view or click the season row in Online subtitles: one SubDL search for all its
+  episodes. The results show which episodes each one covers and whether it fits the release.
+- **Season packs and the best result per episode:** "Add to N episodes…" spreads a season pack
+  over the listed episodes; "Add to episodes…" per language adds the best single result to each
+  episode, with hearing-impaired versions first or last as your rules say, within the day's quota.
+- **Online subtitles and the Subtitles tab are grouped like Main:** Movies, series and seasons
+  (and "Without a video" in the Subtitles tab), each list with its own collapsed sections, kept
+  across restarts.
+- **Main and the Subtitles tab are linked both ways:** "Edit in Subtitles tab…" on an added
+  subtitle, "Open N added subtitle(s) in Subtitles tab" in the bulk editor, "Show in Main" stays in
+  the season you look at, and "Rules for “without HI”…" is in the Subtitles tab too.
+- **"⋯" on group headings:** Movies, series and season headings in Main and the season view have a
+  "⋯" button with the same menu as a right-click.
+
+### Changed
+
+- **The bulk editor confirms every change** with a short message saying what changed.
+- **"Restore original" for several subtitles asks first**, naming them, while Settings ›
+  Appearance › Ask before removing is on.
+- **Content Security Policy:** Muxo's window runs only its own code and loads images only from
+  itself and TMDB.
+
+### Fixed
+
+- **"Replace source" on a network drive:** the original stays beside the new file as
+  `….original.mkv`, as there is no Recycle Bin there; before, Windows could delete it for good.
+- **A file of the same name is never replaced:** remux and "New file" in Audio sync reserve their
+  name first, so a network drive that briefly does not answer can no longer make them replace an
+  existing file. After a stopped "Replace source" the original goes back only when its name is
+  surely free.
+- **Starting with a server that is off:** cleaning up after an interrupted audio merge, subtitle
+  export or subtitle processing no longer holds up the start (about 40 s per job).
+- **Adding a folder of a server that is off** says so within about 2 seconds instead of waiting.
+- **Settings that cannot be read** at start no longer seem to save: changes are refused with a
+  message, where before they were lost on closing.
+- **Setting up SSH suspend again** no longer sends the password to a server whose host key changed.
+- **Muxo's Python** no longer loads modules from the folder it is started in.
+- **Changes during a remux:** every change by hand to a file that waits for or is in a remux is
+  refused, not only the original language.
+- **Copy buttons** are named for what they copy, for screen readers.
+- **Small text** is at least 11 px everywhere; the episode numbers of the bulk editor and the axis
+  of the offset chart were 10 px.
+- **Dependencies** updated for security advisories (serde_json, curve25519-dalek).
+
 ## [0.6.0] – 2026-12-06
 
 ### Added
@@ -246,7 +302,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gitrys/muxo/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gitrys/muxo/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gitrys/muxo/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gitrys/muxo/compare/v0.3.0...v0.4.0
