@@ -316,15 +316,61 @@ pub fn open_folder(folder: &Path) -> Result<(), AppError> {
     launch_file_manager(open_folder_command(folder))
 }
 
-fn launch_file_manager(mut command: Command) -> Result<(), AppError> {
+/// Opens a web page in the system's browser (the page of a newer Muxo, D177): Explorer hands it
+/// to the default browser on Windows, `xdg-open` on Linux.
+pub fn open_web_page(url: &str) -> Result<(), AppError> {
+    check_web_page(url)?;
+    launch(web_page_command(url), "The browser")
+}
+
+/// Only `https://` addresses of visible ASCII without quotes, so an address cannot break out of
+/// Explorer's command line or open a file or program.
+fn check_web_page(url: &str) -> Result<(), AppError> {
+    let safe =
+        url.starts_with("https://") && url.bytes().all(|b| b.is_ascii_graphic() && b != b'"');
+    if safe {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(format!(
+            "\"{url}\" is not a web page Muxo opens."
+        )))
+    }
+}
+
+#[cfg(windows)]
+fn web_page_command(url: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    // `check_web_page` let no quote or space through.
+    let mut command = Command::new("explorer.exe");
+    command.raw_arg(format!("\"{url}\""));
+    command
+}
+
+#[cfg(not(windows))]
+fn web_page_command(url: &str) -> Command {
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+fn launch_file_manager(command: Command) -> Result<(), AppError> {
+    launch(command, "The file manager")
+}
+
+/// Starts Explorer or `xdg-open` for `what` ("The file manager", "The browser").
+fn launch(mut command: Command, what: &str) -> Result<(), AppError> {
     let mut child = command.spawn().map_err(|e| {
         AppError::ToolFailed(if e.kind() == std::io::ErrorKind::NotFound {
-            "The file manager could not be opened: xdg-open is not installed.".to_owned()
+            format!("{what} could not be opened: xdg-open is not installed.")
         } else {
-            format!("The file manager could not be opened: {e}.")
+            format!("{what} could not be opened: {e}.")
         })
     })?;
-    // The file manager keeps running on its own; only reap the launcher (Explorer even ends with
+    // The program keeps running on its own; only reap the launcher (Explorer even ends with
     // exit code 1 on success, so its code says nothing).
     thread::spawn(move || {
         let _ = child.wait();
@@ -414,6 +460,21 @@ pub fn os_release_uses_apt(os_release: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_https_pages_are_opened() {
+        assert!(check_web_page("https://github.com/gitrys/muxo/releases/tag/v0.8.0").is_ok());
+        for url in [
+            "http://github.com/gitrys/muxo",
+            "file:///C:/Windows/System32/calc.exe",
+            "C:\\Windows\\System32\\calc.exe",
+            "https://example.org/\" & calc",
+            "https://example.org/a b",
+            "",
+        ] {
+            assert!(check_web_page(url).is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn powershell_arguments_are_quoted_so_nothing_in_them_runs() {

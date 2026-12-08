@@ -496,6 +496,86 @@ pub(crate) async fn check_tool_updates(
     Ok(check)
 }
 
+/// The search for a newer Muxo as kept (D177), without going to the internet.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn app_update(settings: State<'_, SharedSettings>) -> Result<AppUpdate, AppError> {
+    let state = lock_settings(&settings).app_update();
+    Ok(AppUpdate::of(state, &muxo_core::app_info().version, false))
+}
+
+/// Looks for a newer Muxo on GitHub (D177): with `forced` from "Check now", otherwise (at start)
+/// only when switched on and a day after the last search. A failed search is kept and logged,
+/// not returned as an error, so the start stays quiet and Settings › About shows it.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn check_app_update(
+    settings: State<'_, SharedSettings>,
+    forced: bool,
+) -> Result<AppUpdate, AppError> {
+    let before = lock_settings(&settings).app_update();
+    let (found, checked_now) = run_blocking("Looking for a newer Muxo", move || {
+        Ok(app_update::check(
+            before,
+            &HttpTransport::default(),
+            app_update::now_secs(),
+            forced,
+        ))
+    })
+    .await?;
+    let version = muxo_core::app_info().version;
+    if !checked_now {
+        return Ok(AppUpdate::of(found, &version, false));
+    }
+    if let Some(error) = &found.error {
+        log::warn!("Looking for a newer Muxo failed: {error}");
+    }
+    // The switch may have changed while GitHub answered; keep it as it is now.
+    let mut settings = lock_settings(&settings);
+    let check_at_start = settings.app_update().check_at_start;
+    let state = settings.set_app_update(AppUpdateState {
+        check_at_start,
+        ..found
+    })?;
+    Ok(AppUpdate::of(state, &version, true))
+}
+
+/// Saves "Check for a new version at start" (D177).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn set_app_update_check(
+    settings: State<'_, SharedSettings>,
+    on: bool,
+) -> Result<AppUpdate, AppError> {
+    let mut settings = lock_settings(&settings);
+    let kept = settings.app_update();
+    let state = settings.set_app_update(AppUpdateState {
+        check_at_start: on,
+        ..kept
+    })?;
+    Ok(AppUpdate::of(state, &muxo_core::app_info().version, false))
+}
+
+/// Opens the page of the newer Muxo found in the browser (D177); the address is built from the
+/// version, never taken from GitHub's answer.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn open_release_page(settings: State<'_, SharedSettings>) -> Result<(), AppError> {
+    let state = lock_settings(&settings).app_update();
+    let page = AppUpdate::of(state, &muxo_core::app_info().version, false)
+        .release_page()
+        .ok_or_else(|| {
+            AppError::InvalidState(
+                "No newer Muxo is known. Look again with \"Check now\" in Settings › About."
+                    .to_owned(),
+            )
+        })?;
+    run_blocking("Opening the release page", move || {
+        platform::open_web_page(&page)
+    })
+    .await
+}
+
 /// What an update check found, and the tools with the updates pending from it (D67, D84).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

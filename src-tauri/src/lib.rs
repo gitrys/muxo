@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use muxo_core::analysis::{self, AnalysisTools, AnalyzeKind};
+use muxo_core::app_update::{self, AppUpdate, AppUpdateState};
 use muxo_core::audio_align::{self, AlignKind, AlignParams};
 use muxo_core::audio_merge::{self, MergeKind, MergeRequest};
 use muxo_core::audio_play::AudioWish;
@@ -930,6 +931,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::app::install_tool,
             commands::app::update_tool,
             commands::app::check_tool_updates,
+            commands::app::app_update,
+            commands::app::check_app_update,
+            commands::app::set_app_update_check,
+            commands::app::open_release_page,
             commands::servers::servers,
             commands::servers::add_server,
             commands::servers::update_server,

@@ -675,6 +675,21 @@ export const commands = {
 	 *  Goes to the internet, so only when the user asks for it.
 	 */
 	checkToolUpdates: (options?: InvokeOptions) => typedError<UpdateCheck_Serialize, AppError>(__TAURI_INVOKE("check_tool_updates", undefined, options)),
+	/**  The search for a newer Muxo as kept (D177), without going to the internet. */
+	appUpdate: (options?: InvokeOptions) => typedError<AppUpdate_Serialize, AppError>(__TAURI_INVOKE("app_update", undefined, options)),
+	/**
+	 *  Looks for a newer Muxo on GitHub (D177): with `forced` from "Check now", otherwise (at start)
+	 *  only when switched on and a day after the last search. A failed search is kept and logged,
+	 *  not returned as an error, so the start stays quiet and Settings › About shows it.
+	 */
+	checkAppUpdate: (forced: boolean, options?: InvokeOptions) => typedError<AppUpdate_Serialize, AppError>(__TAURI_INVOKE("check_app_update", { forced }, options)),
+	/**  Saves "Check for a new version at start" (D177). */
+	setAppUpdateCheck: (on: boolean, options?: InvokeOptions) => typedError<AppUpdate_Serialize, AppError>(__TAURI_INVOKE("set_app_update_check", { on }, options)),
+	/**
+	 *  Opens the page of the newer Muxo found in the browser (D177); the address is built from the
+	 *  version, never taken from GitHub's answer.
+	 */
+	openReleasePage: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_release_page", undefined, options)),
 	/**  The servers in the order they were added (D50). */
 	servers: (options?: InvokeOptions) => typedError<Server[], AppError>(__TAURI_INVOKE("servers", undefined, options)),
 	/**  Adds a server from the settings; returns all servers. It is checked at once. */
@@ -1002,6 +1017,58 @@ export type AppError =
 { kind: "invalidState"; message: string } | 
 /**  A value typed by the user that cannot be used (e.g. an unknown language code). */
 { kind: "invalidInput"; message: string };
+
+/**  The search as the window shows it. */
+export type AppUpdate = AppUpdate_Serialize | AppUpdate_Deserialize;
+
+/**  What Muxo keeps about the search for a newer version (saved in the settings). */
+export type AppUpdateState = AppUpdateState_Serialize | AppUpdateState_Deserialize;
+
+/**  What Muxo keeps about the search for a newer version (saved in the settings). */
+export type AppUpdateState_Deserialize = {
+	/**  Look at start, at most once a day; on unless switched off. */
+	checkAtStart?: boolean,
+	/**  When Muxo last asked, in seconds since 1970; `None` before the first time. */
+	checkedAt?: number | null,
+	/**  The newest version found, without the `v`. */
+	latest?: string | null,
+	/**  Why the last search failed; `None` when it worked. */
+	error?: string | null,
+};
+
+/**  What Muxo keeps about the search for a newer version (saved in the settings). */
+export type AppUpdateState_Serialize = {
+	/**  Look at start, at most once a day; on unless switched off. */
+	checkAtStart: boolean,
+	/**  When Muxo last asked, in seconds since 1970; `None` before the first time. */
+	checkedAt: number | null,
+	/**  The newest version found, without the `v`. */
+	latest: string | null,
+	/**  Why the last search failed; `None` when it worked. */
+	error: string | null,
+};
+
+/**  The search as the window shows it. */
+export type AppUpdate_Deserialize = {
+	state: AppUpdateState_Deserialize,
+	/**  The version of this build. */
+	current: string,
+	/**  The newest version found is newer than this build. */
+	newer: boolean,
+	/**  Muxo asked just now; false when the search was switched off or done within a day. */
+	checkedNow: boolean,
+};
+
+/**  The search as the window shows it. */
+export type AppUpdate_Serialize = {
+	state: AppUpdateState_Serialize,
+	/**  The version of this build. */
+	current: string,
+	/**  The newest version found is newer than this build. */
+	newer: boolean,
+	/**  Muxo asked just now; false when the search was switched off or done within a day. */
+	checkedNow: boolean,
+};
 
 /**  The look of the app (D32). */
 export type Appearance = Appearance_Serialize | Appearance_Deserialize;

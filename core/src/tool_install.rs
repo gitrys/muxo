@@ -27,7 +27,7 @@ use crate::platform;
 use crate::python_env;
 use crate::tools::{self, InstallSpec, ToolPackage};
 
-/// The only hosts Muxo contacts for tools.
+/// The only hosts Muxo contacts for tools, and for the search for a newer Muxo (D177).
 pub const ALLOWED_HOSTS: &[&str] = &[
     "mkvtoolnix.download",
     "www.gyan.dev",

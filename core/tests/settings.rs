@@ -459,6 +459,25 @@ fn keep_awake_is_on_by_default_and_survives_a_restart() {
 }
 
 #[test]
+fn the_update_search_is_on_by_default_and_survives_a_restart() {
+    use muxo_core::app_update::AppUpdateState;
+    let dir = TempDir::new("settings-app-update");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.app_update(), AppUpdateState::default());
+    assert!(settings.app_update().check_at_start);
+    assert!(Settings::in_memory().app_update().check_at_start);
+    let searched = AppUpdateState {
+        check_at_start: false,
+        checked_at: Some(1_765_000_000.5),
+        latest: Some("0.8.0".to_owned()),
+        error: Some("api.github.com does not answer.".to_owned()),
+    };
+    assert_eq!(settings.set_app_update(searched.clone()).unwrap(), searched);
+    drop(settings);
+    assert_eq!(Settings::load(open(&dir.0)).unwrap().app_update(), searched);
+}
+
+#[test]
 fn the_action_after_the_jobs_is_nothing_by_default_and_survives_a_restart() {
     use muxo_core::power::AfterJobs;
     let dir = TempDir::new("settings-after-jobs");

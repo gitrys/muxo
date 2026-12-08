@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
+use crate::app_update::AppUpdateState;
 use crate::audio_align;
 use crate::audio_play::Hear;
 use crate::db::{Db, TableMigrations};
@@ -67,6 +68,7 @@ const FILE_NAMING: &str = "file_naming";
 const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
 const DECODED_AUDIO_GB: &str = "audio_sync_decoded_gb";
+const APP_UPDATE: &str = "app_update";
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
 /// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
@@ -583,6 +585,8 @@ pub struct Settings {
     audio_sync_look: AudioSyncLook,
     /// How many GB of tracks decoded for Audio sync are kept (D153); `None`: the default.
     decoded_audio_gb: Option<u32>,
+    /// The search for a newer Muxo (D177).
+    app_update: AppUpdateState,
 }
 
 impl Settings {
@@ -666,6 +670,7 @@ impl Settings {
             .map(AudioSyncLook::from_stored)
             .unwrap_or_default();
         let decoded_audio_gb = read::<u32>(&db, DECODED_AUDIO_GB)?.map(checked_decoded_gb);
+        let app_update = read::<AppUpdateState>(&db, APP_UPDATE)?.unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             unsaved: None,
@@ -698,6 +703,7 @@ impl Settings {
             speech_from_open,
             audio_sync_look,
             decoded_audio_gb,
+            app_update,
         })
     }
 
@@ -928,6 +934,17 @@ impl Settings {
         self.write(AUDIO_SYNC_LOOK, &look)?;
         self.audio_sync_look = look;
         Ok(look)
+    }
+
+    /// The search for a newer Muxo (D177).
+    pub fn app_update(&self) -> AppUpdateState {
+        self.app_update.clone()
+    }
+
+    pub fn set_app_update(&mut self, state: AppUpdateState) -> Result<AppUpdateState, AppError> {
+        self.write(APP_UPDATE, &state)?;
+        self.app_update = state.clone();
+        Ok(state)
     }
 
     /// How many GB of tracks decoded for Audio sync are kept, the last used ones (D153).

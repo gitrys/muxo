@@ -40,6 +40,7 @@ import { useSubtitleBatch, useSubtitlesProcessed } from "@/hooks/use-subtitle-ba
 import { SubtitlesView } from "@/components/subtitles/subtitles-view";
 import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-dialog";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
+import { useAppUpdateAtStart } from "@/hooks/use-app-update";
 import { useNotice } from "@/hooks/use-notice";
 import { usePower } from "@/hooks/use-power";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -98,6 +99,7 @@ export default function App() {
   const library = useLibrary();
   const folders = useFolderSidebar();
   useNoPageSelectAll();
+  useAppUpdateAtStart();
   const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
   /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
