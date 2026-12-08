@@ -539,12 +539,17 @@ pub fn propose_with(
             )
         })
         .collect();
+    let several = several_regions(
+        infos
+            .iter()
+            .filter_map(|info| info.own.as_ref().map(|l| (info.track.kind, l))),
+    );
     for info in &mut infos {
         let formats = &rules.subtitle_duplicates;
-        info.rule_name = name_by_rules(info, &rules.naming, Some(formats), file_name);
+        info.rule_name = name_by_rules(info, &rules.naming, &several, Some(formats), file_name);
         if info.track.kind == TrackKind::Subtitles {
             info.rule_name_without_format =
-                name_by_rules(info, &rules.naming, None, file_name).map(|(name, _)| name);
+                name_by_rules(info, &rules.naming, &several, None, file_name).map(|(name, _)| name);
         }
     }
 
@@ -1144,17 +1149,22 @@ fn own_language_of(
 /// The name the rules give a track (D24), with the reason; `None` when the file's name stays.
 /// The language is the track's own (the user's, else the file's), never a guessed one.
 /// `{format}` of a subtitle is its format from `formats` (D130), else mkvmerge's codec name;
-/// without `formats` it stays as it is.
+/// without `formats` it stays as it is. `{language}` shows a region only when `naming` says so
+/// (D179); `several` are the languages the file has in more than one region, by track kind.
 fn name_by_rules(
     info: &Info<'_>,
     naming: &Naming,
+    several: &[(TrackKind, LanguageTag)],
     formats: Option<&SubtitleDuplicates>,
     file_name: &str,
 ) -> Option<(Option<String>, Why)> {
     let track = info.track;
     let language = info
         .own_language()
-        .map(|l| l.display_name())
+        .map(|l| {
+            let needed = several.contains(&(track.kind, l.without_region()));
+            l.display_name_with(naming.shows_region(&l, needed))
+        })
         .unwrap_or_default();
     let source = match track.kind {
         TrackKind::Video => ReasonSource::VideoName,
@@ -1497,8 +1507,9 @@ pub fn preview_track_names(naming: &Naming, formats: &SubtitleDuplicates) -> Vec
         sample_track(4, TrackKind::Subtitles, srt, Some("de"), None, None),
         sample_track(5, TrackKind::Subtitles, srt, Some("de"), None, None),
         sample_track(6, TrackKind::Subtitles, "HDMV PGS", Some("de"), None, None),
-        sample_track(7, TrackKind::Subtitles, srt, Some("en"), None, None),
-        sample_track(8, TrackKind::Subtitles, srt, Some("en"), None, None),
+        // With a region, so the preview shows what "Region only when needed" does (D179).
+        sample_track(7, TrackKind::Subtitles, srt, Some("en-US"), None, None),
+        sample_track(8, TrackKind::Subtitles, srt, Some("en-US"), None, None),
     ];
     tracks[2].flags.original = true;
     tracks[3].flags.commentary = true;
@@ -1521,6 +1532,127 @@ pub fn preview_track_names(naming: &Naming, formats: &SubtitleDuplicates) -> Vec
             })
         })
         .collect()
+}
+
+/// The languages that tracks of one kind have in more than one region (D179): `en` for audio
+/// when one audio track is `en-US` and another `en-GB`. A track without a region does not count.
+/// Each language is given without its region.
+fn several_regions<'a>(
+    languages: impl IntoIterator<Item = (TrackKind, &'a LanguageTag)>,
+) -> Vec<(TrackKind, LanguageTag)> {
+    let mut regions: Vec<(TrackKind, LanguageTag, &'a str)> = Vec::new();
+    for (kind, tag) in languages {
+        let Some(region) = tag.region() else {
+            continue;
+        };
+        let entry = (kind, tag.without_region(), region);
+        if !regions.contains(&entry) {
+            regions.push(entry);
+        }
+    }
+    let mut several: Vec<(TrackKind, LanguageTag)> = Vec::new();
+    for (kind, base, _) in &regions {
+        let count = regions
+            .iter()
+            .filter(|(k, b, _)| k == kind && b == base)
+            .count();
+        let entry = (*kind, base.clone());
+        if count > 1 && !several.contains(&entry) {
+            several.push(entry);
+        }
+    }
+    several
+}
+
+/// Why a language code gets the name it has in [`preview_language_names`] (D179).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LanguageNameReason {
+    /// No region (a script such as `zh-Hant`): the name keeps the code's other parts.
+    NoRegion,
+    /// The region goes, unless a file has the language in another region too.
+    RegionLeftOut,
+    /// The language is listed under "Always show the region for".
+    Listed,
+    /// "Region only when needed" is off: every region shows.
+    SwitchedOff,
+}
+
+/// One language code of the files in the list, with the name `{language}` gives it (D179).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageNamePreview {
+    /// `en-US`, `zh-Hant`.
+    pub code: String,
+    /// The name in a file without another region of the language: "English", "Chinese (Hant)".
+    pub name: String,
+    pub reason: LanguageNameReason,
+    /// Files with a track in this language.
+    pub files: u32,
+    /// Of those, files where the region still shows because a track of the same kind has the
+    /// language in another region (only with `RegionLeftOut`).
+    pub region_kept_in: u32,
+}
+
+/// The language codes with more than a language (`en-US`, `zh-Hant`) of the analysed files, each
+/// with the name `naming` gives it, sorted by code (D179, the preview of the rule editor). A file
+/// is its tracks with its proposal, whose languages (the user's, mapped or corrected) count.
+pub fn preview_language_names<'a>(
+    naming: &Naming,
+    files: impl IntoIterator<Item = (&'a [Track], &'a Proposal)>,
+) -> Vec<LanguageNamePreview> {
+    let mut rows: Vec<LanguageNamePreview> = Vec::new();
+    for (tracks, proposal) in files {
+        let languages: Vec<(TrackKind, LanguageTag)> = proposal
+            .tracks
+            .iter()
+            .filter_map(|p| {
+                let kind = tracks.iter().find(|t| t.id == p.id)?.kind;
+                let tag = LanguageTag::parse(p.language.value.as_deref()?)?;
+                Some((kind, tag))
+            })
+            .collect();
+        let several = several_regions(languages.iter().map(|(k, t)| (*k, t)));
+        let mut counted: Vec<&LanguageTag> = Vec::new();
+        for (_, tag) in &languages {
+            if tag.as_str() == tag.primary() || counted.contains(&tag) {
+                continue;
+            }
+            counted.push(tag);
+            let kept_here = languages
+                .iter()
+                .any(|(kind, t)| t == tag && several.contains(&(*kind, tag.without_region())));
+            let at = match rows.iter().position(|r| r.code == tag.as_str()) {
+                Some(at) => at,
+                None => {
+                    let reason = if tag.region().is_none() {
+                        LanguageNameReason::NoRegion
+                    } else if !naming.regions_only_when_needed {
+                        LanguageNameReason::SwitchedOff
+                    } else if naming.shows_region(tag, false) {
+                        LanguageNameReason::Listed
+                    } else {
+                        LanguageNameReason::RegionLeftOut
+                    };
+                    rows.push(LanguageNamePreview {
+                        code: tag.to_string(),
+                        name: tag.display_name_with(naming.shows_region(tag, false)),
+                        reason,
+                        files: 0,
+                        region_kept_in: 0,
+                    });
+                    rows.len() - 1
+                }
+            };
+            let row = &mut rows[at];
+            row.files += 1;
+            if kept_here && row.reason == LanguageNameReason::RegionLeftOut {
+                row.region_kept_in += 1;
+            }
+        }
+    }
+    rows.sort_by(|a, b| a.code.cmp(&b.code));
+    rows
 }
 
 /// "Video · English", "Audio · German · AC-3 · 6 ch", "Subtitles · English · SDH · SRT".
@@ -2386,9 +2518,9 @@ mod tests {
                 ("Subtitles · German · Forced · SRT", Some("Forced German")),
                 ("Subtitles · German · Full · SRT", Some("Full German")),
                 ("Subtitles · German · Full · PGS", Some("Full German")),
-                ("Subtitles · English · SDH · SRT", Some("SDH English")),
+                ("Subtitles · English (US) · SDH · SRT", Some("SDH English")),
                 (
-                    "Subtitles · English · Commentary · SRT",
+                    "Subtitles · English (US) · Commentary · SRT",
                     Some("Commentary English")
                 ),
             ]
@@ -3345,13 +3477,137 @@ mod tests {
         assert_eq!(name_of(&p, 4), Some("Japanese Opus 2.0"));
         assert_eq!(name_of(&p, 5), Some("Forced English"));
         assert_eq!(name_of(&p, 6), Some("SDH German"));
-        assert_eq!(name_of(&p, 7), Some("Full Portuguese (BR)"));
+        // No other region of Portuguese among the subtitles: the region goes (D179).
+        assert_eq!(name_of(&p, 7), Some("Full Portuguese"));
         assert_eq!(name_of(&p, 8), Some("Full"));
         assert_eq!(
             get(&p, 5).name.reason.as_deref(),
             Some("Template \"Forced {language}\"")
         );
         assert_eq!(get(&p, 5).name.in_file.as_deref(), Some("English [Forced]"));
+    }
+
+    // --- Region in names only when needed (D179) -------------------------------------------------
+
+    fn region_tracks() -> Vec<Track> {
+        vec![
+            video(),
+            original_audio(1, "en-US"),
+            sub(2, "en-US", ""),
+            sub(3, "en-GB", ""),
+            sub(4, "de-CH", ""),
+            sub(5, "pt-BR", ""),
+            sub(6, "pt", ""),
+            sub(7, "zh-Hant-TW", ""),
+        ]
+    }
+
+    fn region_names(rules: &RuleSet) -> Vec<Option<String>> {
+        let p = propose_with(&region_tracks(), rules, None, &FileEdits::default(), "");
+        (1..=7)
+            .map(|id| name_of(&p, id).map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn a_region_shows_only_where_the_file_has_another_one() {
+        let keep_all = RuleSet {
+            profiles: Vec::new(),
+            ..RuleSet::default()
+        };
+        assert_eq!(
+            region_names(&keep_all),
+            [
+                // en-GB is a subtitle: another kind does not count.
+                Some("English AC3 2.0".to_owned()),
+                Some("Full English (US)".to_owned()),
+                Some("Full English (GB)".to_owned()),
+                Some("Full German".to_owned()),
+                // `pt` has no region, so `pt-BR` is the only region of Portuguese.
+                Some("Full Portuguese".to_owned()),
+                Some("Full Portuguese".to_owned()),
+                // The script stays.
+                Some("Full Chinese (Hant)".to_owned()),
+            ]
+        );
+
+        let mut listed = keep_all.clone();
+        listed.naming.regions_always = vec![LanguageTag::canonical("pt-BR")];
+        let names = region_names(&listed);
+        assert_eq!(names[4].as_deref(), Some("Full Portuguese (BR)"));
+        assert_eq!(names[3].as_deref(), Some("Full German"));
+
+        let mut off = keep_all;
+        off.naming.regions_only_when_needed = false;
+        let names = region_names(&off);
+        assert_eq!(names[0].as_deref(), Some("English (US) AC3 2.0"));
+        assert_eq!(names[3].as_deref(), Some("Full German (CH)"));
+        assert_eq!(names[6].as_deref(), Some("Full Chinese (Hant-TW)"));
+    }
+
+    #[test]
+    fn a_language_set_by_hand_counts_for_the_region() {
+        let keep_all = RuleSet {
+            profiles: Vec::new(),
+            ..RuleSet::default()
+        };
+        let tracks = region_tracks();
+        // en-GB set to en: English has one region left among the subtitles.
+        let edits = edited(
+            &tracks,
+            &[(3, TrackChange::Language(Some(LanguageTag::canonical("en"))))],
+        );
+        let p = propose_with(&tracks, &keep_all, None, &edits, "");
+        assert_eq!(name_of(&p, 2), Some("Full English"));
+        assert_eq!(name_of(&p, 3), Some("Full English"));
+    }
+
+    #[test]
+    fn the_language_preview_lists_codes_with_their_names() {
+        let keep_all = RuleSet {
+            profiles: Vec::new(),
+            ..RuleSet::default()
+        };
+        let both = region_tracks();
+        let only_us = vec![video(), sub(1, "en-US", ""), sub(2, "zh-Hant", "")];
+        let p_both = propose_with(&both, &keep_all, None, &FileEdits::default(), "");
+        let p_us = propose_with(&only_us, &keep_all, None, &FileEdits::default(), "");
+        let mut naming = keep_all.naming.clone();
+        naming.regions_always = vec![LanguageTag::canonical("pt-BR")];
+        let rows = preview_language_names(
+            &naming,
+            [(both.as_slice(), &p_both), (only_us.as_slice(), &p_us)],
+        );
+        let short: Vec<(&str, &str, LanguageNameReason, u32, u32)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.code.as_str(),
+                    r.name.as_str(),
+                    r.reason,
+                    r.files,
+                    r.region_kept_in,
+                )
+            })
+            .collect();
+        use LanguageNameReason::*;
+        assert_eq!(
+            short,
+            [
+                ("de-CH", "German", RegionLeftOut, 1, 0),
+                ("en-GB", "English", RegionLeftOut, 1, 1),
+                // In both files; the region stays in the one with en-GB among the subtitles.
+                ("en-US", "English", RegionLeftOut, 2, 1),
+                ("pt-BR", "Portuguese (BR)", Listed, 1, 0),
+                ("zh-Hant", "Chinese (Hant)", NoRegion, 1, 0),
+                ("zh-Hant-TW", "Chinese (Hant)", RegionLeftOut, 1, 0),
+            ]
+        );
+
+        naming.regions_only_when_needed = false;
+        let off = preview_language_names(&naming, [(only_us.as_slice(), &p_us)]);
+        assert_eq!(off[0].name, "English (US)");
+        assert_eq!(off[0].reason, SwitchedOff);
     }
 
     #[test]

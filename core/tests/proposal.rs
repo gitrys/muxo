@@ -325,13 +325,33 @@ fn subtitles_are_named_by_kind_and_language() {
         &tracks_of("edge/language-variants.mkv"),
         &RuleSet::default(),
     );
+    // D179: a region shows only where tracks of the same kind have the language in another
+    // region (audio es-419 and es-ES); `pt` without a region does not count; a script stays.
     assert_eq!(
         names(&p, &[1, 3, 8, 9, 10]),
+        some(&[
+            "Portuguese AC3 2.0",
+            "Spanish (419) AC3 2.0",
+            "Full Chinese (Hant)",
+            "Full Cantonese",
+            "Full German",
+        ])
+    );
+    let mut rules = RuleSet::default();
+    rules.naming.regions_always = vec![LanguageTag::parse("pt-BR").unwrap()];
+    let p = proposal::propose(&tracks_of("edge/language-variants.mkv"), &rules);
+    assert_eq!(
+        names(&p, &[1, 10]),
+        some(&["Portuguese (BR) AC3 2.0", "Full German"])
+    );
+    rules.naming.regions_only_when_needed = false;
+    let p = proposal::propose(&tracks_of("edge/language-variants.mkv"), &rules);
+    assert_eq!(
+        names(&p, &[1, 3, 8, 10]),
         some(&[
             "Portuguese (BR) AC3 2.0",
             "Spanish (419) AC3 2.0",
             "Full Chinese (Hant)",
-            "Full Cantonese",
             "Full German (CH)",
         ])
     );

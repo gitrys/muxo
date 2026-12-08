@@ -491,6 +491,17 @@ pub(crate) fn preview_track_names(
     Ok(proposal::preview_track_names(&naming, &formats))
 }
 
+/// The language codes with a region or script of the analysed files in the list, with the name
+/// the drafted `naming` gives each (D179): "In your files" of the rule editor.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn preview_language_names(
+    library: State<'_, SharedLibrary>,
+    naming: Naming,
+) -> Result<Vec<LanguageNamePreview>, AppError> {
+    Ok(library::lock(&library).language_name_preview(&naming))
+}
+
 /// Goes back to the default rules.
 #[tauri::command]
 #[specta::specta]

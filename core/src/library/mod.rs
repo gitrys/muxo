@@ -525,6 +525,21 @@ impl Library {
         }
     }
 
+    /// The language codes with a region or script of the analysed files in the list, each with
+    /// the name `naming` gives it (D179, the preview of the rule editor).
+    pub fn language_name_preview(
+        &self,
+        naming: &crate::rules::Naming,
+    ) -> Vec<crate::proposal::LanguageNamePreview> {
+        crate::proposal::preview_language_names(
+            naming,
+            self.files.iter().filter_map(|file| match &file.status {
+                FileStatus::Ready { tracks, proposal } => Some((tracks.as_slice(), proposal)),
+                _ => None,
+            }),
+        )
+    }
+
     /// Every channel count and codec seen in analysed files, with the number of files (D46);
     /// empty without a database.
     pub fn seen_values(&self) -> Result<Vec<SeenValue>, AppError> {

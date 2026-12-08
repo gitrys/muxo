@@ -420,7 +420,12 @@ export const commands = {
 	 *  of the rule editor, made like every proposal. `{format}` takes the saved subtitle formats
 	 *  (D130): they are set on another page.
 	 */
-	previewTrackNames: (naming: Naming, options?: InvokeOptions) => typedError<NamePreview_Serialize[], AppError>(__TAURI_INVOKE("preview_track_names", { naming }, options)),
+	previewTrackNames: (naming: Naming_Deserialize, options?: InvokeOptions) => typedError<NamePreview_Serialize[], AppError>(__TAURI_INVOKE("preview_track_names", { naming }, options)),
+	/**
+	 *  The language codes with a region or script of the analysed files in the list, with the name
+	 *  the drafted `naming` gives each (D179): "In your files" of the rule editor.
+	 */
+	previewLanguageNames: (naming: Naming_Deserialize, options?: InvokeOptions) => typedError<LanguageNamePreview[], AppError>(__TAURI_INVOKE("preview_language_names", { naming }, options)),
 	/**  The folder remuxed files go to; `null` until the user chooses one (D27). */
 	outputDir: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("output_dir", undefined, options)),
 	/**  Sets the output folder: an absolute path to an existing folder. Returns it as saved. */
@@ -2493,6 +2498,33 @@ export type LanguageName = {
 	name: string,
 };
 
+/**  One language code of the files in the list, with the name `{language}` gives it (D179). */
+export type LanguageNamePreview = {
+	/**  `en-US`, `zh-Hant`. */
+	code: string,
+	/**  The name in a file without another region of the language: "English", "Chinese (Hant)". */
+	name: string,
+	reason: LanguageNameReason,
+	/**  Files with a track in this language. */
+	files: number,
+	/**
+	 *  Of those, files where the region still shows because a track of the same kind has the
+	 *  language in another region (only with `RegionLeftOut`).
+	 */
+	regionKeptIn: number,
+};
+
+/**  Why a language code gets the name it has in [`preview_language_names`] (D179). */
+export type LanguageNameReason = 
+/**  No region (a script such as `zh-Hant`): the name keeps the code's other parts. */
+"noRegion" | 
+/**  The region goes, unless a file has the language in another region too. */
+"regionLeftOut" | 
+/**  The language is listed under "Always show the region for". */
+"listed" | 
+/**  "Region only when needed" is off: every region shows. */
+"switchedOff";
+
 /**  What a profile slot names as language. */
 export type LanguageRef = { code: LanguageTag } | 
 /**  The original language of the file; matches nothing while it is unknown. */
@@ -2871,7 +2903,13 @@ export type NamePreview_Serialize = {
  *  Track names the rules propose (D24). Templates take `{language}` (English name), and for audio
  *  also `{type}` (SDH, Commentary from the flags), `{codec}` and `{channels}`.
  */
-export type Naming = {
+export type Naming = Naming_Serialize | Naming_Deserialize;
+
+/**
+ *  Track names the rules propose (D24). Templates take `{language}` (English name), and for audio
+ *  also `{type}` (SDH, Commentary from the flags), `{codec}` and `{channels}`.
+ */
+export type Naming_Deserialize = {
 	video: VideoNaming,
 	audio: string,
 	subtitles: SubtitleTemplates,
@@ -2887,6 +2925,50 @@ export type Naming = {
 	 *  mkvmerge's name (D92).
 	 */
 	audioCodecs: ([string, string])[],
+	/**
+	 *  `{language}` leaves out the region ("English" for `en-US`) unless the file has the same
+	 *  language in another region among tracks of the same kind (D179). A script always stays.
+	 *  Rules stored before the switch existed have it on.
+	 */
+	regionsOnlyWhenNeeded?: boolean,
+	/**
+	 *  Languages whose region `{language}` always shows, such as `pt-BR` (D179); each with a
+	 *  region, in canonical form.
+	 */
+	regionsAlways?: LanguageTag[],
+};
+
+/**
+ *  Track names the rules propose (D24). Templates take `{language}` (English name), and for audio
+ *  also `{type}` (SDH, Commentary from the flags), `{codec}` and `{channels}`.
+ */
+export type Naming_Serialize = {
+	video: VideoNaming,
+	audio: string,
+	subtitles: SubtitleTemplates,
+	/**  Channel count → label ("6" → "5.1"); other counts show as "N ch". */
+	channels: ([number, string])[],
+	/**
+	 *  mkvmerge's name of a video codec → label ("HEVC/H.265/MPEG-H" → "HEVC"); other video
+	 *  codecs keep mkvmerge's name (D92).
+	 */
+	videoCodecs: ([string, string])[],
+	/**
+	 *  mkvmerge's name of an audio codec → label ("AC-3" → "AC3"); other audio codecs keep
+	 *  mkvmerge's name (D92).
+	 */
+	audioCodecs: ([string, string])[],
+	/**
+	 *  `{language}` leaves out the region ("English" for `en-US`) unless the file has the same
+	 *  language in another region among tracks of the same kind (D179). A script always stays.
+	 *  Rules stored before the switch existed have it on.
+	 */
+	regionsOnlyWhenNeeded: boolean,
+	/**
+	 *  Languages whose region `{language}` always shows, such as `pt-BR` (D179); each with a
+	 *  region, in canonical form.
+	 */
+	regionsAlways: LanguageTag[],
 };
 
 /**
@@ -3643,7 +3725,7 @@ export type RuleSet_Deserialize = {
 	unlisted?: Unlisted,
 	keywords?: Keywords,
 	forcedByCues?: ForcedByCues_Deserialize,
-	naming?: Naming,
+	naming?: Naming_Deserialize,
 	/**
 	 *  Languages for audio and subtitle tracks without one, from words in the title (D25); the
 	 *  first rule whose keyword the title holds (as a whole word) applies. Empty: off.
@@ -3668,7 +3750,7 @@ export type RuleSet_Serialize = {
 	unlisted: Unlisted,
 	keywords: Keywords,
 	forcedByCues: ForcedByCues_Serialize,
-	naming: Naming,
+	naming: Naming_Serialize,
 	/**
 	 *  Languages for audio and subtitle tracks without one, from words in the title (D25); the
 	 *  first rule whose keyword the title holds (as a whole word) applies. Empty: off.

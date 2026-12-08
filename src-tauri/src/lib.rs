@@ -29,7 +29,7 @@ use muxo_core::logging::{self, LogLevel};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
 use muxo_core::platform::PowerOffers;
 use muxo_core::power::{AfterJobs, Power, PowerState};
-use muxo_core::proposal::{self, NamePreview, TitleKind};
+use muxo_core::proposal::{self, LanguageNamePreview, NamePreview, TitleKind};
 use muxo_core::python_env;
 use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::reach;
@@ -857,6 +857,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::files::all_languages,
             commands::files::explain_subtitle_title,
             commands::files::preview_track_names,
+            commands::files::preview_language_names,
             commands::files::output_dir,
             commands::files::set_output_dir,
             commands::files::remux_files,

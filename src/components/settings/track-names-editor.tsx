@@ -5,6 +5,7 @@ import { useNamePreview } from "@/hooks/use-name-preview";
 import { useSeenValues } from "@/hooks/use-seen-values";
 import { nextChannelCount, samePart, videoChoiceOf, type VideoChoice } from "@/lib/rule-draft";
 import { unnamedChannels, unnamedCodecs } from "@/lib/seen-values";
+import { LanguageInNames } from "./language-in-names";
 import type { RulesEditorProps } from "./list-controls";
 import { PairTable, textFrom } from "./pair-table";
 import { SeenWithoutName } from "./seen-without-name";
@@ -117,6 +118,13 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
           </SettingRow>
         ))}
       </SettingsSection>
+
+      <LanguageInNames
+        naming={naming}
+        defaults={defaults?.naming ?? null}
+        disabled={disabled}
+        onChange={setNaming}
+      />
 
       <SettingsSection id="channel-names" title="Channel names" disabled={disabled} onReset={resetOf("channels")}>
         <p className="py-3 text-xs text-muted-foreground">

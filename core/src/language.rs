@@ -67,6 +67,15 @@ impl LanguageTag {
     /// ("Portuguese (BR)", "Chinese (Hant)"); the code itself for a language ISO 639 does not
     /// know.
     pub fn display_name(&self) -> String {
+        self.display_name_with(true)
+    }
+
+    /// [`LanguageTag::display_name`], without the region when `region` is false (D179): "English"
+    /// for `en-US`; a script stays ("Chinese (Hant)" for `zh-Hant-TW`).
+    pub fn display_name_with(&self, region: bool) -> String {
+        if !region && self.region().is_some() {
+            return self.without_region().display_name_with(true);
+        }
         let primary = self.primary();
         let base = match primary {
             // Shorter than the ISO names "Modern Greek", "Yue Chinese", "Mandarin Chinese".
@@ -91,6 +100,44 @@ impl LanguageTag {
     /// The primary language (`pt` for `pt-BR`).
     pub fn primary(&self) -> &str {
         self.0.split('-').next().unwrap_or(&self.0)
+    }
+
+    /// The region (D179): `US` in `en-US`, `419` in `es-419`, `TW` in `zh-Hant-TW`; a subtag of
+    /// two letters or three digits after the primary language and before any singleton (`x-…`).
+    /// `None` for `en`, `zh-Hant`.
+    pub fn region(&self) -> Option<&str> {
+        self.region_index().and_then(|i| self.0.split('-').nth(i))
+    }
+
+    /// The tag without its region (D179): `en` for `en-US`, `zh-Hant` for `zh-Hant-TW`; the tag
+    /// itself when it has none.
+    pub fn without_region(&self) -> LanguageTag {
+        match self.region_index() {
+            Some(index) => LanguageTag(
+                self.0
+                    .split('-')
+                    .enumerate()
+                    .filter(|(i, _)| *i != index)
+                    .map(|(_, s)| s)
+                    .collect::<Vec<_>>()
+                    .join("-"),
+            ),
+            None => self.clone(),
+        }
+    }
+
+    fn region_index(&self) -> Option<usize> {
+        for (i, subtag) in self.0.split('-').enumerate().skip(1) {
+            if subtag.len() == 1 {
+                return None;
+            }
+            let letters = subtag.len() == 2 && subtag.chars().all(|c| c.is_ascii_alphabetic());
+            let digits = subtag.len() == 3 && subtag.chars().all(|c| c.is_ascii_digit());
+            if letters || digits {
+                return Some(i);
+            }
+        }
+        None
     }
 
     /// True if a rule naming `self` applies to a track in `other`: `other` is `self` or a more
@@ -373,6 +420,35 @@ mod tests {
         // `nb` does not cover a language that only starts with the same letters.
         assert!(tag("nbx").mapped(&mappings).is_none());
         assert!(tag("nb").mapped(&[]).is_none());
+    }
+
+    #[test]
+    fn names_without_the_region_keep_the_script() {
+        let short = |s: &str| tag(s).display_name_with(false);
+        assert_eq!(short("en-US"), "English");
+        assert_eq!(short("es-419"), "Spanish");
+        assert_eq!(short("de-CH"), "German");
+        assert_eq!(short("zh-Hant"), "Chinese (Hant)");
+        assert_eq!(short("zh-Hant-TW"), "Chinese (Hant)");
+        assert_eq!(short("en"), "English");
+        assert_eq!(
+            tag("zh-Hant-TW").display_name_with(true),
+            "Chinese (Hant-TW)"
+        );
+    }
+
+    #[test]
+    fn region_is_two_letters_or_three_digits_before_a_singleton() {
+        let region = |s: &str| tag(s).region().map(str::to_owned);
+        assert_eq!(region("en-US").as_deref(), Some("US"));
+        assert_eq!(region("es-419").as_deref(), Some("419"));
+        assert_eq!(region("zh-Hant-TW").as_deref(), Some("TW"));
+        assert_eq!(region("zh-Hant"), None);
+        assert_eq!(region("en"), None);
+        assert_eq!(region("en-x-ab"), None);
+        assert_eq!(tag("en-US").without_region().as_str(), "en");
+        assert_eq!(tag("zh-Hant-TW").without_region().as_str(), "zh-Hant");
+        assert_eq!(tag("zh-Hant").without_region().as_str(), "zh-Hant");
     }
 
     #[test]

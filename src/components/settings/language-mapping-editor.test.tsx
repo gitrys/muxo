@@ -27,6 +27,8 @@ function rules(languageMappings: LanguageMapping[] = DEFAULT_MAPPINGS): RuleSet_
       channels: [],
       videoCodecs: [],
       audioCodecs: [],
+      regionsOnlyWhenNeeded: true,
+      regionsAlways: [],
     },
     languageCorrections: [],
     languageMappings,

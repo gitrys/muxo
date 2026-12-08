@@ -572,9 +572,26 @@ pub struct Naming {
     /// mkvmerge's name of an audio codec → label ("AC-3" → "AC3"); other audio codecs keep
     /// mkvmerge's name (D92).
     pub audio_codecs: Vec<(String, String)>,
+    /// `{language}` leaves out the region ("English" for `en-US`) unless the file has the same
+    /// language in another region among tracks of the same kind (D179). A script always stays.
+    /// Rules stored before the switch existed have it on.
+    #[serde(default = "on")]
+    pub regions_only_when_needed: bool,
+    /// Languages whose region `{language}` always shows, such as `pt-BR` (D179); each with a
+    /// region, in canonical form.
+    #[serde(default)]
+    pub regions_always: Vec<LanguageTag>,
 }
 
 impl Naming {
+    /// Whether `{language}` shows the region of `tag` (D179): always with the switch off or for a
+    /// language in `regions_always`, else when `needed` (the file has another region of it).
+    pub fn shows_region(&self, tag: &LanguageTag, needed: bool) -> bool {
+        !self.regions_only_when_needed
+            || needed
+            || self.regions_always.iter().any(|always| always.covers(tag))
+    }
+
     pub fn channels_label(&self, count: u32) -> String {
         self.channels
             .iter()
@@ -845,6 +862,23 @@ impl RuleSet {
         }
         checked_codec_pairs(&mut naming.video_codecs, "Video codec names", "name")?;
         checked_codec_pairs(&mut naming.audio_codecs, "Audio codec names", "name")?;
+        let mut always: Vec<LanguageTag> = Vec::with_capacity(naming.regions_always.len());
+        for tag in &naming.regions_always {
+            let what = "Always show the region for";
+            let tag = LanguageTag::from_input(tag.as_str()).map_err(|e| prefixed(e, what))?;
+            if tag.region().is_none() {
+                return Err(AppError::InvalidInput(format!(
+                    "{what}: \"{tag}\" has no region. Use a code with one, such as pt-BR."
+                )));
+            }
+            if always.contains(&tag) {
+                return Err(AppError::InvalidInput(format!(
+                    "{what}: \"{tag}\" is listed twice. Keep it once."
+                )));
+            }
+            always.push(tag);
+        }
+        naming.regions_always = always;
         Ok(self)
     }
 }
@@ -1096,6 +1130,8 @@ impl Default for RuleSet {
                 .into_iter()
                 .map(|(codec, label)| (codec.to_owned(), label.to_owned()))
                 .collect(),
+                regions_only_when_needed: true,
+                regions_always: Vec::new(),
             },
             // The user's language correction and duplicate handling in the old app.
             language_corrections: [
@@ -2020,5 +2056,61 @@ mod tests {
     fn keywords_in_other_scripts() {
         assert!(contains_word("Español (Forced)", "forced"));
         assert!(!contains_word("überforced", "forced"));
+    }
+
+    #[test]
+    fn naming_stored_before_d179_shows_regions_only_when_needed() {
+        let mut stored = serde_json::to_value(RuleSet::default()).unwrap();
+        let naming = stored["naming"].as_object_mut().unwrap();
+        naming.remove("regionsOnlyWhenNeeded");
+        naming.remove("regionsAlways");
+        let rules = serde_json::from_value::<RuleSet>(stored)
+            .unwrap()
+            .checked()
+            .unwrap();
+        assert!(rules.naming.regions_only_when_needed);
+        assert!(rules.naming.regions_always.is_empty());
+    }
+
+    #[test]
+    fn regions_always_need_a_region_once_each() {
+        let refused = |change: &dyn Fn(&mut RuleSet)| {
+            let mut rules = RuleSet::default();
+            change(&mut rules);
+            match rules.checked() {
+                Err(AppError::InvalidInput(message)) => message,
+                other => panic!("should be refused: {other:?}"),
+            }
+        };
+        let no_region = refused(&|r| r.naming.regions_always = vec![LanguageTag::canonical("pt")]);
+        assert!(no_region.contains("has no region"), "{no_region}");
+        let twice = refused(&|r| {
+            r.naming.regions_always = vec![
+                LanguageTag::canonical("pt-BR"),
+                LanguageTag::canonical("pt-br"),
+            ];
+        });
+        assert!(twice.contains("listed twice"), "{twice}");
+        let word = refused(&|r| r.naming.regions_always = vec![LanguageTag::canonical("Brazil")]);
+        assert!(word.starts_with("Always show the region for"), "{word}");
+
+        let mut rules = RuleSet::default();
+        rules.naming.regions_always = vec![LanguageTag::canonical("es_419")];
+        let rules = rules.checked().unwrap();
+        assert_eq!(rules.naming.regions_always[0].as_str(), "es-419");
+    }
+
+    #[test]
+    fn a_region_shows_when_needed_listed_or_switched_on() {
+        let tag = |s: &str| LanguageTag::parse(s).unwrap();
+        let mut naming = RuleSet::default().naming;
+        assert!(!naming.shows_region(&tag("en-US"), false));
+        assert!(naming.shows_region(&tag("en-US"), true));
+        naming.regions_always = vec![tag("pt-BR")];
+        assert!(naming.shows_region(&tag("pt-BR"), false));
+        assert!(!naming.shows_region(&tag("pt-PT"), false));
+        naming.regions_always.clear();
+        naming.regions_only_when_needed = false;
+        assert!(naming.shows_region(&tag("en-US"), false));
     }
 }

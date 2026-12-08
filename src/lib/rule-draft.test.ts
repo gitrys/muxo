@@ -49,6 +49,8 @@ function rules(profiles: Profile_Serialize[]): RuleSet_Serialize {
       channels: [],
       videoCodecs: [],
       audioCodecs: [],
+      regionsOnlyWhenNeeded: true,
+      regionsAlways: [],
     },
     languageCorrections: [],
     languageMappings: [],

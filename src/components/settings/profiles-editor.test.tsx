@@ -77,6 +77,8 @@ function rules(second = false): RuleSet_Serialize {
       channels: [],
       videoCodecs: [],
       audioCodecs: [],
+      regionsOnlyWhenNeeded: true,
+      regionsAlways: [],
     },
     languageCorrections: [],
     languageMappings: [],

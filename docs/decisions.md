@@ -3105,3 +3105,17 @@ Anhören in der App: e2e-Eintrag.
 - **Offen:** DTS:X ist nur mit einer angenommenen Antwort („DTS-HD MA + DTS:X“) getestet; eine echte Datei fehlt. Audio sync liest Spuren selbst mit mkvmerge und zeigt dort weiter „E-AC-3“.
 
 **Tests:** `ffprobe` (aufgezeichnete Antwort einer Atmos-Datei, Zuordnung nur bei Audiospuren, nur E-AC-3 und DTS fragen), `mkvmerge` (Format ohne doppeltes „Atmos“, DTS:X, ohne Profil; altes JSON ohne Feld), `proposal` (Label und Name „EAC3 Atmos“, Atmos vor gleicher EAC3), `core/tests/analysis.rs` (echtes ffprobe an `edge/audio-codecs.mkv`: Profile gelesen, Format unverändert; ohne ffprobe leer), `track-table-type-detail.test.ts` (Tooltip nennt Profil). Gegenprobe: Ohne `format()` im Label kommt „EAC3“ statt „EAC3 Atmos“. Echte Atmos-Dateien kann ffmpeg nicht erzeugen; das prüft der e2e-Eintrag.
+
+## D179 – Region im Spurnamen nur, wenn nötig (Wunsch des Nutzers)
+
+*2026-12-08*
+
+**Kontext:** `{language}` hängte nach D24 alles nach dem ersten Bindestrich in Klammern an: `en-US` wurde zu „Full English (US)“. Der Nutzer wollte „Full English“, ohne die Unterscheidungen zu verlieren, die zählen (`zh-Hans`/`zh-Hant`, zwei Regionen derselben Sprache).
+
+**Entscheidung:**
+- **Regel:** Eine Schrift (4 Buchstaben, `Hant`) bleibt immer. Eine Region (2 Buchstaben oder 3 Ziffern vor einem Singleton, `US`, `419`) fällt im Namen weg, außer die Datei hat unter Spuren derselben Art (Video, Audio, Untertitel) dieselbe Sprache in einer anderen Region; dann zeigen alle Spuren dieser Sprache und Art ihre Region. Spuren ohne Region zählen nicht (`pt-BR` neben `pt` heißt „Portuguese“). Es zählt die Sprache, die gilt (von Hand, Zuordnung D158, Korrektur D25); ein eingetippter Name gewinnt.
+- **Einstellungen** in den Namensregeln, Bereich „Language in names“: Schalter `regionsOnlyWhenNeeded` (Standard an, auch für gespeicherte Regeln über `serde(default)`, ohne Migration) und Liste `regionsAlways` („Always show the region for“, ab Werk leer; jeder Code mit Region, einmal, geprüft in `RuleSet::checked`). Die Sprachcodes in den Dateien ändern sich nicht, nur die Namen.
+- **Vorschau „In your files“:** Aufgeklappt fragt der Editor `preview_language_names(naming)`: jeder Code mit Region oder Schrift aus den analysierten Dateien der Liste, mit Name, Grund, Zahl der Dateien und der Dateien, in denen die Region wegen einer zweiten bleibt. Gelesen aus den vorhandenen Vorschlägen, ohne neue Tabelle; entfernte Dateien zählen nicht (anders als D46).
+- **Grenzen:** Die Namen entstehen vor der Entscheidung über Behalten; eine Spur, die das Profil entfernt, zählt für die Region mit. Die Regel gilt je Datei, Episoden einer Serie können verschieden heißen. Die Duplikaterkennung (D25) vergleicht weiter Name und vollständigen Code, kürzere Namen entfernen also keine Spur.
+
+**Tests:** `language` (Region erkennen und entfernen, Name ohne Region mit Schrift), `rules` (alte Regeln ohne Felder, Prüfung der Liste, `shows_region`), `proposal` (zwei Regionen nur bei gleicher Art, `pt` ohne Region, Ausnahme, Schalter aus, von Hand gesetzte Sprache, Vorschau der Codes), `core/tests/proposal.rs` an `edge/language-variants.mkv` (Standard, Ausnahme `pt-BR`, Schalter aus), `language-in-names.test.tsx` (Schalter, Reset, Ausnahme, Vorschau erst beim Aufklappen, leerer Zustand). Gegenprobe: Mit dem Schalter aus kommen die Namen von vorher.
