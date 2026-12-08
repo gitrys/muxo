@@ -1088,10 +1088,9 @@ pub(crate) fn match_subtitles(
     subtitles: Vec<String>,
 ) -> Result<Vec<Option<String>>, AppError> {
     let videos: Vec<(String, String)> = library::lock(&library)
-        .snapshot()
-        .files
-        .into_iter()
-        .map(|f| (f.path, f.name))
+        .files()
+        .iter()
+        .map(|f| (f.path.clone(), f.name.clone()))
         .collect();
     let names: Vec<String> = subtitles
         .iter()

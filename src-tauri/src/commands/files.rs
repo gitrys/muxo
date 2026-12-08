@@ -620,12 +620,9 @@ pub(crate) async fn reveal_remuxed(
     path: String,
 ) -> Result<(), AppError> {
     let output = library::lock(&library)
-        .snapshot()
-        .files
-        .into_iter()
-        .find(|f| f.path == path)
-        .and_then(|f| f.remuxed)
-        .map(|r| r.output)
+        .file(&path)
+        .and_then(|f| f.remuxed.as_ref())
+        .map(|r| r.output.clone())
         .ok_or_else(|| AppError::InvalidState(format!("{path} has not been remuxed.")))?;
     reveal_checked(app, PathBuf::from(output)).await
 }
