@@ -514,7 +514,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. Conditions can only switch tracks off or remove them, never on. A slot with Enabled off keeps its tracks in their place, but switched off, and is never the Default slot. One audio track always stays on."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. Conditions can only switch tracks off or remove them, never on. A slot with Enabled on switches its tracks on, also those the file switched off; with Enabled off it keeps them in their place, but switched off, and is never the Default slot. One audio track always stays on."
         stacked
       >
         <ol className="flex flex-col gap-1">
@@ -614,7 +614,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them or switches them off; an SDH slot starts with “no Full” in its own language. Conditions can only switch tracks off or remove them, never on. A slot with Enabled off keeps its subtitles in their place, but switched off, and is never the Default slot."
+        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them or switches them off; an SDH slot starts with “no Full” in its own language. Conditions can only switch tracks off or remove them, never on. A slot with Enabled on switches its subtitles on, also those the file switched off; with Enabled off it keeps them in their place, but switched off, and is never the Default slot."
         stacked
       >
         <ol className="flex flex-col gap-1">

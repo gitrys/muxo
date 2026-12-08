@@ -645,7 +645,7 @@ pub fn propose_with(
     }
 
     let defaults = choose_defaults(&infos, &order, &keep, profile, profile_source);
-    // The rules set Enabled only while they disable tracks no slot takes (D138).
+    // Tracks no slot takes are switched on by the rules only while they disable the others (D138).
     let manages_enabled = profile.is_some() && rules.unlisted == Unlisted::Disable;
     let tracks = order
         .iter()
@@ -655,7 +655,7 @@ pub fn propose_with(
                 info.kept(
                     &keep[i],
                     defaults.get(&i).cloned(),
-                    enabled_by_rules(info, &keep[i], manages_enabled),
+                    enabled_by_rules(info, &keep[i], manages_enabled, profile, profile_source),
                     original.as_ref(),
                     profile.is_some(),
                 )
@@ -2158,10 +2158,17 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
 }
 
 /// Enabled of a kept audio or subtitle track by the rules: the user's value, else off for a
-/// track the rules switched off (D138, D139). While they disable tracks no slot takes
-/// (`switch_on`, D138), a track the file had switched off plays again. `None` where the file's
-/// flag stays, and for video and other tracks.
-fn enabled_by_rules(info: &Info<'_>, keep: &Keep, switch_on: bool) -> Option<Decision> {
+/// track the rules switched off (D138, D139), else on for a track a slot takes, which is enabled
+/// then (D180). While the rules disable tracks no slot takes (`switch_on`, D138), any other kept
+/// track the file had switched off plays again too. `None` where the file's flag stays, and for
+/// video and other tracks.
+fn enabled_by_rules(
+    info: &Info<'_>,
+    keep: &Keep,
+    switch_on: bool,
+    profile: Option<&Profile>,
+    source: Option<ReasonSource>,
+) -> Option<Decision> {
     if !matches!(info.track.kind, TrackKind::Audio | TrackKind::Subtitles) {
         return None;
     }
@@ -2171,7 +2178,21 @@ fn enabled_by_rules(info: &Info<'_>, keep: &Keep, switch_on: bool) -> Option<Dec
     if keep.disable {
         return Some(Decision::by_rule(false, Some(&keep.why)));
     }
-    if !switch_on || info.track.flags.enabled {
+    if info.track.flags.enabled {
+        return None;
+    }
+    if let (Some((i, _, label)), Some(profile)) = (&info.slot, profile) {
+        let why = Why {
+            text: format!(
+                "Switched on: slot {} of {} ({label}) is enabled",
+                i + 1,
+                profile.name
+            ),
+            source,
+        };
+        return Some(Decision::by_rule(true, Some(&why)));
+    }
+    if !switch_on {
         return None;
     }
     let why = Why::new(
@@ -4250,14 +4271,71 @@ mod tests {
         let mut english = original_audio(1, "en");
         english.flags.enabled = false;
         let tracks = [video(), english];
-        let p = propose(&tracks, &disabling());
-        assert!(get(&p, 1).enabled.value);
-        assert_eq!(
-            get(&p, 1).enabled.reason.as_deref(),
-            Some("Switched on: only tracks no slot takes are switched off")
+        // Whatever happens to tracks no slot takes (D180; before, only "Disable" switched it on).
+        for unlisted in [Unlisted::Remove, Unlisted::Keep, Unlisted::Disable] {
+            let p = propose(
+                &tracks,
+                &RuleSet {
+                    unlisted,
+                    ..RuleSet::default()
+                },
+            );
+            let english = get(&p, 1);
+            assert!(english.enabled.value, "{unlisted:?}");
+            assert!(english.changes.flags.contains(&TrackFlag::Enabled));
+            let reason = english.enabled.reason.as_deref().unwrap_or("");
+            assert!(
+                reason.starts_with("Switched on: slot 1 of English original (")
+                    && reason.ends_with(") is enabled"),
+                "{unlisted:?}: {reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_subtitle_on_an_enabled_slot_the_file_switched_off_plays_again() {
+        let mut full = sub(2, "en", "");
+        full.flags.enabled = false;
+        let p = propose(
+            &[video(), original_audio(1, "en"), full],
+            &RuleSet::default(),
         );
-        // Other choices keep the file's flag.
-        assert!(!get(&propose_default(&tracks), 1).enabled.value);
+        assert!(get(&p, 2).keep && get(&p, 2).enabled.value);
+    }
+
+    #[test]
+    fn a_track_no_slot_takes_keeps_the_files_flag_with_keep() {
+        let mut french = audio(2, "fr");
+        french.flags.enabled = false;
+        let tracks = [video(), original_audio(1, "en"), french];
+        let p = propose(
+            &tracks,
+            &RuleSet {
+                unlisted: Unlisted::Keep,
+                ..RuleSet::default()
+            },
+        );
+        assert!(get(&p, 2).keep && !get(&p, 2).enabled.value);
+        assert!(!get(&p, 2).changes.flags.contains(&TrackFlag::Enabled));
+    }
+
+    #[test]
+    fn a_switched_off_slot_or_the_user_keeps_a_track_off() {
+        let mut english = original_audio(1, "en");
+        english.flags.enabled = false;
+        let tracks = [video(), english, audio(2, "de")];
+        let mut rules = RuleSet::default();
+        rules.profiles[0].audio[0].enabled = false;
+        rules.profiles[0].audio[0].default = false;
+        let p = propose(&tracks, &rules);
+        assert!(!get(&p, 1).enabled.value);
+        // Switched off by hand, it stays off on an enabled slot.
+        let by_hand = propose_rules_edited(
+            &tracks,
+            &RuleSet::default(),
+            &[(1, TrackChange::Enabled(Some(false)))],
+        );
+        assert!(!get(&by_hand, 1).enabled.value && get(&by_hand, 1).enabled.manual);
     }
 
     #[test]
