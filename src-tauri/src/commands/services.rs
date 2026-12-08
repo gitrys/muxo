@@ -23,12 +23,11 @@ pub(crate) async fn set_tmdb_key(
 ) -> Result<KeyStatus, AppError> {
     let key = ApiKey::new(&key)?;
     let (secrets_for_check, client) = (Arc::clone(&secrets), Arc::clone(&tmdb_client));
-    let status = tauri::async_runtime::spawn_blocking(move || {
+    let status = run_blocking("Checking the TMDB key", move || {
         client.check_key(&key)?;
         secrets_for_check.set_key(key)
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Checking the TMDB key failed: {e}.")))??;
+    .await?;
     start_tmdb_lookup(&jobs, &library, &secrets);
     Ok(status)
 }
@@ -61,9 +60,10 @@ pub(crate) async fn tmdb_search(
         ));
     }
     let client = Arc::clone(&tmdb_client);
-    tauri::async_runtime::spawn_blocking(move || client.search_options(&key, &title, year))
-        .await
-        .map_err(|e| AppError::Internal(format!("The TMDB search failed: {e}.")))?
+    run_blocking("The TMDB search", move || {
+        client.search_options(&key, &title, year)
+    })
+    .await
 }
 
 /// Takes the film or series `id` as the TMDB match of the listed file `path` (its series for an
@@ -82,9 +82,10 @@ pub(crate) async fn set_tmdb_match(
     let target = library::lock(&library).tmdb_target_of(&path)?;
     let key = tmdb_key(&secrets)?;
     let client = Arc::clone(&tmdb_client);
-    let found = tauri::async_runtime::spawn_blocking(move || client.details(&key, kind, id))
-        .await
-        .map_err(|e| AppError::Internal(format!("Reading the TMDB match failed: {e}.")))??;
+    let found = run_blocking("Reading the TMDB match", move || {
+        client.details(&key, kind, id)
+    })
+    .await?;
     library::lock(&library).set_tmdb(
         &target,
         TmdbFound {
@@ -177,9 +178,7 @@ pub(crate) async fn set_subdl_key(
     key: String,
 ) -> Result<KeyStatus, AppError> {
     let client = Arc::clone(&subdl);
-    tauri::async_runtime::spawn_blocking(move || client.set_key(&key))
-        .await
-        .map_err(|e| AppError::Internal(format!("Checking the SubDL key failed: {e}.")))?
+    run_blocking("Checking the SubDL key", move || client.set_key(&key)).await
 }
 
 /// Forgets the SubDL key (keyring and session) and the cached searches.
@@ -214,11 +213,10 @@ pub(crate) async fn subdl_search(
         None => None,
     };
     let client = Arc::clone(&subdl);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("The SubDL search", move || {
         client.search_for(&query, reference.as_ref(), refresh, tmdb::now_ms())
     })
     .await
-    .map_err(|e| AppError::Internal(format!("The SubDL search failed: {e}.")))?
 }
 
 /// Searches SubDL for the listed episodes `paths` of one season (P7a), from the cache unless
@@ -235,11 +233,10 @@ pub(crate) async fn subdl_search_season(
 ) -> Result<SubdlResult, AppError> {
     let season = library::lock(&library).subdl_season_reference(&paths)?;
     let client = Arc::clone(&subdl);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("The SubDL search", move || {
         client.search_for_season(&query, &season, refresh, tmdb::now_ms())
     })
     .await
-    .map_err(|e| AppError::Internal(format!("The SubDL search failed: {e}.")))?
 }
 
 /// Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in
@@ -260,11 +257,10 @@ pub(crate) async fn subdl_download(
         )));
     }
     let client = Arc::clone(&subdl);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("The SubDL download", move || {
         client.download(&url, path.as_deref().map(Path::new))
     })
     .await
-    .map_err(|e| AppError::Internal(format!("The SubDL download failed: {e}.")))?
 }
 
 /// Where the save dialog of an export of a downloaded subtitle starts, and the extension it keeps
@@ -276,9 +272,10 @@ pub(crate) async fn subdl_export_place(
     request: TakeRequest,
 ) -> Result<subdl_download::ExportPlace, AppError> {
     let client = Arc::clone(&subdl);
-    tauri::async_runtime::spawn_blocking(move || client.export_place(&request))
-        .await
-        .map_err(|e| AppError::Internal(format!("Reading the download failed: {e}.")))?
+    run_blocking("Reading the download", move || {
+        client.export_place(&request)
+    })
+    .await
 }
 
 /// Takes a subtitle of a downloaded archive (D72): "Save only" exports it to `request.target`, the
@@ -306,11 +303,10 @@ pub(crate) async fn subdl_take(
         let target = request.target.clone().ok_or_else(|| {
             AppError::InvalidInput("Choose where to export the subtitle.".to_owned())
         })?;
-        return tauri::async_runtime::spawn_blocking(move || {
+        return run_blocking("Exporting the subtitle", move || {
             client.export(&request, Path::new(&target))
         })
-        .await
-        .map_err(|e| AppError::Internal(format!("Exporting the subtitle failed: {e}.")))?;
+        .await;
     }
     jobs.ensure_not_remuxing(&request.path)?;
     let store = subtitles.0.clone().ok_or_else(|| {
@@ -320,7 +316,7 @@ pub(crate) async fn subdl_take(
     })?;
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
     let shared = Arc::clone(&library);
-    let saved = tauri::async_runtime::spawn_blocking(move || {
+    let saved = run_blocking("Taking the subtitle", move || {
         let (saved, file) = client.take_for_adding(&request)?;
         let added =
             subdl_download::add_saved(&shared, &mkvmerge, store.root(), &request.path, &file);
@@ -333,8 +329,7 @@ pub(crate) async fn subdl_take(
         })?;
         Ok::<_, AppError>(saved)
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Taking the subtitle failed: {e}.")))??;
+    .await?;
     send_library(&app);
     Ok(saved)
 }
@@ -344,9 +339,7 @@ pub(crate) async fn subdl_take(
 #[specta::specta]
 pub(crate) async fn subdl_account(subdl: State<'_, SharedSubdl>) -> Result<SubdlAccount, AppError> {
     let client = Arc::clone(&subdl);
-    tauri::async_runtime::spawn_blocking(move || client.account())
-        .await
-        .map_err(|e| AppError::Internal(format!("Reading the SubDL quota failed: {e}.")))?
+    run_blocking("Reading the SubDL quota", move || client.account()).await
 }
 
 /// Shows a subtitle saved from SubDL in this session in the file manager (D72); only those, never

@@ -21,9 +21,7 @@ pub(crate) async fn set_keep_awake(
 ) -> Result<PowerState, AppError> {
     let on = lock_settings(&settings).set_keep_awake(on)?;
     let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.set_keep_awake(on))
-        .await
-        .map_err(|e| AppError::Internal(format!("Keeping the PC awake failed: {e}.")))
+    run_blocking("Keeping the PC awake", move || Ok(power.set_keep_awake(on))).await
 }
 
 /// Saves what the PC does when all jobs are done after a remux (D134); a waiting countdown takes
@@ -37,9 +35,10 @@ pub(crate) async fn set_after_jobs(
 ) -> Result<PowerState, AppError> {
     let action = lock_settings(&settings).set_after_jobs(action)?;
     let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.set_after_jobs(action))
-        .await
-        .map_err(|e| AppError::Internal(format!("Saving the action after the jobs failed: {e}.")))
+    run_blocking("Saving the action after the jobs", move || {
+        Ok(power.set_after_jobs(action))
+    })
+    .await
 }
 
 /// What the system offers of the actions after the jobs now (D134 addendum 2), for greying out
@@ -48,9 +47,7 @@ pub(crate) async fn set_after_jobs(
 #[specta::specta]
 pub(crate) async fn power_offers(power: State<'_, SharedPower>) -> Result<PowerOffers, AppError> {
     let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.offers())
-        .await
-        .map_err(|e| AppError::Internal(format!("Asking the system failed: {e}.")))
+    run_blocking("Asking the system", move || Ok(power.offers())).await
 }
 
 /// Stops the countdown before the action after the jobs (D134); the setting stays.
@@ -60,9 +57,7 @@ pub(crate) async fn cancel_after_jobs(
     power: State<'_, SharedPower>,
 ) -> Result<PowerState, AppError> {
     let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.cancel())
-        .await
-        .map_err(|e| AppError::Internal(format!("Cancelling the action failed: {e}.")))
+    run_blocking("Cancelling the action", move || Ok(power.cancel())).await
 }
 
 /// Saves the server put to sleep when all jobs are done after a remux (D162); a waiting countdown
@@ -76,9 +71,10 @@ pub(crate) async fn set_after_jobs_server(
 ) -> Result<PowerState, AppError> {
     let id = lock_settings(&settings).set_after_jobs_server(id)?;
     let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.set_after_jobs_server(id))
-        .await
-        .map_err(|e| AppError::Internal(format!("Saving the server after the jobs failed: {e}.")))
+    run_blocking("Saving the server after the jobs", move || {
+        Ok(power.set_after_jobs_server(id))
+    })
+    .await
 }
 
 /// Does the waiting action after the jobs at once (D134). Returns after it: after a sleep, once
@@ -87,9 +83,7 @@ pub(crate) async fn set_after_jobs_server(
 #[specta::specta]
 pub(crate) async fn after_jobs_now(power: State<'_, SharedPower>) -> Result<PowerState, AppError> {
     let power = Arc::clone(&power);
-    tauri::async_runtime::spawn_blocking(move || power.act_now())
-        .await
-        .map_err(|e| AppError::Internal(format!("The action after the jobs failed: {e}.")))?
+    run_blocking("The action after the jobs", move || power.act_now()).await
 }
 
 /// The folder of `muxo.log` and `crash.log`; `None` without a data folder.
@@ -202,13 +196,12 @@ pub(crate) async fn check_tools(
     locator: SharedTools,
     updates: Vec<tool_install::ToolUpdate>,
 ) -> Result<ToolsStatus, AppError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("Checking the tools", move || {
         let mut status = tools::check_tools(&locator);
         tool_install::apply_pending_updates(&mut status, &updates);
-        status
+        Ok(status)
     })
     .await
-    .map_err(|e| AppError::Internal(format!("Checking the tools failed: {e}.")))
 }
 
 /// Chooses the folder of a tool package, or the automatic search with `folder` null (D30). Files
@@ -492,14 +485,13 @@ pub(crate) async fn check_tool_updates(
     last: State<'_, LastToolUpdates>,
 ) -> Result<UpdateCheck, AppError> {
     let locator = Arc::clone(&tools);
-    let check = tauri::async_runtime::spawn_blocking(move || {
+    let check = run_blocking("Looking for updates", move || {
         let mut status = muxo_core::tools::check_tools(&locator);
         let updates = tool_install::check_updates(&tool_install::HttpTransport::default(), &status);
         tool_install::apply_pending_updates(&mut status, &updates);
-        UpdateCheck { updates, status }
+        Ok(UpdateCheck { updates, status })
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Looking for updates failed: {e}.")))?;
+    .await?;
     *last.0.lock().unwrap_or_else(PoisonError::into_inner) = check.updates.clone();
     Ok(check)
 }

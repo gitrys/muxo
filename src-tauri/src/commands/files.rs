@@ -46,11 +46,10 @@ pub(crate) async fn add_paths(
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     let exclusions = lock_settings(&settings).exclusions().clone();
 
-    let found = tauri::async_runtime::spawn_blocking(move || {
-        scan::collect_video_files_excluding(&paths, &exclusions)
+    let found = run_blocking("Searching the folders", move || {
+        Ok(scan::collect_video_files_excluding(&paths, &exclusions))
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Searching the folders failed: {e}.")))?;
+    .await?;
 
     let added = library::lock(&library).add_pending(found.files);
     send_library(&app);

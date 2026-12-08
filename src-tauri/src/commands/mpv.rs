@@ -235,9 +235,7 @@ pub(crate) async fn set_mpv_on_top(
 ) -> Result<bool, AppError> {
     let on = lock_settings(&settings).set_mpv_on_top(on)?;
     let ipc = cue_mpv.ipc.clone();
-    tauri::async_runtime::spawn_blocking(move || preview::set_on_top(&ipc, on))
-        .await
-        .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))??;
+    run_blocking("Asking mpv", move || preview::set_on_top(&ipc, on)).await?;
     Ok(on)
 }
 
@@ -301,7 +299,7 @@ pub(crate) async fn mpv_show_at(
     };
     let ipc = cue_mpv.ipc.clone();
     let before = cue_mpv.shown();
-    let now = tauri::async_runtime::spawn_blocking(move || {
+    let now = run_blocking("Starting mpv", move || {
         if let (Some(retime), Some(file)) = (show.retime, &preview_file) {
             retime::write_preview(&copy, charset.as_deref(), retime, file)?;
         }
@@ -322,8 +320,7 @@ pub(crate) async fn mpv_show_at(
             before.as_ref(),
         )
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("mpv could not be started: {e}.")))??;
+    .await?;
     let_embedded_mpv_take_the_mouse(now.embed);
     cue_mpv.set_shown(now);
     Ok(())
@@ -347,7 +344,7 @@ pub(crate) async fn mpv_preview(
         .shown()
         .is_some_and(|s| s.subtitle.as_deref() == Some(file.as_path()));
     let ipc = cue_mpv.ipc.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("The preview", move || {
         retime::write_preview(&copy, charset.as_deref(), retime, &file)?;
         if showing {
             preview::reload_subtitle(&ipc)
@@ -356,7 +353,6 @@ pub(crate) async fn mpv_preview(
         }
     })
     .await
-    .map_err(|e| AppError::Internal(format!("The preview failed: {e}.")))?
 }
 
 /// Where the mpv Muxo controls is, in ms (D104); `None` when it is closed.
@@ -364,9 +360,7 @@ pub(crate) async fn mpv_preview(
 #[specta::specta]
 pub(crate) async fn mpv_position(cue_mpv: State<'_, CueMpv>) -> Result<Option<u32>, AppError> {
     let ipc = cue_mpv.ipc.clone();
-    tauri::async_runtime::spawn_blocking(move || preview::position(&ipc))
-        .await
-        .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
+    run_blocking("Asking mpv", move || preview::position(&ipc)).await
 }
 
 /// mpv in the editor (D109): the place in the window mpv is shown on, in physical
@@ -501,7 +495,5 @@ pub(crate) async fn mpv_step(
     step: preview::MpvStep,
 ) -> Result<Option<u32>, AppError> {
     let ipc = cue_mpv.ipc.clone();
-    tauri::async_runtime::spawn_blocking(move || preview::step(&ipc, step))
-        .await
-        .map_err(|e| AppError::Internal(format!("Asking mpv failed: {e}.")))?
+    run_blocking("Asking mpv", move || preview::step(&ipc, step)).await
 }

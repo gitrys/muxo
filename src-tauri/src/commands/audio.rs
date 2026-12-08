@@ -89,7 +89,7 @@ pub(crate) async fn audio_sync_sound(
         AppError::InvalidState("Without a data folder no sound can be prepared.".to_owned())
     })?;
     let (reference_at, other_at) = (reference.clone(), other.clone());
-    let found = tauri::async_runtime::spawn_blocking(move || {
+    let found = run_blocking("Looking for the sound", move || {
         let rate = match sound::output_rate() {
             Ok(rate) => rate,
             Err(e) => return Ok(Err(e.to_string())),
@@ -99,8 +99,7 @@ pub(crate) async fn audio_sync_sound(
             && sound::prepared_track(Path::new(&other_at), other_track, rate, &dir)?.is_some();
         Ok::<_, AppError>(Ok((rate, kept)))
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Looking for the sound failed: {e}.")))??;
+    .await?;
     let (rate, kept) = match found {
         Ok(found) => found,
         Err(message) => return Ok(SoundReady::NoOutput { message }),
@@ -197,9 +196,8 @@ pub(crate) async fn audio_sync_play(
                 AppError::InvalidState("Without a data folder no sound is kept.".to_owned())
             })?;
             let open = wish.clone();
-            let player = tauri::async_runtime::spawn_blocking(move || open_sound(&dir, &open))
-                .await
-                .map_err(|e| AppError::Internal(format!("The sound could not start: {e}.")))??;
+            let player =
+                run_blocking("Starting the sound", move || open_sound(&dir, &open)).await?;
             let player = Arc::new(Mutex::new(player));
             let stop = Arc::new(AtomicBool::new(false));
             watch_sound(app.clone(), Arc::clone(&player), Arc::clone(&stop));
@@ -272,12 +270,11 @@ pub(crate) async fn audio_tracks(
     path: String,
 ) -> Result<Vec<mkvmerge::Track>, AppError> {
     let tools = Arc::clone(&tools);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("Reading the tracks", move || {
         let mkvmerge = tools.find(&mkvmerge::TOOL)?;
         mkvmerge::identify(&mkvmerge, Path::new(&path))
     })
     .await
-    .map_err(|e| AppError::Internal(format!("Reading the tracks failed: {e}.")))?
 }
 
 /// Where the tracks decoded for lining up are kept (D141); `None` without a data folder.
@@ -299,7 +296,7 @@ pub(crate) async fn audio_peaks(
     let dir = cache.0.clone().ok_or_else(|| {
         AppError::InvalidState("Without a data folder no decoded tracks are kept.".to_owned())
     })?;
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("Reading the waveform", move || {
         let pcm =
             audio_align::cached_track(Path::new(&path), track_id, &dir)?.ok_or_else(|| {
                 AppError::InvalidState(
@@ -307,9 +304,7 @@ pub(crate) async fn audio_peaks(
                 )
             })?;
         audio_align::peaks(&pcm, i64::from(from_ms), i64::from(to_ms), buckets)
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("Reading the waveform failed: {e}.")))?
+    }).await
 }
 
 /// The onsets of `from_ms`..`to_ms` of audio track `track_id` of `path` (up to 5 minutes), marking
@@ -327,7 +322,7 @@ pub(crate) async fn audio_onsets(
     let dir = cache.0.clone().ok_or_else(|| {
         AppError::InvalidState("Without a data folder no decoded tracks are kept.".to_owned())
     })?;
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("Reading the onsets", move || {
         let pcm =
             audio_align::cached_track(Path::new(&path), track_id, &dir)?.ok_or_else(|| {
                 AppError::InvalidState(
@@ -335,9 +330,7 @@ pub(crate) async fn audio_onsets(
                 )
             })?;
         audio_align::onsets(&pcm, i64::from(from_ms), i64::from(to_ms))
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("Reading the onsets failed: {e}.")))?
+    }).await
 }
 
 /// Lines up audio track `otherTrack` of `other` with `referenceTrack` of `reference` (D141), as
@@ -353,7 +346,7 @@ pub(crate) async fn start_audio_align(
 ) -> Result<u32, AppError> {
     let tools = Arc::clone(&tools);
     let checked = request.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking("Reading the tracks", move || {
         let mkvmerge = tools.find(&mkvmerge::TOOL)?;
         for (path, track, speech) in [
             (
@@ -372,8 +365,7 @@ pub(crate) async fn start_audio_align(
         }
         Ok::<(), AppError>(())
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Reading the tracks failed: {e}.")))??;
+    .await?;
     let name = |path: &str| {
         Path::new(path)
             .file_name()

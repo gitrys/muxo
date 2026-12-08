@@ -36,10 +36,10 @@ pub(crate) async fn add_subtitles(
     let video = PathBuf::from(&path);
     let originals: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let locator = Arc::clone(&tools);
-    let imported = tauri::async_runtime::spawn_blocking(move || {
+    let imported = run_blocking("Adding the subtitles", move || {
         // A subtitle inside a RAR or 7z archive is read with 7-Zip (D61).
         let seven_zip = locator.seven_zip().map(|(path, _)| path);
-        external::import_all(
+        Ok(external::import_all(
             &mkvmerge,
             store.root(),
             &video,
@@ -47,10 +47,9 @@ pub(crate) async fn add_subtitles(
             &known,
             next,
             seven_zip.as_deref(),
-        )
+        ))
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
+    .await?;
     let skipped = |path: &PathBuf, reason: String| SkippedPath {
         path: path.to_string_lossy().into_owned(),
         reason,
@@ -128,19 +127,18 @@ pub(crate) async fn add_loose_subtitles(
         .collect();
     let mkvmerge = tools.find(&mkvmerge::TOOL)?;
     let locator = Arc::clone(&tools);
-    let (added, mut failed) = tauri::async_runtime::spawn_blocking(move || {
+    let (added, mut failed) = run_blocking("Adding the subtitles", move || {
         // A subtitle inside a RAR or 7z archive is read with 7-Zip (D61).
         let seven_zip = locator.seven_zip().map(|(path, _)| path);
-        external::import_loose(
+        Ok(external::import_loose(
             &mkvmerge,
             &store.loose_root(),
             files,
             &known,
             seven_zip.as_deref(),
-        )
+        ))
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Adding the subtitles failed: {e}.")))?;
+    .await?;
     let taken = library::lock(&library).add_loose(added.clone());
     // Added meanwhile by another call: its copy was made twice, this one goes.
     for subtitle in added
@@ -259,11 +257,10 @@ pub(crate) async fn retime_subtitle(
     jobs.ensure_not_remuxing(&path)?;
     ensure_no_subtitle_job(&jobs, &path, track_id)?;
     let (_, copy, charset) = movable_subtitle(&library, &path, track_id)?;
-    let cues = tauri::async_runtime::spawn_blocking(move || {
+    let cues = run_blocking("Moving the cues", move || {
         retime::retime_copy(&copy, charset.as_deref(), retime)
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Moving the cues failed: {e}.")))??;
+    .await?;
     library::lock(&library).external_synced(&path, track_id, cues)?;
     send_library(&app);
     Ok(u32::try_from(cues).unwrap_or(u32::MAX))
@@ -296,13 +293,12 @@ pub(crate) async fn restore_subtitle(
     // An added subtitle, or one without a video (D116).
     let subtitle = library::lock(&library).subtitle_of(&path, track_id)?;
     let locator = Arc::clone(&tools);
-    let restored = tauri::async_runtime::spawn_blocking(move || {
+    let restored = run_blocking("Restoring the subtitle", move || {
         // A subtitle added from a RAR or 7z archive is read with 7-Zip (D61).
         let seven_zip = locator.seven_zip().map(|(path, _)| path);
         external::restore(&subtitle, seven_zip.as_deref())
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("Restoring the subtitle failed: {e}.")))??;
+    .await?;
     library::lock(&library).external_restored(&path, track_id, restored)?;
     send_library(&app);
     Ok(())
