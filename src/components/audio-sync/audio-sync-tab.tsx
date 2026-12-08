@@ -16,7 +16,6 @@ import {
   commands,
   events,
   type AudioPlayChanged_Deserialize,
-  type AudioSyncLook_Serialize,
   type AudioWish_Deserialize,
   type Hear,
   type Job_Serialize,
@@ -44,7 +43,6 @@ import {
   replaceQuestion,
   resultSummary,
   sameSound,
-  soundStatus,
   speechChanged,
   stretchOf,
   targetText,
@@ -57,13 +55,11 @@ import {
   type JobPhase,
   type PlayLanes,
   type PlaySound,
-  type SoundAnswer,
   type Slot,
   type SpeechChoice,
 } from "@/lib/audio-sync";
 import {
   centerOn,
-  DEFAULT_LOOK,
   followCursor,
   keptZoom,
   NOTHING_MARKED,
@@ -107,15 +103,15 @@ import { AudioBatchList, type BatchRow, type TrackPick } from "./audio-batch-lis
 import { FileSlot, type SpeechPick } from "./file-slot";
 import { OffsetChart } from "./offset-chart";
 import { WaveformDock } from "./waveform-dock";
+import { useAudioSyncLook } from "./use-audio-sync-look";
+import { useOwnJobs } from "./use-own-jobs";
+import { useSoundReady } from "./use-sound-ready";
 
 /** The single view's row while the list shows and none is open: never changed (D150). */
 const PLACEHOLDER = emptyPair(-1);
 
 /** Where Esc belongs to the field, menu or popover it is in, not to the way back (as D108). */
 const ESC_TAKEN = "input, textarea, select, [role='menu'], [role='dialog'], [data-radix-popper-content-wrapper]";
-
-/** How long the look of the dock waits after the last change before it is saved (D148). */
-const LOOK_SAVE_DELAY_MS = 500;
 
 /** The offset chart under the video, in CSS pixels. */
 const CHART_HEIGHT = 160;
@@ -189,25 +185,6 @@ function useTrackCache(wanted: ReadonlyMap<string, number>): (path: string | nul
     if (fresh === undefined || fresh.seq !== (wanted.get(path) ?? 0)) return { loading: true, tracks: null, error: null };
     return { loading: false, tracks: fresh.tracks, error: fresh.error };
   };
-}
-
-/**
- * The tab's jobs `ids` from the backend's list. An ended one stays known here, since the backend
- * keeps only the newest jobs and may drop it from the list later.
- */
-function useOwnJobs(jobs: readonly Job_Serialize[], ids: readonly number[]): (id: number | null) => Job_Serialize | undefined {
-  const [ended, setEnded] = useState<ReadonlyMap<number, Job_Serialize>>(() => new Map());
-  const changed = jobs.filter(
-    (j) => ids.includes(j.id) && j.state !== "queued" && j.state !== "running" && ended.get(j.id)?.state !== j.state,
-  );
-  if (changed.length > 0) {
-    setEnded((before) => {
-      const next = new Map(before);
-      for (const job of changed) next.set(job.id, job);
-      return next;
-    });
-  }
-  return (id) => (id === null ? undefined : (jobs.find((j) => j.id === id) ?? ended.get(id)));
 }
 
 /** The line beside a button while its job runs or once it ended; `done` follows a success. */
@@ -326,25 +303,9 @@ export function AudioSyncTab({
   const handledDrop = useRef<number | null>(null);
   /** Which "Speech from" is unfolded, kept for the next start (D145); folded in until read. */
   const speechOpen = useBackendValue(commands.speechFromOpen, "Whether “Speech from” is open");
-  /** The look of the dock, what is heard and on which ear (D155), whether a mark loops (D146), and
-   * the zoom: kept for the next measurement and start (D148). */
-  const storedLook = useBackendValue(commands.audioSyncLook, "The look of the waveforms");
-  const [changedLook, setChangedLook] = useState<AudioSyncLook_Serialize | null>(null);
-  const [lookError, setLookError] = useState<string | null>(null);
-  const lookSave = useRef<number | undefined>(undefined);
-  const look = changedLook ?? storedLook.value ?? DEFAULT_LOOK;
+  /** The look of the dock, what is heard and on which ear, whether a mark loops, and the zoom (D148). */
+  const { look, keepLook, error: lookError } = useAudioSyncLook();
   const { hear, ears, looped: loop } = look;
-  /** A change counts at once; it is saved half a second after the last one, not at each step of a slider. */
-  const keepLook = (change: Partial<AudioSyncLook_Serialize>) => {
-    const next = { ...look, ...change };
-    setChangedLook(next);
-    window.clearTimeout(lookSave.current);
-    lookSave.current = window.setTimeout(() => {
-      unwrap(() => commands.setAudioSyncLook(next), "The look of the waveforms could not be saved")
-        .then(() => setLookError(null))
-        .catch((e: unknown) => setLookError(messageOf(e)));
-    }, LOOK_SAVE_DELAY_MS);
-  };
   const setHear = (next: Hear) => keepLook({ hear: next });
   const setLoop = (next: boolean) => keepLook({ looped: next });
   const setEars = (next: number) => keepLook({ ears: next });
@@ -356,11 +317,6 @@ export function AudioSyncTab({
   const asked = useRef<Sent | null>(null);
   /** One wish travels at a time; of those made meanwhile only the newest follows (with a jump kept). */
   const queue = useRef<{ busy: boolean; next: Sent | null }>({ busy: false, next: null });
-  /** What the backend said of the sound of the pair shown (D155), for which pair and round of asking. */
-  const [soundAnswer, setSoundAnswer] = useState<{ key: string; answer: SoundAnswer } | null>(null);
-  /** Counts up to ask for the sound again: after its job, or after Play failed. */
-  const [soundRound, setSoundRound] = useState(0);
-  const askSoundAgain = useCallback(() => setSoundRound((n) => n + 1), []);
 
   // The jobs of all rows; a reference replaced by "Replace source" has one track more: read anew.
   const jobOf = useOwnJobs(
@@ -806,36 +762,18 @@ export function AudioSyncTab({
     offsetMs === null ? null : { offsetMs, hear, ears, stretch: stretchOf(marking.mark, loop) };
 
   // The sound to hear (D155): a measurement keeps it; what is missing the backend prepares as a job.
-  const soundKey = playKey === null ? null : `${playKey}#${soundRound}`;
-  const [soundReference, soundReferenceTrack] = lanes === null ? [null, null] : [lanes.reference.path, lanes.reference.track];
-  const [soundOther, soundOtherTrack] = lanes === null ? [null, null] : [lanes.other.path, heardOf(lanes).other.track];
-  useEffect(() => {
-    if (soundKey === null || soundReference === null || soundReferenceTrack === null) return;
-    if (soundOther === null || soundOtherTrack === null) return;
-    let gone = false;
-    const answered = (answer: SoundAnswer) => {
-      if (!gone) setSoundAnswer({ key: soundKey, answer });
-    };
-    unwrap(
-      () => commands.audioSyncSound(soundReference, soundReferenceTrack, soundOther, soundOtherTrack),
-      "The sound could not be looked for",
-    )
-      .then(answered)
-      .catch((e: unknown) => answered({ state: "failed", message: messageOf(e) }));
-    return () => {
-      gone = true;
-    };
-  }, [soundKey, soundReference, soundReferenceTrack, soundOther, soundOtherTrack]);
-  const soundAnswered = soundAnswer !== null && soundAnswer.key === soundKey ? soundAnswer.answer : null;
-  const soundJobId = soundAnswered?.state === "preparing" ? soundAnswered.job : null;
-  const soundJobOf = useOwnJobs(jobs, soundJobId === null ? [] : [soundJobId]);
-  const soundJob = soundJobOf(soundJobId);
-  const soundState = soundJob?.state;
-  // Prepared: asked again, so the answer says it is ready (or names what is still missing).
-  useEffect(() => {
-    if (soundState === "succeeded") askSoundAgain();
-  }, [soundState, askSoundAgain]);
-  const soundNow = soundStatus(soundAnswered, soundJob);
+  const { soundNow, askSoundAgain } = useSoundReady(
+    jobs,
+    playKey,
+    lanes === null
+      ? null
+      : {
+          reference: lanes.reference.path,
+          referenceTrack: lanes.reference.track,
+          other: lanes.other.path,
+          otherTrack: heardOf(lanes).other.track,
+        },
+  );
   const playOff = playBlocker({ measured: lanes !== null, offset: offsetMs, sound: soundNow });
   const soundBusy =
     lanes === null || offsetMs === null
@@ -1671,7 +1609,7 @@ export function AudioSyncTab({
           starting,
           busy: soundBusy,
           off: playOff,
-          error: playError ?? soundError ?? lookError ?? storedLook.error,
+          error: playError ?? soundError ?? lookError,
           onHear: setHear,
           onEars: setEars,
           second:
