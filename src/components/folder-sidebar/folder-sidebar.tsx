@@ -51,7 +51,10 @@ import {
 import type { FolderSidebarState } from "@/hooks/use-folder-sidebar";
 import { useSubtitleSuggestions } from "@/hooks/use-subtitle-suggestions";
 import {
+  DEFAULT_WIDTH,
   FILTERABLE_KINDS,
+  MAX_WIDTH,
+  MIN_WIDTH,
   TYPE_AHEAD_MS,
   breadcrumb,
   keepsEditing,
@@ -67,7 +70,7 @@ import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import { FavoriteList } from "./favorite-list";
 import { FolderEntryRow } from "./folder-entry-row";
-import { ResizeHandle } from "./resize-handle";
+import { ResizeHandle } from "@/components/ui/resize-handle";
 
 // Taken over from MKV Track Worker (folder-sidebar/folder-sidebar.tsx): favorites, browsing,
 // filter and order (D37), dragging into the app (D43), the context menu and adding without
@@ -455,7 +458,15 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
       }}
     >
       <ResizeHandle
-        width={width}
+        orientation="vertical"
+        value={width}
+        min={MIN_WIDTH}
+        max={MAX_WIDTH}
+        defaultValue={DEFAULT_WIDTH}
+        grow={1}
+        label="Resize the folder sidebar"
+        keyboard
+        className="absolute top-0 -right-1 bottom-0"
         onPreview={setPreviewWidth}
         onCommit={(next) => {
           setPreviewWidth(null);

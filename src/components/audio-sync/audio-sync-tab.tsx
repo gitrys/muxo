@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AudioWaveform,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -9,6 +19,7 @@ import {
   FolderOpen,
   LoaderCircle,
   Plus,
+  RotateCcw,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -65,6 +76,7 @@ import {
 } from "@/lib/audio-sync";
 import {
   centerOn,
+  DEFAULT_LOOK,
   followCursor,
   keptZoom,
   NOTHING_MARKED,
@@ -101,7 +113,8 @@ import {
 import { SELECT } from "@/components/sync-dialog";
 import { messageOf, unwrap } from "@/lib/backend";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
-import { offsetKeyOf, type AudioSyncAction } from "@/lib/shortcuts";
+import { type AudioSyncAction } from "@/lib/shortcuts";
+import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
 import { CHECKBOX } from "@/components/tri-box";
 import { AudioBatchList, type BatchRow, type TrackPick } from "./audio-batch-list";
@@ -118,8 +131,11 @@ const PLACEHOLDER = emptyPair(-1);
 /** Where Esc belongs to the field, menu or popover it is in, not to the way back (as D108). */
 const ESC_TAKEN = "input, textarea, select, [role='menu'], [role='dialog'], [data-radix-popper-content-wrapper]";
 
-/** The offset chart under the video, in CSS pixels. */
-const CHART_HEIGHT = 160;
+/** The limits of the offset chart's height and of the settings' width, as `checked()` in Rust (D175). */
+const CHART_HEIGHT_MIN = 100;
+const CHART_HEIGHT_MAX = 600;
+const SETTINGS_WIDTH_MIN = 320;
+const SETTINGS_WIDTH_MAX = 640;
 
 /** How far a key moves the offset and the line (D147), as in the user's test script. */
 const OFFSET_KEY_STEP: Partial<Record<AudioSyncAction, number>> = {
@@ -314,6 +330,9 @@ export function AudioSyncTab({
   const setHear = (next: Hear) => keepLook({ hear: next });
   const setLoop = (next: boolean) => keepLook({ looped: next });
   const setEars = (next: number) => keepLook({ ears: next });
+  /** The sizes while a line between the areas is dragged; null: the kept ones (D175). */
+  const [settingsWidthDragged, setSettingsWidthDragged] = useState<number | null>(null);
+  const [chartHeightDragged, setChartHeightDragged] = useState<number | null>(null);
   /** Muxo's sound as last answered or heard of (D155): for which files, and whether it plays. */
   const [player, setPlayer] = useState<{ key: string; playing: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
@@ -1273,8 +1292,16 @@ export function AudioSyncTab({
     );
   }
 
+  const chartHeight = chartHeightDragged ?? look.chartHeight;
+  const settingsWidth = settingsWidthDragged ?? look.settingsWidth;
+  // The files stay open while one is missing or cannot be read: there they are chosen (D175).
+  const filesMissing = slots.reference === null || slots.other === null || reference.error !== null || other.error !== null;
+  const filesShown = filesMissing || look.filesOpen;
+  const trackLabel = (tracks: readonly Track_Serialize[] | null, id: number | null) =>
+    (tracks === null ? undefined : trackOptions(tracks, names).find((option) => option.id === id)?.label) ?? "no track";
+
   return (
-    // The settings and the offset chart scroll above; the waveform dock stays at the bottom (D143).
+    // The episode's bar above; below it the measurement, the waves and the settings side by side (D175).
     <div
       ref={episodeRef}
       tabIndex={episode < 0 ? undefined : -1}
@@ -1323,12 +1350,213 @@ export function AudioSyncTab({
           </Button>
         </div>
       )}
-      <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable]">
-        <div className="grid grid-cols-1 items-start gap-x-8 gap-y-5 @min-[70rem]:grid-cols-[36rem_minmax(0,1fr)]">
-          <div className="flex min-w-0 max-w-[52rem] flex-col gap-5">
-            {title}
+      {/* The measurement on the left, the waves taking what is left; the settings on the right, with
+          "Add track" at their foot. The lines between them are dragged; below 64 rem they stack (D175). */}
+      <div className="@container flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @min-[64rem]:flex-row @min-[64rem]:overflow-hidden">
+          <div className="flex min-w-0 shrink-0 flex-col @min-[64rem]:min-h-0 @min-[64rem]:flex-1 @min-[64rem]:shrink">
+            <div className="flex shrink-0 flex-col gap-2 px-6 pt-4 pb-3">
+              {result === null && (
+                <header className="flex flex-col gap-1">
+                  <div className="flex items-start gap-3">
+                    <h2 className="min-w-0 flex-1 truncate text-xl font-bold">Audio sync</h2>
+                    {back !== null && <BackButton back={back} />}
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Line up an audio track from another release with a video, then add it moved by the offset. Drop files on
+                    the window or choose them; several of each make a list of episodes.
+                  </p>
+                </header>
+              )}
+              {pickError !== null && <Note text={pickError} tone="error" />}
+              <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1.5">
+                {result !== null && summary !== null ? (
+                  <span className="flex min-w-0 flex-1 items-start gap-2">
+                    {summary.tone === "success" ? (
+                      <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+                    ) : (
+                      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                    )}
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className={cn("text-sm font-semibold", summary.tone === "success" ? "text-success" : "text-warning")}>
+                        {summary.title}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{summary.detail}</span>
+                    </span>
+                  </span>
+                ) : (
+                  <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+                    No measurement yet. Measure the offset to see how the tracks line up.
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={look.chartOpen}
+                  onClick={() => keepLook({ chartOpen: !look.chartOpen })}
+                >
+                  {look.chartOpen ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+                  Offset over time
+                </Button>
+                <Button size="sm" disabled={measureOff !== null} onClick={() => void measure()}>
+                  <AudioWaveform aria-hidden />
+                  {alignPhase !== null && alignPhase.phase !== "running" ? "Measure again" : "Measure offset"}
+                </Button>
+                {result !== null && back !== null && <BackButton back={back} />}
+              </div>
+              {alignPhase !== null && alignPhase.phase !== "succeeded" && (
+                <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, (message) => patchOpen({ alignError: message }))} />
+              )}
+              {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
+              {result !== null && !measuring && speechChanged(result, sources) && (
+                <Note text="The subtitles under “Speech from” changed: measure again to see their lines." tone="muted" />
+              )}
+              {alignError !== null && <Note text={alignError} tone="error" />}
+              {/* The offset over time; no picture since Muxo plays the sound itself (D155). */}
+              {look.chartOpen && (
+                <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
+                  {result !== null ? (
+                    <OffsetChart
+                      result={result}
+                      fieldOffsetMs={offsetMs}
+                      height={chartHeight}
+                      onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
+                    />
+                  ) : (
+                    <div className="flex flex-col gap-1 pb-3">
+                      <span className="text-xs font-medium text-muted-foreground">Offset over time</span>
+                      <div
+                        className="flex items-center justify-center rounded-sm border border-dashed px-4 text-center text-sm text-muted-foreground"
+                        style={{ height: chartHeight }}
+                      >
+                        The offset each measured window finds appears here.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {look.chartOpen && (
+              <ResizeHandle
+                orientation="horizontal"
+                value={chartHeight}
+                min={CHART_HEIGHT_MIN}
+                max={CHART_HEIGHT_MAX}
+                defaultValue={DEFAULT_LOOK.chartHeight}
+                grow={1}
+                label="Resize the offset chart"
+                className="hidden shrink-0 @min-[64rem]:flex"
+                onPreview={setChartHeightDragged}
+                onCommit={(next) => {
+                  setChartHeightDragged(null);
+                  keepLook({ chartHeight: next });
+                }}
+              />
+            )}
+            <WaveformDock
+              fillHeight
+              lanes={lanes}
+              view={view}
+              offsetMs={offsetMs ?? result?.offsetMs ?? 0}
+              ratio={facts.speed?.ratio ?? 1}
+              disabled={writing}
+              marking={marking}
+              kept={look}
+              onKeep={keepLook}
+              player={{
+                hear,
+                ears,
+                loop,
+                playing,
+                starting,
+                busy: soundBusy,
+                off: playOff,
+                error: playError ?? soundError ?? lookError,
+                onHear: setHear,
+                onEars: setEars,
+                second:
+                  lanes === null || alignKey === null || addTrack === null || addTrack === otherTrack
+                    ? null
+                    : {
+                        value: hearAdded ? "toAdd" : "measured",
+                        onChange: (value) => setHearAddedFor(value === "toAdd" ? alignKey : null),
+                      },
+                onLoop: setLoop,
+                onPlay: playOrPause,
+              }}
+              onView={showView}
+              onOffset={(ms) => typeOffset(String(ms))}
+              onMarking={changeMarking}
+              onRemeasure={measureOff === null ? () => void measure() : null}
+            />
+          </div>
 
+          <ResizeHandle
+            orientation="vertical"
+            value={settingsWidth}
+            min={SETTINGS_WIDTH_MIN}
+            max={SETTINGS_WIDTH_MAX}
+            defaultValue={DEFAULT_LOOK.settingsWidth}
+            grow={-1}
+            label="Resize the settings"
+            className="hidden shrink-0 border-l @min-[64rem]:flex"
+            onPreview={setSettingsWidthDragged}
+            onCommit={(next) => {
+              setSettingsWidthDragged(null);
+              keepLook({ settingsWidth: next });
+            }}
+          />
+          <aside
+            aria-label="Settings"
+            className="flex w-full shrink-0 flex-col border-t @min-[64rem]:w-(--settings-width) @min-[64rem]:border-t-0"
+            style={{ "--settings-width": `${settingsWidth}px` } as CSSProperties}
+          >
+            <div className="flex flex-col gap-4 px-4 py-3 [scrollbar-gutter:stable] @min-[64rem]:min-h-0 @min-[64rem]:flex-1 @min-[64rem]:overflow-y-auto">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={filesShown}
+                  disabled={filesMissing}
+                  title={filesMissing ? "Open while a file is missing" : undefined}
+                  onClick={() => keepLook({ filesOpen: !look.filesOpen })}
+                  className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-2xs font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:hover:text-muted-foreground"
+                >
+                  {filesShown ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
+                  Files
+                </button>
+                <span className="flex-1" />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  title="The default sizes, the chart and the files shown"
+                  onClick={() =>
+                    keepLook({
+                      settingsWidth: DEFAULT_LOOK.settingsWidth,
+                      chartHeight: DEFAULT_LOOK.chartHeight,
+                      chartOpen: DEFAULT_LOOK.chartOpen,
+                      filesOpen: DEFAULT_LOOK.filesOpen,
+                    })
+                  }
+                >
+                  <RotateCcw aria-hidden />
+                  Reset layout
+                </Button>
+              </div>
+              {!filesShown && (
+                <div className="-mt-2 flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+                  <span className="truncate" title={slots.reference ?? undefined}>
+                    Reference · {trackLabel(reference.tracks, referenceTrack)}
+                  </span>
+                  <span className="truncate" title={slots.other ?? undefined}>
+                    Other release · {trackLabel(other.tracks, otherTrack)}
+                  </span>
+                </div>
+              )}
+              {filesShown && (
+                <>
             <FileSlot
+              compact
               title="Reference"
               empty="Drop a video here, or choose one. Its audio track is the one to line up with."
               path={slots.reference}
@@ -1352,6 +1580,7 @@ export function AudioSyncTab({
               }
             />
             <FileSlot
+              compact
               title="Other release"
               empty="A video with the track, or a bare audio file (AC-3, DTS, FLAC, …)."
               path={slots.other}
@@ -1374,50 +1603,14 @@ export function AudioSyncTab({
                   : undefined
               }
             />
-
-            <div className="flex flex-col gap-1.5">
-              <div className="flex min-h-8 flex-wrap items-center gap-3">
-                <Button size="sm" disabled={measureOff !== null} onClick={() => void measure()}>
-                  <AudioWaveform aria-hidden />
-                  {alignPhase !== null && alignPhase.phase !== "running" ? "Measure again" : "Measure offset"}
-                </Button>
-                {alignPhase !== null && alignPhase.phase !== "succeeded" && (
-                  <JobLine phase={alignPhase} onCancel={() => align !== null && cancel(align.id, (message) => patchOpen({ alignError: message }))} />
-                )}
-              </div>
-              {measureOff !== null && !measuring && <Note text={measureOff} tone="muted" />}
-              {result !== null && !measuring && speechChanged(result, sources) && (
-                <Note text="The subtitles under “Speech from” changed: measure again to see their lines." tone="muted" />
+                </>
               )}
-              {alignError !== null && <Note text={alignError} tone="error" />}
-            </div>
-
-            <SettingsSection title="Result">
-              {result !== null && summary !== null ? (
-                <div className="flex min-h-16 items-start gap-2.5 py-3">
-                  {summary.tone === "success" ? (
-                    <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
-                  ) : (
-                    <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-                  )}
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className={cn("text-sm font-semibold", summary.tone === "success" ? "text-success" : "text-warning")}>
-                      {summary.title}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{summary.detail}</span>
-                  </div>
-                </div>
-              ) : (
-                <p className="flex min-h-16 items-center py-3 text-xs text-muted-foreground">
-                  No measurement yet. Measure the offset to see how the tracks line up.
-                </p>
-              )}
-            </SettingsSection>
 
             <SettingsSection title="New track">
               <SettingRow
                 name="Track"
-                hint="The track written into the reference. The offset was measured with the track chosen above and holds for the whole file, so another track of it can be added (D156)."
+                stacked
+                hint="Written into the reference. The offset holds for the whole file, so another track of it can be added (D156)."
               >
                 <select
                   aria-label="Audio track to add"
@@ -1450,7 +1643,7 @@ export function AudioSyncTab({
               <SettingRow
                 name="Offset"
                 stacked
-                hint="In milliseconds. Positive delays the added track; negative starts it earlier and cuts off what would come before the start."
+                hint="In milliseconds. Positive delays the added track; negative starts it earlier and cuts off what would come before the start. The waves below move it in steps."
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
@@ -1464,21 +1657,6 @@ export function AudioSyncTab({
                     onChange={(event) => typeOffset(event.target.value)}
                   />
                   <span className="mr-2 text-xs text-muted-foreground">ms</span>
-                  {[-100, -10, -1, 1, 10, 100].map((step) => (
-                    <Button
-                      key={step}
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-xs tabular-nums"
-                      disabled={writing}
-                      aria-label={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms`}
-                      title={`${step > 0 ? "Add" : "Subtract"} ${Math.abs(step)} ms (key ${offsetKeyOf(step)})`}
-                      aria-keyshortcuts={offsetKeyOf(step) ?? undefined}
-                      onClick={() => nudge(step)}
-                    >
-                      {step > 0 ? `+${step}` : `−${Math.abs(step)}`}
-                    </Button>
-                  ))}
                   {measured !== null && offsetMs !== measured && (
                     <Button
                       size="sm"
@@ -1493,29 +1671,30 @@ export function AudioSyncTab({
                 </div>
                 {offsetMs === null && <Note text="Enter whole milliseconds, e.g. -1250 or 480." tone="error" />}
               </SettingRow>
-              <SettingRow name="Language" hint="Empty keeps the track's own.">
-                <input
-                  type="text"
-                  spellCheck={false}
-                  aria-label="Language of the new track"
-                  placeholder="de, en, pt-BR"
-                  maxLength={35}
-                  className={cn(FIELD, "w-32 font-mono")}
-                  disabled={writing}
-                  value={language}
-                  onChange={(event) => typeField({ language: event.target.value })}
-                />
-              </SettingRow>
-              <SettingRow name="Name" hint="Empty keeps the track's own.">
-                <input
-                  type="text"
-                  aria-label="Name of the new track"
-                  maxLength={200}
-                  className={cn(FIELD, "w-64")}
-                  disabled={writing}
-                  value={name}
-                  onChange={(event) => typeField({ name: event.target.value })}
-                />
+              <SettingRow name="Language and name" stacked hint="Empty keeps the track's own.">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    spellCheck={false}
+                    aria-label="Language of the new track"
+                    placeholder="de, en, pt-BR"
+                    maxLength={35}
+                    className={cn(FIELD, "w-28 font-mono")}
+                    disabled={writing}
+                    value={language}
+                    onChange={(event) => typeField({ language: event.target.value })}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Name of the new track"
+                    placeholder="Name"
+                    maxLength={200}
+                    className={cn(FIELD, "min-w-0 flex-1")}
+                    disabled={writing}
+                    value={name}
+                    onChange={(event) => typeField({ name: event.target.value })}
+                  />
+                </div>
               </SettingRow>
               <SettingRow
                 name="Save as"
@@ -1552,38 +1731,10 @@ export function AudioSyncTab({
                 </SettingRow>
               )}
             </SettingsSection>
-
-          </div>
-
-          {/* The offset over time; it stays in sight while the settings scroll, and stands above
-              them in one column (D146 addendum 2). No picture since Muxo plays the sound itself (D155). */}
-          <div className="order-first flex min-w-0 flex-col @min-[70rem]:sticky @min-[70rem]:top-0 @min-[70rem]:order-none">
-            <div className="flex min-w-0 flex-col rounded-lg border bg-card px-4 pt-3">
-              {result !== null ? (
-                <OffsetChart
-                  result={result}
-                  fieldOffsetMs={offsetMs}
-                  height={CHART_HEIGHT}
-                  onPick={(atMs) => showView(centerOn(atMs, 10_000, result.referenceMs))}
-                />
-              ) : (
-                <div className="flex flex-col gap-1 pb-3">
-                  <span className="text-xs font-medium text-muted-foreground">Offset over time</span>
-                  <div
-                    className="flex items-center justify-center rounded-sm border border-dashed px-4 text-center text-sm text-muted-foreground"
-                    style={{ height: CHART_HEIGHT }}
-                  >
-                    The offset each measured window finds appears here.
-                  </div>
-                </div>
-              )}
             </div>
-          </div>
-        </div>
-      </div>
 
-      {/* "Add track" stays in sight while the settings scroll (D149). */}
-      <div className="flex shrink-0 flex-col gap-1.5 border-t bg-card px-6 py-2">
+            {/* "Add track" stays in sight at the foot of the settings while they scroll (D149, D175). */}
+            <div className="flex shrink-0 flex-col gap-1.5 border-t bg-card px-4 py-2">
         <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
             {summary !== null && confidence !== null && (
@@ -1675,43 +1826,10 @@ export function AudioSyncTab({
         {writeOff !== null && !writing && <Note text={writeOff} tone="muted" />}
         {warning !== null && <Note text={warning} tone="warning" />}
         {mergeError !== null && <Note text={mergeError} tone="error" />}
+            </div>
+          </aside>
+        </div>
       </div>
-
-      <WaveformDock
-        lanes={lanes}
-        view={view}
-        offsetMs={offsetMs ?? result?.offsetMs ?? 0}
-        ratio={facts.speed?.ratio ?? 1}
-        disabled={writing}
-        marking={marking}
-        kept={look}
-        onKeep={keepLook}
-        player={{
-          hear,
-          ears,
-          loop,
-          playing,
-          starting,
-          busy: soundBusy,
-          off: playOff,
-          error: playError ?? soundError ?? lookError,
-          onHear: setHear,
-          onEars: setEars,
-          second:
-            lanes === null || alignKey === null || addTrack === null || addTrack === otherTrack
-              ? null
-              : {
-                  value: hearAdded ? "toAdd" : "measured",
-                  onChange: (value) => setHearAddedFor(value === "toAdd" ? alignKey : null),
-                },
-          onLoop: setLoop,
-          onPlay: playOrPause,
-        }}
-        onView={showView}
-        onOffset={(ms) => typeOffset(String(ms))}
-        onMarking={changeMarking}
-        onRemeasure={measureOff === null ? () => void measure() : null}
-      />
     </div>
   );
 }

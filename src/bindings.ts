@@ -1177,15 +1177,15 @@ export type AudioSlot_Serialize = {
 
 /**
  *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
- *  look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
- *  the view (`None`: all of it).
+ *  look, what is heard and how it lies on the ears (D155), whether a mark loops, the width of
+ *  the view (`None`: all of it), and how the tab is laid out (D175).
  */
 export type AudioSyncLook = AudioSyncLook_Serialize | AudioSyncLook_Deserialize;
 
 /**
  *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
- *  look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
- *  the view (`None`: all of it).
+ *  look, what is heard and how it lies on the ears (D155), whether a mark loops, the width of
+ *  the view (`None`: all of it), and how the tab is laid out (D175).
  */
 export type AudioSyncLook_Deserialize = {
 	/**  Height of the waves in percent, 100–500 in steps of 10. */
@@ -1205,12 +1205,19 @@ export type AudioSyncLook_Deserialize = {
 	looped?: boolean,
 	/**  The width of the view in ms, at least 2 s; `None` shows the whole reference. */
 	zoomMs?: number | null,
+	/**  The width of the settings beside the waves, 320–640 px (D175). */
+	settingsWidth?: number,
+	/**  The height of the offset chart, 100–600 px; the waves get the rest (D175). */
+	chartHeight?: number,
+	/**  Whether the offset chart is shown, and the files in the settings (D175). */
+	chartOpen?: boolean,
+	filesOpen?: boolean,
 };
 
 /**
  *  What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
- *  look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
- *  the view (`None`: all of it).
+ *  look, what is heard and how it lies on the ears (D155), whether a mark loops, the width of
+ *  the view (`None`: all of it), and how the tab is laid out (D175).
  */
 export type AudioSyncLook_Serialize = {
 	/**  Height of the waves in percent, 100–500 in steps of 10. */
@@ -1230,6 +1237,13 @@ export type AudioSyncLook_Serialize = {
 	looped: boolean,
 	/**  The width of the view in ms, at least 2 s; `None` shows the whole reference. */
 	zoomMs: number | null,
+	/**  The width of the settings beside the waves, 320–640 px (D175). */
+	settingsWidth: number,
+	/**  The height of the offset chart, 100–600 px; the waves get the rest (D175). */
+	chartHeight: number,
+	/**  Whether the offset chart is shown, and the files in the settings (D175). */
+	chartOpen: boolean,
+	filesOpen: boolean,
 };
 
 /**

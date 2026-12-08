@@ -732,6 +732,10 @@ fn the_audio_sync_dock_keeps_its_look_across_a_restart() {
         ears: 50,
         looped: true,
         zoom_ms: None,
+        settings_width: 400,
+        chart_height: 250,
+        chart_open: true,
+        files_open: true,
     };
     assert_eq!(
         settings.audio_sync_look(),
@@ -750,6 +754,10 @@ fn the_audio_sync_dock_keeps_its_look_across_a_restart() {
         ears: 70,
         looped: false,
         zoom_ms: Some(10_000),
+        settings_width: 520,
+        chart_height: 180,
+        chart_open: false,
+        files_open: false,
     };
     assert_eq!(settings.set_audio_sync_look(changed).unwrap(), changed);
     drop(settings);
@@ -770,6 +778,8 @@ fn the_look_of_the_audio_sync_dock_is_kept_inside_its_limits_when_saved_and_load
         other_alpha: 101,
         ears: 200,
         zoom_ms: Some(5),
+        settings_width: 2000,
+        chart_height: 9000,
         ..AudioSyncLook::default()
     };
     let saved = settings.set_audio_sync_look(wild).unwrap();
@@ -779,9 +789,11 @@ fn the_look_of_the_audio_sync_dock_is_kept_inside_its_limits_when_saved_and_load
             saved.reference_alpha,
             saved.other_alpha,
             saved.ears,
-            saved.zoom_ms
+            saved.zoom_ms,
+            saved.settings_width,
+            saved.chart_height
         ),
-        (500, 100, 100, 100, Some(2000))
+        (500, 100, 100, 100, Some(2000), 640, 600)
     );
     drop(settings);
     let low = look_stored_as(&dir.0, r#"{"heightPercent":37,"otherAlpha":0}"#);
@@ -792,6 +804,12 @@ fn the_look_of_the_audio_sync_dock_is_kept_inside_its_limits_when_saved_and_load
     );
     let between = look_stored_as(&dir.0, r#"{"heightPercent":234}"#);
     assert_eq!(between.height_percent, 230, "on a step of 10");
+    let small = look_stored_as(&dir.0, r#"{"settingsWidth":12,"chartHeight":3}"#);
+    assert_eq!(
+        (small.settings_width, small.chart_height),
+        (320, 100),
+        "the settings and the chart raised to their least size (D175)"
+    );
 }
 
 #[test]
@@ -806,6 +824,17 @@ fn a_stored_look_with_a_field_missing_or_unreadable_gives_the_defaults_for_it_or
             ..AudioSyncLook::default()
         },
         "a missing field has its default"
+    );
+    let before_d175 = look_stored_as(&dir.0, r#"{"heightPercent":200,"looped":false}"#);
+    assert_eq!(
+        (
+            before_d175.settings_width,
+            before_d175.chart_height,
+            before_d175.chart_open,
+            before_d175.files_open
+        ),
+        (400, 250, true, true),
+        "a look saved before D175 gets the default layout"
     );
     for unreadable in [
         r#"{"shape":"wiggly"}"#,

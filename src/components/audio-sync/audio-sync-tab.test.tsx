@@ -730,3 +730,75 @@ describe("AudioSyncTab: stretching a track at another speed (D174)", () => {
     ]);
   });
 });
+
+describe("AudioSyncTab: the measurement beside the settings, sizes kept (D175)", () => {
+  const files = () => button("Files");
+  const savedLast = () => vi.mocked(commands.setAudioSyncLook).mock.lastCall?.[0];
+  const separator = (name: string) => screen.getByRole("separator", { name });
+  /** A single pair whose tracks are read. */
+  async function pair() {
+    const tab = renderTab();
+    tab.drop([BD(1), WEB(1)]);
+    await screen.findByRole("combobox", { name: "Audio track of the other release" });
+    return tab;
+  }
+
+  it("folds the files and the chart away, keeps that, and “Reset layout” brings them back", async () => {
+    await pair();
+    expect(files().getAttribute("aria-expanded")).toBe("true");
+    await userEvent.click(files());
+    expect(screen.queryByRole("combobox", { name: "Audio track of the reference" })).toBeNull();
+    expect(screen.getByText(`Reference · ${GERMAN_LABEL}`)).toBeTruthy();
+    await waitFor(() => expect(savedLast()).toMatchObject({ filesOpen: false }));
+
+    const chart = button("Offset over time");
+    expect(separator("Resize the offset chart")).toBeTruthy();
+    await userEvent.click(chart);
+    expect(chart.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("separator", { name: "Resize the offset chart" })).toBeNull();
+    await waitFor(() => expect(savedLast()).toMatchObject({ filesOpen: false, chartOpen: false }));
+
+    await userEvent.click(button("Reset layout"));
+    expect(screen.getByRole("combobox", { name: "Audio track of the reference" })).toBeTruthy();
+    await waitFor(() =>
+      expect(savedLast()).toMatchObject({ filesOpen: true, chartOpen: true, settingsWidth: 400, chartHeight: 250 }),
+    );
+  });
+
+  it("keeps the files open while one is missing", async () => {
+    vi.mocked(commands.audioSyncLook).mockResolvedValue(ok({ ...DEFAULT_LOOK, filesOpen: false }));
+    const tab = renderTab();
+    tab.drop([BD(1)]);
+    expect(await screen.findByRole("combobox", { name: "Audio track of the reference" })).toBeTruthy();
+    expect(files().disabled).toBe(true);
+    expect(files().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("starts with the kept sizes and saves the size a line is dragged to; a double-click resets it", async () => {
+    vi.mocked(commands.audioSyncLook).mockResolvedValue(ok({ ...DEFAULT_LOOK, settingsWidth: 500, chartHeight: 180 }));
+    // jsdom has no pointer capture.
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    HTMLElement.prototype.releasePointerCapture = vi.fn();
+    await pair();
+    await waitFor(() => expect(separator("Resize the settings").getAttribute("aria-valuenow")).toBe("500"));
+    expect(separator("Resize the offset chart").getAttribute("aria-valuenow")).toBe("180");
+    // The lines take no focus, so the arrow keys stay with the waves (D147).
+    expect(separator("Resize the settings").getAttribute("tabindex")).toBeNull();
+
+    // Dragging the line 100 px to the left makes the settings 100 px wider; up to 640.
+    const line = separator("Resize the settings");
+    fireEvent.pointerDown(line, { button: 0, pointerId: 1, clientX: 1000 });
+    fireEvent.pointerMove(line, { pointerId: 1, clientX: 900 });
+    expect(line.getAttribute("aria-valuenow")).toBe("600");
+    fireEvent.pointerUp(line, { pointerId: 1, clientX: 600 });
+    await waitFor(() => expect(savedLast()).toMatchObject({ settingsWidth: 640 }));
+
+    const chartLine = separator("Resize the offset chart");
+    fireEvent.pointerDown(chartLine, { button: 0, pointerId: 2, clientY: 300 });
+    fireEvent.pointerUp(chartLine, { pointerId: 2, clientY: 340 });
+    await waitFor(() => expect(savedLast()).toMatchObject({ settingsWidth: 640, chartHeight: 220 }));
+
+    fireEvent.doubleClick(separator("Resize the settings"));
+    await waitFor(() => expect(savedLast()).toMatchObject({ settingsWidth: 400, chartHeight: 220 }));
+  });
+});

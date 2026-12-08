@@ -435,10 +435,16 @@ const LOOK_HEIGHT_MIN: u16 = 100;
 const LOOK_HEIGHT_MAX: u16 = 500;
 /// The closest view of the dock, in ms (`MIN_SPAN_MS` in `audio-view.ts`).
 const LOOK_ZOOM_MIN_MS: u32 = 2000;
+/// The width of the settings beside the waves, in CSS pixels (D175).
+const LOOK_SETTINGS_WIDTH_MIN: u16 = 320;
+const LOOK_SETTINGS_WIDTH_MAX: u16 = 640;
+/// The height of the offset chart above the waves, in CSS pixels (D175).
+const LOOK_CHART_HEIGHT_MIN: u16 = 100;
+const LOOK_CHART_HEIGHT_MAX: u16 = 600;
 
 /// What the waveform dock of Audio sync keeps for the next measurement and start (D148): its
-/// look, what is heard and how it lies on the ears (D155), whether a mark loops, and the width of
-/// the view (`None`: all of it).
+/// look, what is heard and how it lies on the ears (D155), whether a mark loops, the width of
+/// the view (`None`: all of it), and how the tab is laid out (D175).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AudioSyncLook {
@@ -457,6 +463,13 @@ pub struct AudioSyncLook {
     pub looped: bool,
     /// The width of the view in ms, at least 2 s; `None` shows the whole reference.
     pub zoom_ms: Option<u32>,
+    /// The width of the settings beside the waves, 320–640 px (D175).
+    pub settings_width: u16,
+    /// The height of the offset chart, 100–600 px; the waves get the rest (D175).
+    pub chart_height: u16,
+    /// Whether the offset chart is shown, and the files in the settings (D175).
+    pub chart_open: bool,
+    pub files_open: bool,
 }
 
 impl Default for AudioSyncLook {
@@ -472,13 +485,18 @@ impl Default for AudioSyncLook {
             ears: 50,
             looped: true,
             zoom_ms: None,
+            settings_width: 400,
+            chart_height: 250,
+            chart_open: true,
+            files_open: true,
         }
     }
 }
 
 impl AudioSyncLook {
     /// Inside its limits, the same when loading and saving: the height on a step of 10 between
-    /// 100 and 500, opacities and the ears up to 100, a view of at least 2 s.
+    /// 100 and 500, opacities and the ears up to 100, a view of at least 2 s, the settings and the
+    /// chart inside their sizes.
     pub fn checked(self) -> Self {
         let height = self.height_percent.clamp(LOOK_HEIGHT_MIN, LOOK_HEIGHT_MAX);
         AudioSyncLook {
@@ -487,6 +505,12 @@ impl AudioSyncLook {
             other_alpha: self.other_alpha.min(100),
             ears: self.ears.min(100),
             zoom_ms: self.zoom_ms.map(|ms| ms.max(LOOK_ZOOM_MIN_MS)),
+            settings_width: self
+                .settings_width
+                .clamp(LOOK_SETTINGS_WIDTH_MIN, LOOK_SETTINGS_WIDTH_MAX),
+            chart_height: self
+                .chart_height
+                .clamp(LOOK_CHART_HEIGHT_MIN, LOOK_CHART_HEIGHT_MAX),
             ..self
         }
     }

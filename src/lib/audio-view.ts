@@ -191,6 +191,10 @@ export const DEFAULT_LOOK: AudioSyncLook_Serialize = {
   ears: 50,
   looped: true,
   zoomMs: null,
+  settingsWidth: 400,
+  chartHeight: 250,
+  chartOpen: true,
+  filesOpen: true,
 };
 
 /** The loudest sample of a track (from its overview), the 100 % of its waveform. */

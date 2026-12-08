@@ -63,7 +63,7 @@ import {
 } from "@/lib/audio-view";
 import { messageOf, unwrap } from "@/lib/backend";
 import { cn } from "@/lib/utils";
-import { useWidth } from "./use-width";
+import { useSize } from "./use-width";
 
 /** An audio track of a measurement: its file, its id and how long it is. */
 export type Lane = { path: string; track: number; durationMs: number };
@@ -122,6 +122,8 @@ type DrawnOnsets = { lane: string; curve: OnsetCurve };
  * track to add and its rows of lines above the ruler. Each row adds `SPEECH_ROW_HEIGHT`.
  */
 const CANVAS_HEIGHT = 168;
+/** The least height of the waves when the dock fills its place (D175). */
+const FILL_MIN_HEIGHT = 120;
 const ONSET_ZONE = 12;
 const RULER_HEIGHT = 16;
 /**
@@ -146,9 +148,9 @@ const MARKED = 0.18;
 
 const NO_SPEECH: readonly DockSpeech[] = [];
 
-/** How high the canvas is with `rows` rows of subtitle lines. */
-function canvasHeight(rows: number): number {
-  return CANVAS_HEIGHT + rows * SPEECH_ROW_HEIGHT;
+/** How high the canvas is with `rows` rows of subtitle lines and waves `waves` high. */
+function canvasHeight(rows: number, waves = CANVAS_HEIGHT): number {
+  return waves + rows * SPEECH_ROW_HEIGHT;
 }
 
 function laneKey(lane: Lane, seq: number): string {
@@ -331,6 +333,7 @@ type Row = { label: string; lines: readonly Line[]; place: Placement; color: str
 function drawDock(
   canvas: HTMLCanvasElement,
   widthCss: number,
+  heightCss: number,
   layers: readonly Layer[],
   rows: { top: readonly Row[]; bottom: readonly Row[] },
   view: View,
@@ -340,7 +343,7 @@ function drawDock(
 ) {
   const ratio = window.devicePixelRatio || 1;
   const width = Math.max(1, Math.round(widthCss * ratio));
-  const height = Math.round(canvasHeight(rows.top.length + rows.bottom.length) * ratio);
+  const height = Math.max(1, Math.round(heightCss * ratio));
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext("2d");
@@ -613,6 +616,7 @@ export function WaveformDock({
   onOffset,
   onMarking,
   onRemeasure,
+  fillHeight = false,
 }: {
   lanes: DockLanes | null;
   /** Where the dock looks; `null` before a measurement. */
@@ -633,6 +637,8 @@ export function WaveformDock({
   onMarking: (marking: Marking) => void;
   /** Measures again, when the decoded tracks are gone; `null` while that is not possible. */
   onRemeasure: (() => void) | null;
+  /** The waves take the height the dock is given instead of a fixed one (D175). */
+  fillHeight?: boolean;
 }) {
   // Kept for the next measurement and start by the tab (D148). The envelope and an outlined track
   // to add keep the two apart at close views (D143 addendum); speech by the subtitles (D144).
@@ -881,7 +887,10 @@ export function WaveformDock({
   );
 
   return (
-    <section aria-label="Waveforms" className="@container flex shrink-0 flex-col gap-2 border-t bg-card px-6 py-3">
+    <section
+      aria-label="Waveforms"
+      className={cn("@container flex flex-col gap-2 border-t bg-card px-6 py-3", fillHeight ? "min-h-0 flex-1" : "shrink-0")}
+    >
       {ready ? (
         <MeasuredWaves
           lanes={lanes}
@@ -894,12 +903,16 @@ export function WaveformDock({
           onMarking={onMarking}
           onRemeasure={onRemeasure}
           controls={controls}
+          fillHeight={fillHeight}
         />
       ) : (
         <>
           <div
-            className="flex items-center justify-center rounded-sm border border-dashed text-sm text-muted-foreground"
-            style={{ height: CANVAS_HEIGHT + 2 }}
+            className={cn(
+              "flex items-center justify-center rounded-sm border border-dashed text-sm text-muted-foreground",
+              fillHeight && "min-h-0 flex-1",
+            )}
+            style={fillHeight ? { minHeight: FILL_MIN_HEIGHT + 2 } : { height: CANVAS_HEIGHT + 2 }}
           >
             Waveforms appear after measuring.
           </div>
@@ -946,11 +959,13 @@ function MeasuredWaves({
   onMarking,
   onRemeasure,
   controls,
+  fillHeight,
 }: {
   lanes: DockLanes;
   view: View;
   offsetMs: number;
   ratio: number;
+  fillHeight: boolean;
   look: { percent: number; referenceAlpha: number; otherAlpha: number; shape: Shape; fill: Fill; speech: SpeechMode };
   marking: Marking;
   onView: (view: View) => void;
@@ -972,7 +987,8 @@ function MeasuredWaves({
       ),
     [speech],
   );
-  const [measure, width] = useWidth<HTMLDivElement>();
+  // The inside of the bordered area; the canvas is drawn exactly that big.
+  const [measure, { width, height }] = useSize<HTMLDivElement>();
   const area = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const press = useRef<Press | null>(null);
@@ -991,12 +1007,13 @@ function MeasuredWaves({
   const otherOnsets = useOnsets(other, seq, marked ? otherSpan : null);
 
   useEffect(() => {
-    if (canvas.current === null || width <= 0) return;
+    if (canvas.current === null || width <= 0 || height <= 0) return;
     const grayed = look.speech === "gray";
     const row = (place: Placement, color: string) => (s: DockSpeech): Row => ({ label: s.label, lines: s.lines, place, color });
     drawDock(
       canvas.current,
       width,
+      height,
       [
         {
           overview: referencePeaks.overview,
@@ -1055,6 +1072,7 @@ function MeasuredWaves({
     otherSpeech,
     marking,
     width,
+    height,
     stamp,
   ]);
 
@@ -1137,9 +1155,10 @@ function MeasuredWaves({
           area.current = element;
           measure(element);
         }}
-        // The border sits here, so the canvas is exactly as wide as measured.
-        className="relative rounded-sm border bg-background"
-        style={{ height: canvasHeight(rowCount) + 2 }}
+        // The border sits here, so the canvas is exactly as big as measured. Filling, the waves
+        // take what the dock has, but keep a least height (D175).
+        className={cn("relative rounded-sm border bg-background", fillHeight && "min-h-0 flex-1")}
+        style={fillHeight ? { minHeight: canvasHeight(rowCount, FILL_MIN_HEIGHT) + 2 } : { height: canvasHeight(rowCount) + 2 }}
       >
         <canvas
           ref={canvas}

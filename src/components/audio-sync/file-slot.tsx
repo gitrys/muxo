@@ -129,6 +129,7 @@ export function FileSlot({
   onPick,
   onTrack,
   followAll,
+  compact = false,
 }: {
   title: string;
   /** The line while no file is chosen. */
@@ -149,6 +150,8 @@ export function FileSlot({
    * chosen here; `kindMissing`: the file has no track of the kind chosen for all.
    */
   followAll?: { on: boolean; kindMissing: boolean; onFollow: () => void };
+  /** In the narrow settings beside the waves (D175): each control below its name. */
+  compact?: boolean;
 }) {
   const readTracks = path !== null && !loading && error === null;
   return (
@@ -158,6 +161,7 @@ export function FileSlot({
     >
       <SettingRow
         name="File"
+        stacked={compact}
         hint={
           path === null ? (
             empty
@@ -166,13 +170,13 @@ export function FileSlot({
           )
         }
       >
-        <Button size="sm" variant="outline" disabled={disabled} onClick={onPick}>
+        <Button size="sm" variant="outline" className={cn(compact && "self-start")} disabled={disabled} onClick={onPick}>
           <FolderOpen aria-hidden />
           Choose…
         </Button>
       </SettingRow>
       {path !== null && (
-        <SettingRow name="Audio track">
+        <SettingRow name="Audio track" stacked={compact}>
           {loading ? (
             <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
               <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden />
