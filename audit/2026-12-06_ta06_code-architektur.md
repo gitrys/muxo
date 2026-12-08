@@ -95,6 +95,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** `[HYPOTHESIS]` Ein Ordner eines schlafenden Servers steht noch in der Ansicht der Seitenleiste → der Nutzer wählt „Add this folder“ → die Suche wartet auf die SMB-Zeitgrenzen des Systems ohne Anzeige; der Nutzer weiß nicht, ob etwas passiert. Prüfen: Ordner eines ausgeschalteten Servers hinzufügen und die Zeit bis zur Meldung messen.
 - **Gegenprüfung:** **abgeschwächt, P3 → P4.** Laufzeit unbelegt; schon am 25.11. als „beobachten“ geführt (`2026-11-25_regeln-2-15.md:76`). Keine Daten betroffen; ein erneuter Versuch meldet nur „already listed“. Systemdialog und Dateimanager zeigen einen ausgeschalteten Server meist gar nicht erst an, der realistische Weg ist eine stehengebliebene Ansicht.
 - **Vorschlag:** Vor der Suche je Wurzelpfad `reach::check_host(path, offline_server_in(...))`, nicht erreichbare Wurzeln als `skipped` mit Grund melden. Aufwand: klein.
+- **Erledigt 2026-12-08:** `5100f96`: `add_paths` fragt jeden gewählten Pfad vorher mit `reach::check_host` (`scan::collect_reachable_video_files`); ein nicht erreichbarer steht mit Grund in `skipped`. Test in `core/tests/fixtures.rs`, echter Server in `docs/e2e-pending.md`, D114-Nachtrag.
 
 ### B6 – Import ohne Video als eigene Schleife in der App-Schicht · Verbesserung · P4
 
@@ -118,6 +119,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** Eine Änderung an Einzelansicht, Tasten, Ton oder Schreiben berührt dieselbe Funktion mit 10 Effekten → eine Wechselwirkung zwischen Effekten (z. B. Fokus und Ton beim Blättern) bleibt unbemerkt → sie zeigt sich erst im manuellen Test.
 - **Gegenprüfung:** **abgeschwächt, P3 → P4.** Die Liste ist schon ausgelagert, der Vorschlag des Auditors also teilweise erledigt; der Zustandsteil ist eine bewusste Entscheidung.
 - **Vorschlag:** Optional, mit der nächsten größeren Änderung: Einzelansicht und Schreibleiste mit je eigenem Hook herauslösen. Aufwand: mittel.
+- **Erledigt 2026-12-08:** `6ace547`: Aussehen (`useAudioSyncLook`) und Ton-Bereitschaft (`useSoundReady`) als Hooks mit eigenen Tests; `useOwnJobs` in eigener Datei. Das Abspielen selbst bleibt im Tab (hängt an Markierung und Ansicht).
 
 ### B8 – Direkte `spawn_blocking`+`map_err` neben dem Helfer `run_blocking` · Verbesserung · P4
 
@@ -126,6 +128,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** Soll die Behandlung eines abgestürzten Hintergrund-Threads geändert werden (z. B. ein Eintrag im Crash-Log, D20) → das muss an rund 30 Stellen geschehen → einzelne bleiben beim alten Verhalten.
 - **Gegenprüfung:** bestätigt, Zahl als Näherung.
 - **Vorschlag:** Direkte Aufrufe mechanisch auf `run_blocking("…", …)` umstellen, gut zusammen mit B3. Aufwand: klein.
+- **Erledigt 2026-12-08:** `b4b46d6`: alle 35 direkten Aufrufe über `run_blocking`; nur der Helfer ruft `spawn_blocking`.
 
 ### B9 – Rest des alten B4: ganze Liste kopiert, um eine Datei zu finden · Verbesserung · P4
 
@@ -134,6 +137,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** Bei einer langen Liste kopiert „Show remuxed file“ alle Dateien mit allen Spuren und Vorschlägen unter der Sperre der Bibliothek, während Analyse-Jobs auf dieselbe Sperre warten. Kein falsches Ergebnis, unnötige Arbeit.
 - **Gegenprüfung:** bestätigt.
 - **Vorschlag:** `library.file(&path).and_then(|f| f.remuxed.clone())` bzw. eine Iteration über Referenzen. Aufwand: sehr klein.
+- **Erledigt 2026-12-08:** `99ef5dd`: `reveal_remuxed` über `Library::file`, `match_subtitles` über `Library::files`.
 
 ### B10 – `platform.rs` wächst zum Sammelmodul · Verbesserung · P4
 
@@ -144,6 +148,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** Wer die Energiefunktionen (D133/D134) ändert, liest sich durch mpv-Fenster- und Pfadcode; die sieben `unsafe`-Blöcke sind in einer großen Datei schwerer zu überblicken. Kein Fehler.
 - **Gegenprüfung:** bestätigt.
 - **Vorschlag:** Optional `platform/` mit Unterdateien (`process.rs`, `window.rs`, `power.rs`, `paths.rs`), öffentliche API per `pub use` unverändert; AGENTS.md müsste dann den Pfad nennen. Aufwand: klein bis mittel.
+- **Erledigt 2026-12-08:** `2f89346`: `core/src/platform/` mit `mod.rs`, `process.rs`, `mpv.rs`, `network.rs`, `window.rs`, `power.rs`; API per `pub use` gleich, AGENTS §10 angepasst, D172.
 
 ### B11 – Kopie von `NameList` im Dialog „Edit in place“ · Präferenz · P4
 
@@ -152,6 +157,7 @@ Die Pflichtregeln aus AGENTS.md halten weiter: `core` kennt Tauri nicht, alle 18
 - **Szenario:** Wird Zahl oder Darstellung der Namensliste geändert (D117/D118) → der Dialog „Edit in place“ ändert sich nicht mit → zwei Rückfragen zeigen ihre Dateien verschieden.
 - **Gegenprüfung:** bestätigt.
 - **Vorschlag:** `NameList` um ein optionales `title` je Eintrag erweitern und im Dialog nutzen. Aufwand: sehr klein.
+- **Erledigt 2026-12-08:** `b4e1a73`: `NameList` mit optionalem `title`, der Dialog „Edit in place“ nutzt sie.
 
 ### B12 – Parameternamen von `make_symlink` entgegen der std-Konvention · Präferenz · P4
 

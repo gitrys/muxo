@@ -11,7 +11,8 @@ export const commands = {
 	/**
 	 *  Adds files and folders (folders searched in all depths for video files, D17, without what the
 	 *  exclusions name, D31). Returns once the files are listed; the analysis continues in the
-	 *  background and reports each file with `LibraryChanged`.
+	 *  background and reports each file with `LibraryChanged`. A path whose server is off or does not
+	 *  answer is reported as skipped at once, not searched (ta06 B5).
 	 */
 	addPaths: (paths: string[], options?: InvokeOptions) => typedError<AddPathsResult_Serialize, AppError>(__TAURI_INVOKE("add_paths", { paths }, options)),
 	/**  What the folder search leaves out (D31). */
