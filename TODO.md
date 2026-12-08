@@ -81,10 +81,10 @@
   - [x] Teil 2: Download, „Add to file“ / „Save only“, Auswahl im Archiv, Kontingent (D72)
 - [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
-- [ ] Eigene mpv-Steuerleiste im Editor statt mpvs eigener (Wunsch des Nutzers; Mockup „MpvBar“, D109-Nachtrag): Backend beobachtet Zeit, Pause und Länge über eine dauerhafte IPC-Verbindung und meldet sie per Event; Leiste mit Play/Pause, Suchleiste, Zeit
+- Gestrichen 2026-12-08 (Entscheidung des Nutzers): eigene mpv-Steuerleiste im Editor; mpvs eigene Leiste (Plan 20, D109-Nachtrag) bleibt
 - [x] Erstes Release 0.1.0 für Windows (portables ZIP), `CHANGELOG.md` und Ablauf in `docs/releasing.md`
 - [ ] Changelog ab 0.2.0 aus den Commit-Nachrichten erzeugen (`git-cliff`), nicht von Hand pflegen
-- [ ] Audio Sync (Wunsch des Nutzers, D141, D142, D143): zweite Tonspur messen, ausrichten und einmuxen
+- [x] Audio Sync (Wunsch des Nutzers, D141, D142, D143): zweite Tonspur messen, ausrichten und einmuxen
   - [x] Plan 1: Backend (Messen mit Tempo-Erkennung, Schreiben als neue Datei oder Ersatz, Jobs, Commands)
   - [x] Plan 2: Tab „Audio Sync“, Grundform (Dateien und Spuren wählen, Messen, Ergebnis, Versatz-Feld, Sprache/Name/Standard, Ziel, Schreiben)
   - [x] Plan 3: Ansichten (Wellenform mit Messfenstern, Verschieben mit der Maus, Versatz-Diagramm; Spektrogramm nicht umgesetzt, D143)
