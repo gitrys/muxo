@@ -449,7 +449,7 @@ pub fn differences(tracks: &[Track], proposal: &Proposal, written: &[Track]) -> 
     let mut found = Vec::new();
     for ((proposed, source), out) in kept.iter().zip(written) {
         let at = format!("Track {} ({})", proposed.id, kind_name(source.kind));
-        if out.kind != source.kind || out.codec != source.codec {
+        if out.kind != source.kind || !same_codec(&source.codec, &out.codec) {
             found.push(format!(
                 "{at}: the file has a track of kind {} ({}) in its place.",
                 kind_name(out.kind),
@@ -492,6 +492,16 @@ pub fn differences(tracks: &[Track], proposal: &Proposal, written: &[Track]) -> 
         }
     }
     found
+}
+
+/// Codecs mkvmerge changes on its own when it writes Matroska: (in the source, in the new file).
+/// MP4 subtitles (Timed Text, tx3g) become SubRip.
+const CONVERTED_CODECS: &[(&str, &str)] = &[("Timed Text", "SubRip/SRT")];
+
+/// True if a track with codec `source` is as planned with codec `written` in the new file: the
+/// same codec, or one mkvmerge converts it to ([`CONVERTED_CODECS`]).
+fn same_codec(source: &str, written: &str) -> bool {
+    source == written || CONVERTED_CODECS.contains(&(source, written))
 }
 
 fn kind_name(kind: TrackKind) -> &'static str {
@@ -1126,6 +1136,55 @@ mod tests {
             [
                 "Track 0 (video): the file has a track of kind audio (AC-3) in its place.",
                 "Track 1 (audio): the file has a track of kind video (AVC/H.264/MPEG-4p10) in its place.",
+            ]
+        );
+    }
+
+    #[test]
+    fn mp4_timed_text_written_as_srt_is_as_planned() {
+        let mut tracks = planned().0;
+        tracks[2].codec = "Timed Text".to_owned();
+        tracks[3].codec = "Timed Text".to_owned();
+        let mut rules = RuleSet::default();
+        rules.profiles.clear();
+        let proposal = crate::proposal::propose(&tracks, &rules);
+        let mut written = as_planned(&tracks, &proposal);
+        for t in written
+            .iter_mut()
+            .filter(|t| t.kind == TrackKind::Subtitles)
+        {
+            t.codec = "SubRip/SRT".to_owned();
+        }
+        assert_eq!(
+            differences(&tracks, &proposal, &written),
+            Vec::<String>::new()
+        );
+
+        // The other checks still run on a converted track.
+        let i = written
+            .iter()
+            .rposition(|t| t.kind == TrackKind::Subtitles)
+            .unwrap();
+        written[i].name = Some("Wrong".to_owned());
+        let found = differences(&tracks, &proposal, &written);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with("Track 3 (subtitles): name should be"),
+            "{found:?}"
+        );
+
+        // mkvmerge never turns SubRip into Timed Text.
+        let (tracks, proposal) = planned();
+        let mut written = as_planned(&tracks, &proposal);
+        let i = written
+            .iter()
+            .position(|t| t.kind == TrackKind::Subtitles)
+            .unwrap();
+        written[i].codec = "Timed Text".to_owned();
+        assert_eq!(
+            differences(&tracks, &proposal, &written),
+            [
+                "Track 2 (subtitles): the file has a track of kind subtitles (Timed Text) in its place."
             ]
         );
     }
