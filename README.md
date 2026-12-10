@@ -3,7 +3,7 @@
 [![Latest release](https://img.shields.io/github/v/release/gitrys/muxo)](https://github.com/gitrys/muxo/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/gitrys/muxo/total)](https://github.com/gitrys/muxo/releases)
 [![License: GPL-3.0-or-later](https://img.shields.io/github/license/gitrys/muxo)](LICENSE)
-![Platform: Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational)
+![Platform: Windows | Linux (untested)](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20(untested)-informational)
 ![Built with Tauri 2, Rust and React](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-orange)
 ![Vibe-coded with Claude Code](https://img.shields.io/badge/vibe--coded-Claude%20Code-blueviolet)
 [![Stars](https://img.shields.io/github/stars/gitrys/muxo)](https://github.com/gitrys/muxo/stargazers)
@@ -15,8 +15,11 @@ or a quick in-place edit of the header with `mkvpropedit`.
 
 ![Muxo with a film open: the suggested tracks with their order, flags and names](docs/images/main.png)
 
-> **Status:** early (0.x). Muxo is used daily on Windows by its author. Linux has only been
-> tested under WSL2 (WSLg, Wayland), not yet on a real Linux desktop.
+> **Status:** early (0.x). Muxo is used daily on Windows by its author.
+>
+> **Linux is pretty much untested for now.** It builds and has only been tried under WSL2 (WSLg,
+> Wayland), not on a real Linux desktop. Development currently focuses on Windows (new features and
+> bug fixes); Linux will be tested properly later. Bug reports from Linux are welcome.
 
 > **Vibe-coded:** Muxo is written almost entirely by an AI coding assistant (Claude Code), directed
 > and tested by its author. Every change runs through automated checks (Rust and TypeScript tests,
@@ -32,7 +35,7 @@ Windows 11, 64-bit (Windows 10 with the WebView2 runtime should work but is unte
 program is not signed, so Windows SmartScreen warns on the first start (More info › Run anyway).
 To update, replace `muxo.exe` and keep the two folders. Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
-Linux: build from source (see below).
+Linux: build from source (see below). Pretty much untested so far, see the status note above.
 
 ## Features
 
