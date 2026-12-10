@@ -112,7 +112,8 @@ pub struct RemuxBatch {
     /// Jobs of the batch that ended (succeeded, failed, cancelled).
     pub ended: u32,
     pub total: u32,
-    /// 0.0 to 1.0: the ended jobs plus the share of the running one.
+    /// 0.0 to 1.0: the ended jobs plus the share of the running one, each weighed by the size of
+    /// its file (see `remux_batch`).
     pub progress: f64,
     /// The running job and what it does now.
     pub running: Option<u32>,
@@ -312,7 +313,7 @@ pub fn work_view(jobs: &[Job], files: &[LibraryFile]) -> WorkView {
         });
     }
 
-    view.batch = remux_batch(jobs);
+    view.batch = remux_batch(jobs, files);
     view.writing = u32::try_from(
         jobs.iter()
             .filter(|job| WRITING_KINDS.contains(&job.kind.as_str()) && is_active(job))
@@ -523,7 +524,11 @@ pub fn taskbar_percent(batch: Option<&RemuxBatch>) -> Option<u64> {
 /// without this a batch of 24 dropped each file once it was done ("1 of 23", D125 addendum). A
 /// batch that ended before is no part of it. An ended job is not changed any more, so its
 /// `updated_at` is when it ended.
-fn remux_batch(jobs: &[Job]) -> Option<RemuxBatch> {
+///
+/// The progress weighs each job by the size of its file in `files` (D125 addendum), so a small
+/// file added to a large batch hardly moves it. A file without a known size (taken out of the
+/// list) counts as the mean of the known ones; with none known, each job counts the same.
+fn remux_batch(jobs: &[Job], files: &[LibraryFile]) -> Option<RemuxBatch> {
     let mut remuxes: Vec<&Job> = jobs.iter().filter(|j| j.kind == remux::JOB_KIND).collect();
     remuxes.sort_by_key(|job| std::cmp::Reverse(job.id));
     let mut since = remuxes
@@ -553,10 +558,36 @@ fn remux_batch(jobs: &[Job]) -> Option<RemuxBatch> {
     let total = batch.len();
     let ended = total - active.len();
     let share = running.and_then(|job| job.progress).unwrap_or(0.0);
+    let sizes: HashMap<&str, f64> = files
+        .iter()
+        .filter_map(|file| Some((file.path.as_str(), file.size.filter(|s| *s > 0.0)?)))
+        .collect();
+    let known: Vec<f64> = batch
+        .iter()
+        .filter_map(|job| sizes.get(job.subject.as_deref()?).copied())
+        .collect();
+    let fallback = if known.is_empty() {
+        1.0
+    } else {
+        known.iter().sum::<f64>() / known.len() as f64
+    };
+    let weight = |job: &Job| {
+        job.subject
+            .as_deref()
+            .and_then(|path| sizes.get(path).copied())
+            .unwrap_or(fallback)
+    };
+    let all: f64 = batch.iter().map(|job| weight(job)).sum();
+    let done: f64 = batch
+        .iter()
+        .filter(|job| !is_active(job))
+        .map(|job| weight(job))
+        .sum::<f64>()
+        + running.map_or(0.0, |job| share * weight(job));
     Some(RemuxBatch {
         ended: u32::try_from(ended).unwrap_or(u32::MAX),
         total: u32::try_from(total).unwrap_or(u32::MAX),
-        progress: (ended as f64 + share) / total as f64,
+        progress: done / all,
         running: running.map(|job| job.id),
         running_message: running.and_then(|job| job.message.clone()),
         active,
@@ -907,6 +938,52 @@ mod tests {
         let batch = work_view(&[third, second, first], &[]).batch.unwrap();
         assert_eq!((batch.ended, batch.total), (2, 3));
         assert!((batch.progress - 2.0 / 3.0).abs() < 1e-9);
+    }
+
+    /// A 160 MB film added to a batch of 15 GB dropped its progress from 15 % to 10 %: it was
+    /// counted by files. Weighed by size, the small file hardly moves it.
+    #[test]
+    fn the_batch_progress_weighs_each_file_by_its_size() {
+        const GB: f64 = 1e9;
+        let sized = |path: &str, size: f64| LibraryFile {
+            size: Some(size),
+            ..ready(path, None)
+        };
+        let files = [
+            sized("a", 5.0 * GB),
+            sized("b", 5.0 * GB),
+            sized("c", 5.0 * GB),
+            sized("d", 0.16 * GB),
+        ];
+        let mut running = job(1, "a", JobState::Running);
+        running.progress = Some(0.45);
+        let three = [
+            job(3, "c", JobState::Queued),
+            job(2, "b", JobState::Queued),
+            running.clone(),
+        ];
+        let before = work_view(&three, &files).batch.unwrap().progress;
+        assert!((before - 0.15).abs() < 1e-9);
+        let four = [
+            job(4, "d", JobState::Queued),
+            three[0].clone(),
+            three[1].clone(),
+            running,
+        ];
+        let after = work_view(&four, &files).batch.unwrap().progress;
+        assert!((after - 2.25 / 15.16).abs() < 1e-9);
+        assert!(before - after < 0.002);
+
+        // A file taken out of the list counts as the mean of the others.
+        let mut gone = job(1, "gone", JobState::Succeeded);
+        gone.updated_at = 10.0;
+        let mut b = job(2, "b", JobState::Running);
+        b.progress = Some(0.0);
+        let batch = work_view(&[job(3, "d", JobState::Queued), b, gone], &files)
+            .batch
+            .unwrap();
+        // Mean of 5 GB and 0.16 GB for "gone": 2.58 of 7.74.
+        assert!((batch.progress - 2.58 / 7.74).abs() < 1e-9);
     }
 
     #[test]
