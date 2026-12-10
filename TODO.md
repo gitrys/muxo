@@ -82,6 +82,7 @@
 - [ ] Online-Untertitel über OpenSubtitles (Wunsch des Nutzers, D187)
   - [x] Teil A: Key, Hash-Schalter, Suche, Cache, Umschalter SubDL / OpenSubtitles im Tab (D187)
   - [x] Teil B: optionaler Login, Download mit „Add to file“ / „Export…“, Kontingent (D188)
+  - [x] Kontingentzeile vor dem ersten Download und bei Fehlern (D189)
   - [ ] Teil C: Setting „beide Quellen in einer Liste“
 - [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)

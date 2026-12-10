@@ -117,4 +117,22 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.click(screen.getByRole("button", { name: "OpenSubtitles" }));
     expect(await screen.findByText("Downloads left today 3 / 20 · account me")).toBeTruthy();
   });
+
+  it("before OpenSubtitles gave the downloads left it names the limit without an account (D189)", async () => {
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "openSubtitles", sendMoviehash: true }));
+    vi.mocked(commands.opensubtitlesAccount).mockResolvedValue(ok(null));
+    renderTab();
+    expect(await screen.findByText(/Without an account up to 5 downloads a day/)).toBeTruthy();
+  });
+
+  it("says why the downloads left could not be read instead of hiding the line (D189)", async () => {
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "openSubtitles", sendMoviehash: true }));
+    vi.mocked(commands.opensubtitlesAccount).mockResolvedValue({
+      status: "error",
+      error: { kind: "toolFailed", message: "OpenSubtitles refused the login." },
+    } as Awaited<ReturnType<typeof commands.opensubtitlesAccount>>);
+    renderTab();
+    expect(await screen.findByText("OpenSubtitles refused the login.")).toBeTruthy();
+    expect(screen.queryByText(/Without an account/)).toBeNull();
+  });
 });

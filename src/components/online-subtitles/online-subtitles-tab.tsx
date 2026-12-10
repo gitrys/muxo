@@ -37,6 +37,7 @@ import {
   missingLabel,
   missingTitle,
   openSubtitlesDownloads,
+  OPENSUBTITLES_QUOTA_UNKNOWN,
   openSubtitlesQuotaText,
   packSummary,
   packTakes,
@@ -222,6 +223,9 @@ export function OnlineSubtitlesTab({
 
   /** OpenSubtitles' downloads left (D187); `null` until it said. */
   const [openSubtitlesQuota, setOpenSubtitlesQuota] = useState<OpenSubtitlesQuota | null>(null);
+  /** Whether the downloads left were asked for once, and why that failed (D189). */
+  const [openSubtitlesQuotaRead, setOpenSubtitlesQuotaRead] = useState(false);
+  const [openSubtitlesQuotaError, setOpenSubtitlesQuotaError] = useState<string | null>(null);
   const hasOpenSubtitlesKey = openSubtitlesKey.status !== null && openSubtitlesKey.status.state !== "none";
   const refreshSubdlAccount = useCallback(() => {
     unwrap(() => commands.subdlAccount(), "The SubDL quota could not be read")
@@ -230,8 +234,15 @@ export function OnlineSubtitlesTab({
   }, []);
   const refreshOpenSubtitlesQuota = useCallback(() => {
     unwrap(() => commands.opensubtitlesAccount(), "The OpenSubtitles downloads could not be read")
-      .then(setOpenSubtitlesQuota)
-      .catch(() => setOpenSubtitlesQuota(null));
+      .then((quota) => {
+        setOpenSubtitlesQuota(quota);
+        setOpenSubtitlesQuotaError(null);
+      })
+      .catch((e: unknown) => {
+        setOpenSubtitlesQuota(null);
+        setOpenSubtitlesQuotaError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => setOpenSubtitlesQuotaRead(true));
   }, []);
   /** After a download: the quota of the service it came from, which is the one shown. */
   const refreshAccount = source === "openSubtitles" ? refreshOpenSubtitlesQuota : refreshSubdlAccount;
@@ -784,7 +795,9 @@ export function OnlineSubtitlesTab({
               </span>
             )}
             {account && source === "subdl" && <QuotaLine account={account} />}
-            {openSubtitlesQuota && source === "openSubtitles" && <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} />}
+            {source === "openSubtitles" && hasOpenSubtitlesKey && openSubtitlesQuotaRead && (
+              <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} error={openSubtitlesQuotaError} />
+            )}
           </div>
           {online.error && (
             <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
@@ -972,8 +985,22 @@ function QuotaLine({ account }: { account: SubdlAccount }) {
   );
 }
 
-/** OpenSubtitles' downloads left today (D187), in the warning colour when few or none are left. */
-function OpenSubtitlesQuotaLine({ quota }: { quota: OpenSubtitlesQuota }) {
+/**
+ * OpenSubtitles' downloads left today (D187), in the warning colour when few or none are left;
+ * before it said them, the daily limit without an account, and why reading them failed (D189).
+ */
+function OpenSubtitlesQuotaLine({ quota, error }: { quota: OpenSubtitlesQuota | null; error: string | null }) {
+  if (error !== null) {
+    return (
+      <span role="alert" className="ml-auto flex items-center gap-1 text-xs text-destructive">
+        <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        {error}
+      </span>
+    );
+  }
+  if (quota === null) {
+    return <span className="ml-auto text-xs text-muted-foreground">{OPENSUBTITLES_QUOTA_UNKNOWN}</span>;
+  }
   const { text, warn } = openSubtitlesQuotaText(quota);
   return (
     <span

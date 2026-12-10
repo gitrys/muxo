@@ -386,6 +386,10 @@ export function openSubtitlesDownloads(quota: OpenSubtitlesQuota | null): SubdlQ
   return { today: Math.max(0, limit - quota.remaining), limit, remaining: quota.remaining };
 }
 
+/** What the quota line says before OpenSubtitles gave the downloads left: it only does with a download or an account (D189). */
+export const OPENSUBTITLES_QUOTA_UNKNOWN =
+  "Without an account up to 5 downloads a day; the count left shows after the first download";
+
 /** "Downloads left today 17 / 20 · account me · resets 21:00", and whether to warn (D187). */
 export function openSubtitlesQuotaText(quota: OpenSubtitlesQuota): { text: string; warn: boolean } {
   const parts: string[] = [];
