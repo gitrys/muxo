@@ -4,6 +4,7 @@ import {
   commands,
   type LibraryFile_Serialize,
   type OnlineSource,
+  type OpenSubtitlesQuota_Serialize as OpenSubtitlesQuota,
   type SubdlAccount_Serialize as SubdlAccount,
   type SubdlFile_Serialize as SubdlFile,
   type SubdlLanguageGroup_Serialize as SubdlGroup,
@@ -35,6 +36,8 @@ import {
   languageCode,
   missingLabel,
   missingTitle,
+  openSubtitlesDownloads,
+  openSubtitlesQuotaText,
   packSummary,
   packTakes,
   queryOf,
@@ -217,16 +220,29 @@ export function OnlineSubtitlesTab({
   /** The account's daily quotas (D72); `null` until read or when SubDL does not give them. */
   const [account, setAccount] = useState<SubdlAccount | null>(null);
 
-  const refreshAccount = useCallback(() => {
+  /** OpenSubtitles' downloads left (D187); `null` until it said. */
+  const [openSubtitlesQuota, setOpenSubtitlesQuota] = useState<OpenSubtitlesQuota | null>(null);
+  const hasOpenSubtitlesKey = openSubtitlesKey.status !== null && openSubtitlesKey.status.state !== "none";
+  const refreshSubdlAccount = useCallback(() => {
     unwrap(() => commands.subdlAccount(), "The SubDL quota could not be read")
       .then(setAccount)
       .catch(() => setAccount(null));
   }, []);
+  const refreshOpenSubtitlesQuota = useCallback(() => {
+    unwrap(() => commands.opensubtitlesAccount(), "The OpenSubtitles downloads could not be read")
+      .then(setOpenSubtitlesQuota)
+      .catch(() => setOpenSubtitlesQuota(null));
+  }, []);
+  /** After a download: the quota of the service it came from, which is the one shown. */
+  const refreshAccount = source === "openSubtitles" ? refreshOpenSubtitlesQuota : refreshSubdlAccount;
 
   // Read when the tab is shown with a key; searches then count up here, downloads read it anew.
   useEffect(() => {
-    if (active && hasSubdlKey) refreshAccount();
-  }, [active, hasSubdlKey, refreshAccount]);
+    if (active && hasSubdlKey) refreshSubdlAccount();
+  }, [active, hasSubdlKey, refreshSubdlAccount]);
+  useEffect(() => {
+    if (active && hasOpenSubtitlesKey) refreshOpenSubtitlesQuota();
+  }, [active, hasOpenSubtitlesKey, refreshOpenSubtitlesQuota]);
 
   const run = useCallback(async ({ source, query, path, season }: LastSearch, refresh: boolean) => {
     const n = ++counter.current;
@@ -412,15 +428,13 @@ export function OnlineSubtitlesTab({
   // season gives each result the listed episodes it covers and fits instead (D169).
   const searchedFile = last?.path ? (subdlFiles.find((f) => f.path === last.path) ?? null) : null;
   const seasonShown = last?.season != null;
-  // Downloads from OpenSubtitles are not in Muxo yet (D187): its results have no row buttons.
-  const downloadable = result?.source !== "openSubtitles";
   const columns = useMemo(
-    () => resultColumns(result?.groups ?? [], searchedFile !== null, seasonShown, downloadable),
-    [result, searchedFile, seasonShown, downloadable],
+    () => resultColumns(result?.groups ?? [], searchedFile !== null, seasonShown),
+    [result, searchedFile, seasonShown],
   );
   const fileOf = (subtitle: SubdlSubtitle) => targetFile(subtitle, searchedFile, seasonShown, byPath);
   const blockedOf = (subtitle: SubdlSubtitle) =>
-    actionsBlocked(fileOf(subtitle), hasKey, seasonShown ? subtitle.covers : null);
+    actionsBlocked(fileOf(subtitle), hasKey, seasonShown ? subtitle.covers : null, service);
   /** In a search for a season, how many listed episodes a pack covers; `null` for any other result. */
   const packOf = (subtitle: SubdlSubtitle) => (seasonShown && subtitle.covers.length > 1 ? subtitle.covers.length : null);
   const downloads = useSubdlDownloads(String(searchId), fileOf, refreshAccount);
@@ -469,8 +483,7 @@ export function OnlineSubtitlesTab({
 
   /** "Add to episodes…" of a language: why it cannot start now, or `null`. */
   const bestBlocked = (group: SubdlGroup): string | null => {
-    if (!downloadable) return "Muxo cannot download from OpenSubtitles yet";
-    if (!hasKey) return "Add your SubDL API key in Settings first";
+    if (!hasKey) return `Add your ${service} API key in Settings first`;
     if (batch !== null) return `${batch.language} subtitles are being added`;
     if (!wholeGroup(group).subtitles.some((s) => s.covers.length === 1)) {
       return "No result here is for one listed episode alone";
@@ -771,6 +784,7 @@ export function OnlineSubtitlesTab({
               </span>
             )}
             {account && source === "subdl" && <QuotaLine account={account} />}
+            {openSubtitlesQuota && source === "openSubtitles" && <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} />}
           </div>
           {online.error && (
             <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
@@ -898,12 +912,7 @@ export function OnlineSubtitlesTab({
               className="max-h-[45%] shrink-0 overflow-y-auto border-t scrollbar-gutter-stable 2xl:max-h-none 2xl:w-[22.5rem] 2xl:border-t-0 2xl:border-l"
             >
               <SubtitleDetails subtitle={selectedSubtitle} fileName={fitName} />
-              {selectedSubtitle && !downloadable && (
-                <p className="border-t px-5 py-3.5 text-xs text-muted-foreground">
-                  Muxo cannot download from OpenSubtitles yet; the search shows what is there.
-                </p>
-              )}
-              {selectedSubtitle && downloadable && (
+              {selectedSubtitle && (
                 <SubtitleDownload
                   subtitle={selectedSubtitle}
                   file={fileOf(selectedSubtitle)}
@@ -922,7 +931,7 @@ export function OnlineSubtitlesTab({
           season={bestFor.season}
           group={bestFor.group}
           files={byPath}
-          downloads={account?.downloads ?? null}
+          downloads={source === "openSubtitles" ? openSubtitlesDownloads(openSubtitlesQuota) : (account?.downloads ?? null)}
           onCancel={() => setBestFor(null)}
           onAdd={(subtitles) => {
             const { group, season } = bestFor;
@@ -936,7 +945,7 @@ export function OnlineSubtitlesTab({
           season={packFor.season}
           subtitles={packFor.entries}
           title={`Add the pack to ${packFor.season.title}`}
-          description="Each subtitle of the pack goes to the episode its name names; change it where needed. Language, forced and HI come from SubDL and the switches of the result; the name in the pack wins where it says forced or HI."
+          description="Each subtitle of the pack goes to the episode its name names; change it where needed. Language, forced and HI come from the service and the switches of the result; the name in the pack wins where it says forced or HI."
           onCancel={() => setPackFor(null)}
           onAdd={(groups) => {
             const { subtitle, season } = packFor;
@@ -956,6 +965,20 @@ function QuotaLine({ account }: { account: SubdlAccount }) {
     <span
       className={cn("ml-auto flex items-center gap-1 text-xs tabular-nums", warn ? "text-warning" : "text-muted-foreground")}
       title="SubDL’s daily quota of your account"
+    >
+      {warn && <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+      {text}
+    </span>
+  );
+}
+
+/** OpenSubtitles' downloads left today (D187), in the warning colour when few or none are left. */
+function OpenSubtitlesQuotaLine({ quota }: { quota: OpenSubtitlesQuota }) {
+  const { text, warn } = openSubtitlesQuotaText(quota);
+  return (
+    <span
+      className={cn("ml-auto flex items-center gap-1 text-xs tabular-nums", warn ? "text-warning" : "text-muted-foreground")}
+      title="OpenSubtitles’ downloads of the day; searching does not count"
     >
       {warn && <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />}
       {text}

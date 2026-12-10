@@ -9,9 +9,13 @@
 //! leave the computer, never a path or a file name; the video's hash only when the setting says
 //! so (D187). The key goes as header `Api-Key`, never in a URL.
 
+pub mod download;
 pub mod hash;
+mod login;
 
-use std::sync::Arc;
+pub use login::LoginStatus;
+
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
@@ -20,14 +24,15 @@ use serde_json::Value;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::language::LanguageTag;
-use crate::secrets::{KeyStatus, Secrets};
+use crate::secrets::{KeyStatus, SecretStore, Secrets};
 use crate::subdl::{
     Fetched, FlagHints, OnlineSource, Reference, SeasonReference, SubdlQuery, SubdlResult,
     SubdlSubtitle, SubdlType, SuggestedFlags, mark_episodes, present,
 };
 use crate::tmdb::ApiKey;
 
-const BASE_URL: &str = "https://api.opensubtitles.com/api/v1";
+/// The API's host; after a login OpenSubtitles may name another one (`base_url`, e.g. for VIPs).
+pub const API_HOST: &str = "api.opensubtitles.com";
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest answer read; a page of results is far below.
 const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
@@ -177,20 +182,34 @@ pub fn query_string(query: &[(&str, String)]) -> String {
 
 // --- Talking to OpenSubtitles ---------------------------------------------------------------
 
+/// One request to the API: GET without `body`, else POST with it as JSON.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    /// [`API_HOST`] or the one a login named.
+    pub host: &'a str,
+    /// Below `/api/v1`.
+    pub path: &'a str,
+    /// In this order.
+    pub query: &'a [(&'a str, String)],
+    pub body: Option<&'a Value>,
+    /// The token of a login, sent as `Authorization: Bearer`.
+    pub token: Option<&'a str>,
+}
+
 /// Talks to OpenSubtitles. The app uses [`HttpTransport`]; tests answer without a network.
 pub trait OpenSubtitlesTransport: Send + Sync {
-    /// GET `path` (below `/api/v1`) with `query` (in this order) and the key as header
-    /// `Api-Key`; returns HTTP status and body.
-    fn get(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-        key: &ApiKey,
-    ) -> Result<(u16, String), AppError>;
+    /// Sends `request` with the key as header `Api-Key`; returns HTTP status and body.
+    fn send(&self, request: &Request<'_>, key: &ApiKey) -> Result<(u16, String), AppError>;
+
+    /// GETs a download link (checked by [`download::checked_file_link`]): HTTP status and at
+    /// most [`download::MAX_FILE_BYTES`] bytes, else [`download::too_large`].
+    fn fetch(&self, url: &str) -> Result<(u16, Vec<u8>), AppError>;
 }
 
 pub struct HttpTransport {
     agent: ureq::Agent,
+    /// For the subtitle file of a download: no key goes there, at most 3 redirects.
+    files: ureq::Agent,
 }
 
 /// OpenSubtitles wants an app name and version as user agent.
@@ -205,45 +224,100 @@ impl Default for HttpTransport {
             .timeout_per_read(Some(NETWORK_TIMEOUT))
             .user_agent(USER_AGENT)
             .build();
+        let files = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(3)
+            .timeout_global(Some(download::FILE_TIMEOUT))
+            .user_agent(USER_AGENT)
+            .build();
         HttpTransport {
             agent: ureq::Agent::new_with_config(config),
+            files: ureq::Agent::new_with_config(files),
         }
     }
 }
 
 impl OpenSubtitlesTransport for HttpTransport {
-    fn get(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-        key: &ApiKey,
-    ) -> Result<(u16, String), AppError> {
+    fn send(&self, request: &Request<'_>, key: &ApiKey) -> Result<(u16, String), AppError> {
+        let Request {
+            host,
+            path,
+            query,
+            body,
+            token,
+        } = *request;
         let url = if query.is_empty() {
-            format!("{BASE_URL}{path}")
+            format!("https://{host}/api/v1{path}")
         } else {
-            format!("{BASE_URL}{path}?{}", query_string(query))
+            format!("https://{host}/api/v1{path}?{}", query_string(query))
         };
-        let response = self
-            .agent
-            .get(url)
-            .header("Api-Key", key.as_str())
-            .header("Accept", "application/json")
-            .call()
-            .map_err(|e| unreachable(path, &e.to_string(), key))?;
+        let bearer = token.map(|t| format!("Bearer {t}"));
+        let mask = |e: ureq::Error| unreachable(path, &e.to_string(), key, token);
+        let response = match body {
+            None => {
+                let mut call = self
+                    .agent
+                    .get(url)
+                    .header("Api-Key", key.as_str())
+                    .header("Accept", "application/json");
+                if let Some(bearer) = &bearer {
+                    call = call.header("Authorization", bearer);
+                }
+                call.call().map_err(mask)?
+            }
+            Some(body) => {
+                let mut call = self
+                    .agent
+                    .post(url)
+                    .header("Api-Key", key.as_str())
+                    .header("Accept", "application/json");
+                if let Some(bearer) = &bearer {
+                    call = call.header("Authorization", bearer);
+                }
+                call.header("Content-Type", "application/json")
+                    .send(body.to_string())
+                    .map_err(mask)?
+            }
+        };
         let status = response.status().as_u16();
         let body = response
             .into_body()
             .with_config()
             .limit(MAX_ANSWER_BYTES)
             .read_to_string()
-            .map_err(|e| unreachable(path, &e.to_string(), key))?;
+            .map_err(|e| unreachable(path, &e.to_string(), key, token))?;
         Ok((status, body))
+    }
+
+    fn fetch(&self, url: &str) -> Result<(u16, Vec<u8>), AppError> {
+        // The link holds a one-time ticket: never in a message or the log.
+        let failed = |reason: &str| {
+            AppError::ToolFailed(format!(
+                "The subtitle file from OpenSubtitles could not be fetched: {reason}. Try again."
+            ))
+        };
+        let response = self
+            .files
+            .get(url)
+            .call()
+            .map_err(|_| failed("the request failed"))?;
+        let status = response.status().as_u16();
+        match response
+            .into_body()
+            .with_config()
+            .limit(download::MAX_FILE_BYTES)
+            .read_to_vec()
+        {
+            Ok(bytes) => Ok((status, bytes)),
+            Err(ureq::Error::BodyExceedsLimit(_)) => Err(download::too_large()),
+            Err(_) => Err(failed("the answer broke off")),
+        }
     }
 }
 
-/// The key goes in a header, not the URL; a reason that holds it all the same is left out.
-fn unreachable(path: &str, reason: &str, key: &ApiKey) -> AppError {
-    let reason = if reason.contains(key.as_str()) {
+/// Key and token go in headers, not the URL; a reason that holds one all the same is left out.
+fn unreachable(path: &str, reason: &str, key: &ApiKey, token: Option<&str>) -> AppError {
+    let reason = if reason.contains(key.as_str()) || token.is_some_and(|t| reason.contains(t)) {
         "the request failed"
     } else {
         reason
@@ -401,6 +475,10 @@ pub struct OpenSubtitles {
     transport: Arc<dyn OpenSubtitlesTransport>,
     db: Option<Arc<Db>>,
     secrets: Secrets,
+    /// The optional account (D187 part B): name and password, and the token of a login.
+    login: login::Login,
+    /// The downloads left, as the last login, `/infos/user` or download said.
+    quota: Mutex<Option<download::OpenSubtitlesQuota>>,
 }
 
 impl OpenSubtitles {
@@ -408,11 +486,14 @@ impl OpenSubtitles {
         transport: Arc<dyn OpenSubtitlesTransport>,
         db: Option<Arc<Db>>,
         secrets: Secrets,
+        credentials: Box<dyn SecretStore>,
     ) -> OpenSubtitles {
         OpenSubtitles {
             transport,
             db,
             secrets,
+            login: login::Login::load(credentials),
+            quota: Mutex::new(None),
         }
     }
 
@@ -614,7 +695,21 @@ impl OpenSubtitles {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
-        let answer = self.transport.get(path, query, key);
+        self.send(
+            &Request {
+                host: API_HOST,
+                path,
+                query,
+                body: None,
+                token: None,
+            },
+            key,
+        )
+    }
+
+    fn send(&self, request: &Request<'_>, key: &ApiKey) -> Result<(u16, String), AppError> {
+        let path = request.path;
+        let answer = self.transport.send(request, key);
         match &answer {
             Ok((status, _)) => log::debug!("OpenSubtitles {path}: HTTP {status}"),
             Err(e) => log::warn!("OpenSubtitles {path}: {e}"),
@@ -897,12 +992,17 @@ mod tests {
     fn a_network_error_never_holds_the_key() {
         let key = ApiKey::new("abc123secret").unwrap();
         assert!(
-            !unreachable("/subtitles", "bad abc123secret", &key)
+            !unreachable("/subtitles", "bad abc123secret", &key, None)
                 .to_string()
                 .contains("abc123secret")
         );
         assert!(
-            unreachable("/subtitles", "connection refused", &key)
+            !unreachable("/download", "bad tok.en", &key, Some("tok.en"))
+                .to_string()
+                .contains("tok.en")
+        );
+        assert!(
+            unreachable("/subtitles", "connection refused", &key, None)
                 .to_string()
                 .contains("connection refused")
         );

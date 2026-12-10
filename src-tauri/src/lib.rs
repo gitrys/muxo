@@ -26,7 +26,8 @@ use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot, TrackEdit,
 };
 use muxo_core::logging::{self, LogLevel};
-use muxo_core::opensubtitles::OpenSubtitles;
+use muxo_core::opensubtitles::download::OpenSubtitlesQuota;
+use muxo_core::opensubtitles::{LoginStatus as OpenSubtitlesLogin, OpenSubtitles};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
 use muxo_core::platform::PowerOffers;
 use muxo_core::power::{AfterJobs, Power, PowerState};
@@ -891,6 +892,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::remove_opensubtitles_key,
             commands::services::opensubtitles_search,
             commands::services::opensubtitles_search_season,
+            commands::services::opensubtitles_login_status,
+            commands::services::set_opensubtitles_login,
+            commands::services::remove_opensubtitles_login,
+            commands::services::opensubtitles_account,
+            commands::services::opensubtitles_download,
             commands::services::online_subtitles_settings,
             commands::services::set_online_subtitles_settings,
             commands::services::reveal_downloaded_subtitle,
@@ -1175,6 +1181,7 @@ pub fn run() {
                         Arc::new(muxo_core::opensubtitles::HttpTransport::default()),
                         Some(Arc::clone(&db)),
                         opensubtitles_secrets(),
+                        Box::new(KeyringStore::opensubtitles_account()),
                     )));
                     // The listed paths only when the list was read: with one that could not be,
                     // every folder of copies would look orphaned (D96).
@@ -1348,6 +1355,7 @@ pub fn run() {
                     Arc::new(muxo_core::opensubtitles::HttpTransport::default()),
                     None,
                     opensubtitles_secrets(),
+                    Box::new(KeyringStore::opensubtitles_account()),
                 ))
             }));
             app.manage(tools);

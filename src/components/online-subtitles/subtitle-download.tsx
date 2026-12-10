@@ -5,7 +5,7 @@ import {
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
-import { hintSourceText, savedText } from "@/lib/subdl";
+import { hintSourceText, savedText, sourceName } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
 const SECTION_LABEL = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
@@ -83,7 +83,13 @@ export function SubtitleDownload({
           label="Forced"
           checked={flags.forced}
           disabled={working}
-          hint={hints.forced !== null ? `Suggested by ${hintSourceText(hints.forced)}` : null}
+          hint={
+            subtitle.foreignPartsOnly
+              ? `Marked by ${sourceName(subtitle.source)}`
+              : hints.forced !== null
+                ? `Suggested by ${hintSourceText(hints.forced, subtitle.source)}`
+                : null
+          }
           onChange={(forced) => downloads.setFlags(subtitle, { ...flags, forced })}
         />
         <Flag
@@ -92,17 +98,18 @@ export function SubtitleDownload({
           disabled={working}
           hint={
             hints.noHi !== null
-              ? `Without HI, says ${hintSourceText(hints.noHi)}`
+              ? `Without HI, says ${hintSourceText(hints.noHi, subtitle.source)}`
               : subtitle.hearingImpaired
-                ? "Marked by SubDL"
+                ? `Marked by ${sourceName(subtitle.source)}`
                 : hints.hearingImpaired !== null
-                  ? `Suggested by ${hintSourceText(hints.hearingImpaired)}`
+                  ? `Suggested by ${hintSourceText(hints.hearingImpaired, subtitle.source)}`
                   : null
           }
           onChange={(hearingImpaired) => downloads.setFlags(subtitle, { ...flags, hearingImpaired })}
         />
         <p className="text-xs text-muted-foreground">
-          The name of the file in the archive wins where it says forced or HI. “Add to file” keeps only Muxo’s
+          {subtitle.source === "openSubtitles" ? "The file’s own name" : "The name of the file in the archive"} wins where it
+          says forced or HI. “Add to file” keeps only Muxo’s
           working copy; “Export…” asks where to save the file.
         </p>
       </div>

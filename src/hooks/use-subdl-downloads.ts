@@ -55,6 +55,12 @@ interface Entry {
 type State = Record<string, Record<string, Entry>>;
 
 const IDLE: DownloadPhase = { kind: "idle" };
+
+/** Fetches a result into the store of downloads from its own service (D187); taking it is the same. */
+const fetchOf = (subtitle: SubdlSubtitle, path: string | null) =>
+  subtitle.source === "openSubtitles"
+    ? commands.opensubtitlesDownload(subtitle.url, path)
+    : commands.subdlDownload(subtitle.url, path);
 const NONE: Record<string, Entry> = {};
 
 /**
@@ -65,7 +71,8 @@ const NONE: Record<string, Entry> = {};
  * changed switch leave an entry, a few bytes each).
  * `fileOf`: the listed file a result goes to, or `null` (the searched file; in a search for a
  * season the one episode the result covers, D169).
- * `onDownloaded`: an archive came from SubDL (one of the daily downloads).
+ * `onDownloaded`: an archive came from SubDL or a file from OpenSubtitles (one of the daily
+ * downloads; D187).
  */
 export function useSubdlDownloads(
   scope: string,
@@ -174,10 +181,7 @@ export function useSubdlDownloads(
     const at = scope;
     setPhase(at, subtitle.url, { kind: "working", mode });
     try {
-      const downloaded = await unwrap(
-        () => commands.subdlDownload(subtitle.url, target.path),
-        "The subtitle could not be downloaded",
-      );
+      const downloaded = await unwrap(() => fetchOf(subtitle, target.path), "The subtitle could not be downloaded");
       if (downloaded.downloaded) onDownloaded();
       if (downloaded.suggested !== null) return await takeStep(subtitle, mode, downloaded.suggested, quiet);
       setPhase(at, subtitle.url, { kind: "choose", mode, entries: downloaded.entries });
@@ -230,7 +234,7 @@ export function useSubdlDownloads(
     const at = scope;
     setPhase(at, subtitle.url, { kind: "working", mode: "addToFile" });
     try {
-      const downloaded = await unwrap(() => commands.subdlDownload(subtitle.url, null), "The subtitle could not be downloaded");
+      const downloaded = await unwrap(() => fetchOf(subtitle, null), "The subtitle could not be downloaded");
       if (downloaded.downloaded) onDownloaded();
       setPhase(at, subtitle.url, IDLE);
       return downloaded.entries.map((e) => e.name);

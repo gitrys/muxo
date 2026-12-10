@@ -554,6 +554,26 @@ export const commands = {
 	 *  each result says which of them it covers and fits. No hash: it is one per file.
 	 */
 	opensubtitlesSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_search_season", { query, paths, refresh }, options)),
+	/**  The optional OpenSubtitles account: where it is kept and its name, never the password (D187). */
+	opensubtitlesLoginStatus: (options?: InvokeOptions) => typedError<LoginStatus_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_login_status", undefined, options)),
+	/**
+	 *  Logs in with OpenSubtitles and keeps name and password (keyring, else this session); with an
+	 *  account OpenSubtitles allows more downloads a day.
+	 */
+	setOpensubtitlesLogin: (username: string, password: string, options?: InvokeOptions) => typedError<LoginStatus_Serialize, AppError>(__TAURI_INVOKE("set_opensubtitles_login", { username, password }, options)),
+	/**  Forgets the OpenSubtitles account; downloads go without one again. */
+	removeOpensubtitlesLogin: (options?: InvokeOptions) => typedError<LoginStatus_Serialize, AppError>(__TAURI_INVOKE("remove_opensubtitles_login", undefined, options)),
+	/**
+	 *  The day's OpenSubtitles downloads: from the account, else as the last download said; `None`
+	 *  before any (D187).
+	 */
+	opensubtitlesAccount: (options?: InvokeOptions) => typedError<OpenSubtitlesQuota_Serialize | null, AppError>(__TAURI_INVOKE("opensubtitles_account", undefined, options)),
+	/**
+	 *  Downloads the OpenSubtitles result `url` (or takes it from the last hour) into the store of
+	 *  downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
+	 *  it (D187). Counts as one download of the day.
+	 */
+	opensubtitlesDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_download", { url, path }, options)),
 	/**
 	 *  The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
 	 *  hash (D187).
@@ -2765,6 +2785,25 @@ export type LogSettings_Serialize = {
 	folder: string | null,
 };
 
+/**  Where the account is, for the settings page; the password never goes to the window. */
+export type LoginStatus = LoginStatus_Serialize | LoginStatus_Deserialize;
+
+/**  Where the account is, for the settings page; the password never goes to the window. */
+export type LoginStatus_Deserialize = {
+	state: KeyState,
+	username?: string | null,
+	/**  Why the keyring could not be used. */
+	note?: string | null,
+};
+
+/**  Where the account is, for the settings page; the password never goes to the window. */
+export type LoginStatus_Serialize = {
+	state: KeyState,
+	username: string | null,
+	/**  Why the keyring could not be used. */
+	note: string | null,
+};
+
 /**  A loose subtitle as the window shows it (D116). */
 export type LooseRow = LooseRow_Serialize | LooseRow_Deserialize;
 
@@ -3091,6 +3130,35 @@ export type OnsetCurve = {
 	startMs: number,
 	stepMs: number,
 	values: (number | null)[],
+};
+
+/**  The downloads of the day, as OpenSubtitles last said (login, `/infos/user` or a download). */
+export type OpenSubtitlesQuota = OpenSubtitlesQuota_Serialize | OpenSubtitlesQuota_Deserialize;
+
+/**  The downloads of the day, as OpenSubtitles last said (login, `/infos/user` or a download). */
+export type OpenSubtitlesQuota_Deserialize = {
+	/**  Downloads left; `None` before OpenSubtitles said. */
+	remaining?: number | null,
+	/**  Downloads a day; `None` when it did not say. */
+	allowed?: number | null,
+	/**  When the count starts again, as OpenSubtitles writes it. */
+	resetAt?: string | null,
+	/**  The account's name; `None`: downloads without an account (counted per address). */
+	username?: string | null,
+	vip: boolean,
+};
+
+/**  The downloads of the day, as OpenSubtitles last said (login, `/infos/user` or a download). */
+export type OpenSubtitlesQuota_Serialize = {
+	/**  Downloads left; `None` before OpenSubtitles said. */
+	remaining: number | null,
+	/**  Downloads a day; `None` when it did not say. */
+	allowed: number | null,
+	/**  When the count starts again, as OpenSubtitles writes it. */
+	resetAt: string | null,
+	/**  The account's name; `None`: downloads without an account (counted per address). */
+	username: string | null,
+	vip: boolean,
 };
 
 export type OptionChoice = {

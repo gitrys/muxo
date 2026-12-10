@@ -18,6 +18,7 @@ vi.mock("@/bindings", async (importOriginal) => {
       subdlAccount: vi.fn(),
       subdlSearch: vi.fn(),
       opensubtitlesSearch: vi.fn(),
+      opensubtitlesAccount: vi.fn(),
       collapsedGroups: vi.fn(),
       setCollapsedGroups: vi.fn(),
     },
@@ -70,6 +71,9 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     vi.mocked(commands.collapsedGroups).mockResolvedValue(ok([]));
     vi.mocked(commands.subdlSearch).mockResolvedValue(ok(empty("subdl")));
     vi.mocked(commands.opensubtitlesSearch).mockResolvedValue(ok(empty("openSubtitles")));
+    vi.mocked(commands.opensubtitlesAccount).mockResolvedValue(
+      ok({ remaining: 3, allowed: 20, resetAt: null, username: "me", vip: false }),
+    );
   });
 
   it("switching the service sends the search shown to the other one and keeps the choice", async () => {
@@ -102,5 +106,15 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.click(screen.getByRole("button", { name: "Open Settings › OpenSubtitles" }));
     expect(open).toHaveBeenCalledWith("openSubtitles");
     expect(commands.opensubtitlesSearch).not.toHaveBeenCalled();
+  });
+
+  it("shows OpenSubtitles' downloads left only while it is chosen", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    const subdl = await screen.findByRole("button", { name: "SubDL" });
+    await waitFor(() => expect(subdl.hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByText(/Downloads left today/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "OpenSubtitles" }));
+    expect(await screen.findByText("Downloads left today 3 / 20 · account me")).toBeTruthy();
   });
 });

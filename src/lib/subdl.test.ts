@@ -23,6 +23,8 @@ import {
   quotaLevel,
   quotaText,
   resultColumns,
+  openSubtitlesDownloads,
+  openSubtitlesQuotaText,
   sourceName,
   packSummary,
   packTakes,
@@ -116,12 +118,26 @@ describe("OpenSubtitles results (D187)", () => {
     expect(hintSourceText("note", "openSubtitles")).toBe("the uploader’s note");
   });
 
-  it("has no row buttons where Muxo cannot download", () => {
-    const groups = [{ code: "EN", name: "English", subtitles: [subtitle({ source: "openSubtitles" })] }];
-    expect(resultColumns(groups, true).actions).toBe(true);
-    expect(resultColumns(groups, true, false, false).actions).toBe(false);
-    expect(resultColumns(groups, false, true, false).actions).toBe(false);
-    expect(resultColumns(groups, true, false, false).fit).toBe(true);
+  it("names the service whose key is missing", () => {
+    expect(downloadBlocked(null, false, null, "OpenSubtitles")).toBe("Add your OpenSubtitles API key in Settings first");
+    expect(actionsBlocked(null, false, ["a", "b"], "OpenSubtitles").add).toBe(
+      "Add your OpenSubtitles API key in Settings first",
+    );
+  });
+
+  it("says the downloads left, with or without an account", () => {
+    const quota = { remaining: 17, allowed: 20, resetAt: null, username: "me", vip: false };
+    expect(openSubtitlesQuotaText(quota)).toEqual({ text: "Downloads left today 17 / 20 · account me", warn: false });
+    expect(openSubtitlesQuotaText({ ...quota, remaining: 1 }).warn).toBe(true);
+    expect(openSubtitlesQuotaText({ ...quota, remaining: 0, allowed: null, username: null })).toEqual({
+      text: "Downloads left today 0 · without an account",
+      warn: true,
+    });
+    expect(openSubtitlesQuotaText({ ...quota, remaining: null, vip: true }).text).toBe("account me (VIP)");
+    expect(openSubtitlesDownloads(quota)).toEqual({ today: 3, limit: 20, remaining: 17 });
+    expect(openSubtitlesDownloads({ ...quota, allowed: null })).toEqual({ today: 0, limit: 17, remaining: 17 });
+    expect(openSubtitlesDownloads({ ...quota, remaining: null })).toBeNull();
+    expect(openSubtitlesDownloads(null)).toBeNull();
   });
 });
 

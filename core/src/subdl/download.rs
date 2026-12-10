@@ -32,9 +32,19 @@ pub fn too_large() -> AppError {
     AppError::ToolFailed("The download is larger than 20 MB; Muxo does not take it.".to_owned())
 }
 
-/// A result link as SubDL gives it (key already removed): `/subtitle/<name>.zip`, the name of
-/// letters, digits, `.`, `_` and `-` only. Nothing else is downloaded.
+/// A result link of the store: SubDL's (see [`checked_subdl_link`]) or an OpenSubtitles result,
+/// `opensubtitles:<file id>`, whose file OpenSubtitles keeps here as a ZIP of one entry (D187).
 pub fn checked_link(url: &str) -> Result<&str, AppError> {
+    if url.starts_with("opensubtitles:") {
+        crate::opensubtitles::download::file_id_of(url)?;
+        return Ok(url);
+    }
+    checked_subdl_link(url)
+}
+
+/// A result link as SubDL gives it (key already removed): `/subtitle/<name>.zip`, the name of
+/// letters, digits, `.`, `_` and `-` only. Nothing else is downloaded from SubDL.
+pub fn checked_subdl_link(url: &str) -> Result<&str, AppError> {
     let name = url
         .strip_prefix("/subtitle/")
         .and_then(|rest| rest.strip_suffix(".zip"));
@@ -193,10 +203,16 @@ pub fn flags_for(entry: &str, forced: bool, hearing_impaired: bool) -> (bool, bo
     )
 }
 
-/// The language for the name: SubDL's code when it is 2–3 letters, else the one the entry's name
-/// gives, else none.
+/// The language for the name: the service's code when it is 2–3 letters (OpenSubtitles' `PT-BR`
+/// as `pt`, D187), else the one the entry's name gives, else none.
 fn language_for(subdl: Option<&str>, entry: &str) -> Option<String> {
-    let code = subdl.map(|c| c.trim().to_ascii_lowercase());
+    let code = subdl.map(|c| {
+        let c = c.trim().to_ascii_lowercase();
+        match c.split_once('-') {
+            Some((primary, _)) => primary.to_owned(),
+            None => c,
+        }
+    });
     match code {
         Some(code)
             if (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase()) =>
@@ -362,6 +378,18 @@ impl Subdl {
     /// Downloads the result `url` (or takes it from the last hour) and lists its subtitles, with
     /// the one to take without asking for the listed `video`.
     pub fn download(&self, url: &str, video: Option<&Path>) -> Result<Downloaded, AppError> {
+        let link = checked_subdl_link(url)?;
+        self.download_with(link, video, || self.fetch(link))
+    }
+
+    /// As [`Subdl::download`], with `fetch` giving the archive when the store has none from the
+    /// last hour: for OpenSubtitles, its file as a ZIP of one entry (D187).
+    pub fn download_with(
+        &self,
+        url: &str,
+        video: Option<&Path>,
+        fetch: impl FnOnce() -> Result<Vec<u8>, AppError>,
+    ) -> Result<Downloaded, AppError> {
         let link = checked_link(url)?;
         let target = self.archive_path(link)?;
         let fresh = fs::metadata(&target)
@@ -371,7 +399,7 @@ impl Subdl {
             .is_some_and(|age| age < KEEP_ARCHIVE);
         if !fresh {
             self.clean_archives(false);
-            let bytes = self.fetch(link)?;
+            let bytes = fetch()?;
             let dir = self.archive_dir()?;
             fs::create_dir_all(dir).map_err(|e| {
                 AppError::Io(format!(
@@ -560,6 +588,9 @@ mod tests {
     #[test]
     fn only_subdl_result_links_are_downloaded() {
         assert!(checked_link("/subtitle/3197651-3213944.zip").is_ok());
+        assert!(checked_link("opensubtitles:42").is_ok());
+        assert!(checked_subdl_link("opensubtitles:42").is_err());
+        assert!(checked_link("opensubtitles:4x2").is_err());
         assert!(checked_link("/subtitle/a_b.c-d.zip").is_ok());
         for bad in [
             "/subtitle/.zip",
@@ -650,6 +681,7 @@ mod tests {
             Some("fre")
         );
         assert_eq!(language_for(None, "Film.srt"), None);
+        assert_eq!(language_for(Some("PT-BR"), "x.srt").as_deref(), Some("pt"));
     }
 
     #[test]

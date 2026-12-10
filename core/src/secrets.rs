@@ -16,6 +16,7 @@ const SERVICE: &str = "muxo";
 const TMDB_USER: &str = "tmdb-api-key";
 const SUBDL_USER: &str = "subdl-api-key";
 const OPENSUBTITLES_USER: &str = "opensubtitles-api-key";
+const OPENSUBTITLES_ACCOUNT: &str = "opensubtitles-account";
 
 /// Why the keyring could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,11 @@ impl KeyringStore {
     /// The entry of the OpenSubtitles key (D187).
     pub fn opensubtitles() -> KeyringStore {
         KeyringStore::named(OPENSUBTITLES_USER)
+    }
+
+    /// The entry of the optional OpenSubtitles account, name and password as JSON (D187).
+    pub fn opensubtitles_account() -> KeyringStore {
+        KeyringStore::named(OPENSUBTITLES_ACCOUNT)
     }
 
     pub fn named(name: &str) -> KeyringStore {

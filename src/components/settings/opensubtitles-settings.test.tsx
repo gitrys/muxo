@@ -15,6 +15,9 @@ vi.mock("@/bindings", async (importOriginal) => {
       removeOpensubtitlesKey: vi.fn(),
       onlineSubtitlesSettings: vi.fn(),
       setOnlineSubtitlesSettings: vi.fn(),
+      opensubtitlesLoginStatus: vi.fn(),
+      setOpensubtitlesLogin: vi.fn(),
+      removeOpensubtitlesLogin: vi.fn(),
     },
   };
 });
@@ -25,6 +28,7 @@ describe("OpenSubtitlesSettings (D187)", () => {
   beforeEach(() => {
     vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "none", note: null }));
     vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subdl", sendMoviehash: true }));
+    vi.mocked(commands.opensubtitlesLoginStatus).mockResolvedValue(ok({ state: "none", username: null, note: null }));
     vi.mocked(commands.setOnlineSubtitlesSettings).mockImplementation((value) =>
       Promise.resolve(ok({ source: value.source ?? "subdl", sendMoviehash: value.sendMoviehash ?? true })),
     );
@@ -64,5 +68,33 @@ describe("OpenSubtitlesSettings (D187)", () => {
     await user.click(hash);
     expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ source: "subdl", sendMoviehash: false });
     await waitFor(() => expect(hash.getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("logs in with an account only once there is a key, and logs out", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.setOpensubtitlesLogin).mockResolvedValue(ok({ state: "saved", username: "me", note: null }));
+    vi.mocked(commands.removeOpensubtitlesLogin).mockResolvedValue(ok({ state: "none", username: null, note: null }));
+    render(<OpenSubtitlesSettings />);
+    expect(await screen.findByText("No account: downloads count for your internet address.")).toBeTruthy();
+    const name = screen.getByLabelText("OpenSubtitles user name");
+    await waitFor(() => expect(name.hasAttribute("disabled")).toBe(false));
+
+    await user.type(name, "me");
+    await user.type(screen.getByLabelText("OpenSubtitles password"), "secret pass");
+    await user.click(screen.getByRole("button", { name: "Log in" }));
+    expect(commands.setOpensubtitlesLogin).toHaveBeenCalledWith("me", "secret pass");
+    expect(await screen.findByText(/Logged in as me/)).toBeTruthy();
+    expect((screen.getByLabelText("OpenSubtitles password") as HTMLInputElement).value).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "Log out" }));
+    expect(await screen.findByText("No account: downloads count for your internet address.")).toBeTruthy();
+  });
+
+  it("without a key the account cannot log in", async () => {
+    render(<OpenSubtitlesSettings />);
+    await screen.findByText("No account: downloads count for your internet address.");
+    expect(screen.getByLabelText("OpenSubtitles user name").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Log in" }).hasAttribute("disabled")).toBe(true);
   });
 });

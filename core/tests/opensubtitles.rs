@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::AppError;
 use muxo_core::db::Db;
-use muxo_core::opensubtitles::{CACHE_MAX_AGE_MS, OpenSubtitles, OpenSubtitlesTransport};
+use muxo_core::opensubtitles::{CACHE_MAX_AGE_MS, OpenSubtitles, OpenSubtitlesTransport, Request};
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
 use muxo_core::subdl::{
     ListedEpisode, OnlineSource, Reference, SeasonReference, SubdlQuery, SubdlType,
@@ -41,12 +41,16 @@ impl Drop for TempDir {
     }
 }
 
-/// One request as OpenSubtitles got it: path, parameters in their order, and the key header.
+/// One request as OpenSubtitles got it: host, path, parameters in their order, body, the key
+/// header and the token.
 #[derive(Debug, Clone)]
 struct Call {
+    host: String,
     path: String,
     query: Vec<(String, String)>,
+    body: Option<serde_json::Value>,
     key: String,
+    token: Option<String>,
 }
 
 impl Call {
@@ -63,6 +67,8 @@ impl Call {
 struct Fake {
     answers: Mutex<VecDeque<Result<(u16, String), AppError>>>,
     calls: Mutex<Vec<Call>>,
+    files: Mutex<VecDeque<(u16, Vec<u8>)>>,
+    fetched: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -80,28 +86,48 @@ impl Fake {
     fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
     }
+
+    fn file(&self, status: u16, bytes: &[u8]) {
+        self.files
+            .lock()
+            .unwrap()
+            .push_back((status, bytes.to_vec()));
+    }
+
+    fn fetched(&self) -> Vec<String> {
+        self.fetched.lock().unwrap().clone()
+    }
 }
 
 impl OpenSubtitlesTransport for Fake {
-    fn get(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-        key: &ApiKey,
-    ) -> Result<(u16, String), AppError> {
+    fn send(&self, request: &Request<'_>, key: &ApiKey) -> Result<(u16, String), AppError> {
         self.calls.lock().unwrap().push(Call {
-            path: path.to_owned(),
-            query: query
+            host: request.host.to_owned(),
+            path: request.path.to_owned(),
+            query: request
+                .query
                 .iter()
                 .map(|(n, v)| ((*n).to_owned(), v.clone()))
                 .collect(),
+            body: request.body.cloned(),
             key: key.as_str().to_owned(),
+            token: request.token.map(str::to_owned),
         });
         self.answers
             .lock()
             .unwrap()
             .pop_front()
-            .unwrap_or_else(|| panic!("no answer left for {path}"))
+            .unwrap_or_else(|| panic!("no answer left for {}", request.path))
+    }
+
+    fn fetch(&self, url: &str) -> Result<(u16, Vec<u8>), AppError> {
+        self.fetched.lock().unwrap().push(url.to_owned());
+        Ok(self
+            .files
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| panic!("no file left for {url}")))
     }
 }
 
@@ -130,7 +156,11 @@ fn client(dir: &TempDir, key: Option<&str>) -> (OpenSubtitles, Arc<Fake>) {
         Box::new(Keyring(Mutex::new(key.map(str::to_owned)))),
     );
     let transport: Arc<dyn OpenSubtitlesTransport> = fake.clone();
-    (OpenSubtitles::new(transport, Some(db), secrets), fake)
+    let account = Box::new(Keyring(Mutex::new(None)));
+    (
+        OpenSubtitles::new(transport, Some(db), secrets, account),
+        fake,
+    )
 }
 
 fn query(title: &str, languages: &[&str]) -> SubdlQuery {
@@ -480,4 +510,208 @@ fn a_season_search_marks_the_episodes() {
     assert_eq!(subtitles[0].fits_paths, ["/v/Show.S01E01.WEB.mkv"]);
     assert_eq!(subtitles[1].covers, ["/v/Show.S01E02.mkv"]);
     assert!(subtitles[1].fits_paths.is_empty());
+}
+
+// --- Part B: account, download, quota (D187) ------------------------------------------------
+
+/// SubDL is not asked when an OpenSubtitles file goes into the store.
+struct NoSubdl;
+
+impl muxo_core::subdl::SubdlTransport for NoSubdl {
+    fn get(
+        &self,
+        path: &str,
+        _query: &[(&str, String)],
+        _key: &ApiKey,
+    ) -> Result<(u16, String), AppError> {
+        panic!("SubDL was asked for {path}")
+    }
+
+    fn download(&self, path: &str, _key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError> {
+        panic!("SubDL was asked to download {path}")
+    }
+}
+
+/// The store of downloads (SubDL's, D72) in `dir`.
+fn store(dir: &TempDir) -> muxo_core::subdl::Subdl {
+    let secrets = Secrets::load_for("SubDL", Box::new(Keyring(Mutex::new(None))));
+    muxo_core::subdl::Subdl::new(Arc::new(NoSubdl), None, secrets)
+        .with_archives(dir.0.join("archives"))
+}
+
+const SRT: &[u8] = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+const LINK: &str = "https://www.opensubtitles.com/download/ABC/subfile/Inception.en.srt";
+
+fn download_answer(remaining: u32) -> serde_json::Value {
+    json!({
+        "link": LINK, "file_name": "Inception.en.srt", "requests": 3, "remaining": remaining,
+        "message": "Your quota will be renewed in 23 hours", "reset_time": "23 hours",
+        "reset_time_utc": "2026-12-11T20:00:00.000Z"
+    })
+}
+
+#[test]
+fn a_download_without_an_account_goes_into_the_store_once_an_hour() {
+    let dir = TempDir::new("os-download");
+    let (os, fake) = client(&dir, Some(KEY));
+    let subdl = store(&dir);
+    let url = "opensubtitles:101";
+    fake.answer(200, download_answer(4));
+    fake.file(200, SRT);
+
+    let downloaded = subdl
+        .download_with(url, None, || os.fetch_file(url))
+        .unwrap();
+    assert!(downloaded.downloaded);
+    assert_eq!(downloaded.entries.len(), 1);
+    assert_eq!(downloaded.entries[0].name, "Inception.en.srt");
+    assert_eq!(downloaded.suggested.as_deref(), Some("Inception.en.srt"));
+
+    let call = &fake.calls()[0];
+    assert_eq!(call.path, "/download");
+    assert_eq!(call.host, "api.opensubtitles.com");
+    assert_eq!(call.body, Some(json!({ "file_id": 101 })));
+    assert_eq!(call.token, None);
+    assert_eq!(fake.fetched(), [LINK]);
+    let quota = os.quota().unwrap();
+    assert_eq!(quota.remaining, Some(4));
+    assert_eq!(quota.reset_at.as_deref(), Some("2026-12-11T20:00:00.000Z"));
+    assert_eq!(quota.username, None);
+    // Without an account the quota is the last download's.
+    assert_eq!(os.account().unwrap(), Some(quota));
+
+    // Within the hour the stored file is taken again: no second download.
+    let again = subdl
+        .download_with(url, None, || os.fetch_file(url))
+        .unwrap();
+    assert!(!again.downloaded);
+    assert_eq!(fake.calls().len(), 1);
+
+    // It is exported like a SubDL subtitle, with its language as `pt` for `PT-BR`.
+    let request = muxo_core::subdl::download::TakeRequest {
+        path: dir.0.join("Inception.mkv").to_string_lossy().into_owned(),
+        url: url.to_owned(),
+        entry: "Inception.en.srt".to_owned(),
+        language: Some("PT-BR".to_owned()),
+        forced: false,
+        hearing_impaired: false,
+        mode: muxo_core::subdl::download::TakeMode::SaveOnly,
+        target: None,
+    };
+    let target = dir.0.join("out.srt");
+    let saved = subdl.export(&request, &target).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), SRT);
+    assert_eq!(saved.language.as_deref(), Some("pt"));
+}
+
+#[test]
+fn a_link_elsewhere_and_the_daily_limit_stop_the_download() {
+    let dir = TempDir::new("os-download-refused");
+    let (os, fake) = client(&dir, Some(KEY));
+    fake.answer(
+        200,
+        json!({ "link": "https://evil.example/Inception.en.srt", "remaining": 3 }),
+    );
+    assert!(os.fetch_file("opensubtitles:5").is_err());
+    assert!(fake.fetched().is_empty(), "a foreign link is not followed");
+
+    fake.answer(
+        406,
+        json!({ "requests": 6, "remaining": 0, "message": "You have downloaded your allowed 5 subtitles for 24h",
+            "reset_time": "5 hours and 3 minutes", "reset_time_utc": "2026-12-11T02:00:00.000Z" }),
+    );
+    let limit = os.fetch_file("opensubtitles:5").unwrap_err().to_string();
+    assert!(limit.contains("download limit"), "{limit}");
+    assert!(limit.contains("5 hours and 3 minutes"), "{limit}");
+    assert!(limit.contains("With an account"), "{limit}");
+    assert_eq!(os.quota().unwrap().remaining, Some(0));
+
+    fake.answer(404, json!({}));
+    assert!(
+        os.fetch_file("opensubtitles:5")
+            .unwrap_err()
+            .to_string()
+            .contains("no longer has")
+    );
+    assert!(os.fetch_file("/subtitle/1.zip").is_err());
+}
+
+#[test]
+fn an_account_logs_in_and_downloads_with_its_token_and_host() {
+    let dir = TempDir::new("os-login");
+    let (os, fake) = client(&dir, Some(KEY));
+    assert_eq!(os.login_status().state, KeyState::None);
+
+    fake.answer(
+        401,
+        json!({ "message": "Error, invalid username/password" }),
+    );
+    let refused = os.set_login("me", "wrong").unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("does not accept this user name")
+    );
+    assert_eq!(os.login_status().state, KeyState::None);
+    assert!(os.set_login("  ", "x").is_err());
+
+    fake.answer(
+        200,
+        json!({ "user": { "allowed_downloads": 20, "remaining_downloads": 18, "level": "Sub leecher", "vip": false },
+            "base_url": "vip-api.opensubtitles.com", "token": "tok-1", "status": 200 }),
+    );
+    let status = os.set_login(" me ", "secret pass").unwrap();
+    assert_eq!(status.state, KeyState::Saved);
+    assert_eq!(status.username.as_deref(), Some("me"));
+    let login = fake.calls().last().unwrap().clone();
+    assert_eq!(login.path, "/login");
+    assert_eq!(
+        login.body,
+        Some(json!({ "username": "me", "password": "secret pass" }))
+    );
+    assert!(!serde_json::to_string(&status).unwrap().contains("secret"));
+    let quota = os.quota().unwrap();
+    assert_eq!((quota.remaining, quota.allowed), (Some(18), Some(20)));
+    assert_eq!(quota.username.as_deref(), Some("me"));
+
+    // The download goes to the host the login named, with its token.
+    fake.answer(200, download_answer(17));
+    fake.file(200, SRT);
+    os.fetch_file("opensubtitles:9").unwrap();
+    let download = fake.calls().last().unwrap().clone();
+    assert_eq!(download.host, "vip-api.opensubtitles.com");
+    assert_eq!(download.token.as_deref(), Some("tok-1"));
+    assert_eq!(os.quota().unwrap().allowed, Some(20));
+
+    // A token that ran out: one new login, then the download again.
+    fake.answer(401, json!({ "message": "invalid token" }));
+    fake.answer(
+        200,
+        json!({ "user": { "allowed_downloads": 20 }, "base_url": "evil.example", "token": "tok-2" }),
+    );
+    fake.answer(200, download_answer(16));
+    fake.file(200, SRT);
+    os.fetch_file("opensubtitles:10").unwrap();
+    let calls = fake.calls();
+    let last = &calls[calls.len() - 1];
+    assert_eq!(calls[calls.len() - 2].path, "/login");
+    assert_eq!(last.token.as_deref(), Some("tok-2"));
+    assert_eq!(
+        last.host, "api.opensubtitles.com",
+        "a foreign host is not taken"
+    );
+
+    // With an account the quota comes from /infos/user.
+    fake.answer(
+        200,
+        json!({ "data": { "allowed_downloads": 20, "remaining_downloads": 15, "vip": true } }),
+    );
+    let account = os.account().unwrap().unwrap();
+    assert_eq!((account.remaining, account.vip), (Some(15), true));
+    let info = fake.calls().last().unwrap().clone();
+    assert_eq!(info.path, "/infos/user");
+    assert_eq!(info.token.as_deref(), Some("tok-2"));
+
+    assert_eq!(os.remove_login().unwrap().state, KeyState::None);
+    assert_eq!(os.quota(), None);
 }

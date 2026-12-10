@@ -2,6 +2,7 @@ import type {
   HintSource,
   MissingLanguage,
   OnlineSource,
+  OpenSubtitlesQuota_Serialize as OpenSubtitlesQuota,
   Saved_Serialize as Saved,
   SubdlAccount_Serialize as SubdlAccount,
   SubdlQuota,
@@ -209,8 +210,9 @@ export function downloadBlocked(
   file: SubdlFile | null,
   hasKey: boolean,
   covers: readonly string[] | null = null,
+  service = "SubDL",
 ): string | null {
-  if (!hasKey) return "Add your SubDL API key in Settings first";
+  if (!hasKey) return `Add your ${service} API key in Settings first`;
   if (covers !== null && covers.length === 0) return "It is for none of the listed episodes";
   if (covers !== null && covers.length > 1) {
     return `It covers ${covers.length} listed episodes: choose one episode on the left to take it for that one`;
@@ -228,10 +230,11 @@ export function actionsBlocked(
   file: SubdlFile | null,
   hasKey: boolean,
   covers: readonly string[] | null,
+  service = "SubDL",
 ): { add: string | null; export: string | null } {
-  const one = downloadBlocked(file, hasKey, covers);
+  const one = downloadBlocked(file, hasKey, covers, service);
   if (covers === null || covers.length < 2) return { add: one, export: one };
-  return { add: hasKey ? null : downloadBlocked(null, false), export: one };
+  return { add: hasKey ? null : downloadBlocked(null, false, null, service), export: one };
 }
 
 /** A pack's subtitles as the season dialog assigned them: one take per entry, in episode order. */
@@ -373,6 +376,33 @@ export function quotaLevel(quota: SubdlQuota): "ok" | "low" | "empty" {
   return "ok";
 }
 
+/**
+ * OpenSubtitles' downloads in the form of SubDL's quota, for the season dialog's count (D187);
+ * `null` when OpenSubtitles did not say how many are left.
+ */
+export function openSubtitlesDownloads(quota: OpenSubtitlesQuota | null): SubdlQuota | null {
+  if (quota?.remaining == null) return null;
+  const limit = quota.allowed ?? quota.remaining;
+  return { today: Math.max(0, limit - quota.remaining), limit, remaining: quota.remaining };
+}
+
+/** "Downloads left today 17 / 20 · account me · resets 21:00", and whether to warn (D187). */
+export function openSubtitlesQuotaText(quota: OpenSubtitlesQuota): { text: string; warn: boolean } {
+  const parts: string[] = [];
+  if (quota.remaining !== null) {
+    const of = quota.allowed !== null ? ` / ${quota.allowed.toLocaleString("en-US")}` : "";
+    parts.push(`Downloads left today ${quota.remaining.toLocaleString("en-US")}${of}`);
+  }
+  parts.push(quota.username !== null ? `account ${quota.username}${quota.vip ? " (VIP)" : ""}` : "without an account");
+  const reset = quota.resetAt ? new Date(quota.resetAt) : null;
+  if (reset && !Number.isNaN(reset.getTime())) {
+    parts.push(`resets ${reset.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
+  }
+  const warn =
+    quota.remaining !== null && (quota.remaining <= 0 || (quota.allowed !== null && quota.remaining <= quota.allowed * 0.1));
+  return { text: parts.join(" · "), warn };
+}
+
 /** "Requests 12 / 2,000 · Downloads 3 / 50 · resets 01:00", and whether to warn. */
 export function quotaText(account: SubdlAccount): { text: string; warn: boolean } {
   const parts = [quotaPart("Requests", account.requests)];
@@ -396,7 +426,7 @@ export interface ResultColumns {
   fps: boolean;
   /** The uploader's note. */
   note: boolean;
-  /** Row download buttons: only when the search was for a listed file or season, and only for SubDL (D187). */
+  /** Row download buttons: only when the search was for a listed file or season. */
   actions: boolean;
 }
 
@@ -405,12 +435,7 @@ export interface ResultColumns {
  * Episode, FPS and Note only when a result has a value, Fit and the buttons only with a file or
  * season. A search for a season always shows Episode, with what each result covers (D169).
  */
-export function resultColumns(
-  groups: readonly SubdlGroup[],
-  withFile: boolean,
-  season = false,
-  downloadable = true,
-): ResultColumns {
+export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean, season = false): ResultColumns {
   const all = groups.flatMap((g) => g.subtitles);
   return {
     fit: withFile || season,
@@ -418,7 +443,7 @@ export function resultColumns(
     listed: season,
     fps: all.some((s) => Boolean(s.fps)),
     note: all.some((s) => Boolean(s.comment?.trim())),
-    actions: downloadable && (withFile || season),
+    actions: withFile || season,
   };
 }
 

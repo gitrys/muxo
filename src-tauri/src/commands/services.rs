@@ -349,6 +349,81 @@ pub(crate) async fn opensubtitles_search_season(
     .await
 }
 
+/// The optional OpenSubtitles account: where it is kept and its name, never the password (D187).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn opensubtitles_login_status(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+) -> Result<OpenSubtitlesLogin, AppError> {
+    Ok(opensubtitles.login_status())
+}
+
+/// Logs in with OpenSubtitles and keeps name and password (keyring, else this session); with an
+/// account OpenSubtitles allows more downloads a day.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_opensubtitles_login(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+    username: String,
+    password: String,
+) -> Result<OpenSubtitlesLogin, AppError> {
+    let client = Arc::clone(&opensubtitles);
+    run_blocking("Logging in to OpenSubtitles", move || {
+        client.set_login(&username, &password)
+    })
+    .await
+}
+
+/// Forgets the OpenSubtitles account; downloads go without one again.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn remove_opensubtitles_login(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+) -> Result<OpenSubtitlesLogin, AppError> {
+    opensubtitles.remove_login()
+}
+
+/// The day's OpenSubtitles downloads: from the account, else as the last download said; `None`
+/// before any (D187).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn opensubtitles_account(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+) -> Result<Option<OpenSubtitlesQuota>, AppError> {
+    let client = Arc::clone(&opensubtitles);
+    run_blocking("Reading the OpenSubtitles downloads", move || {
+        client.account()
+    })
+    .await
+}
+
+/// Downloads the OpenSubtitles result `url` (or takes it from the last hour) into the store of
+/// downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
+/// it (D187). Counts as one download of the day.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn opensubtitles_download(
+    library: State<'_, SharedLibrary>,
+    subdl: State<'_, SharedSubdl>,
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+    url: String,
+    path: Option<String>,
+) -> Result<Downloaded, AppError> {
+    if let Some(path) = &path
+        && !library::lock(&library).contains(path)
+    {
+        return Err(AppError::InvalidState(format!(
+            "{path} is not in the file list."
+        )));
+    }
+    let (store, client) = (Arc::clone(&subdl), Arc::clone(&opensubtitles));
+    run_blocking("The OpenSubtitles download", move || {
+        let video = path.as_deref().map(Path::new);
+        store.download_with(&url, video, || client.fetch_file(&url))
+    })
+    .await
+}
+
 /// The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
 /// hash (D187).
 #[tauri::command]
