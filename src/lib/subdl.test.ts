@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { SubdlFile_Serialize, SubdlLanguageGroup_Serialize, SubdlSubtitle_Serialize } from "@/bindings";
+import type {
+  SubdlFile_Serialize,
+  SubdlLanguageGroup_Serialize,
+  SubdlResult_Serialize,
+  SubdlSubtitle_Serialize,
+} from "@/bindings";
 import {
   EMPTY_FORM,
   episodeLabel,
@@ -10,6 +15,7 @@ import {
   languageCode,
   missingLabel,
   missingTitle,
+  mergeResults,
   parseSearchText,
   queryOf,
   actionsBlocked,
@@ -49,12 +55,19 @@ describe("results table (D73)", () => {
       fps: false,
       note: false,
       actions: false,
+      source: false,
     });
     const columns = resultColumns(
       [group([subtitle({ season: 1, episode: 2 })]), group([subtitle({ fps: "23.976", comment: "Synced" })])],
       true,
     );
-    expect(columns).toEqual({ fit: true, episode: true, listed: false, fps: true, note: true, actions: true });
+    expect(columns).toEqual({ fit: true, episode: true, listed: false, fps: true, note: true, actions: true, source: false });
+  });
+
+  it("shows the service of each result only in a list from both (D190)", () => {
+    const os = subtitle({ url: "opensubtitles:7", source: "openSubtitles" });
+    expect(resultColumns([group([subtitle(), os])], true).source).toBe(true);
+    expect(resultColumns([group([os])], true).source).toBe(false);
   });
 
   it("takes a blank note for no note", () => {
@@ -138,6 +151,69 @@ describe("OpenSubtitles results (D187)", () => {
     expect(openSubtitlesDownloads({ ...quota, allowed: null })).toEqual({ today: 0, limit: 17, remaining: 17 });
     expect(openSubtitlesDownloads({ ...quota, remaining: null })).toBeNull();
     expect(openSubtitlesDownloads(null)).toBeNull();
+  });
+});
+
+describe("one list from both services (D190)", () => {
+  const lang = (code: string, name: string, subtitles: SubdlSubtitle_Serialize[]): SubdlLanguageGroup_Serialize => ({
+    code,
+    name,
+    subtitles,
+  });
+  const answer = (over: Partial<SubdlResult_Serialize>): SubdlResult_Serialize => ({
+    source: "subdl",
+    titles: [],
+    groups: [],
+    count: 0,
+    totalPages: 1,
+    pagesLoaded: 1,
+    partial: null,
+    cachedAtMs: null,
+    note: null,
+    requestsUsed: 0,
+    account: null,
+    ...over,
+  });
+
+  it("puts each language together in the chosen order, results that fit first", () => {
+    const subdlEn = subtitle({ url: "/s/en.zip" });
+    const subdlFr = subtitle({ url: "/s/fr.zip", language: "FR" });
+    const osEn = subtitle({ url: "opensubtitles:1", source: "openSubtitles", fits: true });
+    const osPt = subtitle({ url: "opensubtitles:2", source: "openSubtitles", language: "PT-BR" });
+    const merged = mergeResults(
+      [
+        answer({ groups: [lang("EN", "English", [subdlEn]), lang("FR", "French", [subdlFr])], count: 2, requestsUsed: 1 }),
+        answer({
+          source: "openSubtitles",
+          groups: [lang("PT-BR", "Portuguese (BR)", [osPt]), lang("EN", "English", [osEn])],
+          count: 2,
+          totalPages: 3,
+        }),
+      ],
+      ["en", "pt"],
+    );
+    expect(merged.groups.map((g) => g.code)).toEqual(["EN", "PT-BR", "FR"]);
+    expect(merged.groups[0].subtitles.map((s) => s.url)).toEqual(["opensubtitles:1", "/s/en.zip"]);
+    expect(merged.count).toBe(4);
+    expect(merged.totalPages).toBe(4);
+    expect(merged.pagesLoaded).toBe(2);
+    expect(merged.requestsUsed).toBe(1);
+  });
+
+  it("names the service of a note and counts as cached only when both were", () => {
+    const merged = mergeResults(
+      [
+        answer({ note: "Searched by name", cachedAtMs: 2000 }),
+        answer({ source: "openSubtitles", partial: "Page 2 failed", cachedAtMs: null }),
+      ],
+      [],
+    );
+    expect(merged.note).toBe("SubDL: Searched by name");
+    expect(merged.partial).toBe("OpenSubtitles: Page 2 failed");
+    expect(merged.cachedAtMs).toBeNull();
+    expect(mergeResults([answer({ cachedAtMs: 2000 }), answer({ source: "openSubtitles", cachedAtMs: 1000 })], []).cachedAtMs).toBe(
+      1000,
+    );
   });
 });
 

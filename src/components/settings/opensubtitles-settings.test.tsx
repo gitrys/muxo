@@ -27,10 +27,10 @@ const ok = <T,>(data: T) => ({ status: "ok" as const, data });
 describe("OpenSubtitlesSettings (D187)", () => {
   beforeEach(() => {
     vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "none", note: null }));
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subdl", sendMoviehash: true }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subdl", sendMoviehash: true, combined: false, both: false }));
     vi.mocked(commands.opensubtitlesLoginStatus).mockResolvedValue(ok({ state: "none", username: null, note: null }));
     vi.mocked(commands.setOnlineSubtitlesSettings).mockImplementation((value) =>
-      Promise.resolve(ok({ source: value.source ?? "subdl", sendMoviehash: value.sendMoviehash ?? true })),
+      Promise.resolve(ok({ source: value.source ?? "subdl", sendMoviehash: value.sendMoviehash ?? true, combined: value.combined ?? false, both: value.both ?? false })),
     );
   });
 
@@ -66,8 +66,26 @@ describe("OpenSubtitlesSettings (D187)", () => {
     const hash = await screen.findByRole("switch", { name: "Send the video’s hash" });
     expect(hash.getAttribute("aria-checked")).toBe("true");
     await user.click(hash);
-    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ source: "subdl", sendMoviehash: false });
+    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ source: "subdl", sendMoviehash: false, combined: false, both: false });
     await waitFor(() => expect(hash.getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("offers both services in one list, and off also leaves the list from both (D190)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(
+      ok({ source: "openSubtitles", sendMoviehash: true, combined: true, both: true }),
+    );
+    render(<OpenSubtitlesSettings />);
+    const both = await screen.findByRole("switch", { name: "Both services in one list" });
+    expect(both.getAttribute("aria-checked")).toBe("true");
+    await user.click(both);
+    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({
+      source: "openSubtitles",
+      sendMoviehash: true,
+      combined: false,
+      both: false,
+    });
+    await waitFor(() => expect(both.getAttribute("aria-checked")).toBe("false"));
   });
 
   it("logs in with an account only once there is a key, and logs out", async () => {

@@ -468,15 +468,36 @@ fn online_subtitles_start_on_subdl_with_the_hash_and_survive_a_restart() {
     assert_eq!(start.source, OnlineSource::Subdl);
     assert!(start.send_moviehash);
     assert!(Settings::in_memory().online_subtitles().send_moviehash);
+    assert!(!start.combined && !start.both);
     let chosen = OnlineSubtitles {
         source: OnlineSource::OpenSubtitles,
         send_moviehash: false,
+        combined: true,
+        both: true,
     };
     assert_eq!(settings.set_online_subtitles(chosen).unwrap(), chosen);
     drop(settings);
     assert_eq!(
         Settings::load(open(&dir.0)).unwrap().online_subtitles(),
         chosen
+    );
+}
+
+#[test]
+fn online_subtitles_saved_before_the_combined_list_read_with_it_off() {
+    use muxo_core::settings::OnlineSubtitles;
+    use muxo_core::subdl::OnlineSource;
+    // As D187 saved it: without `combined` and `both` (D190).
+    let before: OnlineSubtitles =
+        serde_json::from_str(r#"{"source":"openSubtitles","sendMoviehash":false}"#).unwrap();
+    assert_eq!(
+        before,
+        OnlineSubtitles {
+            source: OnlineSource::OpenSubtitles,
+            send_moviehash: false,
+            combined: false,
+            both: false,
+        }
     );
 }
 

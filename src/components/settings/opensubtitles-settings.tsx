@@ -24,6 +24,7 @@ export function OpenSubtitlesSettings() {
   const [typed, setTyped] = useState("");
   const status = service.status;
   const sendHash = setting.value?.sendMoviehash ?? null;
+  const combined = setting.value?.combined ?? null;
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -108,6 +109,24 @@ export function OpenSubtitlesSettings() {
               label="Send the video’s hash"
               disabled={setting.busy}
               onChange={(on) => void setting.change({ sendMoviehash: on })}
+            />
+          )}
+        </SettingRow>
+        <SettingRow
+          name="Both services in one list"
+          hint="The Online subtitles tab also offers “Both”: it searches SubDL and OpenSubtitles at once and shows one list, each result with its service. Such a search counts on the quotas of both."
+          disabled={setting.busy}
+          onReset={combined === true ? () => void setting.change({ combined: false, both: false }) : null}
+        >
+          {combined === null ? (
+            <span className="text-xs text-muted-foreground">Reading…</span>
+          ) : (
+            <Switch
+              checked={combined}
+              label="Both services in one list"
+              disabled={setting.busy}
+              // Off takes "Both" away from the tab too, so it shows the service chosen before.
+              onChange={(on) => void setting.change(on ? { combined: true } : { combined: false, both: false })}
             />
           )}
         </SettingRow>

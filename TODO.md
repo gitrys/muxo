@@ -79,11 +79,11 @@
 - [x] Online-Untertitel über SubDL (Issue #12, Inventar 7.9)
   - [x] Teil 1: Key, Suche, Cache, Tab „Online subtitles“ mit Treffern und Details (D71)
   - [x] Teil 2: Download, „Add to file“ / „Save only“, Auswahl im Archiv, Kontingent (D72)
-- [ ] Online-Untertitel über OpenSubtitles (Wunsch des Nutzers, D187)
+- [x] Online-Untertitel über OpenSubtitles (Wunsch des Nutzers, D187)
   - [x] Teil A: Key, Hash-Schalter, Suche, Cache, Umschalter SubDL / OpenSubtitles im Tab (D187)
   - [x] Teil B: optionaler Login, Download mit „Add to file“ / „Export…“, Kontingent (D188)
   - [x] Kontingentzeile vor dem ersten Download und bei Fehlern (D189)
-  - [ ] Teil C: Setting „beide Quellen in einer Liste“
+  - [x] Teil C: Setting „beide Quellen in einer Liste“ (D190)
 - [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - Gestrichen 2026-12-08 (Entscheidung des Nutzers): eigene mpv-Steuerleiste im Editor; mpvs eigene Leiste (Plan 20, D109-Nachtrag) bleibt

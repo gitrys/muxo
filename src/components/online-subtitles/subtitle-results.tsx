@@ -28,7 +28,7 @@ const ROW_SHOWN_IN_DETAILS =
 const HEAD =
   "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4 text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 
-/** Column tracks: [Fit] | Lang | Release | Flags | [Episode] | [FPS] | [Note] | Author | [Actions]. */
+/** Column tracks: [Fit] | Lang | Release | Flags | [Episode] | [FPS] | [Note] | [Source] | Author | [Actions]. */
 function gridTemplate(columns: ResultColumns): string {
   return [
     columns.fit ? "6.5rem" : null,
@@ -38,6 +38,7 @@ function gridTemplate(columns: ResultColumns): string {
     columns.episode ? "8rem" : null,
     columns.fps ? "4rem" : null,
     columns.note ? "minmax(0,0.6fr)" : null,
+    columns.source ? "6.5rem" : null,
     "8rem",
     columns.actions ? "8.5rem" : null,
   ]
@@ -251,6 +252,11 @@ function SubtitleRow({
           {subtitle.comment ?? ""}
         </span>
       )}
+      {columns.source && (
+        <span role="cell" className="truncate text-xs text-muted-foreground">
+          {sourceName(subtitle.source)}
+        </span>
+      )}
       <span role="cell" className="truncate text-xs text-muted-foreground" title={subtitle.author ?? undefined}>
         {subtitle.author ?? "—"}
       </span>
@@ -345,8 +351,8 @@ export function SubtitleResults({
   groupAction?: { blockedOf: (group: SubdlGroup) => string | null; onRun: (group: SubdlGroup) => void } | null;
 }) {
   const template = gridTemplate(columns);
-  // One search has one service (D187).
-  const service = sourceName(groups[0]?.subtitles[0]?.source ?? "subdl");
+  // One service, or both in one list (D190).
+  const service = columns.source ? "SubDL and OpenSubtitles" : sourceName(groups[0]?.subtitles[0]?.source ?? "subdl");
   return (
     <div role="table" aria-label={`${service} results`}>
       <div role="row" className={HEAD} style={{ gridTemplateColumns: template }}>
@@ -361,6 +367,7 @@ export function SubtitleResults({
         {columns.episode && <span role="columnheader">Episode</span>}
         {columns.fps && <span role="columnheader">FPS</span>}
         {columns.note && <span role="columnheader">Note</span>}
+        {columns.source && <span role="columnheader">Source</span>}
         <span role="columnheader">Author</span>
         {columns.actions && (
           <span role="columnheader" className="sr-only">

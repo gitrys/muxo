@@ -9,6 +9,7 @@ import type {
   SubdlFile_Serialize as SubdlFile,
   SubdlLanguageGroup_Serialize as SubdlGroup,
   SubdlQuery_Deserialize as SubdlQuery,
+  SubdlResult_Serialize as SubdlResult,
   SubdlSubtitle_Serialize as SubdlSubtitle,
   SubdlType,
 } from "@/bindings";
@@ -173,6 +174,68 @@ export function missingTitle(missing: readonly MissingLanguage[]): string {
 /** The service in texts (D187). */
 export function sourceName(source: OnlineSource): string {
   return source === "openSubtitles" ? "OpenSubtitles" : "SubDL";
+}
+
+/** What the tab searches: one service, or both in one list when the setting allows it (D190). */
+export type SearchView = OnlineSource | "both";
+
+/** "SubDL", "OpenSubtitles" or "SubDL and OpenSubtitles". */
+export function viewName(view: SearchView): string {
+  return view === "both" ? "SubDL and OpenSubtitles" : sourceName(view);
+}
+
+/** The services a view searches, in the order their results come in the list. */
+export function viewSources(view: SearchView): OnlineSource[] {
+  return view === "both" ? ["subdl", "openSubtitles"] : [view];
+}
+
+/**
+ * The answers of both services as one list (D190): languages in the order of `languages` (as the
+ * backend ranks them, `PT-BR` by `PT`), others in the order they came; in a language the results
+ * that fit first, otherwise SubDL's before OpenSubtitles'. Counts and pages add up; a note or a
+ * partial answer names its service; "from the cache" only when both came from it.
+ */
+export function mergeResults(results: readonly SubdlResult[], languages: readonly string[]): SubdlResult {
+  const rank = (code: string) => {
+    const primary = code.split("-")[0];
+    const at = languages.findIndex((l) => l.toUpperCase() === code.toUpperCase() || l.toUpperCase() === primary.toUpperCase());
+    return at === -1 ? languages.length : at;
+  };
+  const groups: SubdlGroup[] = [];
+  for (const result of results) {
+    for (const group of result.groups) {
+      const known = groups.find((g) => g.code === group.code);
+      if (known) known.subtitles = [...known.subtitles, ...group.subtitles];
+      else groups.push({ ...group, subtitles: [...group.subtitles] });
+    }
+  }
+  for (const group of groups) {
+    group.subtitles = [...group.subtitles.filter((s) => s.fits), ...group.subtitles.filter((s) => !s.fits)];
+  }
+  // Array.prototype.sort is stable: groups of one rank keep the order they came in.
+  groups.sort((a, b) => rank(a.code) - rank(b.code));
+  const named = (pick: (r: SubdlResult) => string | null) => {
+    const parts = results.flatMap((r) => {
+      const text = pick(r);
+      return text ? [`${sourceName(r.source)}: ${text}`] : [];
+    });
+    return parts.length > 0 ? parts.join(" · ") : null;
+  };
+  const cached = results.map((r) => r.cachedAtMs);
+  const subdl = results.find((r) => r.source === "subdl");
+  return {
+    source: results[0]?.source ?? "subdl",
+    titles: results.flatMap((r) => r.titles),
+    groups,
+    count: results.reduce((sum, r) => sum + r.count, 0),
+    totalPages: results.reduce((sum, r) => sum + r.totalPages, 0),
+    pagesLoaded: results.reduce((sum, r) => sum + r.pagesLoaded, 0),
+    partial: named((r) => r.partial),
+    cachedAtMs: cached.length > 0 && cached.every((at) => at !== null) ? Math.min(...cached) : null,
+    note: named((r) => r.note),
+    requestsUsed: results.reduce((sum, r) => sum + r.requestsUsed, 0),
+    account: subdl?.account ?? null,
+  };
 }
 
 /** Where a hint was found; `service`: who sent the result (a SubDL archive, an OpenSubtitles file). */
@@ -432,6 +495,8 @@ export interface ResultColumns {
   note: boolean;
   /** Row download buttons: only when the search was for a listed file or season. */
   actions: boolean;
+  /** The service of each result: only in a list from both (D190). */
+  source: boolean;
 }
 
 /**
@@ -442,6 +507,7 @@ export interface ResultColumns {
 export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean, season = false): ResultColumns {
   const all = groups.flatMap((g) => g.subtitles);
   return {
+    source: new Set(all.map((s) => s.source)).size > 1,
     fit: withFile || season,
     episode: season || all.some((s) => episodeLabel(s) !== null),
     listed: season,

@@ -74,11 +74,15 @@ const ONLINE_SUBTITLES: &str = "online_subtitles";
 
 /// The "Online subtitles" tab (D187): which service it searches, and whether the search for a
 /// listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
+/// `combined` (D190): the tab offers "Both", one list from both services; `both`: it is chosen.
+/// Values saved before D190 lack the two and read as off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OnlineSubtitles {
     pub source: OnlineSource,
     pub send_moviehash: bool,
+    pub combined: bool,
+    pub both: bool,
 }
 
 impl Default for OnlineSubtitles {
@@ -86,6 +90,8 @@ impl Default for OnlineSubtitles {
         OnlineSubtitles {
             source: OnlineSource::Subdl,
             send_moviehash: true,
+            combined: false,
+            both: false,
         }
     }
 }
