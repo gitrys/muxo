@@ -233,9 +233,9 @@ impl TrackFlag {
         TrackFlag::Enabled,
     ];
 
-    /// Whether a track of `kind` carries the flag, as the remux and Quick-Edit write it: forced
-    /// only subtitles, hearing impaired and commentary audio and subtitles, the others every
-    /// track.
+    /// Whether a track of `kind` carries the flag, as the track table shows it: forced only
+    /// subtitles, hearing impaired and commentary audio and subtitles, the others every track.
+    /// What the remux and Quick-Edit write is [`TrackFlag::written`].
     pub fn applies(self, kind: TrackKind) -> bool {
         match self {
             TrackFlag::Forced => kind == TrackKind::Subtitles,
@@ -251,6 +251,21 @@ impl TrackFlag {
         TrackFlag::ALL
             .into_iter()
             .filter(|flag| flag.applies(kind))
+            .collect()
+    }
+
+    /// Whether the remux and Quick-Edit write the flag for `track`: the flags of its kind, and a
+    /// flag set in the file that its kind does not carry, such as forced on an audio track, so the
+    /// proposal can switch it off (D182). Otherwise mkvmerge would copy it from the source.
+    pub fn written(self, track: &Track) -> bool {
+        self.applies(track.kind) || self.in_file(track)
+    }
+
+    /// The flags written for `track` ([`TrackFlag::written`]), in table order.
+    pub fn written_for(track: &Track) -> Vec<TrackFlag> {
+        TrackFlag::ALL
+            .into_iter()
+            .filter(|flag| flag.written(track))
             .collect()
     }
 
@@ -301,7 +316,7 @@ pub fn track_flags_by_kind() -> TrackFlagsByKind {
 }
 
 /// True if the proposal gives `track` another name, language or flag than the file has, among
-/// the flags its kind carries ([`TrackFlag::applies`]). Leaves out keep and position.
+/// the flags written for it ([`TrackFlag::written`]). Leaves out keep and position.
 pub fn writes_change(proposed: &TrackProposal, track: &Track) -> bool {
     let changes = values_changed(proposed, track);
     changes.language || changes.name || !changes.flags.is_empty()
@@ -415,7 +430,7 @@ fn values_changed(proposed: &TrackProposal, track: &Track) -> TrackChanges {
         moved: false,
         language: proposed.language.value != proposed.language.in_file,
         name: proposed.name.value != proposed.name.in_file,
-        flags: TrackFlag::of_kind(track.kind)
+        flags: TrackFlag::written_for(track)
             .into_iter()
             .filter(|flag| flag.proposed(proposed).value != flag.in_file(track))
             .collect(),
@@ -3583,6 +3598,32 @@ mod tests {
         let p = propose_edited(&tracks, &[(2, TrackChange::Name(Some(String::new())))]);
         assert!(get(&p, 2).changes.name);
         assert_eq!(get(&p, 2).name.value, None);
+    }
+
+    #[test]
+    fn forced_on_video_or_audio_in_the_file_is_a_change_that_is_written() {
+        // Blu-ray remuxes carry forced on the video and the main audio ("The Odyssey"). The
+        // rules switch it off; the remux and Quick-Edit must write that, or mkvmerge copies it.
+        let mut forced_video = video();
+        forced_video.flags.forced = true;
+        let mut forced_audio = original_audio(1, "en");
+        forced_audio.flags.forced = true;
+        let tracks = [forced_video, forced_audio, sub(2, "en", "English")];
+        let p = propose_default(&tracks);
+        for (id, track) in [(0, &tracks[0]), (1, &tracks[1])] {
+            let proposed = get(&p, id);
+            assert!(!proposed.forced.value, "track {id}");
+            assert!(TrackFlag::Forced.written(track), "track {id}");
+            assert!(
+                proposed.changes.flags.contains(&TrackFlag::Forced),
+                "track {id}"
+            );
+            assert!(writes_change(proposed, track), "track {id}");
+        }
+        // Without forced in the file nothing is written for it on audio: the table's flags stay.
+        let plain = original_audio(1, "en");
+        assert!(!TrackFlag::Forced.written(&plain));
+        assert!(!TrackFlag::written_for(&plain).contains(&TrackFlag::Forced));
     }
 
     #[test]

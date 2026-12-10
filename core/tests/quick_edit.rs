@@ -18,7 +18,7 @@ use muxo_core::jobs::{JobContext, JobKind, JobManager, JobState, JobsSnapshot};
 use muxo_core::language::{self, LanguageTag};
 use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::mkvmerge::{self, Track, TrackKind};
-use muxo_core::proposal::{self, Proposal, QuickEditBlocker};
+use muxo_core::proposal::{self, Proposal, QuickEditBlocker, TrackFlag};
 use muxo_core::quick_edit::{self, QuickEditKind};
 use muxo_core::remux;
 use muxo_core::rules::RuleSet;
@@ -146,6 +146,56 @@ fn quick_edit_writes_the_proposal_into_the_file() {
 
     // Read again, the file has what the proposal said: nothing left to write.
     let again = propose(&after, &some_changes(&after));
+    assert_eq!(again.quick_edit.blocker, Some(QuickEditBlocker::Nothing));
+}
+
+#[test]
+fn quick_edit_switches_off_forced_on_video_and_audio() {
+    // Blu-ray remuxes carry forced on the video and the main audio (D182). mkvpropedit sets it
+    // on a copy; the proposal switches it off and Quick-Edit must write that.
+    let dir = TempDir::new("quick-edit-forced");
+    let file = copy_of(&dir.0, "movies/test-de-movie.mkv");
+    let mkvmerge = mkvmerge_path();
+    let mkvpropedit = mkvpropedit_path();
+    let status = std::process::Command::new(&mkvpropedit)
+        .arg(&file)
+        .args(["--edit", "track:v1", "--set", "flag-forced=1"])
+        .args(["--edit", "track:a1", "--set", "flag-forced=1"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "mkvpropedit sets forced");
+    let tracks = mkvmerge::identify(&mkvmerge, &file).unwrap();
+    let forced: Vec<u32> = tracks
+        .iter()
+        .filter(|t| t.flags.forced && t.kind != TrackKind::Subtitles)
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(forced.len(), 2, "video and audio carry forced: {tracks:?}");
+    let mut edits = FileEdits::default();
+    for id in &forced {
+        edits.change(&tracks, *id, TrackChange::Forced(Some(false)));
+    }
+    let proposal = propose(&tracks, &edits);
+    assert_eq!(proposal.quick_edit.blocker, None);
+    for id in &forced {
+        let p = proposal.tracks.iter().find(|p| p.id == *id).unwrap();
+        assert!(
+            p.changes.flags.contains(&TrackFlag::Forced),
+            "track {id}: {:?}",
+            p.changes
+        );
+    }
+
+    let warnings =
+        quick_edit::edit_in_place(&mkvpropedit, &mkvmerge, &file, &tracks, &proposal).unwrap();
+    assert_eq!(warnings, None);
+    let after = mkvmerge::identify(&mkvmerge, &file).unwrap();
+    for id in &forced {
+        let out = after.iter().find(|t| t.id == *id).unwrap();
+        assert!(!out.flags.forced, "track {id} is still forced");
+    }
+    // Read again, nothing is left to write.
+    let again = propose(&after, &FileEdits::default());
     assert_eq!(again.quick_edit.blocker, Some(QuickEditBlocker::Nothing));
 }
 

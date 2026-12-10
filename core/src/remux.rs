@@ -119,7 +119,7 @@ fn track_options(args: &mut Vec<OsString>, proposed: &TrackProposal, track: &Tra
         "--track-name",
         proposed.name.value.clone().unwrap_or_default(),
     );
-    // The flags its kind carries (D89), in the order mkvmerge has always been given them.
+    // The flags written for it (D89, D182), in the order mkvmerge has always been given them.
     for (flag, name) in [
         (TrackFlag::Default, "--default-track-flag"),
         (TrackFlag::Enabled, "--track-enabled-flag"),
@@ -128,7 +128,7 @@ fn track_options(args: &mut Vec<OsString>, proposed: &TrackProposal, track: &Tra
         (TrackFlag::HearingImpaired, "--hearing-impaired-flag"),
         (TrackFlag::Commentary, "--commentary-flag"),
     ] {
-        if flag.applies(track.kind) {
+        if flag.written(track) {
             let value = if flag.proposed(proposed).value {
                 "1"
             } else {
@@ -479,7 +479,7 @@ pub fn differences(tracks: &[Track], proposal: &Proposal, written: &[Track]) -> 
                 name_text(actual_name)
             ));
         }
-        for flag in TrackFlag::of_kind(out.kind) {
+        for flag in TrackFlag::written_for(out) {
             let planned = flag.proposed(proposed).value;
             if planned != flag.in_file(out) {
                 found.push(format!(

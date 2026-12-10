@@ -95,7 +95,7 @@ pub fn arguments(
             (None, Some(_)) => set("language", "und".to_owned()),
             (None, None) => {}
         }
-        // The flags its kind carries (D89), in the order mkvpropedit has always been given them.
+        // The flags written for it (D89, D182), in the order mkvpropedit has always been given them.
         for (flag, property) in [
             (TrackFlag::Default, "flag-default"),
             (TrackFlag::Enabled, "flag-enabled"),
@@ -104,7 +104,7 @@ pub fn arguments(
             (TrackFlag::HearingImpaired, "flag-hearing-impaired"),
             (TrackFlag::Commentary, "flag-commentary"),
         ] {
-            if flag.applies(track.kind) {
+            if flag.written(track) {
                 let value = if flag.proposed(proposed).value {
                     "1"
                 } else {

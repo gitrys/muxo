@@ -14,7 +14,7 @@ use muxo_core::mkvmerge::{self, Track, TrackKind};
 use muxo_core::proposal::{self, Proposal};
 use muxo_core::remux::{self, RemuxRequest};
 use muxo_core::rules::RuleSet;
-use muxo_core::{AppError, platform};
+use muxo_core::{AppError, platform, tools};
 
 struct TempDir(PathBuf);
 
@@ -101,9 +101,8 @@ fn assert_matches(output: &[Track], tracks: &[Track], proposal: &Proposal, file:
         assert_eq!(out.flags.default, p.default.value, "{at}: default");
         assert_eq!(out.flags.enabled, p.enabled.value, "{at}: enabled");
         assert_eq!(out.flags.original, p.original.value, "{at}: original");
-        if out.kind == TrackKind::Subtitles {
-            assert_eq!(out.flags.forced, p.forced.value, "{at}: forced");
-        }
+        // Every kind: forced set on audio or video in the source is switched off (D182).
+        assert_eq!(out.flags.forced, p.forced.value, "{at}: forced");
         if matches!(out.kind, TrackKind::Audio | TrackKind::Subtitles) {
             assert_eq!(
                 out.flags.hearing_impaired, p.hearing_impaired.value,
@@ -184,6 +183,67 @@ fn the_check_names_what_the_file_does_not_have() {
             output.len()
         )]
     );
+}
+
+/// A copy of `relative` in `dir` with forced set on the first video and the first audio track,
+/// as Blu-ray remuxes have it ("The Odyssey").
+fn with_forced_video_and_audio(dir: &Path, relative: &str) -> PathBuf {
+    let file = dir.join("Forced.mkv");
+    fs::copy(fixture(relative), &file).unwrap();
+    let mkvpropedit =
+        platform::find_tool(&tools::MKVPROPEDIT, &[repo_root()]).unwrap_or_else(|e| {
+            panic!("{e} These tests need MKVToolNix, see tests/fixtures/README.md.")
+        });
+    let status = std::process::Command::new(mkvpropedit)
+        .arg(&file)
+        .args(["--edit", "track:v1", "--set", "flag-forced=1"])
+        .args(["--edit", "track:a1", "--set", "flag-forced=1"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "mkvpropedit sets forced");
+    file
+}
+
+#[test]
+fn forced_on_video_or_audio_in_the_source_is_switched_off() {
+    let dir = TempDir::new("remux-forced");
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let mkvmerge = mkvmerge_path();
+    let source = with_forced_video_and_audio(&dir.0, "movies/test-de-movie.mkv");
+    let tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+    let forced: Vec<u32> = tracks
+        .iter()
+        .filter(|t| t.flags.forced && t.kind != TrackKind::Subtitles)
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(forced.len(), 2, "video and audio carry forced: {tracks:?}");
+    let proposal = propose(&source, &tracks, &FileEdits::default());
+    for id in &forced {
+        let p = proposal.tracks.iter().find(|p| p.id == *id).unwrap();
+        assert!(p.keep && !p.forced.value, "track {id}: {p:?}");
+    }
+
+    // The check after the remux (in `remux`) finds no difference, and the file has it off.
+    let written = remux(&source, &tracks, &proposal, &out);
+    let output = mkvmerge::identify(&mkvmerge, &written).unwrap();
+    assert_matches(&output, &tracks, &proposal, "Forced.mkv");
+    let left: Vec<_> = output
+        .iter()
+        .filter(|t| t.flags.forced && t.kind != TrackKind::Subtitles)
+        .collect();
+    assert!(left.is_empty(), "forced stays on: {left:?}");
+
+    // Had it stayed on, the check would say so.
+    let mut stale = output.clone();
+    let video = stale
+        .iter_mut()
+        .find(|t| t.kind == TrackKind::Video)
+        .unwrap();
+    video.flags.forced = true;
+    let found = remux::differences(&tracks, &proposal, &stale);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("should be off"), "{found:?}");
 }
 
 #[test]
