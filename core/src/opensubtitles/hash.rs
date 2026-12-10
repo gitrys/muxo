@@ -20,10 +20,9 @@ pub fn moviehash(path: &Path) -> io::Result<Option<String>> {
         file.seek(SeekFrom::Start(from))?;
         let mut buffer = vec![0u8; 64 * 1024];
         file.read_exact(&mut buffer)?;
-        for word in buffer.chunks_exact(8) {
-            let mut bytes = [0u8; 8];
-            bytes.copy_from_slice(word);
-            hash = hash.wrapping_add(u64::from_le_bytes(bytes));
+        let (words, _) = buffer.as_chunks::<8>();
+        for word in words {
+            hash = hash.wrapping_add(u64::from_le_bytes(*word));
         }
         Ok(())
     };
