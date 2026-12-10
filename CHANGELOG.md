@@ -7,6 +7,48 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.8.0] – 2026-12-10
+
+### Added
+
+- **Muxo says when a new version is out:** at start, at most once a day, Muxo asks GitHub for the
+  newest release and shows "Muxo X is available." with a link to the release page. Settings ›
+  About shows the state and has "Check now"; the check can be switched off there.
+- **Confirm an uncertain TMDB match:** when the match is already right, "Confirm TMDB match" in the
+  file list's menu or the "Confirm" button in the details removes the warning and "Needs review"
+  for good. "Look up again" undoes it.
+- **Best only per audio slot:** a new box on each audio slot keeps only the best copy of the same
+  sound, for example drops AC-3 5.1 next to DTS-HD MA 5.1. The order of the audio formats is a list
+  under Settings › Rules › Duplicates and dubs that you sort yourself.
+- **Atmos and DTS:X are recognised** in E-AC-3 and DTS tracks and named so, also in track names.
+- **Region in track names only when needed:** "English (US)" becomes "English" unless the file has
+  English in another region too. Settings › Track names › Language in names can switch this off or
+  keep the region for chosen languages.
+- **Play a subtitle with the audio in its language:** Play on a subtitle in Main picks the audio
+  track a sync of that subtitle would take, not the file's default audio.
+
+### Changed
+
+- **Tracks are no longer switched off by rule, only kept or removed.** Players such as Jellyfin,
+  Kodi and mpv show switched-off tracks all the same, so "Disable" worked like "Keep". Rules that
+  used it now remove those tracks; a switched-off slot takes no tracks. Files remuxed with Disable
+  propose removing those tracks after a new analysis.
+- **An enabled slot switches its tracks on** when the file had them off.
+- **Audio sync is laid out anew:** the measurement on the left, the settings on the right, with
+  two lines to drag. The look of the waveforms is behind a "View" button, so one row of controls
+  stays under the waves.
+- **Title keywords** in the rules are explained as whole phrases.
+
+### Fixed
+
+- **Forced on video and audio** is now switched off in the file as proposed; before, the remux
+  copied it from the source.
+- **MP4 subtitles** that mkvmerge writes as SRT no longer count as "differs from the plan" in the
+  check after the remux.
+- **The details stay still** when switching back to Main.
+- **Long names cut in the middle** keep the space at the cut ("English EAC3 Atmos 5.1").
+- **Dependencies** updated where a version was yanked (serde, ecdsa).
+
 ## [0.7.0] – 2026-12-08
 
 ### Added
@@ -302,7 +344,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/gitrys/muxo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gitrys/muxo/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gitrys/muxo/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gitrys/muxo/compare/v0.4.0...v0.5.0
