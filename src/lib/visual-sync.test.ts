@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { CueRow } from "@/bindings";
 import { srtTime } from "./manual-sync";
-import { defaultLine, findCues, lineOf, moveTo, pickLine, pointsOf, positionOf, setHere, startVisual } from "./visual-sync";
+import {
+  defaultLine,
+  findCues,
+  lineOf,
+  moveTo,
+  pickLine,
+  pointsOf,
+  positionOf,
+  setHere,
+  setPos,
+  startVisual,
+  steppedPos,
+} from "./visual-sync";
 
 const FIFTH = { fromStart: 5, fromEnd: 5 };
 
@@ -73,5 +85,23 @@ describe("findCues", () => {
     const many = Array.from({ length: 1214 }, (_, i) => cue(i + 1, 46_250 + i * 5000, i % 2 === 0 ? "yes" : "no"));
     expect(findCues(many, "", 200).map((c) => c.index)).toContain(1210);
     expect(findCues(many, "yes", 200).length).toBe(200);
+  });
+});
+
+// D186: the steps came from mpv's frames (+1 s showed +1.002, ten −0.1 s made −0.849).
+describe("steppedPos and setPos", () => {
+  it("adds steps exactly, never below 0", () => {
+    let pos = 50_382;
+    for (let i = 0; i < 10; i++) pos = steppedPos(pos, -100);
+    expect(pos).toBe(49_382);
+    expect(steppedPos(50_382, 1000)).toBe(51_382);
+    expect(steppedPos(40, -100)).toBe(0);
+  });
+
+  it("sets the scene's time while mpv shows its frame, else mpv's place", () => {
+    expect(setPos(50_382, 50_384)).toBe(50_382);
+    expect(setPos(50_382, 50_342)).toBe(50_382);
+    expect(setPos(50_382, 52_000)).toBe(52_000);
+    expect(setPos(null, 52_000)).toBe(52_000);
   });
 });

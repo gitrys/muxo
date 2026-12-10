@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import { CircleAlert, RotateCcw, Tv } from "lucide-react";
+import { CircleAlert, Pause, Play, RotateCcw, Tv } from "lucide-react";
 import { commands, type CueRow, type ManualSyncMode, type VisualLines_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { cueCache, useCues } from "@/hooks/use-cues";
@@ -137,9 +137,10 @@ export function ManualSyncPanel({
 
 /**
  * "Shift" (D104): every line earlier or later by the same time. mpv shows a preview of it live;
- * "Apply shift" writes Muxo's copy.
+ * "Apply shift" writes Muxo's copy. Play/Pause (D186) checks it: the first Play is "Show in mpv",
+ * later ones go on where mpv stands; Pause stops it there.
  */
-function ShiftMode({
+export function ShiftMode({
   row,
   audio,
   blocked,
@@ -152,6 +153,9 @@ function ShiftMode({
   // The field's text while it is typed in; null shows the shift.
   const [typed, setTyped] = useState<string | null>(null);
   const [mpvShowing, setMpvShowing] = useState(false);
+  // What Play/Pause last told mpv; pausing in mpv itself is not seen (a Pause there only stops).
+  const [playing, setPlaying] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [mpvNote, setMpvNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
@@ -165,6 +169,7 @@ function ShiftMode({
         .then((shown) => {
           if (!shown) {
             setMpvShowing(false);
+            setPlaying(false);
             setMpvNote("mpv shows something else or was closed; “Show in mpv” opens the preview again.");
           }
         })
@@ -209,8 +214,47 @@ function ShiftMode({
         }),
       "mpv could not be started",
     )
-      .then(() => setMpvShowing(true))
+      .then(() => {
+        setMpvShowing(true);
+        setPlaying(true);
+      })
       .catch((e: unknown) => setError(messageOf(e)));
+  }
+
+  /** Play goes on where mpv stands (the preview not shown yet: "Show in mpv"); Pause stops there. */
+  function playOrPause() {
+    if (!mpvShowing) {
+      showInMpv();
+      return;
+    }
+    const paused = playing;
+    setBusy(true);
+    setError(null);
+    setMpvNote(null);
+    void (async () => {
+      const now = await unwrap(() => commands.mpvPosition(), "mpv could not be asked");
+      if (now === null) {
+        setMpvShowing(false);
+        setPlaying(false);
+        setMpvNote("mpv was closed; “Play” opens the preview again.");
+        return;
+      }
+      await unwrap(
+        () =>
+          commands.mpvShowAt({
+            path,
+            trackId,
+            audioTrackId: audio,
+            atMs: now,
+            paused,
+            retime: { kind: "shift", ms: offset },
+          }),
+        "mpv could not be started",
+      );
+      setPlaying(!paused);
+    })()
+      .catch((e: unknown) => setError(messageOf(e)))
+      .finally(() => setBusy(false));
   }
 
   function apply() {
@@ -303,6 +347,24 @@ function ShiftMode({
         <p className="min-w-0 flex-1 text-sm font-medium">
           {offset === 0 ? "Nothing to apply yet" : `Shift all ${cues?.length ?? "…"} lines by ${shiftText(offset)}`}
         </p>
+        {playBlocked === null && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={blocked !== null || cues === null || cues.length === 0 || busy}
+            title={
+              playing
+                ? "Pauses mpv where it stands"
+                : mpvShowing
+                  ? "Plays on from where mpv stands, with the lines shifted"
+                  : "Plays from shortly before a line in the middle, with the lines shifted"
+            }
+            onClick={playOrPause}
+          >
+            {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+            {playing ? "Pause" : "Play"}
+          </Button>
+        )}
         {playBlocked === null ? (
           <Button
             variant="outline"

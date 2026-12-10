@@ -23,6 +23,9 @@ import {
   pointsOf,
   positionOf,
   setHere,
+  setPos,
+  steppedPos,
+  FRAME_SLACK_MS,
   startVisual,
   type SceneKey,
   type VisualSync,
@@ -53,7 +56,8 @@ const SCENES: { key: SceneKey; title: string; letter: string }[] = [
 /**
  * "Visual sync" (D105): two lines put where they are spoken, the rest follows the line through
  * them (a shift and, for another frame rate, a stretch). mpv shows the video, standing still on
- * the scene; "Set A here" takes where mpv stands. The scenes live in the tab (`visual`), so the cue
+ * the scene; "Set A here" takes where mpv stands (the scene's own time when mpv only shows its
+ * frame, D186). The scenes live in the tab (`visual`), so the cue
  * list can pick their lines too.
  */
 export function VisualSyncMode({
@@ -204,12 +208,20 @@ export function VisualSyncMode({
 
   const nudge = (which: SceneKey, step: MpvStep) =>
     run(async () => {
-      // A step works on what mpv shows: another scene is shown first.
-      if (visual.active !== which) {
-        const pos = positionOf(visual, which, list, lines);
-        if (pos === null) return;
-        await show(pos, true);
+      const pos = positionOf(visual, which, list, lines);
+      if (pos === null) return;
+      // ±1 s and ±0.1 s are counted from the scene's time, not from mpv's frame, so they add up
+      // exactly (D186); mpv shows the frame there.
+      if (step.kind === "by") {
+        const next = steppedPos(pos, step.ms);
+        onVisual((v) => moveTo(v, which, next));
+        await show(next, true);
+        return;
       }
+      // A frame step works on what mpv shows: the scene is shown first unless mpv stands on it
+      // (it may stand elsewhere after a Pause, D186).
+      const at = visual.active === which ? await unwrap(() => commands.mpvPosition(), "mpv could not be asked") : null;
+      if (at === null || Math.abs(at - pos) > FRAME_SLACK_MS) await show(pos, true);
       const now = await unwrap(() => commands.mpvStep(step), "mpv could not step");
       if (now === null) setNote("mpv is not open; “Go to line” opens it.");
       else onVisual((v) => moveTo(v, which, now));
@@ -236,13 +248,13 @@ export function VisualSyncMode({
         await show(pos, true);
         return;
       }
-      // Paused: mpv stops where it stands and the scene takes that place, like a nudge does.
+      // Paused: mpv stops where it stands, but the scene keeps its time, so the next Play starts
+      // there again (D186). "Set A here" can still take mpv's place.
       const now = await unwrap(() => commands.mpvPosition(), "mpv could not be asked");
       if (now === null) {
         setNote("mpv is not open; “Go to line” opens it.");
         return;
       }
-      onVisual((v) => moveTo(v, which, now));
       await show(now, true);
     });
 
@@ -250,7 +262,8 @@ export function VisualSyncMode({
     run(async () => {
       const now = await unwrap(() => commands.mpvPosition(), "mpv could not be asked");
       if (now === null) setNote("mpv is not open; “Go to line” opens it.");
-      else onVisual((v) => setHere(v, which, now));
+      // mpv shows the frame at the scene's time: the scene's time counts, not the frame's (D186).
+      else onVisual((v) => setHere(v, which, setPos(positionOf(v, which, list, lines), now)));
     });
 
   const togglePreview = (on: boolean) => {
@@ -393,7 +406,7 @@ export function VisualSyncMode({
                     size="sm"
                     className="w-full"
                     disabled={isPlaying ? false : mpvDisabled}
-                    title={isPlaying ? "Stops here instead of going back" : mpvTitle}
+                    title={isPlaying ? "Stops here; the scene keeps its time, and Play starts there again" : mpvTitle}
                     onClick={() => (isPlaying ? stopPlay.current?.() : playAndBack(scene.key))}
                   >
                     {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}

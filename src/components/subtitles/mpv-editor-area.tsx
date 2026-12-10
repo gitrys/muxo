@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { commands } from "@/bindings";
 import { useBackendValue } from "@/hooks/use-backend-value";
+import { messageOf, unwrap } from "@/lib/backend";
 import { DIALOG, FLOATING, HIDDEN, placeOf } from "@/lib/mpv-area";
 
 /**
@@ -15,14 +16,17 @@ import { DIALOG, FLOATING, HIDDEN, placeOf } from "@/lib/mpv-area";
  * off, mpv is a window of its own. Not under Linux: nothing here. `active`: its tab is shown (the
  * tabs stay loaded, hidden, D108 addendum); hidden it measures nothing, and shown again it reads
  * the setting again. One tab shows at a time, so the two places never compete. `placeholder`:
- * what opens mpv there.
+ * what opens mpv there. `video`: the file the place is for; an mpv that shows another film here
+ * (paused there when its editor was left) is closed before the place shows (D186).
  */
 export function MpvEditorArea({
   active,
+  video,
   placeholder,
   onPlace,
 }: {
   active: boolean;
+  video: string;
   placeholder: string;
   /** Whether the place is shown now, told once Muxo's child window stands there (D146 addendum 2). */
   onPlace?: (shown: boolean) => void;
@@ -30,6 +34,8 @@ export function MpvEditorArea({
   const setting = useBackendValue(commands.mpvInEditor, "Show mpv inside Muxo");
   const on = setting.value?.on === true && setting.value.supported;
   const place = useRef<HTMLDivElement>(null);
+  // Closing the mpv of another film failed: said here; the place shows all the same.
+  const [closeError, setCloseError] = useState<string | null>(null);
 
   // Shown again: the setting may have changed in Settings › Tools meanwhile.
   const reload = useRef(setting.reload);
@@ -50,6 +56,7 @@ export function MpvEditorArea({
     let frame = 0;
     let sent = "";
     let shown = false;
+    let left = false;
     const check = () => {
       const box = element.getBoundingClientRect();
       const view = element.closest("[role='tabpanel']")?.getBoundingClientRect() ?? box;
@@ -68,15 +75,24 @@ export function MpvEditorArea({
       }
       frame = requestAnimationFrame(check);
     };
-    frame = requestAnimationFrame(check);
+    // Another film paused in mpv would show here as this one's: closed first, then the place shows.
+    setCloseError(null);
+    void unwrap(() => commands.mpvCloseOtherVideo(video), "mpv with the other film could not be closed")
+      .catch((e: unknown) => {
+        if (!left) setCloseError(messageOf(e));
+      })
+      .then(() => {
+        if (!left) frame = requestAnimationFrame(check);
+      });
     return () => {
+      left = true;
       cancelAnimationFrame(frame);
       frame = 0;
       // Left (another tab, the list, the Remove HI tab): hidden and paused, not closed.
       void commands.mpvPinArea(HIDDEN);
       if (shown) told.current?.(false);
     };
-  }, [on, active]);
+  }, [on, active, video]);
 
   if (setting.value === null) {
     if (setting.error !== null) return null;
@@ -105,6 +121,12 @@ export function MpvEditorArea({
         />
         Show mpv here
       </label>
+      {closeError !== null && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {closeError}
+        </p>
+      )}
       {setting.error !== null && (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
           <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />

@@ -849,6 +849,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::mpv::mpv_preview,
             commands::mpv::mpv_position,
             commands::mpv::mpv_pin_area,
+            commands::mpv::mpv_close_other_video,
             commands::mpv::mpv_step,
             commands::files::rules,
             commands::files::set_rules,

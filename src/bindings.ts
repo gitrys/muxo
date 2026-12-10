@@ -393,6 +393,12 @@ export const commands = {
 	 */
 	mpvPinArea: (area: PinArea | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("mpv_pin_area", { area }, options)),
 	/**
+	 *  Closes the mpv Muxo controls if it draws into Muxo's window (D109) and shows another video than
+	 *  `path`: the editor of `path` is opened, and its place must not show the other film (D186). An
+	 *  mpv in a window of its own stays. Returns once mpv is gone, so the place shows after it.
+	 */
+	mpvCloseOtherVideo: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("mpv_close_other_video", { path }, options)),
+	/**
 	 *  Steps the mpv Muxo controls by a frame or a time (D104) and returns where it is then; `None`
 	 *  when it is closed.
 	 */
@@ -3603,7 +3609,10 @@ export type RemuxBatch_Deserialize = {
 	/**  Jobs of the batch that ended (succeeded, failed, cancelled). */
 	ended: number,
 	total: number,
-	/**  0.0 to 1.0: the ended jobs plus the share of the running one. */
+	/**
+	 *  0.0 to 1.0: the ended jobs plus the share of the running one, each weighed by the size of
+	 *  its file (see `remux_batch`).
+	 */
 	progress: number | null,
 	/**  The running job and what it does now. */
 	running?: number | null,
@@ -3619,7 +3628,10 @@ export type RemuxBatch_Serialize = {
 	/**  Jobs of the batch that ended (succeeded, failed, cancelled). */
 	ended: number,
 	total: number,
-	/**  0.0 to 1.0: the ended jobs plus the share of the running one. */
+	/**
+	 *  0.0 to 1.0: the ended jobs plus the share of the running one, each weighed by the size of
+	 *  its file (see `remux_batch`).
+	 */
 	progress: number | null,
 	/**  The running job and what it does now. */
 	running: number | null,

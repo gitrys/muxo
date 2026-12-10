@@ -284,6 +284,14 @@ pub struct Shown {
     pub embed: Option<isize>,
 }
 
+impl Shown {
+    /// Whether this mpv draws into Muxo's window (D109) and shows another video than `video`. The
+    /// editor of `video` closes it, so its picture is not taken for that of `video` (D186).
+    pub fn embedded_with_other_video(&self, video: &Path) -> bool {
+        self.embed.is_some() && !same_path(&self.video, video)
+    }
+}
+
 /// The channel of Muxo's controlled mpv: one per running Muxo.
 pub fn ipc_path(temp_dir: &Path) -> PathBuf {
     platform::mpv_ipc_path(&format!("muxo-mpv-{}", std::process::id()), temp_dir)
@@ -492,8 +500,9 @@ pub fn position(ipc: &Path) -> Result<Option<u32>, AppError> {
     })
 }
 
-/// Steps the mpv at `ipc` and returns where it is then; `None` when no mpv listens. A frame step
-/// takes a moment, so the position is read until it changed (at most half a second).
+/// Steps the mpv at `ipc` and returns where it is then; `None` when no mpv listens. A step takes
+/// a moment, so the position is read until it changed and then read the same twice in a row (at
+/// most half a second): the first changed reading can be one from the way there (D186).
 pub fn step(ipc: &Path, step: MpvStep) -> Result<Option<u32>, AppError> {
     let Some(before) = position(ipc)? else {
         return Ok(None);
@@ -511,11 +520,13 @@ pub fn step(ipc: &Path, step: MpvStep) -> Result<Option<u32>, AppError> {
         return Ok(None);
     }
     let deadline = Instant::now() + Duration::from_millis(500);
+    let mut last = Some(before);
     loop {
         let now = position(ipc)?;
-        if now != Some(before) || Instant::now() >= deadline {
+        if (now != Some(before) && now == last) || Instant::now() >= deadline {
             return Ok(now);
         }
+        last = now;
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -748,5 +759,31 @@ mod placement_tests {
             ]
         );
         assert_eq!(placed(args.clone(), MpvWindow::default()), args);
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    fn shown(video: &str, embed: Option<isize>) -> Shown {
+        Shown {
+            video: PathBuf::from(video),
+            track_id: 1000,
+            audio_id: None,
+            subtitle: None,
+            embed,
+        }
+    }
+
+    #[test]
+    fn only_an_embedded_mpv_with_another_video_is_closed_for_the_editor() {
+        // D186: film A paused in Muxo's window must not stand in the editor of film B.
+        let a = Path::new("muxo-test-film-a.mkv");
+        let b = Path::new("muxo-test-film-b.mkv");
+        assert!(shown("muxo-test-film-a.mkv", Some(4242)).embedded_with_other_video(b));
+        assert!(!shown("muxo-test-film-a.mkv", Some(4242)).embedded_with_other_video(a));
+        // A window of its own is plainly another window: it stays.
+        assert!(!shown("muxo-test-film-a.mkv", None).embedded_with_other_video(b));
     }
 }

@@ -262,6 +262,14 @@ impl CueMpv {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now);
     }
 
+    /// Forgets what mpv was started with: it was closed.
+    fn forget(&self) {
+        *self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// Where the preview of track `track_id` of `path` goes (D104).
     pub(crate) fn preview_of(&self, path: &str, track_id: u32) -> Result<PathBuf, AppError> {
         let dir = self.previews.as_ref().ok_or_else(|| {
@@ -353,6 +361,31 @@ pub(crate) async fn mpv_preview(
         }
     })
     .await
+}
+
+/// Closes the mpv Muxo controls if it draws into Muxo's window (D109) and shows another video than
+/// `path`: the editor of `path` is opened, and its place must not show the other film (D186). An
+/// mpv in a window of its own stays. Returns once mpv is gone, so the place shows after it.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn mpv_close_other_video(
+    cue_mpv: State<'_, CueMpv>,
+    path: String,
+) -> Result<(), AppError> {
+    if !cue_mpv
+        .shown()
+        .is_some_and(|s| s.embedded_with_other_video(Path::new(&path)))
+    {
+        return Ok(());
+    }
+    let ipc = cue_mpv.ipc.clone();
+    run_blocking("Closing mpv", move || {
+        preview::close(&ipc);
+        Ok(())
+    })
+    .await?;
+    cue_mpv.forget();
+    Ok(())
 }
 
 /// Where the mpv Muxo controls is, in ms (D104); `None` when it is closed.

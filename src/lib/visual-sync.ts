@@ -75,6 +75,27 @@ export function moveTo(visual: VisualSync, which: SceneKey, pos: number): Visual
   return { ...visual, [which]: { ...visual[which], pos }, active: which };
 }
 
+/**
+ * Where a step of `ms` (±1 s, ±0.1 s) puts a scene standing at `pos`: counted by Muxo, never below
+ * 0 (D186). mpv shows the frame there, but the scene keeps the time asked for, so steps add up
+ * exactly instead of drifting by mpv's frames.
+ */
+export function steppedPos(pos: number, ms: number): number {
+  return Math.max(0, pos + ms);
+}
+
+/** About one frame (24 fps and more): mpv standing this close to a scene stands on it. */
+export const FRAME_SLACK_MS = 50;
+
+/**
+ * Where "Set A here" sets a scene standing at `pos` while mpv stands at `mpv` (D186): the scene's
+ * own time when mpv only shows the frame there; mpv's when it stands elsewhere (moved or paused in
+ * mpv itself).
+ */
+export function setPos(pos: number | null, mpv: number): number {
+  return pos !== null && Math.abs(mpv - pos) <= FRAME_SLACK_MS ? pos : mpv;
+}
+
 /** "Set A here": the scene's line is spoken at `pos`. */
 export function setHere(visual: VisualSync, which: SceneKey, pos: number): VisualSync {
   return { ...visual, [which]: { ...visual[which], pos, set: pos }, active: which };

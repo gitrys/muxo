@@ -76,7 +76,10 @@ function deferred() {
 const sceneA = () => within(screen.getByRole("region", { name: "Scene A · start" }));
 const sliderA = () => sceneA().getByRole("slider", { name: "How long “Play and back” plays for scene A" });
 
-beforeEach(() => vi.mocked(commands.mpvShowAt).mockClear());
+beforeEach(() => {
+  vi.mocked(commands.mpvShowAt).mockClear();
+  vi.mocked(commands.mpvStep).mockClear();
+});
 
 describe("VisualSyncMode: “Play … and back” (D106 addendum)", () => {
   // b9b46c0: the slider dropped its value when let go and showed the old one until the save came.
@@ -107,20 +110,59 @@ describe("VisualSyncMode: “Play … and back” (D106 addendum)", () => {
   });
 
   // b9b46c0: while it played, every control was locked; Pause now stops it where mpv stands.
-  it("turns into Pause, which stops where mpv stands", async () => {
+  // D186: the scene keeps its time there, so Play/Pause/Play no longer drifts away.
+  it("turns into Pause, which stops mpv where it stands and keeps the scene's time", async () => {
     const user = userEvent.setup();
     render(<Visual start={{ a: 10_000, b: 500 }} save={() => Promise.resolve()} />);
 
-    await user.click(sceneA().getByRole("button", { name: "Play 10 s and back" }));
-    const pause = await sceneA().findByRole("button", { name: "Pause" });
-    expect(pause.hasAttribute("disabled")).toBe(false);
-    expect(pause.getAttribute("title")).toBe("Stops here instead of going back");
-    expect(sceneA().getByRole("button", { name: "Go to line" }).hasAttribute("disabled")).toBe(true);
+    await user.click(sceneA().getByRole("button", { name: "Go to line" }));
+    await user.click(sceneA().getByRole("button", { name: "+1 s" }));
+    for (let i = 0; i < 3; i++) {
+      await user.click(await sceneA().findByRole("button", { name: "Play 10 s and back" }));
+      expect(vi.mocked(commands.mpvShowAt).mock.lastCall?.[0]).toMatchObject({ atMs: 11_000, paused: false });
+      const pause = await sceneA().findByRole("button", { name: "Pause" });
+      expect(pause.hasAttribute("disabled")).toBe(false);
+      expect(pause.getAttribute("title")).toBe("Stops here; the scene keeps its time, and Play starts there again");
+      expect(sceneA().getByRole("button", { name: "Go to line" }).hasAttribute("disabled")).toBe(true);
+      await user.click(pause);
+      await sceneA().findByRole("button", { name: "Play 10 s and back" });
+      expect(vi.mocked(commands.mpvShowAt).mock.lastCall?.[0]).toMatchObject({ atMs: STANDS_AT, paused: true });
+    }
+    expect(sceneA().getByText("00:00:11,000")).toBeTruthy();
+    expect(sceneA().getByText(/\+1\.000 s/)).toBeTruthy();
+  });
+});
 
-    await user.click(pause);
-    expect(await sceneA().findByText("00:01:01,234")).toBeTruthy();
-    expect(commands.mpvPosition).toHaveBeenCalled();
-    expect(vi.mocked(commands.mpvShowAt).mock.lastCall?.[0]).toMatchObject({ atMs: STANDS_AT, paused: true });
-    expect(sceneA().getByRole("button", { name: "Play 10 s and back" })).toBeTruthy();
+// D186: the steps took mpv's frame as the new time (+1 s showed +1.002, ten −0.1 s made −0.849).
+describe("VisualSyncMode: steps", () => {
+  it("adds ±1 s and ±0.1 s up exactly from the scene's time", async () => {
+    const user = userEvent.setup();
+    render(<Visual start={{ a: 500, b: 500 }} save={() => Promise.resolve()} />);
+
+    await user.click(sceneA().getByRole("button", { name: "Go to line" }));
+    await user.click(sceneA().getByRole("button", { name: "+1 s" }));
+    expect(await sceneA().findByText(/\+1\.000 s/)).toBeTruthy();
+    await user.click(sceneA().getByRole("button", { name: "Go to line" }));
+    for (let i = 0; i < 10; i++) await user.click(sceneA().getByRole("button", { name: "−0.1 s" }));
+    expect(await sceneA().findByText(/−1\.000 s/)).toBeTruthy();
+    expect(vi.mocked(commands.mpvShowAt).mock.lastCall?.[0]).toMatchObject({ atMs: 9_000, paused: true });
+    expect(commands.mpvStep).not.toHaveBeenCalled();
+  });
+
+  it("sets the scene's time while mpv shows its frame, and mpv's place when it stands elsewhere", async () => {
+    const user = userEvent.setup();
+    render(<Visual start={{ a: 500, b: 500 }} save={() => Promise.resolve()} />);
+
+    // mpv stands at 1:01.234, far from the line at 0:10: its place counts.
+    await user.click(sceneA().getByRole("button", { name: "Go to line" }));
+    await user.click(sceneA().getByRole("button", { name: "Set A here" }));
+    expect(await sceneA().findByText("Set 00:01:01,234")).toBeTruthy();
+
+    // Within a frame of the scene's time: the scene's time counts.
+    vi.mocked(commands.mpvPosition).mockResolvedValueOnce({ status: "ok", data: 9_002 });
+    await user.click(sceneA().getByRole("button", { name: "Go to line" }));
+    await user.click(sceneA().getByRole("button", { name: "−1 s" }));
+    await user.click(sceneA().getByRole("button", { name: "Set A here" }));
+    expect(await sceneA().findByText("Set 00:00:09,000")).toBeTruthy();
   });
 });

@@ -959,6 +959,7 @@ Last saved: ${row.savedTo}`}`}
               {/* mpv in the editor (D109), above the scenes: their line pickers open away from it. */}
               <MpvEditorArea
                 active={active}
+                video={cuesRow.path}
                 placeholder="mpv shows here once it is opened (“Show in mpv”, “Go to line”)."
               />
               {manualPanel}
