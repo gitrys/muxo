@@ -114,17 +114,6 @@ pub struct SubtitleCondition {
     pub kind: ConditionKind,
 }
 
-/// What a slot's met condition does to its tracks (D139).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum WhenMet {
-    /// They leave the file, as before D139.
-    #[default]
-    Remove,
-    /// They stay, switched off: Enabled and Default off.
-    Disable,
-}
-
 /// The default of a slot's `enabled`: on, as for rules stored before D139.
 fn on() -> bool {
     true
@@ -140,13 +129,10 @@ pub struct AudioSlot {
     /// All must hold for the slot to keep its tracks (D137); none: always.
     #[serde(default)]
     pub conditions: Vec<AudioCondition>,
-    /// Off: the slot keeps its tracks in their place but switched off, so never the default
-    /// slot (D139).
+    /// Off: the slot takes no tracks; they count as tracks no slot takes, and it is never the
+    /// default slot (D139, D183).
     #[serde(default = "on")]
     pub enabled: bool,
-    /// What a met condition does to the slot's tracks (D139).
-    #[serde(default)]
-    pub when_met: WhenMet,
     /// Of the slot's main audio tracks, a worse copy of the same sound goes (D181): same title
     /// apart from codec and channels, at most as many channels, a worse or equal format. Off in
     /// rules stored before.
@@ -166,13 +152,10 @@ pub struct SubtitleSlot {
     /// (D129) is the condition "no Full in the slot's language".
     #[serde(default)]
     pub conditions: Vec<SubtitleCondition>,
-    /// Off: the slot keeps its tracks in their place but switched off, so never the default
-    /// slot (D139).
+    /// Off: the slot takes no tracks; they count as tracks no slot takes, and it is never the
+    /// default slot (D139, D183).
     #[serde(default = "on")]
     pub enabled: bool,
-    /// What a met condition does to the slot's tracks (D139).
-    #[serde(default)]
-    pub when_met: WhenMet,
 }
 
 /// Which tracks to keep, in which order, for files of certain original languages.
@@ -216,14 +199,13 @@ pub struct ForcedByCues {
 }
 
 /// What happens to audio and subtitle tracks no slot of the profile takes (D138). Before, a switch
-/// `removeUnlisted` chose between `Remove` and `Keep` (`migrate_stored` turns it into this).
+/// `removeUnlisted` chose between `Remove` and `Keep`, and D138 to D183 there was `disable`
+/// (`migrate_stored` turns both into this).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Unlisted {
     /// They stay, after the tracks the slots take.
     Keep,
-    /// They stay there too, but switched off: Enabled and Default off, so players skip them.
-    Disable,
     /// They leave the file.
     Remove,
 }
@@ -293,15 +275,49 @@ impl SubtitleDuplicates {
     }
 }
 
-/// Turns stored rules into the current form (D45, D92, D137, D140). Rules already in the current
-/// form stay as they are.
+/// Turns stored rules into the current form (D45, D92, D137, D140, D183). Rules already in the
+/// current form stay as they are.
 pub fn migrate_stored(rules: &mut serde_json::Value) {
     migrate_format_priority(rules);
     migrate_codec_names(rules);
     migrate_only_without_full(rules);
     migrate_remove_unlisted(rules);
+    migrate_disable(rules);
     migrate_cues_off(rules);
     migrate_language_mappings(rules);
+}
+
+/// Muxo no longer switches tracks off by rule (D183): `unlisted: "disable"` becomes `"remove"`,
+/// and the slots' `whenMet` goes, so a met condition removes, as before D139. A slot switched off
+/// keeps its `enabled`; it now takes no tracks.
+fn migrate_disable(rules: &mut serde_json::Value) {
+    let Some(rules) = rules.as_object_mut() else {
+        return;
+    };
+    if rules.get("unlisted").and_then(serde_json::Value::as_str) == Some("disable") {
+        rules.insert("unlisted".to_owned(), serde_json::Value::from("remove"));
+    }
+    let Some(profiles) = rules
+        .get_mut("profiles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for profile in profiles {
+        for kind in ["audio", "subtitles"] {
+            let Some(slots) = profile
+                .get_mut(kind)
+                .and_then(serde_json::Value::as_array_mut)
+            else {
+                continue;
+            };
+            for slot in slots {
+                if let Some(slot) = slot.as_object_mut() {
+                    slot.remove("whenMet");
+                }
+            }
+        }
+    }
 }
 
 /// Turns the rows of "Same language" with one code each (`{from, to}`, first form of D158) into
@@ -1199,7 +1215,6 @@ fn audio(language: LanguageRef, default: bool) -> AudioSlot {
         default,
         conditions: Vec::new(),
         enabled: true,
-        when_met: WhenMet::Remove,
         best_only: false,
     }
 }
@@ -1221,7 +1236,6 @@ fn subtitle(language: LanguageRef, kind: SubtitleKind, default: bool) -> Subtitl
         default,
         conditions,
         enabled: true,
-        when_met: WhenMet::Remove,
     }
 }
 
@@ -1525,34 +1539,60 @@ mod tests {
     }
 
     #[test]
-    fn slots_are_on_and_remove_unless_stored_otherwise() {
+    fn slots_are_on_unless_stored_otherwise() {
         let stored = serde_json::json!({ "profiles": [{
             "name": "P", "originalLanguages": [],
             "audio": [{ "language": "original", "default": true }],
             "subtitles": [
                 { "language": "original", "kind": "full", "default": false },
-                { "language": "original", "kind": "sdh", "default": false,
-                  "enabled": false, "whenMet": "disable" },
+                { "language": "original", "kind": "sdh", "default": false, "enabled": false },
             ],
         }]});
         let rules: RuleSet = serde_json::from_value(stored).unwrap();
         let profile = &rules.profiles[0];
         assert!(profile.audio[0].enabled);
-        assert_eq!(profile.audio[0].when_met, WhenMet::Remove);
         assert!(profile.subtitles[0].enabled);
         assert!(!profile.subtitles[1].enabled);
-        assert_eq!(profile.subtitles[1].when_met, WhenMet::Disable);
         let json = serde_json::to_value(&profile.subtitles[1]).unwrap();
         assert_eq!(json["enabled"], false);
-        assert_eq!(json["whenMet"], "disable");
         assert!(RuleSet::default().profiles.iter().all(|p| {
-            p.audio
-                .iter()
-                .all(|s| s.enabled && s.when_met == WhenMet::Remove)
-                && p.subtitles
-                    .iter()
-                    .all(|s| s.enabled && s.when_met == WhenMet::Remove)
+            p.audio.iter().all(|s| s.enabled) && p.subtitles.iter().all(|s| s.enabled)
         }));
+    }
+
+    #[test]
+    fn rules_that_switched_tracks_off_now_remove_them() {
+        // Stored between D138/D139 and D183: Disable for tracks no slot takes, a met condition
+        // that disabled, a slot switched off.
+        let mut stored = serde_json::json!({
+            "unlisted": "disable",
+            "profiles": [{
+                "name": "P", "originalLanguages": [],
+                "audio": [{ "language": "original", "default": true, "whenMet": "disable",
+                            "conditions": [{ "language": { "code": "de" } }] }],
+                "subtitles": [
+                    { "language": "original", "kind": "sdh", "default": false,
+                      "enabled": false, "whenMet": "disable" },
+                ],
+            }],
+        });
+        migrate_stored(&mut stored);
+        assert!(!stored.to_string().contains("whenMet"), "{stored}");
+        let rules: RuleSet = serde_json::from_value(stored).unwrap();
+        assert_eq!(rules.unlisted, Unlisted::Remove);
+        let profile = &rules.profiles[0];
+        assert_eq!(profile.audio[0].conditions.len(), 1, "conditions stay");
+        assert!(
+            !profile.subtitles[0].enabled,
+            "a switched-off slot stays off"
+        );
+        // Keep stays keep.
+        let mut keep = serde_json::json!({ "unlisted": "keep" });
+        migrate_stored(&mut keep);
+        assert_eq!(
+            serde_json::from_value::<RuleSet>(keep).unwrap().unlisted,
+            Unlisted::Keep
+        );
     }
 
     #[test]
@@ -1589,8 +1629,8 @@ mod tests {
         );
         // Already the new form, or both: the choice stays.
         assert_eq!(
-            read(serde_json::json!({ "unlisted": "disable" })),
-            Unlisted::Disable
+            read(serde_json::json!({ "unlisted": "keep" })),
+            Unlisted::Keep
         );
         assert_eq!(
             read(serde_json::json!({ "removeUnlisted": true, "unlisted": "keep" })),
@@ -1607,8 +1647,8 @@ mod tests {
 
     #[test]
     fn missing_fields_take_the_defaults() {
-        let rules: RuleSet = serde_json::from_str(r#"{"unlisted":"disable"}"#).unwrap();
-        assert_eq!(rules.unlisted, Unlisted::Disable);
+        let rules: RuleSet = serde_json::from_str(r#"{"unlisted":"keep"}"#).unwrap();
+        assert_eq!(rules.unlisted, Unlisted::Keep);
         assert_eq!(rules.profiles, RuleSet::default().profiles);
         assert_eq!(rules.naming, RuleSet::default().naming);
     }

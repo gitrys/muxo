@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_slot_whose_condition_is_met_wants_nothing() {
-        use crate::rules::{ConditionKind, ConditionLanguage, SubtitleCondition, WhenMet};
+        use crate::rules::{ConditionKind, ConditionLanguage, SubtitleCondition};
         // English Full only without German Full or SDH (D137).
         let slot = SubtitleSlot {
             language: LanguageRef::Code(tag("en")),
@@ -363,7 +363,6 @@ mod tests {
                 kind: ConditionKind::FullOrSdh,
             }],
             enabled: true,
-            when_met: WhenMet::Remove,
         };
         assert!(condition_met(
             &slot,
@@ -423,9 +422,9 @@ mod tests {
 
     #[test]
     fn switched_off_slots_and_tracks_count_for_nothing() {
-        // English original; the English Full and SDH slots switched off (D139). The English
-        // subtitle stays in the file, switched off: it is not present, and since no English slot
-        // that plays wants a full subtitle, it is not missing either.
+        // English original; the English Full and SDH slots switched off (D139). They take no
+        // tracks, so the English subtitle goes (D183): it is not present, and since no English
+        // slot that is on wants a full subtitle, it is not missing either.
         let mut rules = RuleSet::default();
         rules.profiles[0].subtitles[3].enabled = false;
         rules.profiles[0].subtitles[6].enabled = false;
@@ -436,7 +435,7 @@ mod tests {
         ];
         let proposal = crate::proposal::propose(&tracks, &rules);
         let english = proposal.tracks.iter().find(|t| t.id == 2).unwrap();
-        assert!(english.keep && !english.enabled.value);
+        assert!(!english.keep);
 
         let kept = kept_subtitles(&proposal);
         assert_eq!(kept, [(tag("de"), SubtitleKind::Full)]);

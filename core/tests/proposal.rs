@@ -15,9 +15,7 @@ use muxo_core::language::LanguageTag;
 use muxo_core::mkvmerge::Track;
 use muxo_core::platform;
 use muxo_core::proposal::{self, Proposal, TrackProposal};
-use muxo_core::rules::{
-    AudioSlot, LanguageRef, Profile, RuleSet, SubtitleKind, SubtitleSlot, WhenMet,
-};
+use muxo_core::rules::{AudioSlot, LanguageRef, Profile, RuleSet, SubtitleKind, SubtitleSlot};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -207,7 +205,6 @@ fn profiles_tell_language_variants_apart() {
                 default: true,
                 conditions: Vec::new(),
                 enabled: true,
-                when_met: WhenMet::Remove,
                 best_only: false,
             }],
             subtitles: vec![
@@ -217,7 +214,6 @@ fn profiles_tell_language_variants_apart() {
                     default: false,
                     conditions: Vec::new(),
                     enabled: true,
-                    when_met: WhenMet::Remove,
                 },
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("de")),
@@ -225,7 +221,6 @@ fn profiles_tell_language_variants_apart() {
                     default: false,
                     conditions: Vec::new(),
                     enabled: true,
-                    when_met: WhenMet::Remove,
                 },
                 SubtitleSlot {
                     language: LanguageRef::Code(tag("zh-Hant")),
@@ -233,7 +228,6 @@ fn profiles_tell_language_variants_apart() {
                     default: false,
                     conditions: Vec::new(),
                     enabled: true,
-                    when_met: WhenMet::Remove,
                 },
             ],
         }],

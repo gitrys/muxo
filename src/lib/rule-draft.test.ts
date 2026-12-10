@@ -130,7 +130,7 @@ describe("profiles", () => {
     expect(newProfileName([profile("German original")])).toBe("New profile");
     expect(newProfileName([profile("new profile"), profile("New profile 2")])).toBe("New profile 3");
     expect(newProfile([]).audio).toEqual([
-      { language: "original", default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
+      { language: "original", default: true, conditions: [], enabled: true, bestOnly: false },
     ]);
   });
 
@@ -142,7 +142,7 @@ describe("profiles", () => {
   it("sees a change in any part of the rules", () => {
     const saved = rules([profile("Other")]);
     expect(isChanged(rules([profile("Other")]), saved)).toBe(false);
-    expect(isChanged({ ...saved, unlisted: "disable" }, saved)).toBe(true);
+    expect(isChanged({ ...saved, unlisted: "keep" }, saved)).toBe(true);
     expect(isChanged(rules([profile("Other", ["fr"])]), saved)).toBe(true);
   });
 });
@@ -171,12 +171,12 @@ describe("folded profiles", () => {
     const english: Profile_Serialize = {
       ...profile("English original", ["en"]),
       audio: [
-        { language: { code: "en" }, default: true, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
-        { language: "original", default: false, conditions: [], enabled: true, whenMet: "remove", bestOnly: false },
+        { language: { code: "en" }, default: true, conditions: [], enabled: true, bestOnly: false },
+        { language: "original", default: false, conditions: [], enabled: true, bestOnly: false },
       ],
       subtitles: [
-        { language: { code: "en" }, kind: "forced", default: true, conditions: [], enabled: true, whenMet: "remove" },
-        { language: { code: "de" }, kind: "full", default: false, conditions: [], enabled: true, whenMet: "remove" },
+        { language: { code: "en" }, kind: "forced", default: true, conditions: [], enabled: true },
+        { language: { code: "de" }, kind: "full", default: false, conditions: [], enabled: true },
       ],
     };
     expect(profileSummary(english)).toBe(
@@ -186,7 +186,7 @@ describe("folded profiles", () => {
   });
 
   it("marks switched-off slots in the summary (D139)", () => {
-    const slot = { conditions: [], enabled: true, whenMet: "remove" as const };
+    const slot = { conditions: [], enabled: true };
     const english: Profile_Serialize = {
       ...profile("English original", ["en"]),
       audio: [

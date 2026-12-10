@@ -1221,12 +1221,10 @@ export type AudioSlot_Deserialize = {
 	/**  All must hold for the slot to keep its tracks (D137); none: always. */
 	conditions?: AudioCondition[],
 	/**
-	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
-	 *  slot (D139).
+	 *  Off: the slot takes no tracks; they count as tracks no slot takes, and it is never the
+	 *  default slot (D139, D183).
 	 */
 	enabled?: boolean,
-	/**  What a met condition does to the slot's tracks (D139). */
-	whenMet?: WhenMet,
 	/**
 	 *  Of the slot's main audio tracks, a worse copy of the same sound goes (D181): same title
 	 *  apart from codec and channels, at most as many channels, a worse or equal format. Off in
@@ -1245,12 +1243,10 @@ export type AudioSlot_Serialize = {
 	/**  All must hold for the slot to keep its tracks (D137); none: always. */
 	conditions: AudioCondition[],
 	/**
-	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
-	 *  slot (D139).
+	 *  Off: the slot takes no tracks; they count as tracks no slot takes, and it is never the
+	 *  default slot (D139, D183).
 	 */
 	enabled: boolean,
-	/**  What a met condition does to the slot's tracks (D139). */
-	whenMet: WhenMet,
 	/**
 	 *  Of the slot's main audio tracks, a worse copy of the same sound goes (D181): same title
 	 *  apart from codec and channels, at most as many channels, a worse or equal format. Off in
@@ -4455,12 +4451,10 @@ export type SubtitleSlot_Deserialize = {
 	 */
 	conditions?: SubtitleCondition[],
 	/**
-	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
-	 *  slot (D139).
+	 *  Off: the slot takes no tracks; they count as tracks no slot takes, and it is never the
+	 *  default slot (D139, D183).
 	 */
 	enabled?: boolean,
-	/**  What a met condition does to the slot's tracks (D139). */
-	whenMet?: WhenMet,
 };
 
 export type SubtitleSlot_Serialize = {
@@ -4477,12 +4471,10 @@ export type SubtitleSlot_Serialize = {
 	 */
 	conditions: SubtitleCondition[],
 	/**
-	 *  Off: the slot keeps its tracks in their place but switched off, so never the default
-	 *  slot (D139).
+	 *  Off: the slot takes no tracks; they count as tracks no slot takes, and it is never the
+	 *  default slot (D139, D183).
 	 */
 	enabled: boolean,
-	/**  What a met condition does to the slot's tracks (D139). */
-	whenMet: WhenMet,
 };
 
 /**  The tags of a subtitle file name (`sidecar::read_name`), e.g. "Film.en.sdh.srt". */
@@ -5281,13 +5273,12 @@ export type TrashResult = {
 
 /**
  *  What happens to audio and subtitle tracks no slot of the profile takes (D138). Before, a switch
- *  `removeUnlisted` chose between `Remove` and `Keep` (`migrate_stored` turns it into this).
+ *  `removeUnlisted` chose between `Remove` and `Keep`, and D138 to D183 there was `disable`
+ *  (`migrate_stored` turns both into this).
  */
 export type Unlisted = 
 /**  They stay, after the tracks the slots take. */
 "keep" | 
-/**  They stay there too, but switched off: Enabled and Default off, so players skip them. */
-"disable" | 
 /**  They leave the file. */
 "remove";
 
@@ -5347,13 +5338,6 @@ export type WaveFill = "filled" | "outline";
 
 /**  How the waves of the Audio sync dock are drawn (D143 addendum): an envelope or the peaks. */
 export type WaveShape = "envelope" | "peaks";
-
-/**  What a slot's met condition does to its tracks (D139). */
-export type WhenMet = 
-/**  They leave the file, as before D139. */
-"remove" | 
-/**  They stay, switched off: Enabled and Default off. */
-"disable";
 
 /**
  *  What a file gets when TMDB gives no usable title: none found, uncertain, or not looked up in

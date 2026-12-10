@@ -2140,6 +2140,8 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 
 *2026-12-03*
 
+> **Abgelöst durch D183 (2026-12-10):** Disable ist ausgebaut; gespeichertes `disable` wird `remove`. Die Migration von `removeUnlisted` und Keep/Remove gelten weiter.
+
 - **Anlass:** Der Nutzer wollte statt des Schalters „Remove tracks no slot takes“ eine Wahl: Spuren ohne Slot entfernen oder in der Datei lassen, aber abschalten. Mockup im Chat (Keep · Disable · Remove mit Vorschau der Spurtabelle). Das ist das „sonst: behalten, aber aus“, das D137 auf einen eigenen Plan verschob.
 - **Entscheidung:**
   - **Regel:** `RuleSet.unlisted` (`Keep`, `Disable`, `Remove`) ersetzt `removeUnlisted`. Standard bleibt `Remove`. Gespeicherte Regeln werden beim Laden umgewandelt (`rules::migrate_stored`): an → `remove`, aus → `keep`; ein schon gespeichertes `unlisted` hat Vorrang. Geschrieben wird nur noch `unlisted`.
@@ -2156,6 +2158,8 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 ## D139 – Slots und erfüllte Bedingungen abschalten statt entfernen (Wunsch des Nutzers)
 
 *2026-12-03*
+
+> **Teils abgelöst durch D183 (2026-12-10):** `whenMet` ist ausgebaut, eine erfüllte Bedingung entfernt immer. Ein abgeschalteter Slot nimmt keine Spuren mehr, statt sie abgeschaltet zu behalten. Es bleiben: der Schalter je Slot (jetzt „Active“), kein Default-Slot, wenn aus, die blasse Anzeige und die Regel für SubDL.
 
 - **Anlass:** Der Nutzer wollte im Profil-Editor einstellen, dass die Spuren eines Slots (Sprache und Art) nur abgeschaltet statt entfernt werden. Zwei Mockups im Chat, beide gewünscht: ein Schalter je Slot und eine Wahl je Bedingung.
 - **Entscheidung:**
@@ -3124,6 +3128,8 @@ Anhören in der App: e2e-Eintrag.
 
 *2026-12-08*
 
+> **Nachtrag D183 (2026-12-10):** Gilt weiter; Disable und das Abschalten durch Slot oder Bedingung gibt es nicht mehr, `enabled_by_rules` prüft nur noch Wert des Nutzers, Datei und Slot.
+
 - **Anlass:** In „The Mosquito Bowl“ (MP4 von einem Streaming-Release) blieb die deutsche Tonspur auf dem Slot `de` mit Haken bei Enabled abgeschaltet. Die MP4 schaltet je Art nur die erste Spur ein (`mkvmerge -J`: alle anderen `enabled_track: false`); in MP4 heißt das eher „nicht die Spur, die von selbst startet“, VLC zeigt sie trotzdem. Muxo übernahm das, weil Enabled nach Regel nur bei Disable unter „Tracks no slot takes“ einschaltete (D138). Der Nutzer las den Haken am Slot als „an“.
 - **Entscheidung:** Nimmt ein Slot eine Audio- oder Untertitelspur und hat die Datei sie abgeschaltet, wird sie eingeschaltet, bei Remove, Keep und Disable: „Switched on: slot N of <Profil> (<Slot>) is enabled“ (Link zum Profil). Reihenfolge in `enabled_by_rules`: Wert des Nutzers, dann Abschalten durch Slot oder Bedingung (D139), dann der Slot, dann wie bisher bei Disable alle übrigen behaltenen Spuren. Spuren ohne Slot bei Keep, Video, andere Spuren und Dateien ohne Profil behalten den Wert der Datei.
 - **Folgen:** Dateien mit abgeschalteten Spuren auf Slots zeigen eine Änderung mehr (Enabled an); bei MKV geht sie per Quick-Edit. Die Hinweise unter „Audio, in this order“ und „Subtitles, in this order“ nennen es. Tests: `a_slot_track_the_file_switched_off_plays_again` (Remove, Keep, Disable) und `a_subtitle_on_an_enabled_slot_the_file_switched_off_plays_again` schlagen ohne die Änderung fehl; `a_track_no_slot_takes_keeps_the_files_flag_with_keep` und `a_switched_off_slot_or_the_user_keeps_a_track_off` sichern die Grenzen.
@@ -3148,3 +3154,17 @@ Anhören in der App: e2e-Eintrag.
 - **Anlass:** In „The Odyssey“ (Blu-ray-Remux) haben Video und englischer Hauptton Forced an (`mkvmerge -J` der Quelle). Der Vorschlag schaltet es seit MVP 3a ab („Forced applies to subtitles only“), aber Remux und Quick-Edit schrieben Forced nur für Untertitel (`TrackFlag::applies`, D89). mkvmerge übernahm es also aus der Quelle, und die Tabelle zeigte es nicht, weil Ton und Video keinen Forced-Knopf haben. Auch die Prüfung nach dem Remux (D131) sah nur die Flags der Art.
 - **Entscheidung:** `TrackFlag::written(track)`: Geschrieben wird ein Flag, wenn es zur Art gehört oder in der Datei gesetzt ist. Remux, Quick-Edit, `writes_change` bzw. `TrackChanges.flags` und die Prüfung nach dem Remux nutzen diese eine Regel. `applies` und `TRACK_FLAGS` (Knöpfe je Art) bleiben unverändert; Ton und Video bekommen keinen Forced-Knopf.
 - **Folgen:** Eine Datei mit Forced auf Ton oder Video hat jetzt eine Änderung („Forced off“ im Why, als Änderung markiert) und lässt sich per Quick-Edit reparieren; schon so geremuxte Dateien zeigen sie nach dem Neuanalysieren. Ohne Profil (`automatic` aus) bleibt der Wert der Datei, wie vorher. Tests: `forced_on_video_or_audio_in_the_source_is_switched_off` (`core/tests/remux.rs`, mit der Prüfung nach dem Remux), `quick_edit_switches_off_forced_on_video_and_audio` (`core/tests/quick_edit.rs`); beide schlagen ohne die Änderung fehl. `assert_matches` prüft Forced jetzt bei jeder Art. Unit-Test `forced_on_video_or_audio_in_the_file_is_a_change_that_is_written`.
+
+## D183 – Muxo schaltet keine Spuren mehr nach Regel ab; ein abgeschalteter Slot nimmt keine Spuren (Wunsch des Nutzers)
+
+*2026-12-10*
+
+- **Anlass:** Player blenden abgeschaltete Spuren nicht aus (D138, „Geprüft“): Jellyfin (ffprobe), Kodi und mpv zeigen sie wie eingeschaltete. „Disable“ wirkte damit wie „Keep“; wer eine saubere Datei will, muss entfernen. Der Nutzer wollte Disable ausbauen und wählte für den Schalter je Slot „Slot ignorieren“ (Variante A im Chat).
+- **Entscheidung:**
+  - **Regeln:** `Unlisted` hat nur noch `Keep` und `Remove`. `WhenMet` und das Feld `whenMet` je Slot sind weg; eine erfüllte Bedingung entfernt immer (wie D137). Gespeicherte Regeln werden beim Laden umgewandelt (`rules::migrate_disable` in `migrate_stored`): `unlisted: "disable"` → `"remove"`, `whenMet` fällt weg, ein `"disable"` dort entfernt also künftig.
+  - **Abgeschalteter Slot:** Das Feld bleibt `enabled`, der Haken heißt im Editor „Active“. Aus: Der Slot nimmt keine Spuren. Ein späterer Slot, der an ist, kann sie nehmen; sonst zählen sie wie Spuren, die kein Slot nimmt: bei Remove „Removed: slot N of <Profil> (<Slot>) is switched off“, bei Keep „Kept: slot N of <Profil> (<Slot>) is switched off, but unlisted tracks are not removed“ (Link zum Profil). Er ist nie der Default-Slot (wie D139). Bei Remove zählen seine Spuren nicht für Bedingungen, weil sie gehen; bei Keep zählen sie wie andere behaltene Spuren.
+  - **Enabled nach Regel:** Muxo schaltet nach Regel nichts mehr ab. `enabled_by_rules`: Wert des Nutzers, sonst bleibt eine eingeschaltete Spur an, sonst schaltet ein Slot, der sie nimmt, sie ein (D180), sonst bleibt der Wert der Datei. Der Schutz „otherwise no audio track would play“ entfällt; der Schutz „nie alle Tonspuren entfernen“ bleibt und nennt einen abgeschalteten Slot, wenn er die Spur genommen hätte.
+  - **Doppelte und Best only:** Die eigene Gruppe für abgeschaltete Spuren (D139-Nachtrag, D181) entfällt; Spuren, die die Datei oder der Nutzer abgeschaltet hat, werden mit den übrigen verglichen.
+  - **Editor:** „Tracks no slot takes“: Keep · Remove. Haken „Active“ mit Tooltip „Off: the slot takes no tracks; they count as tracks no slot takes“; kein „If one is kept“ mehr; der Satz über den Bedingungen eines abgeschalteten Slots sagt, dass sie nichts ändern. Die blasse Anzeige bleibt (D139-Nachtrag), der Name für Screenreader endet auf „(off)“.
+- **Nicht gewählt:** Variante B, abgeschaltete Slots löschen und den Schalter entfernen: Der Nutzer behält die Slots, um sie wieder einzuschalten.
+- **Folgen:** Bei Remove werden Spuren auf abgeschalteten Slots jetzt entfernt statt abgeschaltet. Schon geremuxte Dateien mit abgeschalteten Spuren auf solchen Slots zeigen nach dem Neuanalysieren den Vorschlag, sie zu entfernen; das geht nur per Remux, nicht per Quick-Edit. Tests: `rules.rs` (`rules_that_switched_tracks_off_now_remove_them`, `slots_are_on_unless_stored_otherwise`), `proposal.rs` (`the_rules_never_switch_a_track_off`, `a_switched_off_slot_takes_no_tracks_and_says_so`, `a_later_slot_takes_what_a_switched_off_slot_would`, `a_switched_off_default_slot_gives_no_default`, `switching_off_every_audio_slot_still_leaves_one_track`, `a_switched_off_slot_does_not_count_for_a_condition`; D180-Tests nur noch mit Remove und Keep), `profiles-editor.test.tsx`, `rule-draft.test.ts`; den Editor prüft der Eintrag in `docs/e2e-pending.md`.

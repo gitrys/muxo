@@ -8,7 +8,6 @@ import type {
   RuleSet_Serialize,
   SubtitleKind,
   Unlisted,
-  WhenMet,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { useCollapsedProfiles } from "@/hooks/use-collapsed-profiles";
@@ -44,25 +43,17 @@ import { ChipList } from "./chip-list";
 import { ItemActions, type Update } from "./list-controls";
 import { ChangedDot, FIELD, ResetButton, SegmentedControl, SettingRow, SettingsSection } from "./settings-form";
 
-/** What happens to audio and subtitle tracks no slot of the profile takes (D138). */
+/** What happens to audio and subtitle tracks no slot of the profile takes (D138, D183). */
 const UNLISTED_CHOICES: { value: Unlisted; label: string }[] = [
   { value: "keep", label: "Keep" },
-  { value: "disable", label: "Disable" },
   { value: "remove", label: "Remove" },
 ];
 
 const UNLISTED_HINTS: Record<Unlisted, string> = {
-  keep: "Audio and subtitle tracks that match no slot of the profile stay, after the tracks the slots take.",
-  disable:
-    "Audio and subtitle tracks that match no slot of the profile stay, after the tracks the slots take, but switched off: Enabled and Default off, so players skip them. One audio track always stays on.",
-  remove: "Audio and subtitle tracks that match no slot of the profile leave the file. One audio track always stays.",
+  keep: "Audio and subtitle tracks that match no slot of the profile, or only a slot that is off, stay, after the tracks the slots take.",
+  remove:
+    "Audio and subtitle tracks that match no slot of the profile, or only a slot that is off, leave the file. One audio track always stays.",
 };
-
-/** What a slot's met condition does to its tracks (D139). */
-const WHEN_MET_CHOICES: { value: WhenMet; label: string }[] = [
-  { value: "remove", label: "Remove" },
-  { value: "disable", label: "Disable" },
-];
 
 /** The language of a slot: the file's original language or a code. */
 function SlotLanguage({
@@ -75,7 +66,7 @@ function SlotLanguage({
   value: LanguageRef;
   label: string;
   disabled: boolean;
-  /** The slot is switched off (D139): shown pale, still editable. */
+  /** The slot is off (D139, D183): shown pale, still editable. */
   dimmed: boolean;
   onChange: (value: LanguageRef) => void;
 }) {
@@ -110,7 +101,7 @@ function SlotLanguage({
   );
 }
 
-/** A checkbox in a slot's row: Enabled or Default; `title` says what it does or why it is off. */
+/** A checkbox in a slot's row: Active or Default; `title` says what it does or why it is off. */
 function SlotBox({
   text,
   checked,
@@ -144,11 +135,11 @@ function SlotBox({
   );
 }
 
-/** How the fields of a switched-off slot look (D139): pale, but still editable. */
+/** How the fields of a slot that is off look (D139, D183): pale, but still editable. */
 const SWITCHED_OFF = "opacity-60";
 
-const ENABLED_TITLE = "Off: the slot keeps its tracks in their place, but switched off (Enabled and Default off)";
-const NO_DEFAULT_TITLE = "A switched-off slot is never the Default slot";
+const ACTIVE_TITLE = "Off: the slot takes no tracks; they count as tracks no slot takes";
+const NO_DEFAULT_TITLE = "A slot that is off is never the Default slot";
 const BEST_ONLY_TITLE =
   "On: of the slot's main tracks with the same title apart from codec and channels, a worse copy goes (AC3 5.1 next to DTS-HD MA 5.1). A 2.0 track next to a 5.1 one stays.";
 
@@ -228,7 +219,7 @@ function ConditionsButton({
   label: string;
   open: boolean;
   controls: string;
-  /** The slot is switched off (D139): shown pale, still usable. */
+  /** The slot is off (D139, D183): shown pale, still usable. */
   dimmed: boolean;
   onToggle: () => void;
 }) {
@@ -266,56 +257,46 @@ function ConditionsButton({
 }
 
 /**
- * The sentence over a slot's conditions. A switched-off slot keeps its tracks off whatever the
- * conditions say (D139): they can only remove them, so with Disable they change nothing.
+ * The sentence over a slot's conditions. A slot that is off takes no tracks (D183), so its
+ * conditions change nothing until it is on again.
  */
-function conditionsIntro(any: boolean, enabled: boolean, whenMet: WhenMet): string {
-  if (!enabled) {
-    if (!any) return "No conditions: the slot keeps its tracks, switched off.";
-    return whenMet === "disable"
-      ? "The slot is switched off, so its tracks stay off and these conditions change nothing. Switch the slot on to use them."
-      : "The slot is switched off, so its tracks stay off. If the file keeps one of these, they are removed:";
+function conditionsIntro(any: boolean, active: boolean): string {
+  if (!active) {
+    return any
+      ? "The slot is off and takes no tracks, so these conditions change nothing. Switch it on to use them."
+      : "The slot is off and takes no tracks.";
   }
   if (!any) return "No conditions: the slot always keeps its tracks.";
-  return whenMet === "disable"
-    ? "Keep the tracks switched on only if the file keeps none of these:"
-    : "Keep the tracks only if the file keeps none of these:";
+  return "Keep the tracks only if the file keeps none of these:";
 }
 
-/**
- * The open list of a slot's conditions: language, the kind for subtitles, remove, add; with
- * conditions, also what a met one does to the slot's tracks (D139).
- */
+/** The open list of a slot's conditions: language, the kind for subtitles, remove, add. */
 function SlotConditions({
   id,
   label,
   languages,
-  whenMet,
-  enabled,
+  active,
   disabled,
   kindField,
   onLanguage,
   onRemove,
   onAdd,
-  onWhenMet,
 }: {
   id: string;
   label: string;
   languages: ConditionLanguage[];
-  whenMet: WhenMet;
-  /** The slot's Enabled: switched off, its tracks stay off whatever the conditions say. */
-  enabled: boolean;
+  /** The slot's Active: off, it takes no tracks, so the conditions change nothing. */
+  active: boolean;
   disabled: boolean;
   /** The kind of condition `index` (subtitles only). */
   kindField?: (index: number, label: string) => ReactNode;
   onLanguage: (index: number, language: ConditionLanguage) => void;
   onRemove: (index: number) => void;
   onAdd: () => void;
-  onWhenMet: (whenMet: WhenMet) => void;
 }) {
   return (
     <div id={id} className="mb-1 ml-7 flex flex-col gap-1.5 rounded-md bg-muted/40 px-2.5 py-2">
-      <p className="text-2xs text-muted-foreground">{conditionsIntro(languages.length > 0, enabled, whenMet)}</p>
+      <p className="text-2xs text-muted-foreground">{conditionsIntro(languages.length > 0, active)}</p>
       {languages.length > 0 && (
         <ul className="flex flex-col gap-1">
           {languages.map((language, i) => {
@@ -350,18 +331,6 @@ function SlotConditions({
         <Plus aria-hidden />
         Add condition
       </Button>
-      {languages.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-muted-foreground">If one is kept:</span>
-          <SegmentedControl
-            value={whenMet}
-            options={WHEN_MET_CHOICES}
-            label={`${label}: if one is kept`}
-            disabled={disabled}
-            onChange={onWhenMet}
-          />
-        </div>
-      )}
     </div>
   );
 }
@@ -516,12 +485,12 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them or switches them off. Conditions can only switch tracks off or remove them, never on. A slot with Enabled on switches its tracks on, also those the file switched off; with Enabled off it keeps them in their place, but switched off, and is never the Default slot. With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format (lossless, then Atmos or DTS:X, then DTS, E-AC-3, AC-3, AAC); a stereo or mono track only goes next to one with the same channels. One audio track always stays on."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them. A slot switches its tracks on, also those the file switched off. A slot with Active off takes no tracks: they count as tracks no slot takes, and it is never the Default slot. With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format (lossless, then Atmos or DTS:X, then DTS, E-AC-3, AC-3, AAC); a stereo or mono track only goes next to one with the same channels. One audio track always stays."
         stacked
       >
         <ol className="flex flex-col gap-1">
           {profile.audio.map((slot, slotIndex) => {
-            const label = `audio slot ${slotIndex + 1} of ${name}${slot.enabled ? "" : " (switched off)"}`;
+            const label = `audio slot ${slotIndex + 1} of ${name}${slot.enabled ? "" : " (off)"}`;
             const key = `${audioGroup}-${slotIndex}`;
             const open = openSlots.includes(key);
             const setSlot = (next: typeof slot) =>
@@ -548,11 +517,11 @@ function ProfileRows({
                     }
                   />
                   <SlotBox
-                    text="Enabled"
+                    text="Active"
                     checked={slot.enabled}
                     label={label}
                     disabled={disabled}
-                    title={ENABLED_TITLE}
+                    title={ACTIVE_TITLE}
                     onChange={(enabled) => setSlot(withSlotEnabled(slot, enabled))}
                   />
                   <SlotBox
@@ -598,10 +567,8 @@ function ProfileRows({
                     id={`${key}-conditions`}
                     label={label}
                     languages={slot.conditions.map((c) => c.language)}
-                    whenMet={slot.whenMet}
-                    enabled={slot.enabled}
+                    active={slot.enabled}
                     disabled={disabled}
-                    onWhenMet={(whenMet) => setSlot({ ...slot, whenMet })}
                     onLanguage={(i, language) => setConditions(replaceAt(slot.conditions, i, { language }))}
                     onRemove={(i) => setConditions(removeAt(slot.conditions, i))}
                     onAdd={() => setConditions([...slot.conditions, newAudioCondition()])}
@@ -624,12 +591,12 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Subtitles, in this order"
-        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them or switches them off; an SDH slot starts with “no Full” in its own language. Conditions can only switch tracks off or remove them, never on. A slot with Enabled on switches its subtitles on, also those the file switched off; with Enabled off it keeps them in their place, but switched off, and is never the Default slot."
+        hint="Each slot keeps the matching subtitles of its kind in this order. The first kept subtitle on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its subtitles only while the file keeps none of the subtitles they name, otherwise it removes them; an SDH slot starts with “no Full” in its own language. A slot switches its subtitles on, also those the file switched off. A slot with Active off takes no subtitles: they count as tracks no slot takes, and it is never the Default slot."
         stacked
       >
         <ol className="flex flex-col gap-1">
           {profile.subtitles.map((slot, slotIndex) => {
-            const label = `subtitle slot ${slotIndex + 1} of ${name}${slot.enabled ? "" : " (switched off)"}`;
+            const label = `subtitle slot ${slotIndex + 1} of ${name}${slot.enabled ? "" : " (off)"}`;
             const key = `${subtitleGroup}-${slotIndex}`;
             const open = openSlots.includes(key);
             const setSlot = (next: typeof slot) =>
@@ -678,11 +645,11 @@ function ProfileRows({
                     ))}
                   </select>
                   <SlotBox
-                    text="Enabled"
+                    text="Active"
                     checked={slot.enabled}
                     label={label}
                     disabled={disabled}
-                    title={ENABLED_TITLE}
+                    title={ACTIVE_TITLE}
                     onChange={(enabled) => setSlot(withSlotEnabled(slot, enabled))}
                   />
                   <SlotBox
@@ -722,10 +689,8 @@ function ProfileRows({
                     id={`${key}-conditions`}
                     label={label}
                     languages={slot.conditions.map((c) => c.language)}
-                    whenMet={slot.whenMet}
-                    enabled={slot.enabled}
+                    active={slot.enabled}
                     disabled={disabled}
-                    onWhenMet={(whenMet) => setSlot({ ...slot, whenMet })}
                     kindField={(i, what) => (
                       <select
                         aria-label={`${what}: kind`}
