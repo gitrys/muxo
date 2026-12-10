@@ -35,7 +35,7 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
       <SettingsSection id="dub-subtitles" title="Remove by title" disabled={disabled} onReset={resetOf("dubKeywords")}>
         <SettingRow
           name="Words that remove a subtitle"
-          hint="Subtitles with one of these words in the title (as a whole word, ignoring case) are removed, unless you keep them by hand. E.g. subtitles made for a dub (“dubbed”), which follow the dubbed audio instead of translating the original."
+          hint="Subtitles whose title contains one of these terms (as a whole word or phrase, ignoring case) are removed, unless you keep them by hand. E.g. subtitles made for a dub (“dubbed”), which follow the dubbed audio instead of translating the original."
           stacked
         >
           <ChipList

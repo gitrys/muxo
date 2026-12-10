@@ -11,19 +11,19 @@ const KEYWORD_LISTS: { key: keyof Keywords; name: string; hint: string; placehol
   {
     key: "forced",
     name: "Forced",
-    hint: "Titles with one of these words are forced subtitles (only the foreign parts of the dialogue).",
+    hint: "Titles containing one of these terms are forced subtitles (only the foreign parts of the dialogue).",
     placeholder: "Add, e.g. forced",
   },
   {
     key: "sdh",
     name: "SDH",
-    hint: "Titles with one of these words are for the deaf and hard of hearing: subtitles become SDH, audio and subtitle tracks get the hearing-impaired flag.",
+    hint: "Titles containing one of these terms are for the deaf and hard of hearing: subtitles become SDH, audio and subtitle tracks get the hearing-impaired flag.",
     placeholder: "Add, e.g. sdh, cc",
   },
   {
     key: "commentary",
     name: "Commentary",
-    hint: "Titles with one of these words are commentary: subtitles become Commentary, audio and subtitle tracks get the commentary flag.",
+    hint: "Titles containing one of these terms are commentary: subtitles become Commentary, audio and subtitle tracks get the commentary flag.",
     placeholder: "Add, e.g. commentary",
   },
 ];
@@ -50,9 +50,10 @@ export function SubtitleKindsEditor({ rules, defaults, disabled, onChange }: Rul
         }
       >
         <p className="py-3 text-xs text-muted-foreground">
-          A keyword counts as a whole word, ignoring case: “cc” matches “English CC”, not “Soccer”. The order: forced
-          (flag in the file, then keyword, then cue count), then SDH (flag, then keyword), then commentary (flag,
-          then keyword); the first hint decides.
+          A keyword can be several words and must appear as a whole phrase, ignoring case: “cc” matches “English CC”,
+          not “Soccer”; “subtitles for the deaf” needs all four words in a row, “for” or “the” alone do not count.
+          The order: forced (flag in the file, then keyword, then cue count), then SDH (flag, then keyword), then
+          commentary (flag, then keyword); the first hint decides.
         </p>
         {KEYWORD_LISTS.map((list) => (
           <SettingRow key={list.key} name={list.name} hint={list.hint} stacked>
