@@ -1915,7 +1915,7 @@ fn decide_keep(
         .collect();
 
     remove_duplicate_formats(infos, &mut keep, &rules.subtitle_duplicates);
-    keep_best_audio(infos, &mut keep, profile, source);
+    keep_best_audio(infos, &mut keep, rules, profile, source);
     apply_slot_conditions(infos, &mut keep, profile, source, original);
 
     // Never remove every audio track by rule: keep the best one the user left to the rules (most
@@ -2104,6 +2104,7 @@ fn remove_duplicate_formats(infos: &[Info<'_>], keep: &mut [Keep], rules: &Subti
 fn keep_best_audio(
     infos: &[Info<'_>],
     keep: &mut [Keep],
+    rules: &RuleSet,
     profile: &Profile,
     source: Option<ReasonSource>,
 ) {
@@ -2140,10 +2141,11 @@ fn keep_best_audio(
                 members
                     .iter()
                     .copied()
-                    .filter(|&a| better_copy(&infos[a], &infos[b]))
+                    .filter(|&a| better_copy(&infos[a], &infos[b], rules))
                     .max_by_key(|&a| {
                         let t = infos[a].track;
-                        (audio_quality(t), t.channels, std::cmp::Reverse(a))
+                        let rank = audio_rank(t, rules).unwrap_or(usize::MAX);
+                        (std::cmp::Reverse(rank), t.channels, std::cmp::Reverse(a))
                     })
                     .map(|a| (b, a))
             })
@@ -2170,53 +2172,27 @@ fn keep_best_audio(
     }
 }
 
-/// Whether `a` is a better copy of the sound of `b` (D181): at least as good a format
-/// (`audio_quality`) and at least as many channels; stereo and mono only give way to the same
-/// count, since a 2.0 track next to a 5.1 one may be the original mix. With the same format and
-/// channels the first in the file stays. Without a channel count nothing is compared.
-fn better_copy(a: &Info<'_>, b: &Info<'_>) -> bool {
+/// Whether `a` is a better copy of the sound of `b` (D181): at least as good a format (its place
+/// in `RuleSet::audio_formats`, D184) and at least as many channels; stereo and mono only give
+/// way to the same count, since a 2.0 track next to a 5.1 one may be the original mix. With the
+/// same format and channels the first in the file stays. Without a channel count, or with a
+/// format the list does not hold, nothing is compared.
+fn better_copy(a: &Info<'_>, b: &Info<'_>, rules: &RuleSet) -> bool {
     let (Some(ca), Some(cb)) = (a.track.channels, b.track.channels) else {
         return false;
     };
-    let (qa, qb) = (audio_quality(a.track), audio_quality(b.track));
-    if a.index == b.index || qa < qb || ca < cb || (ca != cb && cb < 6) {
+    let (Some(ra), Some(rb)) = (audio_rank(a.track, rules), audio_rank(b.track, rules)) else {
+        return false;
+    };
+    if a.index == b.index || ra > rb || ca < cb || (ca != cb && cb < 6) {
         return false;
     }
-    qa > qb || ca > cb || a.index < b.index
+    ra < rb || ca > cb || a.index < b.index
 }
 
-/// How good an audio format is for "Best only" (D181), higher is better: lossless first, then
-/// object-based (Atmos, DTS:X), then the codec's step.
-fn audio_quality(track: &Track) -> (bool, bool, u8) {
-    let format = track.format().to_ascii_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| format.contains(w));
-    let lossless = has(&[
-        "truehd",
-        "dts-hd master",
-        "dts-hd ma",
-        "flac",
-        "pcm",
-        "alac",
-    ]);
-    let object = has(&["atmos", "dts:x"]);
-    let step = if lossless {
-        7
-    } else if has(&["dts-hd high", "dts-hd hra"]) {
-        6
-    } else if has(&["dts"]) {
-        5
-    } else if has(&["e-ac-3", "eac3"]) {
-        4
-    } else if has(&["ac-3", "ac3"]) {
-        3
-    } else if has(&["aac", "opus", "vorbis"]) {
-        2
-    } else if has(&["mp3", "mp2"]) {
-        1
-    } else {
-        0
-    };
-    (lossless, object, step)
+/// A track's place in the audio formats for "Best only" (D184), 0 is best.
+fn audio_rank(track: &Track, rules: &RuleSet) -> Option<usize> {
+    rules.audio_rank(&track.format())
 }
 
 /// Words of an audio title that only name the format or the channels (D181).
@@ -4494,6 +4470,33 @@ mod tests {
         let plain = sound(2, "en", "E-AC-3", 6, "BTM DDP5.1");
         let p = propose(&[video(), plain, atmos], &best_only());
         assert_eq!(kept_ids(&p), [0, 1]);
+    }
+
+    #[test]
+    fn best_only_follows_the_users_order_of_audio_formats() {
+        // AC-3 moved above DTS and DTS-HD MA: the AC-3 copies stay.
+        let mut rules = best_only();
+        let ac3 = rules
+            .audio_formats
+            .iter()
+            .position(|f| f == "AC-3")
+            .unwrap();
+        let moved = rules.audio_formats.remove(ac3);
+        rules.audio_formats.insert(0, moved);
+        assert_eq!(kept_ids(&propose(&odyssey(), &rules)), [0, 2, 8]);
+        assert!(
+            get(&propose(&odyssey(), &rules), 1)
+                .keep_reason
+                .starts_with("Removed: track 2 (AC-3, 6 channels)")
+        );
+    }
+
+    #[test]
+    fn best_only_leaves_a_format_the_list_does_not_hold() {
+        // DTS-HD MA taken out of the list: it is neither removed nor removes the AC-3 copy.
+        let mut rules = best_only();
+        rules.audio_formats.retain(|f| f != "DTS-HD Master Audio");
+        assert_eq!(kept_ids(&propose(&odyssey(), &rules)), [0, 1, 2, 7]);
     }
 
     #[test]

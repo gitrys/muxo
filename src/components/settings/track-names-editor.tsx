@@ -101,7 +101,7 @@ export function TrackNamesEditor({ rules, defaults, disabled, onChange }: RulesE
       <SettingsSection id="subtitle-names" title="Subtitles" disabled={disabled} onReset={resetOf("subtitles")}>
         <p className="py-3 text-xs text-muted-foreground">
           One template per kind of subtitle (see Subtitle kinds). Placeholders: {"{language}"}, and {"{format}"}: SRT,
-          ASS, PGS or VobSub, as named under Subtitle removal › Subtitle formats. Empty: such subtitles get no
+          ASS, PGS or VobSub, as named under Duplicates and dubs › Subtitle formats. Empty: such subtitles get no
           name.
         </p>
         {SUBTITLE_TEMPLATES.map((entry) => (

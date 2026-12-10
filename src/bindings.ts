@@ -3746,6 +3746,12 @@ export type RuleSet_Deserialize = {
 	 */
 	languageMappings?: LanguageMapping[],
 	subtitleDuplicates?: SubtitleDuplicates,
+	/**
+	 *  The audio formats for "Best only" (D181, D184), best first, as `Track::format` names them
+	 *  ("E-AC-3 Atmos"). Of two copies of the same sound the one in the higher format stays; a
+	 *  format not listed is never removed and removes nothing.
+	 */
+	audioFormats?: string[],
 };
 
 export type RuleSet_Serialize = {
@@ -3771,6 +3777,12 @@ export type RuleSet_Serialize = {
 	 */
 	languageMappings: LanguageMapping[],
 	subtitleDuplicates: SubtitleDuplicates,
+	/**
+	 *  The audio formats for "Best only" (D181, D184), best first, as `Track::format` names them
+	 *  ("E-AC-3 Atmos"). Of two copies of the same sound the one in the higher format stays; a
+	 *  format not listed is never removed and removes nothing.
+	 */
+	audioFormats: string[],
 };
 
 /**  The subtitle as it was taken. */

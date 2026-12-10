@@ -9,6 +9,8 @@ import type { Unnamed } from "@/lib/seen-values";
  * after a question in place.
  */
 export function SeenWithoutName({
+  title = "Seen without a name",
+  addHint = "Add a row for it; then give it a name",
   items,
   what,
   anySeen,
@@ -17,6 +19,10 @@ export function SeenWithoutName({
   onAdd,
   onForget,
 }: {
+  /** The heading; a ranked list says "Seen, not ranked". */
+  title?: string;
+  /** The tooltip of "+". */
+  addHint?: string;
   items: Unnamed[];
   /** What the table names, for the empty text ("channel count", "codec"). */
   what: string;
@@ -29,8 +35,8 @@ export function SeenWithoutName({
 }) {
   const [asking, setAsking] = useState(false);
   return (
-    <section aria-label="Seen without a name" className="flex w-72 shrink-0 flex-col gap-2 py-3">
-      <h4 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Seen without a name</h4>
+    <section aria-label={title} className="flex w-72 shrink-0 flex-col gap-2 py-3">
+      <h4 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{title}</h4>
       {error !== null ? (
         <p role="alert" className="text-xs text-destructive select-text">
           {error}
@@ -54,7 +60,7 @@ export function SeenWithoutName({
                 variant="ghost"
                 className="size-7"
                 aria-label={`Add a row for ${item.label}`}
-                title="Add a row for it; then give it a name"
+                title={addHint}
                 disabled={disabled}
                 onClick={() => onAdd(item.value)}
               >

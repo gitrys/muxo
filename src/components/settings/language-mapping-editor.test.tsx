@@ -33,6 +33,7 @@ function rules(languageMappings: LanguageMapping[] = DEFAULT_MAPPINGS): RuleSet_
     languageCorrections: [],
     languageMappings,
     subtitleDuplicates: { dubKeywords: [], formats: [] },
+    audioFormats: [],
   };
 }
 

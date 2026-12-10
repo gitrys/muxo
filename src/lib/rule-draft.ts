@@ -291,9 +291,9 @@ export const RULE_PAGES: { id: RulePage; title: string; description: string }[] 
   },
   {
     id: "duplicates",
-    title: "Subtitle removal",
+    title: "Duplicates and dubs",
     description:
-      "Subtitles the rules remove besides those no slot takes: subtitles with certain words in the title, and the same subtitle in a worse format.",
+      "Tracks the rules remove besides those no slot takes: subtitles with certain words in the title, the same subtitle in a worse format, and with Best only the same sound in a worse audio format.",
   },
   {
     id: "track-names",
@@ -313,7 +313,7 @@ export function partOf(page: RulePage, rules: RuleSet_Serialize): unknown {
     case "language-correction":
       return { languageCorrections: rules.languageCorrections, languageMappings: rules.languageMappings };
     case "duplicates":
-      return rules.subtitleDuplicates;
+      return { subtitleDuplicates: rules.subtitleDuplicates, audioFormats: rules.audioFormats };
     case "track-names":
       return rules.naming;
   }

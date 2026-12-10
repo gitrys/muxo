@@ -141,7 +141,7 @@ const SWITCHED_OFF = "opacity-60";
 const ACTIVE_TITLE = "Off: the slot takes no tracks; they count as tracks no slot takes";
 const NO_DEFAULT_TITLE = "A slot that is off is never the Default slot";
 const BEST_ONLY_TITLE =
-  "On: of the slot's main tracks with the same title apart from codec and channels, a worse copy goes (AC3 5.1 next to DTS-HD MA 5.1). A 2.0 track next to a 5.1 one stays.";
+  "On: of the slot's main tracks with the same title apart from codec and channels, a worse copy goes (AC3 5.1 next to DTS-HD MA 5.1). A 2.0 track next to a 5.1 one stays. The order of formats is under Duplicates and dubs › Audio formats.";
 
 /** Which slots show their conditions (D137), as "<list>-<slot>" keys: kept until Muxo restarts. */
 let openSlotKeys: readonly string[] = [];
@@ -485,7 +485,7 @@ function ProfileRows({
       </SettingRow>
       <SettingRow
         name="Audio, in this order"
-        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them. A slot switches its tracks on, also those the file switched off. A slot with Active off takes no tracks: they count as tracks no slot takes, and it is never the Default slot. With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format (lossless, then Atmos or DTS:X, then DTS, E-AC-3, AC-3, AAC); a stereo or mono track only goes next to one with the same channels. One audio track always stays."
+        hint="Each slot keeps the matching audio tracks in this order. The first kept track on the Default slot becomes the default track; one slot can be the Default slot, or none. A slot with conditions keeps its tracks only while the file keeps no audio track they name (commentary does not count); otherwise it removes them. A slot switches its tracks on, also those the file switched off. A slot with Active off takes no tracks: they count as tracks no slot takes, and it is never the Default slot. With Best only, a worse copy of the same sound goes: same title apart from codec and channels, at most as many channels, a worse or equal format by the order under Duplicates and dubs › Audio formats (a format not listed never goes); a stereo or mono track only goes next to one with the same channels. One audio track always stays."
         stacked
       >
         <ol className="flex flex-col gap-1">

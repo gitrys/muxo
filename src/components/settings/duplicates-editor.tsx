@@ -6,10 +6,12 @@ import { unnamedCodecs } from "@/lib/seen-values";
 import { ChipList } from "./chip-list";
 import type { RulesEditorProps } from "./list-controls";
 import { PairTable, textFrom } from "./pair-table";
+import { RankedList } from "./ranked-list";
 import { SeenWithoutName } from "./seen-without-name";
 import { SettingRow, SettingsSection } from "./settings-form";
 
-/** Words that remove a subtitle (D25) and the subtitle formats, best first (D45), for duplicate subtitles. */
+/** Words that remove a subtitle (D25), the subtitle formats, best first (D45), for duplicate
+ * subtitles, and the audio formats, best first, for "Best only" (D184). */
 export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesEditorProps) {
   const duplicates = rules.subtitleDuplicates;
   // Subtitle codecs seen in analysed files, for "Seen without a name" (D46).
@@ -21,6 +23,12 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
     defaults !== null && !samePart(duplicates[key], defaults.subtitleDuplicates[key])
       ? () => set({ [key]: defaults.subtitleDuplicates[key] })
       : null;
+  const audioFormats = rules.audioFormats;
+  const resetAudio =
+    defaults !== null && !samePart(audioFormats, defaults.audioFormats)
+      ? () => onChange((r) => ({ ...r, audioFormats: defaults.audioFormats }))
+      : null;
+  const setAudio = (formats: string[]) => onChange((r) => ({ ...r, audioFormats: formats }));
 
   return (
     <div className="flex flex-col gap-6">
@@ -77,6 +85,41 @@ export function DuplicatesEditor({ rules, defaults, disabled, onChange }: RulesE
             {format} is on rows {rows.join(" and ")}: the rank of row {rows[0]} counts for all of them.
           </p>
         ))}
+      </SettingsSection>
+
+      <SettingsSection id="audio-formats" title="Audio formats" disabled={disabled} onReset={resetAudio}>
+        <p className="py-3 text-xs text-muted-foreground">
+          The order for “Best only” on an audio slot, best first, as the track table names the format (with Atmos or
+          DTS:X added). Of two copies of the same sound in the slot, the one higher up stays; with the same format the
+          one with more channels, then the first in the file. A format not listed is never removed and removes nothing.
+        </p>
+        <div className="flex flex-wrap items-start gap-x-10">
+          <RankedList
+            rows={audioFormats}
+            label="Audio formats"
+            header="Format"
+            placeholder="e.g. E-AC-3 Atmos"
+            addLabel="Add format"
+            group="audio-format"
+            disabled={disabled}
+            onChange={setAudio}
+          />
+          <SeenWithoutName
+            title="Seen, not ranked"
+            addHint="Add a row for it; then move it to its place"
+            items={unnamedCodecs(
+              seen.values,
+              audioFormats.map((f): [string, string] => [f, f]),
+              ["audio"],
+            )}
+            what="audio codec"
+            anySeen={seen.values.length > 0}
+            error={seen.error}
+            disabled={disabled}
+            onAdd={(value) => setAudio([...audioFormats, value])}
+            onForget={seen.forget}
+          />
+        </div>
       </SettingsSection>
     </div>
   );

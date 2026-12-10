@@ -82,6 +82,7 @@ function rules(second = false): RuleSet_Serialize {
     languageCorrections: [],
     languageMappings: [],
     subtitleDuplicates: { dubKeywords: [], formats: [] },
+    audioFormats: [],
   };
 }
 

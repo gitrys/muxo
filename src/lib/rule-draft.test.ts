@@ -55,6 +55,7 @@ function rules(profiles: Profile_Serialize[]): RuleSet_Serialize {
     languageCorrections: [],
     languageMappings: [],
     subtitleDuplicates: { dubKeywords: [], formats: [] },
+    audioFormats: [],
   };
 }
 
@@ -275,6 +276,10 @@ describe("settings pages", () => {
     expect(pageChanged("profiles", mappings, saved)).toBe(false);
     const removed = { ...saved, unlisted: "keep" as const };
     expect(pageChanged("profiles", removed, saved)).toBe(true);
+    // The audio formats for Best only share the page (D184).
+    const audio = { ...saved, audioFormats: ["AC-3"] };
+    expect(pageChanged("duplicates", audio, saved)).toBe(true);
+    expect(pageChanged("profiles", audio, saved)).toBe(false);
   });
 });
 

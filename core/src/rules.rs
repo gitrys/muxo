@@ -230,6 +230,20 @@ pub struct RuleSet {
     /// covers a language applies. Empty: off.
     pub language_mappings: Vec<LanguageMapping>,
     pub subtitle_duplicates: SubtitleDuplicates,
+    /// The audio formats for "Best only" (D181, D184), best first, as `Track::format` names them
+    /// ("E-AC-3 Atmos"). Of two copies of the same sound the one in the higher format stays; a
+    /// format not listed is never removed and removes nothing.
+    pub audio_formats: Vec<String>,
+}
+
+impl RuleSet {
+    /// An audio format's place in [`RuleSet::audio_formats`] (0 is best, case is ignored); `None`
+    /// when it is not listed.
+    pub fn audio_rank(&self, format: &str) -> Option<usize> {
+        self.audio_formats
+            .iter()
+            .position(|f| f.eq_ignore_ascii_case(format))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -846,6 +860,8 @@ impl RuleSet {
             "Words that remove a subtitle",
         )?;
         checked_codec_pairs(&mut duplicates.formats, "Subtitle formats", "format")?;
+        self.audio_formats =
+            checked_words(std::mem::take(&mut self.audio_formats), "Audio formats")?;
 
         let naming = &mut self.naming;
         if let VideoNaming::Template(template) = &naming.video {
@@ -1196,6 +1212,28 @@ impl Default for RuleSet {
                 .map(|(codec, format)| (codec.to_owned(), format.to_owned()))
                 .collect(),
             },
+            // Best first (D184): lossless with objects, lossless, lossy with objects, then the
+            // lossy codecs by their bit rate.
+            audio_formats: words(&[
+                "TrueHD Atmos",
+                "DTS-HD Master Audio / DTS:X",
+                "TrueHD",
+                "DTS-HD Master Audio",
+                "FLAC",
+                "PCM",
+                "ALAC",
+                "E-AC-3 Atmos",
+                "DTS-HD High Resolution Audio",
+                "DTS-ES",
+                "DTS",
+                "E-AC-3",
+                "AC-3",
+                "AAC",
+                "Opus",
+                "Vorbis",
+                "MP3",
+                "MP2",
+            ]),
         }
     }
 }
@@ -1536,6 +1574,36 @@ mod tests {
                 .iter()
                 .all(|p| p.audio.iter().all(|s| !s.best_only))
         );
+    }
+
+    #[test]
+    fn audio_formats_take_the_default_order_and_are_checked() {
+        // Rules stored before D184 have no list: they get the default order.
+        let stored: RuleSet =
+            serde_json::from_value(serde_json::json!({ "profiles": [] })).unwrap();
+        assert_eq!(stored.audio_formats, RuleSet::default().audio_formats);
+        let rules = RuleSet::default();
+        assert_eq!(rules.audio_rank("TrueHD Atmos"), Some(0));
+        assert_eq!(rules.audio_rank("e-ac-3"), rules.audio_rank("E-AC-3"));
+        assert!(rules.audio_rank("E-AC-3 Atmos") < rules.audio_rank("DTS"));
+        assert!(rules.audio_rank("DTS") < rules.audio_rank("E-AC-3"));
+        assert!(rules.audio_rank("E-AC-3") < rules.audio_rank("AC-3"));
+        assert_eq!(rules.audio_rank("WavPack"), None);
+
+        // The check trims, drops a second copy and refuses an empty row.
+        let rules = RuleSet {
+            audio_formats: vec![" AC-3 ".to_owned(), "ac-3".to_owned(), "DTS".to_owned()],
+            ..RuleSet::default()
+        };
+        assert_eq!(rules.checked().unwrap().audio_formats, ["AC-3", "DTS"]);
+        let mut rules = RuleSet::default();
+        rules.audio_formats.push("  ".to_owned());
+        match rules.checked() {
+            Err(AppError::InvalidInput(message)) => {
+                assert!(message.starts_with("Audio formats:"), "{message}");
+            }
+            other => panic!("should be refused: {other:?}"),
+        }
     }
 
     #[test]
