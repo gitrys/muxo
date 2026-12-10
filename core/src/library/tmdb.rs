@@ -151,6 +151,32 @@ impl Library {
         }
     }
 
+    /// Takes the stored match of each listed file in `paths` (its series for an episode) as
+    /// right, by the user (D185): no longer uncertain, kept like a match chosen by hand. Each
+    /// film or series once; an answer without a match stays as it is. All paths are checked
+    /// before anything changes.
+    pub fn confirm_tmdb(&mut self, paths: &[String]) -> Result<(), AppError> {
+        let mut targets: Vec<Target> = Vec::new();
+        for path in paths {
+            let target = self.tmdb_target_of(path)?;
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+        for target in targets {
+            let Some(mut answer) = self.tmdb_of(&target).cloned() else {
+                continue;
+            };
+            let Some(found) = answer.found.as_mut() else {
+                continue;
+            };
+            found.uncertain = false;
+            answer.by_hand = true;
+            self.set_tmdb(&target, answer);
+        }
+        Ok(())
+    }
+
     /// What the TMDB answer of the listed file `path` is kept for: its series if it is an
     /// episode, else the file itself. The path comes from the frontend and is checked here.
     pub fn tmdb_target_of(&self, path: &str) -> Result<Target, AppError> {

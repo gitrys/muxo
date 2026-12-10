@@ -4,8 +4,8 @@ import type { MenuEntry } from "@/components/ui/menu-entries";
 import type { Work } from "@/lib/work";
 import { fileMenuEntries, type FileMenuActions } from "./file-list-menu";
 
-function file(path: string): LibraryFile_Serialize {
-  return { path, name: path.slice(1) } as unknown as LibraryFile_Serialize;
+function file(path: string, tmdbUncertain = false): LibraryFile_Serialize {
+  return { path, name: path.slice(1), facts: { tmdbUncertain } } as unknown as LibraryFile_Serialize;
 }
 
 const ALL: FileActions_Serialize = {
@@ -35,6 +35,7 @@ const actions: FileMenuActions = {
   revert: vi.fn(),
   remove: vi.fn(),
   originalLanguage: vi.fn(),
+  confirmTmdb: vi.fn(),
   reveal: vi.fn(),
   addSubtitle: vi.fn(),
   searchOnline: vi.fn(),
@@ -66,6 +67,17 @@ describe("the file menu as data (UI audit P10)", () => {
     ]);
     expect(off(entries)).toEqual([]);
     expect(items(entries).find((e) => e.key === "remove")?.destructive).toBe(true);
+  });
+
+  it("offers to confirm the uncertain TMDB matches only, and only when there is one (D185)", () => {
+    const sure = fileMenuEntries({ files: [file("/a.mkv"), file("/b.mkv")], work: work(), actions, asks: false });
+    expect(items(sure).some((e) => e.key === "confirm-tmdb")).toBe(false);
+
+    const files = [file("/a.mkv", true), file("/b.mkv"), file("/c.mkv", true)];
+    const entries = fileMenuEntries({ files, work: work(), actions, asks: false });
+    expect(labels(entries).slice(0, 3)).toEqual(["Original language… (3)", "Confirm TMDB match (2)", "Revert all changes (3)"]);
+    items(entries).find((e) => e.key === "confirm-tmdb")?.onSelect();
+    expect(actions.confirmTmdb).toHaveBeenCalledWith(["/a.mkv", "/c.mkv"]);
   });
 
   it("puts the season and tree entries of a heading first, without the one-file entries", () => {

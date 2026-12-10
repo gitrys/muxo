@@ -78,4 +78,6 @@ const matchActions = {
     unwrap(() => commands.setTmdbMatch(path, kind, id), "The match could not be taken"),
   notFound: (path: string) => unwrap(() => commands.setTmdbNotFound(path), "The file could not be marked"),
   lookUpAgain: (path: string) => unwrap(() => commands.retryTmdbLookup(path), "The lookup could not start"),
+  /** Takes the uncertain matches of these files as right (D185). */
+  confirm: (paths: string[]) => unwrap(() => commands.confirmTmdbMatches(paths), "The match could not be confirmed"),
 };

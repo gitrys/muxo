@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, CircleAlert, Film, Files, TriangleAlert } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleCheck, Film, Files, TriangleAlert } from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
 import { CHIP, CHIP_OFF, CHIP_ON, CodeBadge, LanguagePills, useLanguageNames } from "@/components/original-language-picker";
 import { TmdbPreview, TmdbResults, useTmdbSearch } from "@/components/tmdb-match";
@@ -56,8 +56,11 @@ export function OriginalLanguageChip({
   );
 }
 
-/** Where the open file's original language comes from; warns about an uncertain TMDB match. */
-export function OriginalLanguageSource({ file }: { file: LibraryFile_Serialize }) {
+/**
+ * Where the open file's original language comes from; warns about an uncertain TMDB match and
+ * offers to confirm it (`onConfirm`, D185).
+ */
+export function OriginalLanguageSource({ file, onConfirm }: { file: LibraryFile_Serialize; onConfirm?: () => void }) {
   const { source, uncertain } = languageSource(file);
   return (
     <span
@@ -71,6 +74,18 @@ export function OriginalLanguageSource({ file }: { file: LibraryFile_Serialize }
         {source}
       </span>
       {uncertain && <span className="sr-only">(uncertain match)</span>}
+      {uncertain && onConfirm && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 shrink-0 px-1.5 text-xs text-foreground"
+          title="The match is right: keep it and remove the warning"
+          onClick={onConfirm}
+        >
+          <CircleCheck aria-hidden />
+          Confirm
+        </Button>
+      )}
     </span>
   );
 }

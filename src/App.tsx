@@ -89,6 +89,8 @@ import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
 import { batchRows, latestJobs, rowKey } from "@/lib/subtitle-batch";
 import { cn } from "@/lib/utils";
+import { messageOf } from "@/lib/backend";
+import { showToast } from "@/lib/toasts";
 
 /**
  * Main window with its tabs (D26): Main has the file list (added by dialog or drop, kept across
@@ -340,6 +342,7 @@ export default function App() {
     revert: (paths) => void library.revertAllEdits(paths),
     remove: askRemoveFiles,
     originalLanguage: setLanguageFor,
+    confirmTmdb: (paths) => void tmdb.confirm(paths).catch((e: unknown) => showToast(messageOf(e), "warning")),
     reveal: fileActions.reveal,
     addSubtitle: fileActions.addSubtitles,
     // A link, not a tab chosen by hand: back leads to the file list again (D80 addendum).

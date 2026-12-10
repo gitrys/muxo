@@ -870,6 +870,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::tmdb_search,
             commands::services::set_tmdb_match,
             commands::services::set_tmdb_not_found,
+            commands::services::confirm_tmdb_matches,
             commands::services::retry_tmdb_lookup,
             commands::services::subdl_status,
             commands::services::set_subdl_key,

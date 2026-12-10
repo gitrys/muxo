@@ -474,6 +474,11 @@ export const commands = {
 	 */
 	setTmdbNotFound: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_tmdb_not_found", { path }, options)),
 	/**
+	 *  Takes the stored TMDB match of each listed file in `paths` (its series for an episode) as
+	 *  right, by the user (D185): the "TMDB uncertain" warning goes and stays gone after a restart.
+	 */
+	confirmTmdbMatches: (paths: string[], options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("confirm_tmdb_matches", { paths }, options)),
+	/**
 	 *  Drops the TMDB answer of the listed file `path` (its series for an episode), also one chosen
 	 *  by the user, and looks it up again (6b), asking TMDB itself rather than the cache.
 	 */

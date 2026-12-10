@@ -650,7 +650,7 @@ export function FileStatusLine({
           {!quiet && uncertainMatch && (
             <span
               className="flex shrink-0 items-center gap-1 text-warning"
-              title="TMDB's match is uncertain; its original language decides the proposal. Check it under TMDB in the details."
+              title="TMDB's match is uncertain; its original language decides the proposal. Check it under TMDB in the details, or confirm it from the right-click menu."
             >
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
               TMDB uncertain

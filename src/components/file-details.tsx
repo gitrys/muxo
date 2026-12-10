@@ -37,6 +37,8 @@ import { formatSize } from "@/lib/folder-sidebar";
 import { sourceTarget } from "@/lib/reason-source";
 import { removeBlocked } from "@/lib/subtitle-batch";
 import { isLocked } from "@/lib/work";
+import { messageOf } from "@/lib/backend";
+import { showToast } from "@/lib/toasts";
 import type { HistoryAction } from "@/lib/history";
 import type { ReturnPoint, TrackReveal } from "@/lib/linked";
 import { HI_RULES } from "@/lib/navigation";
@@ -264,7 +266,10 @@ export function FileDetails({
       )}
       {kept && <span className={INFO_CHIP}>{countsLabel(kept)}</span>}
       {size !== "" && <span className={INFO_CHIP}>{size}</span>}
-      <OriginalLanguageSource file={file} />
+      <OriginalLanguageSource
+        file={file}
+        onConfirm={() => void tmdb.confirm([file.path]).catch((e: unknown) => showToast(messageOf(e), "warning"))}
+      />
     </div>
   );
   return (

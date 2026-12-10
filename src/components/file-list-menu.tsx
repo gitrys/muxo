@@ -1,5 +1,6 @@
 import {
   Captions,
+  CircleCheck,
   ChevronsDownUp,
   ChevronsUpDown,
   FilePen,
@@ -35,6 +36,8 @@ export type FileMenuActions = {
   remove: (paths: string[]) => void;
   /** Opens the original-language dialog for these files. */
   originalLanguage: (paths: string[]) => void;
+  /** Takes the uncertain TMDB matches of these files as right (D185). */
+  confirmTmdb: (paths: string[]) => void;
   reveal: (path: string) => void;
   addSubtitle: (path: string) => void;
   /** Opens the Online subtitles tab with this file (D71). */
@@ -124,6 +127,18 @@ export function fileMenuEntries({ files, work, actions, asks, season = null, tre
       disabled: !menu.originalLanguage,
       onSelect: afterMenu(() => actions.originalLanguage(paths)),
     },
+  );
+  // Only where it helps: a file with an uncertain TMDB match (D185).
+  if (menu.confirmTmdb.length > 0) {
+    entries.push({
+      kind: "item",
+      key: "confirm-tmdb",
+      label: `Confirm TMDB match${countSuffix(menu.confirmTmdb.length)}`,
+      icon: CircleCheck,
+      onSelect: () => actions.confirmTmdb(menu.confirmTmdb),
+    });
+  }
+  entries.push(
     {
       kind: "item",
       key: "revert",

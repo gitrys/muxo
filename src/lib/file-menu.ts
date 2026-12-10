@@ -26,6 +26,8 @@ export type FileMenu = {
   revert: string[];
   /** The original language can be set: none of the files waits for or is in a remux (D27). */
   originalLanguage: boolean;
+  /** Files with an uncertain TMDB match to confirm (D185); the entry shows only with one. */
+  confirmTmdb: string[];
   /** A single file that can take a subtitle file or be shown in its folder. */
   addSubtitle: boolean;
   reveal: boolean;
@@ -47,6 +49,7 @@ export function fileMenu(files: LibraryFile_Serialize[], work: Work): FileMenu {
     reanalyze: allowed("reanalyse"),
     revert: allowed("revert"),
     originalLanguage: files.every((f) => !work.locked(f.path)),
+    confirmTmdb: files.filter((f) => f.facts.tmdbUncertain).map((f) => f.path),
     addSubtitle: singleActions?.addSubtitle === true,
     reveal: singleActions?.reveal === true,
   };

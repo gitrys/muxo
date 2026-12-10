@@ -77,6 +77,7 @@ const actions: FileMenuActions = {
   revert: vi.fn(),
   remove: vi.fn(),
   originalLanguage: vi.fn(),
+  confirmTmdb: vi.fn(),
   reveal: vi.fn(),
   addSubtitle: vi.fn(),
   searchOnline: vi.fn(),

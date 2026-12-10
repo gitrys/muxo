@@ -236,6 +236,78 @@ fn tmdb_answers_survive_a_restart() {
     assert_eq!(later.series_tmdb, Some(found("ko")));
 }
 
+fn uncertain(language: &str) -> TmdbFound {
+    let mut answer = found(language);
+    if let Some(m) = answer.found.as_mut() {
+        m.uncertain = true;
+    }
+    answer
+}
+
+fn tmdb_uncertain(library: &Library, path: &Path) -> bool {
+    library
+        .snapshot()
+        .files
+        .into_iter()
+        .find(|f| f.path == key(path))
+        .unwrap()
+        .facts
+        .tmdb_uncertain
+}
+
+#[test]
+fn a_confirmed_match_is_no_longer_uncertain_until_looked_up_again() {
+    let dir = TempDir::new("tmdb-confirm");
+    let (film, episodes) = media(&dir.0);
+    let library = analysed_library(
+        &dir.0,
+        &[film.clone(), episodes[0].clone(), episodes[1].clone()],
+    );
+    {
+        let mut library = library::lock(&library);
+        library.set_tmdb(&Target::File(key(&film)), uncertain("fr"));
+        library.set_tmdb(&Target::Series("test show".to_owned()), uncertain("ko"));
+        assert!(tmdb_uncertain(&library, &film));
+        assert!(tmdb_uncertain(&library, &episodes[1]));
+        assert_eq!(
+            original_of(&library, &film).1,
+            "TMDB, uncertain match: Inception (2010)"
+        );
+
+        // An unknown path changes nothing.
+        assert!(
+            library
+                .confirm_tmdb(&[key(&film), "not listed".to_owned()])
+                .is_err()
+        );
+        assert!(tmdb_uncertain(&library, &film));
+
+        // One episode confirms the series, for all its episodes.
+        library
+            .confirm_tmdb(&[key(&film), key(&episodes[0])])
+            .unwrap();
+        assert!(!tmdb_uncertain(&library, &film));
+        assert!(!tmdb_uncertain(&library, &episodes[1]));
+        assert_eq!(
+            original_of(&library, &film),
+            (Some("fr".to_owned()), "TMDB: Inception (2010)".to_owned())
+        );
+        // A later automatic answer does not replace the confirmed match.
+        assert!(!library.set_tmdb(&Target::File(key(&film)), uncertain("de")));
+    }
+    drop(library);
+
+    // The confirmation survives a restart.
+    let (mut library, _) = Library::load(open(&dir.0)).unwrap();
+    assert!(!tmdb_uncertain(&library, &film));
+    assert!(!tmdb_uncertain(&library, &episodes[0]));
+
+    // "Look up again" drops it: the next automatic answer counts again.
+    library.clear_tmdb(&Target::File(key(&film)));
+    assert!(library.set_tmdb(&Target::File(key(&film)), uncertain("fr")));
+    assert!(tmdb_uncertain(&library, &film));
+}
+
 /// Answers TMDB requests from a list; remembers the paths and queries.
 #[derive(Default)]
 struct Fake {

@@ -125,6 +125,20 @@ pub(crate) fn set_tmdb_not_found(
     Ok(())
 }
 
+/// Takes the stored TMDB match of each listed file in `paths` (its series for an episode) as
+/// right, by the user (D185): the "TMDB uncertain" warning goes and stays gone after a restart.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn confirm_tmdb_matches(
+    app: AppHandle,
+    library: State<'_, SharedLibrary>,
+    paths: Vec<String>,
+) -> Result<(), AppError> {
+    library::lock(&library).confirm_tmdb(&paths)?;
+    send_library(&app);
+    Ok(())
+}
+
 /// Drops the TMDB answer of the listed file `path` (its series for an episode), also one chosen
 /// by the user, and looks it up again (6b), asking TMDB itself rather than the cache.
 #[tauri::command]
