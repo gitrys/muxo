@@ -9,10 +9,6 @@ export function isExtract(job: Job_Serialize): boolean {
   return job.kind === JOB_KINDS.subtitleExtract;
 }
 
-export function isActiveExtract(job: Job_Serialize): boolean {
-  return isExtract(job) && (job.state === "queued" || job.state === "running");
-}
-
 function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }

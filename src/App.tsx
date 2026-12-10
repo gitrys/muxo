@@ -17,6 +17,7 @@ import { AudioSyncTab } from "@/components/audio-sync/audio-sync-tab";
 import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { PowerCountdown } from "@/components/power-countdown";
+import { ActivityCenter } from "@/components/activity-center";
 import { RemuxBar } from "@/components/remux-status";
 import { RestoreNoticeDialog } from "@/components/restore-notice-dialog";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
@@ -35,18 +36,17 @@ import { findGroup, groupFilesOf, groupTitle, readyIn } from "@/lib/group-view";
 import type { RemuxScope } from "@/lib/remux-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
-import { useSubtitleSaved } from "@/hooks/use-subtitle-saved";
 import { useSubtitleSynced } from "@/hooks/use-subtitle-synced";
-import { useSubtitleBatch, useSubtitlesProcessed } from "@/hooks/use-subtitle-batch";
+import { useSubtitleBatch } from "@/hooks/use-subtitle-batch";
 import { SubtitlesView } from "@/components/subtitles/subtitles-view";
 import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-dialog";
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
-import { useAppUpdateAtStart } from "@/hooks/use-app-update";
+import { openReleasePage, useAppUpdateAtStart } from "@/hooks/use-app-update";
+import { useActivityCenter } from "@/hooks/use-activity-center";
 import { useNotice } from "@/hooks/use-notice";
 import { usePower } from "@/hooks/use-power";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
 import { useRemux } from "@/hooks/use-remux";
-import { useRemuxFinished } from "@/hooks/use-remux-finished";
 import { useWork } from "@/hooks/use-work";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
@@ -84,7 +84,16 @@ import { useMouseHistory } from "@/hooks/use-mouse-history";
 import { useNoBrowserMenu } from "@/hooks/use-no-browser-menu";
 import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
-import { analysisStoppedNotice, footerView, tmdbStoppedNotice } from "@/lib/activity";
+import { footerView } from "@/lib/activity";
+import {
+  type CenterAction,
+  type CenterEntry,
+  centerCounts,
+  finishedTodayEntries,
+  needsYouEntries,
+  runningEntries,
+  systemStrip,
+} from "@/lib/activity-center";
 import { EMPTY_SELECTION, forgetRemoved, removedPaths, type MultiSelection } from "@/lib/selection";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
@@ -102,7 +111,7 @@ export default function App() {
   const library = useLibrary();
   const folders = useFolderSidebar();
   useNoPageSelectAll();
-  useAppUpdateAtStart();
+  const appUpdate = useAppUpdateAtStart();
   const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
   /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
@@ -222,21 +231,14 @@ export default function App() {
   // Without the job system (jobs.error) the analysis runs on a thread and cannot be watched.
   const analysing = work.view.analysing || jobs.error !== null;
   const remux = useRemux();
-  const { openOutputDir } = remux;
-  const openOutput = useCallback(() => void openOutputDir(), [openOutputDir]);
-  useRemuxFinished(jobs.jobs, work.view.batch, files, remux.outputDir, openOutput);
   const lastWrite = useLastWrite(work.view);
-  useSubtitleSaved(jobs.jobs);
-  // "Show" on the message opens the Subtitles tab by a link, so "Back to …" leads back (D80).
-  useSubtitlesProcessed(jobs.jobs, tab === "subtitles" ? null : () => jump({ tab: "subtitles" }));
-  // Syncing an added subtitle (D68): the dialog's subject, and the message with "Play" at the end.
+  // The activity center in the bottom bar (D193): what ended shows there, not as a toast.
+  const center = useActivityCenter();
+  // Syncing an added subtitle (D68): the dialog's subject; "Play" on its entry in the center.
   const [syncFor, setSyncFor] = useState<{ path: string; trackId: number } | null>(null);
   // The file whose mkvmerge command is shown (dry run, D90).
   const [commandFor, setCommandFor] = useState<string | null>(null);
-  const rememberSync = useSubtitleSynced(
-    jobs.jobs,
-    (path, trackId, audioTrackId) => void library.playWithSubtitle(path, trackId, audioTrackId),
-  );
+  const synced = useSubtitleSynced();
   const syncFile = syncFor === null ? null : (files.find((f) => f.path === syncFor.path) ?? null);
   const syncTrack =
     syncFile?.status.status === "ready" && syncFor !== null
@@ -501,7 +503,6 @@ export default function App() {
 
   // Notices instead of banners, so nothing above the list moves (D38). Each goes by itself once
   // its reason is gone; closed by hand, it comes back only with a new occurrence.
-  const retryJob = (id: number) => void jobs.retryJob(id);
   // Channel counts and subtitle codecs an analysis found for the first time without a name (D46):
   // "Add names" opens the table they belong in; the boxes there list every one seen.
   const newUnnamedNotice = newUnnamedText(library.newUnnamed);
@@ -526,8 +527,6 @@ export default function App() {
           },
         },
   );
-  useNotice(analysisStoppedNotice(work.view, retryJob));
-  useNotice(tmdbStoppedNotice(work.view, retryJob));
   useNotice(
     tmdb.status?.state === "none" && files.length > 0
       ? {
@@ -557,6 +556,73 @@ export default function App() {
         }
       : null,
   );
+
+  // The activity center (D193): derived from what the window already has, nothing stored.
+  const centerState = {
+    jobs: jobs.jobs,
+    view: work.view,
+    files,
+    tools: tools.status,
+    toolUpdates: tools.updates,
+    appUpdate,
+    quota: center.quota,
+  };
+  const centerRunning = runningEntries(jobs.jobs);
+  const centerNeeds = needsYouEntries(centerState, center.dismissed);
+  // "Play" only for syncs started in this window: their audio track is known (D100).
+  const centerFinished = finishedTodayEntries(jobs.jobs, files, center.now).map((entry) => ({
+    ...entry,
+    actions: entry.actions.filter((a) => a.kind !== "playSync" || synced.targets.has(a.job)),
+  }));
+  const centerStrip = systemStrip(
+    centerState,
+    { tmdb: tmdb.status?.state ?? null, subdl: center.subdlKey, opensubtitles: center.opensubtitlesKey },
+    (servers.servers ?? []).map((s) => ({ id: s.id, name: s.name, state: servers.stateOf(s.id) })),
+  );
+  const centerAction = (_entry: CenterEntry, action: CenterAction) => {
+    // A way to another place closes the center, so the place is seen.
+    const go = (place: Place) => {
+      center.setOpen(false);
+      jump(place);
+    };
+    switch (action.kind) {
+      case "cancel":
+        return void jobs.cancelJob(action.job);
+      case "retry":
+        return void jobs.retryJob(action.job);
+      case "confirmMatch":
+        return void tmdb.confirm(action.paths).catch((e: unknown) => showToast(messageOf(e), "warning"));
+      case "showFile":
+        return go({
+          tab: "main",
+          view: "files",
+          path: action.path,
+          track: action.trackId === null ? null : { trackId: action.trackId, openRow: false },
+          dialog: null,
+          group: null,
+        });
+      case "showTools":
+        return go({ tab: "main", view: "tools", anchor: null });
+      case "showSubtitles":
+        return go({ tab: "subtitles" });
+      case "openOutput":
+        return void remux.openOutputDir();
+      case "revealSaved":
+        return void commands.revealSavedSubtitle(action.job).then((result) => {
+          if (result.status === "error") showToast(result.error.message, "warning");
+        });
+      case "playSync": {
+        const target = synced.targets.get(action.job);
+        if (target !== undefined) void library.playWithSubtitle(target.path, target.trackId, target.audioTrackId);
+        return;
+      }
+      case "releasePage":
+        return void openReleasePage();
+      case "copy":
+        // The copy button copies by itself.
+        return;
+    }
+  };
 
   return (
     <div className="relative flex h-screen flex-col">
@@ -756,7 +822,7 @@ export default function App() {
                 const target = syncFor;
                 setSyncFor(null);
                 void library.syncSubtitle(target.path, target.trackId, audioTrackId, engine).then((id) => {
-                  if (id !== null) rememberSync(id, target.path, target.trackId, audioTrackId);
+                  if (id !== null) synced.remember(id, target.path, target.trackId, audioTrackId);
                 });
               }}
             />
@@ -1054,6 +1120,19 @@ export default function App() {
           onCancel={(id) => void jobs.cancelJob(id)}
           onRetry={(id) => void jobs.retryJob(id)}
           onReveal={(path) => void remux.revealRemuxed(path)}
+          activity={
+            <ActivityCenter
+              counts={centerCounts(centerRunning, centerNeeds, centerFinished)}
+              running={centerRunning}
+              needs={centerNeeds}
+              finished={centerFinished}
+              strip={centerStrip}
+              open={center.open}
+              onOpenChange={center.setOpen}
+              onAction={centerAction}
+              onDismiss={center.dismiss}
+            />
+          }
         />
       )}
       {assigning !== null && (

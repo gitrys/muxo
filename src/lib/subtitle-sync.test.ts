@@ -6,7 +6,6 @@ import {
   describeSyncEnded,
   engineChoices,
   engineLabel,
-  isActiveSync,
   latestSileroJob,
   moreEnginesLabel,
   syncRefused,
@@ -87,8 +86,6 @@ describe("subtitle sync", () => {
     expect(syncRefused(job("succeeded", { message: "Not applied: …" }))).toBe(false);
     expect(describeSyncEnded(job("failed", { error: "alass could not sync" }))?.text).toContain("failed: alass could not sync");
     expect(describeSyncEnded(job("running"))).toBeNull();
-    expect(isActiveSync(job("queued"))).toBe(true);
-    expect(isActiveSync(job("succeeded"))).toBe(false);
   });
 });
 

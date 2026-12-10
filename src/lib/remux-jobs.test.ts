@@ -1,52 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Job_Serialize, JobState, LibraryFile_Serialize } from "@/bindings";
 import {
   remuxButtonText,
   outputDirDialogStart,
   describeQuickEditStarted,
-  describeRemuxFinished,
   describeRemuxStarted,
 } from "./remux-jobs";
-
-function job(id: number, subject: string, state: JobState, extra: Partial<Job_Serialize> = {}): Job_Serialize {
-  return {
-    id,
-    kind: "remux-file",
-    title: `Remux ${subject}`,
-    subject,
-    track: null,
-    state,
-    progress: null,
-    message: null,
-    error: null,
-    outcome: null,
-    attempts: 1,
-    createdAt: id,
-    updatedAt: id,
-    ...extra,
-  };
-}
-
-function file(path: string, remuxed: LibraryFile_Serialize["remuxed"] = null): LibraryFile_Serialize {
-  return {
-    path,
-    name: path,
-    status: { status: "pending" },
-    series: null,
-    originalLanguage: null,
-    seriesLanguage: null,
-    notice: null,
-    remuxed,
-    tmdb: null,
-    seriesTmdb: null,
-    title: { title: "", year: null },
-    size: null,
-    facts: { needsReview: false, tmdbUncertain: false, original: null, subtitles: [] },
-  };
-}
-
-const done = { output: "out/a.mkv", atMs: 1, warnings: null, differences: [], inPlace: false };
-
 
 describe("remux start message", () => {
   it("says what was queued and what was skipped", () => {
@@ -55,51 +13,6 @@ describe("remux start message", () => {
       "Remuxing 1 file. 1 skipped: b.mkv (not analysed yet).",
     );
     expect(describeRemuxStarted({ queued: 0, skipped: [] })).toBe("No file is ready to remux.");
-  });
-});
-
-describe("remux end message", () => {
-  const files = [file("D:/m/a.mkv", done), file("D:/m/b.mkv", { ...done, warnings: "cut at 1:00" }), file("D:/m/c.mkv")];
-
-  it("says where all files went", () => {
-    const ended = [job(1, "D:/m/a.mkv", "succeeded"), job(2, "D:/m/c.mkv", "succeeded")];
-    expect(describeRemuxFinished(ended, files, "D:/out")).toEqual({
-      text: "Remuxed 2 files to D:/out.",
-      warning: false,
-      wrote: true,
-    });
-  });
-
-  it("names failures with the reason, warnings and cancelled files", () => {
-    const ended = [
-      job(1, "D:/m/a.mkv", "succeeded"),
-      job(2, "D:/m/b.mkv", "succeeded"),
-      job(3, "D:/m/c.mkv", "failed", { error: "disk full" }),
-      job(4, "D:/m/d.mkv", "cancelled"),
-    ];
-    expect(describeRemuxFinished(ended, files, "D:/out")).toEqual({
-      text: "Remuxed 2 of 4 files to D:/out. Failed: D:/m/c.mkv (disk full). With warnings: D:/m/b.mkv. Cancelled: 1.",
-      warning: true,
-      wrote: true,
-    });
-  });
-
-  it("names files that differ from the plan and keeps the message (D131)", () => {
-    const differs = { ...done, differences: ["The file has 3 tracks, the plan 4."] };
-    const ended = [job(1, "D:/m/a.mkv", "succeeded"), job(2, "D:/m/e.mkv", "succeeded")];
-    expect(describeRemuxFinished(ended, [...files, file("D:/m/e.mkv", differs)], "D:/out")).toEqual({
-      text: "Remuxed 2 files to D:/out. Differs from the plan: D:/m/e.mkv.",
-      warning: true,
-      wrote: true,
-    });
-  });
-
-  it("says when everything was cancelled", () => {
-    expect(describeRemuxFinished([job(1, "D:/m/a.mkv", "cancelled")], files, "D:/out")).toEqual({
-      text: "Remux cancelled.",
-      warning: false,
-      wrote: false,
-    });
   });
 });
 

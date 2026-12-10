@@ -36,10 +36,6 @@ export function syncRefused(job: Job_Serialize): boolean {
   return job.outcome?.kind === "syncEnded" && !job.outcome.applied;
 }
 
-export function isActiveSync(job: Job_Serialize): boolean {
-  return job.kind === JOB_KINDS.subtitleSync && (job.state === "queued" || job.state === "running");
-}
-
 /** The message once a sync ended; `applied` when the copy was replaced (then "Play" makes sense). */
 export function describeSyncEnded(job: Job_Serialize): { text: string; applied: boolean; warning: boolean } | null {
   switch (job.state) {

@@ -297,6 +297,8 @@ Klassen sind die aus dem Main-Tab; Fundstelle in Klammern. Alle Bausteine stehen
 
 **Dialog, Menü, Tooltip, Toast:** immer die Komponenten aus `src/components/ui/` (`dialog`, `context-menu`, `dropdown-menu`, `popover`, `tooltip`, `toast`). Gefährliche Menüeinträge `text-destructive focus:text-destructive`, Icon `mr-2 h-4 w-4`.
 
+**Aktivitätszentrum** (`activity-center.tsx`, D193): in der Leiste unten ein `ghost`-Knopf `h-7 border px-2 text-xs tabular-nums` mit vier Zählern (Symbol `size-3.5` + Zahl), `border-warning bg-warning/15`, solange etwas den Nutzer braucht. Aufgeklappt ein Bereich `absolute bottom-full z-30 h-96 border-t-primary bg-card shadow-lg` über der Leiste: Systemstreifen (Status-Punkt `size-2 rounded-full` + Wert in der Bedeutungsfarbe), darunter drei Spalten mit Abschnittslabel; „Needs you“ als Karten `rounded-lg border bg-background px-3 py-2` mit Pill, Titel, Zeit, Text und Knöpfen `h-7 text-xs` (erste Aktion `default`, weitere `outline`, „Dismiss“ `ghost`).
+
 ---
 
 ## 7. Zustände

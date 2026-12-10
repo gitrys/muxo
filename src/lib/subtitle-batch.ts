@@ -437,35 +437,6 @@ export function canGoWithoutVideo(path: string): boolean {
   return path.toLowerCase().endsWith(".srt");
 }
 
-/**
- * The message once a run of the tab has ended (all its jobs): how many were done, not applied
- * (a refused sync), failed or stopped; a warning when not all went through.
- */
-export function processSummary(ended: Job_Serialize[]): { text: string; warning: boolean } {
-  let done = 0;
-  let notApplied = 0;
-  let failed = 0;
-  let stopped = 0;
-  for (const job of ended) {
-    if (job.state === "succeeded") {
-      if (syncRefused(job)) notApplied++;
-      else done++;
-    } else if (job.state === "failed") failed++;
-    else stopped++;
-  }
-  const parts = [
-    done > 0 ? `${done} done` : null,
-    notApplied > 0 ? `${notApplied} sync not applied` : null,
-    failed > 0 ? `${failed} failed` : null,
-    stopped > 0 ? `${stopped} stopped` : null,
-  ].filter((part) => part !== null);
-  const total = ended.length;
-  return {
-    text: `Subtitles processed (${total === 1 ? "1 subtitle" : `${total} subtitles`}): ${parts.join(" · ")}. Details in the Subtitles tab.`,
-    warning: done < total,
-  };
-}
-
 /** The counts in the footer. */
 export function batchCounts(rows: BatchRow[], statusOf: (key: string) => RowStatus) {
   let processed = 0;

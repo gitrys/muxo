@@ -1,12 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Activity_Serialize, FileWork_Serialize, Job_Serialize, WorkView_Serialize } from "@/bindings";
 import {
   type FileNames,
   type LastWrite,
   activities,
-  analysisStoppedNotice,
   footerView,
-  tmdbStoppedNotice,
   trackLastWrite,
 } from "./activity";
 import { EMPTY_WORK_VIEW } from "./work";
@@ -95,36 +93,6 @@ describe("activities", () => {
       cancel: [7, 6, 5],
     });
     expect(sound).toMatchObject({ key: "audioSound", label: "Preparing audio to hear", detail: "Waiting…" });
-  });
-});
-
-describe("notices of stopped work", () => {
-  it("tells about a stopped analysis that left files, with Retry for that job", () => {
-    const retry = vi.fn();
-    const stopped = view({
-      analysisStopped: { job: 3, state: "failed", error: "mkvmerge is missing." },
-      pending: 2,
-    });
-    const notice = analysisStoppedNotice(stopped, retry);
-    expect(notice?.text).toBe("Analysis stopped: 2 files are not analysed. mkvmerge is missing.");
-    notice?.action?.run();
-    expect(retry).toHaveBeenCalledWith(3);
-    expect(analysisStoppedNotice(view(), retry)).toBeNull();
-  });
-
-  it("gives each stopped job its own key, so a new failure shows again", () => {
-    const of = (job: number) =>
-      analysisStoppedNotice(view({ analysisStopped: { job, state: "cancelled", error: null }, pending: 1 }), () => {});
-    expect(of(3)?.key).not.toBe(of(5)?.key);
-  });
-
-  it("tells about a stopped TMDB lookup with its reason", () => {
-    const failed = tmdbStoppedNotice(
-      view({ tmdbStopped: { job: 2, state: "failed", error: "The key was rejected." } }),
-      () => {},
-    );
-    expect(failed?.text).toContain("The key was rejected.");
-    expect(tmdbStoppedNotice(view(), () => {})).toBeNull();
   });
 });
 

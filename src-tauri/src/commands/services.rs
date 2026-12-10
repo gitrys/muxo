@@ -397,6 +397,16 @@ pub(crate) async fn opensubtitles_account(
     .await
 }
 
+/// The day's OpenSubtitles downloads as OpenSubtitles said last, without asking it again; `None`
+/// before any answer in this session. For the activity center (D193), which must not cost a request.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn opensubtitles_quota(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+) -> Result<Option<OpenSubtitlesQuota>, AppError> {
+    Ok(opensubtitles.quota())
+}
+
 /// Downloads the OpenSubtitles result `url` (or takes it from the last hour) into the store of
 /// downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
 /// it (D187). Counts as one download of the day.

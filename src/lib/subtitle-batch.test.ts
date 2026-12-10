@@ -19,7 +19,6 @@ import {
   NO_INTENT,
   NO_VIDEO,
   NO_VIDEO_SYNC,
-  processSummary,
   processTargets,
   removable,
   removeBlocked,
@@ -260,22 +259,6 @@ describe("subtitle batch status", () => {
     });
   });
 
-  it("sums up a finished run", () => {
-    expect(processSummary([job(1, "succeeded"), job(2, "succeeded")])).toEqual({
-      text: "Subtitles processed (2 subtitles): 2 done. Details in the Subtitles tab.",
-      warning: false,
-    });
-    const mixed = processSummary([
-      job(1, "succeeded"),
-      job(2, "succeeded", { message: "Not applied: …", outcome: { kind: "syncEnded", applied: false } }),
-      job(3, "failed"),
-      job(4, "cancelled"),
-    ]);
-    expect(mixed.text).toBe(
-      "Subtitles processed (4 subtitles): 1 done · 1 sync not applied · 1 failed · 1 stopped. Details in the Subtitles tab.",
-    );
-    expect(mixed.warning).toBe(true);
-  });
 });
 
 describe("subtitles without a video (D116)", () => {

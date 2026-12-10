@@ -917,6 +917,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::set_opensubtitles_login,
             commands::services::remove_opensubtitles_login,
             commands::services::opensubtitles_account,
+            commands::services::opensubtitles_quota,
             commands::services::opensubtitles_download,
             commands::services::online_subtitles_settings,
             commands::services::set_online_subtitles_settings,

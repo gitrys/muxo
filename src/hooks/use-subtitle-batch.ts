@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { commands, JOB_KINDS, SUBTITLE_EXTENSIONS, type Job_Serialize, type ProcessRequest } from "@/bindings";
-import { isActiveJob, NO_INTENT, processSummary, rowKey, type EditorTab, type RowIntent } from "@/lib/subtitle-batch";
+import { commands, SUBTITLE_EXTENSIONS, type ProcessRequest } from "@/bindings";
+import { NO_INTENT, rowKey, type EditorTab, type RowIntent } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 
 /**
@@ -156,31 +156,3 @@ export function useSubtitleBatch() {
 }
 
 export type SubtitleBatch = ReturnType<typeof useSubtitleBatch>;
-
-/**
- * One message when the processing jobs seen running have all ended (D74), as the old app's
- * "Subtitles batch finished"; works on whatever tab is open. `onShow` opens the Subtitles tab from
- * the message ("Show"); `null` while that tab is shown, where the message needs no button.
- */
-export function useSubtitlesProcessed(jobs: Job_Serialize[], onShow: (() => void) | null) {
-  const watched = useRef<Set<number>>(new Set());
-  // The latest, so a click on "Show" later jumps from where the user is then.
-  const show = useRef(onShow);
-  useEffect(() => {
-    show.current = onShow;
-  });
-  useEffect(() => {
-    const processing = jobs.filter((job) => job.kind === JOB_KINDS.subtitleProcess);
-    for (const job of processing) if (isActiveJob(job)) watched.current.add(job.id);
-    if (watched.current.size === 0) return;
-    const mine = processing.filter((job) => watched.current.has(job.id));
-    if (mine.some(isActiveJob)) return;
-    watched.current = new Set();
-    const summary = processSummary(mine);
-    showToast(
-      summary.text,
-      summary.warning ? "warning" : "info",
-      show.current === null ? undefined : { label: "Show", run: () => show.current?.() },
-    );
-  }, [jobs]);
-}

@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type AppUpdate_Serialize } from "@/bindings";
-import { showNotice } from "@/lib/toasts";
+import { showNotice, showToast } from "@/lib/toasts";
 import { updateLine, useAppUpdateAtStart } from "./use-app-update";
 
 vi.mock("@/bindings", async (importOriginal) => {
@@ -28,32 +28,28 @@ beforeEach(() => {
   vi.mocked(commands.checkAppUpdate).mockReset();
   vi.mocked(commands.openReleasePage).mockReset().mockResolvedValue(ok(null));
   vi.mocked(showNotice).mockReset();
+  vi.mocked(showToast).mockReset();
 });
 
-describe("useAppUpdateAtStart (D177)", () => {
-  it("shows a notice with the release page when the search at start found a newer Muxo", async () => {
+describe("useAppUpdateAtStart (D177, D193)", () => {
+  it("returns what the search at start found, for the activity center, without a toast", async () => {
     vi.mocked(commands.checkAppUpdate).mockResolvedValue(ok(found(true, true)));
-    renderHook(() => useAppUpdateAtStart());
-    await waitFor(() => expect(showNotice).toHaveBeenCalledTimes(1));
+    const { result } = renderHook(() => useAppUpdateAtStart());
+    expect(result.current).toBeNull();
+    await waitFor(() => expect(result.current?.newer).toBe(true));
     expect(commands.checkAppUpdate).toHaveBeenCalledWith(false);
-    const [text, tone, action] = vi.mocked(showNotice).mock.calls[0] ?? [];
-    expect(text).toBe("Muxo 0.8.0 is available.");
-    expect(tone).toBe("info");
-    expect(action?.label).toBe("Release page");
-    action?.run();
-    await waitFor(() => expect(commands.openReleasePage).toHaveBeenCalledTimes(1));
+    expect(result.current?.state.latest).toBe("0.8.0");
+    expect(showNotice).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
   });
 
-  it("stays quiet when the search did not run now, found nothing newer or failed", async () => {
-    for (const update of [found(true, false), found(false, true), found(false, true, { error: "offline" })]) {
-      vi.mocked(commands.checkAppUpdate).mockResolvedValue(ok(update));
-      const { unmount } = renderHook(() => useAppUpdateAtStart());
-      await waitFor(() => expect(commands.checkAppUpdate).toHaveBeenCalled());
-      await Promise.resolve();
-      unmount();
-      vi.mocked(commands.checkAppUpdate).mockClear();
-    }
-    expect(showNotice).not.toHaveBeenCalled();
+  it("stays null when the search failed", async () => {
+    vi.mocked(commands.checkAppUpdate).mockResolvedValue({ status: "error", error: { kind: "Io", message: "offline" } } as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { result } = renderHook(() => useAppUpdateAtStart());
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(result.current).toBeNull();
+    warn.mockRestore();
   });
 });
 

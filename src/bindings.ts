@@ -569,6 +569,11 @@ export const commands = {
 	 */
 	opensubtitlesAccount: (options?: InvokeOptions) => typedError<OpenSubtitlesQuota_Serialize | null, AppError>(__TAURI_INVOKE("opensubtitles_account", undefined, options)),
 	/**
+	 *  The day's OpenSubtitles downloads as OpenSubtitles said last, without asking it again; `None`
+	 *  before any answer in this session. For the activity center (D193), which must not cost a request.
+	 */
+	opensubtitlesQuota: (options?: InvokeOptions) => typedError<OpenSubtitlesQuota_Serialize | null, AppError>(__TAURI_INVOKE("opensubtitles_quota", undefined, options)),
+	/**
 	 *  Downloads the OpenSubtitles result `url` (or takes it from the last hour) into the store of
 	 *  downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
 	 *  it (D187). Counts as one download of the day.

@@ -244,7 +244,8 @@ export type RemuxPart = {
  * The bar at the bottom of the working tabs: on the left two rows, "Job" for what runs now and
  * "Batch" for all of it (D125, replacing the activities of D38 and the notice in the details);
  * then, on Main only, the output folder with "Change…" and the remux button; the menu of what
- * the PC does after the jobs everywhere (D125 addendum). Its height never changes: 49 px as
+ * the PC does after the jobs everywhere (D125 addendum); the counters of the activity center
+ * beside the rows (D193). Its height never changes: 49 px as
  * before, two rows of 18 px between 6 px of padding.
  */
 export function RemuxBar({
@@ -261,6 +262,7 @@ export function RemuxBar({
   onCancel,
   onRetry,
   onReveal,
+  activity,
 }: {
   /** The output folder and the remux button; null on the tabs besides Main. */
   remux: RemuxPart | null;
@@ -283,10 +285,12 @@ export function RemuxBar({
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onReveal: (path: string) => void;
+  /** The activity center (D193): its counters sit beside the rows, its panel opens above the bar. */
+  activity?: ReactNode;
 }) {
   const handlers = { onCancel, onRetry, onReveal };
   return (
-    <footer className="flex h-[49px] shrink-0 items-center gap-5 border-t px-3 py-1.5 text-xs text-muted-foreground">
+    <footer className="relative flex h-[49px] shrink-0 items-center gap-5 border-t px-3 py-1.5 text-xs text-muted-foreground">
       <div
         className="grid min-w-0 flex-1 grid-cols-[auto_minmax(7.5rem,1fr)_2.75rem_minmax(0,1fr)_2.75rem] grid-rows-[18px_18px] items-center gap-x-2.5"
         aria-live="polite"
@@ -300,6 +304,7 @@ export function RemuxBar({
           {...handlers}
         />
       </div>
+      {activity}
       {remux !== null && (
         <>
           <span aria-hidden className="h-7 w-px shrink-0 bg-border" />

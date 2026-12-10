@@ -1,7 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { commands, type AppUpdate_Serialize as AppUpdate } from "@/bindings";
 import { messageOf, refusalOf, unwrap } from "@/lib/backend";
-import { showNotice, showToast } from "@/lib/toasts";
+import { showToast } from "@/lib/toasts";
 
 /** Opens the page of the newer Muxo in the browser; a refusal shows as a warning. */
 export async function openReleasePage() {
@@ -9,26 +9,21 @@ export async function openReleasePage() {
   if (refusal !== null) showToast(refusal, "warning");
 }
 
-/** The notice of a newer Muxo, with the button to its page. */
-export function noticeOfNewer(update: AppUpdate) {
-  showNotice(`Muxo ${update.state.latest} is available.`, "info", {
-    label: "Release page",
-    run: () => void openReleasePage(),
-  });
-}
-
 /**
- * Looks once at start for a newer Muxo (D177). The backend asks GitHub only when the search is
- * switched on and a day has passed; the notice comes only when it asked just now, so at most once
- * a day. A failed search stays quiet here: the backend logs it and Settings › About shows it.
+ * Looks once at start for a newer Muxo (D177) and returns what is known, for the activity center
+ * (D193), which shows a newer version until it is installed or dismissed; no toast. The backend
+ * asks GitHub only when the search is switched on and a day has passed, else it answers with the
+ * version found before. A failed search stays quiet here: the backend logs it and Settings › About
+ * shows it.
  */
-export function useAppUpdateAtStart() {
+export function useAppUpdateAtStart(): AppUpdate | null {
+  const [update, setUpdate] = useState<AppUpdate | null>(null);
   useEffect(() => {
     let gone = false;
     void (async () => {
       try {
-        const update = await unwrap(() => commands.checkAppUpdate(false), "Looking for a newer Muxo failed");
-        if (!gone && update.checkedNow && update.newer) noticeOfNewer(update);
+        const found = await unwrap(() => commands.checkAppUpdate(false), "Looking for a newer Muxo failed");
+        if (!gone) setUpdate(found);
       } catch (e: unknown) {
         console.warn(messageOf(e));
       }
@@ -37,6 +32,7 @@ export function useAppUpdateAtStart() {
       gone = true;
     };
   }, []);
+  return update;
 }
 
 /** The state of the search in one line, for Settings › About. */

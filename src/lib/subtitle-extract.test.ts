@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize } from "@/bindings";
-import { describeExtractEnded, isActiveExtract } from "./subtitle-extract";
+import { describeExtractEnded } from "./subtitle-extract";
 
 function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {}): Job_Serialize {
   return {
@@ -18,12 +18,6 @@ function job(state: Job_Serialize["state"], fields: Partial<Job_Serialize> = {})
 }
 
 describe("extraction jobs", () => {
-  it("tells running from ended ones", () => {
-    expect(isActiveExtract(job("running"))).toBe(true);
-    expect(isActiveExtract(job("succeeded"))).toBe(false);
-    expect(isActiveExtract({ ...job("running"), kind: JOB_KINDS.remux })).toBe(false);
-  });
-
   it("names the saved file or why there is none", () => {
     const saved = (path: string, added: boolean) => ({ kind: "subtitleSaved", path, added }) as const;
     expect(
