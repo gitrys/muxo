@@ -7,12 +7,47 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.9.0] – 2026-12-11
+
 ### Added
 
+- **OpenSubtitles as a second source for online subtitles:** add your OpenSubtitles API key under
+  Settings › Services › OpenSubtitles and choose SubDL or OpenSubtitles in the Online subtitles
+  tab. Muxo searches by TMDB id, falls back to the name and can send the video's hash for exact
+  matches (on by default, can be switched off). Hearing-impaired, forced and machine-translated
+  subtitles are marked, and the download count is shown.
+- **Download from OpenSubtitles,** optionally with your account. The downloads left today are
+  shown under the results; a file taken again within an hour costs no download.
+- **Both services in one list:** switch on "Both services in one list" in the OpenSubtitles
+  settings, then "Both" in the Online subtitles tab searches SubDL and OpenSubtitles at once. A
+  Source column says where each result comes from, and if one service fails, the other's results
+  still show.
+- **VobSub subtitles (.idx + .sub):** add them to a video like SRT files: found next to the video,
+  via "Add subtitle…", dragged from the sidebar or taken from a ZIP archive. Muxo copies the .sub
+  together with its .idx and says so when the .sub is missing.
 - **Back up and restore the settings:** Settings › App › Backup saves a copy of Muxo's database
   (settings, rules, servers, favorite folders) and restores one at the next start. The file list
   stays as it is. API keys and logins are not in a backup; after a restore Muxo lists what to set
   up again on this PC, with links to each setting.
+
+### Changed
+
+- **The remux batch progress counts by file size,** so a small film added to a large batch no
+  longer makes the bar jump back.
+
+### Fixed
+
+- **Manual sync shows the right film:** the mpv inside Muxo's window no longer shows the previous
+  file when the editor of another file opens.
+- **Shift has a Play/Pause button.**
+- **Visual sync steps add up:** ten steps of −0.1 s now make exactly −1 s, and Play/Pause no longer
+  moves the scene.
+- **Dependencies:** minimatch updated for a security advisory (only used for development).
+
+### Note
+
+- **Linux is pretty much untested for now.** Development focuses on Windows; Linux will be tested
+  properly later.
 
 ## [0.8.0] – 2026-12-10
 
@@ -351,7 +386,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/gitrys/muxo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/gitrys/muxo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gitrys/muxo/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gitrys/muxo/compare/v0.5.0...v0.6.0
