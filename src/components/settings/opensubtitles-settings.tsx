@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
 import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useOpenSubtitlesLogin } from "@/hooks/use-opensubtitles-login";
-import { OPENSUBTITLES_KEY } from "@/lib/navigation";
+import { OPENSUBTITLES_ACCOUNT, OPENSUBTITLES_KEY } from "@/lib/navigation";
 import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
 
 const STATE_TEXT = {
@@ -174,7 +174,7 @@ function AccountSection({ hasKey }: { hasKey: boolean }) {
   };
 
   return (
-    <SettingsSection title="Account (optional)">
+    <SettingsSection id={OPENSUBTITLES_ACCOUNT} title="Account (optional)">
       <SettingRow
         name="Status"
         hint={

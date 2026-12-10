@@ -63,8 +63,8 @@ use muxo_core::tools::{self, ToolLocator, ToolPackage, ToolsStatus};
 use muxo_core::window_state::{Screen, WindowState};
 use muxo_core::work::{self, WorkView};
 use muxo_core::{
-    AppError, crash_log, extract, file_cache, mkvmerge, platform, preview, retime, scan, sidecar,
-    subtitle_process, sync, track_cues,
+    AppError, backup, crash_log, extract, file_cache, mkvmerge, platform, preview, retime, scan,
+    sidecar, subtitle_process, sync, track_cues,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -343,11 +343,32 @@ fn tidy_cut_out_audio(dir: &Path, until: sync::KeepAudio, open: Option<&[PathBuf
     }
 }
 
-/// Opens the database in the data folder; jobs and the file list share it.
-fn open_db() -> Result<(Arc<Db>, PathBuf), AppError> {
+/// Opens the database in the data folder; jobs and the file list share it. A restore waiting from
+/// the last session is put in place first (D192); why it failed is kept for the window.
+fn open_db() -> Result<(Arc<Db>, PathBuf, Option<String>), AppError> {
     let data_dir = platform::data_dir()?;
+    let restore_failed = match backup::apply_pending_restore(&data_dir) {
+        Ok(true) => {
+            log::info!("Restored the database from a backup");
+            None
+        }
+        Ok(false) => None,
+        Err(e) => {
+            log::error!("Restoring the database from a backup failed: {e}");
+            Some(e.to_string())
+        }
+    };
     let db = Db::open_in(&data_dir)?;
-    Ok((Arc::new(db), data_dir))
+    Ok((Arc::new(db), data_dir, restore_failed))
+}
+
+/// The open database and its folder, for backing it up and restoring it (D192); none without a
+/// database.
+struct Database {
+    db: Option<Arc<Db>>,
+    dir: Option<PathBuf>,
+    /// Why the restore waiting from the last session could not be put in place.
+    restore_failed: Mutex<Option<String>>,
 }
 
 /// Starts the job system with every job kind.
@@ -943,6 +964,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::app::log_auto_refresh,
             commands::app::set_log_auto_refresh,
             commands::app::open_log_folder,
+            commands::app::back_up_database,
+            commands::app::restore_database,
+            commands::app::restore_pending,
+            commands::app::cancel_restore,
+            commands::app::restore_notice,
+            commands::app::dismiss_restore_notice,
             commands::app::jobs_snapshot,
             commands::app::work_view,
             commands::app::cancel_job,
@@ -1166,8 +1193,18 @@ pub fn run() {
             let power: SharedPower =
                 Arc::new(Power::new(power_notifier(handle), server_suspender(handle)));
             let decoded_limit = Arc::new(AtomicU32::new(audio_align::DECODED_LIMIT_DEFAULT_GB));
+            let mut database = Database {
+                db: None,
+                dir: None,
+                restore_failed: Mutex::new(None),
+            };
             let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match open_db() {
-                Ok((db, data_dir)) => {
+                Ok((db, data_dir, restore_failed)) => {
+                    database = Database {
+                        db: Some(Arc::clone(&db)),
+                        dir: Some(data_dir.clone()),
+                        restore_failed: Mutex::new(restore_failed),
+                    };
                     let subdl = Subdl::new(
                         Arc::new(muxo_core::subdl::HttpTransport::default()),
                         Some(Arc::clone(&db)),
@@ -1291,6 +1328,7 @@ pub fn run() {
                     )
                 }
             };
+            app.manage(database);
             app.manage(LibrarySender(sender));
             app.manage::<SharedWork>(work);
             app.manage(LastToolUpdates::default());

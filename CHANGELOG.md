@@ -7,6 +7,13 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Back up and restore the settings:** Settings › App › Backup saves a copy of Muxo's database
+  (settings, rules, servers, favorite folders) and restores one at the next start. The file list
+  stays as it is. API keys and logins are not in a backup; after a restore Muxo lists what to set
+  up again on this PC, with links to each setting.
+
 ## [0.8.0] – 2026-12-10
 
 ### Added

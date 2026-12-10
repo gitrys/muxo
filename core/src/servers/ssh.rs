@@ -77,6 +77,11 @@ impl SshKeys {
             .map_err(|e| keyring_error(&e, "save"))
     }
 
+    /// Whether the keyring has the key of server `id` (D192); an error when it cannot be read.
+    pub fn has_key(&self, id: u32) -> Result<bool, AppError> {
+        self.get(id).map(|key| key.is_some())
+    }
+
     /// Forgets the key of server `id`; a missing key or keyring is no error.
     pub fn forget(&self, id: u32) -> Result<(), AppError> {
         match self.vault.entry(&entry_name(id)).delete() {

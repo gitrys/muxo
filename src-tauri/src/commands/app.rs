@@ -2,6 +2,9 @@
 //! jobs (moved from `lib.rs`, ta06 B3).
 
 use crate::*;
+use muxo_core::backup::{RestoreGap, RestoreNotice};
+use muxo_core::jobs::JobState;
+use muxo_core::secrets::KeyState;
 
 /// What the PC's power does now (D133); later changes arrive as `PowerChanged`.
 #[tauri::command]
@@ -590,4 +593,164 @@ pub struct UpdateCheck {
 #[specta::specta]
 pub(crate) fn work_view(work: State<'_, SharedWork>) -> Result<WorkView, AppError> {
     Ok(work.view())
+}
+
+impl Database {
+    fn open(&self) -> Result<(Arc<Db>, PathBuf), AppError> {
+        match (&self.db, &self.dir) {
+            (Some(db), Some(dir)) => Ok((Arc::clone(db), dir.clone())),
+            _ => Err(AppError::InvalidState(
+                "There is no database to back up or restore: the data folder is not available."
+                    .to_owned(),
+            )),
+        }
+    }
+
+    fn failed(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.restore_failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Saves a copy of the database as `path` (D192), also while jobs run. Keys and logins are not in
+/// it: they stay in the system keyring.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn back_up_database(
+    database: State<'_, Database>,
+    path: String,
+) -> Result<(), AppError> {
+    let (db, _) = database.open()?;
+    run_blocking("Backing up the database", move || {
+        backup::back_up(&db, Path::new(&path))
+    })
+    .await
+}
+
+/// Checks the backup at `path` and puts it in place at the next start (D192); refused while jobs
+/// wait or run, since the restore empties the job list.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn restore_database(
+    database: State<'_, Database>,
+    jobs: State<'_, Jobs>,
+    path: String,
+) -> Result<(), AppError> {
+    let (_, dir) = database.open()?;
+    if let Ok(manager) = jobs.manager() {
+        let busy = manager
+            .snapshot()?
+            .jobs
+            .iter()
+            .any(|job| matches!(job.state, JobState::Queued | JobState::Running));
+        if busy {
+            return Err(AppError::InvalidState(
+                "Jobs are waiting or running. Restore once they are done or cancelled.".to_owned(),
+            ));
+        }
+    }
+    run_blocking("Preparing the restore", move || {
+        backup::stage_restore(Path::new(&path), &dir)
+    })
+    .await
+}
+
+/// Whether a restore waits for the next start (D192).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn restore_pending(database: State<'_, Database>) -> Result<bool, AppError> {
+    Ok(database.dir.as_deref().is_some_and(backup::restore_pending))
+}
+
+/// Drops the restore that waits for the next start (D192).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn cancel_restore(database: State<'_, Database>) -> Result<(), AppError> {
+    let (_, dir) = database.open()?;
+    backup::cancel_restore(&dir)
+}
+
+/// After a restore (D192): what this PC lacks of what the restored database expects, or why the
+/// restore failed; `None` when there was none. Asked at every start until the notice is dismissed,
+/// so it lists what is still missing; with nothing missing it is dismissed here. Not on the main
+/// thread: it asks the keyring.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn restore_notice(
+    database: State<'_, Database>,
+    settings: State<'_, SharedSettings>,
+    secrets: State<'_, SharedSecrets>,
+    subdl: State<'_, SharedSubdl>,
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+    servers: State<'_, SharedServers>,
+    ssh_keys: State<'_, SharedSshKeys>,
+) -> Result<Option<RestoreNotice>, AppError> {
+    let failed = database.failed().clone();
+    let due = match &database.db {
+        Some(db) => backup::notice_due(db)?.then(|| Arc::clone(db)),
+        None => None,
+    };
+    let Some(db) = due else {
+        return Ok(failed.map(|failed| RestoreNotice {
+            failed: Some(failed),
+            gaps: Vec::new(),
+        }));
+    };
+    let tool_folders = lock_settings(&settings).tool_folders().clone();
+    let (secrets, subdl, opensubtitles, servers, ssh_keys) = (
+        Arc::clone(&secrets),
+        Arc::clone(&subdl),
+        Arc::clone(&opensubtitles),
+        Arc::clone(&servers),
+        Arc::clone(&ssh_keys),
+    );
+    run_blocking("Checking the restored settings", move || {
+        let missing = |state: KeyState| state == KeyState::None;
+        let mut gaps = Vec::new();
+        if missing(secrets.status().state) {
+            gaps.push(RestoreGap::TmdbKey);
+        }
+        if missing(subdl.status().state) {
+            gaps.push(RestoreGap::SubdlKey);
+        }
+        if missing(opensubtitles.status().state) {
+            gaps.push(RestoreGap::OpenSubtitlesKey);
+        }
+        if missing(opensubtitles.login_status().state) {
+            gaps.push(RestoreGap::OpenSubtitlesLogin);
+        }
+        let set_up: Vec<Server> = servers::lock(&servers)
+            .list()
+            .iter()
+            .filter(|server| server.ssh_ready)
+            .cloned()
+            .collect();
+        for server in set_up {
+            match ssh_keys.has_key(server.id) {
+                Ok(true) => {}
+                Ok(false) => gaps.push(RestoreGap::ServerLogin { name: server.name }),
+                // No keyring to look in: the Servers page says so itself.
+                Err(e) => log::warn!("The SSH key of {} could not be looked up: {e}", server.name),
+            }
+        }
+        gaps.extend(backup::missing_tool_folders(&tool_folders));
+        // Nothing left to set up: told once, then done.
+        if gaps.is_empty() && failed.is_none() {
+            backup::dismiss_notice(&db)?;
+        }
+        Ok(Some(RestoreNotice { failed, gaps }))
+    })
+    .await
+}
+
+/// The notice after a restore was seen (D192); it does not come again.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn dismiss_restore_notice(database: State<'_, Database>) -> Result<(), AppError> {
+    *database.failed() = None;
+    match &database.db {
+        Some(db) => backup::dismiss_notice(db),
+        None => Ok(()),
+    }
 }

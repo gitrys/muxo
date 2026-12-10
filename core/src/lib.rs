@@ -7,6 +7,7 @@ pub mod app_update;
 pub mod audio_align;
 pub mod audio_merge;
 pub mod audio_play;
+pub mod backup;
 pub mod coalesce;
 pub mod crash_log;
 pub mod db;

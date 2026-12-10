@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { AboutSettings } from "./about-settings";
 import { AppearanceSettings } from "./appearance-settings";
 import { AudioSyncSettings } from "./audio-sync-settings";
+import { BackupSettings } from "./backup-settings";
 import { ServersSettings } from "./servers-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
 import { ExclusionsSettings } from "./exclusions-settings";
@@ -52,6 +53,7 @@ type OtherPage =
   | "keyboard"
   | "power"
   | "logging"
+  | "backup"
   | "about";
 
 /** The pages outside the rules, in the order of their groups in the navigation. */
@@ -139,6 +141,13 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     group: "App",
     title: "Logging",
     description: "What Muxo writes to its log file, to find out what happened when something goes wrong.",
+  },
+  {
+    id: "backup",
+    group: "App",
+    title: "Backup",
+    description:
+      "A copy of Muxo's settings to keep or take to another PC, and a restore from one. Keys and logins stay in the system keyring.",
   },
   {
     id: "about",
@@ -365,6 +374,8 @@ function OtherPageContent({
       return <PowerSettings />;
     case "logging":
       return <LoggingSettings />;
+    case "backup":
+      return <BackupSettings />;
     case "about":
       return <AboutSettings />;
   }

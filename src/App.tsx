@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
-import { APP_VERSION, type LibraryFile_Serialize } from "@/bindings";
+import { APP_VERSION, commands, type LibraryFile_Serialize, type RestoreNotice } from "@/bindings";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { CopyButton } from "@/components/copy-button";
 import { AppDragPreview } from "@/components/app-drag-preview";
@@ -18,6 +18,7 @@ import { FolderRail } from "@/components/folder-sidebar/folder-rail";
 import { FolderSidebar, type SidebarTargets } from "@/components/folder-sidebar/folder-sidebar";
 import { PowerCountdown } from "@/components/power-countdown";
 import { RemuxBar } from "@/components/remux-status";
+import { RestoreNoticeDialog } from "@/components/restore-notice-dialog";
 import { SettingsView, type SettingsPage } from "@/components/settings/settings-view";
 import { Toaster } from "@/components/toaster";
 import { OnTopToggle } from "@/components/on-top-toggle";
@@ -89,7 +90,7 @@ import { findSeason, type Season } from "@/lib/season-subtitles";
 import { sidebarStatus } from "@/lib/sidebar-status";
 import { batchRows, latestJobs, rowKey } from "@/lib/subtitle-batch";
 import { cn } from "@/lib/utils";
-import { messageOf } from "@/lib/backend";
+import { messageOf, unwrap } from "@/lib/backend";
 import { showToast } from "@/lib/toasts";
 
 /**
@@ -150,6 +151,20 @@ export default function App() {
     setView("files");
     setSelectedPath(first);
     setSelection({ ids: new Set(), anchor: first });
+  }, []);
+  // After a restore of the database (D192): what to set up again, asked once at the start.
+  const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null);
+  useEffect(() => {
+    unwrap(() => commands.restoreNotice(), "What the restore left to set up could not be read")
+      .then((notice) => {
+        if (notice === null) return;
+        if (notice.failed === null && notice.gaps.length === 0) {
+          showToast("Database restored from the backup; nothing is left to set up.");
+          return;
+        }
+        setRestoreNotice(notice);
+      })
+      .catch((e: unknown) => showToast(messageOf(e), "warning"));
   }, []);
   // The Subtitles tab (D74): what is ticked there, and the subtitle files waiting to be assigned.
   const subtitleBatch = useSubtitleBatch();
@@ -1051,6 +1066,22 @@ export default function App() {
           onAdd={(groups, loose) => {
             setAssigning(null);
             void library.addSubtitlesToEpisodes(groups, loose);
+          }}
+        />
+      )}
+      {restoreNotice !== null && (
+        <RestoreNoticeDialog
+          notice={restoreNotice}
+          onOpen={(page, anchor) => {
+            // Only hidden: the next start lists again what is still missing.
+            setRestoreNotice(null);
+            jump({ tab: "settings", page, anchor });
+          }}
+          onClose={() => {
+            setRestoreNotice(null);
+            void unwrap(() => commands.dismissRestoreNotice(), "The notice could not be closed").catch((e: unknown) =>
+              showToast(messageOf(e), "warning"),
+            );
           }}
         />
       )}

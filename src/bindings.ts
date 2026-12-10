@@ -713,6 +713,29 @@ export const commands = {
 	/**  Opens the folder of the log files in the file manager. */
 	openLogFolder: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_log_folder", undefined, options)),
 	/**
+	 *  Saves a copy of the database as `path` (D192), also while jobs run. Keys and logins are not in
+	 *  it: they stay in the system keyring.
+	 */
+	backUpDatabase: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("back_up_database", { path }, options)),
+	/**
+	 *  Checks the backup at `path` and puts it in place at the next start (D192); refused while jobs
+	 *  wait or run, since the restore empties the job list.
+	 */
+	restoreDatabase: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_database", { path }, options)),
+	/**  Whether a restore waits for the next start (D192). */
+	restorePending: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("restore_pending", undefined, options)),
+	/**  Drops the restore that waits for the next start (D192). */
+	cancelRestore: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_restore", undefined, options)),
+	/**
+	 *  After a restore (D192): what this PC lacks of what the restored database expects, or why the
+	 *  restore failed; `None` when there was none. Asked at every start until the notice is dismissed,
+	 *  so it lists what is still missing; with nothing missing it is dismissed here. Not on the main
+	 *  thread: it asks the keyring.
+	 */
+	restoreNotice: (options?: InvokeOptions) => typedError<RestoreNotice_Serialize | null, AppError>(__TAURI_INVOKE("restore_notice", undefined, options)),
+	/**  The notice after a restore was seen (D192); it does not come again. */
+	dismissRestoreNotice: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("dismiss_restore_notice", undefined, options)),
+	/**
 	 *  All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
 	 *  when the database could not be opened at start.
 	 */
@@ -3833,6 +3856,30 @@ export type Remuxed_Serialize = {
 	 *  saved before MVP 5, which are all remuxes.
 	 */
 	inPlace: boolean,
+};
+
+/**  Something a restored database expects that this PC does not have (D192). */
+export type RestoreGap = { kind: "tmdbKey" } | { kind: "subdlKey" } | { kind: "openSubtitlesKey" } | { kind: "openSubtitlesLogin" } | 
+/**  A server whose SSH login was set up, without its key in this keyring. */
+{ kind: "serverLogin"; name: string } | 
+/**  A folder chosen for a tool that is not there. */
+{ kind: "toolFolder"; package: ToolPackage; folder: string };
+
+/**  What the window shows after a restore. */
+export type RestoreNotice = RestoreNotice_Serialize | RestoreNotice_Deserialize;
+
+/**  What the window shows after a restore. */
+export type RestoreNotice_Deserialize = {
+	/**  Why the restore could not be put in place at the start; the database is as it was. */
+	failed?: string | null,
+	gaps: RestoreGap[],
+};
+
+/**  What the window shows after a restore. */
+export type RestoreNotice_Serialize = {
+	/**  Why the restore could not be put in place at the start; the database is as it was. */
+	failed: string | null,
+	gaps: RestoreGap[],
 };
 
 /**  How the cues move. */

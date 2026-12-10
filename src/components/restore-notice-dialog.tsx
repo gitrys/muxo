@@ -1,0 +1,124 @@
+import { CircleAlert, CircleDashed } from "lucide-react";
+import type { RestoreGap, RestoreNotice, ToolPackage } from "@/bindings";
+import type { SettingsPage } from "@/components/settings/settings-view";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  OPENSUBTITLES_ACCOUNT,
+  OPENSUBTITLES_KEY,
+  PAGE_HEAD,
+  SERVER_LIST,
+  SUBDL_KEY,
+  TMDB_KEY,
+} from "@/lib/navigation";
+
+const TOOL_NAMES: Record<ToolPackage, string> = {
+  mkvtoolnix: "MKVToolNix",
+  ffmpeg: "ffmpeg",
+  alass: "alass",
+  python: "Python",
+  mpv: "mpv",
+  lapse: "LAPSE",
+};
+
+/** What a gap asks for, and the settings section that does it. */
+export function gapEntry(gap: RestoreGap): { text: string; link: string; page: SettingsPage; anchor: string } {
+  switch (gap.kind) {
+    case "tmdbKey":
+      return { text: "Enter the TMDB API key.", link: "TMDB", page: "tmdb", anchor: TMDB_KEY };
+    case "subdlKey":
+      return { text: "Enter the SubDL API key, if you use SubDL.", link: "SubDL", page: "subdl", anchor: SUBDL_KEY };
+    case "openSubtitlesKey":
+      return {
+        text: "Enter the OpenSubtitles API key, if you use OpenSubtitles.",
+        link: "OpenSubtitles",
+        page: "opensubtitles",
+        anchor: OPENSUBTITLES_KEY,
+      };
+    case "openSubtitlesLogin":
+      return {
+        text: "Log in to OpenSubtitles again, if you had an account there.",
+        link: "OpenSubtitles account",
+        page: "opensubtitles",
+        anchor: OPENSUBTITLES_ACCOUNT,
+      };
+    case "serverLogin":
+      return {
+        text: `${gap.name}: its SSH key is not in this keyring. Reset the login and set it up again.`,
+        link: "Servers",
+        page: "servers",
+        anchor: SERVER_LIST,
+      };
+    case "toolFolder":
+      return {
+        text: `${TOOL_NAMES[gap.package]}: the folder ${gap.folder} is not on this PC. Choose another or use the automatic search.`,
+        link: "Tools",
+        page: "tools",
+        anchor: PAGE_HEAD,
+      };
+  }
+}
+
+/**
+ * After a restore (D192): what this PC still lacks of what the backup expects, each with a link to
+ * its settings, or why the restore failed. "Close" ends it; a link only hides it, so the next
+ * start lists again what is still missing.
+ */
+export function RestoreNoticeDialog({
+  notice,
+  onOpen,
+  onClose,
+}: {
+  notice: RestoreNotice;
+  onOpen: (page: SettingsPage, anchor: string) => void;
+  onClose: () => void;
+}) {
+  const failed = notice.failed;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex w-[34rem] max-w-[calc(100vw-2rem)] flex-col gap-4 px-5 pt-4 pb-4">
+        <div className="flex flex-col gap-2 pr-8">
+          <DialogTitle>{failed !== null ? "The restore failed" : "Database restored"}</DialogTitle>
+          <DialogDescription>
+            {failed !== null
+              ? "Muxo started with the database it had before. The backup is kept as muxo.db.restore-failed in the data folder."
+              : "The settings come from the backup. Keys and logins are not in a backup; set these up again on this PC:"}
+          </DialogDescription>
+        </div>
+        {failed !== null && (
+          <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
+            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 select-text">{failed}</span>
+          </p>
+        )}
+        {notice.gaps.length > 0 && (
+          <ul className="flex flex-col divide-y divide-border rounded-lg border bg-card px-3">
+            {notice.gaps.map((gap, i) => {
+              const entry = gapEntry(gap);
+              return (
+                // The same kind can come twice (two servers); the place in the list is its identity.
+                <li key={i} className="flex items-center gap-3 py-2 text-sm">
+                  <CircleDashed className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1">{entry.text}</span>
+                  <Button
+                    size="sm"
+                    variant="link"
+                    className="h-auto shrink-0 px-0 text-xs"
+                    onClick={() => onOpen(entry.page, entry.anchor)}
+                  >
+                    Open {entry.link}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="flex justify-end">
+          <Button size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

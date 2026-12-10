@@ -306,6 +306,11 @@ fn package_info(package: ToolPackage) -> &'static PackageInfo {
         .expect("every ToolPackage has an entry in PACKAGES")
 }
 
+/// Every package, in the order of the Tools page.
+pub fn packages() -> impl Iterator<Item = ToolPackage> {
+    PACKAGES.iter().map(|info| info.package)
+}
+
 /// True if Muxo installs `package` on Linux too (D67), not only on Windows.
 pub fn installs_everywhere(package: ToolPackage) -> bool {
     package_info(package).everywhere
