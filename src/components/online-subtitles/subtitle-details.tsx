@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import type { SubdlSubtitle_Serialize as SubdlSubtitle } from "@/bindings";
-import { episodeLabel } from "@/lib/subdl";
+import { episodeLabel, sourceName } from "@/lib/subdl";
 
 const SECTION_LABEL = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 const INFO_CHIP = "inline-flex h-6 items-center rounded-pill bg-muted px-2.5 text-2xs font-medium text-foreground/80";
@@ -22,12 +22,17 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
   const language = subtitle.languageName
     ? subtitle.languageName.charAt(0).toUpperCase() + subtitle.languageName.slice(1)
     : subtitle.language;
+  const service = sourceName(subtitle.source);
+  const openSubtitles = subtitle.source === "openSubtitles";
   const chips = [
     language,
-    "SubDL",
+    service,
     episode,
     subtitle.fps ? `${subtitle.fps} fps` : null,
     subtitle.hearingImpaired ? "Hearing impaired" : null,
+    subtitle.foreignPartsOnly ? "Forced" : null,
+    subtitle.machineTranslated ? "Machine translated" : null,
+    subtitle.downloadCount !== null ? `${subtitle.downloadCount.toLocaleString()} downloads` : null,
   ].filter((chip): chip is string => Boolean(chip));
   const releases = subtitle.releases.length > 0 ? subtitle.releases : [subtitle.releaseName].filter(Boolean);
 
@@ -48,7 +53,8 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
         {subtitle.author && <span className="text-xs text-muted-foreground">by {subtitle.author}</span>}
         {subtitle.archiveName && (
           <span className="text-xs text-muted-foreground">
-            Archive on SubDL: <span className="font-mono text-2xs break-all select-text">{subtitle.archiveName}</span>
+            {openSubtitles ? "File on OpenSubtitles" : "Archive on SubDL"}:{" "}
+            <span className="font-mono text-2xs break-all select-text">{subtitle.archiveName}</span>
           </span>
         )}
       </div>
@@ -59,7 +65,11 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
             <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
             <span>
               <span className="font-semibold">Same release.</span>{" "}
-              <span className="text-muted-foreground">Made for your file, so it most likely needs no sync.</span>
+              <span className="text-muted-foreground">
+                {subtitle.moviehashMatch
+                  ? "OpenSubtitles found it by your video’s hash, so it most likely needs no sync."
+                  : "Made for your file, so it most likely needs no sync."}
+              </span>
             </span>
           </div>
         )}
@@ -74,7 +84,7 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
             ))}
           </ul>
           {subtitle.releases.length === 0 && (
-            <span className="text-xs text-muted-foreground">SubDL lists no other releases for this subtitle.</span>
+            <span className="text-xs text-muted-foreground">{service} lists no other releases for this subtitle.</span>
           )}
         </div>
 

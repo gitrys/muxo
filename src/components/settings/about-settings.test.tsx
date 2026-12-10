@@ -72,6 +72,7 @@ describe("AboutSettings (D110)", () => {
     expect(notice.compareDocumentPosition(logo) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(within(sources).getByText("https://www.themoviedb.org/")).toBeTruthy();
     expect(within(sources).getByText("https://subdl.com/")).toBeTruthy();
+    expect(within(sources).getByText("https://www.opensubtitles.com/")).toBeTruthy();
   });
 
   it("copies the address of each row and says Copied", async () => {
@@ -79,8 +80,8 @@ describe("AboutSettings (D110)", () => {
     render(<AboutSettings />);
 
     const buttons = screen.getAllByRole("button", { name: /^Copy the address of / });
-    // Source code, TMDB, SubDL and the eight tools.
-    expect(buttons).toHaveLength(11);
+    // Source code, TMDB, SubDL, OpenSubtitles and the eight tools.
+    expect(buttons).toHaveLength(12);
     for (const button of buttons) {
       const row = button.closest<HTMLElement>("[data-setting]");
       if (row === null) throw new Error("copy button outside a row");

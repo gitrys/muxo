@@ -68,7 +68,7 @@ import {
   placeHere,
   placeName,
   SERVER_LIST,
-  SUBDL_KEY,
+  OPENSUBTITLES_KEY, SUBDL_KEY,
   SYNC_SETTINGS,
   TMDB_KEY,
   placeForTrack,
@@ -829,7 +829,13 @@ export default function App() {
           request={onlineRequest}
           isLocked={isLocked}
           onShowSeason={(group) => jump({ tab: "main", view: "files", path: null, track: null, dialog: null, group })}
-          onOpenSettings={() => jump({ tab: "settings", page: "subdl", anchor: SUBDL_KEY })}
+          onOpenSettings={(source) =>
+            jump(
+              source === "openSubtitles"
+                ? { tab: "settings", page: "opensubtitles", anchor: OPENSUBTITLES_KEY }
+                : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
+            )
+          }
           back={tab === "online" ? back : null}
         />
         {/* Hidden, not unmounted, outside its tab: files, measurement and fields stay (D142). */}

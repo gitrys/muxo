@@ -15,6 +15,7 @@ use crate::tmdb::ApiKey;
 const SERVICE: &str = "muxo";
 const TMDB_USER: &str = "tmdb-api-key";
 const SUBDL_USER: &str = "subdl-api-key";
+const OPENSUBTITLES_USER: &str = "opensubtitles-api-key";
 
 /// Why the keyring could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,11 @@ impl KeyringStore {
     /// The entry of the SubDL key (D71).
     pub fn subdl() -> KeyringStore {
         KeyringStore::named(SUBDL_USER)
+    }
+
+    /// The entry of the OpenSubtitles key (D187).
+    pub fn opensubtitles() -> KeyringStore {
+        KeyringStore::named(OPENSUBTITLES_USER)
     }
 
     pub fn named(name: &str) -> KeyringStore {

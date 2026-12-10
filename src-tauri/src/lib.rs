@@ -26,6 +26,7 @@ use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot, TrackEdit,
 };
 use muxo_core::logging::{self, LogLevel};
+use muxo_core::opensubtitles::OpenSubtitles;
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
 use muxo_core::platform::PowerOffers;
 use muxo_core::power::{AfterJobs, Power, PowerState};
@@ -42,7 +43,8 @@ use muxo_core::servers::monitor::{ServerMonitor, ServerStatus};
 use muxo_core::servers::ssh::{self, SshKeys, SuspendOutcome};
 use muxo_core::servers::{self, Server, ServerInput, Servers, SharedServers, wol};
 use muxo_core::settings::{
-    self, Appearance, AudioSyncLook, GroupList, MpvPlacement, Settings, SpeechFromOpen, Theme,
+    self, Appearance, AudioSyncLook, GroupList, MpvPlacement, OnlineSubtitles, Settings,
+    SpeechFromOpen, Theme,
 };
 use muxo_core::sound::{self, SoundKind, SoundParams, SoundPlayer};
 use muxo_core::speech;
@@ -112,6 +114,7 @@ type SharedTmdb = Arc<Tmdb>;
 
 /// The SubDL client with its cache and key (D71).
 type SharedSubdl = Arc<Subdl>;
+type SharedOpenSubtitles = Arc<OpenSubtitles>;
 
 /// Where the programs are (D30), shared with the jobs that run them.
 type SharedTools = Arc<ToolLocator>;
@@ -883,6 +886,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::subdl_export_place,
             commands::services::subdl_take,
             commands::services::subdl_account,
+            commands::services::opensubtitles_status,
+            commands::services::set_opensubtitles_key,
+            commands::services::remove_opensubtitles_key,
+            commands::services::opensubtitles_search,
+            commands::services::opensubtitles_search_season,
+            commands::services::online_subtitles_settings,
+            commands::services::set_online_subtitles_settings,
             commands::services::reveal_downloaded_subtitle,
             commands::files::reveal_remuxed,
             commands::files::open_output_dir,
@@ -1142,6 +1152,10 @@ pub fn run() {
             // a database.
             let subdl_secrets = || Secrets::load_for("SubDL", Box::new(KeyringStore::subdl()));
             let mut subdl_client: Option<SharedSubdl> = None;
+            // The OpenSubtitles key and its cache of searches (D187), as SubDL's.
+            let opensubtitles_secrets =
+                || Secrets::load_for("OpenSubtitles", Box::new(KeyringStore::opensubtitles()));
+            let mut opensubtitles_client: Option<SharedOpenSubtitles> = None;
             // Before the jobs: a job left queued by the last session can report at once (D133).
             let power: SharedPower =
                 Arc::new(Power::new(power_notifier(handle), server_suspender(handle)));
@@ -1157,6 +1171,11 @@ pub fn run() {
                     // Archives waiting for a choice do not outlive a restart (D72).
                     subdl.clean_archives(true);
                     subdl_client = Some(Arc::new(subdl));
+                    opensubtitles_client = Some(Arc::new(OpenSubtitles::new(
+                        Arc::new(muxo_core::opensubtitles::HttpTransport::default()),
+                        Some(Arc::clone(&db)),
+                        opensubtitles_secrets(),
+                    )));
                     // The listed paths only when the list was read: with one that could not be,
                     // every folder of copies would look orphaned (D96).
                     let (mut library, to_analyze, listed) = match Library::load(Arc::clone(&db)) {
@@ -1322,6 +1341,13 @@ pub fn run() {
                     Arc::new(muxo_core::subdl::HttpTransport::default()),
                     None,
                     subdl_secrets(),
+                ))
+            }));
+            app.manage::<SharedOpenSubtitles>(opensubtitles_client.unwrap_or_else(|| {
+                Arc::new(OpenSubtitles::new(
+                    Arc::new(muxo_core::opensubtitles::HttpTransport::default()),
+                    None,
+                    opensubtitles_secrets(),
                 ))
             }));
             app.manage(tools);

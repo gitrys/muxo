@@ -6,6 +6,7 @@ import {
   filterCounts,
   filterGroups,
   formOf,
+  hintSourceText,
   languageCode,
   missingLabel,
   missingTitle,
@@ -22,6 +23,7 @@ import {
   quotaLevel,
   quotaText,
   resultColumns,
+  sourceName,
   packSummary,
   packTakes,
   savedText,
@@ -95,9 +97,33 @@ function subtitle(over: Partial<SubdlSubtitle_Serialize> = {}): SubdlSubtitle_Se
     fits: false,
     covers: [],
     fitsPaths: [],
+    source: "subdl",
+    fileId: null,
+    foreignPartsOnly: false,
+    moviehashMatch: false,
+    machineTranslated: false,
+    downloadCount: null,
     ...over,
   };
 }
+
+describe("OpenSubtitles results (D187)", () => {
+  it("names the service and where a hint comes from", () => {
+    expect(sourceName("subdl")).toBe("SubDL");
+    expect(sourceName("openSubtitles")).toBe("OpenSubtitles");
+    expect(hintSourceText("file")).toBe("SubDL’s archive name");
+    expect(hintSourceText("file", "openSubtitles")).toBe("the file name on OpenSubtitles");
+    expect(hintSourceText("note", "openSubtitles")).toBe("the uploader’s note");
+  });
+
+  it("has no row buttons where Muxo cannot download", () => {
+    const groups = [{ code: "EN", name: "English", subtitles: [subtitle({ source: "openSubtitles" })] }];
+    expect(resultColumns(groups, true).actions).toBe(true);
+    expect(resultColumns(groups, true, false, false).actions).toBe(false);
+    expect(resultColumns(groups, false, true, false).actions).toBe(false);
+    expect(resultColumns(groups, true, false, false).fit).toBe(true);
+  });
+});
 
 describe("the search field", () => {
   it("reads tmdb:ID and IMDb tt… as ids, anything else as a name", () => {

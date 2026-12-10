@@ -5,7 +5,7 @@ import { CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
 import { blockedProps } from "@/lib/blocked";
-import { coverText, episodeLabel, hintSourceText, type ResultColumns } from "@/lib/subdl";
+import { coverText, episodeLabel, hintSourceText, sourceName, type ResultColumns } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
 /**
@@ -45,25 +45,42 @@ function gridTemplate(columns: ResultColumns): string {
     .join(" ");
 }
 
-/** HI from SubDL (filled), Forced / HI guessed (outlined), "No HI" when a hint says so, else "—". */
+/**
+ * HI and Forced from the service (filled), Forced / HI guessed (outlined), "No HI" when a hint says
+ * so, "MT" for a machine translation (OpenSubtitles, D187), else "—".
+ */
 export function SubtitleFlags({ subtitle }: { subtitle: SubdlSubtitle }) {
-  const { hints } = subtitle;
+  const { hints, source } = subtitle;
+  const service = sourceName(source);
   const pills: { label: string; className: string; title: string }[] = [];
   if (hints.noHi === null) {
     if (subtitle.hearingImpaired) {
-      pills.push({ label: "HI", className: SET_FLAG_PILL, title: "SubDL marks it for the hearing impaired" });
+      pills.push({ label: "HI", className: SET_FLAG_PILL, title: `${service} marks it for the hearing impaired` });
     } else if (hints.hearingImpaired !== null) {
-      pills.push({ label: "HI?", className: GUESSED_FLAG_PILL, title: `Guessed from ${hintSourceText(hints.hearingImpaired)}` });
+      pills.push({
+        label: "HI?",
+        className: GUESSED_FLAG_PILL,
+        title: `Guessed from ${hintSourceText(hints.hearingImpaired, source)}`,
+      });
     }
   }
-  if (hints.forced !== null) {
-    pills.push({ label: "Forced?", className: GUESSED_FLAG_PILL, title: `Guessed from ${hintSourceText(hints.forced)}` });
+  if (subtitle.foreignPartsOnly) {
+    pills.push({ label: "Forced", className: SET_FLAG_PILL, title: `${service} marks it as forced (foreign parts only)` });
+  } else if (hints.forced !== null) {
+    pills.push({ label: "Forced?", className: GUESSED_FLAG_PILL, title: `Guessed from ${hintSourceText(hints.forced, source)}` });
   }
   if (hints.noHi !== null) {
     pills.push({
       label: "No HI",
       className: "text-2xs text-muted-foreground",
-      title: `Without HI, says ${hintSourceText(hints.noHi)}`,
+      title: `Without HI, says ${hintSourceText(hints.noHi, source)}`,
+    });
+  }
+  if (subtitle.machineTranslated) {
+    pills.push({
+      label: "MT",
+      className: "text-2xs text-muted-foreground",
+      title: `${service} says a machine or an AI translated it`,
     });
   }
   if (pills.length === 0) {
@@ -328,8 +345,10 @@ export function SubtitleResults({
   groupAction?: { blockedOf: (group: SubdlGroup) => string | null; onRun: (group: SubdlGroup) => void } | null;
 }) {
   const template = gridTemplate(columns);
+  // One search has one service (D187).
+  const service = sourceName(groups[0]?.subtitles[0]?.source ?? "subdl");
   return (
-    <div role="table" aria-label="SubDL results">
+    <div role="table" aria-label={`${service} results`}>
       <div role="row" className={HEAD} style={{ gridTemplateColumns: template }}>
         {columns.fit && (
           <span role="columnheader" title="Whether the subtitle was made for your file's release">

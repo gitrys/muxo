@@ -22,6 +22,7 @@ use crate::output_name::FileNaming;
 use crate::power::AfterJobs;
 use crate::preview;
 use crate::scan::Exclusions;
+use crate::subdl::OnlineSource;
 use crate::subtitles::hi::HiRules;
 use crate::sync::{self, SyncSettings};
 use crate::tmdb::TmdbLimits;
@@ -69,6 +70,25 @@ const SPEECH_FROM_OPEN: &str = "audio_sync_speech_open";
 const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
 const DECODED_AUDIO_GB: &str = "audio_sync_decoded_gb";
 const APP_UPDATE: &str = "app_update";
+const ONLINE_SUBTITLES: &str = "online_subtitles";
+
+/// The "Online subtitles" tab (D187): which service it searches, and whether the search for a
+/// listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OnlineSubtitles {
+    pub source: OnlineSource,
+    pub send_moviehash: bool,
+}
+
+impl Default for OnlineSubtitles {
+    fn default() -> Self {
+        OnlineSubtitles {
+            source: OnlineSource::Subdl,
+            send_moviehash: true,
+        }
+    }
+}
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
 /// moved to the editor of one subtitle (D108); a stored "manual" reads as a closed panel.
@@ -587,6 +607,7 @@ pub struct Settings {
     decoded_audio_gb: Option<u32>,
     /// The search for a newer Muxo (D177).
     app_update: AppUpdateState,
+    online_subtitles: OnlineSubtitles,
 }
 
 impl Settings {
@@ -671,6 +692,7 @@ impl Settings {
             .unwrap_or_default();
         let decoded_audio_gb = read::<u32>(&db, DECODED_AUDIO_GB)?.map(checked_decoded_gb);
         let app_update = read::<AppUpdateState>(&db, APP_UPDATE)?.unwrap_or_default();
+        let online_subtitles = read::<OnlineSubtitles>(&db, ONLINE_SUBTITLES)?.unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             unsaved: None,
@@ -704,6 +726,7 @@ impl Settings {
             audio_sync_look,
             decoded_audio_gb,
             app_update,
+            online_subtitles,
         })
     }
 
@@ -934,6 +957,20 @@ impl Settings {
         self.write(AUDIO_SYNC_LOOK, &look)?;
         self.audio_sync_look = look;
         Ok(look)
+    }
+
+    /// The service and hash setting of the "Online subtitles" tab (D187).
+    pub fn online_subtitles(&self) -> OnlineSubtitles {
+        self.online_subtitles
+    }
+
+    pub fn set_online_subtitles(
+        &mut self,
+        value: OnlineSubtitles,
+    ) -> Result<OnlineSubtitles, AppError> {
+        self.write(ONLINE_SUBTITLES, &value)?;
+        self.online_subtitles = value;
+        Ok(value)
     }
 
     /// The search for a newer Muxo (D177).

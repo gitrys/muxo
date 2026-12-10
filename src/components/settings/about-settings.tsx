@@ -59,6 +59,11 @@ export function AboutSettings() {
         </div>
         <LinkRow name="TMDB" hint="The Movie Database." url="https://www.themoviedb.org/" />
         <LinkRow name="SubDL" hint="Subtitles in the Online subtitles tab." url="https://subdl.com/" />
+        <LinkRow
+          name="OpenSubtitles"
+          hint="Subtitles in the Online subtitles tab."
+          url="https://www.opensubtitles.com/"
+        />
       </SettingsSection>
 
       <SettingsSection title="Tools">

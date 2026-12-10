@@ -533,6 +533,33 @@ export const commands = {
 	subdlTake: (request: TakeRequest_Deserialize, options?: InvokeOptions) => typedError<Saved_Serialize, AppError>(__TAURI_INVOKE("subdl_take", { request }, options)),
 	/**  The daily quotas of the SubDL account (D72). */
 	subdlAccount: (options?: InvokeOptions) => typedError<SubdlAccount_Serialize, AppError>(__TAURI_INVOKE("subdl_account", undefined, options)),
+	/**  Where the OpenSubtitles key is: in the keyring, for this session only, or nowhere (D187). */
+	opensubtitlesStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_status", undefined, options)),
+	/**
+	 *  Checks the OpenSubtitles key with OpenSubtitles and keeps it (keyring, else this session);
+	 *  empties the cache of searches. The key never goes back to the frontend.
+	 */
+	setOpensubtitlesKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_opensubtitles_key", { key }, options)),
+	/**  Forgets the OpenSubtitles key (keyring and session) and the cached searches. */
+	removeOpensubtitlesKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_opensubtitles_key", undefined, options)),
+	/**
+	 *  Searches OpenSubtitles (D187), from the cache unless `refresh`. With `path` (a listed file):
+	 *  "fits" against its name, its hash when the setting says so, and when its TMDB id finds nothing,
+	 *  its name once. Its path and name never go to OpenSubtitles. A hash that cannot be read leaves
+	 *  it out: the search still runs.
+	 */
+	opensubtitlesSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_search", { query, path, refresh }, options)),
+	/**
+	 *  Searches OpenSubtitles for the listed episodes `paths` of one season (D187, as SubDL's P7a):
+	 *  each result says which of them it covers and fits. No hash: it is one per file.
+	 */
+	opensubtitlesSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_search_season", { query, paths, refresh }, options)),
+	/**
+	 *  The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
+	 *  hash (D187).
+	 */
+	onlineSubtitlesSettings: (options?: InvokeOptions) => typedError<OnlineSubtitles_Serialize, AppError>(__TAURI_INVOKE("online_subtitles_settings", undefined, options)),
+	setOnlineSubtitlesSettings: (value: OnlineSubtitles_Deserialize, options?: InvokeOptions) => typedError<OnlineSubtitles_Serialize, AppError>(__TAURI_INVOKE("set_online_subtitles_settings", { value }, options)),
 	/**
 	 *  Shows a subtitle saved from SubDL in this session in the file manager (D72); only those, never
 	 *  a path the window names.
@@ -3029,6 +3056,33 @@ export type OnTop_Serialize = {
 	blocked: string | null,
 };
 
+/**  Where an online subtitle comes from: the same table shows both (OpenSubtitles, D187). */
+export type OnlineSource = "subdl" | "openSubtitles";
+
+/**
+ *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
+ *  listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
+ */
+export type OnlineSubtitles = OnlineSubtitles_Serialize | OnlineSubtitles_Deserialize;
+
+/**
+ *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
+ *  listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
+ */
+export type OnlineSubtitles_Deserialize = {
+	source?: OnlineSource,
+	sendMoviehash?: boolean,
+};
+
+/**
+ *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
+ *  listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
+ */
+export type OnlineSubtitles_Serialize = {
+	source: OnlineSource,
+	sendMoviehash: boolean,
+};
+
 /**
  *  The onset curve of a stretch of a decoded track: one value every `step_ms`, the first at
  *  `start_ms` (the middle of its frame); how strongly sound sets in there (bangs, hits, clicks).
@@ -4228,6 +4282,8 @@ export type SubdlResult = SubdlResult_Serialize | SubdlResult_Deserialize;
 
 /**  A search for the window. */
 export type SubdlResult_Deserialize = {
+	/**  Who answered the search (D187). */
+	source: OnlineSource,
 	titles: SubdlTitle_Deserialize[],
 	/**  The chosen languages first in their order, others after in SubDL's order. */
 	groups: SubdlLanguageGroup_Deserialize[],
@@ -4250,6 +4306,8 @@ export type SubdlResult_Deserialize = {
 
 /**  A search for the window. */
 export type SubdlResult_Serialize = {
+	/**  Who answered the search (D187). */
+	source: OnlineSource,
 	titles: SubdlTitle_Serialize[],
 	/**  The chosen languages first in their order, others after in SubDL's order. */
 	groups: SubdlLanguageGroup_Serialize[],
@@ -4312,6 +4370,18 @@ export type SubdlSubtitle_Deserialize = {
 	covers?: string[],
 	/**  Of those, the ones whose file name it was made for. */
 	fitsPaths?: string[],
+	/**  SubDL or OpenSubtitles (D187); missing in SubDL results cached before: SubDL. */
+	source?: OnlineSource,
+	/**  OpenSubtitles: the id of its file, which a download asks for; `None` for SubDL. */
+	fileId?: number | null,
+	/**  OpenSubtitles marks it as forced ("foreign parts only"); SubDL marks none. */
+	foreignPartsOnly?: boolean,
+	/**  OpenSubtitles found it by the video's hash: made for exactly this file. */
+	moviehashMatch?: boolean,
+	/**  OpenSubtitles says a machine or an AI translated it. */
+	machineTranslated?: boolean,
+	/**  How often it was downloaded, when the source says (OpenSubtitles). */
+	downloadCount?: number | null,
 };
 
 /**  One subtitle of a search. */
@@ -4353,6 +4423,18 @@ export type SubdlSubtitle_Serialize = {
 	covers: string[],
 	/**  Of those, the ones whose file name it was made for. */
 	fitsPaths: string[],
+	/**  SubDL or OpenSubtitles (D187); missing in SubDL results cached before: SubDL. */
+	source: OnlineSource,
+	/**  OpenSubtitles: the id of its file, which a download asks for; `None` for SubDL. */
+	fileId: number | null,
+	/**  OpenSubtitles marks it as forced ("foreign parts only"); SubDL marks none. */
+	foreignPartsOnly: boolean,
+	/**  OpenSubtitles found it by the video's hash: made for exactly this file. */
+	moviehashMatch: boolean,
+	/**  OpenSubtitles says a machine or an AI translated it. */
+	machineTranslated: boolean,
+	/**  How often it was downloaded, when the source says (OpenSubtitles). */
+	downloadCount: number | null,
 };
 
 /**  A film or show SubDL matched; the subtitles of a search belong to the first one. */

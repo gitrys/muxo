@@ -459,6 +459,28 @@ fn keep_awake_is_on_by_default_and_survives_a_restart() {
 }
 
 #[test]
+fn online_subtitles_start_on_subdl_with_the_hash_and_survive_a_restart() {
+    use muxo_core::settings::OnlineSubtitles;
+    use muxo_core::subdl::OnlineSource;
+    let dir = TempDir::new("settings-online-subtitles");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    let start = settings.online_subtitles();
+    assert_eq!(start.source, OnlineSource::Subdl);
+    assert!(start.send_moviehash);
+    assert!(Settings::in_memory().online_subtitles().send_moviehash);
+    let chosen = OnlineSubtitles {
+        source: OnlineSource::OpenSubtitles,
+        send_moviehash: false,
+    };
+    assert_eq!(settings.set_online_subtitles(chosen).unwrap(), chosen);
+    drop(settings);
+    assert_eq!(
+        Settings::load(open(&dir.0)).unwrap().online_subtitles(),
+        chosen
+    );
+}
+
+#[test]
 fn the_update_search_is_on_by_default_and_survives_a_restart() {
     use muxo_core::app_update::AppUpdateState;
     let dir = TempDir::new("settings-app-update");

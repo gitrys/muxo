@@ -3,6 +3,7 @@ import { Check, CircleAlert, Info, KeyRound, Loader2, RefreshCw, Search, Triangl
 import {
   commands,
   type LibraryFile_Serialize,
+  type OnlineSource,
   type SubdlAccount_Serialize as SubdlAccount,
   type SubdlFile_Serialize as SubdlFile,
   type SubdlLanguageGroup_Serialize as SubdlGroup,
@@ -20,6 +21,8 @@ import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads";
+import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
+import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
@@ -38,6 +41,7 @@ import {
   quotaText,
   resultColumns,
   seasonSearch,
+  sourceName,
   targetFile,
   titleLine,
   type ResultFilter,
@@ -116,6 +120,8 @@ export type OnlineRequest = { kind: "file"; path: string; seq: number } | { kind
 
 /** The search shown, for Refresh and Retry: for a listed file, a listed season (its episodes) or neither. */
 interface LastSearch {
+  /** The service it went to (D187). */
+  source: OnlineSource;
   query: SubdlQuery;
   path: string | null;
   season: { id: string; paths: string[] } | null;
@@ -128,8 +134,12 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
   { id: "nohi", label: "Without HI" },
 ];
 
+/** The services the tab can search, as a segmented control (D187). */
+const SOURCES: OnlineSource[] = ["subdl", "openSubtitles"];
+
 /**
- * The "Online subtitles" tab (D71, Issue #12): search SubDL for a listed file or by title and
+ * The "Online subtitles" tab (D71, Issue #12): search SubDL or OpenSubtitles (D187) for a listed
+ * file or by title and
  * compare the results. Left the listed files with the subtitle languages they have and the ones
  * the rules want but they lack; in the middle the search and the results as a table by language
  * (D73); right (below on narrow windows) the chosen result and its download (D72).
@@ -154,12 +164,21 @@ export function OnlineSubtitlesTab({
   request: OnlineRequest | null;
   isLocked: (file: LibraryFile_Serialize) => boolean;
   onShowSeason: (seasonId: string) => void;
-  onOpenSettings: () => void;
+  /** Opens the settings page of the service's key. */
+  onOpenSettings: (source: OnlineSource) => void;
   /** After a link was followed to this tab: where "Back to …" leads (D80). */
   back: BackTarget | null;
 }) {
-  const key = useSubdlKey(active);
+  // The service searched, kept across starts (D187).
+  const online = useOnlineSubtitlesSetting();
+  const source: OnlineSource = online.value?.source ?? "subdl";
+  const service = sourceName(source);
+  const subdlKey = useSubdlKey(active);
+  const openSubtitlesKey = useOpenSubtitlesKey(active);
+  const key = source === "openSubtitles" ? openSubtitlesKey : subdlKey;
   const hasKey = key.status !== null && key.status.state !== "none";
+  /** The quota and downloads are SubDL's only, whatever the tab searches now. */
+  const hasSubdlKey = subdlKey.status !== null && subdlKey.status.state !== "none";
   const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
   /** False until the list was read once (or could not be): until then it says "Loading". */
   const [filesRead, setFilesRead] = useState(false);
@@ -206,23 +225,26 @@ export function OnlineSubtitlesTab({
 
   // Read when the tab is shown with a key; searches then count up here, downloads read it anew.
   useEffect(() => {
-    if (active && hasKey) refreshAccount();
-  }, [active, hasKey, refreshAccount]);
+    if (active && hasSubdlKey) refreshAccount();
+  }, [active, hasSubdlKey, refreshAccount]);
 
-  const run = useCallback(async ({ query, path, season }: LastSearch, refresh: boolean) => {
+  const run = useCallback(async ({ source, query, path, season }: LastSearch, refresh: boolean) => {
     const n = ++counter.current;
     setSearchId(n);
     setSearch({ phase: "loading" });
     setSelectedUrl(null);
-    setLast({ query, path, season });
+    setLast({ source, query, path, season });
     try {
-      const result = await unwrap(
-        () =>
-          season !== null ? commands.subdlSearchSeason(query, season.paths, refresh) : commands.subdlSearch(query, path, refresh),
-        "The SubDL search failed",
-      );
-      // The backend counted the search on the quota it last read (D85).
-      setAccount((before) => result.account ?? before);
+      const result = await unwrap(() => {
+        if (source === "openSubtitles") {
+          return season !== null
+            ? commands.opensubtitlesSearchSeason(query, season.paths, refresh)
+            : commands.opensubtitlesSearch(query, path, refresh);
+        }
+        return season !== null ? commands.subdlSearchSeason(query, season.paths, refresh) : commands.subdlSearch(query, path, refresh);
+      }, `The ${sourceName(source)} search failed`);
+      // The backend counted a SubDL search on the quota it last read (D85).
+      if (source === "subdl") setAccount((before) => result.account ?? before);
       if (n === counter.current) setSearch({ phase: "done", result });
     } catch (e: unknown) {
       if (n === counter.current) setSearch({ phase: "error", message: messageOf(e) });
@@ -236,13 +258,13 @@ export function OnlineSubtitlesTab({
       setForm(formOf(file));
       setLanguages(file.query.languages.map((code) => ({ code, on: true })));
       setFilter("all");
-      if (canSearch) void run({ query: file.query, path: file.path, season: null }, false);
+      if (canSearch) void run({ source, query: file.query, path: file.path, season: null }, false);
       else {
         counter.current++;
         setSearch({ phase: "idle" });
       }
     },
-    [canSearch, run],
+    [canSearch, run, source],
   );
 
   /** One search for all listed episodes of a season (D169). */
@@ -255,13 +277,14 @@ export function OnlineSubtitlesTab({
       setForm(start.form);
       setLanguages(start.query.languages.map((code) => ({ code, on: true })));
       setFilter("all");
-      if (canSearch) void run({ query: start.query, path: null, season: { id, paths: episodes.map((e) => e.path) } }, false);
-      else {
+      if (canSearch) {
+        void run({ source, query: start.query, path: null, season: { id, paths: episodes.map((e) => e.path) } }, false);
+      } else {
         counter.current++;
         setSearch({ phase: "idle" });
       }
     },
-    [canSearch, run],
+    [canSearch, run, source],
   );
 
   // The listed files as the backend sees them, again whenever the list changes while shown;
@@ -325,7 +348,20 @@ export function OnlineSubtitlesTab({
   const query = queryOf(form, chosen);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (query !== null && hasKey) void run({ query, path: selectedPath, season: seasonTarget }, false);
+    if (query !== null && hasKey) void run({ source, query, path: selectedPath, season: seasonTarget }, false);
+  };
+
+  /** Switches the service; the search shown goes to the new one at once, when it has a key. */
+  const chooseSource = async (next: OnlineSource) => {
+    if (next === source || !(await online.change({ source: next }))) return;
+    const nextKey = next === "openSubtitles" ? openSubtitlesKey : subdlKey;
+    const keyed = nextKey.status?.state !== "none";
+    if (last !== null && keyed) void run({ ...last, source: next }, false);
+    else {
+      counter.current++;
+      setSearch({ phase: "idle" });
+      setSelectedUrl(null);
+    }
   };
 
   const openTitle = (title: SubdlTitle) => {
@@ -334,6 +370,7 @@ export function OnlineSubtitlesTab({
     const episode = series ? Number(form.episode) || null : null;
     void run(
       {
+        source,
         query: {
           title: null,
           tmdbId: null,
@@ -375,9 +412,11 @@ export function OnlineSubtitlesTab({
   // season gives each result the listed episodes it covers and fits instead (D169).
   const searchedFile = last?.path ? (subdlFiles.find((f) => f.path === last.path) ?? null) : null;
   const seasonShown = last?.season != null;
+  // Downloads from OpenSubtitles are not in Muxo yet (D187): its results have no row buttons.
+  const downloadable = result?.source !== "openSubtitles";
   const columns = useMemo(
-    () => resultColumns(result?.groups ?? [], searchedFile !== null, seasonShown),
-    [result, searchedFile, seasonShown],
+    () => resultColumns(result?.groups ?? [], searchedFile !== null, seasonShown, downloadable),
+    [result, searchedFile, seasonShown, downloadable],
   );
   const fileOf = (subtitle: SubdlSubtitle) => targetFile(subtitle, searchedFile, seasonShown, byPath);
   const blockedOf = (subtitle: SubdlSubtitle) =>
@@ -430,6 +469,7 @@ export function OnlineSubtitlesTab({
 
   /** "Add to episodes…" of a language: why it cannot start now, or `null`. */
   const bestBlocked = (group: SubdlGroup): string | null => {
+    if (!downloadable) return "Muxo cannot download from OpenSubtitles yet";
     if (!hasKey) return "Add your SubDL API key in Settings first";
     if (batch !== null) return `${batch.language} subtitles are being added`;
     if (!wholeGroup(group).subtitles.some((s) => s.covers.length === 1)) {
@@ -459,7 +499,11 @@ export function OnlineSubtitlesTab({
   };
   const formFile = selectedFile ?? (seasonFiles.length > 0 ? seasonFiles[0] : null);
   const tmdbLabel = formFile && form.text === formFile.searchText ? formFile.tmdbLabel : null;
-  const blocked = !hasKey ? "Add your SubDL API key in Settings first" : query === null ? "Enter a title to search for" : undefined;
+  const blocked = !hasKey
+    ? `Add your ${service} API key in Settings first`
+    : query === null
+      ? "Enter a title to search for"
+      : undefined;
 
   /** The rows of a section, in its order; a file the backend did not give is left out. */
   const fileRows = (sectionFiles: readonly LibraryFile_Serialize[]) => (
@@ -590,9 +634,30 @@ export function OnlineSubtitlesTab({
         </div>
       </aside>
 
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="SubDL search">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`${service} search`}>
         <form onSubmit={submit} className="flex flex-col gap-2.5 border-b px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
+            {/* Exactly one is active: a segmented control (style guide, "Segment-Umschalter"). */}
+            <div role="group" aria-label="Search on" className="inline-flex rounded-lg bg-muted p-0.5">
+              {SOURCES.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={source === option}
+                  disabled={online.value === null || online.busy}
+                  onClick={() => void chooseSource(option)}
+                  className={cn(
+                    "h-7 rounded-md px-3 text-xs disabled:cursor-not-allowed",
+                    FOCUS,
+                    source === option
+                      ? "bg-card font-semibold text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {sourceName(option)}
+                </button>
+              ))}
+            </div>
             <label
               className={cn(
                 "flex h-8 min-w-48 flex-1 items-center gap-2 rounded-md border bg-card px-2.5 text-muted-foreground",
@@ -705,19 +770,29 @@ export function OnlineSubtitlesTab({
                 {selectedFile ? "From the rules for this file" : "From the rules for these episodes"}
               </span>
             )}
-            {account && <QuotaLine account={account} />}
+            {account && source === "subdl" && <QuotaLine account={account} />}
           </div>
+          {online.error && (
+            <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {online.error}
+            </p>
+          )}
         </form>
 
         {key.status !== null && !hasKey && (
           <div role="status" className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
             <KeyRound className="h-4 w-4 shrink-0 text-primary" aria-hidden />
             <span className="flex flex-col">
-              <span className="font-semibold">SubDL needs an API key</span>
-              <span className="text-muted-foreground">Add your free key from subdl.com to search for subtitles.</span>
+              <span className="font-semibold">{service} needs an API key</span>
+              <span className="text-muted-foreground">
+                {source === "openSubtitles"
+                  ? "Add your free key from opensubtitles.com to search for subtitles."
+                  : "Add your free key from subdl.com to search for subtitles."}
+              </span>
             </span>
-            <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={onOpenSettings}>
-              Open Settings › SubDL
+            <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => onOpenSettings(source)}>
+              Open Settings › {service}
             </Button>
           </div>
         )}
@@ -734,7 +809,7 @@ export function OnlineSubtitlesTab({
             {search.phase === "loading" && (
               <p className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
-                Searching SubDL…
+                Searching {service}…
               </p>
             )}
             {search.phase === "error" && (
@@ -766,7 +841,7 @@ export function OnlineSubtitlesTab({
             )}
             {result && result.count === 0 && (
               <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-                SubDL has no subtitles for this search. Try other languages, or the title without year.
+                {sourceName(result.source)} has no subtitles for this search. Try other languages, or the title without year.
               </p>
             )}
             {batch !== null && (
@@ -823,7 +898,12 @@ export function OnlineSubtitlesTab({
               className="max-h-[45%] shrink-0 overflow-y-auto border-t scrollbar-gutter-stable 2xl:max-h-none 2xl:w-[22.5rem] 2xl:border-t-0 2xl:border-l"
             >
               <SubtitleDetails subtitle={selectedSubtitle} fileName={fitName} />
-              {selectedSubtitle && (
+              {selectedSubtitle && !downloadable && (
+                <p className="border-t px-5 py-3.5 text-xs text-muted-foreground">
+                  Muxo cannot download from OpenSubtitles yet; the search shows what is there.
+                </p>
+              )}
+              {selectedSubtitle && downloadable && (
                 <SubtitleDownload
                   subtitle={selectedSubtitle}
                   file={fileOf(selectedSubtitle)}
@@ -883,7 +963,7 @@ function QuotaLine({ account }: { account: SubdlAccount }) {
   );
 }
 
-/** Count, pages, cache, notes, the filter and the other titles SubDL matched. */
+/** Count, pages, cache, notes, the filter and the other titles SubDL matched (OpenSubtitles sends none). */
 function ResultsHeader({
   result,
   counts,
@@ -916,7 +996,13 @@ function ResultsHeader({
         {shown?.imdbId && <span className="font-mono text-2xs text-muted-foreground select-text">{shown.imdbId}</span>}
         <span className="ml-auto flex items-center gap-2 self-center text-xs text-muted-foreground">
           {result.cachedAtMs !== null && <span>{cachedText(result.cachedAtMs)} · no request used</span>}
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onRefresh} title="Ask SubDL again">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            onClick={onRefresh}
+            title={`Ask ${sourceName(result.source)} again`}
+          >
             <RefreshCw aria-hidden />
             Refresh
           </Button>

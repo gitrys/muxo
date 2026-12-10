@@ -1,4 +1,4 @@
-//! TMDB and SubDL: keys, lookups and matches, subtitle search and download, limits and file names
+//! TMDB, SubDL and OpenSubtitles: keys, lookups and matches, subtitle search and download, limits and file names
 //! (moved from `lib.rs`, ta06 B3).
 
 use crate::*;
@@ -251,6 +251,121 @@ pub(crate) async fn subdl_search_season(
         client.search_for_season(&query, &season, refresh, tmdb::now_ms())
     })
     .await
+}
+
+/// Where the OpenSubtitles key is: in the keyring, for this session only, or nowhere (D187).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn opensubtitles_status(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+) -> Result<KeyStatus, AppError> {
+    Ok(opensubtitles.status())
+}
+
+/// Checks the OpenSubtitles key with OpenSubtitles and keeps it (keyring, else this session);
+/// empties the cache of searches. The key never goes back to the frontend.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_opensubtitles_key(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+    key: String,
+) -> Result<KeyStatus, AppError> {
+    let client = Arc::clone(&opensubtitles);
+    run_blocking("Checking the OpenSubtitles key", move || {
+        client.set_key(&key)
+    })
+    .await
+}
+
+/// Forgets the OpenSubtitles key (keyring and session) and the cached searches.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn remove_opensubtitles_key(
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+) -> Result<KeyStatus, AppError> {
+    opensubtitles.remove_key()
+}
+
+/// Searches OpenSubtitles (D187), from the cache unless `refresh`. With `path` (a listed file):
+/// "fits" against its name, its hash when the setting says so, and when its TMDB id finds nothing,
+/// its name once. Its path and name never go to OpenSubtitles. A hash that cannot be read leaves
+/// it out: the search still runs.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn opensubtitles_search(
+    library: State<'_, SharedLibrary>,
+    settings: State<'_, SharedSettings>,
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+    query: SubdlQuery,
+    path: Option<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let reference = match &path {
+        Some(path) => Some(library::lock(&library).subdl_reference(path)?),
+        None => None,
+    };
+    let send_hash = lock_settings(&settings).online_subtitles().send_moviehash;
+    let client = Arc::clone(&opensubtitles);
+    run_blocking("The OpenSubtitles search", move || {
+        let hash = match (&path, send_hash) {
+            (Some(path), true) => {
+                match muxo_core::opensubtitles::hash::moviehash(Path::new(path)) {
+                    Ok(hash) => hash,
+                    Err(e) => {
+                        log::warn!("The OpenSubtitles hash of a listed file failed: {e}");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        client.search_for(
+            &query,
+            reference.as_ref(),
+            hash.as_deref(),
+            refresh,
+            tmdb::now_ms(),
+        )
+    })
+    .await
+}
+
+/// Searches OpenSubtitles for the listed episodes `paths` of one season (D187, as SubDL's P7a):
+/// each result says which of them it covers and fits. No hash: it is one per file.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn opensubtitles_search_season(
+    library: State<'_, SharedLibrary>,
+    opensubtitles: State<'_, SharedOpenSubtitles>,
+    query: SubdlQuery,
+    paths: Vec<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let season = library::lock(&library).subdl_season_reference(&paths)?;
+    let client = Arc::clone(&opensubtitles);
+    run_blocking("The OpenSubtitles search", move || {
+        client.search_for_season(&query, &season, refresh, tmdb::now_ms())
+    })
+    .await
+}
+
+/// The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
+/// hash (D187).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn online_subtitles_settings(
+    settings: State<'_, SharedSettings>,
+) -> Result<OnlineSubtitles, AppError> {
+    Ok(lock_settings(&settings).online_subtitles())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn set_online_subtitles_settings(
+    settings: State<'_, SharedSettings>,
+    value: OnlineSubtitles,
+) -> Result<OnlineSubtitles, AppError> {
+    lock_settings(&settings).set_online_subtitles(value)
 }
 
 /// Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in

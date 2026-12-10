@@ -1,6 +1,7 @@
 import type {
   HintSource,
   MissingLanguage,
+  OnlineSource,
   Saved_Serialize as Saved,
   SubdlAccount_Serialize as SubdlAccount,
   SubdlQuota,
@@ -168,14 +169,20 @@ export function missingTitle(missing: readonly MissingLanguage[]): string {
     .join(" · ");
 }
 
-export function hintSourceText(source: HintSource): string {
+/** The service in texts (D187). */
+export function sourceName(source: OnlineSource): string {
+  return source === "openSubtitles" ? "OpenSubtitles" : "SubDL";
+}
+
+/** Where a hint was found; `service`: who sent the result (a SubDL archive, an OpenSubtitles file). */
+export function hintSourceText(source: HintSource, service: OnlineSource = "subdl"): string {
   switch (source) {
     case "note":
       return "the uploader’s note";
     case "release":
       return "the release name";
     case "file":
-      return "SubDL’s archive name";
+      return service === "openSubtitles" ? "the file name on OpenSubtitles" : "SubDL’s archive name";
   }
 }
 
@@ -389,7 +396,7 @@ export interface ResultColumns {
   fps: boolean;
   /** The uploader's note. */
   note: boolean;
-  /** Row download buttons: only when the search was for a listed file or season. */
+  /** Row download buttons: only when the search was for a listed file or season, and only for SubDL (D187). */
   actions: boolean;
 }
 
@@ -398,7 +405,12 @@ export interface ResultColumns {
  * Episode, FPS and Note only when a result has a value, Fit and the buttons only with a file or
  * season. A search for a season always shows Episode, with what each result covers (D169).
  */
-export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean, season = false): ResultColumns {
+export function resultColumns(
+  groups: readonly SubdlGroup[],
+  withFile: boolean,
+  season = false,
+  downloadable = true,
+): ResultColumns {
   const all = groups.flatMap((g) => g.subtitles);
   return {
     fit: withFile || season,
@@ -406,7 +418,7 @@ export function resultColumns(groups: readonly SubdlGroup[], withFile: boolean, 
     listed: season,
     fps: all.some((s) => Boolean(s.fps)),
     note: all.some((s) => Boolean(s.comment?.trim())),
-    actions: withFile || season,
+    actions: downloadable && (withFile || season),
   };
 }
 

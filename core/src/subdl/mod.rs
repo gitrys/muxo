@@ -69,6 +69,15 @@ impl SubdlType {
     }
 }
 
+/// Where an online subtitle comes from: the same table shows both (OpenSubtitles, D187).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum OnlineSource {
+    #[default]
+    Subdl,
+    OpenSubtitles,
+}
+
 /// One search, as the window sends it; [`SubdlQuery::checked`] before any request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +273,24 @@ pub struct SubdlSubtitle {
     /// Of those, the ones whose file name it was made for.
     #[serde(default)]
     pub fits_paths: Vec<String>,
+    /// SubDL or OpenSubtitles (D187); missing in SubDL results cached before: SubDL.
+    #[serde(default)]
+    pub source: OnlineSource,
+    /// OpenSubtitles: the id of its file, which a download asks for; `None` for SubDL.
+    #[serde(default)]
+    pub file_id: Option<u32>,
+    /// OpenSubtitles marks it as forced ("foreign parts only"); SubDL marks none.
+    #[serde(default)]
+    pub foreign_parts_only: bool,
+    /// OpenSubtitles found it by the video's hash: made for exactly this file.
+    #[serde(default)]
+    pub moviehash_match: bool,
+    /// OpenSubtitles says a machine or an AI translated it.
+    #[serde(default)]
+    pub machine_translated: bool,
+    /// How often it was downloaded, when the source says (OpenSubtitles).
+    #[serde(default)]
+    pub download_count: Option<u32>,
 }
 
 /// What a search found, as it is cached.
@@ -299,6 +326,8 @@ pub struct SubdlLanguageGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SubdlResult {
+    /// Who answered the search (D187).
+    pub source: OnlineSource,
     pub titles: Vec<SubdlTitle>,
     /// The chosen languages first in their order, others after in SubDL's order.
     pub groups: Vec<SubdlLanguageGroup>,
@@ -488,10 +517,13 @@ pub fn present(
             subtitle.comment.as_deref(),
             &subtitle.archive_name,
         );
-        subtitle.fits = file_name
-            .is_some_and(|name| fits_file(&subtitle.release_name, &subtitle.releases, name));
-        // SubDL marks no forced subtitles; only the hints can.
-        subtitle.suggested = subtitle.hints.take(false, subtitle.hearing_impaired);
+        subtitle.fits = subtitle.moviehash_match
+            || file_name
+                .is_some_and(|name| fits_file(&subtitle.release_name, &subtitle.releases, name));
+        // SubDL marks no forced subtitles, OpenSubtitles does ("foreign parts only", D187).
+        subtitle.suggested = subtitle
+            .hints
+            .take(subtitle.foreign_parts_only, subtitle.hearing_impaired);
         let code = subtitle
             .language
             .as_deref()
@@ -507,15 +539,18 @@ pub fn present(
             }),
         }
     }
+    // OpenSubtitles answers `PT-BR` for the chosen `PT` (D187): ranked by the language before `-`.
     let rank = |code: &str| {
+        let primary = code.split('-').next().unwrap_or(code);
         languages
             .iter()
-            .position(|l| l.eq_ignore_ascii_case(code))
+            .position(|l| l.eq_ignore_ascii_case(code) || l.eq_ignore_ascii_case(primary))
             .unwrap_or(languages.len())
     };
     // Stable: groups outside the chosen languages keep SubDL's order.
     groups.sort_by_key(|g| rank(&g.code));
     SubdlResult {
+        source: OnlineSource::Subdl,
         titles: fetched.titles,
         groups,
         count,
@@ -780,6 +815,12 @@ fn parse_subtitle(value: &Value) -> Option<SubdlSubtitle> {
         suggested: SuggestedFlags::default(),
         covers: Vec::new(),
         fits_paths: Vec::new(),
+        source: OnlineSource::Subdl,
+        file_id: None,
+        foreign_parts_only: false,
+        moviehash_match: false,
+        machine_translated: false,
+        download_count: None,
     })
 }
 

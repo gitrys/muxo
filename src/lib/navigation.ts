@@ -121,6 +121,7 @@ export const SERVER_LIST = "server-list";
 export const HI_RULES = "hi-rules";
 export const SYNC_SETTINGS = "sync-settings";
 export const SUBDL_KEY = "subdl-key";
+export const OPENSUBTITLES_KEY = "opensubtitles-key";
 
 /** The anchor of a card in the Tools view (a package such as `mkvtoolnix`, or `mpv`, `7zip`). */
 export function toolCard(tool: string): string {
