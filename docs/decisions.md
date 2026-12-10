@@ -609,7 +609,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 *2026-11-22*
 
 - **Entscheidung:**
-  - **Formate** SRT, ASS, SSA und VTT (Entscheidung des Nutzers), wie die alte App bei Dateien neben dem Video; ohne VobSub (`.sub`/`.idx`).
+  - **Formate** SRT, ASS, SSA und VTT (Entscheidung des Nutzers), wie die alte App bei Dateien neben dem Video; ohne VobSub (`.sub`/`.idx`). Seit D191 auch VobSub über die `.idx`.
   - **Kopie** statt Verweis (Entscheidung des Nutzers): Muxo kopiert jede Datei nach `subtitles/<Videoname, 10 Zeichen>_<8 Hex-Zeichen des Pfad-Hashs>/` im Datenordner. Das Original wird nie geändert; sein Pfad dient nur dazu, dieselbe Datei nicht zweimal hinzuzufügen. „Remove“ an der Spur löscht die Kopie; geht die Datei aus der Liste (auch „Clear done“), geht ihr Ordner mit.
   - **Dateinamen** nach den Regeln der alten App (`sidecar.rs`, ihre 32 Testfälle): Sprache (2–3 Buchstaben, die nächste zur Endung), `forced`, `sdh`/`cc`/`hi` (nie Hindi), „nonHI“/„no-hi“ heben HI auf, „commentary“ überall. Ein Untertitel gehört zu einem Video, wenn sein Name ohne diese Merkmale dem Videonamen gleicht.
   - **Automatisch** (Entscheidung des Nutzers, abschaltbar unter Settings › Files › Adding files, Schlüssel `sidecar_subtitles`): Beim Analysieren eines Videos (Einlesen, Neu-Analysieren, Start) kommen die passenden Dateien daneben dazu, nicht doppelt. Was nicht gelesen werden kann, steht als Hinweis an der Datei.
@@ -3255,3 +3255,15 @@ Anhören in der App: e2e-Eintrag.
 - **Download und Kontingent:** Jeder Treffer lädt über seine eigene Quelle (schon seit D188 über `subtitle.source`) und braucht deren Key. Unter der Suche stehen beide Kontingentzeilen; nach einem Download werden beide neu gelesen. Der Dialog „Add to episodes…“ prüft in der gemeinsamen Liste kein Kontingent, weil die Treffer auf zwei Kontingente gehen.
 - **React Compiler:** Ein `Array.find` über `viewSources(source)` für den fehlenden Key ließ den Compiler die `useCallback`s des Tabs verwerfen (Lint-Fehler `preserve-manual-memoization`); deshalb ist `missingKey` als einfacher Ausdruck geschrieben.
 - **Tests:** `core/tests/settings.rs` (Neustart, alter Wert), `subdl.test.ts` (Zusammenführen, Hinweise, Cache, Spalte), `online-subtitles-source.test.tsx` („Both“ nur mit Einstellung, Suche an beide mit Spalte, Ausfall einer Quelle), `opensubtitles-settings.test.tsx` (Schalter aus setzt `both` zurück).
+
+## D191 – VobSub (`.idx` + `.sub`) als externer Untertitel (Wunsch des Nutzers)
+
+*2026-12-10*
+
+- **Anlass:** Der Nutzer wollte neben SRT, ASS, SSA und VTT auch VobSub-Dateien hinzufügen können. D34 hatte sie ausgelassen.
+- **Entscheidung:**
+  - **Die `.idx` steht für das Paar.** `SUBTITLE_EXTENSIONS` (auch in den Bindings, also im Dialog „Add subtitle…“) bekommt `idx`; Seitenleiste, Untertitel-Tab, Ziehen auf eine Datei und die Erkennung neben dem Video (`belongs_to`) zeigen VobSub damit wie die anderen. Eine `.sub` allein ist kein Untertitel, den Muxo hinzufügt: Sie kann MicroDVD-Text sein, und eine VobSub-`.sub` kommt mit ihrer `.idx`. Die Endung `.idx` wird wie die anderen vor dem Lesen der Merkmale abgeschnitten (`Film.de.forced.idx`).
+  - **Kopie als Paar:** `external::import` kopiert die `.sub` gleichen Namens mit (im Ordner in beiden Schreibweisen der Endung gesucht, im Archiv als Eintrag daneben). `reserve_name` nimmt beide Namen zugleich, so heißen auch nummerierte Kopien gleich (`A.de (2).idx` + `A.de (2).sub`), sonst fände mkvmerge die Bilder nicht. Fehlt die `.sub`, wird das Hinzufügen mit dem Namen der fehlenden Datei abgelehnt; die automatische Übernahme neben dem Video lässt eine solche `.idx` still aus. Fehlt später die `.sub` der Kopie, gilt die Kopie als fehlend (`sidecar::copy_complete`, Markierung „file not found“ und `remux::missing_external`). „Remove“ löscht beide Dateien der Kopie, nie die des Nutzers.
+  - **Ohne Zeichensatz:** VobSub sind Bilder; `--sub-charset` entfällt. Die Zahl der Cues sind die `timestamp:`-Zeilen der `.idx`.
+  - **Bearbeitung bleibt bei SRT:** HI-Entfernung, Sync und lose Untertitel (D116) waren schon auf SRT beschränkt und lehnen VobSub mit ihrem bisherigen Grund ab. SubDL-Downloads bleiben bei Text-Untertiteln (`sidecar::TEXT_SUBTITLE_EXTENSIONS`), da ein Archiveintrag `.idx` dort ohne seine `.sub` gespeichert würde.
+- **Tests:** VobSub lässt sich mit ffmpeg nicht aus Text erzeugen (`tests/fixtures/README.md`). `core/tests/external.rs` schreibt deshalb ein winziges synthetisches Paar (zwei Bilder zu 8×2 Pixeln) in ein Temp-Verzeichnis, keine Binärdatei im Git: Übernahme neben dem Video ohne einzelne `.idx`, Codec „VobSub“, Sprache und Flag aus dem Namen, 2 Cues, kein Zeichensatz, Remux schreibt die Spur, fehlende `.sub` sperrt den Remux, „Remove“ löscht beide; Ablehnung ohne `.sub`, gleichnamige Kopien, `.idx` aus einem Zip. `sidecar.rs`: Erkennung, Namen, Cues.

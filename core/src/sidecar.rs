@@ -9,12 +9,16 @@ use specta::Type;
 
 use crate::series;
 
-/// Subtitle formats Muxo adds: text subtitles mkvmerge reads. VobSub (`.sub`) is left out: it
-/// needs its `.idx` (as in the old app).
-pub const SUBTITLE_EXTENSIONS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
+/// Subtitle formats Muxo adds: text subtitles mkvmerge reads, and VobSub by its `.idx` (D191),
+/// which needs the `.sub` of the same name next to it (the pictures). A `.sub` alone is no
+/// subtitle Muxo adds: it may be MicroDVD text, and a VobSub `.sub` comes with its `.idx`.
+pub const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "ass", "ssa", "vtt", "idx"];
+
+/// The text subtitles among [`SUBTITLE_EXTENSIONS`]: one file each, as downloads give them.
+pub const TEXT_SUBTITLE_EXTENSIONS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
 
 /// Endings stripped before the tags are read; `.sub` too, so its name is read like the others.
-const STRIPPED_EXTENSIONS: [&str; 5] = ["srt", "ass", "ssa", "sub", "vtt"];
+const STRIPPED_EXTENSIONS: [&str; 6] = ["srt", "ass", "ssa", "sub", "vtt", "idx"];
 
 const FLAG_TOKENS: [&str; 4] = ["forced", "sdh", "cc", "hi"];
 const HI_REMOVED_TOKENS: [&str; 2] = ["nonhi", "nohi"];
@@ -134,6 +138,43 @@ pub fn is_subtitle(path: &Path) -> bool {
             .iter()
             .any(|k| e.eq_ignore_ascii_case(k))
     })
+}
+
+/// True if a file is a text subtitle Muxo adds (by its extension, any case).
+pub fn is_text_subtitle(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        TEXT_SUBTITLE_EXTENSIONS
+            .iter()
+            .any(|k| e.eq_ignore_ascii_case(k))
+    })
+}
+
+/// True if a file is the index of a VobSub subtitle (`.idx`, any case, D191).
+pub fn is_vobsub(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("idx"))
+}
+
+/// The name of the pictures of a VobSub index: `Film.de.idx` → `Film.de.sub`, with the ending in
+/// the case of the index's (`.IDX` → `.SUB`).
+pub fn vobsub_pictures_name(idx: &Path) -> PathBuf {
+    let upper = idx
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e == "IDX");
+    idx.with_extension(if upper { "SUB" } else { "sub" })
+}
+
+/// The `.sub` next to a VobSub index on disk, in either case; `None` when there is none.
+pub fn vobsub_pictures(idx: &Path) -> Option<PathBuf> {
+    [idx.with_extension("sub"), idx.with_extension("SUB")]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// True when Muxo's copy of an added subtitle is all there: the file, and for VobSub its `.sub`.
+pub fn copy_complete(copy: &Path) -> bool {
+    copy.is_file() && (!is_vobsub(copy) || vobsub_pictures_name(copy).is_file())
 }
 
 /// How deep [`subtitle_files`] looks below a folder.
@@ -362,16 +403,20 @@ pub fn charset_of(content: &[u8]) -> Option<&'static str> {
     })
 }
 
-/// The number of cues in a text subtitle: lines with "-->" (SRT, VTT) or starting with
-/// "Dialogue:" (ASS, SSA). Bytes that are no UTF-8 do not matter for this.
+/// The number of cues in a subtitle: lines with "-->" (SRT, VTT), starting with "Dialogue:"
+/// (ASS, SSA) or, in a VobSub index, with "timestamp:" (one per picture, D191). Bytes that are no
+/// UTF-8 do not matter for this.
 pub fn count_cues(content: &[u8], extension: &str) -> u32 {
     let text = String::from_utf8_lossy(content);
     let ass = extension.eq_ignore_ascii_case("ass") || extension.eq_ignore_ascii_case("ssa");
+    let idx = extension.eq_ignore_ascii_case("idx");
     let count = text
         .lines()
         .filter(|line| {
             if ass {
                 line.trim_start().starts_with("Dialogue:")
+            } else if idx {
+                line.trim_start().starts_with("timestamp:")
             } else {
                 line.contains("-->")
             }
@@ -562,6 +607,33 @@ mod tests {
         assert_eq!(
             count_cues(b"WEBVTT\n\n00:01.000 --> 00:02.000\nA\n", "vtt"),
             1
+        );
+        let idx = "# VobSub index file, v7 (do not modify this line!)\nsize: 720x480\nid: de, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\ntimestamp: 00:00:03:000, filepos: 000000800\n";
+        assert_eq!(count_cues(idx.as_bytes(), "IDX"), 2);
+    }
+
+    /// D191: VobSub is added by its `.idx`; a `.sub` alone is none (it may be MicroDVD text).
+    #[test]
+    fn vobsub_counts_by_its_index() {
+        assert!(is_subtitle(Path::new("Film.de.idx")));
+        assert!(is_subtitle(Path::new("FILM.DE.IDX")));
+        assert!(!is_subtitle(Path::new("Film.de.sub")));
+        assert!(is_vobsub(Path::new("Film.de.IDX")));
+        assert!(!is_text_subtitle(Path::new("Film.de.idx")));
+        assert!(is_text_subtitle(Path::new("Film.de.srt")));
+        assert!(belongs_to("Film (2020).de.forced.idx", "Film (2020).mkv"));
+        assert!(!belongs_to("Film (2020).de.sub", "Film (2020).mkv"));
+        let info = read_name("Film.en.sdh.idx");
+        assert_eq!(info.language, "en");
+        assert!(info.hearing_impaired);
+        assert_eq!(info.base_name, "Film");
+        assert_eq!(
+            vobsub_pictures_name(Path::new("a/Film.de (2).idx")),
+            Path::new("a/Film.de (2).sub")
+        );
+        assert_eq!(
+            vobsub_pictures_name(Path::new("a/FILM.IDX")),
+            Path::new("a/FILM.SUB")
         );
     }
 }

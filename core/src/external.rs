@@ -89,7 +89,7 @@ impl ExternalSubtitle {
     pub fn current_track(&self) -> Track {
         let mut track = self.track.clone();
         if let Some(external) = &mut track.external {
-            external.missing = !Path::new(&external.path).is_file();
+            external.missing = !sidecar::copy_complete(Path::new(&external.path));
         }
         track
     }
@@ -161,6 +161,8 @@ pub fn sidecars_of(video: &Path) -> Vec<PathBuf> {
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .filter(|e| sidecar::belongs_to(&e.file_name().to_string_lossy(), &video_name))
                 .map(|e| e.path())
+                // A VobSub index without its pictures cannot be read (D191).
+                .filter(|p| !sidecar::is_vobsub(p) || sidecar::vobsub_pictures(p).is_some())
                 .collect()
         })
         .unwrap_or_default();
@@ -264,8 +266,8 @@ pub fn import_loose(
 }
 
 /// Copies `original` into the folder of `video` and reads the copy: one subtitle track, with
-/// language and flags from the file name and the cues counted. On a failure the copy is removed
-/// again.
+/// language and flags from the file name and the cues counted. A VobSub index comes with its
+/// `.sub`, copied under the same name (D191). On a failure the copy is removed again.
 pub fn import(
     mkvmerge: &Path,
     root: &Path,
@@ -280,10 +282,16 @@ pub fn import(
         .ok_or_else(|| AppError::InvalidInput(format!("{} is no file.", original.display())))?;
     if !sidecar::is_subtitle(original) {
         return Err(AppError::InvalidInput(format!(
-            "{file_name} is no subtitle file Muxo adds (.srt, .ass, .ssa or .vtt)."
+            "{file_name} is no subtitle file Muxo adds (.srt, .ass, .ssa, .vtt or .idx with its .sub)."
         )));
     }
+    let vobsub = sidecar::is_vobsub(original);
     let content = read_original(original, seven_zip)?;
+    let pictures = if vobsub {
+        Some(read_pictures(original, &file_name, seven_zip)?)
+    } else {
+        None
+    };
     let folder = folder_for(root, video);
     fs::create_dir_all(&folder).map_err(|e| {
         AppError::Io(format!(
@@ -291,11 +299,18 @@ pub fn import(
             folder.display()
         ))
     })?;
-    let copy = reserve_name(&folder, &file_name)?;
-    fs::write(&copy, &content).map_err(|e| {
-        let _ = fs::remove_file(&copy);
-        AppError::Io(format!("{} could not be copied: {e}.", original.display()))
-    })?;
+    let copy = reserve_name(&folder, &file_name, vobsub)?;
+    let written = fs::write(&copy, &content).and_then(|()| match &pictures {
+        Some(pictures) => fs::write(sidecar::vobsub_pictures_name(&copy), pictures),
+        None => Ok(()),
+    });
+    if let Err(e) = written {
+        remove_files(&copy);
+        return Err(AppError::Io(format!(
+            "{} could not be copied: {e}.",
+            original.display()
+        )));
+    }
 
     // The subtitle as added stays next to the copy, for "Restore original" (D103).
     let read = fs::write(backup_of(&copy), &content)
@@ -314,12 +329,53 @@ pub fn import(
             changed: false,
         }),
         Err(error) => {
-            let _ = fs::remove_file(&copy);
+            remove_files(&copy);
             let _ = fs::remove_file(backup_of(&copy));
             remove_if_empty(&folder);
             Err(error)
         }
     }
+}
+
+/// Removes a copy that failed, with the `.sub` of a VobSub index.
+fn remove_files(copy: &Path) {
+    let _ = fs::remove_file(copy);
+    if sidecar::is_vobsub(copy) {
+        let _ = fs::remove_file(sidecar::vobsub_pictures_name(copy));
+    }
+}
+
+/// The pictures of the VobSub index `original` (D191): the `.sub` of the same name next to it, in
+/// a folder or in the same archive.
+fn read_pictures(
+    original: &Path,
+    file_name: &str,
+    seven_zip: Option<&Path>,
+) -> Result<Vec<u8>, AppError> {
+    let missing = || {
+        AppError::InvalidInput(format!(
+            "{file_name} is a VobSub index; its pictures ({}) must lie next to it.",
+            sidecar::vobsub_pictures_name(Path::new(file_name)).display()
+        ))
+    };
+    if !original.is_file()
+        && let Some((zip, inner)) = folders::archive::locate(original)
+        && !inner.is_empty()
+    {
+        // The entry name in either case, as on disk.
+        let inner = Path::new(&inner);
+        for candidate in [inner.with_extension("sub"), inner.with_extension("SUB")] {
+            if let Ok(bytes) =
+                folders::archive::read_entry(&zip, &candidate.to_string_lossy(), seven_zip)
+            {
+                return Ok(bytes);
+            }
+        }
+        return Err(missing());
+    }
+    let pictures = sidecar::vobsub_pictures(original).ok_or_else(missing)?;
+    fs::read(&pictures)
+        .map_err(|e| AppError::Io(format!("{} could not be read: {e}.", pictures.display())))
 }
 
 /// Whether the user's file `original` can still be read: a file, or a subtitle in an archive.
@@ -415,31 +471,55 @@ fn read_copy(
     track.cues = Some(sidecar::count_cues(content, &extension));
     track.cues_estimated = false;
     track.number = None;
+    // VobSub holds pictures: no character set for mkvmerge (D191).
+    let charset = if sidecar::is_vobsub(copy) {
+        None
+    } else {
+        sidecar::charset_of(content).map(str::to_owned)
+    };
     track.external = Some(ExternalSource {
         path: copy.to_string_lossy().into_owned(),
         file_name: file_name.to_owned(),
         source_id,
-        charset: sidecar::charset_of(content).map(str::to_owned),
+        charset,
         missing: false,
     });
     Ok(track)
 }
 
 /// Takes `name` in `folder`, else "name (2).ext" and so on, with an empty file made by
-/// `create_new`, so another copy there is never replaced (DS B8). The caller removes it if
-/// writing fails.
-fn reserve_name(folder: &Path, name: &str) -> Result<PathBuf, AppError> {
+/// `create_new`, so another copy there is never replaced (DS B8). With `pictures` (a VobSub
+/// index, D191) the `.sub` of the same name is taken too, so both keep one name. The caller
+/// removes them if writing fails.
+fn reserve_name(folder: &Path, name: &str, pictures: bool) -> Result<PathBuf, AppError> {
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     let numbered = (2..=9999).map(|n| folder.join(format!("{stem} ({n}).{ext}")));
-    for path in std::iter::once(folder.join(name)).chain(numbered) {
-        match fs::OpenOptions::new()
+    let take = |path: &Path| {
+        fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => return Ok(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            .open(path)
+            .map(|_| ())
+    };
+    for path in std::iter::once(folder.join(name)).chain(numbered) {
+        match take(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(crate::remux::not_checked(&path, &e)),
+        }
+        if !pictures {
+            return Ok(path);
+        }
+        let sub = sidecar::vobsub_pictures_name(&path);
+        match take(&sub) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&path);
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&path);
+                return Err(crate::remux::not_checked(&sub, &e));
+            }
         }
     }
     Err(AppError::Io(format!(
@@ -453,7 +533,11 @@ pub fn remove_copy(subtitle: &ExternalSubtitle) {
     let Some(copy) = subtitle.copy() else {
         return;
     };
-    for file in [copy.to_path_buf(), backup_of(copy)] {
+    let mut files = vec![copy.to_path_buf(), backup_of(copy)];
+    if sidecar::is_vobsub(copy) {
+        files.push(sidecar::vobsub_pictures_name(copy));
+    }
+    for file in files {
         if let Err(e) = fs::remove_file(&file)
             && e.kind() != std::io::ErrorKind::NotFound
         {

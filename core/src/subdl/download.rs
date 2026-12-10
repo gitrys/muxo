@@ -128,11 +128,12 @@ pub struct Saved {
     pub by_file_name: bool,
 }
 
-/// The subtitles of the archive Muxo adds (SRT, ASS, SSA, VTT, as D34).
+/// The subtitles of the archive Muxo adds (SRT, ASS, SSA, VTT, as D34); no VobSub, whose index
+/// needs its `.sub` (D191).
 pub fn subtitle_entries(archive: &Path) -> Result<Vec<ArchiveEntry>, AppError> {
     Ok(archive::zip_files(archive)?
         .into_iter()
-        .filter(|e| sidecar::is_subtitle(Path::new(&e.name)))
+        .filter(|e| sidecar::is_text_subtitle(Path::new(&e.name)))
         .map(|e| ArchiveEntry {
             name: e.name,
             size: e.size,

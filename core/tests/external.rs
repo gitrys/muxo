@@ -866,3 +866,218 @@ fn subtitles_added_at_the_same_time_both_stay() {
         5
     );
 }
+
+/// A tiny VobSub subtitle (D191): `<stem>.idx` and `<stem>.sub` in `folder` with two pictures of
+/// 8×2 pixels, at 1 s and 3 s. Made here, as ffmpeg cannot turn text into pictures
+/// (tests/fixtures/README.md); mkvmerge reads it as one "VobSub" track.
+fn write_vobsub(folder: &Path, stem: &str) -> PathBuf {
+    /// One subpicture unit: two empty lines (one per field), then the commands to show it with
+    /// palette, transparency, area and where the lines are, and to hide it 100 ticks later.
+    fn picture() -> Vec<u8> {
+        let show: [u8; 24] = [
+            0, 0, 0, 32,   // delay, next commands at 32
+            0x01, // start showing
+            0x03, 0x32, 0x10, // palette
+            0x04, 0xff, 0xf0, // transparency
+            0x05, 0, 0, 7, 0, 0, 1, // x 0..7, y 0..1
+            0x06, 0, 4, 0, 6,    // lines of the two fields
+            0xff, // end
+        ];
+        let hide: [u8; 6] = [0, 100, 0, 32, 0x02, 0xff];
+        let mut unit = vec![0, 38, 0, 8, 0, 0, 0, 0];
+        unit.extend_from_slice(&show);
+        unit.extend_from_slice(&hide);
+        unit
+    }
+    fn pts(p: u64) -> [u8; 5] {
+        [
+            (0x21 | ((p >> 29) & 0x0e)) as u8,
+            ((p >> 22) & 0xff) as u8,
+            (0x01 | ((p >> 14) & 0xfe)) as u8,
+            ((p >> 7) & 0xff) as u8,
+            (0x01 | ((p << 1) & 0xfe)) as u8,
+        ]
+    }
+    /// One 2048-byte pack: pack header, private stream 1 with the unit, padding.
+    fn pack(p: u64) -> Vec<u8> {
+        let mut payload = vec![0x81, 0x80, 5];
+        payload.extend_from_slice(&pts(p));
+        payload.push(0x20);
+        payload.extend(picture());
+        let mut pack = vec![
+            0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xc3, 0xf8, 0, 0, 1, 0xbd,
+        ];
+        pack.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_be_bytes());
+        pack.extend(payload);
+        let padding = 2048 - pack.len() - 6;
+        pack.extend_from_slice(&[0, 0, 1, 0xbe]);
+        pack.extend_from_slice(&u16::try_from(padding).unwrap().to_be_bytes());
+        pack.resize(2048, 0xff);
+        pack
+    }
+    let mut sub = pack(90_000);
+    sub.extend(pack(270_000));
+    fs::write(folder.join(format!("{stem}.sub")), sub).unwrap();
+    let idx = folder.join(format!("{stem}.idx"));
+    fs::write(
+        &idx,
+        "# VobSub index file, v7 (do not modify this line!)\nsize: 720x480\n\
+         palette: 000000, ffffff, 808080, 000000, 000000, 000000, 000000, 000000, \
+         000000, 000000, 000000, 000000, 000000, 000000, 000000, 000000\n\n\
+         id: en, index: 0\n\
+         timestamp: 00:00:01:000, filepos: 000000000\n\
+         timestamp: 00:00:03:000, filepos: 000000800\n",
+    )
+    .unwrap();
+    idx
+}
+
+/// D191: a VobSub index next to the video comes with its `.sub` (a lone index does not), both are
+/// copied under one name, read without a character set, and the remux writes the pictures.
+#[test]
+fn a_vobsub_next_to_the_video_is_added_with_its_pictures_and_remuxed() {
+    let setup = setup("external-vobsub");
+    let media = setup.film.parent().unwrap().to_path_buf();
+    write_vobsub(&media, "Film (2020).it.forced");
+    fs::write(media.join("Film (2020).es.idx"), "no pictures next to it").unwrap();
+    let (library, _) = Library::load(open(&setup.data)).unwrap();
+    let library = Mutex::new(library);
+    let added = library::lock(&library).add_pending(vec![setup.film.clone()]);
+    analyse(&library, &setup, &added.to_analyze);
+
+    let (tracks, _) = ready(&library::lock(&library), &setup.key);
+    let added = external(&tracks);
+    assert_eq!(added.len(), 4, "the lone .es.idx is not taken");
+    let vobsub = added
+        .iter()
+        .find(|t| t.language_ietf.as_deref() == Some("it"))
+        .unwrap();
+    assert_eq!(vobsub.codec, "VobSub");
+    assert!(vobsub.flags.forced);
+    assert_eq!(vobsub.cues, Some(2));
+    let source = vobsub.external.as_ref().unwrap();
+    assert_eq!(source.charset, None, "pictures have no character set");
+    let copy = PathBuf::from(&source.path);
+    assert!(copy.starts_with(setup.store.root()));
+    assert!(
+        copy.with_extension("sub").is_file(),
+        "the pictures came along"
+    );
+    let id = vobsub.id;
+
+    library::lock(&library)
+        .edit_track(&setup.key, id, TrackChange::Keep(Some(true)))
+        .unwrap();
+    let (tracks, proposal) = ready(&library::lock(&library), &setup.key);
+    assert_eq!(remux::missing_external(&tracks, &proposal), None);
+    let out = setup.data.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let outcome = remux::remux_file(
+        &RemuxRequest {
+            mkvmerge: &mkvmerge_path(),
+            source: &setup.film,
+            tracks: &tracks,
+            proposal: &proposal,
+            output_dir: &out,
+            name: "Film",
+            partial: &out.join("Film.partial.mkv"),
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(outcome.differences, Vec::<String>::new());
+    let written = mkvmerge::identify(&mkvmerge_path(), Path::new(&outcome.output)).unwrap();
+    assert!(
+        written
+            .iter()
+            .any(|t| t.codec == "VobSub" && t.language_ietf.as_deref() == Some("it")),
+        "{written:?}"
+    );
+
+    // Without its pictures the copy counts as missing, and the remux names it.
+    fs::remove_file(copy.with_extension("sub")).unwrap();
+    assert_eq!(
+        remux::missing_external(&tracks, &proposal).as_deref(),
+        Some("Film (2020).it.forced.idx")
+    );
+    // Removing it deletes both of Muxo's files, never the user's.
+    write_vobsub(copy.parent().unwrap(), "Film (2020).it.forced");
+    let removed = library::lock(&library)
+        .remove_external(&setup.key, id)
+        .unwrap();
+    external::remove_copy(&removed);
+    assert!(!copy.exists() && !copy.with_extension("sub").exists());
+    assert!(media.join("Film (2020).it.forced.sub").is_file());
+}
+
+/// D191: an index without its pictures is refused with the reason; two indexes of one name keep
+/// their `.sub` under the same numbered name; one in a zip takes the `.sub` from the zip.
+#[test]
+fn vobsub_copies_keep_index_and_pictures_together() {
+    use std::io::Write;
+    let setup = setup("external-vobsub-pair");
+    let mkvmerge = mkvmerge_path();
+    let lone = setup.data.with_file_name("lone");
+    fs::create_dir_all(&lone).unwrap();
+    fs::write(lone.join("A.de.idx"), "index only").unwrap();
+    let refused = external::import(
+        &mkvmerge,
+        setup.store.root(),
+        &setup.film,
+        &lone.join("A.de.idx"),
+        1000,
+        None,
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("A.de.sub"), "{refused}");
+    assert!(
+        !external::folder_for(setup.store.root(), &setup.film).exists(),
+        "nothing is left behind"
+    );
+
+    let mut copies = Vec::new();
+    for (folder, id) in [("one", 1000), ("two", 1001)] {
+        let folder = setup.data.with_file_name(folder);
+        fs::create_dir_all(&folder).unwrap();
+        let idx = write_vobsub(&folder, "A.de");
+        let added =
+            external::import(&mkvmerge, setup.store.root(), &setup.film, &idx, id, None).unwrap();
+        copies.push(added.copy().unwrap().to_path_buf());
+    }
+    let names: Vec<_> = copies
+        .iter()
+        .map(|c| c.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["A.de.idx", "A.de (2).idx"]);
+    assert!(copies.iter().all(|c| c.with_extension("sub").is_file()));
+
+    let packed = setup.data.with_file_name("packed");
+    fs::create_dir_all(&packed).unwrap();
+    write_vobsub(&packed, "Film (2020).nl");
+    let zip_path = packed.join("subs.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+    for ext in ["idx", "sub"] {
+        zip.start_file(
+            format!("VobSub/Film (2020).nl.{ext}"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(&fs::read(packed.join(format!("Film (2020).nl.{ext}"))).unwrap())
+            .unwrap();
+    }
+    zip.finish().unwrap();
+    let in_zip = zip_path.join("VobSub").join("Film (2020).nl.idx");
+    let added = external::import(
+        &mkvmerge,
+        setup.store.root(),
+        &setup.film,
+        &in_zip,
+        1002,
+        None,
+    )
+    .unwrap();
+    assert_eq!(added.track.codec, "VobSub");
+    assert_eq!(added.track.language_ietf.as_deref(), Some("nl"));
+    assert!(added.copy().unwrap().with_extension("sub").is_file());
+}

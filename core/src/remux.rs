@@ -146,7 +146,7 @@ pub fn missing_external(tracks: &[Track], proposal: &Proposal) -> Option<String>
         .iter()
         .filter(|p| p.keep)
         .filter_map(|p| tracks.iter().find(|t| t.id == p.id)?.external.as_ref())
-        .find(|source| !Path::new(&source.path).is_file())
+        .find(|source| !crate::sidecar::copy_complete(Path::new(&source.path)))
         .map(|source| source.file_name.clone())
 }
 

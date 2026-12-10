@@ -826,7 +826,7 @@ export const SIDEBAR_WIDTHS = {"default":280,"max":560,"min":220} as const;
 
 export const SSH_KEY_COMMENT_PREFIX = "muxo-server-" as const;
 
-export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt"] as const;
+export const SUBTITLE_EXTENSIONS = ["srt","ass","ssa","vtt","idx"] as const;
 
 export const TEXT_SUBTITLE_CODECS = ["SubRip/SRT","SubStationAlpha","WebVTT","Timed Text"] as const;
 
