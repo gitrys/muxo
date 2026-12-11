@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import { APP_VERSION, commands, type LibraryFile_Serialize, type RestoreNotice } from "@/bindings";
+import { AppBanner } from "@/components/app-banner";
 import { FileListAside } from "@/components/file-list-aside";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
-import { CopyButton } from "@/components/copy-button";
 import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
@@ -694,90 +694,45 @@ export default function App() {
         </div>
       </header>
 
-      {library.warning && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
-        >
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{library.warning}</span>
-          <CopyButton text={library.warning} />
-        </div>
-      )}
+      {/* Each can be closed (G28, D208); `key`: a message that comes again shows again. */}
+      {library.warning && <AppBanner key={library.warning} tone="warning" text={library.warning} />}
 
       {library.rulesNotice && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-warning bg-warning/10 px-3 py-2 text-sm"
-        >
-          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <span className="select-text">{library.rulesNotice}</span>
-          {tab !== "settings" && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="ml-auto shrink-0"
-              onClick={() =>
-                jump({
-                  tab: "settings",
-                  page: RULE_PAGES.some((p) => p.id === settingsPage) ? settingsPage : RULE_PAGES[0].id,
-                  anchor: PAGE_HEAD,
-                })
-              }
-            >
-              Show rules
-            </Button>
-          )}
-        </div>
+        <AppBanner
+          key={library.rulesNotice}
+          tone="warning"
+          text={library.rulesNotice}
+          action={
+            tab !== "settings" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="-my-1 shrink-0"
+                onClick={() =>
+                  jump({
+                    tab: "settings",
+                    page: RULE_PAGES.some((p) => p.id === settingsPage) ? settingsPage : RULE_PAGES[0].id,
+                    anchor: PAGE_HEAD,
+                  })
+                }
+              >
+                Show rules
+              </Button>
+            )
+          }
+        />
       )}
 
-      {drop.error && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-        >
-          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{drop.error}</span>
-          <CopyButton text={drop.error} />
-        </div>
-      )}
+      {drop.error && <AppBanner key={drop.error} tone="destructive" text={drop.error} />}
 
-      {jobs.error && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-start gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-        >
-          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-semibold">Jobs are unavailable</span>
-            <span className="select-text text-muted-foreground">{jobs.error}</span>
-          </span>
-          <CopyButton text={jobs.error} className="ml-auto" />
-        </div>
-      )}
+      {jobs.error && <AppBanner key={jobs.error} tone="destructive" title="Jobs are unavailable" text={jobs.error} />}
 
       {/* What concerns the file list shows with it, in Main only; the output folder's error also on
           Audio sync, which can choose that folder too. */}
       {(tab === "main" || tab === "audio") && remux.error && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-        >
-          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{remux.error}</span>
-          <CopyButton text={remux.error} />
-        </div>
+        <AppBanner key={remux.error} tone="destructive" text={remux.error} />
       )}
-      {tab === "main" && error && (
-        <div
-          role="alert"
-          className="mx-4 mt-3 flex items-center gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
-        >
-          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{error}</span>
-          <CopyButton text={error} />
-        </div>
-      )}
+      {tab === "main" && error && <AppBanner key={error} tone="destructive" text={error} />}
 
       <div role="tabpanel" id={APP_PANEL_ID} aria-labelledby={tabId(tab)} className="flex min-h-0 flex-1">
         {/* The folder sidebar (D37), folded in to a narrow rail when closed; hidden, not unmounted, in

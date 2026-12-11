@@ -555,3 +555,16 @@ export function titleLine(type: SubdlType | null, count: number): string {
   const subtitles = `${count} subtitle${count === 1 ? "" : "s"}`;
   return kind ? `${kind} · ${subtitles}` : subtitles;
 }
+
+/**
+ * The files the Online subtitles list shows (W5, D208): with `onlyMissing` those that lack a
+ * subtitle the rules want, plus `keep` (the file or season being searched, so it does not vanish
+ * once its subtitle is added); else all of them.
+ */
+export function listedForSearch<T extends { path: string; missing: readonly unknown[] }>(
+  files: readonly T[],
+  onlyMissing: boolean,
+  keep: ReadonlySet<string>,
+): T[] {
+  return onlyMissing ? files.filter((f) => f.missing.length > 0 || keep.has(f.path)) : [...files];
+}

@@ -3476,3 +3476,19 @@ Anlass: Audit vom 11.12. (`audit/2026-12-11_gesamtliste-befunde.md`, Paket 6: W8
 - **Gruppen und Tools (G20):** „Files · Online services · System · App“; System enthält Tools, Servers, Power, Logging, Backup. Die Seite „Tools“ behält ihren Namen (rund 20 Texte nennen „Settings › Tools“) und bekommt oben „Status, install and update in the Tools view“; der Knopf „Tools“ im Kopf steht jetzt auf jedem Reiter und öffnet von dort die Tools-Ansicht in Main. Ein Umzug der ganzen Tools-Ansicht in die Settings wäre der größere Umbau aus dem Audit; er bleibt offen.
 - **Nicht gemacht:** „Vorschau aus #3“ aus dem Auftrag ließ sich keinem Befund eindeutig zuordnen; der Rest von G32 (eine `Dot`-Komponente, ta05 D8) bleibt offen.
 - **Tests:** `use-rules.test.tsx` (eine Speicherung für mehrere Änderungen, Undo, abgelehnter Entwurf bleibt, `flush`), `use-auto-save.test.tsx` (Undo, Speichern beim Verlassen, Zurückhalten ohne `ready`), `settings-index.test.ts` (Abdeckung, Suche).
+
+## D208 – Online subtitles: nur fehlende Untertitel, FPS, eine Sprachangabe, Quelle als Pille
+
+*2026-12-11*
+
+Anlass: Audit vom 11.12. (`audit/2026-12-11_gesamtliste-befunde.md`, Paket 7: W5, W6, W7, G15, G25, G27, G28; Quellen ta02 F10, F13, F14, F16, ta05 D4, D11).
+
+- **Dateiliste (W5):** zeigt zuerst nur Dateien, denen ein Untertitel fehlt, den die Regeln wollen; Filter-Chips „Missing subtitles · N“ und „All · N“. Die gerade gesuchte Datei oder Staffel bleibt stehen, auch wenn ihr Untertitel inzwischen da ist (`listedForSearch`), sonst verschwände sie unter der Hand. Die Auswahl wird nicht gespeichert: beim Start gilt wieder „Missing“. Hinter dem Label der Zeile steht die Bildrate der ersten Videospur („· 23.976 fps“), zum Vergleich mit der FPS-Spalte der Treffer. Die Pille „Missing: …“ nutzt `Pill` (Warnfarbe bleibt: das ist ein Prüffall).
+- **Leerzustand (G28):** fehlt nirgends etwas, sagt die Liste „Every file has the subtitles your profiles ask for.“ mit „Show all files“.
+- **Breite (G27):** die Liste nutzt `FileListAside` aus D206 und damit dieselbe gespeicherte Breite wie die Dateiliste in Main; zieht man an einer, folgt die andere.
+- **Eine Sprachangabe (W7, G15):** die Spalte „Lang“ entfällt, die Sprache steht nur im Gruppenkopf, dort jetzt mit Kürzel. Über der Tabelle Sprach-Chips (`ToggleChip`, mit Anzahl) ab zwei Sprachen: keine an zeigt alle, sonst nur die gewählten.
+- **Quelle (W6):** bei mehreren Diensten steht die Quelle als neutrale Pille vor „Release“, nicht mehr als grauer Text neben „Author“.
+- **Filter „Show“ (G25):** Filter-Chips wie in Main statt Segment-Umschalter.
+- **Banner schließbar (G28, ta02 F16):** die Banner über dem Inhalt (Library-Warnung, Regelhinweis, Drop-, Jobs-, Remux- und Library-Fehler) sind ein Baustein `AppBanner` mit Kopieren und Schließen; Schließen blendet nur aus, dieselbe Meldung erscheint wieder, wenn sie erneut kommt.
+- **Nicht gemacht:** Roving-Tabindex in der Trefferliste (bis zu drei Tab-Stopps je Zeile, ta02 F10 Nebenbefund) und Fehler von Spuraktionen an der Spurtabelle statt oben (F16, zweiter Teil); die übrigen Fassungen von Fehlerzeilen und Leerzuständen (ta05 D11).
+- **Tests:** `subdl.test.ts` (`listedForSearch`), `online-subtitles-source.test.tsx` (keine Spalte „Lang“, Sprach-Chips filtern), `app-banner.test.tsx`.

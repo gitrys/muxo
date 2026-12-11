@@ -6,6 +6,7 @@ import type {
   SubdlSubtitle_Serialize,
 } from "@/bindings";
 import {
+  listedForSearch,
   sevenZipUsable,
   namesOf,
   wantsJapanese,
@@ -562,5 +563,18 @@ describe("sevenZipUsable (D204)", () => {
     expect(sevenZipUsable({ state: found, tooOld: true })).toBe(false);
     expect(sevenZipUsable({ state: { kind: "missing" }, tooOld: false })).toBe(false);
     expect(sevenZipUsable(null)).toBeNull();
+  });
+});
+
+describe("listedForSearch (W5, D208)", () => {
+  const files = [
+    { path: "a", missing: [] },
+    { path: "b", missing: ["en"] },
+    { path: "c", missing: [] },
+  ];
+  it("keeps the files missing a subtitle, and the one being searched", () => {
+    expect(listedForSearch(files, true, new Set()).map((f) => f.path)).toEqual(["b"]);
+    expect(listedForSearch(files, true, new Set(["c"])).map((f) => f.path)).toEqual(["b", "c"]);
+    expect(listedForSearch(files, false, new Set()).map((f) => f.path)).toEqual(["a", "b", "c"]);
   });
 });

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type SubdlResult_Serialize, type SubdlSubtitle_Serialize } from "@/bindings";
@@ -390,5 +390,50 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     renderTab();
     expect(await screen.findByText("OpenSubtitles refused the login.")).toBeTruthy();
     expect(screen.queryByText(/Without an account/)).toBeNull();
+  });
+});
+
+describe("Online subtitles: results by language (W6, W7, D208)", () => {
+  beforeEach(() => {
+    vi.mocked(commands.subdlStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.subsourceStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl"], sendMoviehash: true }));
+    vi.mocked(commands.subdlFiles).mockResolvedValue(ok([]));
+    vi.mocked(commands.subdlAccount).mockReturnValue(new Promise(() => {}));
+    vi.mocked(commands.collapsedGroups).mockResolvedValue(ok([]));
+  });
+
+  it("has no language column, and the language chips show only the languages picked", async () => {
+    const english = found("subdl", "Film.EN");
+    const german = found("subdl", "Film.DE").groups[0];
+    const result: SubdlResult_Serialize = {
+      ...english,
+      groups: [
+        ...english.groups,
+        {
+          code: "DE",
+          name: "German",
+          subtitles: [{ ...german.subtitles[0], url: "/subtitle/2.zip", language: "DE", languageName: "german" }],
+        },
+      ],
+      count: 2,
+    };
+    vi.mocked(commands.subdlSearch).mockResolvedValue(ok(result));
+    const user = userEvent.setup();
+    renderTab();
+    await serviceList();
+    await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Film");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("Film.DE")).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Lang" })).toBeNull();
+
+    const chips = screen.getByRole("group", { name: "Languages shown" });
+    await user.click(within(chips).getByRole("button", { name: /^DE/ }));
+    expect(screen.queryByText("Film.EN")).toBeNull();
+    expect(screen.getByText("Film.DE")).toBeTruthy();
+    await user.click(within(chips).getByRole("button", { name: /^DE/ }));
+    expect(screen.getByText("Film.EN")).toBeTruthy();
   });
 });

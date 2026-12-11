@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { CircleAlert, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import {
   commands,
   type KeyState,
@@ -17,11 +17,12 @@ import {
   type TakeMode,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
+import { FileListAside } from "@/components/file-list-aside";
 import { SectionHeader } from "@/components/group-section-header";
 import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
-import { ToggleChip } from "@/components/ui/chip";
+import { FilterChip, Pill, ToggleChip } from "@/components/ui/chip";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads";
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
@@ -39,6 +40,7 @@ import {
   formOf,
   languageCode,
   mergeResults,
+  listedForSearch,
   missingLabel,
   missingTitle,
   openSubtitlesDownloads,
@@ -61,6 +63,7 @@ import {
   type SearchForm,
 } from "@/lib/subdl";
 import { blockedProps } from "@/lib/blocked";
+import { formatFrameRate } from "@/lib/frame-rate";
 import { MOVIES_SECTION, groupFiles, revealed, seasonLabel, type FileGroups } from "@/lib/file-groups";
 import { findSeason, type Season } from "@/lib/season-subtitles";
 import { showToast } from "@/lib/toasts";
@@ -471,6 +474,9 @@ export function OnlineSubtitlesTab({
   }, [active, files, request, pickFile, pickSeason]);
 
   const groups = useMemo(() => listedGroups(files, subdlFiles), [files, subdlFiles]);
+  // Only the files that miss a subtitle, unless the user asks for all (W5, D208).
+  const [onlyMissing, setOnlyMissing] = useState(true);
+  const missingCount = subdlFiles.filter((f) => f.missing.length > 0).length;
   const byPath = useMemo(() => new Map(subdlFiles.map((f) => [f.path, f])), [subdlFiles]);
   const toggle = (id: string) => {
     const next = new Set(collapse.collapsed);
@@ -479,6 +485,15 @@ export function OnlineSubtitlesTab({
   };
   const selectedFile = subdlFiles.find((f) => f.path === selectedPath) ?? null;
   const seasonFiles = selectedSeason === null ? [] : seasonEpisodes(groups, selectedSeason, byPath);
+  const kept = new Set([...(selectedPath === null ? [] : [selectedPath]), ...seasonFiles.map((f) => f.path)]);
+  const visibleGroups = listedGroups(files, listedForSearch(subdlFiles, onlyMissing, kept));
+  /** The frame rate of a file's first video track, to tell which subtitles fit (W5). */
+  const fpsOf = (path: string) => {
+    const status = files.find((f) => f.path === path)?.status;
+    return status?.status === "ready"
+      ? formatFrameRate(status.tracks.find((t) => t.kind === "video")?.frameDurationNs)
+      : null;
+  };
   /** The season chosen with its listed episodes, or `null` when none is. */
   const seasonTarget = selectedSeason === null ? null : { id: selectedSeason, paths: seasonFiles.map((f) => f.path) };
   const shownLanguages = languages ?? languagesOfAll(subdlFiles);
@@ -544,7 +559,28 @@ export function OnlineSubtitlesTab({
   };
 
   const result = search.phase === "done" ? search.result : null;
-  const shownGroups = useMemo(() => (result ? filterGroups(result.groups, filter) : []), [result, filter]);
+  // The languages picked in the quick filter (W7, D208); none: all. Codes a new search lacks do not count.
+  const [pickedLanguages, setPickedLanguages] = useState<ReadonlySet<string>>(new Set());
+  const resultLanguages = (result?.groups ?? []).map((g) => ({
+    code: g.code,
+    name: g.name,
+    count: g.subtitles.length,
+    on: pickedLanguages.has(g.code),
+  }));
+  const languagePicked = resultLanguages.some((l) => l.on);
+  const toggleResultLanguage = (code: string) =>
+    setPickedLanguages((current) => {
+      const next = new Set(current);
+      if (!next.delete(code)) next.add(code);
+      return next;
+    });
+  const shownGroups = useMemo(
+    () =>
+      result
+        ? filterGroups(result.groups, filter).filter((g) => !languagePicked || pickedLanguages.has(g.code))
+        : [],
+    [result, filter, languagePicked, pickedLanguages],
+  );
   const counts = useMemo(() => (result ? filterCounts(result.groups) : null), [result]);
   const selectedSubtitle =
     result?.groups.flatMap((g) => g.subtitles).find((s) => s.url === selectedUrl) ?? null;
@@ -664,6 +700,7 @@ export function OnlineSubtitlesTab({
         if (file === undefined) return null;
         const selected = file.path === selectedPath;
         const missing = missingLabel(file.missing);
+        const fps = fpsOf(file.path);
         return (
           <li key={file.path}>
             <button
@@ -680,19 +717,19 @@ export function OnlineSubtitlesTab({
               <span className="truncate text-sm font-semibold">{file.name}</span>
               {/* Label and languages share one line; what does not fit wraps instead of being cut. */}
               <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span className="max-w-full truncate text-xs text-muted-foreground">{file.label}</span>
+                <span className="max-w-full truncate text-xs text-muted-foreground">
+                  {file.label}
+                  {fps !== null && ` · ${fps}`}
+                </span>
                 {file.subtitleLanguages.map((l) => (
                   <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
                     <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
                   </span>
                 ))}
                 {missing && (
-                  <span
-                    className="rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning"
-                    title={missingTitle(file.missing)}
-                  >
+                  <Pill tone="warning" title={missingTitle(file.missing)}>
                     {missing}
-                  </span>
+                  </Pill>
                 )}
               </span>
             </button>
@@ -704,7 +741,7 @@ export function OnlineSubtitlesTab({
 
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-1", !active && "hidden")}>
-      <aside className="flex w-72 shrink-0 flex-col border-r" aria-label="Files to search for">
+      <FileListAside label="Files to search for">
         <div className="flex flex-col gap-1 border-b px-3 pt-3 pb-2.5">
           {/* As high as the button, so nothing moves when "Back to …" comes (D80). */}
           <div className="flex min-h-8 items-center gap-2">
@@ -718,6 +755,16 @@ export function OnlineSubtitlesTab({
                 ? "No files in the list"
                 : `${subdlFiles.length} file${subdlFiles.length === 1 ? "" : "s"} · choose one to search`}
           </p>
+          {filesRead && subdlFiles.length > 0 && (
+            <div role="group" aria-label="Show" className="flex gap-1 pt-1">
+              <FilterChip active={onlyMissing} count={missingCount} onClick={() => setOnlyMissing(true)}>
+                Missing subtitles
+              </FilterChip>
+              <FilterChip active={!onlyMissing} count={subdlFiles.length} onClick={() => setOnlyMissing(false)}>
+                All
+              </FilterChip>
+            </div>
+          )}
         </div>
         {filesError && (
           <p role="alert" className="flex items-center gap-1.5 px-3 py-2 text-xs text-destructive">
@@ -735,23 +782,32 @@ export function OnlineSubtitlesTab({
             <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
               Add files in Main, or search by title.
             </p>
+          ) : visibleGroups.movies.length === 0 && visibleGroups.series.length === 0 ? (
+            // Every file has what the rules want (G28): said plainly, with the way to all files.
+            <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
+              <CircleCheck className="h-5 w-5 text-success" aria-hidden />
+              Every file has the subtitles your profiles ask for.
+              <Button size="sm" variant="outline" onClick={() => setOnlyMissing(false)}>
+                Show all files
+              </Button>
+            </div>
           ) : (
             // The sections wait for the saved collapsed state, so they do not open and shut (D160).
             collapse.ready && (
               <>
-                {groups.movies.length > 0 && (
+                {visibleGroups.movies.length > 0 && (
                   <section aria-label="Movies" className="mb-2">
                     <SectionHeader
                       group={MOVIES_SECTION}
                       label="Movies"
-                      count={groups.movies.length}
+                      count={visibleGroups.movies.length}
                       expanded={!collapse.collapsed.has(MOVIES_SECTION)}
                       onToggle={() => toggle(MOVIES_SECTION)}
                     />
-                    {!collapse.collapsed.has(MOVIES_SECTION) && fileRows(groups.movies)}
+                    {!collapse.collapsed.has(MOVIES_SECTION) && fileRows(visibleGroups.movies)}
                   </section>
                 )}
-                {groups.series.map((show) => (
+                {visibleGroups.series.map((show) => (
                   <section key={show.id} aria-label={show.name} className="mb-2">
                     <SectionHeader
                       group={show.id}
@@ -783,7 +839,7 @@ export function OnlineSubtitlesTab({
             )
           )}
         </div>
-      </aside>
+      </FileListAside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`${service} search`}>
         <form onSubmit={submit} className="flex flex-col gap-2.5 border-b px-4 py-3">
@@ -975,6 +1031,8 @@ export function OnlineSubtitlesTab({
                 onFilter={setFilter}
                 onRefresh={() => void run(last, true)}
                 onOpenTitle={openTitle}
+                languages={resultLanguages}
+                onLanguage={toggleResultLanguage}
               />
             )}
             {result && result.count === 0 && (
@@ -1146,6 +1204,8 @@ function ResultsHeader({
   onFilter,
   onRefresh,
   onOpenTitle,
+  languages,
+  onLanguage,
 }: {
   result: SubdlResult;
   /** Who answered: one service or several (D190, D196). */
@@ -1157,6 +1217,9 @@ function ResultsHeader({
   onFilter: (filter: ResultFilter) => void;
   onRefresh: () => void;
   onOpenTitle: (title: SubdlTitle) => void;
+  /** The languages of the results for the quick filter, with their counts (W7). */
+  languages: { code: string; name: string; count: number; on: boolean }[];
+  onLanguage: (code: string) => void;
 }) {
   const more = result.totalPages > result.pagesLoaded;
   const shown = result.titles[0];
@@ -1216,26 +1279,31 @@ function ResultsHeader({
         </div>
       )}
       {result.count > 0 && (
-        // Exactly one is active: a segmented control (style guide, "Segment-Umschalter"), like Movie | Series.
-        <div role="group" aria-label="Show" className="inline-flex flex-wrap self-start rounded-lg bg-muted p-0.5">
-          {FILTERS.filter((f) => f.id !== "fits" || fitLabel !== null).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              aria-pressed={filter === f.id}
-              onClick={() => onFilter(f.id)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs",
-                FOCUS,
-                filter === f.id
-                  ? "bg-card font-semibold text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {f.id === "fits" ? fitLabel : f.label}
-              <span className="tabular-nums opacity-70">{counts[f.id]}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          {/* Filter chips like Main's file list (G25, D208): exactly one is active. */}
+          <div role="group" aria-label="Show" className="flex flex-wrap gap-1">
+            {FILTERS.filter((f) => f.id !== "fits" || fitLabel !== null).map((f) => (
+              <FilterChip key={f.id} active={filter === f.id} count={counts[f.id]} onClick={() => onFilter(f.id)}>
+                {f.id === "fits" ? fitLabel : f.label}
+              </FilterChip>
+            ))}
+          </div>
+          {/* Languages to show, several at once (W7, D208); none on shows all. Only with more than one. */}
+          {languages.length > 1 && (
+            <div role="group" aria-label="Languages shown" className="flex flex-wrap items-center gap-1">
+              {languages.map((language) => (
+                <ToggleChip
+                  key={language.code || "none"}
+                  on={language.on}
+                  title={language.name}
+                  onClick={() => onLanguage(language.code)}
+                >
+                  {language.code || "?"}
+                  <span className="tabular-nums opacity-70">{language.count}</span>
+                </ToggleChip>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

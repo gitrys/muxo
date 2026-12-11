@@ -3,7 +3,7 @@ import { Download, ListPlus, Loader2, Plus } from "lucide-react";
 import type { SubdlLanguageGroup_Serialize as SubdlGroup, SubdlSubtitle_Serialize as SubdlSubtitle, TakeMode } from "@/bindings";
 import { CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
-import { pillClass } from "@/components/ui/chip";
+import { Pill, pillClass } from "@/components/ui/chip";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
 import { blockedProps } from "@/lib/blocked";
 import { coverText, episodeLabel, hintSourceText, namesOf, sourceName, type ResultColumns } from "@/lib/subdl";
@@ -27,17 +27,20 @@ const ROW_SHOWN_IN_DETAILS =
 const HEAD =
   "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4 text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
 
-/** Column tracks: [Fit] | Lang | Release | Flags | [Episode] | [FPS] | [Note] | [Source] | Author | [Actions]. */
+/**
+ * Column tracks: [Fit] | [Source] | Release | Flags | [Episode] | [FPS] | [Note] | Author | [Actions].
+ * No language column: the language heads each group (W7, D208). The service stands before the
+ * release as a pill, apart from the author (W6).
+ */
 function gridTemplate(columns: ResultColumns): string {
   return [
     columns.fit ? "6.5rem" : null,
-    "3.5rem",
+    columns.source ? "7rem" : null,
     "minmax(0,1fr)",
     "5.5rem",
     columns.episode ? "8rem" : null,
     columns.fps ? "4rem" : null,
     columns.note ? "minmax(0,0.6fr)" : null,
-    columns.source ? "6.5rem" : null,
     "8rem",
     columns.actions ? "8.5rem" : null,
   ]
@@ -220,9 +223,11 @@ function SubtitleRow({
           )}
         </span>
       )}
-      <span role="cell" title={subtitle.languageName ?? undefined}>
-        <CodeBadge code={subtitle.language ?? "–"} />
-      </span>
+      {columns.source && (
+        <span role="cell" className="min-w-0">
+          <Pill className="max-w-full truncate">{sourceName(subtitle.source)}</Pill>
+        </span>
+      )}
       <span role="cell" className="min-w-0">
         <button
           type="button"
@@ -266,11 +271,6 @@ function SubtitleRow({
       {columns.note && (
         <span role="cell" className="truncate text-xs text-muted-foreground" title={subtitle.comment ?? undefined}>
           {subtitle.comment ?? ""}
-        </span>
-      )}
-      {columns.source && (
-        <span role="cell" className="truncate text-xs text-muted-foreground">
-          {sourceName(subtitle.source)}
         </span>
       )}
       <span role="cell" className="truncate text-xs text-muted-foreground" title={subtitle.author ?? undefined}>
@@ -372,13 +372,12 @@ export function SubtitleResults({
             Fit
           </span>
         )}
-        <span role="columnheader">Lang</span>
+        {columns.source && <span role="columnheader">Source</span>}
         <span role="columnheader">Release</span>
         <span role="columnheader">Flags</span>
         {columns.episode && <span role="columnheader">Episode</span>}
         {columns.fps && <span role="columnheader">FPS</span>}
         {columns.note && <span role="columnheader">Note</span>}
-        {columns.source && <span role="columnheader">Source</span>}
         <span role="columnheader">Author</span>
         {columns.actions && (
           <span role="columnheader" className="sr-only">
@@ -389,6 +388,7 @@ export function SubtitleResults({
       {groups.map((group) => (
         <div key={group.code || "none"} role="rowgroup" aria-label={group.name}>
           <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5">
+            {group.code !== "" && <CodeBadge code={group.code} />}
             <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{group.name}</span>
             <span className="text-2xs tabular-nums text-muted-foreground">{group.subtitles.length}</span>
             {groupAction !== null && (
