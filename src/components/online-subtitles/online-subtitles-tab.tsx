@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Check, CircleAlert, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { CircleAlert, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import {
   commands,
   type KeyState,
@@ -21,6 +21,7 @@ import { SectionHeader } from "@/components/group-section-header";
 import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
+import { ToggleChip } from "@/components/ui/chip";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads";
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
@@ -867,22 +868,9 @@ export function OnlineSubtitlesTab({
             <span className="mr-1 text-xs text-muted-foreground">Languages</span>
             {shownLanguages.length === 0 && <span className="text-xs text-muted-foreground">All</span>}
             {shownLanguages.map((language) => (
-              <button
-                key={language.code}
-                type="button"
-                aria-pressed={language.on}
-                onClick={() => toggleLanguage(language.code)}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1 rounded-pill border pr-2.5 pl-2 text-xs",
-                  FOCUS,
-                  language.on
-                    ? "border-primary bg-primary/10 font-semibold text-foreground"
-                    : "border-border bg-card text-muted-foreground hover:bg-accent",
-                )}
-              >
-                <Check className={cn("h-3.5 w-3.5", !language.on && "opacity-0")} aria-hidden />
+              <ToggleChip key={language.code} on={language.on} onClick={() => toggleLanguage(language.code)}>
                 {language.code}
-              </button>
+              </ToggleChip>
             ))}
             <input
               value={newLanguage}

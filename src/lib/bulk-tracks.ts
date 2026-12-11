@@ -27,16 +27,15 @@ export type BulkSort = SubtitleKind | "commentary" | null;
 
 /**
  * The flags the bulk editor sets. Forced, SDH and Commentary are not among them: they say what a
- * track is and so which row it stands in.
+ * track is and so which row it stands in. Enabled neither: a kept track is always on (W1, D206).
  */
-export type BulkFlag = "default" | "original" | "enabled";
+export type BulkFlag = "default" | "original";
 
-export const BULK_FLAGS: readonly BulkFlag[] = ["default", "original", "enabled"];
+export const BULK_FLAGS: readonly BulkFlag[] = ["default", "original"];
 
 export const BULK_FLAG_TITLES: Record<BulkFlag, string> = {
   default: "Default",
   original: "Original",
-  enabled: "Enabled",
 };
 
 /** A flag of one track as the proposal has it. */
@@ -181,7 +180,6 @@ export function bulkTracks(
         flags: {
           default: { on: proposal.default.value, manual: proposal.default.manual },
           original: { on: proposal.original.value, manual: proposal.original.manual },
-          enabled: { on: proposal.enabled.value, manual: proposal.enabled.manual },
         },
       },
     ];

@@ -1172,3 +1172,24 @@ fn unreadable_settings_refuse_changes_instead_of_losing_them() {
     );
     assert_eq!(settings.output_dir(), None);
 }
+
+#[test]
+fn the_file_list_width_is_kept_inside_its_limits() {
+    use muxo_core::settings::FILE_LIST_WIDTHS;
+    let dir = TempDir::new("file-list-width");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert_eq!(settings.file_list_width(), FILE_LIST_WIDTHS.default);
+    assert_eq!(settings.set_file_list_width(400).unwrap(), 400);
+    // Beyond the limits it is held at them (D206).
+    assert_eq!(
+        settings.set_file_list_width(9999).unwrap(),
+        FILE_LIST_WIDTHS.max
+    );
+    assert_eq!(
+        settings.set_file_list_width(10).unwrap(),
+        FILE_LIST_WIDTHS.min
+    );
+    settings.set_file_list_width(360).unwrap();
+    drop(settings);
+    assert_eq!(Settings::load(open(&dir.0)).unwrap().file_list_width(), 360);
+}

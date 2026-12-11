@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CircleAlert, ImageOff, LoaderCircle, RotateCcw, Search, SearchX } from "lucide-react";
 import type { LibraryFile_Serialize, TmdbOption_Serialize } from "@/bindings";
-import { CHIP, CHIP_OFF, CHIP_ON, CodeBadge } from "@/components/original-language-picker";
+import { CodeBadge } from "@/components/original-language-picker";
+import { FilterChip } from "@/components/ui/chip";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
@@ -229,16 +230,14 @@ export function TmdbResults({
       <div className="flex items-center gap-1.5">
         <div role="group" aria-label="Show" className="flex gap-1">
           {FILTERS.map(({ id, label }) => (
-            <button
+            <FilterChip
               key={id}
-              type="button"
-              aria-pressed={search.filter === id}
+              active={search.filter === id}
+              count={search.counts[id]}
               onClick={() => search.setFilter(id)}
-              className={cn(CHIP, search.filter === id ? CHIP_ON : CHIP_OFF)}
             >
               {label}
-              <span className="tabular-nums opacity-70">{search.counts[id]}</span>
-            </button>
+            </FilterChip>
           ))}
         </div>
         <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">

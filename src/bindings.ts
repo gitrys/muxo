@@ -23,6 +23,10 @@ export const commands = {
 	 *  already in the list stay.
 	 */
 	setExclusions: (exclusions: Exclusions, options?: InvokeOptions) => typedError<Exclusions, AppError>(__TAURI_INVOKE("set_exclusions", { exclusions }, options)),
+	/**  The width of the file list beside the track table (D206). */
+	fileListWidth: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("file_list_width", undefined, options)),
+	/**  Keeps the width of the file list, inside its limits; the width as saved comes back. */
+	setFileListWidth: (width: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_file_list_width", { width }, options)),
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
 	/**
@@ -901,6 +905,8 @@ export const DECODED_LIMIT_MAX_GB = 500 as const;
 export const DECODED_LIMIT_MIN_GB = 1 as const;
 
 export const EPISODE_PLACEHOLDERS = ["series","series_year","season","episode","source_name"] as const;
+
+export const FILE_LIST_WIDTHS = {"default":320,"max":520,"min":220} as const;
 
 export const FILM_PLACEHOLDERS = ["title","year","original_title","source_name"] as const;
 

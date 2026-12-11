@@ -1054,8 +1054,8 @@ impl<'a> Info<'a> {
             hearing_impaired,
             commentary,
             original,
-            enabled: enabled
-                .unwrap_or_else(|| by_you(manual.enabled).unwrap_or(keep_flag(flags.enabled))),
+            // Always on for a kept track; a value by hand is ignored (W1, D206).
+            enabled: enabled.unwrap_or_else(|| keep_flag(flags.enabled)),
             language: self.language_decision(),
             name: self.name_decision(),
             // Set with the rules by `propose_with`.
@@ -2243,35 +2243,29 @@ fn without_channels(word: &str) -> &str {
     }
 }
 
-/// Enabled of a kept audio or subtitle track by the rules: the user's value, else on for a track
-/// a slot takes that the file had switched off (D180). The rules never switch a track off (D183).
-/// `None` where the file's flag stays, and for video and other tracks.
+/// Enabled of a kept track: always on (W1, D206). The table has no "Enabled" column any more, so
+/// a track the file had switched off is switched on without being asked; a value set by hand
+/// before stays ignored, as there is no way left to see or undo it. `None` where the file's flag
+/// is on already. Before D206 only a slot switched a track on (D180) and the user could switch it
+/// off.
 fn enabled_by_rules(
     info: &Info<'_>,
     profile: Option<&Profile>,
     source: Option<ReasonSource>,
 ) -> Option<Decision> {
-    if !matches!(info.track.kind, TrackKind::Audio | TrackKind::Subtitles) {
-        return None;
-    }
-    if let Some(decision) = by_you(info.manual.enabled) {
-        return Some(decision);
-    }
     if info.track.flags.enabled {
         return None;
     }
-    if let (Some((i, _, label)), Some(profile)) = (&info.slot, profile) {
-        let why = Why {
-            text: format!(
-                "Switched on: slot {} of {} ({label}) is enabled",
-                i + 1,
-                profile.name
-            ),
-            source,
-        };
-        return Some(Decision::by_rule(true, Some(&why)));
-    }
-    None
+    let text = match (&info.slot, profile) {
+        (Some((i, _, label)), Some(profile)) => format!(
+            "Switched on: slot {} of {} ({label}) is enabled",
+            i + 1,
+            profile.name
+        ),
+        _ => "Switched on: Muxo keeps every track it keeps enabled".to_owned(),
+    };
+    let source = info.slot.as_ref().and(source);
+    Some(Decision::by_rule(true, Some(&Why { text, source })))
 }
 
 /// Default flags of kept video, audio and subtitle tracks, by index into `infos`. A default the
@@ -3270,7 +3264,7 @@ mod tests {
     }
 
     #[test]
-    fn original_and_enabled_by_hand() {
+    fn original_by_hand_and_enabled_always_on() {
         let tracks = [video(), original_audio(1, "en"), audio(2, "de")];
         let p = propose_edited(
             &tracks,
@@ -3280,7 +3274,8 @@ mod tests {
             ],
         );
         assert!(!get(&p, 1).original.value && get(&p, 1).original.manual);
-        assert!(!get(&p, 2).enabled.value && get(&p, 2).enabled.manual);
+        // "Enabled" by hand is ignored: a kept track is always on (W1, D206).
+        assert!(get(&p, 2).enabled.value && !get(&p, 2).enabled.manual);
         assert!(get(&p, 0).enabled.value && !get(&p, 0).enabled.manual);
     }
 
@@ -4380,7 +4375,7 @@ mod tests {
     }
 
     #[test]
-    fn a_track_no_slot_takes_keeps_the_files_flag_with_keep() {
+    fn a_track_no_slot_takes_is_switched_on_with_keep() {
         let mut french = audio(2, "fr");
         french.flags.enabled = false;
         let tracks = [video(), original_audio(1, "en"), french];
@@ -4391,22 +4386,27 @@ mod tests {
                 ..RuleSet::default()
             },
         );
-        assert!(get(&p, 2).keep && !get(&p, 2).enabled.value);
-        assert!(!get(&p, 2).changes.flags.contains(&TrackFlag::Enabled));
+        // Every kept track is enabled, also one no slot takes (W1, D206); the change shows.
+        assert!(get(&p, 2).keep && get(&p, 2).enabled.value);
+        assert!(get(&p, 2).changes.flags.contains(&TrackFlag::Enabled));
+        assert_eq!(
+            get(&p, 2).enabled.reason.as_deref(),
+            Some("Switched on: Muxo keeps every track it keeps enabled")
+        );
     }
 
     #[test]
-    fn the_user_keeps_a_track_off() {
+    fn a_track_switched_off_by_hand_is_on_again() {
         let mut english = original_audio(1, "en");
         english.flags.enabled = false;
         let tracks = [video(), english, audio(2, "de")];
-        // Switched off by hand, it stays off on an enabled slot.
+        // Switched off by hand before W1: there is no way left to see or undo it, so it is on (D206).
         let by_hand = propose_rules_edited(
             &tracks,
             &RuleSet::default(),
             &[(1, TrackChange::Enabled(Some(false)))],
         );
-        assert!(!get(&by_hand, 1).enabled.value && get(&by_hand, 1).enabled.manual);
+        assert!(get(&by_hand, 1).enabled.value && !get(&by_hand, 1).enabled.manual);
     }
 
     // --- Best only on audio slots (D181) ----------------------------------------------------------

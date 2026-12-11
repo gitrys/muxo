@@ -224,7 +224,7 @@ describe("BulkEditor: the matrix of a season (D128, D157)", () => {
 });
 
 describe("BulkEditor: opening a row (D157)", () => {
-  it("shows Language, Default, Original and Enabled under an audio row, and hides them again", async () => {
+  it("shows Language, Default and Original under an audio row (no Enabled, W1), and hides them again", async () => {
     const { user } = renderEditor();
     const chevron = screen.getByRole("button", { name: "Language and flags of Audio · NB" });
     expect(chevron.getAttribute("aria-expanded")).toBe("false");
@@ -233,7 +233,8 @@ describe("BulkEditor: opening a row (D157)", () => {
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     const rows = trackColumn();
     const at = rows.indexOf("Audio · NBAAC");
-    expect(rows.slice(at + 1, at + 5)).toEqual(["Language", "Default", "Original", "Enabled"]);
+    expect(rows.slice(at + 1, at + 4)).toEqual(["Language", "Default", "Original"]);
+    expect(rows).not.toContain("Enabled");
     expect(
       (screen.getByRole("textbox", { name: "Language of Audio · NB in every episode" }) as HTMLInputElement).value,
     ).toBe("nb");
@@ -242,7 +243,7 @@ describe("BulkEditor: opening a row (D157)", () => {
     await user.click(chevron);
     expect(chevron.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(trackColumn()).not.toContain("Enabled");
+    expect(trackColumn()).not.toContain("Default");
   });
 
   it("opens by the keyboard: Tab reaches the chevron, Enter opens", async () => {
@@ -300,31 +301,6 @@ describe("BulkEditor: the language of a row in every episode (D157)", () => {
       ],
       "Return the language of Audio · NB to the file's in 2 episodes",
     ]);
-  });
-});
-
-describe("BulkEditor: Enabled (D157)", () => {
-  it("switches Enabled in every episode by the row's button, or in one by its cell", async () => {
-    const { user, onEdit } = renderEditor();
-    await user.click(screen.getByRole("button", { name: "Language and flags of Audio · NB" }));
-
-    await user.click(screen.getByRole("button", { name: "Clear Enabled on Audio · NB in every episode that has it" }));
-    expect(onEdit.mock.lastCall).toEqual([
-      [
-        { path: path(1, 2), trackId: 1, change: { flag: "enabled", value: false } },
-        { path: path(1, 3), trackId: 1, change: { flag: "enabled", value: false } },
-      ],
-      "Clear Enabled on Audio · NB in 2 episodes",
-    ]);
-
-    await user.click(
-      screen.getByRole("button", { name: `Enabled of Audio · NB in ${name(1, 3)}: on. Click to switch it off there` }),
-    );
-    expect(onEdit.mock.lastCall).toEqual([
-      [{ path: path(1, 3), trackId: 1, change: { flag: "enabled", value: false } }],
-      "Clear Enabled on Audio · NB in 1 episode",
-    ]);
-    expect(screen.getByLabelText(`Enabled of Audio · NB: not in ${name(1, 1)}`)).toBeTruthy();
   });
 });
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lucide-react";
 import { APP_VERSION, commands, type LibraryFile_Serialize, type RestoreNotice } from "@/bindings";
+import { FileListAside } from "@/components/file-list-aside";
 import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
 import { CopyButton } from "@/components/copy-button";
 import { AppDragPreview } from "@/components/app-drag-preview";
@@ -793,7 +794,7 @@ export default function App() {
           )
         )}
         {/* Hidden, not unmounted, in Settings: the list keeps its scroll position. */}
-        <aside className={cn("flex w-80 shrink-0 flex-col border-r", tab !== "main" && "hidden")} aria-label="File list">
+        <FileListAside hidden={tab !== "main"}>
           <FileList
             files={files}
             current={selectedPath}
@@ -916,7 +917,7 @@ export default function App() {
               }
             />
           )}
-        </aside>
+        </FileListAside>
         {/* Hidden, not unmounted, outside its tab: the search and its results stay (D71). */}
         <OnlineSubtitlesTab
           active={tab === "online"}

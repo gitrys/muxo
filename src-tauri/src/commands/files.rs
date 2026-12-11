@@ -99,6 +99,23 @@ pub(crate) fn set_exclusions(
     lock_settings(&settings).set_exclusions(&exclusions)
 }
 
+/// The width of the file list beside the track table (D206).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn file_list_width(settings: State<'_, SharedSettings>) -> Result<u16, AppError> {
+    Ok(lock_settings(&settings).file_list_width())
+}
+
+/// Keeps the width of the file list, inside its limits; the width as saved comes back.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn set_file_list_width(
+    settings: State<'_, SharedSettings>,
+    width: u16,
+) -> Result<u16, AppError> {
+    lock_settings(&settings).set_file_list_width(width)
+}
+
 /// Every channel count and codec seen in analysed files, with the number of files (D46).
 #[tauri::command]
 #[specta::specta]

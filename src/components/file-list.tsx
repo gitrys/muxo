@@ -23,10 +23,12 @@ import { RemuxStateLine } from "@/components/remux-status";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { Button } from "@/components/ui/button";
+import { FilterChip } from "@/components/ui/chip";
 import {
   MOVIES_SECTION,
   collapseSeasons,
   episodeCode,
+  episodeRowName,
   expandSeries,
   groupFiles,
   matchesQuery,
@@ -389,16 +391,13 @@ export function FileList({
       {/* One line that never wraps, so a count with one more digit moves nothing below. */}
       <div role="group" aria-label="Show" className="flex flex-nowrap gap-1 overflow-hidden">
         {FILE_FILTERS.map(({ id, label, title }) => (
-          <button
+          <FilterChip
             key={id}
-            type="button"
-            aria-pressed={filter === id}
+            active={filter === id}
+            count={counts[id]}
             title={title}
             onClick={() => onFilter(id)}
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1 rounded-pill border px-2 text-xs outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-              filter === id ? "border-foreground bg-foreground font-semibold text-background" : "border-border hover:bg-muted",
-            )}
+            className="gap-1 px-2"
           >
             {id === "review" && (
               // Invisible without cases, so the chips never shift.
@@ -408,8 +407,7 @@ export function FileList({
               />
             )}
             {label}
-            <span className="tabular-nums opacity-70">{counts[id]}</span>
-          </button>
+          </FilterChip>
         ))}
       </div>
     </div>
@@ -469,7 +467,11 @@ export function FileList({
         >
           <span className="flex items-baseline gap-2">
             {code && <span className="shrink-0 text-xs font-semibold text-primary tabular-nums">{code}</span>}
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{file.name}</span>
+            {/* In a season's group the heading names the show: the row shows what follows the code
+                (G11, D206); the full name is in the tooltip. */}
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+              {indented && code ? episodeRowName(file.name) : file.name}
+            </span>
             {/* Its place is kept before the analysis too, so the name does not move when it comes (D38). */}
             <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
               {formatSize(file.size)}

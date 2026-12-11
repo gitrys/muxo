@@ -47,6 +47,12 @@ const RULES: { name: string; pattern: RegExp; allowed?: Record<string, RegExp> }
   { name: "pixel value for spacing (5)", pattern: /(?<![\w-])-?(?:p[xytrbl]?|m[xytrbl]?|gap(?:-[xy])?|space-[xy])-\[\d[\d.]*px\]/ },
   // One focus style (audit 2026-12-11 ta04 A1): the full ring of lib/focus.ts, not the pale 50 % one.
   { name: "pale focus ring (ta04 A1)", pattern: /\bring-ring\/\d+|\bring-\[3px\]/ },
+  // Coloured text on its own tint above 15 % falls below 4.5:1 (style guide 2.2; ta05 D7, G24).
+  {
+    name: "coloured text on a tint above 15 % (2.2)",
+    pattern:
+      /(?<![\w:])bg-(success|warning|destructive|primary)\/(?:[2-9]\d)\b(?=[^"'`]*(?<![\w:])text-\1\b)|(?<![\w:])text-(success|warning|destructive|primary)\b(?=[^"'`]*(?<![\w:])bg-\2\/[2-9]\d\b)/,
+  },
 ];
 
 /**
@@ -71,6 +77,7 @@ const ROUNDED_FULL: Record<string, number> = {
 /** One line each rule must catch, so a broken pattern cannot pass silently. */
 const CAUGHT: Record<string, string> = {
   "fixed Tailwind colour (9.1)": `className="text-orange-600"`,
+  "coloured text on a tint above 15 % (2.2)": `kept: "border-success/50 bg-success/20 text-success",`,
   "white or black instead of a token (9.1)": `className="bg-white p-2"`,
   "free font size (9.2)": `className="text-[11.5px]"`,
   "font size off the scale (4.1)": `className="text-lg font-bold"`,

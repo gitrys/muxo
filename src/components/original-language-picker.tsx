@@ -6,10 +6,11 @@ import { unwrap, messageOf } from "@/lib/backend";
 import { languageLabel, searchLanguages } from "@/lib/language-dialog";
 import { cn } from "@/lib/utils";
 
-// The toggle chips of the style guide, also used by the original-language dialog (D40, D48).
+// The language chips of the original-language dialog (D40, D48) and the title chips of Online
+// subtitles: like `FilterChip` in `ui/chip.tsx`, but the language that applies now is tinted with
+// a tick instead of filled.
 export const CHIP =
   "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
-export const CHIP_ON = "border-foreground bg-foreground font-semibold text-background";
 export const CHIP_OFF = "border-border hover:bg-muted";
 /** The language that applies now: tinted like a selection, with a tick. */
 const CHIP_CURRENT = "border-primary/60 bg-primary/10 font-semibold text-primary";

@@ -801,6 +801,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::files::exclusions,
             commands::files::default_exclusions,
             commands::files::set_exclusions,
+            commands::files::file_list_width,
+            commands::files::set_file_list_width,
             commands::files::remove_files,
             commands::files::open_working_folder,
             commands::files::seen_track_values,
@@ -1046,6 +1048,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("SSH_KEY_COMMENT_PREFIX", ssh::KEY_COMMENT_PREFIX)
         // The sidebar's widths and filterable kinds, and the start of a new server (D87).
         .constant("SIDEBAR_WIDTHS", folders::SIDEBAR_WIDTHS)
+        .constant("FILE_LIST_WIDTHS", settings::FILE_LIST_WIDTHS)
         .constant("FILTERABLE_KINDS", folders::FILTERABLE_KINDS)
         .constant("NEW_SERVER", servers::ServerInput::new_server())
         // How many lines Settings › Logging shows at most (D95).

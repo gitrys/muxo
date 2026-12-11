@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryFile_Serialize, SeriesInfo_Serialize } from "@/bindings";
 import {
+  episodeRowName,
   collapseSeasons,
   episodeCode,
   expandSeries,
@@ -187,5 +188,18 @@ describe("labels and search", () => {
     expect(matchesQuery(file("Test Show - S01E01.mkv"), "show s02")).toBe(false);
     expect(matchesQuery(file("Test Show - S01E01.mkv"), "  ")).toBe(true);
     expect(matchesQuery(file("Movie.mkv"), "show")).toBe(false);
+  });
+});
+
+describe("episodeRowName (G11, D206)", () => {
+  it("keeps what follows the episode code", () => {
+    expect(episodeRowName("Another.Show.S01E02.Pilot.1080p.mkv")).toBe("Pilot.1080p.mkv");
+    expect(episodeRowName("Another Show - S01E02-E03 - Two Parts.mkv")).toBe("Two Parts.mkv");
+    expect(episodeRowName("another.show.s1e2.title.mkv")).toBe("title.mkv");
+  });
+
+  it("keeps the whole name without a code or without anything after it", () => {
+    expect(episodeRowName("Some Movie (2020).mkv")).toBe("Some Movie (2020).mkv");
+    expect(episodeRowName("Another.Show.S01E02.mkv")).toBe("Another.Show.S01E02.mkv");
   });
 });

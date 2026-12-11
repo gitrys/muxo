@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { ChevronDown, CircleAlert, CircleCheck, Film, Files, TriangleAlert } from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
-import { CHIP, CHIP_OFF, CHIP_ON, CodeBadge, LanguagePills, useLanguageNames } from "@/components/original-language-picker";
+import { CodeBadge, LanguagePills, useLanguageNames } from "@/components/original-language-picker";
+import { FilterChip } from "@/components/ui/chip";
 import { TmdbPreview, TmdbResults, useTmdbSearch } from "@/components/tmdb-match";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -186,22 +187,12 @@ function FileLanguage({ target, close }: { target: Extract<Target, { kind: "file
           </span>
           {series && (
             <div role="group" aria-label="Set the original language for" className="flex gap-1">
-              <button
-                type="button"
-                aria-pressed={!forSeries}
-                onClick={() => setScope("file")}
-                className={cn(CHIP, !forSeries ? CHIP_ON : CHIP_OFF)}
-              >
+              <FilterChip active={!forSeries} onClick={() => setScope("file")}>
                 This file
-              </button>
-              <button
-                type="button"
-                aria-pressed={forSeries}
-                onClick={() => setScope("series")}
-                className={cn(CHIP, forSeries ? CHIP_ON : CHIP_OFF)}
-              >
+              </FilterChip>
+              <FilterChip active={forSeries} onClick={() => setScope("series")}>
                 Whole series “{series.name}”
-              </button>
+              </FilterChip>
             </div>
           )}
           <NowChip

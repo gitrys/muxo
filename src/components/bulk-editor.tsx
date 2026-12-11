@@ -45,7 +45,7 @@ import { cn } from "@/lib/utils";
  * The bulk editor of a season or series (D128): every track its episodes share as a row, where
  * it is as a cell per episode (a season per cell for a series), or as a count. A click keeps or
  * removes the row's tracks in every episode or in one cell; each click is one step of the history.
- * An opened row shows its language and the flags Default, Original and Enabled below it, set the
+ * An opened row shows its language and the flags Default and Original below it (Enabled left, D206), set the
  * same way (D128 addendum, D157); a video row only its language.
  *
  * Rows removed in every episode stand below the others under "Removed N", which opens and closes
@@ -212,9 +212,9 @@ export function BulkEditor({
         </div>
         {layout === "matrix" && (
           <span className="flex flex-wrap items-center gap-3">
-            <LegendSwatch className="border-success/50 bg-success/20" label="kept" />
-            <LegendSwatch className="border-destructive/60 bg-destructive/20" label="removed" />
-            <LegendSwatch className="border-warning/60 bg-warning/20" label="partly" />
+            <LegendSwatch className={STATE_CLASS.kept} label="kept" />
+            <LegendSwatch className={STATE_CLASS.removed} label="removed" />
+            <LegendSwatch className={STATE_CLASS.partly} label="partly" />
             <LegendSwatch className="border-dashed" label={season ? "not in this episode" : "in no episode"} />
             {open.size > 0 && <LegendSwatch className={FLAG_STATE_CLASS.on} label="flag on" />}
             <span className="flex items-center gap-1.5">
@@ -340,11 +340,16 @@ function keepState(kept: number, tracks: number): KeepState {
   return kept === 0 ? "removed" : "partly";
 }
 
+// Coloured text on its 15 % tint with a full border: the pair the contrast test holds to 4.5:1 in
+// every scheme. A /20 tint fell below it (audit 2026-12-11 ta05 D7, G24), and `foreground` on a
+// stronger tint did too in the dark Solarized and Everforest. Hover marks the border, the same in
+// every scheme (not `brightness`).
 const STATE_CLASS: Record<KeepState, string> = {
-  kept: "border-success/50 bg-success/20 text-success",
-  removed: "border-destructive/60 bg-destructive/20 text-destructive",
-  partly: "border-warning/60 bg-warning/20 text-warning",
+  kept: "border-success bg-success/15 text-success",
+  removed: "border-destructive bg-destructive/15 text-destructive",
+  partly: "border-warning bg-warning/15 text-warning",
 };
+const HOVER = "hover:border-foreground";
 
 /** A flag on everywhere, nowhere, or in some places. */
 type FlagState = "on" | "off" | "partly";
@@ -357,9 +362,9 @@ function flagState(on: number, places: number): FlagState {
 // Filled in the accent colour, so it does not read as kept or removed; the colour alone says on or
 // off, as in the Keep row.
 const FLAG_STATE_CLASS: Record<FlagState, string> = {
-  on: "border-primary/70 bg-primary/35 text-foreground",
-  off: "border-border text-muted-foreground",
-  partly: "border-warning/60 bg-warning/20 text-warning",
+  on: `border-primary bg-primary/15 text-primary ${HOVER}`,
+  off: `border-border text-muted-foreground ${HOVER}`,
+  partly: `border-warning bg-warning/15 text-warning ${HOVER}`,
 };
 
 function BulkRowView({
@@ -410,7 +415,7 @@ function BulkRowView({
             className={cn(
               "flex h-6 w-8 items-center justify-center rounded-md border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
               STATE_CLASS[state],
-              row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
+              row.fixed ? "cursor-default opacity-50" : HOVER,
             )}
           >
             <Icon className="h-3.5 w-3.5" aria-hidden />
@@ -578,10 +583,10 @@ function MatrixCell({
       disabled={row.fixed}
       onClick={onClick}
       className={cn(
-        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-2xs tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex h-6 items-center align-middle justify-center rounded-sm border text-2xs tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         width,
         STATE_CLASS[state],
-        row.fixed ? "cursor-default opacity-50" : "hover:brightness-125",
+        row.fixed ? "cursor-default opacity-50" : HOVER,
       )}
     >
       {text}
@@ -598,7 +603,7 @@ function MatrixCell({
  * a click changed what their cells show.
  */
 function cellWidth(season: boolean): string {
-  return season ? "w-[22px]" : "w-[52px]";
+  return season ? "w-6" : "w-13";
 }
 
 /** A cell where the row has no track: dashed, or "?" while the episodes are not analysed. */
@@ -619,7 +624,7 @@ function EmptyCell({
       title={label}
       aria-label={label}
       className={cn(
-        "inline-flex h-[22px] items-center justify-center rounded-sm border border-dashed align-middle text-2xs text-muted-foreground",
+        "inline-flex h-6 items-center justify-center rounded-sm border border-dashed align-middle text-2xs text-muted-foreground",
         cellWidth(season),
       )}
     >
@@ -718,7 +723,7 @@ function BulkFlagRowView({
           title={label}
           onClick={() => onClick(null)}
           className={cn(
-            "ml-2 flex h-5 w-6 items-center justify-center rounded-md border hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+            "ml-2 flex h-5 w-6 items-center justify-center rounded-md border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
             FLAG_STATE_CLASS[state],
           )}
         >
@@ -776,7 +781,7 @@ function FlagMatrixCell({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "relative inline-flex h-[22px] items-center align-middle justify-center rounded-sm border text-2xs tabular-nums hover:brightness-125 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex h-6 items-center align-middle justify-center rounded-sm border text-2xs tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         cellWidth(season),
         FLAG_STATE_CLASS[state],
       )}

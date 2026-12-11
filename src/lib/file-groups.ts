@@ -53,6 +53,23 @@ export function episodeCode(series: SeriesInfo_Serialize): string | null {
   return series.lastEpisode === null ? code : `${code}-E${pad(series.lastEpisode)}`;
 }
 
+const EPISODE_TOKEN = /s\d{1,2}[ ._-]?e\d{1,4}(?:[ ._-]?-?[ ._-]?e\d{1,4})*/i;
+
+/**
+ * The name of a file in a season's group (G11, D206): the part after the episode code, since the
+ * heading names the show and the row shows the code already. "Another.Show.S01E02.Pilot.mkv" →
+ * "Pilot.mkv". The whole name when it has no code or nothing after it.
+ */
+export function episodeRowName(name: string): string {
+  const match = EPISODE_TOKEN.exec(name);
+  if (match === null) return name;
+  const after = name.slice(match.index + match[0].length);
+  // Only the extension after the code (".mkv"): nothing to show in place of the name.
+  if (/^\.[a-z0-9]{1,5}$/i.test(after)) return name;
+  const rest = after.replace(/^[\s._-]+/, "");
+  return rest === "" ? name : rest;
+}
+
 function byName(a: File, b: File): number {
   return collator.compare(a.name, b.name);
 }

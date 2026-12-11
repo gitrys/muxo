@@ -71,6 +71,27 @@ const AUDIO_SYNC_LOOK: &str = "audio_sync_look";
 const DECODED_AUDIO_GB: &str = "audio_sync_decoded_gb";
 const APP_UPDATE: &str = "app_update";
 const ONLINE_SUBTITLES: &str = "online_subtitles";
+const FILE_LIST_WIDTH: &str = "file_list_width";
+
+/// The width of the file list beside the track table, in CSS pixels (G6, D206): narrower gives
+/// the table room, wider shows more of a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileListWidths {
+    pub min: u16,
+    pub max: u16,
+    pub default: u16,
+}
+
+pub const FILE_LIST_WIDTHS: FileListWidths = FileListWidths {
+    min: 220,
+    max: 520,
+    default: 320,
+};
+
+fn checked_file_list_width(width: u16) -> u16 {
+    width.clamp(FILE_LIST_WIDTHS.min, FILE_LIST_WIDTHS.max)
+}
 
 /// The "Online subtitles" tab (D187): the services it searches (D199: one or several, ticked in
 /// the tab; several give one list, D190), and whether the search for a listed file sends that
@@ -687,6 +708,8 @@ pub struct Settings {
     /// The search for a newer Muxo (D177).
     app_update: AppUpdateState,
     online_subtitles: OnlineSubtitles,
+    /// The width of the file list (D206); `None`: the default.
+    file_list_width: Option<u16>,
 }
 
 impl Settings {
@@ -774,6 +797,7 @@ impl Settings {
         let online_subtitles = read::<StoredOnlineSubtitles>(&db, ONLINE_SUBTITLES)?
             .map(OnlineSubtitles::from)
             .unwrap_or_default();
+        let file_list_width = read::<u16>(&db, FILE_LIST_WIDTH)?.map(checked_file_list_width);
         Ok(Settings {
             db: Some(db),
             unsaved: None,
@@ -808,6 +832,7 @@ impl Settings {
             decoded_audio_gb,
             app_update,
             online_subtitles,
+            file_list_width,
         })
     }
 
@@ -1038,6 +1063,19 @@ impl Settings {
         self.write(AUDIO_SYNC_LOOK, &look)?;
         self.audio_sync_look = look;
         Ok(look)
+    }
+
+    /// The width of the file list (D206), inside its limits.
+    pub fn file_list_width(&self) -> u16 {
+        self.file_list_width.unwrap_or(FILE_LIST_WIDTHS.default)
+    }
+
+    /// Saved inside its limits; the width as saved comes back.
+    pub fn set_file_list_width(&mut self, width: u16) -> Result<u16, AppError> {
+        let width = checked_file_list_width(width);
+        self.write(FILE_LIST_WIDTH, &width)?;
+        self.file_list_width = Some(width);
+        Ok(width)
     }
 
     /// The services and hash setting of the "Online subtitles" tab (D187, D199).

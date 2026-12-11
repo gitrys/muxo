@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackChanges_Serialize, TrackProposal_Serialize } from "@/bindings";
-import { changeRows, changesOf } from "./track-changes";
+import { changeRows, changesOf, kindPillShown } from "./track-changes";
 
 // What changes and where a track stands the backend decides (D89, tests in proposal.rs); these
 // tests only check how the lines say it.
@@ -165,5 +165,23 @@ describe("changeRows", () => {
       { label: "Removed", changed: true, reason: "No slot of English original takes Full de", source: english },
       { label: "Name “Full German”", changed: false, reason: 'Template "Full {language}"', source: null },
     ]);
+  });
+});
+
+describe("kindPillShown (W4, D206)", () => {
+  it("leaves out the pill when the title says the kind", () => {
+    expect(kindPillShown("forced", "Forced English")).toBe(false);
+    expect(kindPillShown("full", "Full English")).toBe(false);
+    expect(kindPillShown("sdh", "English SDH")).toBe(false);
+    expect(kindPillShown("sdh", "English (HI)")).toBe(false);
+    expect(kindPillShown("commentary", "Director's commentary")).toBe(false);
+  });
+
+  it("shows it when the title says something else or nothing", () => {
+    expect(kindPillShown("forced", "English")).toBe(true);
+    expect(kindPillShown("sdh", "Full English")).toBe(true);
+    expect(kindPillShown("full", null)).toBe(true);
+    // A word that only contains the kind does not count.
+    expect(kindPillShown("full", "Fullmetal Alchemist")).toBe(true);
   });
 });

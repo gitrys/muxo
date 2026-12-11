@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
   AudioLines,
   AudioWaveform,
@@ -49,6 +49,7 @@ import type {
 import { trackLabel } from "@/components/cues-dialog";
 import { RowMotion } from "@/components/row-motion";
 import { Button } from "@/components/ui/button";
+import { Pill } from "@/components/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -56,8 +57,9 @@ import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
 import { compareBlocked as compareBlockedFor, compareTracks } from "@/lib/cue-compare";
 import { LINKED_FRAME, markLinked, revealedStart, type TrackReveal } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
-import { changeRows, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
+import { changeRows, kindPillShown, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { carries, FLAG_KEYS, FLAGS } from "@/lib/track-flags";
+import { flagColumns, SHOWN_FLAGS, tableColumns, tableMinWidth } from "@/lib/track-columns";
 import { formatFrameRate } from "@/lib/frame-rate";
 import type { HistoryAction } from "@/lib/history";
 import { FOCUS_RING } from "@/lib/focus";
@@ -65,34 +67,17 @@ import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and channels or cues below, issue #1), language (with
-// "was …"), title, the flags (six letter columns, D39, or one column of words, D42; 1rem of room after them before
-// "Why"), why. What changes against the file is in the "Why" part of a row, so the table stays narrow.
-const COLUMNS_LETTERS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_9.5rem_4rem]";
-const COLUMNS_WORDS = "grid-cols-[3rem_6.5rem_2rem_9rem_8.75rem_minmax(14rem,1fr)_21rem_4rem]";
-/** The gap between all columns of the head and the rows. */
+// "was …"), title, the flags (five letter columns, D39, or one column of words, D42), why. What
+// changes against the file is in the "Why" part of a row, so the table stays narrow. The widths
+// come from one list in `lib/track-columns.ts` (D206).
+/** The gap between all columns of the head and the rows (`COLUMN_GAP_REM`). */
 const COLUMN_GAP = "gap-x-2";
-/**
- * The table's least width: the columns, 7 gaps of 0.5rem and the 2rem padding. Fixed instead of
- * `min-w-max`, so the title column takes what is left and not the width of the longest title:
- * every file shows its columns in the same places (D39).
- */
-const MIN_WIDTH_LETTERS = "min-w-[62.25rem]";
-const MIN_WIDTH_WORDS = "min-w-[73.75rem]";
-
-/**
- * The six flag boxes in one column with their own grid (8.5rem), so they sit 24 px apart instead of
- * a column each with the table's 12 px gap between (D39); the head uses the same grid.
- */
-const FLAG_LETTER_COLUMNS = "grid-cols-[repeat(6,1rem)] gap-x-2 justify-items-center";
-
-/** One place per flag word, sized to the word (Default, Forced, SDH, Comm., Original, Enabled). */
-const FLAG_WORD_COLUMNS = "grid-cols-[3.25rem_3rem_2.5rem_3rem_3.5rem_3.5rem] gap-1";
 
 /** How the flags show (setting, D42); read by the head, the rows and the legend. */
 const FlagStyleContext = createContext<FlagStyle>("letters");
 
-function useColumns(): string {
-  return useContext(FlagStyleContext) === "words" ? COLUMNS_WORDS : COLUMNS_LETTERS;
+function useColumns(): CSSProperties {
+  return { gridTemplateColumns: tableColumns(useContext(FlagStyleContext)) };
 }
 
 const FOCUS = FOCUS_RING;
@@ -325,7 +310,7 @@ export function TrackTable({
       <div
         role="table"
         aria-label={`Tracks of ${fileName}`}
-        className={flagStyle === "words" ? MIN_WIDTH_WORDS : MIN_WIDTH_LETTERS}
+        style={{ minWidth: tableMinWidth(flagStyle) }}
       >
         <TableHeader />
         {kept.map(row)}
@@ -370,8 +355,8 @@ function TableHeader() {
         "sticky top-0 z-10 grid h-8 items-center border-b bg-card px-4",
         COLUMN_GAP,
         "text-2xs font-semibold uppercase tracking-wider text-muted-foreground",
-        columns,
       )}
+      style={columns}
     >
       <span role="columnheader" title="Position after the remux">
         #
@@ -398,9 +383,9 @@ function TableHeader() {
           Flags
         </span>
       ) : (
-        <span role="columnheader" className={cn("grid", FLAG_LETTER_COLUMNS)}>
+        <span role="columnheader" className="grid justify-items-center" style={flagColumns("letters")}>
           <span className="sr-only">Flags</span>
-          {FLAG_KEYS.map((key) => (
+          {SHOWN_FLAGS.map((key) => (
             <span
               key={key}
               aria-hidden
@@ -550,14 +535,14 @@ function TrackLegend() {
             Set by you
           </span>
           <span className="flex items-center gap-2">
-            <span className="rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground">VI</span>
+            <Pill variant="outlined">VI</Pill>
             Visual impaired (audio description)
           </span>
         </section>
         <section aria-label="Flags" className="flex flex-col gap-1.5">
           <h3 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Flags</h3>
           <dl className={cn("grid gap-x-2 gap-y-1", words ? "grid-cols-[4rem_1fr]" : "grid-cols-[2rem_1fr]")}>
-            {FLAG_KEYS.map((key) => (
+            {SHOWN_FLAGS.map((key) => (
               <div key={key} className="contents">
                 <dt className={cn("font-semibold", !words && "font-mono")}>{words ? FLAGS[key].word : FLAGS[key].short}</dt>
                 <dd>{FLAGS[key].title}</dd>
@@ -912,8 +897,8 @@ function TrackRow({
             "data-[linked]:ring-inset",
             COLUMN_GAP,
             !proposal.keep && "opacity-70",
-            columns,
           )}
+          style={columns}
         >
           <span role="cell" className="flex items-center gap-1 tabular-nums">
             {position ?? <span className="text-muted-foreground">–</span>}
@@ -987,8 +972,8 @@ function TrackRow({
           </span>
           {words ? (
             // One fixed place per flag, the same in every row, so a word always sits in the same place.
-            <span role="cell" className={cn("grid", FLAG_WORD_COLUMNS)}>
-              {FLAG_KEYS.map((key) =>
+            <span role="cell" className="grid" style={flagColumns("words")}>
+              {SHOWN_FLAGS.map((key) =>
                 carries(track.kind, key) ? (
                   <FlagWord
                     key={key}
@@ -1004,8 +989,8 @@ function TrackRow({
               )}
             </span>
           ) : (
-            <span role="cell" className={cn("grid items-center", FLAG_LETTER_COLUMNS)}>
-              {FLAG_KEYS.map((key) => (
+            <span role="cell" className="grid items-center justify-items-center" style={flagColumns("letters")}>
+              {SHOWN_FLAGS.map((key) => (
                 <FlagCell
                   key={key}
                   flag={key}
@@ -1277,18 +1262,14 @@ function NameCell({ track, proposal, editing, onEdit, onChange }: CellEditProps)
           <MiddleTruncated text={name.value} />
         )}
         {name.manual && <ManualDot />}
-        {proposal.subtitleKind && (
-          <span className="shrink-0 rounded-pill bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
-            {SUBTITLE_KIND[proposal.subtitleKind]}
-          </span>
+        {/* The kind only where the title does not say it already (W4, D206). */}
+        {proposal.subtitleKind && kindPillShown(proposal.subtitleKind, name.value) && (
+          <Pill>{SUBTITLE_KIND[proposal.subtitleKind]}</Pill>
         )}
         {track.flags.visualImpaired && (
-          <span
-            title="Visual impaired (audio description)"
-            className="shrink-0 rounded-pill border px-1.5 text-2xs font-medium text-muted-foreground"
-          >
+          <Pill variant="outlined" title="Visual impaired (audio description)">
             VI
-          </span>
+          </Pill>
         )}
         {/* Small and only under the mouse or with focus in the row (D39); it keeps its place while
             hidden, so nothing moves. */}
@@ -1310,12 +1291,13 @@ function NameCell({ track, proposal, editing, onEdit, onChange }: CellEditProps)
             type="button"
             title="Click to use the title from the file"
             onClick={() => onChange({ flag: "name", value: fileName })}
-            className={cn("self-start truncate rounded-sm text-2xs text-warning underline-offset-2 hover:underline", FOCUS)}
+            // A renamed title is normal work, not a case to check: muted, not yellow (G10, D206).
+            className={cn("self-start truncate rounded-sm text-2xs text-muted-foreground underline-offset-2 hover:underline", FOCUS)}
           >
             was “{fileName}”
           </button>
         ) : (
-          <span className="truncate text-2xs text-warning">no title in the file</span>
+          <span className="truncate text-2xs text-muted-foreground">no title in the file</span>
         ))}
     </span>
   );
@@ -1523,7 +1505,7 @@ function flagTitle(title: string, on: boolean, kept: boolean, decision: Decision
   const state = `${title}: ${on ? "on" : "off"}${decision.reason ? ` – ${decision.reason}` : ""}`;
   return kept
     ? state
-    : `${state}. The track is removed: switching on Default, Original or Enabled keeps it; Forced, SDH and Commentary let the rules place it again.`;
+    : `${state}. The track is removed: switching on Default or Original keeps it; Forced, SDH and Commentary let the rules place it again.`;
 }
 
 /**

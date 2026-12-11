@@ -24,6 +24,22 @@ export const SUBTITLE_KIND: Record<SubtitleKind, string> = {
   commentary: "Commentary",
 };
 
+/** The words in a title that already say a subtitle's kind (W4, D206). */
+const KIND_WORDS: Record<SubtitleKind, RegExp> = {
+  forced: /\b(?:forced|foreign)\b/i,
+  full: /\b(?:full|complete)\b/i,
+  sdh: /\b(?:sdh|hi|cc|hearing impaired)\b/i,
+  commentary: /\bcomment(?:ary|s)?\b/i,
+};
+
+/**
+ * Whether the kind pill beside a subtitle's title adds anything (W4, D206): not when the title
+ * says the kind already ("Forced English" with Forced). Without a title it does.
+ */
+export function kindPillShown(kind: SubtitleKind, title: string | null): boolean {
+  return title === null || !KIND_WORDS[kind].test(title);
+}
+
 /** Why a track is where the rules put it: they give no reason of their own for the order. */
 const ORDER_REASON = "Order of the rules: kind, slot, channels, format";
 

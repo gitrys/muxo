@@ -3,6 +3,7 @@ import { Download, ListPlus, Loader2, Plus } from "lucide-react";
 import type { SubdlLanguageGroup_Serialize as SubdlGroup, SubdlSubtitle_Serialize as SubdlSubtitle, TakeMode } from "@/bindings";
 import { CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
+import { pillClass } from "@/components/ui/chip";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
 import { blockedProps } from "@/lib/blocked";
 import { coverText, episodeLabel, hintSourceText, namesOf, sourceName, type ResultColumns } from "@/lib/subdl";
@@ -14,13 +15,11 @@ import { cn } from "@/lib/utils";
  */
 
 /** A flag SubDL itself set ("HI"): filled. */
-export const SET_FLAG_PILL = "inline-flex items-center rounded-pill bg-warning/15 px-1.5 text-2xs font-medium text-warning";
+export const SET_FLAG_PILL = pillClass("neutral", "filled");
 /** A flag Muxo only guesses ("Forced?"): outlined, with a question mark (style guide, "Vorschlags-Pill"). */
-export const GUESSED_FLAG_PILL =
-  "inline-flex items-center rounded-pill border border-warning/50 px-1.5 text-2xs font-medium text-warning";
+export const GUESSED_FLAG_PILL = pillClass("neutral", "outlined");
 /** "Same release" (style guide, "Fit-Pill"): outlined, so it does not read as a warning. */
-export const FIT_PILL =
-  "inline-flex items-center rounded-pill border border-success/50 px-1.5 text-2xs font-medium text-success";
+export const FIT_PILL = pillClass("success", "outlined");
 /** The row the details show: Muxo's selected row plus a slim blue bar on the left (row is `relative`). */
 const ROW_SHOWN_IN_DETAILS =
   "bg-primary/10 hover:bg-primary/15 before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-primary before:content-['']";
