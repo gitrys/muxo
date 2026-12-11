@@ -595,6 +595,8 @@ const CONTROL_ROLES = new Set([
   "menuitem",
   "option",
   "radio",
+  // The resize lines between the areas (ta04 A10): the arrows resize while one has the focus.
+  "separator",
   "slider",
   "spinbutton",
   "switch",

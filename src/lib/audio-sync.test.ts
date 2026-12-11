@@ -569,6 +569,8 @@ describe("keys (D147)", () => {
     expect(audioSyncKeyAction(press("ArrowLeft"), { tagName: "INPUT", type: "range" }, false)).toBeNull();
     expect(audioSyncKeyAction(press("ArrowRight"), { tagName: "DIV", role: "radio" }, false)).toBeNull();
     expect(audioSyncKeyAction(press("ArrowRight"), { tagName: "DIV", role: "tab" }, false)).toBeNull();
+    // A focused resize line (ta04 A10) takes all four arrows, also the ones it does not use.
+    expect(audioSyncKeyAction(press("ArrowUp"), { tagName: "DIV", role: "separator" }, false)).toBeNull();
     expect(audioSyncKeyAction(press("."), { tagName: "BUTTON" }, false)).toBe("plus10");
     expect(audioSyncKeyAction(press("2"), { tagName: "DIV", role: "radio" }, false)).toBe("hearTrackToAdd");
   });

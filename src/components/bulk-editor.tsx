@@ -294,7 +294,7 @@ export function BulkEditor({
                       aria-expanded={!hideRemoved}
                       aria-controls={removedGroupId}
                       onClick={() => setRemovedHidden(!hideRemoved)}
-                      className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {hideRemoved ? (
                         <ChevronRight className="h-3.5 w-3.5" aria-hidden />

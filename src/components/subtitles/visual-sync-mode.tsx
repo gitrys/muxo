@@ -372,7 +372,7 @@ export function VisualSyncMode({
                 onPick={(cue) => pick(scene.key, cue)}
               />
               <p className="flex flex-wrap items-baseline gap-x-3">
-                <span className="font-mono text-lg font-semibold tabular-nums">{pos === null ? "–" : srtTime(pos)}</span>
+                <span className="font-mono text-base font-semibold tabular-nums">{pos === null ? "–" : srtTime(pos)}</span>
                 {line !== null && pos !== null && (
                   <span className="text-xs text-muted-foreground">
                     line at {line.start} · {shiftText(pos - line.startMs)}
@@ -549,7 +549,7 @@ function LinePicker({
                     onPick(cue);
                   }}
                   className={cn(
-                    "flex w-full items-start gap-2 rounded-sm px-1.5 py-1 text-left text-xs outline-hidden hover:bg-accent focus-visible:bg-accent",
+                    "flex w-full items-start gap-2 rounded-sm px-1.5 py-1 text-left text-xs outline-hidden hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     line?.index === cue.index && "bg-primary/10",
                   )}
                 >

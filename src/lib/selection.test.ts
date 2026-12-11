@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_SELECTION, forgetRemoved, nextSelection, pruneSelection, removedPaths, targetsFor } from "./selection";
+import { EMPTY_SELECTION, forgetRemoved, nextSelection, pruneSelection, removedPaths, successorAfterRemoval, targetsFor } from "./selection";
 
 const order = ["a", "b", "c", "d"];
 const none = { ctrl: false, shift: false };
@@ -83,5 +83,21 @@ describe("forgetRemoved", () => {
   it("changes nothing while no file left", () => {
     const selected = { ids: new Set(["a"]), anchor: "a" };
     expect(forgetRemoved("a", selected, new Set()).selection).toBe(selected);
+  });
+});
+
+describe("successorAfterRemoval", () => {
+  const order = ["a", "b", "c", "d"];
+  it("takes the first row after the removed ones", () => {
+    expect(successorAfterRemoval(order, ["b"])).toBe("c");
+    expect(successorAfterRemoval(order, ["b", "c"])).toBe("d");
+  });
+  it("falls back to the row before when nothing follows", () => {
+    expect(successorAfterRemoval(order, ["d"])).toBe("c");
+    expect(successorAfterRemoval(order, ["c", "d"])).toBe("b");
+  });
+  it("is null when no row stays or nothing was shown", () => {
+    expect(successorAfterRemoval(order, order)).toBeNull();
+    expect(successorAfterRemoval(order, ["x"])).toBeNull();
   });
 });

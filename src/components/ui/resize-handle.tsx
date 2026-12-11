@@ -18,7 +18,7 @@ type ResizeHandleProps = {
   /** 1: dragging right or down makes it bigger; -1: dragging left or up does. */
   grow: 1 | -1;
   label: string;
-  /** Arrow keys and Home on the focused handle (the folder sidebar); the others take no focus. */
+  /** Arrow keys and Home on the focused handle; without it the handle takes no focus. */
   keyboard?: boolean;
   /** Where the handle lies, e.g. at the edge of the area it resizes. */
   className?: string;
@@ -103,7 +103,7 @@ export function ResizeHandle({
       <span
         className={cn(
           "transition-colors",
-          vertical ? "h-full w-px" : "h-px w-full",
+          vertical ? "h-full w-px group-focus-visible:w-0.5" : "h-px w-full group-focus-visible:h-0.5",
           dragging ? "bg-primary" : "bg-transparent group-hover:bg-primary/60 group-focus-visible:bg-ring",
         )}
       />

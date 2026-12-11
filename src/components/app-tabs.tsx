@@ -62,7 +62,7 @@ export function AppTabs({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.id)}
             className={cn(
-              "flex items-center gap-1.5 self-stretch border-b-2 px-4 text-sm font-medium transition-colors outline-hidden focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50",
+              "flex items-center gap-1.5 self-stretch border-b-2 px-4 text-sm font-medium transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               selected
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground",

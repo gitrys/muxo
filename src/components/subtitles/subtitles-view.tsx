@@ -1000,7 +1000,12 @@ Last saved: ${row.savedTo}`}`}
           </Button>
           <div className="mx-1 h-5 w-px bg-border" aria-hidden />
           {busy && (
-            <Button size="sm" variant="destructive" onClick={() => void batch.stop()} title="Cancels the running and the waiting subtitles; a step already done stays done">
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-destructive bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive"
+              onClick={() => void batch.stop()}
+              title="Cancels the running and the waiting subtitles; a step already done stays done">
               <Square className="fill-current" aria-hidden />
               Stop
             </Button>

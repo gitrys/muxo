@@ -105,6 +105,11 @@ describe.each(VERSIONS)("%s: all style-guide pairs", (_name, source, file, selec
     expect(contrast(t.ring, t.background)).toBeGreaterThanOrEqual(3);
   });
 
+  // Highlighted menu entry (lib/focus.ts MENU_ITEM_HIGHLIGHT): the bar in --primary carries the focus.
+  it("menu highlight bar on --popover (3:1)", () => {
+    expect(contrast(t.primary, t.popover)).toBeGreaterThanOrEqual(3);
+  });
+
   it.each(CATEGORY_COLORS)("%s icon on --card and on its own 15%% tint (3:1)", (token) => {
     expect(contrast(t[token], t.card)).toBeGreaterThanOrEqual(3);
     expect(contrastRgb(hslToRgb(t[token]), tint(t[token], t.card))).toBeGreaterThanOrEqual(3);

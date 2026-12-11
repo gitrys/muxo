@@ -120,7 +120,7 @@ export function FolderEntryRow({
         <span
           aria-hidden
           className={cn(
-            "w-8 shrink-0 rounded px-0.5 text-center font-mono text-2xs leading-4 font-medium",
+            "w-8 shrink-0 rounded-sm px-0.5 text-center font-mono text-2xs leading-4 font-medium",
             KIND_LABEL_CLASS[entry.kind],
           )}
         >

@@ -76,7 +76,7 @@ export function TilePicker<T extends string>({
             onClick={() => onChange(tile.value)}
             className={cn(
               "inline-flex h-8 items-center gap-2 rounded-md border pr-2.5 pl-2 text-xs outline-hidden transition-colors",
-              "focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+              "focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
               chosen
                 ? "border-primary bg-primary/10 font-semibold text-foreground"
                 : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground",

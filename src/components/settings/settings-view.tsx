@@ -195,7 +195,7 @@ function NavEntry({
         aria-current={chosen ? "page" : undefined}
         onClick={onClick}
         className={cn(
-          "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
           chosen ? "bg-accent font-semibold" : "text-muted-foreground hover:bg-accent hover:text-foreground",
         )}
       >

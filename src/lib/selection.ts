@@ -81,3 +81,18 @@ export function removedPaths(before: readonly { path: string }[], after: readonl
   const now = new Set(after.map((f) => f.path));
   return new Set(before.map((f) => f.path).filter((path) => !now.has(path)));
 }
+
+/**
+ * The row that takes the place of the removed ones (audit 2026-12-11, ta04 A3): the first row after the
+ * last removed one that stays, else the last one before the first removed one; null when none stays.
+ * Keyboard focus moves there after "Delete", so it does not fall back to the page.
+ */
+export function successorAfterRemoval(order: readonly string[], removed: readonly string[]): string | null {
+  const gone = new Set(removed);
+  const indices = order.flatMap((id, i) => (gone.has(id) ? [i] : []));
+  if (indices.length === 0) return null;
+  const after = order.slice(Math.max(...indices) + 1).find((id) => !gone.has(id));
+  if (after !== undefined) return after;
+  const before = order.slice(0, Math.min(...indices)).filter((id) => !gone.has(id));
+  return before[before.length - 1] ?? null;
+}

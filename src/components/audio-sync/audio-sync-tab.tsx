@@ -1305,7 +1305,7 @@ export function AudioSyncTab({
     <div
       ref={episodeRef}
       tabIndex={episode < 0 ? undefined : -1}
-      className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col outline-none", !active && "hidden")}
+      className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col outline-hidden", !active && "hidden")}
       onKeyDown={episode < 0 ? undefined : episodeKey}
       {...(episode < 0 ? {} : episodeMouse)}
     >
@@ -1445,6 +1445,7 @@ export function AudioSyncTab({
                 defaultValue={DEFAULT_LOOK.chartHeight}
                 grow={1}
                 label="Resize the offset chart"
+                keyboard
                 className="hidden shrink-0 @min-[64rem]:flex"
                 onPreview={setChartHeightDragged}
                 onCommit={(next) => {
@@ -1499,6 +1500,7 @@ export function AudioSyncTab({
             defaultValue={DEFAULT_LOOK.settingsWidth}
             grow={-1}
             label="Resize the settings"
+            keyboard
             className="hidden shrink-0 border-l @min-[64rem]:flex"
             onPreview={setSettingsWidthDragged}
             onCommit={(next) => {

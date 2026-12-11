@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Info, TriangleAlert, X } from "lucide-react";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
-import { currentToasts, dismissToast, subscribeToasts } from "@/lib/toasts";
+import { currentToasts, dismissToast, holdToast, releaseToast, subscribeToasts } from "@/lib/toasts";
 
 /**
  * The toasts in the bottom right corner of the window (D33), newest at the bottom. The text takes
@@ -23,6 +23,13 @@ export function Toaster() {
           <div
             key={toast.id}
             role="status"
+            // An info waits while the mouse is over it or the focus is in it (WCAG 2.2.1, ta02 F5).
+            onMouseEnter={() => holdToast(toast.id, "pointer")}
+            onMouseLeave={() => releaseToast(toast.id, "pointer")}
+            onFocus={() => holdToast(toast.id, "focus")}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) releaseToast(toast.id, "focus");
+            }}
             className="pointer-events-auto flex flex-col gap-1 rounded-lg border bg-card px-3 py-2 text-sm shadow-lg"
           >
             <div className="flex items-start gap-2.5">

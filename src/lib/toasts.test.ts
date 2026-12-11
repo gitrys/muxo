@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  INFO_ACTION_MS,
   INFO_MS,
   MAX_TOASTS,
   createNoticeSlot,
   currentToasts,
   dismissToast,
+  holdToast,
+  releaseToast,
   showNotice,
   showToast,
   subscribeToasts,
@@ -49,6 +52,56 @@ describe("toast actions", () => {
     toast?.action?.run();
     expect(run).toHaveBeenCalledOnce();
     dismissToast(id);
+  });
+});
+
+describe("toast clock (ta02 F5, WCAG 2.2.1)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    for (const toast of currentToasts()) dismissToast(toast.id);
+    vi.useRealTimers();
+  });
+  const shown = (id: number) => currentToasts().some((t) => t.id === id);
+
+  it("gives an info with a button longer than a plain one", () => {
+    const id = showToast("Remuxed 2 files.", "info", { label: "Open folder", run: () => {} });
+    vi.advanceTimersByTime(INFO_MS);
+    expect(shown(id)).toBe(true);
+    vi.advanceTimersByTime(INFO_ACTION_MS - INFO_MS);
+    expect(shown(id)).toBe(false);
+  });
+
+  it("waits while the mouse is over it and runs again from the start after", () => {
+    const id = showToast("Added 3 files.");
+    vi.advanceTimersByTime(INFO_MS - 1000);
+    holdToast(id, "pointer");
+    vi.advanceTimersByTime(INFO_MS * 3);
+    expect(shown(id)).toBe(true);
+    releaseToast(id, "pointer");
+    vi.advanceTimersByTime(INFO_MS - 1);
+    expect(shown(id)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(shown(id)).toBe(false);
+  });
+
+  it("stays held while either the mouse or the focus is in it", () => {
+    const id = showToast("Added 3 files.");
+    holdToast(id, "pointer");
+    holdToast(id, "focus");
+    releaseToast(id, "pointer");
+    vi.advanceTimersByTime(INFO_MS * 2);
+    expect(shown(id)).toBe(true);
+    releaseToast(id, "focus");
+    vi.advanceTimersByTime(INFO_MS);
+    expect(shown(id)).toBe(false);
+  });
+
+  it("never starts a clock for a warning", () => {
+    const id = showToast("1 path could not be read.", "warning");
+    holdToast(id, "pointer");
+    releaseToast(id, "pointer");
+    vi.advanceTimersByTime(INFO_ACTION_MS * 2);
+    expect(shown(id)).toBe(true);
   });
 });
 

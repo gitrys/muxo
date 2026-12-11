@@ -176,7 +176,7 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs outline-hidden hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
     >
       <span
         aria-hidden
@@ -298,7 +298,7 @@ export function SegmentedControl<T extends string>({
             title={option.title}
             onClick={() => onChange(option.value)}
             className={cn(
-              "h-7 rounded-md px-3 text-xs outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+              "h-7 rounded-md px-3 text-xs outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
               chosen ? "bg-card font-semibold text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -367,7 +367,7 @@ export function TemplateField({
             type="button"
             disabled={disabled}
             onClick={() => insert(name)}
-            className="h-6 rounded-pill border bg-muted px-2 font-mono text-2xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+            className="h-6 rounded-pill border bg-muted px-2 font-mono text-2xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
             {`{${name}}`}
           </button>

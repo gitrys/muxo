@@ -332,7 +332,7 @@ function ConfidenceCell({ facts }: { facts: PairFacts }) {
   return (
     <span className="flex min-w-0 items-center gap-2" title={confidence.detail}>
       {confidence.share !== null && (
-        <span className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden>
+        <span className="h-1.5 w-14 shrink-0 overflow-hidden rounded-pill bg-muted" aria-hidden>
           <span className={cn("block h-full", color)} style={{ width: `${Math.round(confidence.share * 100)}%` }} />
         </span>
       )}

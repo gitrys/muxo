@@ -16,6 +16,8 @@ export type Toast = { id: number; text: string; tone: ToastTone; action?: ToastA
 
 /** How long an info stays. */
 export const INFO_MS = 6000;
+/** How long an info with a button stays: time to read it and reach the button (WCAG 2.2.1, ta02 F5). */
+export const INFO_ACTION_MS = 10000;
 /** More at once push the oldest out; notices are never pushed out. */
 export const MAX_TOASTS = 4;
 
@@ -23,6 +25,9 @@ let toasts: Toast[] = [];
 let nextId = 1;
 const listeners = new Set<() => void>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
+/** What holds a toast open while the user is at it: the mouse over it, the focus in it (ta02 F5). */
+export type ToastHold = "pointer" | "focus";
+const holds = new Map<number, Set<ToastHold>>();
 
 function emit() {
   for (const listener of listeners) listener();
@@ -48,14 +53,42 @@ function add(toast: Omit<Toast, "id">): number {
     kept = kept.filter((t) => t !== oldest);
   }
   toasts = kept;
-  if (toast.tone === "info" && !toast.sticky) timers.set(id, setTimeout(() => dismissToast(id), INFO_MS));
+  startTimer({ id, ...toast });
   emit();
   return id;
 }
 
+/** Infos go by themselves; warnings and notices stay until they are closed. */
+function startTimer(toast: Toast) {
+  if (toast.tone !== "info" || toast.sticky) return;
+  const ms = toast.action === undefined ? INFO_MS : INFO_ACTION_MS;
+  timers.set(toast.id, setTimeout(() => dismissToast(toast.id), ms));
+}
+
+/** Stops the clock of a toast while the mouse is over it or the focus is in it. */
+export function holdToast(id: number, by: ToastHold): void {
+  const toast = toasts.find((t) => t.id === id);
+  if (toast === undefined) return;
+  const held = holds.get(id) ?? new Set<ToastHold>();
+  held.add(by);
+  holds.set(id, held);
+  clearTimer(id);
+}
+
+/** Lets the clock run again, from the start, once nothing holds the toast any more. */
+export function releaseToast(id: number, by: ToastHold): void {
+  const held = holds.get(id);
+  if (held === undefined) return;
+  held.delete(by);
+  if (held.size > 0) return;
+  holds.delete(id);
+  const toast = toasts.find((t) => t.id === id);
+  if (toast !== undefined && !timers.has(id)) startTimer(toast);
+}
 
 export function dismissToast(id: number): void {
   clearTimer(id);
+  holds.delete(id);
   const before = toasts.length;
   toasts = toasts.filter((toast) => toast.id !== id);
   if (toasts.length !== before) emit();

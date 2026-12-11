@@ -60,6 +60,7 @@ import { changeRows, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
 import { carries, FLAG_KEYS, FLAGS } from "@/lib/track-flags";
 import { formatFrameRate } from "@/lib/frame-rate";
 import type { HistoryAction } from "@/lib/history";
+import { FOCUS_RING } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and channels or cues below, issue #1), language (with
@@ -93,7 +94,7 @@ function useColumns(): string {
   return useContext(FlagStyleContext) === "words" ? COLUMNS_WORDS : COLUMNS_LETTERS;
 }
 
-const FOCUS = "outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const FOCUS = FOCUS_RING;
 
 /** Heading of a part of an open row ("Why", "Changes"), as the section heads of the legend. */
 const PART_HEADING = "text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
@@ -335,7 +336,7 @@ export function TrackTable({
                 aria-expanded={!hideRemoved}
                 aria-controls={removedGroupId}
                 onClick={() => setRemovedHidden(!hideRemoved)}
-                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {hideRemoved ? (
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden />
@@ -1484,7 +1485,7 @@ function FlagCell({ flag, trackId, applicable, kept, decision, onSwitch }: FlagC
             FOCUS,
             on && !choice && "border-primary bg-primary text-primary-foreground",
             on && choice && "border-primary",
-            !on && "border-input bg-background",
+            !on && "border-muted-foreground bg-background",
           )}
         >
           {on && !choice && <Check className="h-3 w-3" aria-hidden />}

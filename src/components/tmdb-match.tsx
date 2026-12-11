@@ -381,8 +381,9 @@ function ResultRow({
         aria-label={`Use ${describeMatch(option)}, ${language}, ${percent} % match`}
         className={cn(
           RESULT_COLUMNS,
-          "w-full border-b py-1.5 text-left text-sm outline-hidden hover:bg-accent focus-visible:bg-accent",
-          highlighted && "bg-primary/10 shadow-[inset_2px_0_0_hsl(var(--primary))]",
+          "w-full border-b py-1.5 text-left text-sm outline-hidden hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          highlighted &&
+            "relative bg-primary/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-primary before:content-['']",
         )}
       >
         <Poster path={option.poster} size="w92" className="h-12 w-8" />

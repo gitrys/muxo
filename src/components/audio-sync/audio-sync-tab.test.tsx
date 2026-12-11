@@ -783,8 +783,8 @@ describe("AudioSyncTab: the measurement beside the settings, sizes kept (D175)",
     await pair();
     await waitFor(() => expect(separator("Resize the settings").getAttribute("aria-valuenow")).toBe("500"));
     expect(separator("Resize the offset chart").getAttribute("aria-valuenow")).toBe("180");
-    // The lines take no focus, so the arrow keys stay with the waves (D147).
-    expect(separator("Resize the settings").getAttribute("tabindex")).toBeNull();
+    // The lines take the focus (ta04 A10); the arrows resize only while one has it, else they stay with the waves (D147).
+    expect(separator("Resize the settings").getAttribute("tabindex")).toBe("0");
 
     // Dragging the line 100 px to the left makes the settings 100 px wider; up to 640.
     const line = separator("Resize the settings");
@@ -801,5 +801,12 @@ describe("AudioSyncTab: the measurement beside the settings, sizes kept (D175)",
 
     fireEvent.doubleClick(separator("Resize the settings"));
     await waitFor(() => expect(savedLast()).toMatchObject({ settingsWidth: 400, chartHeight: 220 }));
+
+    // By keyboard (ta04 A10): the arrows grow and shrink by 16 px, Home sets the default.
+    chartLine.focus();
+    fireEvent.keyDown(chartLine, { key: "ArrowDown" });
+    await waitFor(() => expect(savedLast()).toMatchObject({ chartHeight: 236 }));
+    fireEvent.keyDown(chartLine, { key: "Home" });
+    await waitFor(() => expect(savedLast()).toMatchObject({ chartHeight: 250 }));
   });
 });

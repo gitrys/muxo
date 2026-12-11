@@ -101,7 +101,7 @@ export function SavedAsLine({ file }: { file: LibraryFile_Serialize }) {
           aria-expanded={open}
           aria-label="Why this name"
           onClick={() => setOpen((o) => !o)}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 outline-hidden hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           Why
           <ChevronDown className={cn("h-3 w-3 transition-transform", open && "rotate-180")} aria-hidden />

@@ -140,7 +140,7 @@ export function OffsetChart({
                 role="button"
                 tabIndex={0}
                 aria-label={`${pointLabel(point)}. Show it in the waveforms.`}
-                className="cursor-pointer outline-none [&:focus-visible_.ring]:opacity-100"
+                className="cursor-pointer outline-hidden [&:focus-visible_.ring]:opacity-100"
                 onClick={() => onPick(point.atMs)}
                 onKeyDown={(event) => keyDown(event, point.atMs)}
               >

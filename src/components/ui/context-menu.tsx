@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import { ChevronRightIcon } from "lucide-react";
 
+import { MENU_ITEM_HIGHLIGHT } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 // Taken over from MKV Track Worker (src/components/ui/context-menu.tsx, shadcn/ui), only the
@@ -9,7 +10,7 @@ import { cn } from "@/lib/utils";
 // animation plugin here); `outline-none` became `outline-hidden` for Tailwind 4.
 
 const ITEM =
-  "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground";
+  `relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none ${MENU_ITEM_HIGHLIGHT} data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground`;
 
 const PANEL = "z-50 min-w-[8rem] rounded-md border bg-popover p-1 text-popover-foreground shadow-md";
 

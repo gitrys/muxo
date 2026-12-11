@@ -481,7 +481,7 @@ function KeepOnEditor({
                   title={d.name}
                   disabled={disabled}
                   className={cn(
-                    "rounded-md px-1.5 py-0.5 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
+                    "rounded-md px-1.5 py-0.5 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden disabled:opacity-50",
                     on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => change(index, { days: toggleDay(time.days, d.day) })}

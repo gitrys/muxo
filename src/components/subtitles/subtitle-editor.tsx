@@ -235,7 +235,7 @@ export function SubtitleEditor({
               tabIndex={selected ? 0 : -1}
               onClick={() => onTab(t.value)}
               className={cn(
-                "flex h-9 items-center gap-1.5 border-b-2 px-3 text-sm font-medium transition-colors outline-hidden focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50",
+                "flex h-9 items-center gap-1.5 border-b-2 px-3 text-sm font-medium transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 selected ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >

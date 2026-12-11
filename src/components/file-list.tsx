@@ -41,7 +41,13 @@ import { acceptsDrop, DROP_FRAME, dropPlan, type DropPlan, type DropTarget } fro
 import { isSeasonId } from "@/lib/season-subtitles";
 import type { Work } from "@/lib/work";
 import { rowMenuTargets } from "@/lib/file-menu";
-import { nextSelection, targetsFor, type Modifiers, type MultiSelection } from "@/lib/selection";
+import {
+  nextSelection,
+  successorAfterRemoval,
+  targetsFor,
+  type Modifiers,
+  type MultiSelection,
+} from "@/lib/selection";
 import { formatSize } from "@/lib/folder-sidebar";
 import { FILE_LIST_SHORTCUTS, actionOf, ariaShortcuts } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -121,6 +127,9 @@ export function FileList({
   // The file the first Delete press was on and how many files it would remove.
   const [armed, setArmed] = useState<{ path: string; count: number } | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
+  // The shown order and the current file of the last render, to find the row that moves up when files
+  // leave the list (ta04 A3).
+  const before = useRef<{ order: string[]; current: string | null }>({ order: [], current: null });
   // Where a drop from the sidebar would land: LIST_DROP, a file path, or nothing (D43).
   const [dropOn, setDropOn] = useState<string | null>(null);
   // The files the open context menu acts on (D52); null while it is closed.
@@ -197,6 +206,31 @@ export function FileList({
     const timer = window.setTimeout(() => setArmed(null), DELETE_CONFIRM_MS);
     return () => window.clearTimeout(timer);
   }, [armed]);
+
+  // When the current file leaves the list (Delete, "Remove from list" in the details or the menu) its
+  // row goes, and with it the keyboard focus, which falls back to the page. Focus and selection move to the
+  // row that takes its place instead, as in Explorer. Only when the focus is lost: a removal started
+  // elsewhere ("Clear done", a field) leaves the focus where it is.
+  useEffect(() => {
+    const last = before.current;
+    if (last.current === null || files.some((f) => f.path === last.current)) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const listed = new Set(files.map((f) => f.path));
+    const next = successorAfterRemoval(
+      last.order,
+      last.order.filter((path) => !listed.has(path)),
+    );
+    if (next === null || !order.includes(next)) return;
+    onChange(next, nextSelection(selection, null, next, { ctrl: false, shift: false }, order));
+    rows.current.get(next)?.focus();
+    // Runs when the shown rows change; selection and handlers are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order]);
+  // After the effect above, so it still sees the previous render.
+  useEffect(() => {
+    before.current = { order, current };
+  });
 
   function choose(path: string, mods: Modifiers) {
     onChange(path, nextSelection(selection, current, path, mods, order));

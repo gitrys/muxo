@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 // The toggle chips of the style guide, also used by the original-language dialog (D40, D48).
 export const CHIP =
-  "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs outline-hidden focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
 export const CHIP_ON = "border-foreground bg-foreground font-semibold text-background";
 export const CHIP_OFF = "border-border hover:bg-muted";
 /** The language that applies now: tinted like a selection, with a tick. */
@@ -184,7 +184,7 @@ function OtherLanguage({
                 <button
                   type="button"
                   onClick={() => void pick(language.code)}
-                  className="flex w-full items-center gap-2 rounded-sm px-1.5 py-1 text-left text-sm outline-hidden hover:bg-accent focus-visible:bg-accent"
+                  className="flex w-full items-center gap-2 rounded-sm px-1.5 py-1 text-left text-sm outline-hidden hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <CodeBadge code={language.code} />
                   {language.name}
