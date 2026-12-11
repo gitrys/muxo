@@ -3517,3 +3517,15 @@ Anlass: Audit vom 11.12. (Paket 8, W10 mit G29; ta02 F20).
 - **Linux:** ob und wie der Desktop das zeigt, hängt von ihm ab (Wayland kennt kein einheitliches Blinken); nicht geprüft.
 - **G17 (Toast bleibt unter der Maus):** war schon mit Paket 1 erledigt. Erfolge bekommen weiter keinen Toast (D193).
 - **Tests:** `finish-attention.test.ts`, `power-settings.test.tsx` (Schalter), `core/tests/settings.rs` (`the_finish_attention_is_on_until_switched_off`).
+
+## D211 – Nutzungsmessung im Entwicklungs-Build, Tab „Usage“
+
+*2026-12-11*
+
+Anlass: Audit vom 11.12. (Paket 8, W2 mit G26; ta05 D12). Ziel: Daten für G23 („⋯“ für Dateien), G32/F11 (zwei Remux-Knöpfe) und G35/F17 (Tastenkürzel).
+
+- **Nur im Entwicklungs-Build** (`import.meta.env.DEV`): ein Release zählt nichts und zeigt den Tab nicht. Die Daten liegen im `localStorage` des Webviews auf diesem PC (Schlüssel `muxo.usage.v1`), nicht in SQLite: keine Tabelle, keine Migration, nichts wird gesendet.
+- **Was gezählt wird:** jeder benutzte Bedienteil (Knopf, Menüeintrag, Reiter, Schalter, Kästchen …) je Tab und Art (Klick, Taste, Rechtsklick), dazu jeder Wechsel zwischen Tabs. Ein Rechtsklick außerhalb eines Bedienteils zählt als „a row“ oder „elsewhere“. Der Name ist `data-usage`, sonst der zugängliche Name oder Text; Dateinamen und Zahlen werden ersetzt („Select …“, „Process # selected“), damit gleiche Knöpfe zusammen zählen und keine Dateinamen gespeichert werden.
+- **Tab „Usage“:** Liste der Bedienteile nach Häufigkeit mit Heat-Balken, Filter-Chips je Tab, Tabelle der Wechsel zwischen Tabs (Zeile → Spalte, Tönung nach Anteil), „Refresh“, Kopieren als JSON, „Start anew“. Statt einer Heatmap über der Oberfläche eine Heat-Spalte: einfacher und ohne Positionsdaten, die sich mit der Fenstergröße ändern.
+- **Farben (G26):** Heat und Fluss-Tönung nutzen `primary`, das jedes Schema setzt. `--chart-*` und `--waveform-added` bleiben bewusst schema-unabhängig (Style-Guide); die Ordner-Seitenleiste färbt Video und Untertitel jetzt mit `category-*` wie die Spurtabelle, Archive neutral (`secondary`). Werte für `--waveform-added` je Schema und dessen Kontrasttest bleiben offen.
+- **Tests:** `usage.test.ts`, `usage-label.test.tsx`, `usage-view.test.tsx`.

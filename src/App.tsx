@@ -3,7 +3,9 @@ import { CircleAlert, FolderPlus, LoaderCircle, TriangleAlert, Wrench } from "lu
 import { APP_VERSION, commands, type LibraryFile_Serialize, type RestoreNotice } from "@/bindings";
 import { AppBanner } from "@/components/app-banner";
 import { FileListAside } from "@/components/file-list-aside";
-import { APP_PANEL_ID, AppTabs, tabId, type AppTab } from "@/components/app-tabs";
+import { APP_PANEL_ID, AppTabs, TABS, tabId, type AppTab } from "@/components/app-tabs";
+import { UsageView } from "@/components/usage-view";
+import { useUsageTracking } from "@/hooks/use-usage-tracking";
 import { AppDragPreview } from "@/components/app-drag-preview";
 import { FileDetails, SelectionDetails, type FileActions } from "@/components/file-details";
 import { FileList } from "@/components/file-list";
@@ -118,6 +120,8 @@ export default function App() {
   const appUpdate = useAppUpdateAtStart();
   const { files, error, addPaths } = library;
   const [tab, setTab] = useState<AppTab>("main");
+  // Development build only: which controls are used, for the tab "Usage" (W2, D211).
+  useUsageTracking(tab);
   /** "Search subtitles online" from the file list (D71): the file, counted so a repeat counts too. */
   const [onlineRequest, setOnlineRequest] = useState<OnlineRequest | null>(null);
   /** Files dropped on the Audio sync tab (D142), counted so a repeat counts too. */
@@ -745,12 +749,13 @@ export default function App() {
           <FolderSidebar
             state={folders}
             targets={sidebarTargets}
-            hidden={tab === "settings" || tab === "online" || tab === "audio"}
+            hidden={tab === "settings" || tab === "online" || tab === "audio" || tab === "usage"}
           />
         ) : (
           tab !== "settings" &&
           tab !== "online" &&
-          tab !== "audio" && (
+          tab !== "audio" &&
+          tab !== "usage" && (
             <FolderRail favorites={folders.favorites} onExpand={() => folders.setOpen(true)} onOpenFavorite={folders.openOn} />
           )
         )}
@@ -921,7 +926,7 @@ export default function App() {
             (tab === "online" || tab === "audio") && "hidden",
           )}
           aria-label={
-            tab === "settings" ? "Settings" : tab === "subtitles" ? "Subtitles" : view === "tools" ? "Tools" : "File details"
+            tab === "settings" ? "Settings" : tab === "subtitles" ? "Subtitles" : tab === "usage" ? "Usage" : view === "tools" ? "Tools" : "File details"
           }
         >
           {/* Hidden, not unmounted, outside its tab (D108 addendum): it is ready on the first visit
@@ -962,7 +967,9 @@ export default function App() {
               showTool: (tool) => jump({ tab: "main", view: "tools", anchor: toolCard(tool) }),
             }}
           />
-          {tab === "subtitles" ? null : tab === "settings" ? (
+          {tab === "subtitles" ? null : tab === "usage" ? (
+            <UsageView tabs={TABS.filter((t) => t.id !== "usage")} />
+          ) : tab === "settings" ? (
             <SettingsView
               rules={rules}
               tmdb={tmdb}

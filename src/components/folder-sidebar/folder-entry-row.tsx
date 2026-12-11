@@ -12,11 +12,14 @@ import { cn } from "@/lib/utils";
 // (file list). Folders, videos and subtitles can be dragged into the app (D43); subtitles show
 // the chips of their name and whether they fit the open file (D44).
 
-/** Tints from the chart tokens; the label text carries the meaning, the color only helps scanning. */
+/**
+ * Tints from the category tokens, as the track table colours video and subtitles (G26, D211); the
+ * label text carries the meaning, the colour only helps scanning. An archive has no category: neutral.
+ */
 const KIND_LABEL_CLASS: Record<Exclude<EntryKind, "directory">, string> = {
-  subtitle: "bg-chart-2/20 text-foreground",
-  archive: "bg-chart-4/25 text-foreground",
-  video: "bg-chart-3/20 text-foreground",
+  subtitle: "bg-category-subtitle/20 text-foreground",
+  archive: "bg-secondary text-foreground",
+  video: "bg-category-video/20 text-foreground",
   other: "bg-muted text-muted-foreground",
 };
 

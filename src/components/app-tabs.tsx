@@ -1,10 +1,10 @@
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
-export type AppTab = "main" | "subtitles" | "online" | "audio" | "settings";
+export type AppTab = "main" | "subtitles" | "online" | "audio" | "settings" | "usage";
 
-// In the order of the old app.
-const TABS: { id: AppTab; label: string }[] = [
+// In the order of the old app; "Usage" only in the development build (W2, D211).
+export const TABS: { id: AppTab; label: string }[] = [
   { id: "main", label: "Main" },
   // Processing added subtitles in a batch (D74), as the old app's Subtitles tab.
   { id: "subtitles", label: "Subtitles" },
@@ -13,6 +13,7 @@ const TABS: { id: AppTab; label: string }[] = [
   // Lining up a second audio track with a reference and adding it (D141, D142).
   { id: "audio", label: "Audio sync" },
   { id: "settings", label: "Settings" },
+  ...(import.meta.env.DEV ? [{ id: "usage" as const, label: "Usage" }] : []),
 ];
 
 /** The id of the area a tab shows, for `aria-controls` / `aria-labelledby`. */
