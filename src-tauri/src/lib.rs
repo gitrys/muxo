@@ -1156,6 +1156,8 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // A desktop notification when the jobs end in the background (D213).
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(builder.invoke_handler())
         .on_window_event(|window, event| {
             if window.label() != MAIN_WINDOW {

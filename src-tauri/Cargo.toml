@@ -28,6 +28,7 @@ serde.workspace = true
 specta.workspace = true
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.15"
+tauri-plugin-notification = "2"
 
 [lints]
 workspace = true

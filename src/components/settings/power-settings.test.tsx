@@ -140,7 +140,7 @@ describe("Power: flash the taskbar (W10, D210)", () => {
   it("is on, and the switch saves it off", async () => {
     const user = userEvent.setup();
     render(<PowerSettings />);
-    const toggle = await screen.findByRole("switch", { name: "Flash the taskbar when the jobs are done" });
+    const toggle = await screen.findByRole("switch", { name: "Tell me when the jobs are done" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     await user.click(toggle);
     expect(commands.setFinishAttention).toHaveBeenCalledWith(false);

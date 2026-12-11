@@ -3546,3 +3546,15 @@ Anlass: Audit vom 11.12. (Paket 9: G16, G18, G21, G33, G34, G36, H1–H5).
 - **H4:** `build.chunkSizeWarningLimit` 1600 kB mit Begründung in `vite.config.ts` (ein Bundle mit Absicht, ta07 P3-b). Issue #24 ist nicht angefasst.
 - **Nicht gemacht:** G36 (Performance nur nach Messung, ta07 sagt ausdrücklich: erst messen), H1 (Argon2id-Werte, nur nach Rückfrage, D201), H5 (Tabs erst beim dritten Streifen vereinheitlichen).
 - **Tests:** `assign-subtitles-dialog.test.tsx` (Klick daneben, schlägt ohne die Änderung fehl), `remux-command-dialog.test.tsx` (Warnung), `file-list-empty.test.tsx`. G16 und G21 sind Optik: E2E-Eintrag.
+
+## D213 – Desktop-Benachrichtigung am Ende der Jobs
+
+*2026-12-11*
+
+Anlass: Antwort des Nutzers auf D210 („ja, eine echte Desktop-Benachrichtigung“).
+
+- **Was:** Enden die Jobs, während Muxo nicht das aktive Fenster ist, zeigt Muxo zusätzlich zum Blinken (D210) eine Benachrichtigung des Systems: „Muxo: all jobs are done“ bzw. „Muxo: jobs ended, some failed“, darunter z. B. „2 jobs done, 1 failed.“ Gezählt werden nur die Jobs, die in diesem Durchlauf warteten oder liefen (`endText`). Beim ersten Mal fragt das System gegebenenfalls nach der Erlaubnis.
+- **Einstellung:** derselbe Schalter wie D210, jetzt „Tell me when jobs are done“ (Settings › Power); Schlüssel `finish_attention` bleibt.
+- **Neue Dependency:** `tauri-plugin-notification` 2 (Rust, MIT OR Apache-2.0) und `@tauri-apps/plugin-notification` (npm, MIT OR Apache-2.0); `cargo deny check` ohne Lizenzfehler. Rechte: `notification:default`. Unter Linux kommt `zbus` (D-Bus) mit.
+- **Einschränkung:** Unter Windows zeigt eine Benachrichtigung aus `npm run tauri dev` als Absender ggf. PowerShell statt Muxo; erst die installierte App hat ihre eigene Kennung. Nicht in der laufenden App geprüft.
+- **Tests:** `finish-attention.test.ts` (`endText`), `power-settings.test.tsx` (Schalter).

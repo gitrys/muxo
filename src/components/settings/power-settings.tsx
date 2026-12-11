@@ -188,17 +188,18 @@ function ErrorLine({ message }: { message: string }) {
   );
 }
 
-/** The taskbar button asks for attention when the jobs end in the background (W10, D210). */
+/** A notification and the taskbar button when the jobs end in the background (W10, D210, D213). */
 function FinishAttentionRow() {
   const setting = useBackendValue(commands.finishAttention, "The setting for the end of the jobs");
   const on = setting.value ?? true;
   return (
     <SettingRow
-      name="Flash the taskbar"
+      name="Tell me when jobs are done"
       hint={
         <>
-          When the last job is done while Muxo is not the active window, its taskbar button flashes until you bring it
-          up. Under Linux it depends on the desktop whether and how it shows.
+          When the last job is done while Muxo is not the active window, a desktop notification says how they ended,
+          and the taskbar button flashes until you bring Muxo up. The first time, the system may ask whether Muxo may
+          show notifications. Under Linux it depends on the desktop how it shows.
           {setting.error && <span className="mt-1 block select-text text-destructive">{setting.error}</span>}
         </>
       }
@@ -207,7 +208,7 @@ function FinishAttentionRow() {
     >
       <Switch
         checked={on}
-        label="Flash the taskbar when the jobs are done"
+        label="Tell me when the jobs are done"
         disabled={setting.value === null || setting.busy}
         onChange={(next) => void setting.save(() => commands.setFinishAttention(next))}
       />
