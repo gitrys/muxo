@@ -5,10 +5,37 @@ import { commands } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { messageOf, refusalOf } from "@/lib/backend";
 import { useBackendValue } from "@/hooks/use-backend-value";
+import { passwordBits, strengthOf, type Strength } from "@/lib/password-strength";
 import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
 
-/** The shortest password for the keys in a backup (the backend checks it too, D201). */
-export const MIN_PASSWORD = 8;
+/** The shortest password for the keys in a backup (the backend checks it too, D201, D214). */
+export const MIN_PASSWORD = 12;
+
+const STRENGTH_TEXT: Record<Strength, string> = { weak: "weak", fair: "fair", strong: "strong" };
+const STRENGTH_BAR: Record<Strength, string> = { weak: "bg-destructive", fair: "bg-warning", strong: "bg-success" };
+
+/** A rough strength of the typed password (D214), as a bar and in words, with its bits. */
+function PasswordStrength({ password }: { password: string }) {
+  const bits = passwordBits(password);
+  const strength = strengthOf(bits);
+  return (
+    <div className="flex w-full flex-col gap-1 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2">
+        <span className="block h-1.5 w-40 rounded-sm bg-muted" aria-hidden>
+          <span
+            className={`block h-1.5 rounded-sm ${STRENGTH_BAR[strength]}`}
+            style={{ width: `${Math.min(100, Math.round((bits / 100) * 100))}%` }}
+          />
+        </span>
+        <span role="status">
+          Strength: <span className="font-medium text-foreground">{STRENGTH_TEXT[strength]}</span>, about{" "}
+          <span className="tabular-nums">{bits}</span> bits (a rough guess)
+        </span>
+      </div>
+      <span>Use a passphrase of several words: the file holds your server logins and API keys.</span>
+    </div>
+  );
+}
 
 /** Why the two passwords cannot be used yet, or `null` when they can. */
 export function passwordProblem(password: string, repeated: string): string | null {
@@ -152,6 +179,7 @@ export function BackupSettings() {
                 {problem !== null && (password !== "" || repeated !== "") && (
                   <span className="text-xs text-muted-foreground">{problem}</span>
                 )}
+                {password !== "" && <PasswordStrength password={password} />}
               </div>
             )}
           </div>

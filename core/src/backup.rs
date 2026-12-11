@@ -73,8 +73,8 @@ pub fn back_up(
 const KEYS_TABLE: &str = "backup_secrets";
 /// Version of what the table holds, for a later change of the method.
 const KEYS_FORMAT: i64 = 1;
-/// The shortest password for the keys.
-pub const MIN_PASSWORD: usize = 8;
+/// The shortest password for the keys: 12 since D214 (was 8, D201); the file holds server logins.
+pub const MIN_PASSWORD: usize = 12;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 
@@ -103,10 +103,12 @@ struct KdfParams {
     lanes: u32,
 }
 
-/// The recommendation of RFC 9106 for little memory, as the argon2 crate's default.
+/// Stronger than the crate's default (19 MiB, 2 passes; audit ta08 N4, D214): 64 MiB and 3
+/// passes, a fraction of a second on a PC. Older backups keep their own settings in the file and
+/// still open.
 const KDF: KdfParams = KdfParams {
-    memory_kib: 19 * 1024,
-    iterations: 2,
+    memory_kib: 64 * 1024,
+    iterations: 3,
     lanes: 1,
 };
 

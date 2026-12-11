@@ -3558,3 +3558,14 @@ Anlass: Antwort des Nutzers auf D210 („ja, eine echte Desktop-Benachrichtigung
 - **Neue Dependency:** `tauri-plugin-notification` 2 (Rust, MIT OR Apache-2.0) und `@tauri-apps/plugin-notification` (npm, MIT OR Apache-2.0); `cargo deny check` ohne Lizenzfehler. Rechte: `notification:default`. Unter Linux kommt `zbus` (D-Bus) mit.
 - **Einschränkung:** Unter Windows zeigt eine Benachrichtigung aus `npm run tauri dev` als Absender ggf. PowerShell statt Muxo; erst die installierte App hat ihre eigene Kennung. Nicht in der laufenden App geprüft.
 - **Tests:** `finish-attention.test.ts` (`endText`), `power-settings.test.tsx` (Schalter).
+
+## D214 – Sicherungspasswort: strengere Werte und Anzeige der Stärke
+
+*2026-12-11*
+
+Anlass: Audit ta08 N4 (H1) und Antwort des Nutzers („Passwortwerte für Sicherung, daneben die Passwortstärke anzeigen“). Ändert D201.
+
+- **Argon2id:** neue Sicherungen mit 64 MiB und 3 Durchläufen (statt 19 MiB, 2). Die Werte stehen wie bisher je Sicherung in der Datei; ältere Sicherungen öffnen mit ihren eigenen Werten. Die Grenzen aus D204 (8 MiB bis 1 GiB, bis 20 Durchläufe) bleiben.
+- **Mindestlänge:** 12 Zeichen statt 8, im Backend (`check_password`) und in der Oberfläche. Gilt nur beim Anlegen einer Sicherung; beim Einspielen wird jedes Passwort angenommen, damit alte Sicherungen mit 8 Zeichen weiter aufgehen.
+- **Stärke:** unter dem Passwortfeld ein Balken mit „weak / fair / strong“ und den geschätzten Bits (Länge × log2 des Zeichenvorrats; unter 50 schwach, unter 75 mittel). Die Schätzung sieht keine Wörter oder Muster und ist als grobe Schätzung beschriftet; sie sperrt nichts. Dazu der Satz, eine Passphrase aus mehreren Wörtern zu nehmen, weil die Datei Server-Logins und API-Keys enthält.
+- **Tests:** `core/tests/backup.rs` (`new_backups_use_the_stronger_key_settings_and_a_longer_password`), `password-strength.test.ts`, `backup-settings.test.tsx`. Dass eine Sicherung mit den alten Werten noch aufgeht, folgt daraus, dass beim Öffnen die Werte aus der Datei gelesen werden (`open_keys`); einen Test mit einer echten alten Datei gibt es nicht.

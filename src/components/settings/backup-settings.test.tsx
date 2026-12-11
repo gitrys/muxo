@@ -79,14 +79,16 @@ describe("BackupSettings", () => {
   });
 
   it("includes the keys only with a long enough password typed twice", async () => {
-    expect(passwordProblem("short", "short")).toContain("at least 8");
-    expect(passwordProblem("long enough", "long enougj")).toBe("The two passwords differ.");
-    expect(passwordProblem("long enough", "long enough")).toBeNull();
+    expect(passwordProblem("eleven char", "eleven char")).toContain("at least 12");
+    expect(passwordProblem("long enough!", "long enougj!")).toBe("The two passwords differ.");
+    expect(passwordProblem("long enough!", "long enough!")).toBeNull();
     vi.mocked(save).mockResolvedValue("/backups/muxo.db");
     render(<BackupSettings />);
     await userEvent.click(await screen.findByRole("switch", { name: "Include keys and logins" }));
     const saveButton = screen.getByRole("button", { name: "Save backup…" }) as HTMLButtonElement;
     await userEvent.type(screen.getByLabelText("Password for the keys"), "correct horse");
+    // A rough strength shows while typing (D214).
+    expect(screen.getByText(/Strength:/).textContent).toMatch(/bits/);
     await userEvent.type(screen.getByLabelText("Repeat the password"), "correct hors");
     expect(screen.getByText("The two passwords differ.")).toBeTruthy();
     expect(saveButton.disabled).toBe(true);

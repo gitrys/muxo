@@ -279,7 +279,7 @@ fn keys_in_a_backup_are_encrypted_and_come_back_only_with_the_password() {
         let db = open(&temp.0.join("source"));
         assert!(matches!(
             backup::back_up(&db, &copy, Some((&bundle(), "short"))),
-            Err(AppError::InvalidInput(m)) if m.contains("at least 8")
+            Err(AppError::InvalidInput(m)) if m.contains("at least 12")
         ));
         assert!(!copy.exists());
         backup::back_up(&db, &copy, Some((&bundle(), "correct horse"))).unwrap();
@@ -382,4 +382,20 @@ fn a_backup_without_keys_drops_keys_left_from_a_restore() {
     drop(db);
     let db = restored(&again, &temp.0.join("data2"));
     assert!(!backup::keys_waiting(&db).unwrap());
+}
+
+#[test]
+fn new_backups_use_the_stronger_key_settings_and_a_longer_password() {
+    // D214: 12 characters at least, Argon2id with 64 MiB and 3 passes kept with the keys.
+    assert!(backup::check_password("elevenchars").is_err());
+    assert!(backup::check_password("twelve chars").is_ok());
+    let temp = TempDir::new("kdf-strong");
+    let copy = temp.0.join("with-keys.db");
+    let db = open(&temp.0.join("source"));
+    backup::back_up(&db, &copy, Some((&bundle(), "correct horse"))).unwrap();
+    let kdf: String = rusqlite::Connection::open(&copy)
+        .unwrap()
+        .query_row("SELECT kdf FROM backup_secrets", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kdf, r#"{"memory_kib":65536,"iterations":3,"lanes":1}"#);
 }
