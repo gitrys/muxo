@@ -19,6 +19,26 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// from MKVToolNix's NEWS.md). Older versions still work; Muxo only warns.
 const MKVTOOLNIX_SECURE_FROM: [u32; 2] = [102, 0];
 
+/// The oldest 7-Zip that gets archives from others (Jimaku, D197): 25.00 fixes CVE-2025-53816
+/// (RAR5) after 24.07 fixed CVE-2024-11477 (Zstandard), both memory errors while reading a crafted
+/// archive (audit 2026-12-11 ta08 N1, D204). An older or unknown version (p7zip) does not.
+pub const SEVEN_ZIP_SAFE_FROM: [u32; 2] = [25, 0];
+
+/// Whether the 7-Zip of this version may open archives from others (D204); an unknown version
+/// may not.
+pub fn seven_zip_safe(version: Option<&str>) -> bool {
+    version.and_then(|v| version_at_least(v, &SEVEN_ZIP_SAFE_FROM)) == Some(true)
+}
+
+/// The 7-Zip for an archive downloaded from others (D204), or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SevenZipForDownloads {
+    Ready(PathBuf),
+    Missing,
+    /// Found, but older than [`SEVEN_ZIP_SAFE_FROM`]; the version it named, if any.
+    TooOld(Option<String>),
+}
+
 pub const MKVPROPEDIT: Tool = Tool {
     name: "mkvpropedit",
     folder: "mkvtoolnix",
@@ -104,8 +124,11 @@ pub struct OptionalToolStatus {
     /// What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar".
     pub purpose: String,
     pub state: ProgramState,
-    /// Where to get it, while it is missing.
+    /// Where to get it, while it is missing or too old.
     pub hint: Option<String>,
+    /// Found, but too old for files from others (7-Zip and Jimaku, D204); it still opens the
+    /// user's own archives.
+    pub too_old: bool,
 }
 
 /// A package of programs that is installed as a whole.
@@ -474,15 +497,17 @@ impl ToolLocator {
         self.locate(tool).map(|(path, _)| path)
     }
 
-    /// 7-Zip (D61): `MUXO_7ZIP`, `tools/7zip/`, the `PATH` (`7z`, or `7zz` on Linux), and on
-    /// Windows its usual install folder, where the installer puts it without touching the `PATH`.
+    /// 7-Zip (D61): `MUXO_7ZIP`, `tools/7zip/`, the `PATH`, and on Windows its usual install
+    /// folder, where the installer puts it without touching the `PATH`. On Linux `7zz` (7-Zip's
+    /// own build) comes before `7z`, which on many systems is still the unmaintained p7zip 16.02
+    /// (D204).
     pub fn seven_zip(&self) -> Option<(PathBuf, ToolSource)> {
-        if let Ok(found) = platform::locate_tool(&SEVEN_ZIP, &self.roots) {
-            return Some(found);
-        }
         if !cfg!(windows)
             && let Ok(found) = platform::locate_tool(&SEVEN_ZIP_LINUX, &self.roots)
         {
+            return Some(found);
+        }
+        if let Ok(found) = platform::locate_tool(&SEVEN_ZIP, &self.roots) {
             return Some(found);
         }
         ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
@@ -492,6 +517,23 @@ impl ToolLocator {
             .map(|dir| PathBuf::from(dir).join("7-Zip").join("7z.exe"))
             .find(|path| path.is_file())
             .map(|path| (path, ToolSource::Installed))
+    }
+
+    /// The 7-Zip for archives from others (D204): only one of at least [`SEVEN_ZIP_SAFE_FROM`],
+    /// asked for its version each time (a short `7z i`), so an update counts at once.
+    pub fn seven_zip_for_downloads(&self) -> SevenZipForDownloads {
+        let Some((path, _)) = self.seven_zip() else {
+            return SevenZipForDownloads::Missing;
+        };
+        let version = platform::run(&path, ["i"], VERSION_TIMEOUT)
+            .ok()
+            .filter(|output| output.exit_code == Some(0))
+            .and_then(|output| seven_zip_version(&String::from_utf8_lossy(&output.stdout)));
+        if seven_zip_safe(version.as_deref()) {
+            SevenZipForDownloads::Ready(path)
+        } else {
+            SevenZipForDownloads::TooOld(version)
+        }
     }
 
     /// mpv (D64): the folder chosen for it, else `MUXO_MPV`, `tools/mpv/`, the `PATH` (D115).
@@ -595,18 +637,29 @@ fn check_optional(
 /// Finds 7-Zip and reads its version from the banner it prints for `i`.
 fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
     let state = check_optional("7-Zip", locator.seven_zip(), &["i"], seven_zip_version);
-    let hint = matches!(state, ProgramState::Missing).then(|| {
-        if cfg!(windows) {
-            "Install 7-Zip from 7-zip.org, or put 7z.exe and 7z.dll into tools/7zip/.".to_owned()
-        } else {
-            "Install 7-Zip (Debian/Ubuntu: the packages 7zip and, for RAR, 7zip-rar).".to_owned()
-        }
-    });
+    let get = if cfg!(windows) {
+        "Install 7-Zip from 7-zip.org, or put 7z.exe and 7z.dll into tools/7zip/."
+    } else {
+        "Install 7-Zip (Debian/Ubuntu: the packages 7zip and, for RAR, 7zip-rar)."
+    };
+    let minimum = SEVEN_ZIP_SAFE_FROM.map(|n| format!("{n:02}")).join(".");
+    let too_old = matches!(&state, ProgramState::Found { version, .. } if !seven_zip_safe(version.as_deref()));
+    let hint = match &state {
+        ProgramState::Missing => Some(get.to_owned()),
+        ProgramState::Found { version, .. } if too_old => Some(format!(
+            "{} is too old for RAR and 7z from Jimaku: older versions have known security holes when reading such archives. Update to 7-Zip {minimum} or newer. {get}",
+            version
+                .as_deref()
+                .map_or_else(|| "This 7-Zip".to_owned(), |v| format!("7-Zip {v}")),
+        )),
+        _ => None,
+    };
     OptionalToolStatus {
         display_name: "7-Zip".to_owned(),
         purpose: "Opens RAR and 7z archives in the folder sidebar and from Jimaku".to_owned(),
         state,
         hint,
+        too_old,
     }
 }
 
@@ -1038,6 +1091,22 @@ mod tests {
             parse_version(VersionStyle::MkvToolNix, "mkvmerge", "something else"),
             None
         );
+    }
+
+    #[test]
+    fn only_a_recent_7_zip_opens_archives_from_others() {
+        let version = |banner: &str| seven_zip_version(banner);
+        // p7zip, still the `7z` of many Linux systems, and a 7-Zip before the fixes (D204).
+        let p7zip = version("7-Zip [64] 16.02 : Copyright (c) 1999-2016 Igor Pavlov : 2016-05-21");
+        assert_eq!(p7zip.as_deref(), Some("16.02"));
+        assert!(!seven_zip_safe(p7zip.as_deref()));
+        assert!(!seven_zip_safe(Some("24.09")));
+        assert!(seven_zip_safe(Some("25.00")));
+        assert!(seven_zip_safe(
+            version("7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov").as_deref()
+        ));
+        // No version read: not trusted.
+        assert!(!seven_zip_safe(None));
     }
 
     #[test]

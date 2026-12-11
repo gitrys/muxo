@@ -32,6 +32,7 @@ import { useFolderSidebar } from "@/hooks/use-folder-sidebar";
 import { useJobs } from "@/hooks/use-jobs";
 import { useLastWrite } from "@/hooks/use-last-write";
 import { GroupView } from "@/components/group-view";
+import { sevenZipUsable } from "@/lib/subdl";
 import { findGroup, groupFilesOf, groupTitle, readyIn } from "@/lib/group-view";
 import type { RemuxScope } from "@/lib/remux-jobs";
 import { useLibrary } from "@/hooks/use-library";
@@ -934,7 +935,7 @@ export default function App() {
                     : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
             )
           }
-          sevenZip={tools.status === null ? null : tools.status.sevenZip.state.kind === "found"}
+          sevenZip={sevenZipUsable(tools.status?.sevenZip ?? null)}
           onShowSevenZip={() => jump({ tab: "main", view: "tools", anchor: toolCard("7zip") })}
           back={tab === "online" ? back : null}
         />

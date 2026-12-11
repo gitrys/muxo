@@ -91,7 +91,7 @@ The screenshots show generated demo files (test pattern, test tones, made-up sub
 | [LAPSE](https://github.com/Schwponaco-org/lapse) | subtitle sync, the default engine (optional) | installed by Muxo | installed by Muxo |
 | [alass](https://github.com/kaegi/alass) | subtitle sync (optional) | installed by Muxo | installed by Muxo |
 | Python with ffsubsync / autosubsync | subtitle sync (optional) | installed by Muxo | installed by Muxo |
-| [7-Zip](https://www.7-zip.org/) | RAR and 7z archives, also from Jimaku (optional) | install or set its folder | package manager |
+| [7-Zip](https://www.7-zip.org/) | RAR and 7z archives, also from Jimaku (optional; from Jimaku only 25.00 or newer) | install or set its folder | package manager |
 
 API keys are your own and optional: a [TMDB](https://www.themoviedb.org/settings/api) key for
 original languages and a [SubDL](https://subdl.com/), [OpenSubtitles](https://www.opensubtitles.com/),

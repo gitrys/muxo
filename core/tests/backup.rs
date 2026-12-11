@@ -330,6 +330,43 @@ fn changed_keys_are_refused_and_closing_the_notice_drops_them() {
 }
 
 #[test]
+fn key_settings_beyond_the_bounds_are_refused_before_any_work() {
+    let temp = TempDir::new("kdf-bounds");
+    let copy = temp.0.join("with-keys.db");
+    {
+        let db = open(&temp.0.join("source"));
+        backup::back_up(&db, &copy, Some((&bundle(), "correct horse"))).unwrap();
+    }
+    // A backup from someone else asking for 4 billion passes, or 4 GiB of memory (D204).
+    for kdf in [
+        r#"{"memory_kib":19456,"iterations":4000000000,"lanes":1}"#,
+        r#"{"memory_kib":4194304,"iterations":2,"lanes":1}"#,
+        r#"{"memory_kib":19456,"iterations":2,"lanes":64}"#,
+    ] {
+        let tampered = temp.0.join("tampered.db");
+        fs::copy(&copy, &tampered).unwrap();
+        rusqlite::Connection::open(&tampered)
+            .unwrap()
+            .execute("UPDATE backup_secrets SET kdf = ?1", [kdf])
+            .unwrap();
+        let data = temp.0.join("data");
+        let _ = fs::remove_dir_all(&data);
+        let db = restored(&tampered, &data);
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            backup::open_keys(&db, "correct horse"),
+            Err(AppError::InvalidInput(m)) if m.contains("cannot be read")
+        ));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{kdf}"
+        );
+        drop(db);
+        fs::remove_file(&tampered).unwrap();
+    }
+}
+
+#[test]
 fn a_backup_without_keys_drops_keys_left_from_a_restore() {
     let temp = TempDir::new("leftover");
     let with_keys = temp.0.join("with-keys.db");

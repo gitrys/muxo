@@ -861,6 +861,7 @@ fn optional_missing() -> tools::OptionalToolStatus {
         purpose: "x".to_owned(),
         state: tools::ProgramState::Missing,
         hint: None,
+        too_old: false,
     }
 }
 

@@ -637,11 +637,9 @@ pub(crate) async fn jimaku_download(
     let (store, client, locator) = (Arc::clone(&subdl), Arc::clone(&jimaku), Arc::clone(&tools));
     run_blocking("The Jimaku download", move || {
         let video = path.as_deref().map(Path::new);
-        // A RAR or 7z archive opens with 7-Zip (D61, D197).
-        let seven_zip = locator.seven_zip().map(|(path, _)| path);
-        store.download_with(&url, video, || {
-            client.fetch_file(&url, seven_zip.as_deref())
-        })
+        // A RAR or 7z archive opens with 7-Zip (D61, D197), from others only a recent one (D204).
+        let seven_zip = locator.seven_zip_for_downloads();
+        store.download_with(&url, video, || client.fetch_file(&url, &seven_zip))
     })
     .await
 }

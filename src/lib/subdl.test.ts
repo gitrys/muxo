@@ -6,6 +6,7 @@ import type {
   SubdlSubtitle_Serialize,
 } from "@/bindings";
 import {
+  sevenZipUsable,
   namesOf,
   wantsJapanese,
   EMPTY_FORM,
@@ -549,5 +550,17 @@ describe("download (D72)", () => {
     expect(quotaLevel({ today: 50, limit: 50, remaining: 0 })).toBe("empty");
     expect(quotaText({ ...account, downloads: { today: 50, limit: 50, remaining: 0 } }).warn).toBe(true);
     expect(quotaText({ ...account, resetAt: "2026-11-25T00:00:00Z" }).text).toMatch(/· resets /);
+  });
+});
+
+describe("sevenZipUsable (D204)", () => {
+  const found = { kind: "found", path: "7z", source: "setting", version: "26.06" } as const;
+  it("takes a found 7-Zip that is recent enough", () => {
+    expect(sevenZipUsable({ state: found, tooOld: false })).toBe(true);
+  });
+  it("refuses one that is too old or missing, and knows nothing before the tools", () => {
+    expect(sevenZipUsable({ state: found, tooOld: true })).toBe(false);
+    expect(sevenZipUsable({ state: { kind: "missing" }, tooOld: false })).toBe(false);
+    expect(sevenZipUsable(null)).toBeNull();
   });
 });

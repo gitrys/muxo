@@ -1,5 +1,6 @@
 import type {
   HintSource,
+  OptionalToolStatus_Serialize,
   MissingLanguage,
   OnlineSource,
   OpenSubtitlesQuota_Serialize as OpenSubtitlesQuota,
@@ -299,8 +300,16 @@ export function downloadBlocked(
   return null;
 }
 
-/** Why a RAR or 7z file from Jimaku cannot be taken without 7-Zip (D198). */
-export const NEEDS_SEVEN_ZIP = "Needs 7-Zip, which opens RAR and 7z archives";
+/** Why a RAR or 7z file from Jimaku cannot be taken without a recent 7-Zip (D198, D204). */
+export const NEEDS_SEVEN_ZIP = "Needs 7-Zip 25.00 or newer, which opens RAR and 7z archives";
+
+/**
+ * Whether 7-Zip may open archives from Jimaku: found and not too old (D198, D204); `null` while
+ * the tools are not known yet.
+ */
+export function sevenZipUsable(sevenZip: Pick<OptionalToolStatus_Serialize, "state" | "tooOld"> | null): boolean | null {
+  return sevenZip === null ? null : sevenZip.state.kind === "found" && !sevenZip.tooOld;
+}
 
 /** Whether this result is a Jimaku file in a RAR or 7z archive, which Muxo opens with 7-Zip (D197). */
 export function needsSevenZip(subtitle: Pick<SubdlSubtitle, "source" | "archiveName">): boolean {

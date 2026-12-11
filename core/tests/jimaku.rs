@@ -20,6 +20,7 @@ use muxo_core::subdl::{
     ListedEpisode, OnlineSource, Reference, SeasonReference, SubdlQuery, SubdlType,
 };
 use muxo_core::tmdb::ApiKey;
+use muxo_core::tools::SevenZipForDownloads;
 use serde_json::json;
 
 const KEY: &str = "secret-jimaku-key-123";
@@ -456,7 +457,9 @@ fn a_single_file_goes_into_the_store_as_a_zip_without_the_key() {
     let url = "https://jimaku.cc/entry/1/download/Frieren%20-%2003.ja.srt";
     fake.file(200, SRT.to_vec());
     let downloaded = subdl
-        .download_with(url, None, || jk.fetch_file(url, None))
+        .download_with(url, None, || {
+            jk.fetch_file(url, &SevenZipForDownloads::Missing)
+        })
         .unwrap();
     assert!(downloaded.downloaded);
     assert_eq!(downloaded.entries.len(), 1);
@@ -467,7 +470,9 @@ fn a_single_file_goes_into_the_store_as_a_zip_without_the_key() {
         "a public file goes without the key"
     );
     let again = subdl
-        .download_with(url, None, || jk.fetch_file(url, None))
+        .download_with(url, None, || {
+            jk.fetch_file(url, &SevenZipForDownloads::Missing)
+        })
         .unwrap();
     assert!(!again.downloaded);
 
@@ -498,7 +503,10 @@ fn a_zip_is_taken_as_it_is_and_the_key_goes_only_when_asked_for() {
     let zip = zip_of(&[("Frieren - 01.ass", SRT), ("Frieren - 02.ass", SRT)]);
     fake.file(401, Vec::new());
     fake.file(200, zip.clone());
-    assert_eq!(jk.fetch_file(url, None).unwrap(), zip);
+    assert_eq!(
+        jk.fetch_file(url, &SevenZipForDownloads::Missing).unwrap(),
+        zip
+    );
     assert_eq!(
         fake.downloads.lock().unwrap().clone(),
         [
@@ -515,37 +523,49 @@ fn a_failed_or_strange_download_says_why() {
     let srt = "https://jimaku.cc/entry/1/download/a.srt";
     fake.file(404, Vec::new());
     assert!(
-        jk.fetch_file(srt, None)
+        jk.fetch_file(srt, &SevenZipForDownloads::Missing)
             .unwrap_err()
             .to_string()
             .contains("no longer has")
     );
     fake.file(200, b"<!DOCTYPE html><html></html>".to_vec());
     assert!(
-        jk.fetch_file(srt, None)
+        jk.fetch_file(srt, &SevenZipForDownloads::Missing)
             .unwrap_err()
             .to_string()
             .contains("a page")
     );
     fake.file(200, b"not a zip".to_vec());
     assert!(
-        jk.fetch_file("https://jimaku.cc/entry/1/download/a.zip", None)
-            .unwrap_err()
-            .to_string()
-            .contains("no ZIP")
+        jk.fetch_file(
+            "https://jimaku.cc/entry/1/download/a.zip",
+            &SevenZipForDownloads::Missing
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("no ZIP")
     );
     let rar = jk
-        .fetch_file("https://jimaku.cc/entry/1/download/a.rar", None)
+        .fetch_file(
+            "https://jimaku.cc/entry/1/download/a.rar",
+            &SevenZipForDownloads::Missing,
+        )
         .unwrap_err()
         .to_string();
     assert!(
         rar.contains("7-Zip") && rar.contains("Settings › Tools"),
         "{rar}"
     );
-    assert!(jk.fetch_file("https://example.com/a.srt", None).is_err());
     assert!(
-        jk.fetch_file("https://jimaku.cc/entry/1/download/a.exe", None)
+        jk.fetch_file("https://example.com/a.srt", &SevenZipForDownloads::Missing)
             .is_err()
+    );
+    assert!(
+        jk.fetch_file(
+            "https://jimaku.cc/entry/1/download/a.exe",
+            &SevenZipForDownloads::Missing
+        )
+        .is_err()
     );
     assert_eq!(
         fake.downloads.lock().unwrap().len(),
@@ -571,6 +591,7 @@ fn seven_zip() -> PathBuf {
 #[test]
 fn a_7z_archive_is_repacked_with_7_zip_into_a_zip_of_its_subtitles() {
     let exe = seven_zip();
+    let ready = SevenZipForDownloads::Ready(exe.clone());
     let dir = TempDir::new("jk-7z");
     let src = dir.0.join("src");
     fs::create_dir_all(src.join("Season 1")).unwrap();
@@ -600,7 +621,7 @@ fn a_7z_archive_is_repacked_with_7_zip_into_a_zip_of_its_subtitles() {
     let (jk, fake) = client(&dir, None);
     let url = "https://jimaku.cc/entry/1/download/subs.7z";
     fake.file(200, bytes.clone());
-    let zip = jk.fetch_file(url, Some(&exe)).unwrap();
+    let zip = jk.fetch_file(url, &ready).unwrap();
     let mut read = zip::ZipArchive::new(Cursor::new(zip)).unwrap();
     let mut names: Vec<String> = (0..read.len())
         .map(|i| read.by_index(i).unwrap().name().unwrap().to_string())
@@ -637,8 +658,48 @@ fn a_7z_archive_is_repacked_with_7_zip_into_a_zip_of_its_subtitles() {
     .unwrap();
     assert_eq!(out.exit_code, Some(0), "{}", out.messages());
     fake.file(200, fs::read(&only_text).unwrap());
-    let none = jk.fetch_file(url, Some(&exe)).unwrap_err().to_string();
+    let none = jk.fetch_file(url, &ready).unwrap_err().to_string();
     assert!(none.contains("no subtitle"), "{none}");
     fake.file(200, b"not an archive".to_vec());
-    assert!(jk.fetch_file(url, Some(&exe)).is_err());
+    assert!(jk.fetch_file(url, &ready).is_err());
+
+    // More subtitles than Muxo takes from one archive: refused before any is read (D204).
+    let many = dir.0.join("many");
+    fs::create_dir_all(&many).unwrap();
+    for i in 0..=muxo_core::jimaku::download::MAX_ARCHIVE_SUBTITLES {
+        fs::write(many.join(format!("{i:04}.srt")), b"1\n").unwrap();
+    }
+    let crowded = dir.0.join("many.7z");
+    let out = muxo_core::platform::run(
+        &exe,
+        [
+            std::ffi::OsStr::new("a"),
+            std::ffi::OsStr::new("-bso0"),
+            std::ffi::OsStr::new("-bsp0"),
+            crowded.as_os_str(),
+            many.join("*").as_os_str(),
+        ],
+        std::time::Duration::from_secs(60),
+    )
+    .unwrap();
+    assert_eq!(out.exit_code, Some(0), "{}", out.messages());
+    fake.file(200, fs::read(&crowded).unwrap());
+    let started = std::time::Instant::now();
+    let refused = jk.fetch_file(url, &ready).unwrap_err().to_string();
+    assert!(
+        refused.contains("501 subtitles") && refused.contains("jimaku.cc"),
+        "{refused}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+
+    // A 7-Zip too old for archives from others is not started at all (D204).
+    fake.file(200, bytes);
+    let old = jk
+        .fetch_file(url, &SevenZipForDownloads::TooOld(Some("16.02".into())))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        old.contains("too old") && old.contains("Settings › Tools"),
+        "{old}"
+    );
 }

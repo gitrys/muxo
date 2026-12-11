@@ -212,18 +212,32 @@ fn read_zip_index(archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
 
 /// The index 7-Zip lists for a RAR or 7z archive (D61).
 fn seven_zip_index(exe: &Path, archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
-    let output = platform::run(
-        exe,
-        [
-            "l".as_ref(),
-            "-slt".as_ref(),
-            "-ba".as_ref(),
-            "-sccUTF-8".as_ref(),
-            "--".as_ref(),
-            archive.as_os_str(),
-        ],
-        SEVEN_ZIP_TIMEOUT,
-    )?;
+    seven_zip_index_as(exe, archive, None)
+}
+
+/// The `-t` switch that makes 7-Zip read an archive only as `format` (`rar`, `7z`), so a file with
+/// another content under that name reaches no other decoder (audit 2026-12-11 ta08 N1, D204).
+fn format_switch(format: Option<&str>) -> Option<String> {
+    format.map(|f| format!("-t{f}"))
+}
+
+fn seven_zip_index_as(
+    exe: &Path,
+    archive: &Path,
+    format: Option<&str>,
+) -> Result<(Vec<IndexEntry>, bool), AppError> {
+    let switch = format_switch(format);
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "l".as_ref(),
+        "-slt".as_ref(),
+        "-ba".as_ref(),
+        "-sccUTF-8".as_ref(),
+    ];
+    if let Some(switch) = &switch {
+        args.push(switch.as_ref());
+    }
+    args.extend(["--".as_ref(), archive.as_os_str()]);
+    let output = platform::run(exe, args, SEVEN_ZIP_TIMEOUT)?;
     if output.exit_code != Some(0) {
         return Err(AppError::Io(format!(
             "7-Zip could not read the archive {}: {}",
@@ -234,6 +248,21 @@ fn seven_zip_index(exe: &Path, archive: &Path) -> Result<(Vec<IndexEntry>, bool)
     Ok(parse_seven_zip_listing(&String::from_utf8_lossy(
         &output.stdout,
     )))
+}
+
+/// The files of a RAR or 7z archive that can be read (no folders, nothing encrypted), read by
+/// 7-Zip only as `format`; at most [`MAX_ARCHIVE_ENTRIES`]. For a downloaded Jimaku archive
+/// (D197, D204), whose entries [`read_seven_zip_listed`] then reads without listing again.
+pub fn seven_zip_files(
+    exe: &Path,
+    archive: &Path,
+    format: &str,
+) -> Result<Vec<IndexEntry>, AppError> {
+    let (entries, _) = seven_zip_index_as(exe, archive, Some(format))?;
+    Ok(entries
+        .into_iter()
+        .filter(|e| !e.is_dir && !e.encrypted)
+        .collect())
 }
 
 /// The entries of `7z l -slt -ba`: blocks of "Key = value" lines, one per entry. Names with "..",
@@ -486,6 +515,18 @@ fn read_seven_zip_entry(exe: &Path, archive: &Path, inner: &str) -> Result<Vec<u
             archive.display()
         )));
     };
+    read_seven_zip_listed(exe, archive, entry, None)
+}
+
+/// An entry of a RAR or 7z archive as its index listed it: one 7-Zip start, no second listing
+/// (audit 2026-12-11 ta08 N2, D204). With `format`, 7-Zip reads the archive only as that.
+pub fn read_seven_zip_listed(
+    exe: &Path,
+    archive: &Path,
+    entry: &IndexEntry,
+    format: Option<&str>,
+) -> Result<Vec<u8>, AppError> {
+    let inner = entry.name.as_str();
     if entry.encrypted {
         return Err(AppError::InvalidInput(format!(
             "\"{inner}\" in {} is encrypted.",
@@ -495,24 +536,23 @@ fn read_seven_zip_entry(exe: &Path, archive: &Path, inner: &str) -> Result<Vec<u
     if entry.size > MAX_ENTRY_BYTES {
         return Err(too_big(inner));
     }
-    let output = platform::run_capped(
-        exe,
-        [
-            "e".as_ref(),
-            "-so".as_ref(),
-            "-spd".as_ref(),
-            "-sccUTF-8".as_ref(),
-            "--".as_ref(),
-            archive.as_os_str(),
-            entry.raw.as_ref(),
-        ],
-        SEVEN_ZIP_TIMEOUT,
-        MAX_ENTRY_BYTES,
-    )
-    .map_err(|e| match e {
-        AppError::InvalidInput(_) => too_big(inner),
-        other => other,
-    })?;
+    let switch = format_switch(format);
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "e".as_ref(),
+        "-so".as_ref(),
+        "-spd".as_ref(),
+        "-sccUTF-8".as_ref(),
+    ];
+    if let Some(switch) = &switch {
+        args.push(switch.as_ref());
+    }
+    args.extend(["--".as_ref(), archive.as_os_str(), entry.raw.as_ref()]);
+    let output = platform::run_capped(exe, args, SEVEN_ZIP_TIMEOUT, MAX_ENTRY_BYTES).map_err(
+        |e| match e {
+            AppError::InvalidInput(_) => too_big(inner),
+            other => other,
+        },
+    )?;
     if output.exit_code != Some(0) {
         return Err(AppError::Io(format!(
             "7-Zip could not unpack \"{inner}\" from {}: {}",

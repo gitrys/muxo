@@ -3286,8 +3286,13 @@ export type OptionalToolStatus_Deserialize = {
 	/**  What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar". */
 	purpose: string,
 	state: ProgramState_Deserialize,
-	/**  Where to get it, while it is missing. */
+	/**  Where to get it, while it is missing or too old. */
 	hint?: string | null,
+	/**
+	 *  Found, but too old for files from others (7-Zip and Jimaku, D204); it still opens the
+	 *  user's own archives.
+	 */
+	tooOld: boolean,
 };
 
 /**
@@ -3299,8 +3304,13 @@ export type OptionalToolStatus_Serialize = {
 	/**  What it adds, e.g. "Opens RAR and 7z archives in the folder sidebar". */
 	purpose: string,
 	state: ProgramState_Serialize,
-	/**  Where to get it, while it is missing. */
+	/**  Where to get it, while it is missing or too old. */
 	hint: string | null,
+	/**
+	 *  Found, but too old for files from others (7-Zip and Jimaku, D204); it still opens the
+	 *  user's own archives.
+	 */
+	tooOld: boolean,
 };
 
 export type OriginalSource = OriginalSource_Serialize | OriginalSource_Deserialize;

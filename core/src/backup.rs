@@ -110,6 +110,18 @@ const KDF: KdfParams = KdfParams {
     lanes: 1,
 };
 
+impl KdfParams {
+    /// Settings a backup may ask for (audit 2026-12-11 ta08 N3, D204): the file comes from
+    /// outside, and 4 billion iterations or 4 GiB of memory would hang Muxo or run it out of
+    /// memory before the password is even checked. The bounds leave room for stronger settings
+    /// of a later Muxo (8 MiB to 1 GiB, up to 20 passes, up to 8 lanes).
+    fn bounded(self) -> bool {
+        (8 * 1024..=1024 * 1024).contains(&self.memory_kib)
+            && (1..=20).contains(&self.iterations)
+            && (1..=8).contains(&self.lanes)
+    }
+}
+
 fn derive_key(password: &str, salt: &[u8], kdf: KdfParams) -> Result<[u8; 32], AppError> {
     let failed =
         |e: String| AppError::Internal(format!("The password could not be prepared: {e}."));
@@ -226,6 +238,9 @@ pub fn open_keys(db: &Db, password: &str) -> Result<SecretBundle, AppError> {
         return Err(unreadable());
     }
     let kdf: KdfParams = serde_json::from_str(&kdf).map_err(|_| unreadable())?;
+    if !kdf.bounded() {
+        return Err(unreadable());
+    }
     let nonce: [u8; NONCE_LEN] = nonce.try_into().map_err(|_| unreadable())?;
     let key = derive_key(password, &salt, kdf)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| unreadable())?;
