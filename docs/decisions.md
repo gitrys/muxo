@@ -3355,3 +3355,19 @@ Vorschlag des Nutzers (Screenshot mit Haken vor jedem Dienst): Statt „All“ (
 - **Entfallen:** Eintrag „All“, Schalter „All services in one list“, die Settings-Seite „Online subtitles“ (D196) und die Helfer `viewSources`, `viewName`, `allSourcesOf`.
 - **Suche:** Einer allein wird immer gefragt (das Backend sagt, wenn der Key fehlt). Bei mehreren gehen nur die mit Key hinaus, fehlt allen der Key, alle. Jimaku nur mit Japanisch oder ohne Sprachwahl, außer er bleibt als einziger (D196). Kontingentzeilen für SubDL/OpenSubtitles, sobald sie dabei sind; der Staffel-Dialog prüft nur bei genau einem Dienst mit Kontingent.
 - **Tests:** `core/tests/settings.rs` (Vorgabe, Reihenfolge, nie leer, Neustart, Übernahme aller älteren Formen), `online-subtitles-source.test.tsx` (Name wählt allein und schließt, Haken ergibt gemeinsame Liste und „2 of 4“, letzter Haken gesperrt, nur angehakte Dienste, „(no key)“ mit Hinweis).
+
+## D200 – Der Serienordner benennt die Serie auch bei Episodencode im Dateinamen
+
+*2026-12-11*
+
+Anlass: Eine Serie aus Sonarr (`Miss Fishers neue mysteriöse Mordfälle\Season 01\…s01e01…` und `…\Season 02\…mordfaelle.2019.s02e01…`) stand als zwei Gruppen in der Liste, weil nur ein Release-Name das Jahr trägt und der Schlüssel (D18) bisher allein aus dem Dateinamen kam.
+
+- **Entscheidung:**
+  - Liegt eine Datei in `<Serie>\Season NN\`, `Staffel NN\` oder neu `Specials\` (Staffel 0), benennt der Serienordner die Serie und bildet den Schlüssel, auch wenn der Dateiname einen Episodencode hat. Staffel und Episode kommen weiter aus dem Dateinamen.
+  - Nur wenn Ordner und Dateiname dieselbe Serie meinen: Die Wörter des einen beginnen die des anderen, mit ausgeschriebenen Umlauten (`mysteriöse` = `mysterioese`). So passen `Show` und `Show.2019` oder `Dark (2017)` und `dark`, ein Ordner wie `Downloads\Season 01\` übernimmt die Serie dagegen nicht.
+  - Ohne solchen Ordner bleibt alles wie in D18.
+- **Begründung:** Der Ordner von Sonarr ist für alle Staffeln gleich, die Release-Namen nicht. Ein Jahr pauschal aus dem Schlüssel zu streichen hätte Serien gleichen Namens (alte und neue Fassung) zusammengelegt; der Nutzer wollte das ausdrücklich nicht.
+- **Folgen:**
+  - Für solche Serien ändert sich der Schlüssel; gespeicherte Seriensprache und TMDB-Treffer (`series_languages`, `series_tmdb`) unter dem alten Schlüssel greifen nicht mehr, TMDB sucht neu, eine von Hand gesetzte Seriensprache muss neu gesetzt werden. Keine Migration.
+  - Angezeigt wird der Ordnername (mit Umlauten), er geht auch in die TMDB- und Untertitelsuche.
+  - Liegen Folgen einer Serie teils im Serienordner, teils lose, ergeben sie weiter zwei Gruppen, wenn die Namen voneinander abweichen.

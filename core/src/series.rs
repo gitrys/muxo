@@ -3,8 +3,11 @@
 //! The file name patterns are those of the old app (`shared/series-from-filename.ts`):
 //! `Show S01E02`, `Show S01 E02` (also `_`/`-` between) and `Show 1x02`, with the show name in
 //! front. New: double episodes (`S02E02-E03`, `S01E01E02`), season 0 for specials, and a season
-//! folder (`Season 02`, `Staffel 02`) below the show folder when the name has no pattern. The same
-//! rules apply however a file was added (the old app differed between folders and single files).
+//! folder (`Season 02`, `Staffel 02`, `Specials`) below the show folder. The show folder names the
+//! show also when the file name has a pattern and names the same show, since release names of one
+//! show differ (`Show` and `Show.2019`, D200); season and episode then still come from the file
+//! name. The same rules
+//! apply however a file was added (the old app differed between folders and single files).
 
 use std::path::Path;
 
@@ -30,7 +33,23 @@ pub struct SeriesInfo {
 /// Series information for a file, or `None` for a movie.
 pub fn detect(path: &Path) -> Option<SeriesInfo> {
     let stem = path.file_stem()?.to_str()?;
-    from_file_name(stem).or_else(|| from_season_folder(path))
+    let folder = season_folder(path);
+    match (from_file_name(stem), folder) {
+        (Some(info), Some((_, name))) if same_show(&info.name, &name) => Some(SeriesInfo {
+            key: key_of(&name),
+            name,
+            ..info
+        }),
+        (Some(info), _) => Some(info),
+        (None, Some((season, name))) => Some(SeriesInfo {
+            key: key_of(&name),
+            name,
+            season,
+            episode: None,
+            last_episode: None,
+        }),
+        (None, None) => None,
+    }
 }
 
 /// Grouping key of a show name: lower case, letters and digits only, single spaces.
@@ -209,9 +228,9 @@ fn clean_show_name(raw: &str) -> Option<String> {
     Some(name)
 }
 
-/// `<show>/Season 02/<file>` or `<show>/Staffel 2/<file>`: season from the folder, show from the
-/// folder above it.
-fn from_season_folder(path: &Path) -> Option<SeriesInfo> {
+/// `<show>/Season 02/<file>`, `<show>/Staffel 2/<file>` or `<show>/Specials/<file>`: the season
+/// the folder tells and the show named by the folder above it.
+fn season_folder(path: &Path) -> Option<(u32, String)> {
     let season_folder = path.parent()?;
     let season = season_number(season_folder.file_name()?.to_str()?)?;
     let name = season_folder
@@ -220,20 +239,38 @@ fn from_season_folder(path: &Path) -> Option<SeriesInfo> {
         .to_str()?
         .trim()
         .to_owned();
-    if name.is_empty() {
-        return None;
-    }
-    Some(SeriesInfo {
-        key: key_of(&name),
-        name,
-        season,
-        episode: None,
-        last_episode: None,
-    })
+    (!key_of(&name).is_empty()).then_some((season, name))
+}
+
+/// Whether the show folder names the show of the file name: the words of one start the other's,
+/// with German umlauts spelled out (`mysteriöse` = `mysterioese`). So a release name with a year
+/// (`Show.2019`) or a folder with one (`Show (2019)`) still fits, but a folder like `Downloads`
+/// does not take over the show.
+fn same_show(file_name: &str, folder: &str) -> bool {
+    let words = |name: &str| -> Vec<String> {
+        let spelled: String = name
+            .to_lowercase()
+            .chars()
+            .flat_map(|c| match c {
+                'ä' => vec!['a', 'e'],
+                'ö' => vec!['o', 'e'],
+                'ü' => vec!['u', 'e'],
+                'ß' => vec!['s', 's'],
+                other => vec![other],
+            })
+            .collect();
+        key_of(&spelled).split(' ').map(str::to_owned).collect()
+    };
+    let (a, b) = (words(file_name), words(folder));
+    let shorter = a.len().min(b.len());
+    shorter > 0 && a[..shorter] == b[..shorter]
 }
 
 fn season_number(folder: &str) -> Option<u32> {
     let lower = folder.trim().to_lowercase();
+    if lower == "specials" {
+        return Some(0);
+    }
     let rest = lower
         .strip_prefix("season")
         .or_else(|| lower.strip_prefix("staffel"))?
@@ -631,11 +668,64 @@ mod tests {
         assert_eq!(detect(&path), Some(info("Lost", 2, None, None)));
         let path: PathBuf = ["Dark", "Staffel 1", "Folge eins.mkv"].iter().collect();
         assert_eq!(detect(&path), Some(info("Dark", 1, None, None)));
-        // The file name wins when it has a pattern.
-        let path: PathBuf = ["Folder", "Season 09", "Show S01E02.mkv"].iter().collect();
-        assert_eq!(detect(&path), Some(info("Show", 1, Some(2), None)));
+        // Season and episode come from a file name with a pattern, the show from the folder.
+        let path: PathBuf = ["Lost", "Season 09", "lost.s01e02.mkv"].iter().collect();
+        assert_eq!(detect(&path), Some(info("Lost", 1, Some(2), None)));
+        // Specials are season 0.
+        let path: PathBuf = ["Lost", "Specials", "Making of.mkv"].iter().collect();
+        assert_eq!(detect(&path), Some(info("Lost", 0, None, None)));
         // Not a season folder.
         let path: PathBuf = ["Movies", "Seasonal", "Film.mkv"].iter().collect();
         assert_eq!(detect(&path), None);
+        // Without a show folder above the season folder the file name names the show.
+        let path: PathBuf = ["Season 01", "Show S01E02.mkv"].iter().collect();
+        assert_eq!(detect(&path), Some(info("Show", 1, Some(2), None)));
+        // A folder that names another show does not take over (D200).
+        let path: PathBuf = ["Downloads", "Season 01", "Show S01E02.mkv"]
+            .iter()
+            .collect();
+        assert_eq!(detect(&path), Some(info("Show", 1, Some(2), None)));
+        // A year in the folder or the file name still fits.
+        let path: PathBuf = ["Dark (2017)", "Season 01", "dark.s01e02.mkv"]
+            .iter()
+            .collect();
+        assert_eq!(detect(&path), Some(info("Dark (2017)", 1, Some(2), None)));
+    }
+
+    /// The seasons of one show in its folder group together, though only one release name has
+    /// the year (D200).
+    #[test]
+    fn the_show_folder_groups_release_names_that_differ() {
+        let show = "Miss Fishers neue mysteriöse Mordfälle";
+        let first: PathBuf = [
+            "E:\\",
+            show,
+            "Season 01",
+            "miss.fishers.neue.mysterioese.mordfaelle.s01e01.german.dl.1080p.bluray.x264-awards.mkv",
+        ]
+        .iter()
+        .collect();
+        let second: PathBuf = [
+            "E:\\",
+            show,
+            "Season 02",
+            "miss.fishers.neue.mysterioese.mordfaelle.2019.s02e01.german.1080p.web.h264-wayne.mkv",
+        ]
+        .iter()
+        .collect();
+        let (first, second) = (detect(&first).unwrap(), detect(&second).unwrap());
+        assert_eq!(first.key, second.key);
+        assert_eq!(first.name, show);
+        assert_eq!((first.season, first.episode), (1, Some(1)));
+        assert_eq!((second.season, second.episode), (2, Some(1)));
+        // Without the folders they stay apart, as before.
+        assert_ne!(
+            file("miss.fishers.neue.mysterioese.mordfaelle.s01e01.mkv")
+                .unwrap()
+                .key,
+            file("miss.fishers.neue.mysterioese.mordfaelle.2019.s02e01.mkv")
+                .unwrap()
+                .key
+        );
     }
 }
