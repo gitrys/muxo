@@ -56,12 +56,21 @@ Linux: build from source (see below). Pretty much untested so far, see the statu
   "Series - S01E03.mkv"), and Muxo reads each new file back to check it matches the plan. While
   jobs run the PC stays awake, and when they are done Muxo can shut it down, hibernate or put it
   to sleep, and put a server to sleep over SSH (with keep-on times, for example for a backup).
+- **Activity center** in the bottom bar: what is running, what needs you (with buttons to retry,
+  confirm or jump to the file) and what finished today, plus the state of tools and services.
+  When the jobs end while Muxo is in the background, the taskbar button flashes and a desktop
+  notification says how they ended.
 - **External subtitles:** add SRT, ASS, VTT and VobSub (.idx + .sub) files to a remux, from disk,
-  from archives, per season, or found online via SubDL, OpenSubtitles, SubSource and Jimaku (one
-  at a time, or the ones you choose in one list), also for a whole season at once.
+  from archives or per season.
+- **Online subtitles** from SubDL, OpenSubtitles, SubSource and, for anime, Jimaku: pick one service
+  or several for one shared list, filter by language, HI and fit, and add a result to the file in
+  one click. "Only missing" shows just the files that still lack a wanted subtitle and says what
+  is missing; a whole season can be searched at once, and a season pack is spread over its episodes.
+- **Compare cues:** Ctrl+click two subtitle tracks in the track table and compare them cue by cue,
+  text and timing side by side; the Subtitles tab does the same for two subtitle files.
 - **Subtitles tab:** an editor for single subtitles with an mpv preview, removing hearing-impaired
-  text (also for subtitle files without a video), and timing sync with LAPSE, alass, ffsubsync or
-  autosubsync. Two subtitle tracks of a file can be compared cue by cue.
+  text with a preview of every change (also for subtitle files without a video), and timing sync
+  with LAPSE, alass, ffsubsync or autosubsync.
 - **Audio sync tab:** add an audio track from another release of the same film or season. Muxo
   measures the offset, shows both tracks as waveforms, lets you listen to both at once and correct
   the offset, and adds the track to one file or to all episodes of a season at once. A release at
@@ -70,16 +79,25 @@ Linux: build from source (see below). Pretty much untested so far, see the statu
   on Windows, downloads and installs MKVToolNix, ffmpeg and mpv itself (with checksum, backup and
   rollback); LAPSE, alass and the Python sync engines it installs on both systems. On Linux it shows
   the package to install for the rest.
+- **Settings** save by themselves a moment after a change, with Undo, and a search field finds
+  pages and options by name. A backup holds the settings, rules, servers and favourite folders,
+  and if you like the API keys and logins too, encrypted with a password of your own.
+- **Update check:** at most once a day Muxo asks GitHub for a newer release and says so; this can
+  be switched off under Settings › About.
 
 ## Screenshots
 
-The screenshots show generated demo files (test pattern, test tones, made-up subtitles).
+The screenshots show generated demo files (test pattern, test tones, made-up subtitles); only the
+online search shows real results.
 
 | | |
 |---|---|
-| **A season with all its episodes**<br>![Season view with one episode open](docs/images/season.png) | **Bulk editor**: one track kept or removed in every episode<br>![Bulk editor matrix of tracks and episodes](docs/images/bulk-editor.png) |
-| **Subtitle sync** with LAPSE<br>![Subtitles tab with the LAPSE sync panel](docs/images/subtitle-sync.png) | **Visual sync** with mpv inside Muxo<br>![Visual sync with two scenes set in the embedded mpv](docs/images/visual-sync.png) |
-| **Language profiles** with their own order of kinds<br>![Settings, profiles](docs/images/profiles.png) | **Light and dark**, colour schemes, corners and zoom<br>![Appearance settings, dark top left and light bottom right](docs/images/theme.png) |
+| **A season with all its episodes**<br>![Season view with the episodes open one below the other](docs/images/season.png) | **Bulk editor**: one track kept or removed in every episode<br>![Bulk editor matrix of tracks and episodes](docs/images/bulk-editor.png) |
+| **Online subtitles**, grouped by language, with HI and fit filters<br>![Online subtitles tab with the results for a film](docs/images/online-subtitles.png) | **Compare cues** of two subtitle tracks<br>![Compare cues dialog with an English and a German track side by side](docs/images/compare-cues.png) |
+| **Remove HI** with a preview of every change<br>![Remove HI preview with the removed sound descriptions struck through](docs/images/remove-hi.png) | **Subtitle sync** with LAPSE<br>![Subtitles tab with the LAPSE sync panel](docs/images/subtitle-sync.png) |
+| **Audio sync**: offset measured, both tracks as waveforms<br>![Audio sync tab with a constant offset and two waveforms](docs/images/audio-sync.png) | **Visual sync** with mpv inside Muxo<br>![Visual sync with two scenes set in the embedded mpv](docs/images/visual-sync.png) |
+| **Activity center**: running, needs you, finished today<br>![Activity center open in the bottom bar](docs/images/activity-center.png) | **Settings** with search, here the language profiles<br>![Settings with the search field and the profiles page](docs/images/profiles.png) |
+| **Light and dark**, colour schemes, corners and zoom<br>![Main, dark on the left and light on the right](docs/images/theme.png) | |
 
 ## Requirements
 
