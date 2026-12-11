@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "muxo"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "jiff 1.0.1",
  "log",
@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "muxo-core"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "aes-gcm",
  "argon2",

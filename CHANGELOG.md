@@ -7,6 +7,47 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.11.0] – 2026-12-11
+
+### Added
+
+- **Compare two subtitle tracks right in Main:** Ctrl+click picks subtitle tracks in the track
+  table; with two picked, "Compare cues…" in the right-click menu or the "⋯" compares them. Esc
+  takes the picks back. The Subtitles tab does the same for two subtitle files.
+- **Muxo tells you when the jobs are done** while its window is in the background: the taskbar
+  button flashes and a desktop notification says how they ended ("2 jobs done, 1 failed.").
+  Switch it off under Settings › Power › "Tell me when jobs are done".
+- **Search in the settings:** a field over the settings' list finds pages and options by name.
+- **Online subtitles:** a toggle "Only missing" shows just the files that lack a wanted subtitle,
+  each row says what is missing, and the frame rate of each file is shown.
+- **The file list can be made wider or narrower** by dragging its edge or with the arrow keys; the
+  width is kept.
+- **Password strength** under the backup password, with a hint to use a passphrase.
+
+### Changed
+
+- **Settings save by themselves** a moment after a change, with Undo; "Save rules" and the other
+  Save buttons are gone (service keys keep "Check & save"). The settings are grouped anew: Files,
+  Online services, System, App.
+- **Calmer track table:** Muxo switches on every track it keeps, so the Enabled column is gone
+  (the changes still list "Enabled on"). Removed tracks are grey text instead of a faded row.
+- **Online subtitles results:** the language heads each group, the source is a small label before
+  the release, and filters are chips.
+- **Buttons that cannot be used say why** in their tooltip and can still be reached with Tab.
+- **Focus is easier to see:** one clear focus ring everywhere and a bar on the highlighted menu
+  entry; after removing a file the focus moves to the next one.
+- **Dialogs with fields stay open** on a click beside them; Esc, Close and Cancel still close them.
+- **Stronger backup encryption:** new backups use stronger key settings, and the password for keys
+  and logins needs at least 12 characters. Older backups still open.
+- **Smoother with many files:** job and library updates are bundled.
+
+### Fixed
+
+- **Safer with archives and backups from elsewhere:** RAR and 7z from Jimaku open only with 7-Zip
+  25.00 or newer (older versions have known security holes; Settings › Tools says when yours is
+  too old), archives with more than 500 subtitles are refused, and the key settings in a backup
+  are checked before use.
+
 ## [0.10.1] – 2026-12-11
 
 ### Added
@@ -427,7 +468,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/gitrys/muxo/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/gitrys/muxo/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/gitrys/muxo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gitrys/muxo/compare/v0.8.0...v0.9.0
