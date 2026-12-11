@@ -1,6 +1,6 @@
 # Audit ta02 – Desktop-UI/UX
 
-*2026-12-11 · nur gelesen, keine Codeänderungen · Stand `635a1fb` (v0.10.1)*
+*2026-12-11 · nur gelesen, keine Codeänderungen · Stand `635a1fb` (v0.10.1) · Nachtrag mit Blick ins laufende Fenster: Abschnitt 2a*
 
 ## Grundlage und Grenzen
 
@@ -46,6 +46,8 @@ Datenverlust an Mediendateien wurde nicht gefunden. Der Eingabeverlust in F3 bet
 | F18 | „Stop“ im Subtitles-Tab in `destructive` statt Abbruch-Stil | objektiv (Style-Guide) | P3 | – |
 | F19 | Erststart: TMDB-Schlüssel nur im Sprachdialog beworben | Best Practice | P3 | – |
 | F20 | Ende langer Jobs nur im Fenster sichtbar | Best Practice | P3 | #10 |
+| F21 | Dateiliste wiederholt den Seriennamen, die Folge ist abgeschnitten | objektiv | P2 | – |
+| F22 | Gelbe Zweitzeile in fast jeder Spurzeile, „Enabled“ überall an | objektiv (Farbbedeutung) | P2 | #1, #4 |
 
 Die Punkte #4 (Pillen Full/Forced/SDH) und #5 (fehlende Untertitel, FPS) der Iterationsliste berühren F10 und F13 nur am Rand. Für sie gibt es hier keinen eigenen Befund.
 
@@ -211,6 +213,28 @@ Die Punkte #4 (Pillen Full/Forced/SDH) und #5 (fehlende Untertitel, FPS) der Ite
 
 ---
 
+## 2a. Nachtrag: Blick ins laufende Fenster (2026-12-11, 13:00)
+
+Nach dem Bericht konnte ich das laufende Dev-Fenster auf dem PC des Nutzers ansehen. Ich habe nur Screenshots gemacht und nichts geklickt, weil das Fenster gerade vorn lag. Die Ausgangslage war Windows mit 100 % Skalierung, ein Fenster von etwa 1518 × 784 px, die Ordnerleiste offen, Flags als Wörter und eine Staffel mit 122 Dateien.
+
+- **F2 im Fenster:** In diesem Zustand passt die Tabelle ohne seitliches Scrollen. Die Dateiliste misst aber nur etwa 250 statt 320 px und die Ordnerleiste etwa 265 px. Das passt zu einem App-Zoom von rund 80 % (D78) `[INFERRED aus den gemessenen Breiten; Zoomwert nicht abgelesen]`. Der Nutzer arbeitet also verkleinert, und das Layout passt nur so. Das stützt F2: Bei 100 % Zoom ergäben sich dieselben Engpässe wie in der Tabelle oben. Die schmalen Fälle (800–1280 px) konnte ich nicht nachstellen, weil das Fenster dafür verkleinert werden müsste. Der Prüfschritt bleibt daher offen.
+- **F13 im Fenster:** Die vier Filter-Chips passen bei „All 122 · Review 0 · Ready 122 · In place 11“, aber „In place“ steht schon am rechten Rand `[VERIFIED Screenshot]`. Ein dreistelliger Zähler dort ist der Fall aus der Hypothese. Er bleibt ungeprüft.
+
+### F21 – Dateiliste wiederholt den Seriennamen, die Folge ist abgeschnitten · objektiv · P2
+
+- **Beobachtung `[VERIFIED Screenshot]`:** Unter „BANSHEE (2013) › Season 01“ zeigt jede Zeile „S01E01 Banshee (2013) - S…“. Der Seriename steht also schon im Gruppenkopf, und der Folgentitel ist nicht mehr zu sehen. Alle zehn Zeilen sehen bis auf den Code gleich aus.
+- **Fundstelle:** `file-list.tsx:438` zeigt auch in gruppierten Zeilen `file.name`.
+- **Warum:** Wer eine bestimmte Folge sucht, muss den Tooltip lesen oder öffnen. Der Platz, den F2 ohnehin knapp macht, geht an doppelte Information.
+- **Verbesserung:** In Serien-Gruppen den Folgentitel aus `file.title`/TMDB zeigen, sonst den Dateinamen ohne den Serienteil (gemeinsames Präfix der Gruppe abschneiden). Der volle Name bleibt im `title`. Mit einem Komponententest prüfen.
+
+### F22 – Gelbe Zweitzeile fast überall, „Enabled“ überall an · objektiv (Farbbedeutung) · P2
+
+- **Beobachtung `[VERIFIED Screenshot]`:** In der Spurtabelle hat jede der sieben Zeilen unter dem Titel eine gelbe Zweitzeile („no title in the file“, „was "forced"“, „was "full"“). Gelb bedeutet laut Style-Guide §1 „prüfen/Warnung“. Hier steht es für eine normale Umbenennung. „Enabled“ ist in allen sieben Zeilen hervorgehoben. Die Pillen „Forced“/„Full“ hinter „Forced English“/„Full English“ wiederholen nur den Titel.
+- **Warum:** Wenn alles markiert ist, fällt nichts mehr auf. Eine echte Warnung (Spur ohne Sprache) ist zwischen den gelben Zeilen schwer zu finden.
+- **Verbesserung:** „was …“ und „no title in the file“ in `text-muted-foreground`, Gelb nur für echte Prüffälle. #1 entfernt die immer gleiche „Enabled“-Spalte, und #4 zeigt die Pillen nur bei Abweichung. Beides deckt den zweiten Teil dieses Befunds ab.
+
+---
+
 ## 3. Bewusst nicht als Befund gewertet
 
 - **Dichte Schrift (viel 11 px)**: Entscheidung des Style-Guides, durch Zoom ausgeglichen. → Präferenz.
@@ -222,14 +246,14 @@ Die Punkte #4 (Pillen Full/Forced/SDH) und #5 (fehlende Untertitel, FPS) der Ite
 
 - **P0:** keine.
 - **P1:** F1 gesperrte Knöpfe ohne Grund · F2 Spurtabelle zu breit · F3 Entwürfe gehen verloren.
-- **P2:** F4 Speichermodelle · F5 Toast-Zeitgeber · F6 „⋯“ im Detailkopf · F7 Tools an einem Ort · F8 Dialoge nicht per Klick daneben schließen · F9 Settings-Suche · F10 Trefferliste Sprache/Source.
+- **P2:** F21 Seriename in der Dateiliste · F22 Gelb und Enabled überall · F4 Speichermodelle · F5 Toast-Zeitgeber · F6 „⋯“ im Detailkopf · F7 Tools an einem Ort · F8 Dialoge nicht per Klick daneben schließen · F9 Settings-Suche · F10 Trefferliste Sprache/Source.
 - **P3:** F11 Remux-Knöpfe · F12 Rückfrage-Muster · F13 Listenbreiten · F14 Filter-Gestalt · F15 Not-analysed-Text · F16 Banner schließen · F17 Kürzel (Rückfrage) · F18 Stop-Variante · F19 Erststart · F20 Desktop-Benachrichtigung.
 
 ## 5. Roadmap
 
 1. **Schnelle, sichere Korrekturen (ein Plan):** F1 (blockedProps überall + Wächter-Test), F5 (Toast pausieren), F18 (Variante), F15 (Text/Knopf). Kleine Diffs, alle mit Komponententest, kein Layoutrisiko.
 2. **Settings in einem Zug mit #8 und #9:** F3 + F4 über Auto-Save mit Undo, F9 Suche, F7 Tools zusammenlegen und Gruppen neu ordnen. Das ist ein Umbau der Seite. Danach entfällt die Rückfrage beim Schließen.
-3. **Platz in Main:** F2 zusammen mit #1 („Enabled“ weg). Dateiliste verbreiterbar (F13 gleich mit), Ordnerleiste klappt bei Platzmangel ein, Spalten unter einer Breite verdichten. Im Fenster bei 1280 px/150 % prüfen (Eintrag `docs/e2e-pending.md`).
+3. **Platz und Ruhe in Main:** F2 zusammen mit #1 („Enabled“ weg), #4 und F22 (Gelb nur für Prüffälle), F21 (Folgentitel statt Seriename). Dateiliste verbreiterbar (F13 gleich mit), Ordnerleiste klappt bei Platzmangel ein, Spalten unter einer Breite verdichten. Im Fenster bei 1280 px/150 % prüfen (Eintrag `docs/e2e-pending.md`).
 4. **Online subtitles mit #5–#7:** F10 (Lang-Spalte, Source-Pill, Sprachfilter), F14 und der Tab-Stopp-Nebenbefund.
 5. **Erkennbarkeit, gestützt auf #2:** Zuerst Nutzungsdaten sammeln, dann F6 („⋯“ im Detailkopf, auch für #3), F11 (Remux-Knöpfe), F17 (Kürzel nach Rückfrage).
 6. **Rest:** F8 (Dialoge), F12 (Rückfragen vereinheitlichen), F16 (Banner), F19 (Erststart), F20 mit #10.
