@@ -469,13 +469,25 @@ fn online_subtitles_start_on_subdl_with_the_hash_and_survive_a_restart() {
     assert!(start.send_moviehash);
     assert!(Settings::in_memory().online_subtitles().send_moviehash);
     assert!(!start.combined && !start.both);
+    assert!(start.all_sources.is_empty(), "every service with a key");
     let chosen = OnlineSubtitles {
         source: OnlineSource::OpenSubtitles,
         send_moviehash: false,
         combined: true,
         both: true,
+        all_sources: vec![
+            OnlineSource::Jimaku,
+            OnlineSource::Subdl,
+            OnlineSource::Jimaku,
+        ],
     };
-    assert_eq!(settings.set_online_subtitles(chosen).unwrap(), chosen);
+    let saved = settings.set_online_subtitles(chosen.clone()).unwrap();
+    assert_eq!(
+        saved.all_sources,
+        [OnlineSource::Jimaku, OnlineSource::Subdl],
+        "each service once"
+    );
+    let chosen = saved;
     drop(settings);
     assert_eq!(
         Settings::load(open(&dir.0)).unwrap().online_subtitles(),
@@ -497,6 +509,7 @@ fn online_subtitles_saved_before_the_combined_list_read_with_it_off() {
             send_moviehash: false,
             combined: false,
             both: false,
+            all_sources: Vec::new(),
         }
     );
 }

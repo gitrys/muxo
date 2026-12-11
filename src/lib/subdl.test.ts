@@ -6,6 +6,11 @@ import type {
   SubdlSubtitle_Serialize,
 } from "@/bindings";
 import {
+  allSourcesOf,
+  namesOf,
+  viewName,
+  viewSources,
+  wantsJapanese,
   EMPTY_FORM,
   episodeLabel,
   filterCounts,
@@ -214,6 +219,31 @@ describe("one list from both services (D190)", () => {
     expect(mergeResults([answer({ cachedAtMs: 2000 }), answer({ source: "openSubtitles", cachedAtMs: 1000 })], []).cachedAtMs).toBe(
       1000,
     );
+  });
+});
+
+describe("All, from the services chosen (D196)", () => {
+  it("takes the services chosen, else every one with a key, else SubDL", () => {
+    const keys = { subdl: "none", openSubtitles: "saved", subSource: null, jimaku: "session" } as const;
+    expect(allSourcesOf(["jimaku", "subdl"], keys)).toEqual(["subdl", "jimaku"]);
+    expect(allSourcesOf([], keys)).toEqual(["openSubtitles", "jimaku"]);
+    expect(allSourcesOf([], { subdl: "none", openSubtitles: null, subSource: "none", jimaku: "none" })).toEqual(["subdl"]);
+  });
+
+  it("names the services in menu order", () => {
+    expect(namesOf(["jimaku"])).toBe("Jimaku");
+    expect(namesOf(["openSubtitles", "subdl"])).toBe("SubDL and OpenSubtitles");
+    expect(namesOf(["jimaku", "subdl", "subSource"])).toBe("SubDL, SubSource and Jimaku");
+    expect(viewName("all", ["subSource", "subdl"])).toBe("SubDL and SubSource");
+    expect(viewName("jimaku", ["subdl"])).toBe("Jimaku");
+    expect(viewSources("all", ["jimaku", "subdl"])).toEqual(["subdl", "jimaku"]);
+    expect(viewSources("subSource", ["subdl"])).toEqual(["subSource"]);
+  });
+
+  it("asks Jimaku only for Japanese or any language", () => {
+    expect(wantsJapanese(["EN", "ja"])).toBe(true);
+    expect(wantsJapanese([])).toBe(true);
+    expect(wantsJapanese(["DE", "EN"])).toBe(false);
   });
 });
 

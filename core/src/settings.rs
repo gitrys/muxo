@@ -74,15 +74,30 @@ const ONLINE_SUBTITLES: &str = "online_subtitles";
 
 /// The "Online subtitles" tab (D187): which service it searches, and whether the search for a
 /// listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
-/// `combined` (D190): the tab offers "Both", one list from both services; `both`: it is chosen.
-/// Values saved before D190 lack the two and read as off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// `combined` (D190): the tab offers "All" (D196, before "Both"), one list from several services;
+/// `both`: it is chosen. `all_sources` (D196): the services "All" searches; empty = every service
+/// with a key. Values saved before lack the fields and read as off and empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OnlineSubtitles {
     pub source: OnlineSource,
     pub send_moviehash: bool,
     pub combined: bool,
     pub both: bool,
+    pub all_sources: Vec<OnlineSource>,
+}
+
+impl OnlineSubtitles {
+    /// Each service once, in the order chosen.
+    fn checked(mut self) -> OnlineSubtitles {
+        let mut seen = Vec::new();
+        self.all_sources.retain(|s| {
+            let new = !seen.contains(s);
+            seen.push(*s);
+            new
+        });
+        self
+    }
 }
 
 impl Default for OnlineSubtitles {
@@ -92,6 +107,7 @@ impl Default for OnlineSubtitles {
             send_moviehash: true,
             combined: false,
             both: false,
+            all_sources: Vec::new(),
         }
     }
 }
@@ -967,15 +983,16 @@ impl Settings {
 
     /// The service and hash setting of the "Online subtitles" tab (D187).
     pub fn online_subtitles(&self) -> OnlineSubtitles {
-        self.online_subtitles
+        self.online_subtitles.clone()
     }
 
     pub fn set_online_subtitles(
         &mut self,
         value: OnlineSubtitles,
     ) -> Result<OnlineSubtitles, AppError> {
+        let value = value.checked();
         self.write(ONLINE_SUBTITLES, &value)?;
-        self.online_subtitles = value;
+        self.online_subtitles = value.clone();
         Ok(value)
     }
 

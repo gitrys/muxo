@@ -16,6 +16,12 @@ new features, a new patch version (0.1.1) only fixes.
   Jimaku and choose Jimaku in the Online subtitles tab. It is searched only when Japanese is among
   the chosen languages; single subtitle files and ZIP archives can be added directly.
 
+### Changed
+
+- **"Both" is now "All":** the new page Settings › Services › Online subtitles switches the list
+  from several services on and chooses which services it searches (by default every service with
+  a key). Jimaku joins it only when Japanese is among the languages.
+
 ## [0.9.0] – 2026-12-11
 
 ### Added

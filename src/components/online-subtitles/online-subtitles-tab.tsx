@@ -37,6 +37,7 @@ import {
   filterGroups,
   formOf,
   languageCode,
+  allSourcesOf,
   mergeResults,
   missingLabel,
   ONLINE_SOURCES,
@@ -55,6 +56,7 @@ import {
   titleLine,
   viewName,
   viewSources,
+  wantsJapanese,
   type ResultFilter,
   type SearchForm,
   type SearchView,
@@ -72,7 +74,7 @@ import { SubtitleResults } from "./subtitle-results";
 type SearchState =
   | { phase: "idle" }
   | { phase: "loading" }
-  /** `failed`: in a list from both, why one service gave nothing (D190). */
+  /** `failed`: in a list from several, why a service gave nothing (D190). */
   | { phase: "done"; result: SubdlResult; failed: string[] }
   | { phase: "error"; message: string };
 
@@ -133,7 +135,7 @@ export type OnlineRequest = { kind: "file"; path: string; seq: number } | { kind
 
 /** The search shown, for Refresh and Retry: for a listed file, a listed season (its episodes) or neither. */
 interface LastSearch {
-  /** The service it went to (D187), or both (D190). */
+  /** The service it went to (D187), or "All" (D190, D196). */
   source: SearchView;
   query: SubdlQuery;
   path: string | null;
@@ -189,9 +191,9 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
   { id: "nohi", label: "Without HI" },
 ];
 
-/** The services the tab can search, as a list (D194: too many for segments); "Both" when the setting allows it (D190). */
+/** The services the tab can search, as a list (D194: too many for segments); "All" when the setting allows it (D190, D196). */
 const SOURCES: readonly OnlineSource[] = ONLINE_SOURCES;
-const VIEWS: SearchView[] = [...SOURCES, "both"];
+const VIEWS: SearchView[] = [...SOURCES, "all"];
 
 /** What a service's key hint says, with where its free key comes from. */
 const KEY_HINTS: Record<OnlineSource, string> = {
@@ -236,8 +238,8 @@ export function OnlineSubtitlesTab({
   // The service searched, kept across starts (D187).
   const online = useOnlineSubtitlesSetting();
   const combined = online.value?.combined ?? false;
-  const source: SearchView = combined && online.value?.both ? "both" : (online.value?.source ?? "subdl");
-  const service = viewName(source);
+  const source: SearchView = combined && online.value?.both ? "all" : (online.value?.source ?? "subdl");
+  const service = viewName(source, ONLINE_SOURCES);
   const subdlKey = useSubdlKey(active);
   const openSubtitlesKey = useOpenSubtitlesKey(active);
   const subSourceKey = useSubSourceKey(active);
@@ -253,7 +255,27 @@ export function OnlineSubtitlesTab({
   const hasKeyOf = (of: OnlineSource) => keyStates[of] !== null && keyStates[of] !== "none";
   /** The first service searched that lacks its key, for the hint with the way to its settings. */
   // Written out, not with `Array.find`: that made the React Compiler drop the tab's callbacks (D190).
-  const searched = viewSources(source);
+  const chosenAll = online.value?.allSources;
+  const subdlState = keyStates.subdl;
+  const openSubtitlesState = keyStates.openSubtitles;
+  const subSourceState = keyStates.subSource;
+  const jimakuState = keyStates.jimaku;
+  /** What "All" searches (D196): the services chosen in Settings, else those with a key. Kept in
+   * `useMemo` from plain values: a fresh array read after other hooks stops the React Compiler. */
+  const all = useMemo(
+    () =>
+      allSourcesOf(chosenAll ?? [], {
+        subdl: subdlState,
+        openSubtitles: openSubtitlesState,
+        subSource: subSourceState,
+        jimaku: jimakuState,
+      }),
+    [chosenAll, subdlState, openSubtitlesState, subSourceState, jimakuState],
+  );
+  const searched = viewSources(source, all);
+  /** Whether the search counts on SubDL's or OpenSubtitles' quota (D190). */
+  const searchesSubdl = searched.includes("subdl");
+  const searchesOpenSubtitles = searched.includes("openSubtitles");
   const missingKey: OnlineSource | null =
     searched.includes("subdl") && keyStates.subdl === "none"
       ? "subdl"
@@ -264,7 +286,7 @@ export function OnlineSubtitlesTab({
           : searched.includes("jimaku") && keyStates.jimaku === "none"
             ? "jimaku"
             : null;
-  const hasKey = viewSources(source).some(hasKeyOf);
+  const hasKey = viewSources(source, all).some(hasKeyOf);
   const hasSubdlKey = hasKeyOf("subdl");
   const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
   /** False until the list was read once (or could not be): until then it says "Loading". */
@@ -300,11 +322,11 @@ export function OnlineSubtitlesTab({
   /** The last "Search subtitles online" taken. */
   const handled = useRef<number | null>(null);
   // While the status is read, a search is tried: without a key the backend says so.
-  const canSearch = viewSources(source).some(keyed);
-  /** The services a search for both goes to now: those with a key (`run` keeps no state). */
+  const canSearch = viewSources(source, all).some(keyed);
+  /** The services a search for "All" goes to now: those of it with a key (`run` keeps no state). */
   const keyedSources = useRef<OnlineSource[]>([]);
   useEffect(() => {
-    keyedSources.current = SOURCES.filter(keyed);
+    keyedSources.current = viewSources("all", all).filter(keyed);
   });
   /** The account's daily quotas (D72); `null` until read or when SubDL does not give them. */
   const [account, setAccount] = useState<SubdlAccount | null>(null);
@@ -332,16 +354,16 @@ export function OnlineSubtitlesTab({
       })
       .finally(() => setOpenSubtitlesQuotaRead(true));
   }, []);
-  /** After a download: the quota of the service shown, of both in a list from both (D190); SubSource and Jimaku count none. */
+  /** After a download: the quotas of the services searched (D190); SubSource and Jimaku count none. */
   const refreshAccount =
-    source === "both"
+    searchesSubdl && searchesOpenSubtitles
       ? () => {
           refreshSubdlAccount();
           refreshOpenSubtitlesQuota();
         }
-      : source === "openSubtitles"
+      : searchesOpenSubtitles
         ? refreshOpenSubtitlesQuota
-        : source === "subdl"
+        : searchesSubdl
           ? refreshSubdlAccount
           : () => {};
 
@@ -359,8 +381,16 @@ export function OnlineSubtitlesTab({
     setSearch({ phase: "loading" });
     setSelectedUrl(null);
     setLast({ source, query, path, season });
-    // Both: the services with a key, at once; one that fails leaves the other's results (D190).
-    const sources = source === "both" ? keyedSources.current : [source];
+    // All: its services with a key, at once; one that fails leaves the others' results (D190).
+    // Jimaku has Japanese only: without it among the languages it is left out, unless alone (D196).
+    const keyedAll = keyedSources.current;
+    const withoutJimaku = keyedAll.filter((s) => s !== "jimaku");
+    const sources =
+      source !== "all"
+        ? [source]
+        : wantsJapanese(query.languages) || withoutJimaku.length === 0
+          ? keyedAll
+          : withoutJimaku;
     const { results, failed } = await searchAll(sources, query, path, season, refresh);
     // The backend counted a SubDL search on the quota it last read (D85).
     const subdl = results.find((r) => r.source === "subdl");
@@ -477,9 +507,9 @@ export function OnlineSubtitlesTab({
   /** Switches the service; the search shown goes to the new one at once, when it has a key. */
   const chooseSource = async (next: SearchView) => {
     if (next === source) return;
-    const saved = await online.change(next === "both" ? { both: true } : { source: next, both: false });
+    const saved = await online.change(next === "all" ? { both: true } : { source: next, both: false });
     if (!saved) return;
-    if (last !== null && viewSources(next).some(keyed)) void run({ ...last, source: next }, false);
+    if (last !== null && viewSources(next, all).some(keyed)) void run({ ...last, source: next }, false);
     else {
       counter.current++;
       setSearch({ phase: "idle" });
@@ -541,7 +571,7 @@ export function OnlineSubtitlesTab({
     [result, searchedFile, seasonShown],
   );
   const fileOf = (subtitle: SubdlSubtitle) => targetFile(subtitle, searchedFile, seasonShown, byPath);
-  // In a list from both, each result needs the key of its own service (D190).
+  // In a list from several, each result needs the key of its own service (D190).
   const blockedOf = (subtitle: SubdlSubtitle) =>
     actionsBlocked(
       fileOf(subtitle),
@@ -780,7 +810,7 @@ export function OnlineSubtitlesTab({
             >
               {(combined ? VIEWS : SOURCES).map((option) => (
                 <option key={option} value={option}>
-                  {option === "both" ? "Both" : sourceName(option)}
+                  {option === "all" ? "All" : sourceName(option)}
                 </option>
               ))}
             </select>
@@ -896,8 +926,8 @@ export function OnlineSubtitlesTab({
                 {selectedFile ? "From the rules for this file" : "From the rules for these episodes"}
               </span>
             )}
-            {account && (source === "subdl" || source === "both") && <QuotaLine account={account} />}
-            {(source === "openSubtitles" || source === "both") && hasOpenSubtitlesKey && openSubtitlesQuotaRead && (
+            {account && searchesSubdl && <QuotaLine account={account} />}
+            {searchesOpenSubtitles && hasOpenSubtitlesKey && openSubtitlesQuotaRead && (
               <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} error={openSubtitlesQuotaError} />
             )}
           </div>
@@ -916,7 +946,7 @@ export function OnlineSubtitlesTab({
               <span className="font-semibold">{sourceName(missingKey)} needs an API key</span>
               <span className="text-muted-foreground">
                 {KEY_HINTS[missingKey]}
-                {source === "both" && hasKey && " Until then only the other service is searched."}
+                {source === "all" && hasKey && " Until then only the others are searched."}
               </span>
             </span>
             <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => onOpenSettings(missingKey)}>
@@ -970,7 +1000,7 @@ export function OnlineSubtitlesTab({
             {result && counts && last && (
               <ResultsHeader
                 result={result}
-                service={viewName(last.source)}
+                service={viewName(last.source, all)}
                 counts={counts}
                 filter={filter}
                 fitLabel={seasonShown ? "Fits an episode" : searchedFile !== null ? "Fits your file" : null}
@@ -981,7 +1011,7 @@ export function OnlineSubtitlesTab({
             )}
             {result && result.count === 0 && (
               <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-                {last ? viewName(last.source) : service} has no subtitles for this search. Try other languages, or the title without year.
+                {last ? viewName(last.source, all) : service} has no subtitles for this search. Try other languages, or the title without year.
               </p>
             )}
             {batch !== null && (
@@ -1058,8 +1088,8 @@ export function OnlineSubtitlesTab({
           group={bestFor.group}
           files={byPath}
           downloads={
-            // A list from both counts on two quotas: the dialog checks none (D190); SubSource and Jimaku have none.
-            source === "both" || source === "subSource" || source === "jimaku"
+            // A list from several counts on several quotas: the dialog checks none (D190); SubSource and Jimaku have none.
+            source === "all" || source === "subSource" || source === "jimaku"
               ? null
               : source === "openSubtitles"
                 ? openSubtitlesDownloads(openSubtitlesQuota)
@@ -1145,7 +1175,7 @@ function ResultsHeader({
   onOpenTitle,
 }: {
   result: SubdlResult;
-  /** Who answered: one service or both (D190). */
+  /** Who answered: one service or several (D190, D196). */
   service: string;
   counts: Record<ResultFilter, number>;
   filter: ResultFilter;

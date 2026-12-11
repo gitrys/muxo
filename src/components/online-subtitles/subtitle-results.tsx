@@ -5,7 +5,7 @@ import { CodeBadge } from "@/components/original-language-picker";
 import { Button } from "@/components/ui/button";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
 import { blockedProps } from "@/lib/blocked";
-import { coverText, episodeLabel, hintSourceText, sourceName, type ResultColumns } from "@/lib/subdl";
+import { coverText, episodeLabel, hintSourceText, namesOf, sourceName, type ResultColumns } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
 
 /**
@@ -351,8 +351,10 @@ export function SubtitleResults({
   groupAction?: { blockedOf: (group: SubdlGroup) => string | null; onRun: (group: SubdlGroup) => void } | null;
 }) {
   const template = gridTemplate(columns);
-  // One service, or both in one list (D190).
-  const service = columns.source ? "SubDL and OpenSubtitles" : sourceName(groups[0]?.subtitles[0]?.source ?? "subdl");
+  // One service, or several in one list (D190, D196).
+  const service = columns.source
+    ? namesOf(groups.flatMap((g) => g.subtitles.map((s) => s.source)))
+    : sourceName(groups[0]?.subtitles[0]?.source ?? "subdl");
   return (
     <div role="table" aria-label={`${service} results`}>
       <div role="row" className={HEAD} style={{ gridTemplateColumns: template }}>

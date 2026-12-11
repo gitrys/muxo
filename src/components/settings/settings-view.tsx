@@ -26,6 +26,7 @@ import { LanguageMappingEditor } from "./language-mapping-editor";
 import { LoggingSettings } from "./logging-settings";
 import { PowerSettings } from "./power-settings";
 import { ProfilesEditor } from "./profiles-editor";
+import { OnlineSubtitlesSettings } from "./online-subtitles-settings";
 import { OpenSubtitlesSettings } from "./opensubtitles-settings";
 import { JimakuSettings } from "./jimaku-settings";
 import { SubSourceSettings } from "./subsource-settings";
@@ -47,6 +48,7 @@ type OtherPage =
   | "audio-sync"
   | "file-names"
   | "tmdb"
+  | "online-subtitles"
   | "subdl"
   | "opensubtitles"
   | "subsource"
@@ -94,6 +96,12 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "TMDB",
     description:
       "The Movie Database gives the original language of films and series, for the proposals. It needs your own free API key.",
+  },
+  {
+    id: "online-subtitles",
+    group: "Services",
+    title: "Online subtitles",
+    description: "Whether the Online subtitles tab offers “All”, one list from several services, and which services it searches.",
   },
   {
     id: "subdl",
@@ -376,6 +384,8 @@ function OtherPageContent({
       return <FileNamesSettings />;
     case "tmdb":
       return <TmdbSettings tmdb={tmdb} />;
+    case "online-subtitles":
+      return <OnlineSubtitlesSettings />;
     case "subdl":
       return <SubdlSettings />;
     case "opensubtitles":

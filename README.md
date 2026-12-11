@@ -58,7 +58,7 @@ Linux: build from source (see below). Pretty much untested so far, see the statu
   to sleep, and put a server to sleep over SSH (with keep-on times, for example for a backup).
 - **External subtitles:** add SRT, ASS, VTT and VobSub (.idx + .sub) files to a remux, from disk,
   from archives, per season, or found online via SubDL, OpenSubtitles, SubSource and Jimaku (one
-  at a time, or SubDL and OpenSubtitles in one list), also for a whole season at once.
+  at a time, or the ones you choose in one list), also for a whole season at once.
 - **Subtitles tab:** an editor for single subtitles with an mpv preview, removing hearing-impaired
   text (also for subtitle files without a video), and timing sync with LAPSE, alass, ffsubsync or
   autosubsync. Two subtitle tracks of a file can be compared cue by cue.
