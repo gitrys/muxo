@@ -129,21 +129,46 @@ function failedJobEntries(jobs: Job_Serialize[], files: LibraryFile_Serialize[])
     seen.add(subject);
     if (job.state !== "failed" && job.state !== "interrupted") continue;
     if (STOPPED_BY_VIEW.includes(job.kind)) continue;
-    const interrupted = job.state === "interrupted";
-    const error = interrupted ? "Muxo closed while it ran." : (job.error ?? job.message ?? "No reason given.");
-    const name = job.subject !== null && /[\\/]/.test(job.subject) ? nameOf(job.subject, files) : null;
-    entries.push({
-      key: `job-${job.id}-${job.state}-${job.attempts}`,
-      tag: interrupted ? "Interrupted" : "Job failed",
-      tone: "failed",
-      title: job.title,
-      detail: name !== null && !job.title.includes(name) ? `${name}: ${error}` : error,
-      atMs: job.updatedAt,
-      progress: null,
-      actions: [{ kind: "retry", job: job.id }, ...(interrupted ? [] : [{ kind: "copy" as const, text: error }])],
-    });
+    entries.push(failedEntry(job, files));
   }
   return entries;
+}
+
+/** The "Needs you" card of a failed or interrupted job, with Retry. */
+function failedEntry(job: Job_Serialize, files: LibraryFile_Serialize[]): CenterEntry {
+  const interrupted = job.state === "interrupted";
+  const error = interrupted ? "Muxo closed while it ran." : (job.error ?? job.message ?? "No reason given.");
+  const name = job.subject !== null && /[\\/]/.test(job.subject) ? nameOf(job.subject, files) : null;
+  return {
+    key: `job-${job.id}-${job.state}-${job.attempts}`,
+    tag: interrupted ? "Interrupted" : "Job failed",
+    tone: "failed",
+    title: job.title,
+    detail: name !== null && !job.title.includes(name) ? `${name}: ${error}` : error,
+    atMs: job.updatedAt,
+    progress: null,
+    actions: [{ kind: "retry", job: job.id }, ...(interrupted ? [] : [{ kind: "copy" as const, text: error }])],
+  };
+}
+
+/** Ids of the jobs that still run or wait. */
+export function activeJobIds(jobs: Job_Serialize[]): Set<number> {
+  return new Set(jobs.filter(isActive).map((job) => job.id));
+}
+
+/**
+ * Jobs that were active (`before`) and have now failed: each also gets a toast (D193 addendum),
+ * so a failure is noticed while the center stays closed. Only jobs seen running in this window,
+ * so a start does not repeat old failures; analysis and TMDB lookups have their own notices.
+ */
+export function newFailures(
+  before: ReadonlySet<number>,
+  jobs: Job_Serialize[],
+  files: LibraryFile_Serialize[],
+): CenterEntry[] {
+  return jobs
+    .filter((job) => before.has(job.id) && job.state === "failed" && !STOPPED_BY_VIEW.includes(job.kind))
+    .map((job) => failedEntry(job, files));
 }
 
 /** An analysis or TMDB lookup that stopped with work left, with Retry (D29, D38). */

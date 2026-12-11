@@ -10,9 +10,11 @@ import {
 } from "@/bindings";
 import {
   type CenterState,
+  activeJobIds,
   centerCounts,
   finishedTodayEntries,
   needsYouEntries,
+  newFailures,
   runningEntries,
   startOfDay,
   systemStrip,
@@ -257,5 +259,29 @@ describe("centerCounts", () => {
   it("counts failed ones among those that need the user", () => {
     const needs = needsYouEntries(state({ jobs: [job(1, { state: "failed" })], quota: quota(0, 20) }));
     expect(centerCounts([], needs, [])).toEqual({ active: 0, needsYou: 2, failed: 1, doneToday: 0 });
+  });
+});
+
+// Failures also get a toast (D193 addendum); successes stay in the center only.
+describe("newFailures", () => {
+  it("gives a job that ran in this window and then failed, with Retry", () => {
+    const before = activeJobIds([job(1, { state: "running" }), job(2, { state: "succeeded" })]);
+    const failures = newFailures(before, [job(1, { state: "failed", error: "Disk full." })], []);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.detail).toBe("Disk full.");
+    expect(failures[0]?.actions[0]).toEqual({ kind: "retry", job: 1 });
+  });
+
+  it("gives nothing for a success, an old failure or a stopped analysis", () => {
+    const before = activeJobIds([
+      job(1, { state: "running" }),
+      job(3, { state: "running", kind: JOB_KINDS.analysis }),
+    ]);
+    const jobs = [
+      job(1, { state: "succeeded" }),
+      job(2, { state: "failed" }),
+      job(3, { state: "failed", kind: JOB_KINDS.analysis }),
+    ];
+    expect(newFailures(before, jobs, [])).toEqual([]);
   });
 });

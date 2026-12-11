@@ -43,6 +43,7 @@ import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-d
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { openReleasePage, useAppUpdateAtStart } from "@/hooks/use-app-update";
 import { useActivityCenter } from "@/hooks/use-activity-center";
+import { useJobFailed } from "@/hooks/use-job-failed";
 import { useNotice } from "@/hooks/use-notice";
 import { usePower } from "@/hooks/use-power";
 import { useRecheckAfterInstall } from "@/hooks/use-recheck-after-install";
@@ -84,7 +85,7 @@ import { useMouseHistory } from "@/hooks/use-mouse-history";
 import { useNoBrowserMenu } from "@/hooks/use-no-browser-menu";
 import { RULE_PAGES } from "@/lib/rule-draft";
 import { newUnnamedText } from "@/lib/seen-values";
-import { footerView } from "@/lib/activity";
+import { analysisStoppedNotice, footerView, tmdbStoppedNotice } from "@/lib/activity";
 import {
   type CenterAction,
   type CenterEntry,
@@ -537,6 +538,12 @@ export default function App() {
         }
       : null,
   );
+  // Failures also as a toast, besides their card in the center (D193 addendum); successes not.
+  const { retryJob: sendRetry } = jobs;
+  const retryJob = useCallback((id: number) => void sendRetry(id), [sendRetry]);
+  useJobFailed(jobs.jobs, files, retryJob);
+  useNotice(analysisStoppedNotice(work.view, retryJob));
+  useNotice(tmdbStoppedNotice(work.view, retryJob));
   // The card "Show tools" opens the Tools view at (D80).
   const firstMissing = tools.status?.packages.find((pkg) => !pkg.ready && !pkg.optional)?.package ?? null;
   const missingTools = tools.missing.map((pkg) => `${pkg.name} (${pkg.programs.join(", ")})`).join("; ");
