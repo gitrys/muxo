@@ -524,7 +524,7 @@ function FileContent({
   // The track whose cues are shown (D97), if any.
   const [cuesOf, setCuesOf] = useState<{ path: string; trackId: number } | null>(null);
   // The track whose cues are compared with another (D159), if any.
-  const [compareOf, setCompareOf] = useState<{ path: string; trackId: number } | null>(null);
+  const [compareOf, setCompareOf] = useState<{ path: string; trackId: number; other?: number } | null>(null);
   switch (file.status.status) {
     case "missing":
       return (
@@ -595,7 +595,7 @@ function FileContent({
             onSync={onSync}
             onOpenWorkingFolder={onOpenWorkingFolder}
             onViewCues={(trackId) => setCuesOf({ path: file.path, trackId })}
-            onCompareCues={(trackId) => setCompareOf({ path: file.path, trackId })}
+            onCompareCues={(trackId, other) => setCompareOf({ path: file.path, trackId, other })}
             onLink={onLink}
             locked={locked}
             removedCollapsed={removedCollapsed}
@@ -621,11 +621,12 @@ function FileContent({
           )}
           {compareFirst && comparable.length > 1 && (
             <CompareCuesDialog
-              key={`${file.path}:${compareFirst.id}`}
+              key={`${file.path}:${compareFirst.id}:${compareOf?.other ?? ""}`}
               path={file.path}
               fileName={file.name}
               tracks={comparable}
               first={compareFirst}
+              second={compareOf?.other}
               onClose={() => setCompareOf(null)}
             />
           )}

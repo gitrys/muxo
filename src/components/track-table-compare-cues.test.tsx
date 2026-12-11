@@ -138,3 +138,38 @@ describe("TrackTable: “Compare cues…” (D159)", () => {
     expect(items.indexOf("Compare cues…")).toBe(items.indexOf("View cues…") + 1);
   });
 });
+
+describe("TrackTable: two tracks picked with Ctrl+click (D216)", () => {
+  const rowOf = (id: number) => {
+    const row = document.querySelector<HTMLElement>(`[data-track-row="${id}"]`);
+    if (row === null) throw new Error(`No row for track ${id}`);
+    return row;
+  };
+
+  it("compares the two picked tracks with each other, from the right-click menu", async () => {
+    const { onCompareCues, user } = renderTable([full, second, image]);
+    await user.keyboard("{Control>}");
+    await user.click(rowOf(14));
+    await user.click(rowOf(15));
+    await user.keyboard("{/Control}");
+    expect(rowOf(14).getAttribute("aria-selected")).toBe("true");
+    fireEvent.contextMenu(rowOf(15));
+    await user.click(screen.getByRole("menuitem", { name: "Compare cues…" }));
+    expect(onCompareCues).toHaveBeenCalledWith(15, 14);
+  });
+
+  it("is blocked when the other picked track has no readable cues, and a second Ctrl+click takes a pick back", async () => {
+    const { user } = renderTable([full, second, image]);
+    await user.keyboard("{Control>}");
+    await user.click(rowOf(14));
+    await user.click(rowOf(16));
+    await user.keyboard("{/Control}");
+    fireEvent.contextMenu(rowOf(14));
+    expect(screen.getByRole("menuitem", { name: /^Compare cues…: Track 16/ }).getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Control>}");
+    await user.click(rowOf(16));
+    await user.keyboard("{/Control}");
+    expect(rowOf(16).getAttribute("aria-selected")).toBe("false");
+  });
+});

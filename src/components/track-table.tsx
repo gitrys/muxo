@@ -54,7 +54,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/compon
 import { ContextMenuArea, DropdownMenuEntries, type MenuEntry } from "@/components/ui/menu-entries";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { splitForMiddleTruncation } from "@/lib/folder-sidebar";
-import { compareBlocked as compareBlockedFor, compareTracks } from "@/lib/cue-compare";
+import { compareBlocked as compareBlockedFor, compareTracks, type CompareTrack } from "@/lib/cue-compare";
+import { ROW_SELECTED } from "@/lib/selection-styles";
 import { LINKED_FRAME, markLinked, revealedStart, type TrackReveal } from "@/lib/linked";
 import { sourceTarget } from "@/lib/reason-source";
 import { changeRows, kindPillShown, SUBTITLE_KIND, type ChangeRow } from "@/lib/track-changes";
@@ -132,8 +133,11 @@ type TrackTableProps = {
   onOpenWorkingFolder?: () => void;
   /** Shows the cues of a subtitle track in a dialog (D97). */
   onViewCues?: (trackId: number) => void;
-  /** Compares the cues of a subtitle track with another of the file in a dialog (D159). */
-  onCompareCues?: (trackId: number) => void;
+  /**
+   * Compares the cues of a subtitle track with another of the file in a dialog (D159): with
+   * `other` when the user picked both with Ctrl+click (D216), else with Muxo's guess.
+   */
+  onCompareCues?: (trackId: number, other?: number) => void;
   /** What undo and redo would change, across all files (D63); without it no buttons. */
   history?: HistoryState_Serialize;
   onHistory?: (action: HistoryAction) => void;
@@ -219,6 +223,15 @@ export function TrackTable({
   const removedGroupId = useId();
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const comparable = compareTracks(tracks, proposal.tracks, subtitleChecks, trackLabel);
+  // Subtitle tracks picked with Ctrl+click (D216): two of them are compared with each other.
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  const pick = (id: number) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const partnerOf = (id: number) => (picked.size === 2 && picked.has(id) ? [...picked].find((other) => other !== id) : undefined);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
 
@@ -277,12 +290,21 @@ export function TrackTable({
         onSync={onSync && (() => onSync(p.id))}
         onOpenWorkingFolder={onOpenWorkingFolder}
         onViewCues={onViewCues && (() => onViewCues(p.id))}
-        onCompareCues={onCompareCues && (() => onCompareCues(p.id))}
-        compareBlocked={compareBlockedFor(
-          p.id,
-          subtitleChecks.find((c) => c.track === p.id)?.cuesBlocked ?? null,
+        onCompareCues={
+          onCompareCues &&
+          (() => {
+            const other = partnerOf(p.id);
+            if (other === undefined) onCompareCues(p.id);
+            else onCompareCues(p.id, other);
+          })
+        }
+        compareBlocked={pairBlocked(
+          partnerOf(p.id),
           comparable,
+          compareBlockedFor(p.id, subtitleChecks.find((c) => c.track === p.id)?.cuesBlocked ?? null, comparable),
         )}
+        picked={picked.has(p.id)}
+        onPick={track.kind === "subtitles" && onCompareCues ? () => pick(p.id) : undefined}
         onToggle={() => toggle(p.id)}
         onChange={(change) => onChange(p.id, change)}
         onRevert={() => onRevert(p.id)}
@@ -702,6 +724,15 @@ function restoreItem(restore: RestoreEntry): MenuEntry {
   };
 }
 
+/**
+ * Why "Compare cues…" cannot compare two picked tracks (D216): the other one has no readable cues.
+ * Without a picked partner, the reason of the row itself.
+ */
+function pairBlocked(partner: number | undefined, comparable: readonly CompareTrack[], own: string | null): string | null {
+  if (partner === undefined || own !== null) return own;
+  return comparable.some((t) => t.id === partner) ? null : `Track ${partner} has no cues Muxo can read.`;
+}
+
 /** "View cues…" of a subtitle track (D97), blocked with the backend's reason. */
 type CuesEntry = {
   blocked: string | null;
@@ -815,6 +846,10 @@ type TrackRowProps = {
   /** Compares its cues with another subtitle track (D159), blocked with this reason. */
   onCompareCues?: () => void;
   compareBlocked?: string | null;
+  /** Picked with Ctrl+click for "Compare cues…" (D216). */
+  picked?: boolean;
+  /** Ctrl+click on the row picks it or takes it out; only subtitle tracks. */
+  onPick?: () => void;
   /** The profile that applies, to name a link to it. */
   profileName: string | null;
   onOpenSource?: (source: ReasonSource) => void;
@@ -848,6 +883,8 @@ function TrackRow({
   onViewCues,
   onCompareCues,
   compareBlocked = null,
+  picked = false,
+  onPick,
   profileName,
   onOpenSource,
   onLink,
@@ -890,9 +927,19 @@ function TrackRow({
           data-track-row={track.id}
           // Glides to its new place after a change (D99).
           data-motion={`track-${track.id}`}
+          // Ctrl+click (⌘ on a Mac) picks a subtitle track for "Compare cues…" (D216); not on its
+          // buttons and fields.
+          onClick={(e) => {
+            if (!onPick || !(e.ctrlKey || e.metaKey)) return;
+            if (e.target instanceof Element && e.target.closest("button, input, select, a, [role='menuitem']") !== null) return;
+            onPick();
+          }}
+          onMouseDown={(e) => onPick && (e.ctrlKey || e.metaKey) && e.preventDefault()}
+          aria-selected={onPick ? picked : undefined}
           className={cn(
             // One height for every row (issue #1): no cell takes more than two lines.
-            "group grid h-12 items-center border-b px-4 py-1.5 text-sm hover:bg-accent/50",
+            "group grid h-12 items-center border-b px-4 py-1.5 text-sm",
+            picked ? ROW_SELECTED : "hover:bg-accent/50",
             LINKED_FRAME,
             "data-[linked]:ring-inset",
             COLUMN_GAP,
