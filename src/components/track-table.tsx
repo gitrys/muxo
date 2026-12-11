@@ -61,6 +61,7 @@ import { carries, FLAG_KEYS, FLAGS } from "@/lib/track-flags";
 import { formatFrameRate } from "@/lib/frame-rate";
 import type { HistoryAction } from "@/lib/history";
 import { FOCUS_RING } from "@/lib/focus";
+import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 
 // position, action, ID, type (with codec and channels or cues below, issue #1), language (with
@@ -608,15 +609,18 @@ function PlayButton({
       </Button>
     );
   }
+  // Blocked with its reason in the tooltip (style guide §7, G5), not `disabled`.
+  const off = blockedProps(why, label, "Play the file with this subtitle in mpv", "ghost");
   return (
     <Button
       size="icon-sm"
       variant="ghost"
-      className="h-6 w-6 text-muted-foreground hover:text-foreground"
-      aria-label={why === null ? label : `${label}: ${why}`}
-      title={why ?? "Play the file with this subtitle in mpv"}
-      disabled={why !== null}
-      onClick={onPlay}
+      {...off}
+      aria-label={off["aria-label"] ?? label}
+      className={cn("h-6 w-6 text-muted-foreground hover:text-foreground", off.className)}
+      onClick={() => {
+        if (why === null) onPlay();
+      }}
     >
       <Play className="size-3.5" aria-hidden />
     </Button>
@@ -1134,17 +1138,22 @@ function AddedMark({
   blocked: string | null;
 }) {
   const label = `Remove the added subtitle ${source.fileName}`;
+  const off = blockedProps(blocked, label, "Remove this added subtitle (the file on disk stays)", "ghost");
   return (
     <span className="flex items-center gap-1">
       {onRemove ? (
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 w-8 shrink-0 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          aria-label={blocked === null ? label : `${label}: ${blocked}`}
-          title={blocked ?? "Remove this added subtitle (the file on disk stays)"}
-          disabled={blocked !== null}
-          onClick={onRemove}
+          {...off}
+          aria-label={off["aria-label"] ?? label}
+          className={cn(
+            "h-6 w-8 shrink-0 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive",
+            off.className,
+          )}
+          onClick={() => {
+            if (blocked === null) onRemove();
+          }}
         >
           <Trash2 className="size-3.5" aria-hidden />
         </Button>

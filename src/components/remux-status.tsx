@@ -40,6 +40,7 @@ import {
 } from "@/lib/power";
 import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
 import { keepOnLabel } from "@/lib/servers";
+import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 
 const BAR_FILL: Record<FooterTone, string> = {
@@ -682,18 +683,19 @@ export function QuickEditButton({
   if (!asking) {
     // Blocked by the proposal: looks off, keeps the pointer for the tooltip and the focus.
     const blocked = why !== null && !disabled;
+    const off = blockedProps(
+      blocked ? why : null,
+      label,
+      "Write the names, languages and flags into the original file (mkvpropedit)",
+      "outline",
+    );
     return (
       <Button
         size="sm"
         variant="outline"
-        className={cn(
-          "shrink-0",
-          blocked && "cursor-default opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input/30",
-        )}
-        disabled={disabled || count === 0}
-        aria-disabled={blocked || undefined}
-        title={why ?? "Write the names, languages and flags into the original file (mkvpropedit)"}
-        aria-label={why === null ? label : `${label}: not possible. ${why}`}
+        {...off}
+        className={cn("shrink-0", off.className)}
+        disabled={!blocked && (disabled || count === 0)}
         onClick={() => {
           if (!blocked) setAsking(true);
         }}

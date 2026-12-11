@@ -44,6 +44,7 @@ import type { ReturnPoint, TrackReveal } from "@/lib/linked";
 import { HI_RULES } from "@/lib/navigation";
 import type { SettingsPage } from "@/components/settings/settings-view";
 import type { TrackLink } from "@/components/track-table";
+import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
 
 /** Several files selected: what can be done with all of them. */
@@ -226,6 +227,19 @@ export function FileDetails({
     );
   }
   const locked = isLocked(work);
+  const commandOff = blockedProps(
+    file.status.status === "ready" ? null : "Waits for the analysis",
+    "Show mkvmerge command",
+    "Show the mkvmerge command Remux would run (nothing is run)",
+    "outline",
+  );
+  const reanalyseWhy =
+    file.status.status === "pending"
+      ? "The analysis waits already"
+      : locked
+        ? "Waits for or is in a remux, Quick-Edit or audio merge"
+        : null;
+  const reanalyseOff = blockedProps(reanalyseWhy, "Re-analyse", "Re-analyse", "outline");
   // The subtitle the question names; none once the file or the track is gone.
   const removingTrack =
     removing === null || removing.path !== file.path || file.status.status !== "ready"
@@ -332,25 +346,27 @@ export function FileDetails({
             <Button
               size="icon-sm"
               variant="outline"
-              className="shrink-0"
-              aria-label="Show mkvmerge command"
-              title="Show the mkvmerge command Remux would run (nothing is run)"
-              onClick={() => actions.showRemuxCommand(file.path)}
-              // The command needs the tracks; like Remux it waits for the analysis.
-              disabled={file.status.status !== "ready"}
+              // The command needs the tracks; like Remux it waits for the analysis (G5: and says so).
+              {...commandOff}
+              aria-label={commandOff["aria-label"] ?? "Show mkvmerge command"}
+              className={cn("shrink-0", commandOff.className)}
+              onClick={() => {
+                if (file.status.status === "ready") actions.showRemuxCommand(file.path);
+              }}
             >
               <SquareTerminal aria-hidden />
             </Button>
             <Button
               size="icon-sm"
               variant="outline"
-              className="shrink-0"
-              aria-label="Re-analyse"
-              title="Re-analyse"
-              onClick={() => actions.reanalyze(file.path)}
               // A pending file waits for its analysis already (a stopped one is retried in the job);
               // one in a remux is locked until the remux ends.
-              disabled={file.status.status === "pending" || locked}
+              {...reanalyseOff}
+              aria-label={reanalyseOff["aria-label"] ?? "Re-analyse"}
+              className={cn("shrink-0", reanalyseOff.className)}
+              onClick={() => {
+                if (reanalyseWhy === null) actions.reanalyze(file.path);
+              }}
             >
               <RefreshCw aria-hidden />
             </Button>

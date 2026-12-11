@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CircleAlert, Eraser, LoaderCircle, Settings } from "lucide-react";
 import { commands, type HiPreview_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useDelayed } from "@/hooks/use-delayed";
 import { removedSegments } from "@/lib/removed-segments";
@@ -148,9 +149,15 @@ export function HiPreviewDialog({
           </Button>
           <Button
             size="sm"
-            disabled={canRemove !== null || changes.length === 0}
-            title={canRemove ?? (changes.length === 0 ? "Nothing to remove" : "Queues this subtitle with Remove HI only")}
-            onClick={onRemove}
+            {...blockedProps(
+              canRemove ?? (changes.length === 0 ? "Nothing to remove" : null),
+              "Remove HI now",
+              "Queues this subtitle with Remove HI only",
+              "default",
+            )}
+            onClick={() => {
+              if (canRemove === null && changes.length > 0) onRemove();
+            }}
           >
             <Eraser aria-hidden />
             Remove HI now

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AudioWaveform, ChevronRight, CircleAlert, CircleCheck, LoaderCircle, Plus, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import { CHECKBOX, TriBox } from "@/components/tri-box";
 import { SELECT } from "@/components/sync-dialog";
 import { confidenceOf, fileName, shownStatus, type Pair, type PairFacts, type TrackUse } from "@/lib/audio-batch";
@@ -95,9 +96,16 @@ export function AudioBatchList({
           <Button
             size="sm"
             variant="ghost"
-            disabled={clearOff !== null || references === 0}
-            title={clearOff ?? "Removes the references from the list; the files stay as they are"}
-            onClick={() => onClear("reference")}
+            {...blockedProps(
+              clearOff,
+              "Clear references",
+              "Removes the references from the list; the files stay as they are",
+              "ghost",
+            )}
+            disabled={clearOff === null && references === 0}
+            onClick={() => {
+              if (clearOff === null) onClear("reference");
+            }}
           >
             <Trash2 aria-hidden />
             Clear references
@@ -105,9 +113,16 @@ export function AudioBatchList({
           <Button
             size="sm"
             variant="ghost"
-            disabled={clearOff !== null || others === 0}
-            title={clearOff ?? "Removes the other releases from the list; the files stay as they are"}
-            onClick={() => onClear("other")}
+            {...blockedProps(
+              clearOff,
+              "Clear other releases",
+              "Removes the other releases from the list; the files stay as they are",
+              "ghost",
+            )}
+            disabled={clearOff === null && others === 0}
+            onClick={() => {
+              if (clearOff === null) onClear("other");
+            }}
           >
             <Trash2 aria-hidden />
             Clear other releases
@@ -129,9 +144,15 @@ export function AudioBatchList({
           )}
           <Button
             size="sm"
-            disabled={measureAllOff !== null}
-            title={measureAllOff ?? "Measures every pair not measured yet, one after the other"}
-            onClick={onMeasureAll}
+            {...blockedProps(
+              measureAllOff,
+              "Measure all",
+              "Measures every pair not measured yet, one after the other",
+              "default",
+            )}
+            onClick={() => {
+              if (measureAllOff === null) onMeasureAll();
+            }}
           >
             <AudioWaveform aria-hidden />
             Measure all

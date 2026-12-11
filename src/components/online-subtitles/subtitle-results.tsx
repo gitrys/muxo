@@ -179,8 +179,25 @@ function SubtitleRow({
   const download = (mode: TakeMode) => (event: MouseEvent) => {
     // The buttons do their own thing; the row's click only selects.
     event.stopPropagation();
+    // A blocked button stays reachable to say why (G5) and does nothing.
+    if ((mode === "saveOnly" ? blocked.export : blocked.add) !== null) return;
     onDownload(subtitle, mode);
   };
+  const addLabel = pack === null ? "Add to file" : `Add to ${pack} episodes…`;
+  const exportOff = blockedProps(
+    blocked.export,
+    "Export…",
+    "Download and save the subtitle file where you choose",
+    "ghost",
+  );
+  const addOff = blockedProps(
+    blocked.add,
+    addLabel,
+    pack === null
+      ? "Download, save and add it as a subtitle track"
+      : `Download it once and choose which of its subtitles goes to which of the ${pack} episodes`,
+    "outline",
+  );
   return (
     <div
       role="row"
@@ -269,11 +286,10 @@ function SubtitleRow({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Export…"
-                title={blocked.export ?? "Download and save the subtitle file where you choose"}
-                disabled={blocked.export !== null}
+                {...exportOff}
+                aria-label={exportOff["aria-label"] ?? "Export…"}
                 onClick={download("saveOnly")}
-                className="text-muted-foreground"
+                className={cn("text-muted-foreground", exportOff.className)}
               >
                 <Download className="h-4 w-4" aria-hidden />
               </Button>
@@ -281,14 +297,8 @@ function SubtitleRow({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                aria-label={pack === null ? "Add to file" : `Add to ${pack} episodes…`}
-                title={
-                  blocked.add ??
-                  (pack === null
-                    ? "Download, save and add it as a subtitle track"
-                    : `Download it once and choose which of its subtitles goes to which of the ${pack} episodes`)
-                }
-                disabled={blocked.add !== null}
+                {...addOff}
+                aria-label={addOff["aria-label"] ?? addLabel}
                 onClick={download("addToFile")}
               >
                 <Plus className="h-4 w-4" aria-hidden />

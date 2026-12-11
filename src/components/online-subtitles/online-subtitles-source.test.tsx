@@ -17,6 +17,7 @@ vi.mock("@/bindings", async (importOriginal) => {
       jimakuStatus: vi.fn(),
       jimakuSearch: vi.fn(),
       jimakuOpenPage: vi.fn(),
+      jimakuDownload: vi.fn(),
       onlineSubtitlesSettings: vi.fn(),
       setOnlineSubtitlesSettings: vi.fn(),
       subdlFiles: vi.fn(),
@@ -316,12 +317,17 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.click(screen.getByRole("button", { name: "Search" }));
     await user.click(await screen.findByText("Frieren 01"));
 
-    const adds = await screen.findAllByRole<HTMLButtonElement>("button", { name: "Add to file" });
+    // Blocked with the reason in the tooltip and the name, still reachable (G5).
+    const adds = await screen.findAllByRole<HTMLButtonElement>("button", { name: /^Add to file: not possible\. Needs 7-Zip/ });
     for (const add of adds) {
-      expect(add.disabled).toBe(true);
+      expect(add.getAttribute("aria-disabled")).toBe("true");
       expect(add.title).toMatch(/Needs 7-Zip/);
     }
-    for (const exp of screen.getAllByRole<HTMLButtonElement>("button", { name: "Export…" })) expect(exp.disabled).toBe(true);
+    const exports = screen.getAllByRole<HTMLButtonElement>("button", { name: /^Export…: not possible\. Needs 7-Zip/ });
+    expect(exports.length).toBeGreaterThan(0);
+    for (const exp of exports) expect(exp.getAttribute("aria-disabled")).toBe("true");
+    await user.click(adds[0]);
+    expect(commands.jimakuDownload).not.toHaveBeenCalled();
 
     await user.click(await screen.findByRole("button", { name: "Show 7-Zip" }));
     expect(showSevenZip).toHaveBeenCalledTimes(1);
@@ -340,7 +346,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Frieren");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await user.click(await screen.findByText("Frieren 01"));
-    const exports = await screen.findAllByRole<HTMLButtonElement>("button", { name: "Export…" });
+    const exports = await screen.findAllByRole<HTMLButtonElement>("button", { name: /^Export…/ });
     // Not blocked for 7-Zip (without a searched file other reasons may still apply).
     for (const exp of exports) expect(exp.title).not.toMatch(/7-Zip/);
     expect(screen.queryByRole("button", { name: "Show 7-Zip" })).toBeNull();

@@ -184,7 +184,13 @@ function renderTab() {
   };
 }
 
-const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+/** A button by its name; a blocked one adds why to it ("Measure all: not possible. …", G5). */
+const button = (name: string | RegExp) =>
+  screen.getByRole<HTMLButtonElement>("button", {
+    name: typeof name === "string" ? (n) => n === name || n.startsWith(`${name}: not possible.`) : name,
+  });
+/** Off: disabled, or blocked with its reason and still reachable (G5). */
+const off = (el: HTMLButtonElement) => el.disabled || el.getAttribute("aria-disabled") === "true";
 const measureAll = () => button("Measure all");
 const row = (code: string) => {
   const found = screen.getByRole("checkbox", { name: `Add the track of ${code}` }).closest("tr");
@@ -207,7 +213,7 @@ async function season(n = 3, others = n) {
   await screen.findByText(`${n} episodes · ${n} references · 0 other releases`);
   tab.drop(Array.from({ length: others }, (_, i) => WEB(i + 1)));
   await screen.findByText(`${n} episodes · ${n} references · ${others} other releases`);
-  if (others > 0) await waitFor(() => expect(measureAll().disabled).toBe(false));
+  if (others > 0) await waitFor(() => expect(off(measureAll())).toBe(false));
   return tab;
 }
 
@@ -258,7 +264,7 @@ describe("AudioSyncTab: list of episodes and single view (D150)", () => {
     await userEvent.click(button("Clear other releases"));
     expect(await screen.findByText("5 episodes · 5 references · 0 other releases")).toBeTruthy();
     expect(row("S01E01").getByText("Missing")).toBeTruthy();
-    expect(button("Clear other releases").disabled).toBe(true);
+    expect(off(button("Clear other releases"))).toBe(true);
   });
 
   it("measures every pair in list order and shows waiting, progress, offset and confidence", async () => {
@@ -277,7 +283,7 @@ describe("AudioSyncTab: list of episodes and single view (D150)", () => {
     tab.setJobs([job(101, "running", { progress: 0.42 }), job(102, "queued"), job(103, "queued")]);
     expect(status("S01E01")).toBe("Measuring… 42 %");
     expect(status("S01E02")).toBe("Waiting…");
-    expect(measureAll().disabled).toBe(true);
+    expect(off(measureAll())).toBe(true);
     expect(measureAll().title).toBe("Every pair is measured or being measured.");
 
     tab.setJobs([aligned(101, 1250, 30), aligned(102, -480, 29), aligned(103, 900, 20)]);
@@ -317,7 +323,7 @@ describe("AudioSyncTab: list of episodes and single view (D150)", () => {
     await userEvent.click(button("Next episode"));
     expect(screen.getByText("3 of 3")).toBeTruthy();
     expect(field().value).toBe("900");
-    expect(button("Next episode").disabled).toBe(true);
+    expect(off(button("Next episode"))).toBe(true);
     await userEvent.click(button("Previous episode"));
     expect(field().value).toBe("-480");
 
@@ -413,7 +419,7 @@ describe("AudioSyncTab: ticks and “Add tracks to N files” (D151)", () => {
     expect([tick("S01E01").checked, tick("S01E02").checked, tick("S01E03").checked]).toEqual([true, true, false]);
     expect(tickAll().indeterminate).toBe(true);
     expect(screen.getByText("2 ticked · 2 ready")).toBeTruthy();
-    expect(button("Add tracks to 2 files").disabled).toBe(false);
+    expect(off(button("Add tracks to 2 files"))).toBe(false);
 
     await userEvent.click(tickAll());
     expect([tick("S01E01").checked, tick("S01E02").checked, tick("S01E03").checked]).toEqual([true, true, true]);
@@ -421,7 +427,7 @@ describe("AudioSyncTab: ticks and “Add tracks to N files” (D151)", () => {
     expect(tickAll().checked).toBe(true);
     await userEvent.click(tickAll());
     expect([tick("S01E01").checked, tick("S01E02").checked, tick("S01E03").checked]).toEqual([false, false, false]);
-    expect(button("Add tracks to 0 files").disabled).toBe(true);
+    expect(off(button("Add tracks to 0 files"))).toBe(true);
   });
 
   it("does not open the episode on a double-click on a box or a track choice", async () => {
@@ -440,7 +446,7 @@ describe("AudioSyncTab: ticks and “Add tracks to N files” (D151)", () => {
     );
     expect(screen.getByText("1 ticked · 0 ready")).toBeTruthy();
     const add = button("Add tracks to 0 files");
-    expect(add.disabled).toBe(true);
+    expect(off(add)).toBe(true);
     expect(add.title).toBe("Tick measured episodes; their tracks are added from here");
     expect(status("S01E01")).toBe("Not measured");
   });
@@ -495,7 +501,7 @@ describe("AudioSyncTab: ticks and “Add tracks to N files” (D151)", () => {
     tab.setJobs([...measuredJobs, job(201, "running", { progress: 0.5 }), job(202, "queued")]);
     expect(status("S01E01")).toBe("Adding the track…");
     expect(status("S01E02")).toBe("Waiting…");
-    expect(button("Clear references").disabled).toBe(true);
+    expect(off(button("Clear references"))).toBe(true);
 
     // "Stop" cancels the writing too.
     await userEvent.click(button("Stop"));
@@ -530,7 +536,7 @@ describe("AudioSyncTab: ticks and “Add tracks to N files” (D151)", () => {
     tab.drop([BD(1), mp4, BD(3)]);
     await screen.findByText("3 episodes · 3 references · 0 other releases");
     tab.drop([WEB(1), WEB(2), WEB(3)]);
-    await waitFor(() => expect(measureAll().disabled).toBe(false));
+    await waitFor(() => expect(off(measureAll())).toBe(false));
     await userEvent.click(measureAll());
     await waitFor(() => expect(commands.startAudioAlign).toHaveBeenCalledTimes(3));
     tab.setJobs([aligned(101, 0, 30), aligned(102, 0, 30), aligned(103, 0, 30)]);
@@ -771,7 +777,7 @@ describe("AudioSyncTab: the measurement beside the settings, sizes kept (D175)",
     const tab = renderTab();
     tab.drop([BD(1)]);
     expect(await screen.findByRole("combobox", { name: "Audio track of the reference" })).toBeTruthy();
-    expect(files().disabled).toBe(true);
+    expect(off(files())).toBe(true);
     expect(files().getAttribute("aria-expanded")).toBe("true");
   });
 

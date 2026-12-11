@@ -41,14 +41,17 @@ export function OriginalLanguageChip({
   return (
     <button
       type="button"
-      onClick={onOpen}
-      disabled={locked}
+      // Locked, it stays reachable so its tooltip says why (style guide §7, G5).
+      onClick={() => {
+        if (!locked) onOpen();
+      }}
+      aria-disabled={locked || undefined}
       title={
         locked
           ? "Original language: locked while a remux, Quick-Edit or audio merge waits or runs. Change it after that."
           : "Original language (from TMDB or set by you): decides which tracks are kept. Click to change."
       }
-      className={cn(LANGUAGE_CHIP, "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-card")}
+      className={cn(LANGUAGE_CHIP, "aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-card")}
     >
       Original language: <span className="font-semibold uppercase">{code ?? "—"}</span>
       <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden />

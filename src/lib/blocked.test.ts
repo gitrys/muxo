@@ -16,6 +16,10 @@ describe("blockedProps", () => {
     expect(blockedProps("Busy", "Restore original", undefined, "outline").className).toContain("hover:bg-background");
   });
 
+  it("keeps a ghost button plain when hovered while blocked (G5)", () => {
+    expect(blockedProps("mpv was not found", "Play", undefined, "ghost").className).toContain("hover:bg-transparent");
+  });
+
   it("is an ordinary button with its usual tooltip when nothing blocks it", () => {
     expect(blockedProps(null, "Search", "Search SubDL", "default")).toEqual({
       "aria-disabled": undefined,

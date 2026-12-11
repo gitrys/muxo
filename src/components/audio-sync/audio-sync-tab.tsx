@@ -42,6 +42,7 @@ import { OWN_MOUSE_HISTORY, overlayOpen } from "@/hooks/use-mouse-history";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { FIELD, SegmentedControl, SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import {
   formatOffset,
   keptIfEmpty,
@@ -1253,9 +1254,17 @@ export function AudioSyncTab({
         ) : (
           <Button
             size="sm"
-            disabled={addAllOff !== null}
-            title={addAllOff ?? "Adds the tracks of the ticked episodes, one after the other"}
-            onClick={() => (target === "replaceSource" ? setAskingAll(true) : void addAll())}
+            {...blockedProps(
+              addAllOff,
+              `Add tracks to ${ready} ${ready === 1 ? "file" : "files"}`,
+              "Adds the tracks of the ticked episodes, one after the other",
+              "default",
+            )}
+            onClick={() => {
+              if (addAllOff !== null) return;
+              if (target === "replaceSource") setAskingAll(true);
+              else void addAll();
+            }}
           >
             <Plus aria-hidden />
             Add tracks to {ready} {ready === 1 ? "file" : "files"}
@@ -1518,10 +1527,13 @@ export function AudioSyncTab({
                 <button
                   type="button"
                   aria-expanded={filesShown}
-                  disabled={filesMissing}
+                  // Kept open while a file is missing; it stays reachable to say so (G5).
+                  aria-disabled={filesMissing || undefined}
                   title={filesMissing ? "Open while a file is missing" : undefined}
-                  onClick={() => keepLook({ filesOpen: !look.filesOpen })}
-                  className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-2xs font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:hover:text-muted-foreground"
+                  onClick={() => {
+                    if (!filesMissing) keepLook({ filesOpen: !look.filesOpen });
+                  }}
+                  className="-mx-1 flex items-center gap-1.5 rounded-md px-1 text-2xs font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:text-muted-foreground"
                 >
                   {filesShown ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
                   Files

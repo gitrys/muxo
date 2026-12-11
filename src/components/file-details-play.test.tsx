@@ -106,15 +106,16 @@ const file = {
 
 const history = { undo: null, redo: null } as unknown as HistoryState_Serialize;
 
-function renderDetails() {
+function renderDetails(work?: Parameters<typeof FileDetails>[0]["work"]) {
   const play = vi.fn();
-  const actions = new Proxy({ play } as Partial<FileActions>, {
+  const reanalyze = vi.fn();
+  const actions = new Proxy({ play, reanalyze } as Partial<FileActions>, {
     get: (target, key: string) => target[key as keyof FileActions] ?? vi.fn(),
   }) as FileActions;
   render(
     <FileDetails
       file={file}
-      work={undefined}
+      work={work}
       tmdb={{} as Parameters<typeof FileDetails>[0]["tmdb"]}
       removedCollapsed={false}
       flagStyle="letters"
@@ -130,7 +131,7 @@ function renderDetails() {
       onRevealed={() => {}}
     />,
   );
-  return { play, user: userEvent.setup() };
+  return { play, reanalyze, user: userEvent.setup() };
 }
 
 describe("FileDetails: Play with a subtitle", () => {
@@ -140,5 +141,28 @@ describe("FileDetails: Play with a subtitle", () => {
     expect(play).toHaveBeenCalledWith("E:\\Film.mp4", 21, 6);
     await user.click(screen.getByRole("button", { name: "Play with subtitle track 12 (mpv)" }));
     expect(play).toHaveBeenLastCalledWith("E:\\Film.mp4", 12, 1);
+  });
+});
+
+describe("FileDetails: blocked buttons say why (G5)", () => {
+  it("keeps Re-analyse reachable while the file is in a remux and names the reason", async () => {
+    const { reanalyze, user } = renderDetails({ state: "running", inPlace: false, record: null } as unknown as Parameters<
+      typeof FileDetails
+    >[0]["work"]);
+    const button = screen.getByRole("button", {
+      name: "Re-analyse: not possible. Waits for or is in a remux, Quick-Edit or audio merge",
+    });
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    expect(reanalyze).not.toHaveBeenCalled();
+  });
+
+  it("is an ordinary button when nothing blocks it", async () => {
+    const { reanalyze, user } = renderDetails();
+    await user.click(screen.getByRole("button", { name: "Re-analyse" }));
+    expect(reanalyze).toHaveBeenCalledWith("E:\\Film.mp4");
   });
 });

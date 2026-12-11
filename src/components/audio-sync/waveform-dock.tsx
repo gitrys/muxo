@@ -12,6 +12,7 @@ import {
 import { KeyLines } from "@/components/settings/keyboard-settings";
 import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AUDIO_SYNC_LINES, offsetKeyOf } from "@/lib/shortcuts";
 import { earsLabel, formatOffset } from "@/lib/audio-sync";
@@ -783,6 +784,8 @@ export function WaveformDock({
   const durationMs = lanes?.reference.durationMs ?? 0;
   const ready = lanes !== null && view !== null;
   const off = !ready;
+  // Without a player it says why and stays reachable (G5); while it starts it is simply off.
+  const playOff = blockedProps(player.off, player.playing ? "Pause" : "Play", "Play or pause (Space)", "default");
 
   // Position over the whole width under the waves, then one row with what aligning needs all the
   // time: playing, hearing, the offset and Zoom (D176). The look of the waves sits behind “View”;
@@ -806,11 +809,13 @@ export function WaveformDock({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <Button
           size="sm"
-          className="w-32"
-          disabled={player.off !== null || player.starting || player.busy !== null}
-          title={player.off ?? "Play or pause (Space)"}
+          {...playOff}
+          className={cn("w-32", playOff.className)}
+          disabled={player.off === null && (player.starting || player.busy !== null)}
           aria-keyshortcuts="Space"
-          onClick={player.onPlay}
+          onClick={() => {
+            if (player.off === null) player.onPlay();
+          }}
         >
           {player.starting || player.busy !== null ? (
             <LoaderCircle className="animate-spin" aria-hidden />

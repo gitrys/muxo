@@ -6,12 +6,13 @@
  */
 
 /** The `Button` variants a blocked button is drawn in; each keeps its look when hovered. */
-export type BlockedVariant = "default" | "outline";
+export type BlockedVariant = "default" | "outline" | "ghost";
 
 const LOOK = "cursor-default opacity-50";
 const STILL_HOVER: Record<BlockedVariant, string> = {
   default: "hover:bg-primary",
   outline: "hover:bg-background hover:text-foreground dark:hover:bg-input/30",
+  ghost: "hover:bg-transparent hover:text-inherit dark:hover:bg-transparent",
 };
 
 export type BlockedProps = {

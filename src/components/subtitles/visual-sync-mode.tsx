@@ -9,6 +9,7 @@ import {
   type VisualLines_Serialize,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { messageOf, unwrap } from "@/lib/backend";
 import { playLabel, shiftText, srtTime } from "@/lib/manual-sync";
@@ -296,8 +297,13 @@ export function VisualSyncMode({
   };
 
   const disabled = blocked !== null || busy || cues === null || cues.length === 0;
-  const mpvDisabled = disabled || playBlocked !== null;
-  const mpvTitle = playBlocked ?? undefined;
+  // Without mpv the buttons stay reachable and say why (style guide §7, G5); while busy they are
+  // simply off.
+  const mpvOff = (label: string, idle: string | undefined, variant: "outline" | "ghost" = "outline") => {
+    const off = blockedProps(playBlocked, label, idle, variant);
+    return { ...off, disabled: playBlocked === null && disabled };
+  };
+  const mpvReady = !disabled && playBlocked === null;
 
   let resultMain = "Set scene A and scene B to see the result";
   let resultSub = "Put each line where it is spoken in mpv, then “Set A here” and “Set B here”.";
@@ -343,6 +349,17 @@ export function VisualSyncMode({
           const state = visual[scene.key];
           const active = visual.active === scene.key;
           const isPlaying = playingScene === scene.key;
+          const playOff = isPlaying
+            ? { title: "Stops here; the scene keeps its time, and Play starts there again" }
+            : mpvOff(playLabel(playing(scene.key)), undefined);
+          // "Set" needs mpv on this scene; it says so instead of only looking off (G5).
+          const setOff = blockedProps(
+            active ? playBlocked : "mpv shows the other scene: “Show in mpv” first",
+            `Set ${scene.letter} here`,
+            "Takes where mpv stands now",
+            "outline",
+          );
+          const nudgeOff = (n: { label: string; title: string }) => mpvOff(n.label, n.title);
           return (
             <section
               key={scene.key}
@@ -359,7 +376,14 @@ export function VisualSyncMode({
                 >
                   {state.set === null ? "Not set" : `Set ${srtTime(state.set)}`}
                 </span>
-                <Button variant="ghost" size="sm" disabled={mpvDisabled} title={mpvTitle} onClick={() => showScene(scene.key)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  {...mpvOff(active ? "Shown in mpv" : "Show in mpv", undefined, "ghost")}
+                  onClick={() => {
+                    if (mpvReady) showScene(scene.key);
+                  }}
+                >
                   <Tv aria-hidden />
                   {active ? "Shown in mpv" : "Show in mpv"}
                 </Button>
@@ -385,17 +409,25 @@ export function VisualSyncMode({
                     key={n.label}
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={mpvDisabled}
-                    title={mpvTitle ?? n.title}
-                    onClick={() => nudge(scene.key, n.step)}
+                    {...nudgeOff(n)}
+                    className={cn("h-7 px-2 text-xs", nudgeOff(n).className)}
+                    onClick={() => {
+                      if (mpvReady) nudge(scene.key, n.step);
+                    }}
                   >
                     {n.label}
                   </Button>
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Button variant="outline" size="sm" disabled={mpvDisabled} title={mpvTitle} onClick={() => goToLine(scene.key)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  {...mpvOff("Go to line", undefined)}
+                  onClick={() => {
+                    if (mpvReady) goToLine(scene.key);
+                  }}
+                >
                   <Crosshair aria-hidden />
                   Go to line
                 </Button>
@@ -404,10 +436,12 @@ export function VisualSyncMode({
                   <Button
                     variant="outline"
                     size="sm"
-                    className="w-full"
-                    disabled={isPlaying ? false : mpvDisabled}
-                    title={isPlaying ? "Stops here; the scene keeps its time, and Play starts there again" : mpvTitle}
-                    onClick={() => (isPlaying ? stopPlay.current?.() : playAndBack(scene.key))}
+                    {...playOff}
+                    className={cn("w-full", "className" in playOff && playOff.className)}
+                    onClick={() => {
+                      if (isPlaying) stopPlay.current?.();
+                      else if (mpvReady) playAndBack(scene.key);
+                    }}
                   >
                     {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
                     {isPlaying ? "Pause" : playLabel(playing(scene.key))}
@@ -433,10 +467,12 @@ export function VisualSyncMode({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="border-primary/60 text-primary"
-                  disabled={mpvDisabled || !active}
-                  title={active ? (mpvTitle ?? "Takes where mpv stands now") : "mpv shows the other scene: “Show in mpv” first"}
-                  onClick={() => set(scene.key)}
+                  {...setOff}
+                  disabled={setOff["aria-disabled"] === undefined && disabled}
+                  className={cn("border-primary/60 text-primary", setOff.className)}
+                  onClick={() => {
+                    if (setOff["aria-disabled"] === undefined && !disabled) set(scene.key);
+                  }}
                 >
                   Set {scene.letter} here
                 </Button>
@@ -455,7 +491,7 @@ export function VisualSyncMode({
           <input
             type="checkbox"
             checked={visual.preview}
-            disabled={mpvDisabled || !valid}
+            disabled={!mpvReady || !valid}
             onChange={(e) => togglePreview(e.target.checked)}
           />
           Preview in mpv

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CircleAlert, CircleCheck, Info, KeyRound, LogIn, LogOut, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
 import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useOpenSubtitlesLogin } from "@/hooks/use-opensubtitles-login";
@@ -148,6 +149,7 @@ function AccountSection({ hasKey }: { hasKey: boolean }) {
 
   const logIn = async (event: FormEvent) => {
     event.preventDefault();
+    if (!hasKey) return;
     if (await account.logIn(username, password)) {
       setUsername("");
       setPassword("");
@@ -208,8 +210,9 @@ function AccountSection({ hasKey }: { hasKey: boolean }) {
           <Button
             type="submit"
             size="sm"
-            disabled={account.busy || !hasKey || username.trim() === "" || password === ""}
-            title={hasKey ? undefined : "Save the API key first"}
+            // Without a key it says so and stays reachable (G5); the empty fields need no words.
+            {...blockedProps(hasKey ? null : "Save the API key first", "Log in", undefined, "default")}
+            disabled={hasKey && (account.busy || username.trim() === "" || password === "")}
           >
             <LogIn aria-hidden />
             {account.busy ? "Logging in…" : "Log in"}

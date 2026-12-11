@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "@/bindings";
@@ -95,6 +95,11 @@ describe("OpenSubtitlesSettings (D187)", () => {
     render(<OpenSubtitlesSettings />);
     await screen.findByText("No account: downloads count for your internet address.");
     expect(screen.getByLabelText("OpenSubtitles user name").hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Log in" }).hasAttribute("disabled")).toBe(true);
+    // It says why and stays reachable (G5); a click does nothing.
+    const logIn = screen.getByRole("button", { name: "Log in: not possible. Save the API key first" });
+    expect(logIn.getAttribute("aria-disabled")).toBe("true");
+    expect(logIn.title).toBe("Save the API key first");
+    fireEvent.click(logIn);
+    expect(commands.setOpensubtitlesLogin).not.toHaveBeenCalled();
   });
 });

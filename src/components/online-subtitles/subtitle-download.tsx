@@ -4,6 +4,7 @@ import {
   type SubdlSubtitle_Serialize as SubdlSubtitle,
 } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { blockedProps } from "@/lib/blocked";
 import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
 import { hintSourceText, savedText, sourceName } from "@/lib/subdl";
 import { cn } from "@/lib/utils";
@@ -76,7 +77,23 @@ export function SubtitleDownload({
   const phase = downloads.phaseOf(subtitle.url);
   const flags = downloads.flagsOf(subtitle);
   const working = phase.kind === "working";
-  const add = () => (pack === null ? void downloads.run(subtitle, "addToFile") : onAddPack());
+  const add = () => {
+    if (blocked.add !== null) return;
+    if (pack === null) void downloads.run(subtitle, "addToFile");
+    else onAddPack();
+  };
+  // Blocked with the reason in the tooltip and the name (G5); while a download runs simply off.
+  const addOff = blockedProps(
+    blocked.add,
+    pack === null ? "Add to file" : `Add to ${pack} episodes…`,
+    pack !== null
+      ? `Download it once and choose which of its subtitles goes to which of the ${pack} episodes`
+      : file
+        ? `Add it as a subtitle track of ${file.name}`
+        : undefined,
+    "default",
+  );
+  const exportOff = blockedProps(blocked.export, "Export…", "Save the subtitle file where you choose", "outline");
   const hints = subtitle.hints;
 
   return (
@@ -124,15 +141,8 @@ export function SubtitleDownload({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          disabled={blocked.add !== null || working}
-          title={
-            blocked.add ??
-            (pack !== null
-              ? `Download it once and choose which of its subtitles goes to which of the ${pack} episodes`
-              : file
-                ? `Add it as a subtitle track of ${file.name}`
-                : undefined)
-          }
+          {...addOff}
+          disabled={blocked.add === null && working}
           onClick={add}
         >
           {working && phase.mode === "addToFile" ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
@@ -141,9 +151,11 @@ export function SubtitleDownload({
         <Button
           size="sm"
           variant="outline"
-          disabled={blocked.export !== null || working}
-          title={blocked.export ?? "Save the subtitle file where you choose"}
-          onClick={() => void downloads.run(subtitle, "saveOnly")}
+          {...exportOff}
+          disabled={blocked.export === null && working}
+          onClick={() => {
+            if (blocked.export === null) void downloads.run(subtitle, "saveOnly");
+          }}
         >
           {working && phase.mode === "saveOnly" ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
           Export…
