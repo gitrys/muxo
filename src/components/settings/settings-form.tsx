@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
+import { CircleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LINKED_FRAME } from "@/lib/linked";
 import { digitsOf } from "@/lib/rule-draft";
@@ -373,6 +374,41 @@ export function TemplateField({
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Where a page that saves by itself stands (W8, D207): saving, waiting for the pause, or saved. A
+ * refusal shows its message, and the changes can be taken back.
+ */
+export function SaveLine({
+  busy,
+  changed,
+  error,
+  onDiscard,
+}: {
+  busy: boolean;
+  changed: boolean;
+  error: string | null;
+  onDiscard: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {error !== null && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="flex-1">Not saved: {error}</span>
+          {changed && (
+            <Button size="sm" variant="ghost" className="shrink-0" disabled={busy} onClick={onDiscard}>
+              Undo these changes
+            </Button>
+          )}
+        </p>
+      )}
+      <span role="status" className="text-xs text-muted-foreground">
+        {busy ? "Saving…" : changed ? (error !== null ? "Not saved" : "Saving soon…") : "Saved"}
+      </span>
     </div>
   );
 }

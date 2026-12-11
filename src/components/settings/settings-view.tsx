@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, LoaderCircle, RotateCcw, Save } from "lucide-react";
+import { CircleAlert, LoaderCircle, RotateCcw, Search } from "lucide-react";
 import type { ToolPackage } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 import { AboutSettings } from "./about-settings";
 import { AppearanceSettings } from "./appearance-settings";
 import { AudioSyncSettings } from "./audio-sync-settings";
+import { FIELD } from "./settings-form";
+import { searchSettings } from "./settings-index";
 import { BackupSettings } from "./backup-settings";
 import { ServersSettings } from "./servers-settings";
 import { DuplicatesEditor } from "./duplicates-editor";
@@ -90,48 +92,48 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
   },
   {
     id: "tmdb",
-    group: "Services",
+    group: "Online services",
     title: "TMDB",
     description:
       "The Movie Database gives the original language of films and series, for the proposals. It needs your own free API key.",
   },
   {
     id: "subdl",
-    group: "Services",
+    group: "Online services",
     title: "SubDL",
     description: "SubDL finds subtitles online, in the Online subtitles tab. It needs your own free API key.",
   },
   {
     id: "opensubtitles",
-    group: "Services",
+    group: "Online services",
     title: "OpenSubtitles",
     description:
       "OpenSubtitles finds subtitles online, in the Online subtitles tab, also by the video’s hash. It needs your own free API key.",
   },
   {
     id: "subsource",
-    group: "Services",
+    group: "Online services",
     title: "SubSource",
     description:
       "SubSource, the successor of Subscene, finds subtitles online, in the Online subtitles tab. It needs your own free API key.",
   },
   {
     id: "jimaku",
-    group: "Services",
+    group: "Online services",
     title: "Jimaku",
     description:
       "Jimaku finds Japanese subtitles for anime, in the Online subtitles tab. It needs your own free API key.",
   },
   {
     id: "tools",
-    group: "Services",
+    group: "System",
     title: "Tools",
     description:
-      "Where Muxo takes MKVToolNix and ffmpeg from. By default it finds them by itself; choose a folder to use your own.",
+      "Where Muxo takes MKVToolNix, ffmpeg and mpv from. By default it finds them by itself; choose a folder to use your own. Status, install and update are in the Tools view.",
   },
   {
     id: "servers",
-    group: "Services",
+    group: "System",
     title: "Servers",
     description: "Servers to wake by Wake on LAN; the header shows whether they are online.",
   },
@@ -149,20 +151,20 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
   },
   {
     id: "power",
-    group: "App",
+    group: "System",
     title: "Power",
     description:
       "What the PC does while jobs run and once they are done: it stays awake, and can shut down, hibernate or sleep afterwards.",
   },
   {
     id: "logging",
-    group: "App",
+    group: "System",
     title: "Logging",
     description: "What Muxo writes to its log file, to find out what happened when something goes wrong.",
   },
   {
     id: "backup",
-    group: "App",
+    group: "System",
     title: "Backup",
     description:
       "A copy of Muxo's settings to keep or take to another PC, and a restore from one. Keys and logins stay in the system keyring.",
@@ -175,21 +177,26 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
   },
 ];
 
-const OTHER_GROUPS = [...new Set(OTHER_PAGES.map((p) => p.group))];
+/** The groups in the navigation (G20, D207): Files, Online services, System, App. */
+const OTHER_GROUPS = ["Files", "Online services", "System", "App"];
+const ALL_PAGES = [...RULE_PAGES, ...OTHER_PAGES];
 
 function NavEntry({
   title,
   chosen,
   unsaved,
+  found,
   onClick,
 }: {
   title: string;
   chosen: boolean;
   unsaved: boolean;
+  /** While searching (W9): the terms found on the page, or `null` when it has none; `undefined` without a search. */
+  found?: string[] | null;
   onClick: () => void;
 }) {
   return (
-    <li>
+    <li className={cn(found === null && "opacity-40")}>
       <button
         type="button"
         aria-current={chosen ? "page" : undefined}
@@ -201,19 +208,25 @@ function NavEntry({
       >
         {title}
         {unsaved && (
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Unsaved changes on this page">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Changes on this page not saved yet">
             <span className="sr-only">(unsaved changes)</span>
           </span>
         )}
+        {found === null && <span className="sr-only">(no match)</span>}
       </button>
+      {found !== undefined && found !== null && found.length > 0 && (
+        <span className="block truncate px-2 pb-0.5 text-2xs text-primary" title={found.join(", ")}>
+          {found.join(" · ")}
+        </span>
+      )}
     </li>
   );
 }
 
 /**
  * The settings: navigation on the left, the chosen page on the right. Rule pages share one draft
- * and a bar to save it (D26: saved on purpose, since a change makes every proposal again); a dot
- * marks the pages with unsaved changes. The other pages (exclusions, services) save on their own. The page is
+ * that saves itself after a pause, with Undo (W8, D207; a change makes every proposal again, D26);
+ * a dot marks the pages with changes not saved yet. The other pages (exclusions, services) save on their own. The page is
  * kept by the app, so it stays chosen when the tab changes.
  */
 export function SettingsView({
@@ -228,6 +241,7 @@ export function SettingsView({
   onAnchorShown,
   back = null,
   onShowTool,
+  onOpenTools,
 }: {
   rules: Rules;
   tmdb: ReturnType<typeof useTmdb>;
@@ -243,7 +257,12 @@ export function SettingsView({
   back?: BackTarget | null;
   /** Shows a package in the Tools view (the sync engines left out of the choice, D111). */
   onShowTool: (tool: ToolPackage) => void;
+  /** Opens the Tools view: status, install and update (G20). */
+  onOpenTools: () => void;
 }) {
+  // Leaving the settings saves a rule change that still waits for its pause (W8, D207).
+  const { flush } = rules;
+  useEffect(() => () => void flush(), [flush]);
   // The section may come a render later (the rules load first); tried until it is there.
   useEffect(() => {
     if (anchor === null) return;
@@ -252,6 +271,10 @@ export function SettingsView({
     keepAtTop(section);
     onAnchorShown?.();
   });
+  const [query, setQuery] = useState("");
+  const hits = searchSettings(query, ALL_PAGES);
+  const searching = query.trim() !== "";
+  const foundOn = (id: SettingsPage) => (searching ? (hits.find((hit) => hit.page === id)?.terms ?? null) : undefined);
   const otherPage = OTHER_PAGES.find((p) => p.id === page) ?? null;
   const rulePage = otherPage !== null ? null : (RULE_PAGES.find((p) => p.id === page) ?? RULE_PAGES[0]);
   const heading = rulePage ?? otherPage ?? OTHER_PAGES[0];
@@ -261,8 +284,31 @@ export function SettingsView({
     <div className="flex h-full">
       <nav aria-label="Settings" className="flex w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r px-3 py-4">
         <h2 className="text-base font-bold">Settings</h2>
-        <p className="text-xs text-muted-foreground">Saved rules apply to every file in the list.</p>
-        <h3 className="mt-4 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Rules</h3>
+        <p className="text-xs text-muted-foreground">Rules apply to every file in the list.</p>
+        {/* Search (W9, D207): pages with a match stay bright and name what matched; the others
+            dim, nothing is hidden, so the navigation does not move. Enter opens the first match. */}
+        <label className="relative mt-2 block">
+          <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <input
+            type="search"
+            value={query}
+            placeholder="Search settings"
+            aria-label="Search settings"
+            className={cn(FIELD, "w-full pl-7")}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && hits.length > 0) onPage(hits[0].page);
+              else if (e.key === "Escape" && query !== "") {
+                e.stopPropagation();
+                setQuery("");
+              }
+            }}
+          />
+        </label>
+        <p role="status" className="min-h-4 px-0.5 text-2xs text-muted-foreground">
+          {searching ? (hits.length === 0 ? "No setting matches" : `${hits.length} ${hits.length === 1 ? "page" : "pages"}`) : ""}
+        </p>
+        <h3 className="mt-2 px-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Rules</h3>
         <ul className="flex flex-col gap-0.5">
           {RULE_PAGES.map((entry) => (
             <NavEntry
@@ -270,6 +316,7 @@ export function SettingsView({
               title={entry.title}
               chosen={entry.id === page}
               unsaved={rules.draft !== null && rules.saved !== null && pageChanged(entry.id, rules.draft, rules.saved)}
+              found={foundOn(entry.id)}
               onClick={() => onPage(entry.id)}
             />
           ))}
@@ -284,6 +331,7 @@ export function SettingsView({
                   title={entry.title}
                   chosen={entry.id === page}
                   unsaved={false}
+                  found={foundOn(entry.id)}
                   onClick={() => onPage(entry.id)}
                 />
               ))}
@@ -331,6 +379,7 @@ export function SettingsView({
                 appearance={appearance}
                 servers={servers}
                 onShowTool={onShowTool}
+                onOpenTools={onOpenTools}
               />
             ) : rules.draft === null ? (
               rules.error === null && (
@@ -344,7 +393,7 @@ export function SettingsView({
             )}
           </div>
         </div>
-        {rulePage !== null && <SaveBar rules={rules} />}
+        {rulePage !== null && <SaveStatus rules={rules} />}
       </div>
     </div>
   );
@@ -357,6 +406,7 @@ function OtherPageContent({
   appearance,
   servers,
   onShowTool,
+  onOpenTools,
 }: {
   page: OtherPage;
   tmdb: ReturnType<typeof useTmdb>;
@@ -364,6 +414,7 @@ function OtherPageContent({
   appearance: ReturnType<typeof useAppearance>;
   servers: ReturnType<typeof useServers>;
   onShowTool: (tool: ToolPackage) => void;
+  onOpenTools: () => void;
 }) {
   switch (page) {
     case "exclusions":
@@ -385,7 +436,7 @@ function OtherPageContent({
     case "jimaku":
       return <JimakuSettings />;
     case "tools":
-      return <ToolsSettings tools={tools} />;
+      return <ToolsSettings tools={tools} onOpenTools={onOpenTools} />;
     case "servers":
       return <ServersSettings servers={servers} confirmRemoval={appearance.appearance?.confirmRemoval ?? true} />;
     case "appearance":
@@ -436,7 +487,11 @@ function ResetAllButton({ disabled, onReset }: { disabled: boolean; onReset: () 
   );
 }
 
-function SaveBar({ rules }: { rules: Rules }) {
+/**
+ * Below the rule pages (W8, D207): the rules save by themselves after a pause, so this only says
+ * where they stand. A draft the backend refused shows the reason and can be undone here.
+ */
+function SaveStatus({ rules }: { rules: Rules }) {
   return (
     <div className="flex shrink-0 flex-col gap-2 border-t bg-card px-6 py-2.5">
       {rules.error && (
@@ -445,27 +500,17 @@ function SaveBar({ rules }: { rules: Rules }) {
           className="flex items-start gap-2.5 rounded-lg border border-destructive bg-destructive/10 px-3 py-2 text-sm"
         >
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
-          <span className="select-text">{rules.error}</span>
+          <span className="flex-1 select-text">Not saved: {rules.error}</span>
+          {rules.changed && (
+            <Button size="sm" variant="ghost" className="-my-1 shrink-0" disabled={rules.busy} onClick={rules.discard}>
+              Undo these changes
+            </Button>
+          )}
         </div>
       )}
-      <div className="flex items-center gap-2">
-        <span role="status" className="text-xs text-muted-foreground">
-          {rules.busy ? "Saving…" : rules.changed ? "Unsaved changes" : "All changes saved"}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="ml-auto"
-          disabled={!rules.changed || rules.busy}
-          onClick={rules.discard}
-        >
-          Discard
-        </Button>
-        <Button size="sm" disabled={!rules.changed || rules.busy} onClick={() => void rules.save()}>
-          <Save aria-hidden />
-          Save rules
-        </Button>
-      </div>
+      <span role="status" className="text-xs text-muted-foreground">
+        {rules.busy ? "Saving…" : rules.changed ? (rules.error ? "Not saved" : "Saving soon…") : "Rules save by themselves"}
+      </span>
     </div>
   );
 }

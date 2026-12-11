@@ -665,22 +665,25 @@ export default function App() {
         <span className="text-xs text-muted-foreground tabular-nums">{APP_VERSION}</span>
         <AppTabs current={tab} settingsChanged={rules.changed} onChange={showTab} />
         <div className="ml-auto flex items-center gap-2 py-2">
-          {tab === "main" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={view === "tools"}
-              onClick={() => setView(view === "tools" ? "files" : "tools")}
-              // The label stays "Tools", so nothing shifts once the check is done; what is missing
-              // shows in the icon, here and in the "Missing tools" banner.
-              title={tools.missing.length > 0 ? "Tools missing" : undefined}
-              className={cn(view === "tools" && "bg-accent")}
-            >
-              <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
-              Tools
-              {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
-            </Button>
-          )}
+          {/* On every tab (G20, D207): elsewhere it opens Main's Tools view, like the notice. */}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={tab === "main" && view === "tools"}
+            onClick={() =>
+              tab === "main"
+                ? setView(view === "tools" ? "files" : "tools")
+                : jump({ tab: "main", view: "tools", anchor: null })
+            }
+            // The label stays "Tools", so nothing shifts once the check is done; what is missing
+            // shows in the icon, here and in the "Missing tools" banner.
+            title={tools.missing.length > 0 ? "Tools missing" : undefined}
+            className={cn(tab === "main" && view === "tools" && "bg-accent")}
+          >
+            <ToolsIcon checking={tools.checking && tools.status === null} missing={tools.missing.length > 0} warning={tools.hasWarning} />
+            Tools
+            {tools.missing.length > 0 && <span className="sr-only">(missing)</span>}
+          </Button>
           <ServerMenu
             servers={servers}
             writing={work.view.writing}
@@ -1014,6 +1017,7 @@ export default function App() {
               onAnchorShown={() => setSettingsAnchor(null)}
               back={back}
               onShowTool={(tool) => jump({ tab: "main", view: "tools", anchor: toolCard(tool) })}
+              onOpenTools={() => jump({ tab: "main", view: "tools", anchor: null })}
             />
           ) : view === "tools" ? (
             <ToolsPanel

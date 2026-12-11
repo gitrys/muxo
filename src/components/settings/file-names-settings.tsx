@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { ArrowRight, CircleAlert, Save } from "lucide-react";
+import { ArrowRight, CircleAlert } from "lucide-react";
 import {
   EPISODE_PLACEHOLDERS,
   FILM_PLACEHOLDERS,
@@ -8,10 +7,10 @@ import {
   type TitleSource,
   type WithoutMatch,
 } from "@/bindings";
-import { Button } from "@/components/ui/button";
+import { useAutoSave, useDraft } from "@/hooks/use-auto-save";
 import { useFileNamePreview, useFileNaming } from "@/hooks/use-file-naming";
 import { cn } from "@/lib/utils";
-import { FIELD, SegmentedControl, SettingRow, SettingsSection, TemplateField } from "./settings-form";
+import { FIELD, SaveLine, SegmentedControl, SettingRow, SettingsSection, TemplateField } from "./settings-form";
 
 type Naming = FileNaming_Serialize;
 
@@ -40,26 +39,24 @@ const WITHOUT_MATCH_CHOICES: { value: WithoutMatch; label: string }[] = [
 
 /**
  * How remuxed files are named (D127): templates for films and episodes, where the title comes
- * from, with a preview of example files. Changed in a draft and saved with "Save", so the backend
- * checks the templates once, not on each key press.
+ * from, with a preview of example files. Saved by itself after a pause, with Undo (W8, D207), so
+ * the backend checks the templates once, not on each key press; not while the preview shows the
+ * template is wrong.
  */
 export function FileNamesSettings() {
   const naming = useFileNaming();
-  const [draft, setDraft] = useState<Naming | null>(null);
   const { saved, defaults, busy } = naming;
-  const shown = draft ?? saved;
-  const preview = useFileNamePreview(shown);
+  const draft = useDraft<Naming>();
+  const preview = useFileNamePreview(draft[0] ?? saved);
+  const auto = useAutoSave({ saved, save: naming.save, ready: preview.error === null, what: "File names", draft });
+  const { shown } = auto;
 
   if (shown === null) {
     return naming.error ? <ErrorLine message={naming.error} /> : null;
   }
-  const changed = saved !== null && JSON.stringify(shown) !== JSON.stringify(saved);
-  const set = (part: Partial<Naming>) => setDraft({ ...shown, ...part });
+  const set = (part: Partial<Naming>) => auto.set({ ...shown, ...part });
   const resetOf = <K extends keyof Naming>(key: K) =>
     defaults !== null && shown[key] !== defaults[key] ? () => set({ [key]: defaults[key] }) : null;
-  const save = async () => {
-    if (await naming.save(shown)) setDraft(null);
-  };
   const off = !shown.rename;
   const fromFile = shown.titleFrom === "fileName";
 
@@ -230,21 +227,7 @@ export function FileNamesSettings() {
         </ul>
       </SettingsSection>
 
-      <div className="flex flex-col gap-2">
-        {naming.error && <ErrorLine message={naming.error} />}
-        <div className="flex items-center gap-2">
-          <span role="status" className="text-xs text-muted-foreground">
-            {busy ? "Saving…" : changed ? "Unsaved changes" : "Saved"}
-          </span>
-          <Button size="sm" variant="ghost" className="ml-auto" disabled={!changed || busy} onClick={() => setDraft(null)}>
-            Discard
-          </Button>
-          <Button size="sm" disabled={!changed || busy || preview.error !== null} onClick={() => void save()}>
-            <Save aria-hidden />
-            Save
-          </Button>
-        </div>
-      </div>
+      <SaveLine busy={busy} changed={auto.changed} error={naming.error} onDiscard={auto.discard} />
     </div>
   );
 }

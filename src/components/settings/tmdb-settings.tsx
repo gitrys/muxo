@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { CircleAlert, CircleCheck, Info, KeyRound, Save, Trash2 } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, KeyRound, Trash2 } from "lucide-react";
 import type { TmdbLimits } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
+import { useAutoSave, useDraft } from "@/hooks/use-auto-save";
 import { useTmdbLimits } from "@/hooks/use-tmdb-limits";
 import { TMDB_KEY } from "@/lib/navigation";
-import { FIELD, NumberField, SettingRow, SettingsSection } from "./settings-form";
+import { FIELD, NumberField, SaveLine, SettingRow, SettingsSection } from "./settings-form";
 
 type Tmdb = ReturnType<typeof useTmdb>;
 
@@ -142,14 +143,15 @@ const LIMIT_ROWS = [
 ] as const satisfies readonly { field: keyof TmdbLimits; name: string; hint: string; unit: string; maxLength: number }[];
 
 /**
- * The cache ages and the request rate (D30), changed in a draft and saved with "Save", so the
- * backend checks the values once, not on each key press.
+ * The cache ages and the request rate (D30), saved by themselves after a pause, with Undo (W8,
+ * D207), so the backend checks the values once, not on each key press.
  */
 function LimitsSection() {
   const limits = useTmdbLimits();
-  const [draft, setDraft] = useState<TmdbLimits | null>(null);
   const { saved, defaults, busy } = limits;
-  const shown = draft ?? saved;
+  const draft = useDraft<TmdbLimits>();
+  const auto = useAutoSave({ saved, save: limits.save, what: "TMDB limits", draft });
+  const { shown } = auto;
 
   if (shown === null) {
     return limits.error ? (
@@ -159,10 +161,6 @@ function LimitsSection() {
       </p>
     ) : null;
   }
-  const changed = saved !== null && LIMIT_ROWS.some((row) => shown[row.field] !== saved[row.field]);
-  const save = async () => {
-    if (await limits.save(shown)) setDraft(null);
-  };
 
   return (
     <SettingsSection title="Cache and limits">
@@ -174,7 +172,7 @@ function LimitsSection() {
           disabled={busy}
           onReset={
             defaults !== null && shown[row.field] !== defaults[row.field]
-              ? () => setDraft({ ...shown, [row.field]: defaults[row.field] })
+              ? () => auto.set({ ...shown, [row.field]: defaults[row.field] })
               : null
           }
         >
@@ -183,30 +181,13 @@ function LimitsSection() {
             label={row.name}
             maxLength={row.maxLength}
             disabled={busy}
-            onChange={(value) => setDraft({ ...shown, [row.field]: value })}
+            onChange={(value) => auto.set({ ...shown, [row.field]: value })}
           />
           <span className="w-16 text-xs text-muted-foreground">{row.unit}</span>
         </SettingRow>
       ))}
-      <div className="flex flex-col gap-2 py-3">
-        {limits.error && (
-          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {limits.error}
-          </p>
-        )}
-        <div className="flex items-center gap-2">
-          <span role="status" className="text-xs text-muted-foreground">
-            {busy ? "Saving…" : changed ? "Unsaved changes" : "Saved"}
-          </span>
-          <Button size="sm" variant="ghost" className="ml-auto" disabled={!changed || busy} onClick={() => setDraft(null)}>
-            Discard
-          </Button>
-          <Button size="sm" disabled={!changed || busy} onClick={() => void save()}>
-            <Save aria-hidden />
-            Save
-          </Button>
-        </div>
+      <div className="py-3">
+        <SaveLine busy={busy} changed={auto.changed} error={limits.error} onDiscard={auto.discard} />
       </div>
     </SettingsSection>
   );

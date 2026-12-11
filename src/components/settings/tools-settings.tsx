@@ -1,4 +1,4 @@
-import { CircleAlert, FolderOpen, LoaderCircle, Search } from "lucide-react";
+import { CircleAlert, FolderOpen, LoaderCircle, Search, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import { commands, type MpvPlacement, type PackageStatus_Serialize } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -14,22 +14,36 @@ type Tools = ReturnType<typeof useTools>;
  * Settings › Tools (D30): per package the folder Muxo takes its programs from, or the automatic
  * search, with the state of each program. Each change is saved and checked at once.
  */
-export function ToolsSettings({ tools }: { tools: Tools }) {
+export function ToolsSettings({ tools, onOpenTools }: { tools: Tools; onOpenTools: () => void }) {
+  // Status, install and update live in the Tools view; this page keeps where the tools come from
+  // (G20, D207). The link is there before the check too.
+  const toView = (
+    <Button size="sm" variant="outline" className="self-start" onClick={onOpenTools}>
+      <Wrench aria-hidden />
+      Status, install and update in the Tools view
+    </Button>
+  );
   if (tools.status === null) {
-    return tools.error ? (
-      <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-        <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-        {tools.error}
-      </p>
-    ) : (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
-        Checking the tools…
-      </p>
+    return (
+      <div className="flex flex-col gap-6">
+        {toView}
+        {tools.error ? (
+          <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
+            <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
+            {tools.error}
+          </p>
+        ) : (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
+            Checking the tools…
+          </p>
+        )}
+      </div>
     );
   }
   return (
     <div className="flex flex-col gap-6">
+      {toView}
       {tools.status.packages.map((pkg) => (
         // mpv is a package since D115; its own settings follow its folder and status.
         <PackageSettings key={pkg.package} pkg={pkg} tools={tools}>
