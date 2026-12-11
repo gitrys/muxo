@@ -3,12 +3,13 @@ import { commands, type OpenSubtitlesQuota_Serialize } from "@/bindings";
 import { messageOf, unwrap } from "@/lib/backend";
 import { useOpenSubtitlesKey } from "./use-opensubtitles-key";
 import { useSubdlKey } from "./use-subdl-key";
+import { useJimakuKey } from "./use-jimaku-key";
 import { useSubSourceKey } from "./use-subsource-key";
 
 /**
  * The state of the activity center (D193) besides what the window already has: whether it is
  * open, the entries dismissed in this session (until Muxo restarts, no table), and, read each time
- * it opens, the SubDL, OpenSubtitles and SubSource keys and the OpenSubtitles quota as last said, which costs
+ * it opens, the keys of the subtitle services and the OpenSubtitles quota as last said, which costs
  * no request (`opensubtitles_quota`). It never opens by itself.
  */
 export function useActivityCenter() {
@@ -18,6 +19,7 @@ export function useActivityCenter() {
   const subdl = useSubdlKey(open);
   const opensubtitles = useOpenSubtitlesKey(open);
   const subsource = useSubSourceKey(open);
+  const jimaku = useJimakuKey(open);
 
   // Read at start, so the quota warning can count, and again whenever the center opens.
   useEffect(() => {
@@ -56,5 +58,6 @@ export function useActivityCenter() {
     subdlKey: subdl.status?.state ?? null,
     opensubtitlesKey: opensubtitles.status?.state ?? null,
     subsourceKey: subsource.status?.state ?? null,
+    jimakuKey: jimaku.status?.state ?? null,
   };
 }

@@ -18,6 +18,7 @@ const SUBDL_USER: &str = "subdl-api-key";
 const OPENSUBTITLES_USER: &str = "opensubtitles-api-key";
 const OPENSUBTITLES_ACCOUNT: &str = "opensubtitles-account";
 const SUBSOURCE_USER: &str = "subsource-api-key";
+const JIMAKU_USER: &str = "jimaku-api-key";
 
 /// Why the keyring could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,11 @@ impl KeyringStore {
     /// The entry of the SubSource key (D194).
     pub fn subsource() -> KeyringStore {
         KeyringStore::named(SUBSOURCE_USER)
+    }
+
+    /// The entry of the Jimaku key (D195).
+    pub fn jimaku() -> KeyringStore {
+        KeyringStore::named(JIMAKU_USER)
     }
 
     pub fn named(name: &str) -> KeyringStore {

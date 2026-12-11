@@ -4,6 +4,7 @@ import type { SettingsPage } from "@/components/settings/settings-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
+  JIMAKU_KEY,
   OPENSUBTITLES_ACCOUNT,
   OPENSUBTITLES_KEY,
   PAGE_HEAD,
@@ -49,6 +50,13 @@ export function gapEntry(gap: RestoreGap): { text: string; link: string; page: S
         link: "SubSource",
         page: "subsource",
         anchor: SUBSOURCE_KEY,
+      };
+    case "jimakuKey":
+      return {
+        text: "Enter the Jimaku API key, if you use Jimaku.",
+        link: "Jimaku",
+        page: "jimaku",
+        anchor: JIMAKU_KEY,
       };
     case "serverLogin":
       return {

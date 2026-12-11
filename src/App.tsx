@@ -69,7 +69,7 @@ import {
   placeHere,
   placeName,
   SERVER_LIST,
-  OPENSUBTITLES_KEY, SUBDL_KEY, SUBSOURCE_KEY,
+  JIMAKU_KEY, OPENSUBTITLES_KEY, SUBDL_KEY, SUBSOURCE_KEY,
   SYNC_SETTINGS,
   TMDB_KEY,
   placeForTrack,
@@ -581,6 +581,7 @@ export default function App() {
       subdl: center.subdlKey,
       opensubtitles: center.opensubtitlesKey,
       subsource: center.subsourceKey,
+      jimaku: center.jimakuKey,
     },
     (servers.servers ?? []).map((s) => ({ id: s.id, name: s.name, state: servers.stateOf(s.id) })),
   );
@@ -921,7 +922,9 @@ export default function App() {
                 ? { tab: "settings", page: "opensubtitles", anchor: OPENSUBTITLES_KEY }
                 : source === "subSource"
                   ? { tab: "settings", page: "subsource", anchor: SUBSOURCE_KEY }
-                  : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
+                  : source === "jimaku"
+                    ? { tab: "settings", page: "jimaku", anchor: JIMAKU_KEY }
+                    : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
             )
           }
           back={tab === "online" ? back : null}

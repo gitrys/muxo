@@ -14,6 +14,8 @@ vi.mock("@/bindings", async (importOriginal) => {
       opensubtitlesStatus: vi.fn(),
       subsourceStatus: vi.fn(),
       subsourceSearch: vi.fn(),
+      jimakuStatus: vi.fn(),
+      jimakuSearch: vi.fn(),
       onlineSubtitlesSettings: vi.fn(),
       setOnlineSubtitlesSettings: vi.fn(),
       subdlFiles: vi.fn(),
@@ -105,6 +107,8 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "saved", note: null }));
     vi.mocked(commands.subsourceStatus).mockResolvedValue(ok({ state: "saved", note: null }));
     vi.mocked(commands.subsourceSearch).mockResolvedValue(ok(empty("subSource")));
+    vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.jimakuSearch).mockResolvedValue(ok(empty("jimaku")));
     vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subdl", sendMoviehash: true, combined: false, both: false }));
     vi.mocked(commands.setOnlineSubtitlesSettings).mockImplementation((value) =>
       Promise.resolve(ok({ source: value.source ?? "subdl", sendMoviehash: value.sendMoviehash ?? true, combined: value.combined ?? false, both: value.both ?? false })),
@@ -141,6 +145,10 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.selectOptions(list, "SubSource");
     expect(await screen.findByText(/SubSource has no subtitles for this search/)).toBeTruthy();
     expect(commands.subsourceSearch).toHaveBeenCalledWith(query, null, false);
+
+    await user.selectOptions(list, "Jimaku");
+    expect(await screen.findByText(/Jimaku has no subtitles for this search/)).toBeTruthy();
+    expect(commands.jimakuSearch).toHaveBeenCalledWith(query, null, false);
   });
 
   it("without an OpenSubtitles key it says so and leads to its settings", async () => {
@@ -216,7 +224,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await serviceList();
     expect(screen.queryByRole("option", { name: "Both" })).toBeNull();
     const names = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(names).toEqual(["SubDL", "OpenSubtitles", "SubSource"]);
+    expect(names).toEqual(["SubDL", "OpenSubtitles", "SubSource", "Jimaku"]);
   });
 
   it("without a SubSource key it says where the key comes from and leads to its settings (D194)", async () => {
@@ -229,6 +237,30 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.click(screen.getByRole("button", { name: "Open Settings › SubSource" }));
     expect(open).toHaveBeenCalledWith("subSource");
     expect(commands.subsourceSearch).not.toHaveBeenCalled();
+  });
+
+  it("Jimaku says why it was not asked when Japanese is not chosen (D195)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false }));
+    vi.mocked(commands.jimakuSearch).mockResolvedValue(
+      ok({ ...empty("jimaku"), requestsUsed: 0, note: "Jimaku has Japanese subtitles for anime only: choose Japanese among the languages to search it." }),
+    );
+    renderTab();
+    await serviceList();
+    await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Frieren");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText(/choose Japanese among the languages/)).toBeTruthy();
+  });
+
+  it("without a Jimaku key it leads to its settings (D195)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false }));
+    vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "none", note: null }));
+    const open = renderTab();
+    expect(await screen.findByText("Jimaku needs an API key")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open Settings › Jimaku" }));
+    expect(open).toHaveBeenCalledWith("jimaku");
+    expect(commands.jimakuSearch).not.toHaveBeenCalled();
   });
 
   it("a title SubSource matched is searched again at SubSource, by its id (D194)", async () => {

@@ -18,7 +18,7 @@ Only the latest commit on `main` (and, once there are releases, the latest relea
 
 Muxo is a local desktop app without a server or accounts. Relevant are in particular:
 
-- **API keys** (TMDB, SubDL, OpenSubtitles, SubSource): kept in the system keyring and only sent to their own service.
+- **API keys** (TMDB, SubDL, OpenSubtitles, SubSource, Jimaku): kept in the system keyring and only sent to their own service.
   A key that ends up in logs, the database, error messages or another host is a vulnerability.
 - **Tool downloads** (MKVToolNix, ffmpeg, alass, Python): Muxo connects only to a fixed list of
   hosts over HTTPS, checks every redirect against that list and verifies the published SHA-256

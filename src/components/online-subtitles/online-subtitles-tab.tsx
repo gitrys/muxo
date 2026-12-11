@@ -26,6 +26,7 @@ import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
 import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
+import { useJimakuKey } from "@/hooks/use-jimaku-key";
 import { useSubSourceKey } from "@/hooks/use-subsource-key";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
@@ -161,6 +162,10 @@ async function searchAll(
           return season !== null
             ? commands.subsourceSearchSeason(query, season.paths, refresh)
             : commands.subsourceSearch(query, path, refresh);
+        case "jimaku":
+          return season !== null
+            ? commands.jimakuSearchSeason(query, season.paths, refresh)
+            : commands.jimakuSearch(query, path, refresh);
         case "subdl":
           return season !== null
             ? commands.subdlSearchSeason(query, season.paths, refresh)
@@ -193,10 +198,11 @@ const KEY_HINTS: Record<OnlineSource, string> = {
   subdl: "Add your free key from subdl.com to search for subtitles.",
   openSubtitles: "Add your free key from opensubtitles.com to search for subtitles.",
   subSource: "Add your free key from the API tab of your account on subsource.net to search for subtitles.",
+  jimaku: "Add your free key from your account page on jimaku.cc to search for Japanese anime subtitles.",
 };
 
 /**
- * The "Online subtitles" tab (D71, Issue #12): search SubDL, OpenSubtitles (D187) or SubSource (D194) for a listed
+ * The "Online subtitles" tab (D71, Issue #12): search SubDL, OpenSubtitles (D187), SubSource (D194) or Jimaku (D195) for a listed
  * file or by title and
  * compare the results. Left the listed files with the subtitle languages they have and the ones
  * the rules want but they lack; in the middle the search and the results as a table by language
@@ -235,10 +241,12 @@ export function OnlineSubtitlesTab({
   const subdlKey = useSubdlKey(active);
   const openSubtitlesKey = useOpenSubtitlesKey(active);
   const subSourceKey = useSubSourceKey(active);
+  const jimakuKey = useJimakuKey(active);
   const keyStates: Record<OnlineSource, KeyState | null> = {
     subdl: subdlKey.status?.state ?? null,
     openSubtitles: openSubtitlesKey.status?.state ?? null,
     subSource: subSourceKey.status?.state ?? null,
+    jimaku: jimakuKey.status?.state ?? null,
   };
   /** Whether a service has a key; while its status is read, a search is tried (the backend says so). */
   const keyed = (of: OnlineSource) => keyStates[of] !== "none";
@@ -253,7 +261,9 @@ export function OnlineSubtitlesTab({
         ? "openSubtitles"
         : searched.includes("subSource") && keyStates.subSource === "none"
           ? "subSource"
-          : null;
+          : searched.includes("jimaku") && keyStates.jimaku === "none"
+            ? "jimaku"
+            : null;
   const hasKey = viewSources(source).some(hasKeyOf);
   const hasSubdlKey = hasKeyOf("subdl");
   const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
@@ -322,7 +332,7 @@ export function OnlineSubtitlesTab({
       })
       .finally(() => setOpenSubtitlesQuotaRead(true));
   }, []);
-  /** After a download: the quota of the service shown, of both in a list from both (D190); SubSource counts none. */
+  /** After a download: the quota of the service shown, of both in a list from both (D190); SubSource and Jimaku count none. */
   const refreshAccount =
     source === "both"
       ? () => {
@@ -1048,8 +1058,8 @@ export function OnlineSubtitlesTab({
           group={bestFor.group}
           files={byPath}
           downloads={
-            // A list from both counts on two quotas: the dialog checks none (D190); SubSource has none.
-            source === "both" || source === "subSource"
+            // A list from both counts on two quotas: the dialog checks none (D190); SubSource and Jimaku have none.
+            source === "both" || source === "subSource" || source === "jimaku"
               ? null
               : source === "openSubtitles"
                 ? openSubtitlesDownloads(openSubtitlesQuota)

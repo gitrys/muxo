@@ -20,6 +20,7 @@ use muxo_core::folders::{
     self, Favorite, FavoriteListing, Favorites, FolderSidebar, FolderWatcher, Lister, TrashResult,
 };
 use muxo_core::instance_lock::InstanceLock;
+use muxo_core::jimaku::Jimaku;
 use muxo_core::jobs::{self, Job, JobKind, JobManager, JobsSnapshot};
 use muxo_core::language::{self, LanguageName, LanguageTag};
 use muxo_core::library::{
@@ -119,6 +120,8 @@ type SharedSubdl = Arc<Subdl>;
 type SharedOpenSubtitles = Arc<OpenSubtitles>;
 /// The SubSource client with its cache and key (D194).
 type SharedSubSource = Arc<SubSource>;
+/// The Jimaku client with its cache and key (D195).
+type SharedJimaku = Arc<Jimaku>;
 
 /// Where the programs are (D30), shared with the jobs that run them.
 type SharedTools = Arc<ToolLocator>;
@@ -928,6 +931,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::subsource_search,
             commands::services::subsource_search_season,
             commands::services::subsource_download,
+            commands::services::jimaku_status,
+            commands::services::set_jimaku_key,
+            commands::services::remove_jimaku_key,
+            commands::services::jimaku_search,
+            commands::services::jimaku_search_season,
+            commands::services::jimaku_download,
             commands::services::online_subtitles_settings,
             commands::services::set_online_subtitles_settings,
             commands::services::reveal_downloaded_subtitle,
@@ -1203,6 +1212,9 @@ pub fn run() {
             let subsource_secrets =
                 || Secrets::load_for("SubSource", Box::new(KeyringStore::subsource()));
             let mut subsource_client: Option<SharedSubSource> = None;
+            // The Jimaku key and its cache of searches (D195), as SubDL's.
+            let jimaku_secrets = || Secrets::load_for("Jimaku", Box::new(KeyringStore::jimaku()));
+            let mut jimaku_client: Option<SharedJimaku> = None;
             // Before the jobs: a job left queued by the last session can report at once (D133).
             let power: SharedPower =
                 Arc::new(Power::new(power_notifier(handle), server_suspender(handle)));
@@ -1238,6 +1250,11 @@ pub fn run() {
                         Arc::new(muxo_core::subsource::HttpTransport::default()),
                         Some(Arc::clone(&db)),
                         subsource_secrets(),
+                    )));
+                    jimaku_client = Some(Arc::new(Jimaku::new(
+                        Arc::new(muxo_core::jimaku::HttpTransport::default()),
+                        Some(Arc::clone(&db)),
+                        jimaku_secrets(),
                     )));
                     // The listed paths only when the list was read: with one that could not be,
                     // every folder of copies would look orphaned (D96).
@@ -1420,6 +1437,13 @@ pub fn run() {
                     Arc::new(muxo_core::subsource::HttpTransport::default()),
                     None,
                     subsource_secrets(),
+                ))
+            }));
+            app.manage::<SharedJimaku>(jimaku_client.unwrap_or_else(|| {
+                Arc::new(Jimaku::new(
+                    Arc::new(muxo_core::jimaku::HttpTransport::default()),
+                    None,
+                    jimaku_secrets(),
                 ))
             }));
             app.manage(tools);

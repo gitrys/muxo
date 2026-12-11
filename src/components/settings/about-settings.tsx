@@ -65,6 +65,7 @@ export function AboutSettings() {
           url="https://www.opensubtitles.com/"
         />
         <LinkRow name="SubSource" hint="Subtitles in the Online subtitles tab." url="https://subsource.net/" />
+        <LinkRow name="Jimaku" hint="Japanese subtitles for anime in the Online subtitles tab." url="https://jimaku.cc/" />
       </SettingsSection>
 
       <SettingsSection title="Tools">

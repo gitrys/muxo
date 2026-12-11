@@ -27,6 +27,7 @@ import { LoggingSettings } from "./logging-settings";
 import { PowerSettings } from "./power-settings";
 import { ProfilesEditor } from "./profiles-editor";
 import { OpenSubtitlesSettings } from "./opensubtitles-settings";
+import { JimakuSettings } from "./jimaku-settings";
 import { SubSourceSettings } from "./subsource-settings";
 import { SubdlSettings } from "./subdl-settings";
 import { SubtitleFilesSettings } from "./subtitle-files-settings";
@@ -49,6 +50,7 @@ type OtherPage =
   | "subdl"
   | "opensubtitles"
   | "subsource"
+  | "jimaku"
   | "tools"
   | "servers"
   | "appearance"
@@ -112,6 +114,13 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "SubSource",
     description:
       "SubSource, the successor of Subscene, finds subtitles online, in the Online subtitles tab. It needs your own free API key.",
+  },
+  {
+    id: "jimaku",
+    group: "Services",
+    title: "Jimaku",
+    description:
+      "Jimaku finds Japanese subtitles for anime, in the Online subtitles tab. It needs your own free API key.",
   },
   {
     id: "tools",
@@ -373,6 +382,8 @@ function OtherPageContent({
       return <OpenSubtitlesSettings />;
     case "subsource":
       return <SubSourceSettings />;
+    case "jimaku":
+      return <JimakuSettings />;
     case "tools":
       return <ToolsSettings tools={tools} />;
     case "servers":

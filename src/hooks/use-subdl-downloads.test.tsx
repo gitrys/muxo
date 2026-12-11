@@ -12,6 +12,7 @@ vi.mock("@/bindings", async (importOriginal) => {
       subdlDownload: vi.fn(),
       opensubtitlesDownload: vi.fn(),
       subsourceDownload: vi.fn(),
+      jimakuDownload: vi.fn(),
       subdlTake: vi.fn(),
     },
   };
@@ -62,6 +63,7 @@ describe("downloads from either service (D187)", () => {
     vi.mocked(commands.opensubtitlesDownload).mockResolvedValue(downloaded);
     vi.mocked(commands.subdlDownload).mockResolvedValue(downloaded);
     vi.mocked(commands.subsourceDownload).mockResolvedValue(downloaded);
+    vi.mocked(commands.jimakuDownload).mockResolvedValue(downloaded);
     vi.mocked(commands.subdlTake).mockResolvedValue(
       ok({ path: null, fileName: "Film.en.forced.srt", language: "en", forced: true, hearingImpaired: false, byFileName: false }),
     );
@@ -100,5 +102,15 @@ describe("downloads from either service (D187)", () => {
     expect(commands.subsourceDownload).toHaveBeenCalledWith("subsource:12345", "/v/Film.mkv");
     expect(commands.subdlDownload).not.toHaveBeenCalled();
     expect(commands.opensubtitlesDownload).not.toHaveBeenCalled();
+  });
+
+  it("fetches a Jimaku file from Jimaku (D195)", async () => {
+    const url = "https://jimaku.cc/entry/1/download/Frieren%20-%2003.srt";
+    const { result } = renderHook(() => useSubdlDownloads("1", () => FILE, () => {}));
+    await act(async () => {
+      await result.current.run(subtitle({ source: "jimaku", url, fileId: null }), "addToFile");
+    });
+    expect(commands.jimakuDownload).toHaveBeenCalledWith(url, "/v/Film.mkv");
+    expect(commands.subdlDownload).not.toHaveBeenCalled();
   });
 });

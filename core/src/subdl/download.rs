@@ -44,6 +44,10 @@ pub fn checked_link(url: &str) -> Result<&str, AppError> {
         crate::subsource::download::id_of(url)?;
         return Ok(url);
     }
+    // A Jimaku file, put in a ZIP of its own when it is a single subtitle (D195).
+    if crate::jimaku::download::is_jimaku_link(url) {
+        return Ok(url);
+    }
     checked_subdl_link(url)
 }
 
@@ -600,6 +604,8 @@ mod tests {
         assert!(checked_link("subsource:42").is_ok());
         assert!(checked_link("subsource:4x2").is_err());
         assert!(checked_subdl_link("subsource:42").is_err());
+        assert!(checked_link("https://jimaku.cc/entry/1/download/a.srt").is_ok());
+        assert!(checked_link("https://example.com/entry/1/download/a.srt").is_err());
         assert!(checked_link("/subtitle/a_b.c-d.zip").is_ok());
         for bad in [
             "/subtitle/.zip",

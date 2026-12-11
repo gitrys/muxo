@@ -1,4 +1,4 @@
-//! TMDB, SubDL, OpenSubtitles and SubSource: keys, lookups and matches, subtitle search and download, limits and file names
+//! TMDB, SubDL, OpenSubtitles, SubSource and Jimaku: keys, lookups and matches, subtitle search and download, limits and file names
 //! (moved from `lib.rs`, ta06 B3).
 
 use crate::*;
@@ -527,6 +527,101 @@ pub(crate) async fn subsource_download(
     }
     let (store, client) = (Arc::clone(&subdl), Arc::clone(&subsource));
     run_blocking("The SubSource download", move || {
+        let video = path.as_deref().map(Path::new);
+        store.download_with(&url, video, || client.fetch_file(&url))
+    })
+    .await
+}
+
+/// Where the Jimaku key is: in the keyring, for this session only, or nowhere (D195).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn jimaku_status(jimaku: State<'_, SharedJimaku>) -> Result<KeyStatus, AppError> {
+    Ok(jimaku.status())
+}
+
+/// Checks the Jimaku key with Jimaku and keeps it (keyring, else this session); empties
+/// the cache of searches. The key never goes back to the frontend.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_jimaku_key(
+    jimaku: State<'_, SharedJimaku>,
+    key: String,
+) -> Result<KeyStatus, AppError> {
+    let client = Arc::clone(&jimaku);
+    run_blocking("Checking the Jimaku key", move || client.set_key(&key)).await
+}
+
+/// Forgets the Jimaku key (keyring and session) and the cached searches.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn remove_jimaku_key(jimaku: State<'_, SharedJimaku>) -> Result<KeyStatus, AppError> {
+    jimaku.remove_key()
+}
+
+/// Searches Jimaku (D195), from the cache unless `refresh`. With `path` (a listed file): "fits"
+/// against its name; without a TMDB id the file's title is searched. Its path and name never go
+/// to Jimaku.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn jimaku_search(
+    library: State<'_, SharedLibrary>,
+    jimaku: State<'_, SharedJimaku>,
+    query: SubdlQuery,
+    path: Option<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let reference = match &path {
+        Some(path) => Some(library::lock(&library).subdl_reference(path)?),
+        None => None,
+    };
+    let client = Arc::clone(&jimaku);
+    run_blocking("The Jimaku search", move || {
+        client.search_for(&query, reference.as_ref(), refresh, tmdb::now_ms())
+    })
+    .await
+}
+
+/// Searches Jimaku for the listed episodes `paths` of one season (D195, as SubDL's P7a): each
+/// result says which of them it covers and fits.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn jimaku_search_season(
+    library: State<'_, SharedLibrary>,
+    jimaku: State<'_, SharedJimaku>,
+    query: SubdlQuery,
+    paths: Vec<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let season = library::lock(&library).subdl_season_reference(&paths)?;
+    let client = Arc::clone(&jimaku);
+    run_blocking("The Jimaku search", move || {
+        client.search_for_season(&query, &season, refresh, tmdb::now_ms())
+    })
+    .await
+}
+
+/// Downloads the Jimaku file `url` (or takes it from the last hour), a single subtitle as a ZIP
+/// of its own, into the store of downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
+/// it (D195).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn jimaku_download(
+    library: State<'_, SharedLibrary>,
+    subdl: State<'_, SharedSubdl>,
+    jimaku: State<'_, SharedJimaku>,
+    url: String,
+    path: Option<String>,
+) -> Result<Downloaded, AppError> {
+    if let Some(path) = &path
+        && !library::lock(&library).contains(path)
+    {
+        return Err(AppError::InvalidState(format!(
+            "{path} is not in the file list."
+        )));
+    }
+    let (store, client) = (Arc::clone(&subdl), Arc::clone(&jimaku));
+    run_blocking("The Jimaku download", move || {
         let video = path.as_deref().map(Path::new);
         store.download_with(&url, video, || client.fetch_file(&url))
     })

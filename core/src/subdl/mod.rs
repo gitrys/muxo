@@ -78,6 +78,8 @@ pub enum OnlineSource {
     OpenSubtitles,
     /// SubSource, Subscene's successor (D194).
     SubSource,
+    /// Jimaku, Japanese subtitles for anime (D195).
+    Jimaku,
 }
 
 /// One search, as the window sends it; [`SubdlQuery::checked`] before any request.
@@ -87,7 +89,7 @@ pub struct SubdlQuery {
     /// Film or show name.
     pub title: Option<String>,
     /// The service's own id of a title it matched (to open one of several matches): SubDL's
-    /// `sd_id`, SubSource's `movieId` (D194).
+    /// `sd_id`, SubSource's `movieId` (D194), Jimaku's entry id (D195).
     pub sd_id: Option<u32>,
     pub tmdb_id: Option<u32>,
     /// `tt` and digits.

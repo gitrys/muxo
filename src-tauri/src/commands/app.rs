@@ -688,6 +688,7 @@ pub(crate) async fn restore_notice(
     subdl: State<'_, SharedSubdl>,
     opensubtitles: State<'_, SharedOpenSubtitles>,
     subsource: State<'_, SharedSubSource>,
+    jimaku: State<'_, SharedJimaku>,
     servers: State<'_, SharedServers>,
     ssh_keys: State<'_, SharedSshKeys>,
 ) -> Result<Option<RestoreNotice>, AppError> {
@@ -703,11 +704,12 @@ pub(crate) async fn restore_notice(
         }));
     };
     let tool_folders = lock_settings(&settings).tool_folders().clone();
-    let (secrets, subdl, opensubtitles, subsource, servers, ssh_keys) = (
+    let (secrets, subdl, opensubtitles, subsource, jimaku, servers, ssh_keys) = (
         Arc::clone(&secrets),
         Arc::clone(&subdl),
         Arc::clone(&opensubtitles),
         Arc::clone(&subsource),
+        Arc::clone(&jimaku),
         Arc::clone(&servers),
         Arc::clone(&ssh_keys),
     );
@@ -728,6 +730,9 @@ pub(crate) async fn restore_notice(
         }
         if missing(subsource.status().state) {
             gaps.push(RestoreGap::SubSourceKey);
+        }
+        if missing(jimaku.status().state) {
+            gaps.push(RestoreGap::JimakuKey);
         }
         let set_up: Vec<Server> = servers::lock(&servers)
             .list()

@@ -12,6 +12,9 @@ new features, a new patch version (0.1.1) only fixes.
 - **SubSource as a third source for online subtitles:** add your free SubSource API key under
   Settings › Services › SubSource and choose SubSource in the Online subtitles tab. The services
   are now chosen from a list instead of buttons.
+- **Jimaku for Japanese anime subtitles:** add your free Jimaku API key under Settings › Services ›
+  Jimaku and choose Jimaku in the Online subtitles tab. It is searched only when Japanese is among
+  the chosen languages; single subtitle files and ZIP archives can be added directly.
 
 ## [0.9.0] – 2026-12-11
 

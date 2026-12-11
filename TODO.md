@@ -86,7 +86,7 @@
   - [x] Teil C: Setting „beide Quellen in einer Liste“ (D190)
 - [ ] Weitere Quellen für Online-Untertitel (Wunsch des Nutzers)
   - [x] Teil A: SubSource, Auswahlliste im Tab (D194)
-  - [ ] Teil B: Jimaku (Anime, nur Japanisch)
+  - [x] Teil B: Jimaku (Anime, nur Japanisch, D195)
   - [ ] Teil C: „All“ mit Auswahl der Dienste in Settings
   - [ ] Teil D: 7-Zip als optionales Tool für .7z/.rar
 - [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)

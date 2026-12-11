@@ -238,7 +238,7 @@ describe("systemStrip", () => {
     } as unknown as ToolsStatus_Serialize;
     const items = systemStrip(
       { tools, toolUpdates: null, appUpdate: null, quota: quota(2, 20) },
-      { tmdb: "saved", subdl: "none", opensubtitles: "saved", subsource: "session" },
+      { tmdb: "saved", subdl: "none", opensubtitles: "saved", subsource: "session", jimaku: "none" },
       [{ id: 1, name: "NAS", state: "online" }],
     );
     expect(items.map((i) => [i.label, i.value, i.tone])).toEqual([
@@ -247,6 +247,7 @@ describe("systemStrip", () => {
       ["SubDL", "no key", "off"],
       ["OpenSubtitles", "2 of 20 downloads left", "warning"],
       ["SubSource", "key for this session", "ok"],
+      ["Jimaku", "no key", "off"],
       ["NAS", "online", "ok"],
     ]);
   });

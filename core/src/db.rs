@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::AppError;
 use crate::{
-    folders, jobs, library, opensubtitles, seen, servers, settings, subdl, subsource, tmdb,
+    folders, jimaku, jobs, library, opensubtitles, seen, servers, settings, subdl, subsource, tmdb,
 };
 
 /// File name of the database inside the data folder.
@@ -36,6 +36,7 @@ const TABLES: &[&TableMigrations] = &[
     &subdl::CACHE_MIGRATIONS,
     &opensubtitles::CACHE_MIGRATIONS,
     &subsource::CACHE_MIGRATIONS,
+    &jimaku::CACHE_MIGRATIONS,
     &folders::favorites::MIGRATIONS,
     &folders::favorites::VISITS_MIGRATIONS,
     &seen::MIGRATIONS,

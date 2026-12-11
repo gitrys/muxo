@@ -108,7 +108,10 @@ export function SubtitleDownload({
           onChange={(hearingImpaired) => downloads.setFlags(subtitle, { ...flags, hearingImpaired })}
         />
         <p className="text-xs text-muted-foreground">
-          {subtitle.source === "openSubtitles" ? "The file’s own name" : "The name of the file in the archive"} wins where it
+          {subtitle.source === "openSubtitles" || (subtitle.source === "jimaku" && !subtitle.archiveName.toLowerCase().endsWith(".zip"))
+            ? "The file’s own name"
+            : "The name of the file in the archive"}{" "}
+          wins where it
           says forced or HI. “Add to file” keeps only Muxo’s
           working copy; “Export…” asks where to save the file.
         </p>

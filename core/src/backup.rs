@@ -240,6 +240,8 @@ pub enum RestoreGap {
     OpenSubtitlesLogin,
     /// The SubSource key (D194).
     SubSourceKey,
+    /// The Jimaku key (D195).
+    JimakuKey,
     /// A server whose SSH login was set up, without its key in this keyring.
     ServerLogin {
         name: String,

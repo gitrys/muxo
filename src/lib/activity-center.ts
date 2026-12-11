@@ -420,6 +420,7 @@ export type ServiceKeys = {
   subdl: KeyState | null;
   opensubtitles: KeyState | null;
   subsource: KeyState | null;
+  jimaku: KeyState | null;
 };
 
 function keyItem(key: string, label: string, state: KeyState | null): StripItem {
@@ -464,6 +465,7 @@ export function systemStrip(
         },
   );
   items.push(keyItem("subsource", "SubSource", keys.subsource));
+  items.push(keyItem("jimaku", "Jimaku", keys.jimaku));
   for (const server of servers) {
     items.push({
       key: `server-${server.id}`,

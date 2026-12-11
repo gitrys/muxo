@@ -63,6 +63,8 @@ const fetchOf = (subtitle: SubdlSubtitle, path: string | null) => {
       return commands.opensubtitlesDownload(subtitle.url, path);
     case "subSource":
       return commands.subsourceDownload(subtitle.url, path);
+    case "jimaku":
+      return commands.jimakuDownload(subtitle.url, path);
     case "subdl":
       return commands.subdlDownload(subtitle.url, path);
   }

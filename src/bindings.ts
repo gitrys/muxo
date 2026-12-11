@@ -605,6 +605,32 @@ export const commands = {
 	 *  it (D194).
 	 */
 	subsourceDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("subsource_download", { url, path }, options)),
+	/**  Where the Jimaku key is: in the keyring, for this session only, or nowhere (D195). */
+	jimakuStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("jimaku_status", undefined, options)),
+	/**
+	 *  Checks the Jimaku key with Jimaku and keeps it (keyring, else this session); empties
+	 *  the cache of searches. The key never goes back to the frontend.
+	 */
+	setJimakuKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_jimaku_key", { key }, options)),
+	/**  Forgets the Jimaku key (keyring and session) and the cached searches. */
+	removeJimakuKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_jimaku_key", undefined, options)),
+	/**
+	 *  Searches Jimaku (D195), from the cache unless `refresh`. With `path` (a listed file): "fits"
+	 *  against its name; without a TMDB id the file's title is searched. Its path and name never go
+	 *  to Jimaku.
+	 */
+	jimakuSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("jimaku_search", { query, path, refresh }, options)),
+	/**
+	 *  Searches Jimaku for the listed episodes `paths` of one season (D195, as SubDL's P7a): each
+	 *  result says which of them it covers and fits.
+	 */
+	jimakuSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("jimaku_search_season", { query, paths, refresh }, options)),
+	/**
+	 *  Downloads the Jimaku file `url` (or takes it from the last hour), a single subtitle as a ZIP
+	 *  of its own, into the store of downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
+	 *  it (D195).
+	 */
+	jimakuDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("jimaku_download", { url, path }, options)),
 	/**
 	 *  The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
 	 *  hash (D187).
@@ -3152,7 +3178,9 @@ export type OnTop_Serialize = {
 /**  Where an online subtitle comes from: the same table shows both (OpenSubtitles, D187). */
 export type OnlineSource = "subdl" | "openSubtitles" | 
 /**  SubSource, Subscene's successor (D194). */
-"subSource";
+"subSource" | 
+/**  Jimaku, Japanese subtitles for anime (D195). */
+"jimaku";
 
 /**
  *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
@@ -3895,6 +3923,8 @@ export type Remuxed_Serialize = {
 export type RestoreGap = { kind: "tmdbKey" } | { kind: "subdlKey" } | { kind: "openSubtitlesKey" } | { kind: "openSubtitlesLogin" } | 
 /**  The SubSource key (D194). */
 { kind: "subSourceKey" } | 
+/**  The Jimaku key (D195). */
+{ kind: "jimakuKey" } | 
 /**  A server whose SSH login was set up, without its key in this keyring. */
 { kind: "serverLogin"; name: string } | 
 /**  A folder chosen for a tool that is not there. */
@@ -4402,7 +4432,7 @@ export type SubdlQuery_Deserialize = {
 	title?: string | null,
 	/**
 	 *  The service's own id of a title it matched (to open one of several matches): SubDL's
-	 *  `sd_id`, SubSource's `movieId` (D194).
+	 *  `sd_id`, SubSource's `movieId` (D194), Jimaku's entry id (D195).
 	 */
 	sdId?: number | null,
 	tmdbId?: number | null,
@@ -4422,7 +4452,7 @@ export type SubdlQuery_Serialize = {
 	title: string | null,
 	/**
 	 *  The service's own id of a title it matched (to open one of several matches): SubDL's
-	 *  `sd_id`, SubSource's `movieId` (D194).
+	 *  `sd_id`, SubSource's `movieId` (D194), Jimaku's entry id (D195).
 	 */
 	sdId: number | null,
 	tmdbId: number | null,
