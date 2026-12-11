@@ -3569,3 +3569,14 @@ Anlass: Audit ta08 N4 (H1) und Antwort des Nutzers („Passwortwerte für Sicher
 - **Mindestlänge:** 12 Zeichen statt 8, im Backend (`check_password`) und in der Oberfläche. Gilt nur beim Anlegen einer Sicherung; beim Einspielen wird jedes Passwort angenommen, damit alte Sicherungen mit 8 Zeichen weiter aufgehen.
 - **Stärke:** unter dem Passwortfeld ein Balken mit „weak / fair / strong“ und den geschätzten Bits (Länge × log2 des Zeichenvorrats; unter 50 schwach, unter 75 mittel). Die Schätzung sieht keine Wörter oder Muster und ist als grobe Schätzung beschriftet; sie sperrt nichts. Dazu der Satz, eine Passphrase aus mehreren Wörtern zu nehmen, weil die Datei Server-Logins und API-Keys enthält.
 - **Tests:** `core/tests/backup.rs` (`new_backups_use_the_stronger_key_settings_and_a_longer_password`), `password-strength.test.ts`, `backup-settings.test.tsx`. Dass eine Sicherung mit den alten Werten noch aufgeht, folgt daraus, dass beim Öffnen die Werte aus der Datei gelesen werden (`open_keys`); einen Test mit einer echten alten Datei gibt es nicht.
+
+## D215 – Online subtitles: alle Dateien, Umschalter, in der Zeile nur was fehlt
+
+*2026-12-11*
+
+Korrektur des Nutzers zu D208 (W5): gemeint war nicht, die Liste zu filtern, sondern in der Zeile nur das Fehlende zu zeigen.
+
+- Die Liste zeigt wieder alle Dateien; man will auch für eine Folge mit Untertitel einen besseren laden können. Umschalter „Show all · N“ / „Only missing · N“, Standard „Show all“ (nicht gespeichert). Die gesuchte Datei bleibt bei „Only missing“ wie in D208 stehen.
+- In der Zeile stehen keine Kürzel der vorhandenen Untertitel mehr, nur noch die Pille „Missing: …“. Was die Datei hat, steht im Tooltip des Labels („Has: English, German (forced)“).
+- FPS in der Zeile und Leerzustand bei „Only missing“ bleiben aus D208.
+- **Test:** `online-subtitles-source.test.tsx` (alle Dateien zu Beginn, keine Kürzel, Umschalter); schlägt mit dem alten Standard fehl.

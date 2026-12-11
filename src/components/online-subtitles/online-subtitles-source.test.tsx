@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { commands, type SubdlResult_Serialize, type SubdlSubtitle_Serialize } from "@/bindings";
+import { commands, type LibraryFile_Serialize, type SubdlResult_Serialize, type SubdlSubtitle_Serialize } from "@/bindings";
 import { OnlineSubtitlesTab } from "./online-subtitles-tab";
 
 vi.mock("@/bindings", async (importOriginal) => {
@@ -435,5 +435,61 @@ describe("Online subtitles: results by language (W6, W7, D208)", () => {
     expect(screen.getByText("Film.DE")).toBeTruthy();
     await user.click(within(chips).getByRole("button", { name: /^DE/ }));
     expect(screen.getByText("Film.EN")).toBeTruthy();
+  });
+});
+
+describe("Online subtitles: the file list (D215)", () => {
+  const query = { title: "Film", sdId: null, tmdbId: null, imdbId: null, type: null, year: null, season: null, episode: null, languages: ["EN"] };
+  const file = (name: string, missing: boolean) => ({
+    path: `D:\\${name}.mkv`,
+    name: `${name}.mkv`,
+    label: "Movie",
+    query,
+    searchText: name,
+    tmdbLabel: null,
+    subtitleLanguages: missing ? [] : [{ code: "EN", name: "English", forced: false }],
+    missing: missing ? [{ code: "EN", name: "English", onlyForced: false, sdh: false }] : [],
+  });
+
+  beforeEach(() => {
+    vi.mocked(commands.subdlStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.subsourceStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl"], sendMoviehash: true }));
+    vi.mocked(commands.subdlAccount).mockReturnValue(new Promise(() => {}));
+    vi.mocked(commands.collapsedGroups).mockResolvedValue(ok([]));
+    vi.mocked(commands.subdlFiles).mockResolvedValue(ok([file("Complete", false), file("Lacking", true)]));
+  });
+
+  it("lists every file, shows only what is missing, and “Only missing” hides the complete ones", async () => {
+    const user = userEvent.setup();
+    const library = ["Complete", "Lacking"].map(
+      (name) =>
+        ({ path: `D:\\${name}.mkv`, name: `${name}.mkv`, series: null, status: { status: "pending" } }) as unknown as LibraryFile_Serialize,
+    );
+    render(
+      <OnlineSubtitlesTab
+        active
+        files={library}
+        request={null}
+        isLocked={() => false}
+        onShowSeason={() => {}}
+        onOpenSettings={vi.fn()}
+        sevenZip
+        onShowSevenZip={vi.fn()}
+        back={null}
+      />,
+    );
+    expect(await screen.findByText("Complete.mkv")).toBeTruthy();
+    expect(screen.getByText("Lacking.mkv")).toBeTruthy();
+    expect(screen.getByText("Missing: EN")).toBeTruthy();
+    // The subtitles a file has are no badge in the row any more.
+    expect(screen.queryByText("EN", { selector: "span" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Only missing/ }));
+    expect(screen.queryByText("Complete.mkv")).toBeNull();
+    expect(screen.getByText("Lacking.mkv")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^Show all/ }));
+    expect(screen.getByText("Complete.mkv")).toBeTruthy();
   });
 });

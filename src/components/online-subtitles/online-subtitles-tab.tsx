@@ -19,7 +19,7 @@ import {
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { FileListAside } from "@/components/file-list-aside";
 import { SectionHeader } from "@/components/group-section-header";
-import { CHIP, CHIP_OFF, CodeBadge } from "@/components/original-language-picker";
+import { CHIP, CHIP_OFF } from "@/components/original-language-picker";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
 import { FilterChip, Pill, ToggleChip } from "@/components/ui/chip";
@@ -475,7 +475,8 @@ export function OnlineSubtitlesTab({
 
   const groups = useMemo(() => listedGroups(files, subdlFiles), [files, subdlFiles]);
   // Only the files that miss a subtitle, unless the user asks for all (W5, D208).
-  const [onlyMissing, setOnlyMissing] = useState(true);
+  // All files by default: a file whose subtitle is there may still need a better one (D215).
+  const [onlyMissing, setOnlyMissing] = useState(false);
   const missingCount = subdlFiles.filter((f) => f.missing.length > 0).length;
   const byPath = useMemo(() => new Map(subdlFiles.map((f) => [f.path, f])), [subdlFiles]);
   const toggle = (id: string) => {
@@ -717,15 +718,18 @@ export function OnlineSubtitlesTab({
               <span className="truncate text-sm font-semibold">{file.name}</span>
               {/* Label and languages share one line; what does not fit wraps instead of being cut. */}
               <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span className="max-w-full truncate text-xs text-muted-foreground">
+                {/* Only what is missing shows (D215); the subtitles it has are in the tooltip. */}
+                <span
+                  className="max-w-full truncate text-xs text-muted-foreground"
+                  title={
+                    file.subtitleLanguages.length === 0
+                      ? "No subtitles yet"
+                      : `Has: ${file.subtitleLanguages.map((l) => (l.forced ? `${l.name} (forced)` : l.name)).join(", ")}`
+                  }
+                >
                   {file.label}
                   {fps !== null && ` · ${fps}`}
                 </span>
-                {file.subtitleLanguages.map((l) => (
-                  <span key={`${l.code}-${l.forced}`} title={l.forced ? `${l.name} (forced)` : l.name}>
-                    <CodeBadge code={l.forced ? `${l.code} F` : l.code} />
-                  </span>
-                ))}
                 {missing && (
                   <Pill tone="warning" title={missingTitle(file.missing)}>
                     {missing}
@@ -757,11 +761,11 @@ export function OnlineSubtitlesTab({
           </p>
           {filesRead && subdlFiles.length > 0 && (
             <div role="group" aria-label="Show" className="flex gap-1 pt-1">
-              <FilterChip active={onlyMissing} count={missingCount} onClick={() => setOnlyMissing(true)}>
-                Missing subtitles
-              </FilterChip>
               <FilterChip active={!onlyMissing} count={subdlFiles.length} onClick={() => setOnlyMissing(false)}>
-                All
+                Show all
+              </FilterChip>
+              <FilterChip active={onlyMissing} count={missingCount} onClick={() => setOnlyMissing(true)}>
+                Only missing
               </FilterChip>
             </div>
           )}
