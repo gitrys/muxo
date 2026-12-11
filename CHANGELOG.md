@@ -7,6 +7,8 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.10.1] – 2026-12-11
+
 ### Added
 
 - **Backups with keys and logins:** Settings › App › Backup can now include the API keys, the
@@ -425,7 +427,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/gitrys/muxo/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/gitrys/muxo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gitrys/muxo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/gitrys/muxo/compare/v0.7.0...v0.8.0
