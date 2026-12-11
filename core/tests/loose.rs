@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use muxo_core::db::{self, Db};
 use muxo_core::external::{self, SubtitleStore};
 use muxo_core::jobs::{Job, JobKind, JobManager, JobState, JobsSnapshot};
-use muxo_core::library::{self, LOOSE_ID, Library, LibrarySnapshot};
+use muxo_core::library::{self, LOOSE_ID, Library};
 use muxo_core::subtitle_process::{self, ProcessKind, ProcessParams, ProcessSync};
 use muxo_core::subtitles::hi::HiRules;
 use muxo_core::tools::ToolLocator;
@@ -95,7 +95,7 @@ fn setup(dir: &Path, content: &str) -> Setup {
     let (library, _) = Library::load(Arc::clone(&db)).unwrap();
     let library = Arc::new(Mutex::new(library));
     add(&library, &store, &original);
-    let notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync> = Arc::new(|_| {});
+    let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
     let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ProcessKind::new(
         Arc::clone(&library),
         Arc::new(ToolLocator::new(vec![repo_root()])),
@@ -479,7 +479,7 @@ fn cleaning_up_beside_a_loose_subtitle_on_a_server_that_is_off_does_not_wait() {
         library,
         Arc::default(),
         dir.0.join("data/temp"),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     );
     let params = ProcessParams {
         path: unreachable.to_owned(),

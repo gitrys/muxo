@@ -101,7 +101,7 @@ fn analyse(library: &Mutex<Library>, setup: &Setup, files: &[PathBuf]) {
         Some(&setup.store),
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
 }
 

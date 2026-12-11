@@ -93,7 +93,7 @@ fn analysed_library(dir: &Path, files: &[PathBuf]) -> Arc<Mutex<Library>> {
         &tools,
         2,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     library
 }
@@ -380,7 +380,7 @@ fn the_job_looks_up_films_and_series_and_sends_no_paths() {
         Arc::new(Secrets::load(Box::new(Keyring(Some(
             "0123456789abcdef".to_owned(),
         ))))),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     );
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
     assert_eq!(

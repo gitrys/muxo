@@ -149,7 +149,7 @@ fn several_files_at_a_time_give_the_same_results_as_one_after_the_other() {
             &tools,
             workers,
             &AtomicBool::new(false),
-            |_, done, total| calls.lock().unwrap().push((done, total)),
+            |done, total| calls.lock().unwrap().push((done, total)),
         );
         let elapsed = started.elapsed();
         assert!(!cancelled);
@@ -184,7 +184,7 @@ fn cancelling_leaves_the_rest_pending() {
     let library = pending_library(&files);
     let cancel = AtomicBool::new(false);
     // One worker, cancelled after the first file.
-    let cancelled = analysis::analyze(&library, &files, &all_tools(), 1, &cancel, |_, _, _| {
+    let cancelled = analysis::analyze(&library, &files, &all_tools(), 1, &cancel, |_, _| {
         cancel.store(true, Ordering::Relaxed)
     });
     assert!(cancelled);
@@ -212,7 +212,7 @@ fn removed_and_finished_files_are_skipped() {
         &all_tools(),
         2,
         &AtomicBool::new(false),
-        |_, _, total| {
+        |_, total| {
             assert_eq!(total, 1);
             *count.lock().unwrap() += 1;
         },
@@ -227,7 +227,7 @@ fn removed_and_finished_files_are_skipped() {
         &all_tools(),
         2,
         &AtomicBool::new(false),
-        |_, _, _| *again.lock().unwrap() += 1,
+        |_, _| *again.lock().unwrap() += 1,
     );
     assert_eq!(*again.lock().unwrap(), 0);
 }
@@ -248,7 +248,7 @@ fn the_analysis_runs_as_a_job_and_reports_progress() {
         Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
         {
             let notified = Arc::clone(&notified);
-            Arc::new(move |_| *notified.lock().unwrap() += 1)
+            Arc::new(move || *notified.lock().unwrap() += 1)
         },
         2,
     );

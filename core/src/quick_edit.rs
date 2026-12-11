@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::AppError;
 use crate::analysis::{self, AnalysisTools};
 use crate::jobs::{JobContext, JobKind, JobManager, Lane};
-use crate::library::{self, FileStamp, FileStatus, Library, LibrarySnapshot};
+use crate::library::{self, FileStamp, FileStatus, Library};
 use crate::mkvmerge::{self, Track};
 use crate::platform;
 use crate::proposal::{self, Proposal, TrackFlag};
@@ -176,7 +176,7 @@ pub struct QuickEditParams {
 pub struct QuickEditKind {
     library: Arc<Mutex<Library>>,
     tools: Arc<ToolLocator>,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
     /// Muxo's folder of cut-out audio, emptied of the file's audio when it is done (D122).
     audio_cache: Option<PathBuf>,
 }
@@ -185,7 +185,7 @@ impl QuickEditKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         QuickEditKind {
             library,
@@ -248,19 +248,18 @@ impl JobKind for QuickEditKind {
         let stamp = FileStamp::of(&file);
         let result = analysis::analyze_file(&tools, &file, None);
         let analysed = result.is_ok();
-        let snapshot = {
+        {
             let mut library = library::lock(&self.library);
             library.set_result(&file, result.clone(), stamp);
             if analysed {
                 library.mark_edited_in_place(&params.path, warnings);
             }
-            library.snapshot()
-        };
+        }
         // Done (or changed, so its audio would be cut out again): the kept audio goes (D122).
         if let Some(dir) = &self.audio_cache {
             crate::sync::forget_audio(dir, Path::new(&params.path));
         }
-        (self.notify)(snapshot);
+        (self.notify)();
         result.map(|_| ()).map_err(|e| {
             AppError::ToolFailed(format!(
                 "{name} was edited in place, but reading it again failed: {e}"

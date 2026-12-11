@@ -21,7 +21,7 @@ use crate::AppError;
 use crate::file_cache;
 use crate::jobs::{JobContext, JobKind, JobOutcome};
 use crate::language::LanguageTag;
-use crate::library::{self, FileStatus, Library, LibrarySnapshot};
+use crate::library::{self, FileStatus, Library};
 use crate::mkvmerge::{Track, TrackKind};
 use crate::platform;
 use crate::proposal::{Proposal, TrackProposal};
@@ -1715,7 +1715,7 @@ pub struct SyncKind {
     tools: Arc<ToolLocator>,
     /// The work folder goes to `<temp_dir>/subtitle-sync/`.
     temp_dir: PathBuf,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl SyncKind {
@@ -1723,7 +1723,7 @@ impl SyncKind {
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
         temp_dir: PathBuf,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         SyncKind {
             library,
@@ -1794,12 +1794,11 @@ impl JobKind for SyncKind {
             &progress,
         )?;
         if outcome.applied {
-            let snapshot = {
+            {
                 let mut library = library::lock(&self.library);
                 library.external_synced(&params.path, params.track_id, outcome.cues)?;
-                library.snapshot()
-            };
-            (self.notify)(snapshot);
+            }
+            (self.notify)();
         }
         context.finish(
             &outcome_message(engine, &outcome, &subtitle_name, &file_name),

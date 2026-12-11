@@ -96,7 +96,7 @@ fn analyze(library: &Mutex<Library>, files: &[PathBuf], mkvmerge: Result<PathBuf
         &tools,
         2,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
 }
 

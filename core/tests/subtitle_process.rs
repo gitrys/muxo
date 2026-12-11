@@ -17,7 +17,7 @@ use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::db::Db;
 use muxo_core::external::SubtitleStore;
 use muxo_core::jobs::{Job, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot};
-use muxo_core::library::{self, FileStatus, Library, LibrarySnapshot};
+use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::mkvmerge::Track;
 use muxo_core::subtitle_process::{self, ProcessKind, ProcessParams, ProcessSync};
 use muxo_core::subtitles::hi::HiRules;
@@ -161,7 +161,7 @@ fn setup(dir: &Path, subtitle: &str) -> Setup {
         Some(&store),
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     let (track_id, copy) = {
         let tracks = tracks_of(&library, &film);
@@ -171,7 +171,7 @@ fn setup(dir: &Path, subtitle: &str) -> Setup {
             PathBuf::from(&track.external.as_ref().unwrap().path),
         )
     };
-    let notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync> = Arc::new(|_| {});
+    let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
     let tools = Arc::new(locator());
     let kinds: Vec<Arc<dyn JobKind>> = vec![
         Arc::new(ProcessKind::new(

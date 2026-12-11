@@ -276,7 +276,7 @@ fn library_ready_for_quick_edit(dir: &Path) -> (Arc<Db>, Arc<Mutex<Library>>, St
         &tools,
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     let path = film.to_string_lossy().into_owned();
     library::lock(&library)
@@ -332,7 +332,7 @@ fn the_job_edits_analyses_again_and_marks_the_file() {
     let kind = QuickEditKind::new(
         Arc::clone(&library),
         Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     )
     .with_audio_cache(audio);
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();

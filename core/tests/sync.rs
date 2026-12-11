@@ -150,7 +150,7 @@ fn added(dir: &Path, name: &str, subtitle: &[u8]) -> (Mutex<Library>, PathBuf, V
         Some(&store),
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     let tracks = match &library::lock(&library)
         .file(&film.to_string_lossy())

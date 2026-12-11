@@ -151,23 +151,34 @@ function failedEntry(job: Job_Serialize, files: LibraryFile_Serialize[]): Center
   };
 }
 
-/** Ids of the jobs that still run or wait. */
-export function activeJobIds(jobs: Job_Serialize[]): Set<number> {
-  return new Set(jobs.filter(isActive).map((job) => job.id));
+/**
+ * Each job's state as last seen: state, attempt and time of the last change. Two snapshots with the
+ * same mark for a job show the same step of it.
+ */
+export type JobMarks = ReadonlyMap<number, string>;
+
+export function jobMarks(jobs: Job_Serialize[]): JobMarks {
+  return new Map(jobs.map((job) => [job.id, `${job.state}:${job.attempts}:${job.updatedAt ?? ""}`]));
 }
 
 /**
- * Jobs that were active (`before`) and have now failed: each also gets a toast (D193 addendum),
- * so a failure is noticed while the center stays closed. Only jobs seen running in this window,
- * so a start does not repeat old failures; analysis and TMDB lookups have their own notices.
+ * Jobs that failed since the last snapshot (`before`): each also gets a toast (D193 addendum),
+ * so a failure is noticed while the center stays closed. A job counts when it is new or its mark
+ * changed, so a failure the last snapshot already showed is not repeated. Not only jobs seen
+ * running: `JobsChanged` comes bundled (D203), so a job that fails within one interval may be
+ * seen first as failed. The caller passes no marks for the first snapshot of a window, so a start
+ * does not repeat old failures; analysis and TMDB lookups have their own notices.
  */
 export function newFailures(
-  before: ReadonlySet<number>,
+  before: JobMarks,
   jobs: Job_Serialize[],
   files: LibraryFile_Serialize[],
 ): CenterEntry[] {
+  const now = jobMarks(jobs);
   return jobs
-    .filter((job) => before.has(job.id) && job.state === "failed" && !STOPPED_BY_VIEW.includes(job.kind))
+    .filter(
+      (job) => job.state === "failed" && before.get(job.id) !== now.get(job.id) && !STOPPED_BY_VIEW.includes(job.kind),
+    )
     .map((job) => failedEntry(job, files));
 }
 

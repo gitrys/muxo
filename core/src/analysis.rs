@@ -12,7 +12,7 @@ use crate::AppError;
 use crate::external::{self, ExternalSubtitle, SubtitleStore};
 use crate::ffprobe;
 use crate::jobs::{JobContext, JobKind, JobManager};
-use crate::library::{self, FileStamp, Library, LibrarySnapshot};
+use crate::library::{self, FileStamp, Library};
 use crate::mkvmerge::{self, Track};
 use crate::tools::{self, ToolLocator};
 
@@ -81,7 +81,8 @@ pub fn analyze_file(
 }
 
 /// Analyses the files of `files` that are still pending in `library`, `workers` at a time, and
-/// stores each result. Calls `on_done(snapshot, done, total)` after each stored file. Once
+/// stores each result. Calls `on_done(done, total)` after each stored file; the caller reads the list itself when it
+/// needs it (D203: a snapshot here, under the lock, cost +36 % at 1000 files and was never read). Once
 /// `cancel` is set no new file starts and running tools are stopped; their files stay pending.
 /// Returns whether it was cancelled.
 pub fn analyze(
@@ -90,7 +91,7 @@ pub fn analyze(
     tools: &AnalysisTools,
     workers: usize,
     cancel: &AtomicBool,
-    on_done: impl Fn(LibrarySnapshot, usize, usize) + Sync,
+    on_done: impl Fn(usize, usize) + Sync,
 ) -> bool {
     analyze_with_subtitles(library, files, tools, None, workers, cancel, on_done)
 }
@@ -105,7 +106,7 @@ pub fn analyze_with_subtitles(
     subtitles: Option<&SubtitleStore>,
     workers: usize,
     cancel: &AtomicBool,
-    on_done: impl Fn(LibrarySnapshot, usize, usize) + Sync,
+    on_done: impl Fn(usize, usize) + Sync,
 ) -> bool {
     let files: Vec<&PathBuf> = {
         let library = library::lock(library);
@@ -140,7 +141,7 @@ pub fn analyze_with_subtitles(
                         }
                         _ => None,
                     };
-                    let snapshot = {
+                    {
                         let mut library = library::lock(library);
                         // A failed analysis (a tool missing, say) keeps it new for the next try.
                         if result.is_ok() {
@@ -159,10 +160,9 @@ pub fn analyze_with_subtitles(
                                 library.note(&key, format!("Not added: {}", failed.join("; ")));
                             }
                         }
-                        library.snapshot()
-                    };
+                    }
                     let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    on_done(snapshot, finished, total);
+                    on_done(finished, total);
                 }
             });
         }
@@ -207,7 +207,7 @@ pub struct AnalyzeParams {
 pub struct AnalyzeKind {
     library: Arc<Mutex<Library>>,
     tools: Arc<ToolLocator>,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
     workers: usize,
     subtitles: Option<Arc<SubtitleStore>>,
 }
@@ -216,7 +216,7 @@ impl AnalyzeKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
         workers: usize,
     ) -> Self {
         AnalyzeKind {
@@ -259,8 +259,8 @@ impl JobKind for AnalyzeKind {
             self.subtitles.as_deref(),
             self.workers,
             context.cancel_flag(),
-            |snapshot, done, total| {
-                (self.notify)(snapshot);
+            |done, total| {
+                (self.notify)();
                 progress(
                     done as f64 / total as f64,
                     &format!("Analysed {done} of {total} files"),

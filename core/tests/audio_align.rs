@@ -1218,7 +1218,7 @@ fn cleaning_up_after_a_merge_on_a_server_that_is_off_does_not_wait() {
     let kind = audio_merge::MergeKind::new(
         Arc::new(std::sync::Mutex::new(Library::in_memory())),
         Arc::default(),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
         trash,
         Vec::new(),
     );

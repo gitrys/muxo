@@ -14,7 +14,7 @@ use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::jobs::{JobContext, JobKind, JobManager};
 use crate::language::LanguageTag;
-use crate::library::{self, Library, LibrarySnapshot};
+use crate::library::{self, Library};
 use crate::secrets::Secrets;
 
 const BASE_URL: &str = "https://api.themoviedb.org/3";
@@ -890,7 +890,7 @@ pub struct TmdbLookupKind {
     library: Arc<Mutex<Library>>,
     tmdb: Arc<Tmdb>,
     secrets: Arc<Secrets>,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl TmdbLookupKind {
@@ -898,7 +898,7 @@ impl TmdbLookupKind {
         library: Arc<Mutex<Library>>,
         tmdb: Arc<Tmdb>,
         secrets: Arc<Secrets>,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         TmdbLookupKind {
             library,
@@ -937,7 +937,7 @@ impl JobKind for TmdbLookupKind {
             report(done, total);
             let now = now_ms();
             let found = self.tmdb.lookup(&key, query, now)?;
-            let snapshot = {
+            {
                 let mut library = library::lock(&self.library);
                 library.set_tmdb(
                     target,
@@ -947,9 +947,8 @@ impl JobKind for TmdbLookupKind {
                         by_hand: false,
                     },
                 );
-                library.snapshot()
-            };
-            (self.notify)(snapshot);
+            }
+            (self.notify)();
         }
         // Then the titles the file names need (D127), for the matches just found too.
         let (titles, language) = {
@@ -979,12 +978,11 @@ impl JobKind for TmdbLookupKind {
                 language: l.clone(),
                 title: found.title.clone(),
             });
-            let snapshot = {
+            {
                 let mut library = library::lock(&self.library);
                 library.set_tmdb_titles(target, *id, found.original_title, local);
-                library.snapshot()
-            };
-            (self.notify)(snapshot);
+            }
+            (self.notify)();
         }
         Ok(())
     }

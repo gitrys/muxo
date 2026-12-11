@@ -16,7 +16,7 @@ use muxo_core::db::Db;
 use muxo_core::external::{self, SubtitleStore};
 use muxo_core::extract::{self, ExtractKind, ExtractMode, ExtractParams, ExtractTools};
 use muxo_core::jobs::{Job, JobKind, JobManager, JobOutcome, JobState};
-use muxo_core::library::{self, FileStatus, Library, LibrarySnapshot};
+use muxo_core::library::{self, FileStatus, Library};
 use muxo_core::mkvmerge::{ExternalSource, Track, TrackKind};
 use muxo_core::subtitles::hi::HiRules;
 use muxo_core::tools::ToolLocator;
@@ -458,7 +458,7 @@ fn run_job(
         Some(&SubtitleStore::new(store.clone(), true)),
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     assert!(matches!(
         library::lock(&library)
@@ -467,7 +467,7 @@ fn run_job(
             .status,
         FileStatus::Ready { .. }
     ));
-    let notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync> = Arc::new(|_| {});
+    let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
     let kinds: Vec<Arc<dyn JobKind>> = vec![Arc::new(ExtractKind::new(
         Arc::clone(&library),
         Arc::new(ToolLocator::new(vec![repo_root()])),
@@ -590,7 +590,7 @@ fn cleaning_up_after_an_export_on_a_server_that_is_off_does_not_wait() {
         Arc::default(),
         None,
         None,
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     );
     let params = ExtractParams {
         path: r"C:\media\Film.mkv".to_owned(),

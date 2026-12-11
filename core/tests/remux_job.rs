@@ -77,7 +77,7 @@ fn library_with(dir: &Path, name: &str) -> (Arc<Db>, Arc<Mutex<Library>>, String
         &tools,
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     (db, library, film.to_string_lossy().into_owned())
 }
@@ -138,7 +138,7 @@ fn a_remux_job_writes_the_file_and_marks_it_remuxed() {
     let kind = RemuxKind::new(
         Arc::clone(&library),
         Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     )
     .with_audio_cache(audio);
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
@@ -243,7 +243,7 @@ fn a_change_to_several_files_is_refused_while_one_of_them_is_remuxed() {
         &tools,
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     let second = second.to_string_lossy().into_owned();
     let both = vec![film.clone(), second.clone()];
@@ -312,7 +312,7 @@ fn every_change_by_hand_is_refused_while_the_file_is_remuxed() {
         },
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     let other = other.to_string_lossy().into_owned();
     let series = {
@@ -488,7 +488,7 @@ fn an_interrupted_remux_leaves_no_partial_file() {
     let kind = RemuxKind::new(
         Arc::new(Mutex::new(Library::in_memory())),
         Arc::default(),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     );
     kind.recover(&serde_json::to_value(&params).unwrap())
         .unwrap();
@@ -580,7 +580,7 @@ fn cleaning_up_on_a_server_that_is_off_does_not_wait() {
     let kind = RemuxKind::new(
         Arc::new(Mutex::new(Library::in_memory())),
         Arc::default(),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     );
     let started = Instant::now();
     kind.recover(&serde_json::to_value(&params).unwrap())
@@ -714,7 +714,7 @@ fn a_remux_names_the_file_by_the_template_and_never_overwrites() {
     let kind = RemuxKind::new(
         Arc::clone(&library),
         Arc::new(muxo_core::tools::ToolLocator::new(vec![repo_root()])),
-        Arc::new(|_| {}),
+        Arc::new(|| {}),
     );
     let jobs = JobManager::start(db, vec![Arc::new(kind)], |_| {}).unwrap();
     remux::enqueue_remux(

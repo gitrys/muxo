@@ -541,7 +541,7 @@ export default function App() {
   // Failures also as a toast, besides their card in the center (D193 addendum); successes not.
   const { retryJob: sendRetry } = jobs;
   const retryJob = useCallback((id: number) => void sendRetry(id), [sendRetry]);
-  useJobFailed(jobs.jobs, files, retryJob);
+  useJobFailed(jobs.loaded ? jobs.jobs : null, files, retryJob);
   useNotice(analysisStoppedNotice(work.view, retryJob));
   useNotice(tmdbStoppedNotice(work.view, retryJob));
   // The card "Show tools" opens the Tools view at (D80).

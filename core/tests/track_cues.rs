@@ -83,7 +83,7 @@ fn run_job(dir: &Path, video: &Path, track_id: u32, cache: &Path) -> Job {
         None,
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     assert!(matches!(
         library::lock(&library)

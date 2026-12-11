@@ -64,6 +64,8 @@ export function useJobs() {
 
   return {
     jobs: snapshot?.jobs ?? [],
+    /** Whether the first snapshot has come; before it, `jobs` is empty, not "no jobs". */
+    loaded: snapshot !== null,
     error,
     toolError,
     retryError,

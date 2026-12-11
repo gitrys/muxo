@@ -18,7 +18,7 @@ use crate::AppError;
 use crate::external::ExternalSubtitle;
 use crate::folders;
 use crate::jobs::{JobContext, JobKind, JobManager, JobOutcome};
-use crate::library::{self, FileStatus, LOOSE_ID, Library, LibrarySnapshot};
+use crate::library::{self, FileStatus, LOOSE_ID, Library};
 use crate::mkvmerge::Track;
 use crate::subtitles::hi::{self, HiRules};
 use crate::sync::{self, OptionValues, SyncInput};
@@ -340,7 +340,7 @@ pub struct ProcessKind {
     tools: Arc<ToolLocator>,
     /// The sync's work folder goes to `<temp_dir>/subtitle-process/`.
     temp_dir: PathBuf,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl ProcessKind {
@@ -348,7 +348,7 @@ impl ProcessKind {
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
         temp_dir: PathBuf,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         ProcessKind {
             library,
@@ -425,12 +425,11 @@ impl ProcessKind {
         cues: usize,
         changed: bool,
     ) -> Result<(), AppError> {
-        let snapshot = {
+        {
             let mut library = library::lock(&self.library);
             library.loose_synced(&params.path, cues, changed)?;
-            library.snapshot()
-        };
-        (self.notify)(snapshot);
+        }
+        (self.notify)();
         Ok(())
     }
 
@@ -450,12 +449,11 @@ impl ProcessKind {
         let saved = loose_target(&loose.original, loose.saved_to.as_deref())?;
         save_loose(&loose.original, &target.copy, &saved)?;
         let saved = saved.path;
-        let snapshot = {
+        {
             let mut library = library::lock(&self.library);
             library.loose_saved(&params.path, saved.to_string_lossy().into_owned())?;
-            library.snapshot()
-        };
-        (self.notify)(snapshot);
+        }
+        (self.notify)();
         let name = saved.file_name().map_or_else(
             || saved.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -465,12 +463,11 @@ impl ProcessKind {
 
     /// After a step replaced the copy: its cues as they are now, UTF-8; the window hears of it.
     fn rewritten(&self, params: &ProcessParams, cues: usize) -> Result<(), AppError> {
-        let snapshot = {
+        {
             let mut library = library::lock(&self.library);
             library.external_synced(&params.path, params.track_id, cues)?;
-            library.snapshot()
-        };
-        (self.notify)(snapshot);
+        }
+        (self.notify)();
         Ok(())
     }
 }

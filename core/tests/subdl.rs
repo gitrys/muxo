@@ -687,7 +687,7 @@ fn listed(dir: &Path) -> (Arc<Mutex<Library>>, String, String) {
         &tools,
         2,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
     let key = |p: &Path| p.to_string_lossy().into_owned();
     (library, key(&film), key(&episode))

@@ -11,7 +11,7 @@ use muxo_core::app_update::{self, AppUpdate, AppUpdateState};
 use muxo_core::audio_align::{self, AlignKind, AlignParams};
 use muxo_core::audio_merge::{self, MergeKind, MergeRequest};
 use muxo_core::audio_play::AudioWish;
-use muxo_core::coalesce::Coalescer;
+use muxo_core::coalesce::{Coalescer, Latest};
 use muxo_core::db::Db;
 use muxo_core::edits::{MoveDirection, TrackChange};
 use muxo_core::external::{self, SubtitleStore};
@@ -506,12 +506,21 @@ fn start_jobs(
         )),
     ];
     let app = app.clone();
+    // Bundled like `LibraryChanged` (D203): an analysis reports once per file, and each event made
+    // the window render everything again. A change after a quiet time still goes out at once.
+    let sender = Latest::start(
+        "jobs",
+        LIBRARY_SEND_INTERVAL,
+        move |snapshot: JobsSnapshot| {
+            if let Err(e) = JobsChanged(snapshot).emit(&app) {
+                log::warn!("Sending JobsChanged failed: {e}");
+            }
+        },
+    )?;
     let manager = JobManager::start(db, kinds, move |snapshot| {
         work.jobs_changed(&snapshot);
         power.jobs_changed(&snapshot.jobs);
-        if let Err(e) = JobsChanged(snapshot).emit(&app) {
-            log::warn!("Sending JobsChanged failed: {e}");
-        }
+        sender.put(snapshot);
     })?;
     // From now on the library refuses changes by hand to files in a remux (ta09 B2).
     library::lock(&library).lock_during_jobs(manager.active_jobs());
@@ -612,10 +621,10 @@ fn power_notifier(app: &AppHandle) -> muxo_core::power::Notify {
 }
 
 /// For background work: reports each change of the file list, sent at a bounded rate (D36). The
-/// snapshot of the job kind is not used, the sender reads the list when it sends.
-fn library_notifier(sender: &Arc<Coalescer>) -> Arc<dyn Fn(LibrarySnapshot) + Send + Sync> {
+/// sender reads the list when it sends, so the job kinds pass no snapshot (D203).
+fn library_notifier(sender: &Arc<Coalescer>) -> Arc<dyn Fn() + Send + Sync> {
     let sender = Arc::clone(sender);
-    Arc::new(move |_snapshot| sender.soon())
+    Arc::new(move || sender.soon())
 }
 
 /// Analyses `files` as a job (progress, cancel, retry). Without the job system (D16) it runs on a
@@ -661,7 +670,7 @@ fn start_analysis(app: &AppHandle, jobs: &Jobs, library: SharedLibrary, files: V
                 store.as_deref(),
                 analysis::default_workers(),
                 &AtomicBool::new(false),
-                |_, _, _| {
+                |_, _| {
                     if let Some(sender) = &sender {
                         sender.soon();
                     }

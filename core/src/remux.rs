@@ -15,7 +15,7 @@ use specta::Type;
 use crate::AppError;
 use crate::jobs::{ActiveJobs, JobContext, JobKind, JobManager, Lane};
 use crate::language::{self, LanguageTag};
-use crate::library::{self, FileStatus, Library, LibraryFile, LibrarySnapshot};
+use crate::library::{self, FileStatus, Library, LibraryFile};
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::output_name::{self, NameSource, OutputName};
 use crate::platform;
@@ -669,7 +669,7 @@ impl RemuxParams {
 pub struct RemuxKind {
     library: Arc<Mutex<Library>>,
     tools: Arc<ToolLocator>,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
     /// Muxo's folder of cut-out audio, emptied of the file's audio when it is done (D122).
     audio_cache: Option<PathBuf>,
 }
@@ -678,7 +678,7 @@ impl RemuxKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         RemuxKind {
             library,
@@ -749,17 +749,16 @@ impl JobKind for RemuxKind {
             },
         )?;
 
-        let snapshot = {
+        {
             let mut library = library::lock(&self.library);
             // False when the file was removed meanwhile; the new file stays all the same.
             library.mark_remuxed(&params.path, &outcome);
-            library.snapshot()
-        };
+        }
         // Done: the audio a sync cut out of it is no longer needed (D122).
         if let Some(dir) = &self.audio_cache {
             crate::sync::forget_audio(dir, Path::new(&params.path));
         }
-        (self.notify)(snapshot);
+        (self.notify)();
         Ok(())
     }
 

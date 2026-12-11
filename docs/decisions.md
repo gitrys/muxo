@@ -3402,3 +3402,23 @@ Anlass: Audit vom 11.12. (`audit/2026-12-11_gesamtliste-befunde.md`, Paket 1: G2
 - **Bewusst nicht geändert:** `h-[49px]` der Fußleiste (D125 begründet die Höhe; Höhen prüft der Test nicht, nur Abstände) und der Abschnittskopf der Seriengruppen (`text-xs font-bold uppercase`): ihn auf `text-2xs` zu setzen, machte die erste Ebene kleiner als die zweite; das gehört zu den Bausteinen aus G14.
 - **Tests:** `selection.test.ts` (`successorAfterRemoval`), `file-list-remove-focus.test.tsx` (Entf → nachrückende Zeile, letzte Zeile → vorige, Fokus woanders bleibt), `toasts.test.ts` und `toaster.test.tsx` (Maus, Fokus, 10 s mit Knopf, Warnung ohne Uhr), `audio-sync-tab.test.tsx` (Griff per Tastatur), `audio-sync.test.ts` (Pfeil auf `separator`), `contrast.test.ts` (Menübalken), `style-guard.test.ts`. Gegenprobe: ohne das Fokussieren in `file-list.tsx` schlagen die Fokus-Tests fehl.
 - **Offen:** Fokus nach „Remove“ eines Profils oder Slots in den Settings; Sichtprüfung der Menüs und des Rings in allen Schemas (`docs/e2e-pending.md`).
+
+## D203 – Jobs-Stand gebündelt, kein Snapshot mehr je analysierter Datei
+
+*2026-12-11*
+
+Anlass: Audit vom 11.12. (`audit/2026-12-11_gesamtliste-befunde.md`, Paket 2: G7 Teil a, G8; Quelle ta07 P1-a, P2-a).
+
+- **`JobsChanged` gebündelt (G7):** Jede Änderung eines Jobs schickte den ganzen Jobs-Stand sofort an das Fenster; bei 1000 Dateien in einer Analyse ≈ 1000 Events und Renders. Jetzt geht er wie `WorkChanged` über den Coalescer (`LIBRARY_SEND_INTERVAL`, 150 ms): nach einer ruhigen Zeit sofort, in einer Folge höchstens einmal je Intervall, und immer der neueste Stand (`coalesce::Latest`). Abbrechen und Wiederholen bekommen kein eigenes `now()`: der erste Event nach einer Pause geht ohnehin sofort, in einer laufenden Folge wartet er höchstens 150 ms.
+- **Fehlschläge im Fenster:** Weil ein Job jetzt innerhalb eines Intervalls von „wartet“ direkt auf „fehlgeschlagen“ springen kann, ohne dass das Fenster „läuft“ je sieht, zählte die alte Erkennung („war aktiv, ist jetzt fehlgeschlagen“) solche Fehlschläge nicht. Neu (`jobMarks`/`newFailures` in `activity-center.ts`): ein fehlgeschlagener Job zählt, wenn er neu ist oder sich Zustand, Versuche oder Zeitstempel geändert haben. Der erste Stand nach dem Start gilt als bekannt (`useJobs().loaded`), damit alte Fehlschläge aus der Datenbank keine Meldung auslösen.
+- **Kein Snapshot unter dem Lock (G8):** Die Analyse und die übrigen Jobs, die die Bibliothek ändern (Remux, Quick-Edit, Extrahieren, Untertitel, Sync, Audio, TMDB), bauten nach jeder Datei unter dem Library-Lock einen vollständigen `LibrarySnapshot`, den der Empfänger nur weiterreichte. Jetzt melden sie nur „geändert“ (`notify: Arc<dyn Fn()>`); den Snapshot baut der Coalescer der Bibliothek einmal je Intervall außerhalb dieses Pfads. `analyze` meldet dem Fortschritt nur noch `(done, total)`.
+- **Messung** (`cargo test -p muxo-core --release --test perf_analysis -- --ignored --nocapture`, nur mkvmerge, Dateien als Hardlinks auf die Fixtures; vorher im Stand e8d06be, nachher mit diesem Plan, gleicher Rechner, nacheinander):
+
+  | Dateien | vorher | nachher |
+  |---|---|---|
+  | 250 | 3,87 s (15,5 ms/Datei) | 3,77 s (15,1 ms/Datei) |
+  | 500 | 7,99 s (16,0 ms/Datei) | 7,81 s (15,6 ms/Datei) |
+  | 1000 | 18,19 s (18,2 ms/Datei) | 17,78 s (17,8 ms/Datei) |
+
+  Im Kern also 2–3 % schneller, nicht die 16–36 % aus ta07; ein Lauf je Seite, die Streuung ist nicht bestimmt. Die Zeit je Datei wächst in beiden Ständen mit der Anzahl, der Snapshot war also nicht die Hauptursache. Nicht gemessen: die Zahl der Events und Renders im Fenster (vorher ≈ 1 je Datei, nachher höchstens ≈ 7 je Sekunde nach der Konstruktion des Coalescers); das ist der Teil von G7, den ta07 als „im Fenster noch nicht gemessen“ führt.
+- **Tests:** `coalesce.rs` (`Latest` schickt nur den neuesten Wert einer Folge; `now()` sofort und nie doppelt), `core/tests/fixtures.rs` (Analyse meldet `(1,2)`, `(2,2)`), `activity-center.test.ts` und `use-job-failed.test.tsx` (Fehlschlag ohne sichtbares „läuft“ wird gemeldet, alte Fehlschläge beim Start nicht, Wiederholen und erneutes Scheitern zählt wieder). `cargo test --workspace` lief, weil das Job-System berührt ist.

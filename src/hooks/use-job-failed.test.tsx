@@ -51,4 +51,23 @@ describe("useJobFailed", () => {
     rerender({ jobs: [job("succeeded"), job("failed", { id: 8 })] });
     expect(showToast).not.toHaveBeenCalled();
   });
+
+  it("waits for the first snapshot before it compares (D203)", () => {
+    const { rerender } = renderHook(({ jobs }: { jobs: Job_Serialize[] | null }) => useJobFailed(jobs, [], vi.fn()), {
+      initialProps: { jobs: null as Job_Serialize[] | null },
+    });
+    rerender({ jobs: [job("failed", { id: 8 })] });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  // JobsChanged comes bundled (D203): a job can be seen first when it has failed already.
+  it("shows a job that failed before it was ever seen running, and a retry that failed again", () => {
+    const { rerender } = renderHook(({ jobs }) => useJobFailed(jobs, [], vi.fn()), {
+      initialProps: { jobs: [] as Job_Serialize[] },
+    });
+    rerender({ jobs: [job("failed", { error: "No mkvmerge." })] });
+    expect(showToast).toHaveBeenCalledTimes(1);
+    rerender({ jobs: [job("failed", { error: "No mkvmerge.", attempts: 2, updatedAt: 5 })] });
+    expect(showToast).toHaveBeenCalledTimes(2);
+  });
 });

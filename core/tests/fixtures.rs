@@ -252,7 +252,7 @@ fn library_adds_each_file_once_and_stores_results() {
     assert!(again.to_analyze.is_empty());
     assert_eq!(again.already_listed, 1);
 
-    let snapshots = Mutex::new(Vec::new());
+    let reports = Mutex::new(Vec::new());
     let tools = analysis::AnalysisTools {
         mkvmerge: Ok(mkvmerge_path()),
         ffprobe: None,
@@ -263,12 +263,13 @@ fn library_adds_each_file_once_and_stores_results() {
         &tools,
         2,
         &AtomicBool::new(false),
-        |s, _, _| snapshots.lock().unwrap().push(s),
+        |done, total| reports.lock().unwrap().push((done, total)),
     );
     assert!(!cancelled);
 
-    let snapshots = snapshots.into_inner().unwrap();
-    assert_eq!(snapshots.len(), 2, "one snapshot per analysed file");
+    let mut reports = reports.into_inner().unwrap();
+    reports.sort_unstable();
+    assert_eq!(reports, [(1, 2), (2, 2)], "one report per analysed file");
     let last = library::lock(&library).snapshot();
     assert!(
         matches!(last.files[0].status, FileStatus::Ready { ref tracks, .. } if tracks.len() == 7)
@@ -296,7 +297,7 @@ fn library_marks_every_file_failed_when_mkvmerge_is_missing() {
         &tools,
         1,
         &AtomicBool::new(false),
-        |_, _, _| {},
+        |_, _| {},
     );
 
     let snapshot = library::lock(&library).snapshot();

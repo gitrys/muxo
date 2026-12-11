@@ -131,6 +131,47 @@ impl Inner {
     }
 }
 
+/// Sends the newest of a stream of values at a bounded rate (audit 2026-12-11 ta07 P1-a, D203):
+/// for a state that is handed over whole each time instead of read when sending, such as the
+/// job list. [`Latest::put`] keeps only the newest value; the sender thread sends it as
+/// [`Coalescer`] does, and a value that was replaced before it went out is never sent.
+pub struct Latest<T> {
+    value: Arc<Mutex<Option<T>>>,
+    coalescer: Coalescer,
+}
+
+impl<T: Send + 'static> Latest<T> {
+    /// Starts the sender thread; `send` gets each value that goes out.
+    pub fn start(
+        name: &str,
+        interval: Duration,
+        send: impl Fn(T) + Send + Sync + 'static,
+    ) -> Result<Latest<T>, AppError> {
+        let value: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
+        let coalescer = Coalescer::start(name, interval, {
+            let value = Arc::clone(&value);
+            move || {
+                let next = value.lock().unwrap_or_else(PoisonError::into_inner).take();
+                if let Some(next) = next {
+                    send(next);
+                }
+            }
+        })?;
+        Ok(Latest { value, coalescer })
+    }
+
+    /// Keeps `value` as the newest and lets the sender thread send it soon.
+    pub fn put(&self, value: T) {
+        *self.value.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
+        self.coalescer.soon();
+    }
+
+    /// Sends the newest value before it returns, if it has not gone out yet.
+    pub fn now(&self) {
+        self.coalescer.now();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +259,55 @@ mod tests {
         coalescer.soon();
         thread::sleep(Duration::from_millis(200));
         assert_eq!(recorder.sent(), [7]);
+    }
+
+    #[test]
+    fn latest_sends_only_the_newest_value_of_a_burst() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let latest = Latest::start("test-latest", Duration::from_millis(300), {
+            let sent = Arc::clone(&sent);
+            move |value: u32| sent.lock().unwrap().push(value)
+        })
+        .unwrap();
+        latest.put(1);
+        wait_until("the first value is sent", || {
+            sent.lock().unwrap().len() == 1
+        });
+        // 1000 values within the interval, as one per analysed file: few sends, the last one last.
+        for value in 2..=1000 {
+            latest.put(value);
+        }
+        wait_until("the last value is sent", || {
+            sent.lock().unwrap().last() == Some(&1000)
+        });
+        let sent = sent.lock().unwrap().clone();
+        assert!(sent.len() <= 3, "sent {sent:?}");
+        assert!(
+            sent.is_sorted(),
+            "an older value followed a newer one: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn latest_now_sends_at_once_and_never_twice() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let latest = Latest::start("test-latest-now", Duration::from_secs(60), {
+            let sent = Arc::clone(&sent);
+            move |value: u32| sent.lock().unwrap().push(value)
+        })
+        .unwrap();
+        latest.put(1);
+        wait_until("the first value is sent", || {
+            sent.lock().unwrap().len() == 1
+        });
+        // Within the interval a new value waits, until a command asks for it.
+        latest.put(2);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(*sent.lock().unwrap(), [1]);
+        latest.now();
+        assert_eq!(*sent.lock().unwrap(), [1, 2]);
+        // Nothing new: `now` sends nothing, the waiting send finds nothing either.
+        latest.now();
+        assert_eq!(*sent.lock().unwrap(), [1, 2]);
     }
 }

@@ -14,7 +14,7 @@ use specta::Type;
 use crate::AppError;
 use crate::external;
 use crate::jobs::{JobContext, JobKind, JobOutcome};
-use crate::library::{self, FileStatus, Library, LibrarySnapshot};
+use crate::library::{self, FileStatus, Library};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
 use crate::remux;
@@ -361,7 +361,7 @@ pub struct ExtractKind {
     /// Muxo's temporary folder: "Add as track without HI" writes under `subtitle-extract/` there
     /// and leaves nothing (D96); `None` without a data folder.
     temp_dir: Option<PathBuf>,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl ExtractKind {
@@ -370,7 +370,7 @@ impl ExtractKind {
         tools: Arc<ToolLocator>,
         store: Option<PathBuf>,
         temp_dir: Option<PathBuf>,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         ExtractKind {
             library,
@@ -397,12 +397,8 @@ impl ExtractKind {
         let mkvmerge = self.tools.find(&mkvmerge::TOOL)?;
         let (_, next) = library::lock(&self.library).externals_of(path)?;
         let added = external::import(&mkvmerge, store, Path::new(path), saved, next, None)?;
-        let (known, snapshot) = {
-            let mut library = library::lock(&self.library);
-            let known = library.add_external(path, vec![added])?;
-            (known, library.snapshot())
-        };
-        (self.notify)(snapshot);
+        let known = library::lock(&self.library).add_external(path, vec![added])?;
+        (self.notify)();
         external::refuse_known(&known)
     }
 }

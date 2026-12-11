@@ -17,7 +17,7 @@ use crate::AppError;
 use crate::analysis::{self, AnalysisTools};
 use crate::jobs::{JobContext, JobKind, JobManager, JobOutcome, Lane};
 use crate::language::LanguageTag;
-use crate::library::{self, FileStamp, Library, LibrarySnapshot};
+use crate::library::{self, FileStamp, Library};
 use crate::mkvmerge::{self, Track, TrackKind};
 use crate::platform;
 use crate::reach;
@@ -1030,7 +1030,7 @@ pub fn finished_message(target: MergeTarget, outcome: &MergeOutcome) -> String {
 pub struct MergeKind {
     library: Arc<Mutex<Library>>,
     tools: Arc<ToolLocator>,
-    notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+    notify: Arc<dyn Fn() + Send + Sync>,
     trash: Arc<Trash>,
     /// The audio a sync cut out (D122) and the tracks decoded for lining up (D141): a replaced
     /// file's go.
@@ -1041,7 +1041,7 @@ impl MergeKind {
     pub fn new(
         library: Arc<Mutex<Library>>,
         tools: Arc<ToolLocator>,
-        notify: Arc<dyn Fn(LibrarySnapshot) + Send + Sync>,
+        notify: Arc<dyn Fn() + Send + Sync>,
         trash: Arc<Trash>,
         audio_caches: Vec<PathBuf>,
     ) -> Self {
@@ -1121,12 +1121,11 @@ impl JobKind for MergeKind {
                 let tools = AnalysisTools::find(&self.tools);
                 let stamp = FileStamp::of(&reference);
                 let result = analysis::analyze_file(&tools, &reference, None);
-                let snapshot = {
+                {
                     let mut library = library::lock(&self.library);
                     library.set_result_after_merge(&reference, result, stamp, outcome.added_at);
-                    library.snapshot()
-                };
-                (self.notify)(snapshot);
+                }
+                (self.notify)();
             }
         }
 
