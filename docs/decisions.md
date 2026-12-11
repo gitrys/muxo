@@ -3589,5 +3589,5 @@ Korrektur des Nutzers zu D209: gemeint war vor allem die Spurtabelle in Main.
 
 - In der Spurtabelle wählt Strg+Klick (⌘ am Mac) auf eine Untertitelspur sie aus oder wieder ab; Klicks auf Knöpfe und Felder der Zeile zählen nicht. Gewählte Zeilen tragen `ROW_SELECTED` und `aria-selected`.
 - Sind genau zwei gewählt, vergleicht „Compare cues…“ im Rechtsklick-Menü und im „⋯“ einer der beiden genau diese zwei (`second` im Dialog aus D209). Hat die andere keine lesbaren Cues, ist der Eintrag gesperrt mit „Track N has no cues Muxo can read.“. Ohne zwei Gewählte gilt weiter D159 (Muxo schlägt den Partner vor).
-- Die Auswahl gilt je Datei und ist beim Wechsel der Datei leer. Esc leert sie nicht (eigene Taste nur nach Rückfrage).
+- Die Auswahl gilt je Datei und ist beim Wechsel der Datei leer. **Nachtrag (Nutzer gefragt, ja):** Esc hebt alle Markierungen auf einmal auf, außer ein Dialog oder Menü ist offen oder ein Feld hat den Fokus; deren Esc geht vor.
 - **Tests:** `track-table-compare-cues.test.tsx` (zwei gewählte Spuren, gesperrter Partner, Abwählen).

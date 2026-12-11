@@ -173,3 +173,21 @@ describe("TrackTable: two tracks picked with Ctrl+click (D216)", () => {
     expect(rowOf(16).getAttribute("aria-selected")).toBe("false");
   });
 });
+
+describe("TrackTable: Esc takes back the picks (D216 addendum)", () => {
+  it("clears every pick, but not while a menu is open", async () => {
+    const { user } = renderTable([full, second, image]);
+    const rowOf = (id: number) => document.querySelector<HTMLElement>(`[data-track-row="${id}"]`)!;
+    await user.keyboard("{Control>}");
+    await user.click(rowOf(14));
+    await user.click(rowOf(15));
+    await user.keyboard("{/Control}");
+    fireEvent.contextMenu(rowOf(15));
+    await user.keyboard("{Escape}");
+    // The first Esc closed the menu; the picks stay.
+    expect(rowOf(14).getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{Escape}");
+    expect(rowOf(14).getAttribute("aria-selected")).toBe("false");
+    expect(rowOf(15).getAttribute("aria-selected")).toBe("false");
+  });
+});

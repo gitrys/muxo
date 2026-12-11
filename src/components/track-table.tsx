@@ -231,6 +231,20 @@ export function TrackTable({
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  // Esc takes back every pick at once (D216 addendum), unless a dialog or menu is open or a field
+  // has the focus: their Esc comes first.
+  useEffect(() => {
+    if (picked.size === 0) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("[role='dialog'], [role='menu'], [role='listbox'][data-state='open']") !== null) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable='true']") !== null) return;
+      setPicked(new Set());
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [picked]);
   const partnerOf = (id: number) => (picked.size === 2 && picked.has(id) ? [...picked].find((other) => other !== id) : undefined);
   const kept = proposal.tracks.filter((p) => p.keep);
   const removed = proposal.tracks.filter((p) => !p.keep);
