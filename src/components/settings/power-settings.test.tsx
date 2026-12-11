@@ -28,6 +28,8 @@ vi.mock("@/bindings", async (importOriginal) => {
       powerState: vi.fn(() => ok(backend.state)),
       powerOffers: vi.fn(() => ok(backend.offers)),
       servers: vi.fn(() => ok([])),
+      finishAttention: vi.fn(() => ok(true)),
+      setFinishAttention: vi.fn((on: boolean) => ok(on)),
       setAfterJobs: vi.fn((action: AfterJobs) => {
         backend.state = backend.state && { ...backend.state, afterJobs: action };
         return ok(backend.state);
@@ -131,5 +133,16 @@ describe("actions the system does not offer (D134 addendum 2)", () => {
     expect(screen.getByText(/^Sleep may fail: The system asks for a password first/)).toBeTruthy();
     await user.click(within(group).getByRole("radio", { name: "Sleep" }));
     expect(commands.setAfterJobs).toHaveBeenCalledWith("sleep");
+  });
+});
+
+describe("Power: flash the taskbar (W10, D210)", () => {
+  it("is on, and the switch saves it off", async () => {
+    const user = userEvent.setup();
+    render(<PowerSettings />);
+    const toggle = await screen.findByRole("switch", { name: "Flash the taskbar when the jobs are done" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle);
+    expect(commands.setFinishAttention).toHaveBeenCalledWith(false);
   });
 });

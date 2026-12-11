@@ -3504,3 +3504,16 @@ Anlass: Audit vom 11.12. (Paket 8, W3 mit G13 und G23; ta05 D3, ta02 F6).
 - **Auswahlstile (G13):** `src/lib/selection-styles.ts` mit `ROW_HOVER`, `ROW_SELECTED`, `ROW_SHOWN_IN_DETAILS`, wie der Style-Guide es vorsah. Die Tabelle im Tab Subtitles und die Trefferliste in Online subtitles nutzen sie; die übrigen Listen (Dateiliste, Queue, Einstellungsnavigation) folgen, wenn sie ohnehin angefasst werden. Die Kontrastfrage (grauer Text auf Tönung) ist damit nicht gelöst.
 - **Nicht gemacht:** „⋯“ für einzelne Dateien in der Dateiliste von Main (G23, erster Teil).
 - **Tests:** `subtitle-batch.test.ts` (`comparePair`), `subtitles-view.test.tsx` (Strg-Klick, Menüeintrag mit Grund).
+
+## D210 – Taskleiste blinkt, wenn die Jobs im Hintergrund enden
+
+*2026-12-11*
+
+Anlass: Audit vom 11.12. (Paket 8, W10 mit G29; ta02 F20).
+
+- **Was:** Endet der letzte wartende oder laufende Job, während Muxo nicht das aktive Fenster ist, bittet das Fenster um Aufmerksamkeit (`requestUserAttention`, `Informational`): unter Windows blinkt der Taskleistenknopf, bis man das Fenster holt. Der erste Stand nach dem Start zählt nicht als Ende (`jobsEnded`).
+- **Abschaltbar:** Settings › Power › „When all jobs are done“ › „Flash the taskbar“, an ab Werk. Neuer Einstellungsschlüssel `finish_attention` (keine Migration), Commands `finish_attention`/`set_finish_attention`; die Rechte-Datei erlaubt `core:window:allow-request-user-attention`.
+- **Warum keine Desktop-Benachrichtigung:** Sie bräuchte `tauri-plugin-notification` (Rust und npm), also eine neue Dependency; das ist ein Stoppgrund und bleibt eine Frage an den Nutzer. Das Blinken braucht nichts Neues und erfüllt den Kern (man merkt das Ende, ohne hinzusehen).
+- **Linux:** ob und wie der Desktop das zeigt, hängt von ihm ab (Wayland kennt kein einheitliches Blinken); nicht geprüft.
+- **G17 (Toast bleibt unter der Maus):** war schon mit Paket 1 erledigt. Erfolge bekommen weiter keinen Toast (D193).
+- **Tests:** `finish-attention.test.ts`, `power-settings.test.tsx` (Schalter), `core/tests/settings.rs` (`the_finish_attention_is_on_until_switched_off`).

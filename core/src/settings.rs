@@ -72,6 +72,7 @@ const DECODED_AUDIO_GB: &str = "audio_sync_decoded_gb";
 const APP_UPDATE: &str = "app_update";
 const ONLINE_SUBTITLES: &str = "online_subtitles";
 const FILE_LIST_WIDTH: &str = "file_list_width";
+const FINISH_ATTENTION: &str = "finish_attention";
 
 /// The width of the file list beside the track table, in CSS pixels (G6, D206): narrower gives
 /// the table room, wider shows more of a name.
@@ -710,6 +711,9 @@ pub struct Settings {
     online_subtitles: OnlineSubtitles,
     /// The width of the file list (D206); `None`: the default.
     file_list_width: Option<u16>,
+    /// Whether the taskbar asks for attention when the jobs end while Muxo is in the background
+    /// (D210); `None`: on.
+    finish_attention: Option<bool>,
 }
 
 impl Settings {
@@ -798,6 +802,7 @@ impl Settings {
             .map(OnlineSubtitles::from)
             .unwrap_or_default();
         let file_list_width = read::<u16>(&db, FILE_LIST_WIDTH)?.map(checked_file_list_width);
+        let finish_attention = read::<bool>(&db, FINISH_ATTENTION)?;
         Ok(Settings {
             db: Some(db),
             unsaved: None,
@@ -833,6 +838,7 @@ impl Settings {
             app_update,
             online_subtitles,
             file_list_width,
+            finish_attention,
         })
     }
 
@@ -1076,6 +1082,18 @@ impl Settings {
         self.write(FILE_LIST_WIDTH, &width)?;
         self.file_list_width = Some(width);
         Ok(width)
+    }
+
+    /// Whether the taskbar asks for attention when the jobs end in the background (D210); on
+    /// unless switched off.
+    pub fn finish_attention(&self) -> bool {
+        self.finish_attention.unwrap_or(true)
+    }
+
+    pub fn set_finish_attention(&mut self, on: bool) -> Result<bool, AppError> {
+        self.write(FINISH_ATTENTION, &on)?;
+        self.finish_attention = Some(on);
+        Ok(on)
     }
 
     /// The services and hash setting of the "Online subtitles" tab (D187, D199).

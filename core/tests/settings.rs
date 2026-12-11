@@ -1193,3 +1193,13 @@ fn the_file_list_width_is_kept_inside_its_limits() {
     drop(settings);
     assert_eq!(Settings::load(open(&dir.0)).unwrap().file_list_width(), 360);
 }
+
+#[test]
+fn the_finish_attention_is_on_until_switched_off() {
+    let dir = TempDir::new("finish-attention");
+    let mut settings = Settings::load(open(&dir.0)).unwrap();
+    assert!(settings.finish_attention());
+    assert!(!settings.set_finish_attention(false).unwrap());
+    drop(settings);
+    assert!(!Settings::load(open(&dir.0)).unwrap().finish_attention());
+}

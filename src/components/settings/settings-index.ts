@@ -110,7 +110,7 @@ export const SETTINGS_TERMS: Record<SettingsPage, readonly string[]> = {
     "light",
   ],
   keyboard: ["shortcuts", "keys"],
-  power: ["While jobs run", "When all jobs are done", "Keep the PC awake", "Then", "Server, before that", "shut down", "hibernate", "sleep"],
+  power: ["While jobs run", "When all jobs are done", "Keep the PC awake", "Then", "Flash the taskbar", "taskbar", "notification", "Server, before that", "shut down", "hibernate", "sleep"],
   logging: ["Log file", "Recent log lines", "Level", "Folder", "debug"],
   backup: ["Back up", "Restore", "Save a backup", "Include keys and logins", "Restore from a backup", "export", "import"],
   about: ["Muxo", "Data sources", "Tools", "Updates", "License", "Check for a new version at start", "Newest version", "version"],

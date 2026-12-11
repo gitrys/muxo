@@ -27,6 +27,10 @@ export const commands = {
 	fileListWidth: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("file_list_width", undefined, options)),
 	/**  Keeps the width of the file list, inside its limits; the width as saved comes back. */
 	setFileListWidth: (width: number, options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("set_file_list_width", { width }, options)),
+	/**  Whether the taskbar asks for attention when the jobs end in the background (D210). */
+	finishAttention: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("finish_attention", undefined, options)),
+	/**  Switches it; the value as saved comes back. */
+	setFinishAttention: (on: boolean, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("set_finish_attention", { on }, options)),
 	/**  Removes files from the list (not from the disk). Returns how many were listed. */
 	removeFiles: (paths: string[], options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("remove_files", { paths }, options)),
 	/**

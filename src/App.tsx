@@ -45,6 +45,7 @@ import { AssignSubtitlesDialog } from "@/components/subtitles/assign-subtitles-d
 import { useNoPageSelectAll } from "@/hooks/use-no-page-select-all";
 import { openReleasePage, useAppUpdateAtStart } from "@/hooks/use-app-update";
 import { useActivityCenter } from "@/hooks/use-activity-center";
+import { useFinishAttention } from "@/hooks/use-finish-attention";
 import { useJobFailed } from "@/hooks/use-job-failed";
 import { useNotice } from "@/hooks/use-notice";
 import { usePower } from "@/hooks/use-power";
@@ -544,6 +545,8 @@ export default function App() {
   const { retryJob: sendRetry } = jobs;
   const retryJob = useCallback((id: number) => void sendRetry(id), [sendRetry]);
   useJobFailed(jobs.loaded ? jobs.jobs : null, files, retryJob);
+  // The taskbar asks for attention when the jobs end in the background (W10, D210).
+  useFinishAttention(jobs.loaded ? jobs.jobs : null);
   useNotice(analysisStoppedNotice(work.view, retryJob));
   useNotice(tmdbStoppedNotice(work.view, retryJob));
   // The card "Show tools" opens the Tools view at (D80).

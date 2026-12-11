@@ -803,6 +803,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::files::set_exclusions,
             commands::files::file_list_width,
             commands::files::set_file_list_width,
+            commands::files::finish_attention,
+            commands::files::set_finish_attention,
             commands::files::remove_files,
             commands::files::open_working_folder,
             commands::files::seen_track_values,

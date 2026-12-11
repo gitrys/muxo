@@ -62,6 +62,7 @@ export function PowerSettings() {
         </SettingRow>
       </SettingsSection>
       <SettingsSection title="When all jobs are done">
+        <FinishAttentionRow />
         <SettingRow
           name="Then"
           hint={
@@ -184,5 +185,32 @@ function ErrorLine({ message }: { message: string }) {
       <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1 select-text">{message}</span>
     </p>
+  );
+}
+
+/** The taskbar button asks for attention when the jobs end in the background (W10, D210). */
+function FinishAttentionRow() {
+  const setting = useBackendValue(commands.finishAttention, "The setting for the end of the jobs");
+  const on = setting.value ?? true;
+  return (
+    <SettingRow
+      name="Flash the taskbar"
+      hint={
+        <>
+          When the last job is done while Muxo is not the active window, its taskbar button flashes until you bring it
+          up. Under Linux it depends on the desktop whether and how it shows.
+          {setting.error && <span className="mt-1 block select-text text-destructive">{setting.error}</span>}
+        </>
+      }
+      disabled={setting.value === null || setting.busy}
+      onReset={on ? null : () => void setting.save(() => commands.setFinishAttention(true))}
+    >
+      <Switch
+        checked={on}
+        label="Flash the taskbar when the jobs are done"
+        disabled={setting.value === null || setting.busy}
+        onChange={(next) => void setting.save(() => commands.setFinishAttention(next))}
+      />
+    </SettingRow>
   );
 }

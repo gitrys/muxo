@@ -696,3 +696,20 @@ pub(crate) async fn output_dir_reachable(
     })
     .await
 }
+
+/// Whether the taskbar asks for attention when the jobs end in the background (D210).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn finish_attention(settings: State<'_, SharedSettings>) -> Result<bool, AppError> {
+    Ok(lock_settings(&settings).finish_attention())
+}
+
+/// Switches it; the value as saved comes back.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn set_finish_attention(
+    settings: State<'_, SharedSettings>,
+    on: bool,
+) -> Result<bool, AppError> {
+    lock_settings(&settings).set_finish_attention(on)
+}
