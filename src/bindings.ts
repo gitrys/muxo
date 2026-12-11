@@ -632,6 +632,11 @@ export const commands = {
 	 */
 	jimakuDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("jimaku_download", { url, path }, options)),
 	/**
+	 *  Opens the page of the Jimaku entry that the file `url` belongs to in the browser, for a RAR or
+	 *  7z archive without 7-Zip (D198); only links to jimaku.cc are opened.
+	 */
+	jimakuOpenPage: (url: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("jimaku_open_page", { url }, options)),
+	/**
 	 *  The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
 	 *  hash (D187).
 	 */

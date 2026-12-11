@@ -16,6 +16,7 @@ vi.mock("@/bindings", async (importOriginal) => {
       subsourceSearch: vi.fn(),
       jimakuStatus: vi.fn(),
       jimakuSearch: vi.fn(),
+      jimakuOpenPage: vi.fn(),
       onlineSubtitlesSettings: vi.fn(),
       setOnlineSubtitlesSettings: vi.fn(),
       subdlFiles: vi.fn(),
@@ -86,7 +87,7 @@ async function serviceList(): Promise<HTMLSelectElement> {
   return list;
 }
 
-function renderTab(onOpenSettings = vi.fn()) {
+function renderTab(onOpenSettings = vi.fn(), sevenZip: boolean | null = true, onShowSevenZip = vi.fn()) {
   render(
     <OnlineSubtitlesTab
       active
@@ -95,6 +96,8 @@ function renderTab(onOpenSettings = vi.fn()) {
       isLocked={() => false}
       onShowSeason={() => {}}
       onOpenSettings={onOpenSettings}
+      sevenZip={sevenZip}
+      onShowSevenZip={onShowSevenZip}
       back={null}
     />,
   );
@@ -289,6 +292,50 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     await user.click(screen.getByRole("button", { name: "Open Settings › Jimaku" }));
     expect(open).toHaveBeenCalledWith("jimaku");
     expect(commands.jimakuSearch).not.toHaveBeenCalled();
+  });
+
+  it("without 7-Zip a RAR from Jimaku is blocked up front and leads to 7-Zip or to Jimaku (D198)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    const rar = found("jimaku", "Frieren 01");
+    const subtitle = { ...rar.groups[0].subtitles[0], archiveName: "Frieren.rar", url: "https://jimaku.cc/entry/7/download/Frieren.rar" };
+    vi.mocked(commands.jimakuSearch).mockResolvedValue(ok({ ...rar, groups: [{ ...rar.groups[0], subtitles: [subtitle] }] }));
+    vi.mocked(commands.jimakuOpenPage).mockResolvedValue(ok(null));
+    const showSevenZip = vi.fn();
+    renderTab(vi.fn(), false, showSevenZip);
+    await serviceList();
+    await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Frieren");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByText("Frieren 01"));
+
+    const adds = await screen.findAllByRole<HTMLButtonElement>("button", { name: "Add to file" });
+    for (const add of adds) {
+      expect(add.disabled).toBe(true);
+      expect(add.title).toMatch(/Needs 7-Zip/);
+    }
+    for (const exp of screen.getAllByRole<HTMLButtonElement>("button", { name: "Export…" })) expect(exp.disabled).toBe(true);
+
+    await user.click(await screen.findByRole("button", { name: "Show 7-Zip" }));
+    expect(showSevenZip).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Open on Jimaku" }));
+    expect(commands.jimakuOpenPage).toHaveBeenCalledWith("https://jimaku.cc/entry/7/download/Frieren.rar");
+  });
+
+  it("with 7-Zip a RAR from Jimaku can be taken like any file (D197, D198)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    const rar = found("jimaku", "Frieren 01");
+    const subtitle = { ...rar.groups[0].subtitles[0], archiveName: "Frieren.rar", url: "https://jimaku.cc/entry/7/download/Frieren.rar" };
+    vi.mocked(commands.jimakuSearch).mockResolvedValue(ok({ ...rar, groups: [{ ...rar.groups[0], subtitles: [subtitle] }] }));
+    renderTab(vi.fn(), true);
+    await serviceList();
+    await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Frieren");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByText("Frieren 01"));
+    const exports = await screen.findAllByRole<HTMLButtonElement>("button", { name: "Export…" });
+    // Not blocked for 7-Zip (without a searched file other reasons may still apply).
+    for (const exp of exports) expect(exp.title).not.toMatch(/7-Zip/);
+    expect(screen.queryByRole("button", { name: "Show 7-Zip" })).toBeNull();
   });
 
   it("a title SubSource matched is searched again at SubSource, by its id (D194)", async () => {

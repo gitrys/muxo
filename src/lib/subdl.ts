@@ -327,6 +327,14 @@ export function downloadBlocked(
   return null;
 }
 
+/** Why a RAR or 7z file from Jimaku cannot be taken without 7-Zip (D198). */
+export const NEEDS_SEVEN_ZIP = "Needs 7-Zip, which opens RAR and 7z archives";
+
+/** Whether this result is a Jimaku file in a RAR or 7z archive, which Muxo opens with 7-Zip (D197). */
+export function needsSevenZip(subtitle: Pick<SubdlSubtitle, "source" | "archiveName">): boolean {
+  return subtitle.source === "jimaku" && /\.(rar|7z)$/i.test(subtitle.archiveName);
+}
+
 /**
  * Why "Add" and "Export…" of a result cannot start, or `null` each. A pack in a search for a
  * season (`covers` with several listed episodes) is added to them through the season dialog

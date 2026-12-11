@@ -927,6 +927,8 @@ export default function App() {
                     : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
             )
           }
+          sevenZip={tools.status === null ? null : tools.status.sevenZip.state.kind === "found"}
+          onShowSevenZip={() => jump({ tab: "main", view: "tools", anchor: toolCard("7zip") })}
           back={tab === "online" ? back : null}
         />
         {/* Hidden, not unmounted, outside its tab: files, measurement and fields stay (D142). */}

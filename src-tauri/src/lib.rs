@@ -937,6 +937,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::jimaku_search,
             commands::services::jimaku_search_season,
             commands::services::jimaku_download,
+            commands::services::jimaku_open_page,
             commands::services::online_subtitles_settings,
             commands::services::set_online_subtitles_settings,
             commands::services::reveal_downloaded_subtitle,

@@ -15,7 +15,8 @@ new features, a new patch version (0.1.1) only fixes.
 - **Jimaku for Japanese anime subtitles:** add your free Jimaku API key under Settings › Services ›
   Jimaku and choose Jimaku in the Online subtitles tab. It is searched only when Japanese is among
   the chosen languages; single subtitle files and ZIP archives can be added directly, RAR and 7z
-  archives with 7-Zip (Settings › Tools).
+  archives with 7-Zip (Settings › Tools); without it they are marked up front, with a way to 7-Zip
+  and to the entry on Jimaku.
 
 ### Changed
 

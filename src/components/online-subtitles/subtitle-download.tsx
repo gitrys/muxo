@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Download, Loader2, Plus } from "lucide-react";
+import { Check, CircleAlert, Download, ExternalLink, Loader2, Plus } from "lucide-react";
 import {
   type SubdlFile_Serialize as SubdlFile,
   type SubdlSubtitle_Serialize as SubdlSubtitle,
@@ -53,6 +53,8 @@ function Flag({
  * `blocked`: why "Add" and "Export…" cannot start, or `null` each (`actionsBlocked`).
  * `pack`: in a search for a season, how many listed episodes a pack covers; "Add" then fetches it
  * and asks which subtitle goes to which episode (`onAddPack`, D169 addendum).
+ * `sevenZip`: for a RAR or 7z file from Jimaku while 7-Zip is missing, the way to 7-Zip and to
+ * the file's page on Jimaku (D198); `null` otherwise.
  */
 export function SubtitleDownload({
   subtitle,
@@ -61,6 +63,7 @@ export function SubtitleDownload({
   pack,
   onAddPack,
   downloads,
+  sevenZip = null,
 }: {
   subtitle: SubdlSubtitle;
   file: SubdlFile | null;
@@ -68,6 +71,7 @@ export function SubtitleDownload({
   pack: number | null;
   onAddPack: () => void;
   downloads: SubdlDownloads;
+  sevenZip?: { onShow: () => void; onOpenPage: () => void } | null;
 }) {
   const phase = downloads.phaseOf(subtitle.url);
   const flags = downloads.flagsOf(subtitle);
@@ -146,6 +150,17 @@ export function SubtitleDownload({
         </Button>
       </div>
       {(blocked.add ?? blocked.export) && <p className="text-xs text-muted-foreground">{blocked.add ?? blocked.export}.</p>}
+      {sevenZip && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={sevenZip.onShow}>
+            Show 7-Zip
+          </Button>
+          <Button size="sm" variant="ghost" onClick={sevenZip.onOpenPage} title="Download it there and add it with “Add subtitle…”">
+            <ExternalLink aria-hidden />
+            Open on Jimaku
+          </Button>
+        </div>
+      )}
 
       {phase.kind === "working" && phase.progress && (
         <div role="status" className="flex items-center gap-2 text-xs">

@@ -28,7 +28,7 @@ import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
 import { useJimakuKey } from "@/hooks/use-jimaku-key";
 import { useSubSourceKey } from "@/hooks/use-subsource-key";
-import { messageOf, unwrap } from "@/lib/backend";
+import { messageOf, refusalOf, unwrap } from "@/lib/backend";
 import {
   EMPTY_FORM,
   actionsBlocked,
@@ -57,6 +57,8 @@ import {
   viewName,
   viewSources,
   wantsJapanese,
+  needsSevenZip,
+  NEEDS_SEVEN_ZIP,
   type ResultFilter,
   type SearchForm,
   type SearchView,
@@ -223,6 +225,8 @@ export function OnlineSubtitlesTab({
   isLocked,
   onShowSeason,
   onOpenSettings,
+  sevenZip,
+  onShowSevenZip,
   back,
 }: {
   active: boolean;
@@ -232,6 +236,10 @@ export function OnlineSubtitlesTab({
   onShowSeason: (seasonId: string) => void;
   /** Opens the settings page of the service's key. */
   onOpenSettings: (source: OnlineSource) => void;
+  /** Whether 7-Zip was found, for RAR and 7z from Jimaku (D198); `null` while unknown. */
+  sevenZip: boolean | null;
+  /** Shows 7-Zip's card in Tools. */
+  onShowSevenZip: () => void;
   /** After a link was followed to this tab: where "Back to …" leads (D80). */
   back: BackTarget | null;
 }) {
@@ -571,14 +579,22 @@ export function OnlineSubtitlesTab({
     [result, searchedFile, seasonShown],
   );
   const fileOf = (subtitle: SubdlSubtitle) => targetFile(subtitle, searchedFile, seasonShown, byPath);
+  /** A RAR or 7z file from Jimaku while 7-Zip is missing: blocked up front, not at the download (D198). */
+  const lacksSevenZip = (subtitle: SubdlSubtitle) => sevenZip === false && needsSevenZip(subtitle);
   // In a list from several, each result needs the key of its own service (D190).
   const blockedOf = (subtitle: SubdlSubtitle) =>
-    actionsBlocked(
-      fileOf(subtitle),
-      hasKeyOf(subtitle.source),
-      seasonShown ? subtitle.covers : null,
-      sourceName(subtitle.source),
-    );
+    lacksSevenZip(subtitle)
+      ? { add: NEEDS_SEVEN_ZIP, export: NEEDS_SEVEN_ZIP }
+      : actionsBlocked(
+          fileOf(subtitle),
+          hasKeyOf(subtitle.source),
+          seasonShown ? subtitle.covers : null,
+          sourceName(subtitle.source),
+        );
+  const openOnJimaku = (subtitle: SubdlSubtitle) =>
+    void refusalOf(() => commands.jimakuOpenPage(subtitle.url), "Opening the Jimaku page failed").then((refusal) => {
+      if (refusal !== null) showToast(refusal, "warning");
+    });
   /** In a search for a season, how many listed episodes a pack covers; `null` for any other result. */
   const packOf = (subtitle: SubdlSubtitle) => (seasonShown && subtitle.covers.length > 1 ? subtitle.covers.length : null);
   const downloads = useSubdlDownloads(String(searchId), fileOf, refreshAccount);
@@ -1076,6 +1092,11 @@ export function OnlineSubtitlesTab({
                   pack={packOf(selectedSubtitle)}
                   onAddPack={() => void openPack(selectedSubtitle)}
                   downloads={downloads}
+                  sevenZip={
+                    lacksSevenZip(selectedSubtitle)
+                      ? { onShow: onShowSevenZip, onOpenPage: () => openOnJimaku(selectedSubtitle) }
+                      : null
+                  }
                 />
               )}
             </aside>

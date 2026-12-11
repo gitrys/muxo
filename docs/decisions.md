@@ -3337,3 +3337,11 @@ Jimaku liefert Untertitel auch als RAR oder 7z. Muxo öffnet sie mit dem 7-Zip, 
 - **Ohne 7-Zip:** die Meldung nennt Settings › Tools und den Weg über jimaku.cc mit „Add subtitle…“; der Eintrag bleibt in der Liste.
 - **Abweichung vom Plan:** Muxo installiert 7-Zip weiterhin nicht selbst. Die Karte unter Settings › Tools sagt wie bisher, woher es kommt (Windows: 7-zip.org oder `tools/7zip/`, Linux: Paket `7zip` und für RAR `7zip-rar`) und erkennt es dann. Ein eigener Installer bräuchte das Windows-Setup von 7-zip.org mit RAR-Unterstützung; das wäre ein eigener Plan.
 - **Tests:** `core/tests/jimaku.rs` packt mit dem echten 7-Zip ein 7z (zwei Untertitel in einem Unterordner, eine Textdatei) und prüft das ZIP, dazu Archiv ohne Untertitel und kaputtes Archiv; die Meldung ohne 7-Zip. Die CI hat 7-Zip wie für `folders.rs`. RAR selbst ist nicht automatisch getestet (7-Zip kann kein RAR erzeugen) [UNKNOWN bis zum E2E-Lauf].
+
+## D198 – Jimaku-Archive ohne 7-Zip vorab gesperrt
+
+Nachtrag zu D197 (Frage des Nutzers, was ohne 7-Zip passiert; der Plan sah einen Hinweis vorab vor, D197 meldete es erst beim Klick).
+
+- **Zeile und Details:** Ist 7-Zip nicht gefunden, sind bei einer `.rar`/`.7z`-Datei von Jimaku „Add to file“ und „Export…“ gesperrt, Grund im Tooltip und unter den Knöpfen: „Needs 7-Zip, which opens RAR and 7z archives“. Die Details zeigen dazu „Show 7-Zip“ (Karte in Tools) und „Open on Jimaku“. Solange der Tool-Status noch nicht gelesen ist, wird nichts gesperrt; die Meldung aus D197 bleibt als Rückfall.
+- **„Open on Jimaku“:** Muxo öffnet keine beliebigen Adressen. Der neue Command `jimaku_open_page` nimmt den Download-Link, prüft ihn wie `checked_link` (https, jimaku.cc) und öffnet nur die Seite des Eintrags `https://jimaku.cc/entry/<Nummer>` über `platform::open_web_page`.
+- **Tests:** `entry_page` (Unit-Test: nur Jimaku-Links mit Nummer), zwei Komponententests in `online-subtitles-source.test.tsx` (ohne 7-Zip gesperrt mit beiden Wegen; mit 7-Zip nicht wegen 7-Zip gesperrt).

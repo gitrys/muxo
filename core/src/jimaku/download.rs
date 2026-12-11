@@ -21,6 +21,22 @@ pub fn is_jimaku_link(link: &str) -> bool {
     host.eq_ignore_ascii_case("jimaku.cc") && rest.len() > host.len() + 1
 }
 
+/// The page of the Jimaku entry a file link belongs to (`https://jimaku.cc/entry/<id>`), to open
+/// it in the browser when Muxo cannot take the file (D198); `None` for any other link.
+pub fn entry_page(link: &str) -> Option<String> {
+    if !is_jimaku_link(link) {
+        return None;
+    }
+    let path = link.strip_prefix("https://")?.split(['?', '#']).next()?;
+    let mut parts = path.split('/');
+    let _host = parts.next()?;
+    let (Some("entry"), Some(id)) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| format!("https://jimaku.cc/entry/{id}"))
+}
+
 /// The file name at the end of a link, percent-decoded; `None` for one that is not UTF-8 or names
 /// a folder.
 pub fn file_name_of(link: &str) -> Option<String> {
@@ -224,6 +240,25 @@ impl Jimaku {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_entry_page_comes_only_from_a_jimaku_file_link() {
+        assert_eq!(
+            entry_page("https://jimaku.cc/entry/123/download/a%20b.rar").as_deref(),
+            Some("https://jimaku.cc/entry/123")
+        );
+        assert_eq!(
+            entry_page("https://jimaku.cc/entry/x1/download/a.rar"),
+            None
+        );
+        assert_eq!(entry_page("https://jimaku.cc/api/entries/1"), None);
+        assert_eq!(
+            entry_page("https://example.com/entry/1/download/a.rar"),
+            None
+        );
+        assert_eq!(entry_page("http://jimaku.cc/entry/1/download/a.rar"), None);
+    }
+
     use super::*;
 
     #[test]

@@ -601,6 +601,19 @@ pub(crate) async fn jimaku_search_season(
     .await
 }
 
+/// Opens the page of the Jimaku entry that the file `url` belongs to in the browser, for a RAR or
+/// 7z archive without 7-Zip (D198); only links to jimaku.cc are opened.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn jimaku_open_page(url: String) -> Result<(), AppError> {
+    let page = muxo_core::jimaku::download::entry_page(&url)
+        .ok_or_else(|| AppError::InvalidInput("This is not a file on Jimaku.".to_owned()))?;
+    run_blocking("Opening the Jimaku page", move || {
+        muxo_core::platform::open_web_page(&page)
+    })
+    .await
+}
+
 /// Downloads the Jimaku file `url` (or takes it from the last hour), a single subtitle as a ZIP
 /// of its own, into the store of downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
 /// it (D195).
