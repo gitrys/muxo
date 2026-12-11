@@ -93,8 +93,8 @@ export function JimakuSettings() {
           episode, never paths, file names or the video’s hash. Which entry fits a season, and which episode a file
           is for, is worked out on your computer from the names Jimaku lists. A search costs two requests; it is
           kept for a day, so the same search again costs nothing until you choose Refresh. Files are downloaded
-          without the key unless Jimaku asks for it. RAR and 7z archives cannot be opened yet: download them on
-          jimaku.cc. A new key empties what was kept.
+          without the key unless Jimaku asks for it. RAR and 7z archives open with 7-Zip (Settings › Tools):
+          Muxo takes their subtitles; without 7-Zip, download them on jimaku.cc. A new key empties what was kept.
         </p>
       </SettingsSection>
     </div>

@@ -19,7 +19,7 @@ const TOOLS = [
   { name: "alass", use: "Syncs subtitles to the audio.", url: "https://github.com/kaegi/alass" },
   { name: "ffsubsync", use: "Syncs subtitles to the audio.", url: "https://github.com/smacke/ffsubsync" },
   { name: "autosubsync", use: "Syncs subtitles to the audio.", url: "https://github.com/oseiskar/autosubsync" },
-  { name: "7-Zip", use: "Opens RAR and 7z archives.", url: "https://www.7-zip.org/" },
+  { name: "7-Zip", use: "Opens RAR and 7z archives, also from Jimaku.", url: "https://www.7-zip.org/" },
 ] as const;
 
 /**

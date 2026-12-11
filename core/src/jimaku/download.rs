@@ -1,9 +1,11 @@
 //! Downloading a Jimaku file (D195): a ZIP goes into the store of downloads as SubDL's archives do
 //! ([`crate::subdl::Subdl::download_with`]); a single subtitle (`.srt`, `.ass`, `.ssa`, `.vtt`) is
 //! put in a ZIP of its own first, so the store, "Add to file" and "Export…" take it unchanged.
-//! RAR and 7z archives need 7-Zip, which Muxo does not call for them yet: it says so.
+//! A RAR or 7z archive is opened with 7-Zip, Muxo's optional tool (D61), and its subtitles are
+//! put in a ZIP the same way (D197); without 7-Zip Muxo says where to get it.
 
 use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
 
 use crate::AppError;
 use crate::subdl::download::{MAX_DOWNLOAD_BYTES, too_large};
@@ -49,7 +51,7 @@ pub fn file_name_of(link: &str) -> Option<String> {
 enum Kind {
     Subtitle,
     Zip,
-    /// RAR or 7z: needs 7-Zip.
+    /// RAR or 7z: opened with 7-Zip.
     Archive,
     Other,
 }
@@ -67,6 +69,72 @@ fn kind_of(name: &str) -> Kind {
     }
 }
 
+/// A folder of its own below the system's temporary folder, removed with everything in it when
+/// dropped, also after an error.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, AppError> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("muxo-jimaku-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            AppError::Io(format!(
+                "A folder for the Jimaku archive could not be made: {e}"
+            ))
+        })?;
+        Ok(Scratch(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            log::warn!("Removing {} failed: {e}", self.0.display());
+        }
+    }
+}
+
+/// The subtitles of a RAR or 7z archive `bytes` (named `name`), read with 7-Zip, in one ZIP with
+/// their paths inside the archive. Only text subtitles are taken; an archive without one says so.
+pub fn repack(name: &str, bytes: &[u8], seven_zip: &Path) -> Result<Vec<u8>, AppError> {
+    let scratch = Scratch::new()?;
+    let archive = scratch.0.join(name);
+    std::fs::write(&archive, bytes)
+        .map_err(|e| AppError::Io(format!("The Jimaku archive could not be stored: {e}")))?;
+    let entries = crate::folders::archive::files(&archive, Some(seven_zip))?;
+    let failed = |e: &dyn std::fmt::Display| {
+        AppError::ToolFailed(format!("The Jimaku archive could not be repacked: {e}"))
+    };
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut taken = 0usize;
+    let mut total = 0u64;
+    for entry in entries
+        .iter()
+        .filter(|e| kind_of(&e.name) == Kind::Subtitle)
+    {
+        let data = crate::folders::archive::read_entry(&archive, &entry.name, Some(seven_zip))?;
+        total += data.len() as u64;
+        if total > MAX_DOWNLOAD_BYTES {
+            return Err(too_large());
+        }
+        writer
+            .start_file(entry.name.as_str(), options)
+            .map_err(|e| failed(&e))?;
+        writer.write_all(&data).map_err(|e| failed(&e))?;
+        taken += 1;
+    }
+    if taken == 0 {
+        return Err(AppError::InvalidInput(format!(
+            "{name} holds no subtitle Muxo can take (SRT, ASS, SSA or VTT)."
+        )));
+    }
+    Ok(writer.finish().map_err(|e| failed(&e))?.into_inner())
+}
+
 /// One file in a ZIP of its own.
 pub fn zip_one(name: &str, bytes: &[u8]) -> Result<Vec<u8>, AppError> {
     let failed = |e: &dyn std::fmt::Display| {
@@ -82,8 +150,9 @@ pub fn zip_one(name: &str, bytes: &[u8]) -> Result<Vec<u8>, AppError> {
 
 impl Jimaku {
     /// Downloads the file `url` for the store of downloads, as a ZIP. Jimaku's files are public:
-    /// the key goes with the request only when Jimaku asks for it (401 or 403).
-    pub fn fetch_file(&self, url: &str) -> Result<Vec<u8>, AppError> {
+    /// the key goes with the request only when Jimaku asks for it (401 or 403). A RAR or 7z
+    /// archive needs `seven_zip` and is repacked ([`repack`]).
+    pub fn fetch_file(&self, url: &str, seven_zip: Option<&Path>) -> Result<Vec<u8>, AppError> {
         if !is_jimaku_link(url) {
             return Err(AppError::InvalidInput("This is no Jimaku file.".to_owned()));
         }
@@ -91,9 +160,9 @@ impl Jimaku {
             .ok_or_else(|| AppError::InvalidInput("This is no Jimaku file.".to_owned()))?;
         let kind = kind_of(&name);
         match kind {
-            Kind::Archive => {
+            Kind::Archive if seven_zip.is_none() => {
                 return Err(AppError::InvalidState(format!(
-                    "Muxo cannot open {name} yet: RAR and 7z archives need 7-Zip. Download it on jimaku.cc and add the subtitle with “Add subtitle…”."
+                    "{name} is a RAR or 7z archive, which opens with 7-Zip: install it (Settings › Tools), or download it on jimaku.cc and add the subtitle with “Add subtitle…”."
                 )));
             }
             Kind::Other => {
@@ -101,7 +170,7 @@ impl Jimaku {
                     "{name} is no subtitle Muxo can take (SRT, ASS, SSA, VTT or a ZIP)."
                 )));
             }
-            Kind::Subtitle | Kind::Zip => {}
+            Kind::Subtitle | Kind::Zip | Kind::Archive => {}
         }
         let mut answer = self.transport.download(url, None);
         if matches!(answer, Ok((401 | 403, _))) {
@@ -130,6 +199,11 @@ impl Jimaku {
         }
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_DOWNLOAD_BYTES {
             return Err(too_large());
+        }
+        if kind == Kind::Archive
+            && let Some(seven_zip) = seven_zip
+        {
+            return repack(&name, &bytes, seven_zip);
         }
         if kind == Kind::Zip {
             if !bytes.starts_with(b"PK") {

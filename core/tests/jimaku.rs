@@ -1,6 +1,7 @@
 //! The Jimaku search and download (D195) with a stand-in Jimaku and keyring and a real SQLite
 //! cache: entry search by TMDB id or title, the season's entry, files of an episode, Japanese
-//! only, errors, the cache, the key and single files as ZIPs in the store of downloads.
+//! only, errors, the cache, the key and single files as ZIPs in the store of downloads; a 7z
+//! archive repacked with the real 7-Zip (D197).
 
 // Helpers outside #[test] functions fail the test by panicking too (D20).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -455,7 +456,7 @@ fn a_single_file_goes_into_the_store_as_a_zip_without_the_key() {
     let url = "https://jimaku.cc/entry/1/download/Frieren%20-%2003.ja.srt";
     fake.file(200, SRT.to_vec());
     let downloaded = subdl
-        .download_with(url, None, || jk.fetch_file(url))
+        .download_with(url, None, || jk.fetch_file(url, None))
         .unwrap();
     assert!(downloaded.downloaded);
     assert_eq!(downloaded.entries.len(), 1);
@@ -466,7 +467,7 @@ fn a_single_file_goes_into_the_store_as_a_zip_without_the_key() {
         "a public file goes without the key"
     );
     let again = subdl
-        .download_with(url, None, || jk.fetch_file(url))
+        .download_with(url, None, || jk.fetch_file(url, None))
         .unwrap();
     assert!(!again.downloaded);
 
@@ -497,7 +498,7 @@ fn a_zip_is_taken_as_it_is_and_the_key_goes_only_when_asked_for() {
     let zip = zip_of(&[("Frieren - 01.ass", SRT), ("Frieren - 02.ass", SRT)]);
     fake.file(401, Vec::new());
     fake.file(200, zip.clone());
-    assert_eq!(jk.fetch_file(url).unwrap(), zip);
+    assert_eq!(jk.fetch_file(url, None).unwrap(), zip);
     assert_eq!(
         fake.downloads.lock().unwrap().clone(),
         [
@@ -514,33 +515,36 @@ fn a_failed_or_strange_download_says_why() {
     let srt = "https://jimaku.cc/entry/1/download/a.srt";
     fake.file(404, Vec::new());
     assert!(
-        jk.fetch_file(srt)
+        jk.fetch_file(srt, None)
             .unwrap_err()
             .to_string()
             .contains("no longer has")
     );
     fake.file(200, b"<!DOCTYPE html><html></html>".to_vec());
     assert!(
-        jk.fetch_file(srt)
+        jk.fetch_file(srt, None)
             .unwrap_err()
             .to_string()
             .contains("a page")
     );
     fake.file(200, b"not a zip".to_vec());
     assert!(
-        jk.fetch_file("https://jimaku.cc/entry/1/download/a.zip")
+        jk.fetch_file("https://jimaku.cc/entry/1/download/a.zip", None)
             .unwrap_err()
             .to_string()
             .contains("no ZIP")
     );
     let rar = jk
-        .fetch_file("https://jimaku.cc/entry/1/download/a.rar")
+        .fetch_file("https://jimaku.cc/entry/1/download/a.rar", None)
         .unwrap_err()
         .to_string();
-    assert!(rar.contains("7-Zip"), "{rar}");
-    assert!(jk.fetch_file("https://example.com/a.srt").is_err());
     assert!(
-        jk.fetch_file("https://jimaku.cc/entry/1/download/a.exe")
+        rar.contains("7-Zip") && rar.contains("Settings › Tools"),
+        "{rar}"
+    );
+    assert!(jk.fetch_file("https://example.com/a.srt", None).is_err());
+    assert!(
+        jk.fetch_file("https://jimaku.cc/entry/1/download/a.exe", None)
             .is_err()
     );
     assert_eq!(
@@ -548,4 +552,93 @@ fn a_failed_or_strange_download_says_why() {
         3,
         "nothing asked for the rest"
     );
+}
+
+/// 7-Zip as Muxo finds it; this test needs it, as the folder tests do (D61).
+fn seven_zip() -> PathBuf {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    muxo_core::tools::ToolLocator::new(vec![root])
+        .seven_zip()
+        .map(|(path, _)| path)
+        .unwrap_or_else(|| {
+            panic!(
+                "This test needs 7-Zip: install it (Windows: 7-zip.org; Debian/Ubuntu: apt install 7zip) \
+                 or set MUXO_7ZIP."
+            )
+        })
+}
+
+#[test]
+fn a_7z_archive_is_repacked_with_7_zip_into_a_zip_of_its_subtitles() {
+    let exe = seven_zip();
+    let dir = TempDir::new("jk-7z");
+    let src = dir.0.join("src");
+    fs::create_dir_all(src.join("Season 1")).unwrap();
+    fs::write(
+        src.join("Season 1/Frieren - 01.ja.srt"),
+        b"1\n00:00:01,000 --> 00:00:02,000\nA\n",
+    )
+    .unwrap();
+    fs::write(src.join("Season 1/Frieren - 02.ja.ass"), b"[Script Info]\n").unwrap();
+    fs::write(src.join("readme.txt"), b"not a subtitle").unwrap();
+    let archive = dir.0.join("subs.7z");
+    let out = muxo_core::platform::run(
+        &exe,
+        [
+            std::ffi::OsStr::new("a"),
+            std::ffi::OsStr::new("-bso0"),
+            std::ffi::OsStr::new("-bsp0"),
+            archive.as_os_str(),
+            src.join("*").as_os_str(),
+        ],
+        std::time::Duration::from_secs(60),
+    )
+    .unwrap();
+    assert_eq!(out.exit_code, Some(0), "{}", out.messages());
+    let bytes = fs::read(&archive).unwrap();
+
+    let (jk, fake) = client(&dir, None);
+    let url = "https://jimaku.cc/entry/1/download/subs.7z";
+    fake.file(200, bytes.clone());
+    let zip = jk.fetch_file(url, Some(&exe)).unwrap();
+    let mut read = zip::ZipArchive::new(Cursor::new(zip)).unwrap();
+    let mut names: Vec<String> = (0..read.len())
+        .map(|i| read.by_index(i).unwrap().name().unwrap().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Season 1/Frieren - 01.ja.srt",
+            "Season 1/Frieren - 02.ja.ass"
+        ]
+    );
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut read.by_name("Season 1/Frieren - 02.ja.ass").unwrap(),
+        &mut text,
+    )
+    .unwrap();
+    assert_eq!(text, "[Script Info]\n");
+
+    // An archive with no subtitle says so; a broken one fails, not an empty ZIP.
+    let only_text = dir.0.join("text.7z");
+    let out = muxo_core::platform::run(
+        &exe,
+        [
+            std::ffi::OsStr::new("a"),
+            std::ffi::OsStr::new("-bso0"),
+            std::ffi::OsStr::new("-bsp0"),
+            only_text.as_os_str(),
+            src.join("readme.txt").as_os_str(),
+        ],
+        std::time::Duration::from_secs(60),
+    )
+    .unwrap();
+    assert_eq!(out.exit_code, Some(0), "{}", out.messages());
+    fake.file(200, fs::read(&only_text).unwrap());
+    let none = jk.fetch_file(url, Some(&exe)).unwrap_err().to_string();
+    assert!(none.contains("no subtitle"), "{none}");
+    fake.file(200, b"not an archive".to_vec());
+    assert!(jk.fetch_file(url, Some(&exe)).is_err());
 }

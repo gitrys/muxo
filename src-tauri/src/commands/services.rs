@@ -610,6 +610,7 @@ pub(crate) async fn jimaku_download(
     library: State<'_, SharedLibrary>,
     subdl: State<'_, SharedSubdl>,
     jimaku: State<'_, SharedJimaku>,
+    tools: State<'_, SharedTools>,
     url: String,
     path: Option<String>,
 ) -> Result<Downloaded, AppError> {
@@ -620,10 +621,14 @@ pub(crate) async fn jimaku_download(
             "{path} is not in the file list."
         )));
     }
-    let (store, client) = (Arc::clone(&subdl), Arc::clone(&jimaku));
+    let (store, client, locator) = (Arc::clone(&subdl), Arc::clone(&jimaku), Arc::clone(&tools));
     run_blocking("The Jimaku download", move || {
         let video = path.as_deref().map(Path::new);
-        store.download_with(&url, video, || client.fetch_file(&url))
+        // A RAR or 7z archive opens with 7-Zip (D61, D197).
+        let seven_zip = locator.seven_zip().map(|(path, _)| path);
+        store.download_with(&url, video, || {
+            client.fetch_file(&url, seven_zip.as_deref())
+        })
     })
     .await
 }

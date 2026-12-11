@@ -88,7 +88,7 @@
   - [x] Teil A: SubSource, Auswahlliste im Tab (D194)
   - [x] Teil B: Jimaku (Anime, nur Japanisch, D195)
   - [x] Teil C: „All“ mit Auswahl der Dienste in Settings (D196)
-  - [ ] Teil D: 7-Zip als optionales Tool für .7z/.rar
+  - [x] Teil D: 7-Zip als optionales Tool für .7z/.rar (D197)
 - [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - Gestrichen 2026-12-08 (Entscheidung des Nutzers): eigene mpv-Steuerleiste im Editor; mpvs eigene Leiste (Plan 20, D109-Nachtrag) bleibt

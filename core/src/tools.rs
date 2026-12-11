@@ -38,7 +38,7 @@ pub const FFMPEG: Tool = Tool {
     env_var: "MUXO_FFMPEG",
 };
 
-/// 7-Zip, optional (D61): opens RAR and 7z archives in the folder sidebar. Not installed by
+/// 7-Zip, optional (D61): opens RAR and 7z archives in the folder sidebar and from Jimaku (D197). Not installed by
 /// Muxo: the full 7-Zip with RAR support comes as an installer; Muxo looks for it.
 pub const SEVEN_ZIP: Tool = Tool {
     name: "7z",
@@ -604,7 +604,7 @@ fn check_seven_zip(locator: &ToolLocator) -> OptionalToolStatus {
     });
     OptionalToolStatus {
         display_name: "7-Zip".to_owned(),
-        purpose: "Opens RAR and 7z archives in the folder sidebar".to_owned(),
+        purpose: "Opens RAR and 7z archives in the folder sidebar and from Jimaku".to_owned(),
         state,
         hint,
     }

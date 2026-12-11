@@ -169,6 +169,17 @@ pub fn zip_files(archive: &Path) -> Result<Vec<IndexEntry>, AppError> {
         .collect())
 }
 
+/// The files of any archive that can be read (no folders, nothing encrypted): ZIP by Muxo, RAR
+/// and 7z with `seven_zip`; at most [`MAX_ARCHIVE_ENTRIES`]. For a downloaded Jimaku archive
+/// (D197).
+pub fn files(archive: &Path, seven_zip: Option<&Path>) -> Result<Vec<IndexEntry>, AppError> {
+    let (entries, _) = read_index(archive, seven_zip)?;
+    Ok(entries
+        .into_iter()
+        .filter(|e| !e.is_dir && !e.encrypted)
+        .collect())
+}
+
 fn read_zip_index(archive: &Path) -> Result<(Vec<IndexEntry>, bool), AppError> {
     let mut zip = open(archive)?;
     let total = zip.len();

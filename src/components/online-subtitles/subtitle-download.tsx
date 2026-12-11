@@ -108,7 +108,7 @@ export function SubtitleDownload({
           onChange={(hearingImpaired) => downloads.setFlags(subtitle, { ...flags, hearingImpaired })}
         />
         <p className="text-xs text-muted-foreground">
-          {subtitle.source === "openSubtitles" || (subtitle.source === "jimaku" && !subtitle.archiveName.toLowerCase().endsWith(".zip"))
+          {subtitle.source === "openSubtitles" || (subtitle.source === "jimaku" && !/\.(zip|rar|7z)$/i.test(subtitle.archiveName))
             ? "The file’s own name"
             : "The name of the file in the archive"}{" "}
           wins where it
