@@ -80,11 +80,25 @@ function found(source: SubdlResult_Serialize["source"], release: string): SubdlR
   return { ...empty(source), groups: [{ code: "EN", name: "English", subtitles: [subtitle] }], count: 1 };
 }
 
-/** The list of services, once the setting was read. */
-async function serviceList(): Promise<HTMLSelectElement> {
-  const list = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Search on" });
+/** The button of the service list, once the setting was read (D199). */
+async function serviceList(): Promise<HTMLButtonElement> {
+  const list = await screen.findByRole<HTMLButtonElement>("button", { name: "Search on" });
   await waitFor(() => expect(list.disabled).toBe(false));
   return list;
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Clicks a service's name in the list: only that one is searched. */
+async function pickOnly(user: User, name: string) {
+  await user.click(await serviceList());
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+}
+
+/** Ticks or unticks a service in the list, which stays open. */
+async function tick(user: User, name: string) {
+  if (screen.queryByRole("group", { name: "Services to search" }) === null) await user.click(await serviceList());
+  await user.click(await screen.findByRole("checkbox", { name: `Search ${name}` }));
 }
 
 function renderTab(onOpenSettings = vi.fn(), sevenZip: boolean | null = true, onShowSevenZip = vi.fn()) {
@@ -112,9 +126,9 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     vi.mocked(commands.subsourceSearch).mockResolvedValue(ok(empty("subSource")));
     vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "saved", note: null }));
     vi.mocked(commands.jimakuSearch).mockResolvedValue(ok(empty("jimaku")));
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subdl", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl"], sendMoviehash: true }));
     vi.mocked(commands.setOnlineSubtitlesSettings).mockImplementation((value) =>
-      Promise.resolve(ok({ source: value.source ?? "subdl", sendMoviehash: value.sendMoviehash ?? true, combined: value.combined ?? false, both: value.both ?? false, allSources: value.allSources ?? [] })),
+      Promise.resolve(ok({ sources: value.sources ?? ["subdl"], sendMoviehash: value.sendMoviehash ?? true })),
     );
     vi.mocked(commands.subdlFiles).mockResolvedValue(ok([]));
     vi.mocked(commands.subdlAccount).mockReturnValue(new Promise(() => {}));
@@ -126,11 +140,11 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     );
   });
 
-  it("switching the service sends the search shown to the other one and keeps the choice", async () => {
+  it("a click on a service's name sends the search shown to it alone and keeps the choice (D187, D199)", async () => {
     const user = userEvent.setup();
     renderTab();
     const list = await serviceList();
-    expect(list.value).toBe("subdl");
+    expect(list.textContent).toBe("SubDL");
 
     await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Inception");
     await user.click(screen.getByRole("button", { name: "Search" }));
@@ -138,25 +152,26 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     expect(commands.subdlSearch).toHaveBeenCalledTimes(1);
     const query = vi.mocked(commands.subdlSearch).mock.calls[0][0];
 
-    await user.selectOptions(list, "OpenSubtitles");
-    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ source: "openSubtitles", sendMoviehash: true, combined: false, both: false, allSources: [] });
+    await pickOnly(user, "OpenSubtitles");
+    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ sources: ["openSubtitles"], sendMoviehash: true });
     expect(await screen.findByText(/OpenSubtitles has no subtitles for this search/)).toBeTruthy();
     expect(commands.opensubtitlesSearch).toHaveBeenCalledWith(query, null, false);
-    await waitFor(() => expect(list.value).toBe("openSubtitles"));
+    await waitFor(() => expect(list.textContent).toBe("OpenSubtitles"));
+    expect(screen.queryByRole("group", { name: "Services to search" })).toBeNull();
     expect(commands.subdlSearch).toHaveBeenCalledTimes(1);
 
-    await user.selectOptions(list, "SubSource");
+    await pickOnly(user, "SubSource");
     expect(await screen.findByText(/SubSource has no subtitles for this search/)).toBeTruthy();
     expect(commands.subsourceSearch).toHaveBeenCalledWith(query, null, false);
 
-    await user.selectOptions(list, "Jimaku");
+    await pickOnly(user, "Jimaku");
     expect(await screen.findByText(/Jimaku has no subtitles for this search/)).toBeTruthy();
     expect(commands.jimakuSearch).toHaveBeenCalledWith(query, null, false);
   });
 
   it("without an OpenSubtitles key it says so and leads to its settings", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "openSubtitles", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["openSubtitles"], sendMoviehash: true }));
     vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "none", note: null }));
     const open = renderTab();
     expect(await screen.findByText("OpenSubtitles needs an API key")).toBeTruthy();
@@ -165,50 +180,51 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     expect(commands.opensubtitlesSearch).not.toHaveBeenCalled();
   });
 
-  it("shows OpenSubtitles' downloads left only while it is chosen", async () => {
+  it("shows OpenSubtitles' downloads left only while it is searched", async () => {
     const user = userEvent.setup();
     renderTab();
-    const list = await serviceList();
+    await serviceList();
     expect(screen.queryByText(/Downloads left today/)).toBeNull();
-    await user.selectOptions(list, "OpenSubtitles");
+    await pickOnly(user, "OpenSubtitles");
     expect(await screen.findByText("Downloads left today 3 / 20 · account me")).toBeTruthy();
   });
 
-  it("offers All only with the setting, and then searches the services with a key into one list (D190, D196)", async () => {
+  it("ticking a second service searches both into one list, and the button says how many (D190, D199)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(
-      ok({ source: "subdl", sendMoviehash: true, combined: true, both: false, allSources: [] }),
-    );
     vi.mocked(commands.subdlSearch).mockResolvedValue(ok(found("subdl", "Film.SubDL")));
     vi.mocked(commands.opensubtitlesSearch).mockResolvedValue(ok(found("openSubtitles", "Film.OS")));
     renderTab();
     const list = await serviceList();
-    expect(screen.getByRole("option", { name: "All" })).toBeTruthy();
     await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Film");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByText("Film.SubDL");
     expect(commands.opensubtitlesSearch).not.toHaveBeenCalled();
 
-    await user.selectOptions(list, "All");
-    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({
-      source: "subdl",
-      sendMoviehash: true,
-      combined: true,
-      both: true,
-      allSources: [],
-    });
+    await tick(user, "OpenSubtitles");
+    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ sources: ["subdl", "openSubtitles"], sendMoviehash: true });
+    expect(screen.getByRole("group", { name: "Services to search" })).toBeTruthy();
     const table = await screen.findByRole("table", { name: "SubDL and OpenSubtitles results" });
     expect(table.textContent).toContain("Film.SubDL");
     expect(table.textContent).toContain("Film.OS");
     expect(screen.getByRole("columnheader", { name: "Source" })).toBeTruthy();
     expect(commands.opensubtitlesSearch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(list.textContent).toBe("2 of 4"));
+  });
+
+  it("the last ticked service cannot be unticked (D199)", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(await serviceList());
+    const subdl = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Search SubDL" });
+    expect(subdl.checked).toBe(true);
+    expect(subdl.disabled).toBe(true);
+    const names = screen.getAllByRole("checkbox").map((c) => c.getAttribute("aria-label"));
+    expect(names).toEqual(["Search SubDL", "Search OpenSubtitles", "Search SubSource", "Search Jimaku"]);
   });
 
   it("in a list from several, a service that fails says why and the others' results stay (D190)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(
-      ok({ source: "subdl", sendMoviehash: true, combined: true, both: true, allSources: [] }),
-    );
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl", "openSubtitles"], sendMoviehash: true }));
     vi.mocked(commands.subdlSearch).mockResolvedValue(ok(found("subdl", "Film.SubDL")));
     vi.mocked(commands.opensubtitlesSearch).mockResolvedValue({
       status: "error",
@@ -216,18 +232,16 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     } as Awaited<ReturnType<typeof commands.opensubtitlesSearch>>);
     renderTab();
     const list = await serviceList();
-    expect(list.value).toBe("all");
+    expect(list.textContent).toBe("2 of 4");
     await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Film");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("OpenSubtitles: OpenSubtitles does not answer.")).toBeTruthy();
     expect(screen.getByText("Film.SubDL")).toBeTruthy();
   });
 
-  it("All searches only the services chosen in Settings (D196)", async () => {
+  it("several services: only those ticked are searched, Jimaku only for Japanese (D196, D199)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(
-      ok({ source: "subdl", sendMoviehash: true, combined: true, both: true, allSources: ["subdl", "subSource"] }),
-    );
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl", "subSource", "jimaku"], sendMoviehash: true }));
     vi.mocked(commands.subdlSearch).mockResolvedValue(ok(found("subdl", "Film.SubDL")));
     vi.mocked(commands.subsourceSearch).mockResolvedValue(ok(found("subSource", "Film.SS")));
     renderTab();
@@ -237,30 +251,24 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     const table = await screen.findByRole("table", { name: "SubDL and SubSource results" });
     expect(table.textContent).toContain("Film.SS");
     expect(commands.opensubtitlesSearch).not.toHaveBeenCalled();
-    expect(commands.jimakuSearch).not.toHaveBeenCalled();
+    // No language chosen means any language, so Jimaku is asked too.
+    expect(commands.jimakuSearch).toHaveBeenCalledTimes(1);
   });
 
-  it("a service chosen for All without a key says so (D196)", async () => {
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(
-      ok({ source: "subdl", sendMoviehash: true, combined: true, both: true, allSources: ["subdl", "subSource"] }),
-    );
+  it("a ticked service without a key is marked and says so (D196, D199)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl", "subSource"], sendMoviehash: true }));
     vi.mocked(commands.subsourceStatus).mockResolvedValue(ok({ state: "none", note: null }));
     renderTab();
     expect(await screen.findByText("SubSource needs an API key")).toBeTruthy();
     expect(screen.getByText(/Until then only the others are searched/)).toBeTruthy();
-  });
-
-  it("without the setting there is no All (D190)", async () => {
-    renderTab();
-    await serviceList();
-    expect(screen.queryByRole("option", { name: "All" })).toBeNull();
-    const names = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(names).toEqual(["SubDL", "OpenSubtitles", "SubSource", "Jimaku"]);
+    await user.click(await serviceList());
+    expect(screen.getByRole("button", { name: /^SubSource.*no key/ })).toBeTruthy();
   });
 
   it("without a SubSource key it says where the key comes from and leads to its settings (D194)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subSource", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subSource"], sendMoviehash: true }));
     vi.mocked(commands.subsourceStatus).mockResolvedValue(ok({ state: "none", note: null }));
     const open = renderTab();
     expect(await screen.findByText("SubSource needs an API key")).toBeTruthy();
@@ -272,7 +280,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
 
   it("Jimaku says why it was not asked when Japanese is not chosen (D195)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["jimaku"], sendMoviehash: true }));
     vi.mocked(commands.jimakuSearch).mockResolvedValue(
       ok({ ...empty("jimaku"), requestsUsed: 0, note: "Jimaku has Japanese subtitles for anime only: choose Japanese among the languages to search it." }),
     );
@@ -285,7 +293,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
 
   it("without a Jimaku key it leads to its settings (D195)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["jimaku"], sendMoviehash: true }));
     vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "none", note: null }));
     const open = renderTab();
     expect(await screen.findByText("Jimaku needs an API key")).toBeTruthy();
@@ -296,7 +304,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
 
   it("without 7-Zip a RAR from Jimaku is blocked up front and leads to 7-Zip or to Jimaku (D198)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["jimaku"], sendMoviehash: true }));
     const rar = found("jimaku", "Frieren 01");
     const subtitle = { ...rar.groups[0].subtitles[0], archiveName: "Frieren.rar", url: "https://jimaku.cc/entry/7/download/Frieren.rar" };
     vi.mocked(commands.jimakuSearch).mockResolvedValue(ok({ ...rar, groups: [{ ...rar.groups[0], subtitles: [subtitle] }] }));
@@ -323,7 +331,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
 
   it("with 7-Zip a RAR from Jimaku can be taken like any file (D197, D198)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "jimaku", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["jimaku"], sendMoviehash: true }));
     const rar = found("jimaku", "Frieren 01");
     const subtitle = { ...rar.groups[0].subtitles[0], archiveName: "Frieren.rar", url: "https://jimaku.cc/entry/7/download/Frieren.rar" };
     vi.mocked(commands.jimakuSearch).mockResolvedValue(ok({ ...rar, groups: [{ ...rar.groups[0], subtitles: [subtitle] }] }));
@@ -340,7 +348,7 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
 
   it("a title SubSource matched is searched again at SubSource, by its id (D194)", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subSource", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subSource"], sendMoviehash: true }));
     vi.mocked(commands.subsourceSearch).mockResolvedValue(
       ok({
         ...found("subSource", "Show.S01E01.WEB"),
@@ -361,14 +369,14 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
   });
 
   it("before OpenSubtitles gave the downloads left it names the limit without an account (D189)", async () => {
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "openSubtitles", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["openSubtitles"], sendMoviehash: true }));
     vi.mocked(commands.opensubtitlesAccount).mockResolvedValue(ok(null));
     renderTab();
     expect(await screen.findByText(/Without an account up to 5 downloads a day/)).toBeTruthy();
   });
 
   it("says why the downloads left could not be read instead of hiding the line (D189)", async () => {
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "openSubtitles", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["openSubtitles"], sendMoviehash: true }));
     vi.mocked(commands.opensubtitlesAccount).mockResolvedValue({
       status: "error",
       error: { kind: "toolFailed", message: "OpenSubtitles refused the login." },

@@ -465,29 +465,31 @@ fn online_subtitles_start_on_subdl_with_the_hash_and_survive_a_restart() {
     let dir = TempDir::new("settings-online-subtitles");
     let mut settings = Settings::load(open(&dir.0)).unwrap();
     let start = settings.online_subtitles();
-    assert_eq!(start.source, OnlineSource::Subdl);
+    assert_eq!(start.sources, [OnlineSource::Subdl]);
     assert!(start.send_moviehash);
     assert!(Settings::in_memory().online_subtitles().send_moviehash);
-    assert!(!start.combined && !start.both);
-    assert!(start.all_sources.is_empty(), "every service with a key");
     let chosen = OnlineSubtitles {
-        source: OnlineSource::OpenSubtitles,
-        send_moviehash: false,
-        combined: true,
-        both: true,
-        all_sources: vec![
+        sources: vec![
             OnlineSource::Jimaku,
             OnlineSource::Subdl,
             OnlineSource::Jimaku,
         ],
+        send_moviehash: false,
     };
-    let saved = settings.set_online_subtitles(chosen.clone()).unwrap();
+    let saved = settings.set_online_subtitles(chosen).unwrap();
     assert_eq!(
-        saved.all_sources,
-        [OnlineSource::Jimaku, OnlineSource::Subdl],
-        "each service once"
+        saved.sources,
+        [OnlineSource::Subdl, OnlineSource::Jimaku],
+        "each service once, in the tab's order"
     );
-    let chosen = saved;
+    let none = settings
+        .set_online_subtitles(OnlineSubtitles {
+            sources: Vec::new(),
+            send_moviehash: false,
+        })
+        .unwrap();
+    assert_eq!(none.sources, [OnlineSource::Subdl], "never none");
+    let chosen = settings.set_online_subtitles(saved).unwrap();
     drop(settings);
     assert_eq!(
         Settings::load(open(&dir.0)).unwrap().online_subtitles(),
@@ -496,21 +498,34 @@ fn online_subtitles_start_on_subdl_with_the_hash_and_survive_a_restart() {
 }
 
 #[test]
-fn online_subtitles_saved_before_the_combined_list_read_with_it_off() {
-    use muxo_core::settings::OnlineSubtitles;
-    use muxo_core::subdl::OnlineSource;
-    // As D187 saved it: without `combined` and `both` (D190).
-    let before: OnlineSubtitles =
-        serde_json::from_str(r#"{"source":"openSubtitles","sendMoviehash":false}"#).unwrap();
+fn online_subtitles_saved_by_earlier_builds_become_the_services_chosen() {
+    use muxo_core::settings::online_subtitles_from_stored as read;
+    use muxo_core::subdl::OnlineSource::{Jimaku, OpenSubtitles, SubSource, Subdl};
+    let sources = |json: &str| read(json).unwrap().sources;
+    // D187: one service.
+    let before = read(r#"{"source":"openSubtitles","sendMoviehash":false}"#).unwrap();
+    assert_eq!(before.sources, [OpenSubtitles]);
+    assert!(!before.send_moviehash);
+    // D190/D196: "All" offered but not chosen keeps the one service.
     assert_eq!(
-        before,
-        OnlineSubtitles {
-            source: OnlineSource::OpenSubtitles,
-            send_moviehash: false,
-            combined: false,
-            both: false,
-            all_sources: Vec::new(),
-        }
+        sources(r#"{"source":"subSource","combined":true,"both":false,"allSources":[]}"#),
+        [SubSource]
+    );
+    // "All" chosen: its services, or every service when none were picked.
+    assert_eq!(
+        sources(
+            r#"{"source":"subdl","combined":true,"both":true,"allSources":["jimaku","subdl"]}"#
+        ),
+        [Subdl, Jimaku]
+    );
+    assert_eq!(
+        sources(r#"{"source":"subdl","combined":true,"both":true,"allSources":[]}"#),
+        [Subdl, OpenSubtitles, SubSource, Jimaku]
+    );
+    // D199 itself.
+    assert_eq!(
+        sources(r#"{"sources":["jimaku"],"sendMoviehash":true}"#),
+        [Jimaku]
     );
 }
 

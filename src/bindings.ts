@@ -3188,42 +3188,30 @@ export type OnlineSource = "subdl" | "openSubtitles" |
 "jimaku";
 
 /**
- *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
- *  listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
- *  `combined` (D190): the tab offers "All" (D196, before "Both"), one list from several services;
- *  `both`: it is chosen. `all_sources` (D196): the services "All" searches; empty = every service
- *  with a key. Values saved before lack the fields and read as off and empty.
+ *  The "Online subtitles" tab (D187): the services it searches (D199: one or several, ticked in
+ *  the tab; several give one list, D190), and whether the search for a listed file sends that
+ *  video's OpenSubtitles hash (on unless switched off, as the user chose).
  */
 export type OnlineSubtitles = OnlineSubtitles_Serialize | OnlineSubtitles_Deserialize;
 
 /**
- *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
- *  listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
- *  `combined` (D190): the tab offers "All" (D196, before "Both"), one list from several services;
- *  `both`: it is chosen. `all_sources` (D196): the services "All" searches; empty = every service
- *  with a key. Values saved before lack the fields and read as off and empty.
+ *  The "Online subtitles" tab (D187): the services it searches (D199: one or several, ticked in
+ *  the tab; several give one list, D190), and whether the search for a listed file sends that
+ *  video's OpenSubtitles hash (on unless switched off, as the user chose).
  */
 export type OnlineSubtitles_Deserialize = {
-	source?: OnlineSource,
+	sources?: OnlineSource[],
 	sendMoviehash?: boolean,
-	combined?: boolean,
-	both?: boolean,
-	allSources?: OnlineSource[],
 };
 
 /**
- *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
- *  listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
- *  `combined` (D190): the tab offers "All" (D196, before "Both"), one list from several services;
- *  `both`: it is chosen. `all_sources` (D196): the services "All" searches; empty = every service
- *  with a key. Values saved before lack the fields and read as off and empty.
+ *  The "Online subtitles" tab (D187): the services it searches (D199: one or several, ticked in
+ *  the tab; several give one list, D190), and whether the search for a listed file sends that
+ *  video's OpenSubtitles hash (on unless switched off, as the user chose).
  */
 export type OnlineSubtitles_Serialize = {
-	source: OnlineSource,
+	sources: OnlineSource[],
 	sendMoviehash: boolean,
-	combined: boolean,
-	both: boolean,
-	allSources: OnlineSource[],
 };
 
 /**

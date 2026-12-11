@@ -20,9 +20,11 @@ new features, a new patch version (0.1.1) only fixes.
 
 ### Changed
 
-- **"Both" is now "All":** the new page Settings › Services › Online subtitles switches the list
-  from several services on and chooses which services it searches (by default every service with
-  a key). Jimaku joins it only when Japanese is among the languages.
+- **Choose the services to search right in the Online subtitles tab:** tick one or several in
+  its list (the button says "SubDL" or "2 of 4"); a click on a name searches only that one.
+  Several give one list with a Source column. "Both" and its switch in the OpenSubtitles settings
+  are gone; a saved choice is taken over. Jimaku joins a list from several only when Japanese is
+  among the languages.
 
 ## [0.9.0] – 2026-12-11
 

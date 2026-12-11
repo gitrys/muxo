@@ -72,30 +72,34 @@ const DECODED_AUDIO_GB: &str = "audio_sync_decoded_gb";
 const APP_UPDATE: &str = "app_update";
 const ONLINE_SUBTITLES: &str = "online_subtitles";
 
-/// The "Online subtitles" tab (D187): which service it searches, and whether the search for a
-/// listed file sends that video's OpenSubtitles hash (on unless switched off, as the user chose).
-/// `combined` (D190): the tab offers "All" (D196, before "Both"), one list from several services;
-/// `both`: it is chosen. `all_sources` (D196): the services "All" searches; empty = every service
-/// with a key. Values saved before lack the fields and read as off and empty.
+/// The "Online subtitles" tab (D187): the services it searches (D199: one or several, ticked in
+/// the tab; several give one list, D190), and whether the search for a listed file sends that
+/// video's OpenSubtitles hash (on unless switched off, as the user chose).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OnlineSubtitles {
-    pub source: OnlineSource,
+    pub sources: Vec<OnlineSource>,
     pub send_moviehash: bool,
-    pub combined: bool,
-    pub both: bool,
-    pub all_sources: Vec<OnlineSource>,
 }
 
+/// Every service, in the order the tab lists them.
+const ONLINE_SOURCES: [OnlineSource; 4] = [
+    OnlineSource::Subdl,
+    OnlineSource::OpenSubtitles,
+    OnlineSource::SubSource,
+    OnlineSource::Jimaku,
+];
+
 impl OnlineSubtitles {
-    /// Each service once, in the order chosen.
+    /// Each service once, in the tab's order; none chosen is SubDL.
     fn checked(mut self) -> OnlineSubtitles {
-        let mut seen = Vec::new();
-        self.all_sources.retain(|s| {
-            let new = !seen.contains(s);
-            seen.push(*s);
-            new
-        });
+        self.sources = ONLINE_SOURCES
+            .into_iter()
+            .filter(|s| self.sources.contains(s))
+            .collect();
+        if self.sources.is_empty() {
+            self.sources.push(OnlineSource::Subdl);
+        }
         self
     }
 }
@@ -103,6 +107,29 @@ impl OnlineSubtitles {
 impl Default for OnlineSubtitles {
     fn default() -> Self {
         OnlineSubtitles {
+            sources: vec![OnlineSource::Subdl],
+            send_moviehash: true,
+        }
+    }
+}
+
+/// The value as any build saved it: D187 `source`; D190 `combined` and `both` ("Both", later
+/// "All"); D196 `all_sources` (empty = every service with a key); D199 `sources`.
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct StoredOnlineSubtitles {
+    sources: Vec<OnlineSource>,
+    source: OnlineSource,
+    send_moviehash: bool,
+    combined: bool,
+    both: bool,
+    all_sources: Vec<OnlineSource>,
+}
+
+impl Default for StoredOnlineSubtitles {
+    fn default() -> Self {
+        StoredOnlineSubtitles {
+            sources: Vec::new(),
             source: OnlineSource::Subdl,
             send_moviehash: true,
             combined: false,
@@ -110,6 +137,36 @@ impl Default for OnlineSubtitles {
             all_sources: Vec::new(),
         }
     }
+}
+
+impl From<StoredOnlineSubtitles> for OnlineSubtitles {
+    /// "All" chosen becomes its services (empty: every service, as each one with a key was
+    /// searched); otherwise the one service chosen (D199).
+    fn from(stored: StoredOnlineSubtitles) -> Self {
+        let sources = if !stored.sources.is_empty() {
+            stored.sources
+        } else if stored.combined && stored.both {
+            if stored.all_sources.is_empty() {
+                ONLINE_SOURCES.to_vec()
+            } else {
+                stored.all_sources
+            }
+        } else {
+            vec![stored.source]
+        };
+        OnlineSubtitles {
+            sources,
+            send_moviehash: stored.send_moviehash,
+        }
+        .checked()
+    }
+}
+
+/// Reads a saved value of any build (D199).
+pub fn online_subtitles_from_stored(json: &str) -> Option<OnlineSubtitles> {
+    serde_json::from_str::<StoredOnlineSubtitles>(json)
+        .ok()
+        .map(OnlineSubtitles::from)
 }
 
 /// The tab of the tools panel in the Subtitles tab (D93). "Manual sync" (D104) was one until it
@@ -714,7 +771,9 @@ impl Settings {
             .unwrap_or_default();
         let decoded_audio_gb = read::<u32>(&db, DECODED_AUDIO_GB)?.map(checked_decoded_gb);
         let app_update = read::<AppUpdateState>(&db, APP_UPDATE)?.unwrap_or_default();
-        let online_subtitles = read::<OnlineSubtitles>(&db, ONLINE_SUBTITLES)?.unwrap_or_default();
+        let online_subtitles = read::<StoredOnlineSubtitles>(&db, ONLINE_SUBTITLES)?
+            .map(OnlineSubtitles::from)
+            .unwrap_or_default();
         Ok(Settings {
             db: Some(db),
             unsaved: None,
@@ -981,7 +1040,7 @@ impl Settings {
         Ok(look)
     }
 
-    /// The service and hash setting of the "Online subtitles" tab (D187).
+    /// The services and hash setting of the "Online subtitles" tab (D187, D199).
     pub fn online_subtitles(&self) -> OnlineSubtitles {
         self.online_subtitles.clone()
     }

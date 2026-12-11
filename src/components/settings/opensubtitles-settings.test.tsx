@@ -27,10 +27,10 @@ const ok = <T,>(data: T) => ({ status: "ok" as const, data });
 describe("OpenSubtitlesSettings (D187)", () => {
   beforeEach(() => {
     vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "none", note: null }));
-    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ source: "subdl", sendMoviehash: true, combined: false, both: false, allSources: [] }));
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl"], sendMoviehash: true }));
     vi.mocked(commands.opensubtitlesLoginStatus).mockResolvedValue(ok({ state: "none", username: null, note: null }));
     vi.mocked(commands.setOnlineSubtitlesSettings).mockImplementation((value) =>
-      Promise.resolve(ok({ source: value.source ?? "subdl", sendMoviehash: value.sendMoviehash ?? true, combined: value.combined ?? false, both: value.both ?? false, allSources: value.allSources ?? [] })),
+      Promise.resolve(ok({ sources: value.sources ?? ["subdl"], sendMoviehash: value.sendMoviehash ?? true })),
     );
   });
 
@@ -66,7 +66,7 @@ describe("OpenSubtitlesSettings (D187)", () => {
     const hash = await screen.findByRole("switch", { name: "Send the video’s hash" });
     expect(hash.getAttribute("aria-checked")).toBe("true");
     await user.click(hash);
-    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ source: "subdl", sendMoviehash: false, combined: false, both: false, allSources: [] });
+    expect(commands.setOnlineSubtitlesSettings).toHaveBeenCalledWith({ sources: ["subdl"], sendMoviehash: false });
     await waitFor(() => expect(hash.getAttribute("aria-checked")).toBe("false"));
   });
 

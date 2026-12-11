@@ -1,6 +1,5 @@
 import type {
   HintSource,
-  KeyState,
   MissingLanguage,
   OnlineSource,
   OpenSubtitlesQuota_Serialize as OpenSubtitlesQuota,
@@ -187,9 +186,6 @@ export function sourceName(source: OnlineSource): string {
 /** Every service the tab can search, in the order of its menu and of a list from several (D194). */
 export const ONLINE_SOURCES: readonly OnlineSource[] = ["subdl", "openSubtitles", "subSource", "jimaku"];
 
-/** What the tab searches: one service, or "All" in one list when the setting allows it (D190, D196). */
-export type SearchView = OnlineSource | "all";
-
 /** "SubDL", "SubDL and Jimaku", "SubDL, OpenSubtitles and Jimaku": the services in menu order. */
 export function namesOf(sources: readonly OnlineSource[]): string {
   const names = ONLINE_SOURCES.filter((s) => sources.includes(s)).map(sourceName);
@@ -197,31 +193,7 @@ export function namesOf(sources: readonly OnlineSource[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** The services a view searches, in menu order; `all`: those "All" takes (`allSourcesOf`). */
-export function viewSources(view: SearchView, all: readonly OnlineSource[]): OnlineSource[] {
-  return view === "all" ? ONLINE_SOURCES.filter((s) => all.includes(s)) : [view];
-}
-
-/** "SubDL", or the services of "All". */
-export function viewName(view: SearchView, all: readonly OnlineSource[]): string {
-  return namesOf(viewSources(view, all));
-}
-
-/**
- * The services "All" searches (D196): those chosen in Settings, else every service with a key
- * (`keys`, read); with neither, SubDL, so its key hint shows.
- */
-export function allSourcesOf(
-  chosen: readonly OnlineSource[],
-  keys: Readonly<Record<OnlineSource, KeyState | null>>,
-): OnlineSource[] {
-  const picked = ONLINE_SOURCES.filter((s) => chosen.includes(s));
-  if (picked.length > 0) return picked;
-  const withKey = ONLINE_SOURCES.filter((s) => keys[s] !== null && keys[s] !== "none");
-  return withKey.length > 0 ? withKey : ["subdl"];
-}
-
-/** Whether a search asks for Japanese (or any language): only then is Jimaku worth asking in "All". */
+/** Whether a search asks for Japanese (or any language): only then is Jimaku worth asking among several (D196, D199). */
 export function wantsJapanese(languages: readonly string[]): boolean {
   return languages.length === 0 || languages.some((l) => l.toUpperCase() === "JA");
 }
