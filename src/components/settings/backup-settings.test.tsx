@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "@/bindings";
-import { BackupSettings, backupName } from "./backup-settings";
+import { BackupSettings, backupName, passwordProblem } from "./backup-settings";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
@@ -41,7 +41,7 @@ describe("BackupSettings", () => {
     vi.mocked(save).mockResolvedValue("C:\\Backups\\muxo.db");
     render(<BackupSettings />);
     await userEvent.click(await screen.findByRole("button", { name: "Save backup…" }));
-    expect(commands.backUpDatabase).toHaveBeenCalledWith("C:\\Backups\\muxo.db");
+    expect(commands.backUpDatabase).toHaveBeenCalledWith("C:\\Backups\\muxo.db", null);
     expect(await screen.findByText("Saved as C:\\Backups\\muxo.db")).toBeTruthy();
   });
 
@@ -76,5 +76,25 @@ describe("BackupSettings", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
     expect((await screen.findByRole("alert")).textContent).toContain("is no backup of Muxo's database.");
     expect(screen.queryByText("The restore waits: close Muxo and start it again.")).toBeNull();
+  });
+
+  it("includes the keys only with a long enough password typed twice", async () => {
+    expect(passwordProblem("short", "short")).toContain("at least 8");
+    expect(passwordProblem("long enough", "long enougj")).toBe("The two passwords differ.");
+    expect(passwordProblem("long enough", "long enough")).toBeNull();
+    vi.mocked(save).mockResolvedValue("/backups/muxo.db");
+    render(<BackupSettings />);
+    await userEvent.click(await screen.findByRole("switch", { name: "Include keys and logins" }));
+    const saveButton = screen.getByRole("button", { name: "Save backup…" }) as HTMLButtonElement;
+    await userEvent.type(screen.getByLabelText("Password for the keys"), "correct horse");
+    await userEvent.type(screen.getByLabelText("Repeat the password"), "correct hors");
+    expect(screen.getByText("The two passwords differ.")).toBeTruthy();
+    expect(saveButton.disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText("Repeat the password"), "e");
+    expect(saveButton.disabled).toBe(false);
+    await userEvent.click(saveButton);
+    expect(commands.backUpDatabase).toHaveBeenCalledWith("/backups/muxo.db", "correct horse");
+    // The password is not kept on the page.
+    expect((screen.getByLabelText("Password for the keys") as HTMLInputElement).value).toBe("");
   });
 });

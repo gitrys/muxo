@@ -13,13 +13,16 @@ const notice: RestoreNotice = {
     { kind: "serverLogin", name: "NAS" },
     { kind: "toolFolder", package: "ffmpeg", folder: "D:\\ffmpeg\\bin" },
   ],
+  keysWaiting: false,
 };
+
+const noImport = () => Promise.resolve(null);
 
 describe("RestoreNoticeDialog", () => {
   it("lists what to set up again, each with a link to its settings", async () => {
     const onOpen = vi.fn();
     const onClose = vi.fn();
-    render(<RestoreNoticeDialog notice={notice} onOpen={onOpen} onClose={onClose} />);
+    render(<RestoreNoticeDialog notice={notice} onOpen={onOpen} onClose={onClose} onImport={noImport} />);
     expect(screen.getByRole("dialog", { name: "Database restored" })).toBeTruthy();
     expect(screen.getByText(/NAS: its SSH key is not in this keyring/)).toBeTruthy();
     expect(screen.getByText(/ffmpeg: the folder D:\\ffmpeg\\bin is not on this PC/)).toBeTruthy();
@@ -37,7 +40,7 @@ describe("RestoreNoticeDialog", () => {
 
   it("closes with Close and with Escape", async () => {
     const onClose = vi.fn();
-    render(<RestoreNoticeDialog notice={notice} onOpen={vi.fn()} onClose={onClose} />);
+    render(<RestoreNoticeDialog notice={notice} onOpen={vi.fn()} onClose={onClose} onImport={noImport} />);
     const buttons = screen.getAllByRole("button", { name: "Close" });
     await userEvent.click(buttons[0]);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -48,12 +51,38 @@ describe("RestoreNoticeDialog", () => {
   it("says why a restore failed", () => {
     render(
       <RestoreNoticeDialog
-        notice={{ failed: "The database could not be opened: file is not a database.", gaps: [] }}
+        notice={{ failed: "The database could not be opened: file is not a database.", gaps: [], keysWaiting: false }}
         onOpen={vi.fn()}
         onClose={vi.fn()}
+        onImport={noImport}
       />,
     );
     expect(screen.getByRole("dialog", { name: "The restore failed" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("file is not a database");
+  });
+
+  it("asks for the password of included keys and shows why an import failed", async () => {
+    const onImport = vi.fn((password: string) =>
+      Promise.resolve(password === "right password" ? null : "The password does not fit the keys of this backup."),
+    );
+    render(
+      <RestoreNoticeDialog notice={{ ...notice, keysWaiting: true }} onOpen={vi.fn()} onClose={vi.fn()} onImport={onImport} />,
+    );
+    const button = screen.getByRole("button", { name: "Import keys and logins" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    const field = screen.getByLabelText("Password of the backup");
+    await userEvent.type(field, "wrong{Enter}");
+    expect(onImport).toHaveBeenLastCalledWith("wrong");
+    expect((await screen.findByRole("alert")).textContent).toContain("does not fit");
+    await userEvent.clear(field);
+    await userEvent.type(field, "right password");
+    await userEvent.click(button);
+    expect(onImport).toHaveBeenLastCalledWith("right password");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows no password field without keys", () => {
+    render(<RestoreNoticeDialog notice={notice} onOpen={vi.fn()} onClose={vi.fn()} onImport={noImport} />);
+    expect(screen.queryByLabelText("Password of the backup")).toBeNull();
   });
 });

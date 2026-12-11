@@ -2809,6 +2809,8 @@ dependencies = [
 name = "muxo-core"
 version = "0.10.0"
 dependencies = [
+ "aes-gcm",
+ "argon2",
  "cpal",
  "flate2",
  "isolang",

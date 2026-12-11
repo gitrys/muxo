@@ -2,9 +2,12 @@
 //! jobs (moved from `lib.rs`, ta06 B3).
 
 use crate::*;
-use muxo_core::backup::{RestoreGap, RestoreNotice};
+use muxo_core::backup::{RestoreGap, RestoreNotice, SecretBundle};
 use muxo_core::jobs::JobState;
 use muxo_core::secrets::KeyState;
+use muxo_core::secrets::KeyringEntry;
+use muxo_core::tmdb::ApiKey;
+use muxo_core::tools::ToolFolders;
 
 /// What the PC's power does now (D133); later changes arrive as `PowerChanged`.
 #[tauri::command]
@@ -613,17 +616,165 @@ impl Database {
     }
 }
 
-/// Saves a copy of the database as `path` (D192), also while jobs run. Keys and logins are not in
-/// it: they stay in the system keyring.
+/// What holds Muxo's keys and logins in this session (D201): read for a backup with keys, given
+/// those of a restored one, and asked what is missing after a restore.
+struct KeyHolders {
+    tmdb: SharedSecrets,
+    subdl: SharedSubdl,
+    opensubtitles: SharedOpenSubtitles,
+    subsource: SharedSubSource,
+    jimaku: SharedJimaku,
+    servers: SharedServers,
+    ssh_keys: SharedSshKeys,
+}
+
+impl KeyHolders {
+    fn of(app: &AppHandle) -> KeyHolders {
+        KeyHolders {
+            tmdb: Arc::clone(&app.state::<SharedSecrets>()),
+            subdl: Arc::clone(&app.state::<SharedSubdl>()),
+            opensubtitles: Arc::clone(&app.state::<SharedOpenSubtitles>()),
+            subsource: Arc::clone(&app.state::<SharedSubSource>()),
+            jimaku: Arc::clone(&app.state::<SharedJimaku>()),
+            servers: Arc::clone(&app.state::<SharedServers>()),
+            ssh_keys: Arc::clone(&app.state::<SharedSshKeys>()),
+        }
+    }
+
+    /// The API key of `entry`'s service; the OpenSubtitles account is no key.
+    fn secrets(&self, entry: KeyringEntry) -> Option<&Secrets> {
+        match entry {
+            KeyringEntry::Tmdb => Some(&self.tmdb),
+            KeyringEntry::Subdl => Some(self.subdl.secrets()),
+            KeyringEntry::OpenSubtitles => Some(self.opensubtitles.secrets()),
+            KeyringEntry::SubSource => Some(self.subsource.secrets()),
+            KeyringEntry::Jimaku => Some(self.jimaku.secrets()),
+            KeyringEntry::OpenSubtitlesAccount => None,
+        }
+    }
+
+    /// Every key and login this session has, also those kept for the session only.
+    fn collect(&self) -> Result<SecretBundle, AppError> {
+        let mut bundle = SecretBundle::default();
+        for entry in KeyringEntry::ALL {
+            let value = match self.secrets(entry) {
+                Some(secrets) => secrets.key().map(|key| key.as_str().to_owned()),
+                None => self.opensubtitles.saved_account()?,
+            };
+            if let Some(value) = value {
+                bundle.entries.insert(entry, value);
+            }
+        }
+        let ids: Vec<u32> = servers::lock(&self.servers)
+            .list()
+            .iter()
+            .map(|server| server.id)
+            .collect();
+        for id in ids {
+            if let Some(key) = self.ssh_keys.key(id)? {
+                bundle.ssh_keys.insert(id, key);
+            }
+        }
+        Ok(bundle)
+    }
+
+    /// Keeps the keys and logins of `bundle` (keyring, else this session); an SSH key only for a
+    /// server that is in the list. Returns what could not be kept.
+    fn adopt(&self, bundle: SecretBundle) -> Vec<String> {
+        let mut failed = Vec::new();
+        for (entry, value) in bundle.entries {
+            let kept = match self.secrets(entry) {
+                Some(secrets) => ApiKey::new(&value)
+                    .and_then(|key| secrets.set_key(key))
+                    .map(drop),
+                None => self.opensubtitles.adopt_account(&value).map(drop),
+            };
+            if let Err(e) = kept {
+                failed.push(e.to_string());
+            }
+        }
+        let listed: Vec<(u32, String)> = servers::lock(&self.servers)
+            .list()
+            .iter()
+            .map(|server| (server.id, server.name.clone()))
+            .collect();
+        for (id, key) in bundle.ssh_keys {
+            let Some((_, name)) = listed.iter().find(|(listed, _)| *listed == id) else {
+                continue;
+            };
+            if let Err(e) = self.ssh_keys.adopt(id, &key) {
+                failed.push(format!("{name}: {e}"));
+            }
+        }
+        failed
+    }
+
+    /// What this PC lacks of what a restored database expects (D192).
+    fn gaps(&self, tool_folders: &ToolFolders) -> Vec<RestoreGap> {
+        let missing = |state: KeyState| state == KeyState::None;
+        let mut gaps = Vec::new();
+        for entry in KeyringEntry::ALL {
+            let state = match self.secrets(entry) {
+                Some(secrets) => secrets.status().state,
+                None => self.opensubtitles.login_status().state,
+            };
+            if missing(state) {
+                gaps.push(match entry {
+                    KeyringEntry::Tmdb => RestoreGap::TmdbKey,
+                    KeyringEntry::Subdl => RestoreGap::SubdlKey,
+                    KeyringEntry::OpenSubtitles => RestoreGap::OpenSubtitlesKey,
+                    KeyringEntry::OpenSubtitlesAccount => RestoreGap::OpenSubtitlesLogin,
+                    KeyringEntry::SubSource => RestoreGap::SubSourceKey,
+                    KeyringEntry::Jimaku => RestoreGap::JimakuKey,
+                });
+            }
+        }
+        let set_up: Vec<Server> = servers::lock(&self.servers)
+            .list()
+            .iter()
+            .filter(|server| server.ssh_ready)
+            .cloned()
+            .collect();
+        for server in set_up {
+            match self.ssh_keys.has_key(server.id) {
+                Ok(true) => {}
+                Ok(false) => gaps.push(RestoreGap::ServerLogin { name: server.name }),
+                // No keyring to look in: the Servers page says so itself.
+                Err(e) => log::warn!("The SSH key of {} could not be looked up: {e}", server.name),
+            }
+        }
+        gaps.extend(backup::missing_tool_folders(tool_folders));
+        gaps
+    }
+}
+
+/// Saves a copy of the database as `path` (D192), also while jobs run. With `password` the keys
+/// and logins go in too, encrypted with it (D201); without, they stay in the system keyring only.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn back_up_database(
+    app: AppHandle,
     database: State<'_, Database>,
     path: String,
+    password: Option<String>,
 ) -> Result<(), AppError> {
     let (db, _) = database.open()?;
+    let holders = KeyHolders::of(&app);
     run_blocking("Backing up the database", move || {
-        backup::back_up(&db, Path::new(&path))
+        let with_keys = match &password {
+            Some(password) => {
+                backup::check_password(password)?;
+                Some((holders.collect()?, password.as_str()))
+            }
+            None => None,
+        };
+        backup::back_up(
+            &db,
+            Path::new(&path),
+            with_keys
+                .as_ref()
+                .map(|(bundle, password)| (bundle, *password)),
+        )
     })
     .await
 }
@@ -671,26 +822,16 @@ pub(crate) fn cancel_restore(database: State<'_, Database>) -> Result<(), AppErr
     backup::cancel_restore(&dir)
 }
 
-/// After a restore (D192): what this PC lacks of what the restored database expects, or why the
-/// restore failed; `None` when there was none. Asked at every start until the notice is dismissed,
-/// so it lists what is still missing; with nothing missing it is dismissed here. Not on the main
-/// thread: it asks the keyring.
+/// After a restore (D192): what this PC lacks of what the restored database expects, whether keys
+/// from the backup wait for their password (D201), or why the restore failed; `None` when there
+/// was none. Asked at every start until the notice is dismissed, so it lists what is still
+/// missing; with nothing missing and no keys waiting it is dismissed here. Not on the main thread:
+/// it asks the keyring.
 #[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a Tauri command takes each managed state it reads as an argument: one per service key"
-)]
 pub(crate) async fn restore_notice(
+    app: AppHandle,
     database: State<'_, Database>,
-    settings: State<'_, SharedSettings>,
-    secrets: State<'_, SharedSecrets>,
-    subdl: State<'_, SharedSubdl>,
-    opensubtitles: State<'_, SharedOpenSubtitles>,
-    subsource: State<'_, SharedSubSource>,
-    jimaku: State<'_, SharedJimaku>,
-    servers: State<'_, SharedServers>,
-    ssh_keys: State<'_, SharedSshKeys>,
 ) -> Result<Option<RestoreNotice>, AppError> {
     let failed = database.failed().clone();
     let due = match &database.db {
@@ -701,61 +842,71 @@ pub(crate) async fn restore_notice(
         return Ok(failed.map(|failed| RestoreNotice {
             failed: Some(failed),
             gaps: Vec::new(),
+            keys_waiting: false,
         }));
     };
-    let tool_folders = lock_settings(&settings).tool_folders().clone();
-    let (secrets, subdl, opensubtitles, subsource, jimaku, servers, ssh_keys) = (
-        Arc::clone(&secrets),
-        Arc::clone(&subdl),
-        Arc::clone(&opensubtitles),
-        Arc::clone(&subsource),
-        Arc::clone(&jimaku),
-        Arc::clone(&servers),
-        Arc::clone(&ssh_keys),
-    );
+    notice_of(&app, db, failed).await.map(Some)
+}
+
+async fn notice_of(
+    app: &AppHandle,
+    db: Arc<Db>,
+    failed: Option<String>,
+) -> Result<RestoreNotice, AppError> {
+    let tool_folders = lock_settings(&app.state::<SharedSettings>())
+        .tool_folders()
+        .clone();
+    let holders = KeyHolders::of(app);
     run_blocking("Checking the restored settings", move || {
-        let missing = |state: KeyState| state == KeyState::None;
-        let mut gaps = Vec::new();
-        if missing(secrets.status().state) {
-            gaps.push(RestoreGap::TmdbKey);
-        }
-        if missing(subdl.status().state) {
-            gaps.push(RestoreGap::SubdlKey);
-        }
-        if missing(opensubtitles.status().state) {
-            gaps.push(RestoreGap::OpenSubtitlesKey);
-        }
-        if missing(opensubtitles.login_status().state) {
-            gaps.push(RestoreGap::OpenSubtitlesLogin);
-        }
-        if missing(subsource.status().state) {
-            gaps.push(RestoreGap::SubSourceKey);
-        }
-        if missing(jimaku.status().state) {
-            gaps.push(RestoreGap::JimakuKey);
-        }
-        let set_up: Vec<Server> = servers::lock(&servers)
-            .list()
-            .iter()
-            .filter(|server| server.ssh_ready)
-            .cloned()
-            .collect();
-        for server in set_up {
-            match ssh_keys.has_key(server.id) {
-                Ok(true) => {}
-                Ok(false) => gaps.push(RestoreGap::ServerLogin { name: server.name }),
-                // No keyring to look in: the Servers page says so itself.
-                Err(e) => log::warn!("The SSH key of {} could not be looked up: {e}", server.name),
-            }
-        }
-        gaps.extend(backup::missing_tool_folders(&tool_folders));
+        let gaps = holders.gaps(&tool_folders);
+        let keys_waiting = backup::keys_waiting(&db)?;
         // Nothing left to set up: told once, then done.
-        if gaps.is_empty() && failed.is_none() {
+        if gaps.is_empty() && failed.is_none() && !keys_waiting {
             backup::dismiss_notice(&db)?;
         }
-        Ok(Some(RestoreNotice { failed, gaps }))
+        Ok(RestoreNotice {
+            failed,
+            gaps,
+            keys_waiting,
+        })
     })
     .await
+}
+
+/// Takes the keys and logins of the restored backup with `password` (D201): into the keyring
+/// (else for this session) and into the running services; the TMDB lookup starts with a key.
+/// Answers with what is still missing. A wrong password changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn import_backup_keys(
+    app: AppHandle,
+    database: State<'_, Database>,
+    password: String,
+) -> Result<RestoreNotice, AppError> {
+    let (db, _) = database.open()?;
+    let holders = KeyHolders::of(&app);
+    let opened = Arc::clone(&db);
+    let failed = run_blocking("Importing the keys", move || {
+        let bundle = backup::open_keys(&opened, &password)?;
+        let failed = holders.adopt(bundle);
+        if failed.is_empty() {
+            backup::drop_keys(&opened)?;
+        }
+        Ok(failed)
+    })
+    .await?;
+    start_tmdb_lookup(
+        &app.state::<Jobs>(),
+        &app.state::<SharedLibrary>(),
+        &app.state::<SharedSecrets>(),
+    );
+    if !failed.is_empty() {
+        return Err(AppError::Internal(format!(
+            "Some keys could not be kept: {}",
+            failed.join(" ")
+        )));
+    }
+    notice_of(&app, db, None).await
 }
 
 /// The notice after a restore was seen (D192); it does not come again.

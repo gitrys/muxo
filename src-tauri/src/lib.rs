@@ -990,6 +990,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::app::cancel_restore,
             commands::app::restore_notice,
             commands::app::dismiss_restore_notice,
+            commands::app::import_backup_keys,
             commands::app::jobs_snapshot,
             commands::app::work_view,
             commands::app::cancel_job,

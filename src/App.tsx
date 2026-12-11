@@ -168,7 +168,7 @@ export default function App() {
     unwrap(() => commands.restoreNotice(), "What the restore left to set up could not be read")
       .then((notice) => {
         if (notice === null) return;
-        if (notice.failed === null && notice.gaps.length === 0) {
+        if (notice.failed === null && notice.gaps.length === 0 && !notice.keysWaiting) {
           showToast("Database restored from the backup; nothing is left to set up.");
           return;
         }
@@ -1174,6 +1174,20 @@ export default function App() {
             // Only hidden: the next start lists again what is still missing.
             setRestoreNotice(null);
             jump({ tab: "settings", page, anchor });
+          }}
+          onImport={async (password) => {
+            try {
+              const next = await unwrap(() => commands.importBackupKeys(password), "The keys could not be imported");
+              if (next.gaps.length === 0 && !next.keysWaiting) {
+                setRestoreNotice(null);
+                showToast("Keys and logins imported; nothing is left to set up.");
+              } else {
+                setRestoreNotice(next);
+              }
+              return null;
+            } catch (e: unknown) {
+              return messageOf(e);
+            }
           }}
           onClose={() => {
             setRestoreNotice(null);

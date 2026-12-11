@@ -17,7 +17,12 @@ log = { version = "0.4.35", features = ["std"] }
 # default features: they only add macOS FSEvents, which Muxo does not target. 8.x, not 9: 9 adds
 # xxhash-rust under BSL-1.0, which the license list does not allow (D21 addendum).
 notify = { version = "8.2.2", default-features = false }
-# Random numbers for the SSH key of a server (D51); the version russh uses.
+# The keys and logins in a backup (D201): Argon2id turns the password into a key, AES-256-GCM
+# encrypts. Both RustCrypto (MIT/Apache-2.0) and already in the tree through russh.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+# Random numbers for the SSH key of a server (D51) and the backup with keys (D201); the version
+# russh uses.
 rand = "0.10"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 # SSH to suspend a server (D4, D51): pure Rust, ed25519 only. Without the default features: no

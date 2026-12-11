@@ -7,6 +7,12 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Backups with keys and logins:** Settings › App › Backup can now include the API keys, the
+  OpenSubtitles login and the SSH keys of the servers, encrypted with a password you choose
+  (Argon2id and AES-256-GCM). After a restore Muxo asks for the password and takes them over.
+
 ## [0.10.0] – 2026-12-11
 
 ### Added

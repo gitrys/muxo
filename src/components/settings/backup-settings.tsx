@@ -5,7 +5,17 @@ import { commands } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { messageOf, refusalOf } from "@/lib/backend";
 import { useBackendValue } from "@/hooks/use-backend-value";
-import { SettingRow, SettingsSection } from "./settings-form";
+import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
+
+/** The shortest password for the keys in a backup (the backend checks it too, D201). */
+export const MIN_PASSWORD = 8;
+
+/** Why the two passwords cannot be used yet, or `null` when they can. */
+export function passwordProblem(password: string, repeated: string): string | null {
+  if ([...password].length < MIN_PASSWORD) return `The password needs at least ${MIN_PASSWORD} characters.`;
+  if (password !== repeated) return "The two passwords differ.";
+  return null;
+}
 
 const FILTERS = [{ name: "Muxo backup", extensions: ["db"] }];
 
@@ -21,7 +31,8 @@ function fileName(path: string): string {
 
 /**
  * Settings › Backup (D192): a copy of Muxo's database saved where the user wants, and a restore
- * from one at the next start, after a question. Keys and logins are not in the copy.
+ * from one at the next start, after a question. Keys and logins go in only when chosen, encrypted
+ * with a password (D201).
  */
 export function BackupSettings() {
   const pending = useBackendValue(commands.restorePending, "The restore state");
@@ -30,6 +41,11 @@ export function BackupSettings() {
   const [error, setError] = useState<string | null>(null);
   /** The backup chosen to restore, while the question is open. */
   const [asking, setAsking] = useState<string | null>(null);
+  // Keys and logins in the backup (D201): off by default; the password lives only here.
+  const [withKeys, setWithKeys] = useState(false);
+  const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
+  const problem = withKeys ? passwordProblem(password, repeated) : null;
 
   async function run(what: string, work: () => Promise<void>) {
     setBusy(what);
@@ -48,9 +64,14 @@ export function BackupSettings() {
       setSaved(null);
       const path = await save({ defaultPath: backupName(new Date()), filters: FILTERS });
       if (path === null) return;
-      const refusal = await refusalOf(() => commands.backUpDatabase(path), "The backup could not be saved");
+      const refusal = await refusalOf(
+        () => commands.backUpDatabase(path, withKeys ? password : null),
+        "The backup could not be saved",
+      );
       if (refusal !== null) throw new Error(refusal);
       setSaved(path);
+      setPassword("");
+      setRepeated("");
     });
 
   const choose = () =>
@@ -81,11 +102,11 @@ export function BackupSettings() {
       <SettingsSection title="Back up">
         <SettingRow
           name="Save a backup"
-          hint="Settings, rules, servers, favorite folders, original languages and the caches, in one file. API keys, the OpenSubtitles login and the SSH keys of the servers stay in the system keyring and are not in it."
+          hint="Settings, rules, servers, favorite folders, original languages and the caches, in one file."
           stacked
         >
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={off} onClick={() => void backUp()}>
+            <Button size="sm" variant="outline" disabled={off || problem !== null} onClick={() => void backUp()}>
               <Download aria-hidden />
               Save backup…
             </Button>
@@ -99,12 +120,48 @@ export function BackupSettings() {
             )}
           </div>
         </SettingRow>
+        <SettingRow
+          name="Include keys and logins"
+          hint="The API keys, the OpenSubtitles login and the SSH keys of the servers, encrypted with a password. Muxo asks for it after a restore. A forgotten password cannot be recovered; the settings still restore without the keys."
+          stacked
+        >
+          <div className="flex flex-col gap-2">
+            <Switch checked={withKeys} label="Include keys and logins" disabled={off} onChange={setWithKeys} />
+            {withKeys && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  aria-label="Password for the keys"
+                  placeholder={`Password (at least ${MIN_PASSWORD} characters)`}
+                  className={`${FIELD} w-64`}
+                  disabled={off}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  aria-label="Repeat the password"
+                  placeholder="Repeat the password"
+                  className={`${FIELD} w-64`}
+                  disabled={off}
+                  value={repeated}
+                  onChange={(event) => setRepeated(event.target.value)}
+                />
+                {problem !== null && (password !== "" || repeated !== "") && (
+                  <span className="text-xs text-muted-foreground">{problem}</span>
+                )}
+              </div>
+            )}
+          </div>
+        </SettingRow>
       </SettingsSection>
 
       <SettingsSection title="Restore">
         <SettingRow
           name="Restore from a backup"
-          hint="Takes everything from the backup when Muxo starts the next time. The file list stays as it is, the job list is emptied, and the database before is kept as muxo.db.bak in the data folder. Afterwards Muxo shows what to set up again on this PC."
+          hint="Takes everything from the backup when Muxo starts the next time. The file list stays as it is, the job list is emptied, and the database before is kept as muxo.db.bak in the data folder. Afterwards Muxo asks for the password of included keys and shows what to set up again on this PC."
           stacked
         >
           {pending.value === true ? (

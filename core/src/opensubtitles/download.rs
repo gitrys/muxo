@@ -140,6 +140,29 @@ impl OpenSubtitles {
         self.login.status()
     }
 
+    /// The account kept, as the keyring holds it (JSON), for a backup with keys (D201).
+    pub fn saved_account(&self) -> Result<Option<String>, AppError> {
+        self.login
+            .credentials()
+            .map(|account| {
+                serde_json::to_string(&account).map_err(|e| {
+                    AppError::Internal(format!("The account could not be written: {e}."))
+                })
+            })
+            .transpose()
+    }
+
+    /// Keeps the account from a backup (`saved_account`'s form, D201), without logging in: the
+    /// next download does.
+    pub fn adopt_account(&self, account: &str) -> Result<LoginStatus, AppError> {
+        let credentials: Credentials = serde_json::from_str(account).map_err(|_| {
+            AppError::InvalidInput(
+                "The OpenSubtitles account in the backup cannot be read.".to_owned(),
+            )
+        })?;
+        self.login.adopt(credentials)
+    }
+
     /// Logs in with OpenSubtitles (`POST /login`); the account's daily downloads come along.
     fn log_in(&self, credentials: &Credentials, key: &ApiKey) -> Result<Token, AppError> {
         let body = json!({ "username": credentials.username, "password": credentials.password });

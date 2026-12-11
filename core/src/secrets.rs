@@ -6,7 +6,7 @@
 
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
@@ -19,6 +19,46 @@ const OPENSUBTITLES_USER: &str = "opensubtitles-api-key";
 const OPENSUBTITLES_ACCOUNT: &str = "opensubtitles-account";
 const SUBSOURCE_USER: &str = "subsource-api-key";
 const JIMAKU_USER: &str = "jimaku-api-key";
+
+/// Muxo's own entries in the keyring, besides the SSH keys of the servers (D201): every API key
+/// and login in one list. The backup with keys reads and writes them from it, so a new service
+/// added here (and in [`KeyringStore::of`]) is backed up as well; the matches over it in the app
+/// make the compiler ask for the rest.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyringEntry {
+    Tmdb,
+    Subdl,
+    OpenSubtitles,
+    OpenSubtitlesAccount,
+    SubSource,
+    Jimaku,
+}
+
+impl KeyringEntry {
+    pub const ALL: [KeyringEntry; 6] = [
+        KeyringEntry::Tmdb,
+        KeyringEntry::Subdl,
+        KeyringEntry::OpenSubtitles,
+        KeyringEntry::OpenSubtitlesAccount,
+        KeyringEntry::SubSource,
+        KeyringEntry::Jimaku,
+    ];
+
+    /// The name of the entry in the keyring.
+    pub fn name(self) -> &'static str {
+        match self {
+            KeyringEntry::Tmdb => TMDB_USER,
+            KeyringEntry::Subdl => SUBDL_USER,
+            KeyringEntry::OpenSubtitles => OPENSUBTITLES_USER,
+            KeyringEntry::OpenSubtitlesAccount => OPENSUBTITLES_ACCOUNT,
+            KeyringEntry::SubSource => SUBSOURCE_USER,
+            KeyringEntry::Jimaku => JIMAKU_USER,
+        }
+    }
+}
 
 /// Why the keyring could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,32 +84,37 @@ pub struct KeyringStore {
 impl KeyringStore {
     /// The entry of the TMDB key.
     pub fn tmdb() -> KeyringStore {
-        KeyringStore::named(TMDB_USER)
+        KeyringStore::of(KeyringEntry::Tmdb)
     }
 
     /// The entry of the SubDL key (D71).
     pub fn subdl() -> KeyringStore {
-        KeyringStore::named(SUBDL_USER)
+        KeyringStore::of(KeyringEntry::Subdl)
     }
 
     /// The entry of the OpenSubtitles key (D187).
     pub fn opensubtitles() -> KeyringStore {
-        KeyringStore::named(OPENSUBTITLES_USER)
+        KeyringStore::of(KeyringEntry::OpenSubtitles)
     }
 
     /// The entry of the optional OpenSubtitles account, name and password as JSON (D187).
     pub fn opensubtitles_account() -> KeyringStore {
-        KeyringStore::named(OPENSUBTITLES_ACCOUNT)
+        KeyringStore::of(KeyringEntry::OpenSubtitlesAccount)
     }
 
     /// The entry of the SubSource key (D194).
     pub fn subsource() -> KeyringStore {
-        KeyringStore::named(SUBSOURCE_USER)
+        KeyringStore::of(KeyringEntry::SubSource)
     }
 
     /// The entry of the Jimaku key (D195).
     pub fn jimaku() -> KeyringStore {
-        KeyringStore::named(JIMAKU_USER)
+        KeyringStore::of(KeyringEntry::Jimaku)
+    }
+
+    /// The entry `entry` of the central list (D201).
+    pub fn of(entry: KeyringEntry) -> KeyringStore {
+        KeyringStore::named(entry.name())
     }
 
     pub fn named(name: &str) -> KeyringStore {
@@ -263,6 +308,33 @@ fn no_keyring(service: &str, reason: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every fixed entry Muxo keeps is in the central list (D201), with its own name, so a backup
+    /// with keys leaves none out. A new `KeyringStore` constructor belongs here and in the list.
+    #[test]
+    fn every_keyring_entry_is_in_the_central_list() {
+        let stores = [
+            KeyringStore::tmdb(),
+            KeyringStore::subdl(),
+            KeyringStore::opensubtitles(),
+            KeyringStore::opensubtitles_account(),
+            KeyringStore::subsource(),
+            KeyringStore::jimaku(),
+        ];
+        let listed: Vec<&str> = KeyringEntry::ALL.iter().map(|e| e.name()).collect();
+        assert_eq!(stores.len(), listed.len());
+        for store in &stores {
+            assert!(
+                listed.contains(&store.name.as_str()),
+                "{} is not listed",
+                store.name
+            );
+        }
+        let mut unique = listed.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), listed.len());
+    }
 
     /// A keyring stand-in: holds one value, or answers every call with `error`.
     struct Fake {

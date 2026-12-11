@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use muxo_core::AppError;
-use muxo_core::backup::{self, RestoreGap};
+use muxo_core::backup::{self, RestoreGap, SecretBundle};
 use muxo_core::db::Db;
+use muxo_core::secrets::KeyringEntry;
 use muxo_core::settings::Settings;
 use muxo_core::tools::{ToolFolders, ToolPackage};
 
@@ -97,9 +98,9 @@ fn a_backup_restored_at_the_next_start_brings_its_settings_and_keeps_the_file_li
         settings.set_output_dir(out_old.to_str().unwrap()).unwrap();
         add_file(&db, "backed-up.mkv");
         add_job(&db);
-        backup::back_up(&db, &copy).unwrap();
+        backup::back_up(&db, &copy, None).unwrap();
         // A second backup replaces the first.
-        backup::back_up(&db, &copy).unwrap();
+        backup::back_up(&db, &copy, None).unwrap();
         assert!(!backup::notice_due(&db).unwrap());
     }
 
@@ -141,7 +142,7 @@ fn a_cancelled_restore_is_not_applied() {
     let copy = temp.0.join("copy.db");
     {
         let db = open(&data);
-        backup::back_up(&db, &copy).unwrap();
+        backup::back_up(&db, &copy, None).unwrap();
     }
     backup::stage_restore(&copy, &data).unwrap();
     backup::cancel_restore(&data).unwrap();
@@ -181,7 +182,7 @@ fn files_that_are_no_backup_of_this_muxo_are_refused_and_nothing_waits() {
     let newer = temp.0.join("newer.db");
     {
         let db = open(&temp.0.join("newer"));
-        backup::back_up(&db, &newer).unwrap();
+        backup::back_up(&db, &newer, None).unwrap();
     }
     rusqlite::Connection::open(&newer)
         .unwrap()
@@ -243,4 +244,105 @@ fn tool_folders_that_are_not_on_this_pc_are_named() {
             folder: gone.to_string_lossy().into_owned(),
         }]
     );
+}
+
+fn bundle() -> SecretBundle {
+    SecretBundle {
+        entries: [
+            (KeyringEntry::Tmdb, "tmdb-secret".to_owned()),
+            (
+                KeyringEntry::OpenSubtitlesAccount,
+                r#"{"username":"me","password":"pw"}"#.to_owned(),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        ssh_keys: [(3, "-----BEGIN OPENSSH PRIVATE KEY-----".to_owned())]
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Restores `copy` into `data` as the next start does and opens the result.
+fn restored(copy: &Path, data: &Path) -> Arc<Db> {
+    drop(open(data));
+    backup::stage_restore(copy, data).unwrap();
+    assert!(backup::apply_pending_restore(data).unwrap());
+    open(data)
+}
+
+#[test]
+fn keys_in_a_backup_are_encrypted_and_come_back_only_with_the_password() {
+    let temp = TempDir::new("keys");
+    let copy = temp.0.join("with-keys.db");
+    {
+        let db = open(&temp.0.join("source"));
+        assert!(matches!(
+            backup::back_up(&db, &copy, Some((&bundle(), "short"))),
+            Err(AppError::InvalidInput(m)) if m.contains("at least 8")
+        ));
+        assert!(!copy.exists());
+        backup::back_up(&db, &copy, Some((&bundle(), "correct horse"))).unwrap();
+        // The running database holds no keys.
+        assert!(!backup::keys_waiting(&db).unwrap());
+    }
+    // No secret in the file as plain text.
+    let raw = fs::read(&copy).unwrap();
+    for secret in ["tmdb-secret", "OPENSSH", "\"password\""] {
+        assert!(
+            !raw.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "{secret} is readable in the backup"
+        );
+    }
+
+    let db = restored(&copy, &temp.0.join("data"));
+    assert!(backup::keys_waiting(&db).unwrap());
+    assert!(matches!(
+        backup::open_keys(&db, "wrong password"),
+        Err(AppError::InvalidInput(m)) if m.contains("does not fit")
+    ));
+    // A wrong password leaves them for another try.
+    assert!(backup::keys_waiting(&db).unwrap());
+    assert_eq!(backup::open_keys(&db, "correct horse").unwrap(), bundle());
+    backup::drop_keys(&db).unwrap();
+    assert!(!backup::keys_waiting(&db).unwrap());
+}
+
+#[test]
+fn changed_keys_are_refused_and_closing_the_notice_drops_them() {
+    let temp = TempDir::new("tampered");
+    let copy = temp.0.join("with-keys.db");
+    {
+        let db = open(&temp.0.join("source"));
+        backup::back_up(&db, &copy, Some((&bundle(), "correct horse"))).unwrap();
+    }
+    rusqlite::Connection::open(&copy)
+        .unwrap()
+        .execute(
+            "UPDATE backup_secrets SET sealed = substr(sealed, 1, length(sealed) - 1) || x'00'",
+            [],
+        )
+        .unwrap();
+    let db = restored(&copy, &temp.0.join("data"));
+    assert!(backup::open_keys(&db, "correct horse").is_err());
+    backup::dismiss_notice(&db).unwrap();
+    assert!(!backup::keys_waiting(&db).unwrap());
+}
+
+#[test]
+fn a_backup_without_keys_drops_keys_left_from_a_restore() {
+    let temp = TempDir::new("leftover");
+    let with_keys = temp.0.join("with-keys.db");
+    {
+        let db = open(&temp.0.join("source"));
+        backup::back_up(&db, &with_keys, Some((&bundle(), "correct horse"))).unwrap();
+    }
+    let db = restored(&with_keys, &temp.0.join("data"));
+    assert!(backup::keys_waiting(&db).unwrap());
+    // Backed up again before the keys were taken: the new copy has none.
+    let again = temp.0.join("again.db");
+    backup::back_up(&db, &again, None).unwrap();
+    drop(db);
+    let db = restored(&again, &temp.0.join("data2"));
+    assert!(!backup::keys_waiting(&db).unwrap());
 }
