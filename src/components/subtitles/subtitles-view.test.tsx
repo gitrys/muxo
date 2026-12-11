@@ -279,3 +279,29 @@ describe("SubtitlesView: subtitles without a video (D116)", () => {
     expect(inEditor.some((item) => item?.startsWith("Adjust timing"))).toBe(false);
   });
 });
+
+describe("SubtitlesView: Ctrl+click and Compare cues (W3, D209)", () => {
+  it("Ctrl+click adds a row to the selection and takes it out again", async () => {
+    const { user } = renderTab();
+    await user.keyboard("{Control>}");
+    await user.click(rowOf("Film.en.srt"));
+    await user.click(rowOf("Noise.srt"));
+    await user.keyboard("{/Control}");
+    expect(box("Select Film.en.srt").checked).toBe(true);
+    expect(box("Select Noise.srt").checked).toBe(true);
+    await user.keyboard("{Control>}");
+    await user.click(rowOf("Noise.srt"));
+    await user.keyboard("{/Control}");
+    expect(box("Select Noise.srt").checked).toBe(false);
+  });
+
+  it("offers Compare cues in the “⋯” of one of two selected rows, with why it cannot", async () => {
+    const { user } = renderTab();
+    await user.click(box("Select Film.en.srt"));
+    await user.click(box("Select Noise.srt"));
+    await user.click(screen.getByRole("button", { name: "More for Film.en.srt" }));
+    const item = screen.getByRole("menuitem", { name: /Compare cues/ });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(document.body.textContent).toContain("Both must be added to a video");
+  });
+});

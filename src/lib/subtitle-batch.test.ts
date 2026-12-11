@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { JOB_KINDS, type Job_Serialize, type LibraryFile_Serialize, type LooseRow_Serialize } from "@/bindings";
 import {
+  comparePair,
+  type BatchRow,
   NO_VIDEO_SECTION,
   addedKeys,
   batchCounts,
@@ -421,5 +423,18 @@ describe("the Subtitles tab grouped like Main (UI audit P9)", () => {
     expect([...next]).toEqual(["season:dark:2"]);
     const open = new Set<string>();
     expect(revealedRows(open, groups, [rowKey("/dark1.mkv", 1000)])).toBe(open);
+  });
+});
+
+describe("two subtitles to compare (W3, D209)", () => {
+  const row = (key: string, path: string, more: Partial<BatchRow> = {}): BatchRow =>
+    ({ key, path, videoName: "Film.mkv", trackId: Number(key), srt: true, missing: false, ...more }) as BatchRow;
+
+  it("takes exactly two readable subtitles of one video", () => {
+    expect(comparePair([row("3", "a"), row("4", "a")]).pair?.map((r) => r.trackId)).toEqual([3, 4]);
+    expect(comparePair([row("3", "a")]).blocked).toMatch(/Select two/);
+    expect(comparePair([row("3", "a"), row("4", "b")]).blocked).toMatch(/same video/);
+    expect(comparePair([row("3", "a"), row("4", "a", { videoName: null })]).blocked).toMatch(/added to a video/);
+    expect(comparePair([row("3", "a"), row("4", "a", { srt: false })]).blocked).toMatch(/SRT/);
   });
 });

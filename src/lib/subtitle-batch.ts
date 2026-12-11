@@ -451,3 +451,22 @@ export function batchCounts(rows: BatchRow[], statusOf: (key: string) => RowStat
   }
   return { subtitles: rows.length, processed, errors, active };
 }
+
+/**
+ * Two selected rows to compare cue by cue (W3, D209): exactly two subtitles of one video, both
+ * readable. Else why not, for the menu entry.
+ */
+export function comparePair(
+  targets: readonly BatchRow[],
+): { pair: [BatchRow, BatchRow]; blocked: null } | { pair: null; blocked: string } {
+  if (targets.length !== 2) return { pair: null, blocked: "Select two subtitles of one video (Ctrl+click)" };
+  const [a, b] = targets;
+  if (a.videoName === null || b.videoName === null) {
+    return { pair: null, blocked: "Both must be added to a video" };
+  }
+  if (a.path !== b.path) return { pair: null, blocked: "Both must belong to the same video" };
+  if (a.missing || b.missing || !a.srt || !b.srt) {
+    return { pair: null, blocked: "Both must be SRT subtitles whose copy Muxo has" };
+  }
+  return { pair: [a, b], blocked: null };
+}

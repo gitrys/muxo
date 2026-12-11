@@ -50,7 +50,7 @@ Jede Bedeutungsfarbe dient **zugleich als Text und als Fläche**. Ihre Werte sin
 
 ### 2.3 Dauerhafte Muster aus dem Main-Tab
 
-- **Ausgewählte Zeile / Hover / Tastatur-Cursor / „im Detailbereich gezeigt“:** nur über `src/lib/selection-styles.ts` – alte App, in Muxo noch nicht; `ROW_SHOWN_IN_DETAILS` steht vorerst in `online-subtitles/subtitle-results.tsx` (`ROW_SELECTED`, `ROW_HOVER`, `ROW_CURSOR_KEYBOARD`, `ROW_SHOWN_IN_DETAILS`). Nie eigene Auswahlfarben.
+- **Ausgewählte Zeile / Hover / „im Detailbereich gezeigt“:** nur über `src/lib/selection-styles.ts` (`ROW_HOVER`, `ROW_SELECTED`, `ROW_SHOWN_IN_DETAILS`, D209); genutzt von der Trefferliste in Online subtitles und der Tabelle im Tab Subtitles. Ein Tastatur-Cursor (`ROW_CURSOR_KEYBOARD`) fehlt noch. Nie eigene Auswahlfarben.
 - **Drop-Ziel:** gestrichelter Rahmen in `primary` (`DROP_FRAME` in `src/lib/drop-plan.ts`: `outline-2 outline-dashed -outline-offset-2 outline-primary`, als Kontur, damit nichts verrutscht), Fläche optional `bg-primary/10`.
 - **Abdunklung hinter Dialogen:** `bg-black/50` bzw. `/60` – einzige erlaubte Nicht-Token-Farbe.
 

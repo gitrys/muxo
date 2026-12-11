@@ -7,6 +7,7 @@ import { Pill, pillClass } from "@/components/ui/chip";
 import type { DownloadPhase } from "@/hooks/use-subdl-downloads";
 import { blockedProps } from "@/lib/blocked";
 import { coverText, episodeLabel, hintSourceText, namesOf, sourceName, type ResultColumns } from "@/lib/subdl";
+import { ROW_HOVER, ROW_SHOWN_IN_DETAILS } from "@/lib/selection-styles";
 import { cn } from "@/lib/utils";
 
 /**
@@ -20,9 +21,6 @@ export const SET_FLAG_PILL = pillClass("neutral", "filled");
 export const GUESSED_FLAG_PILL = pillClass("neutral", "outlined");
 /** "Same release" (style guide, "Fit-Pill"): outlined, so it does not read as a warning. */
 export const FIT_PILL = pillClass("success", "outlined");
-/** The row the details show: Muxo's selected row plus a slim blue bar on the left (row is `relative`). */
-const ROW_SHOWN_IN_DETAILS =
-  "bg-primary/10 hover:bg-primary/15 before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-primary before:content-['']";
 
 const HEAD =
   "sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-card px-4 text-2xs font-semibold tracking-wider text-muted-foreground uppercase";
@@ -207,7 +205,7 @@ function SubtitleRow({
       onClick={() => onSelect(subtitle.url)}
       className={cn(
         "relative grid h-12 cursor-default items-center gap-x-3 border-b px-4 text-sm",
-        selected ? ROW_SHOWN_IN_DETAILS : "hover:bg-accent/50",
+        selected ? ROW_SHOWN_IN_DETAILS : ROW_HOVER,
       )}
       style={{ gridTemplateColumns: gridTemplate(columns) }}
     >

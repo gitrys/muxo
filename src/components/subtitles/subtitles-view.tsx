@@ -20,7 +20,11 @@ import {
   TriangleAlert,
   Tv,
   Undo2,
+  Columns2,
 } from "lucide-react";
+import { CompareCuesDialog } from "@/components/compare-cues-dialog";
+import { trackLabel } from "@/components/cues-dialog";
+import { compareTracks } from "@/lib/cue-compare";
 import {
   commands,
   JOB_KINDS,
@@ -89,6 +93,7 @@ import {
   type EditorTab,
   type RowIntent,
   type SubtitleRef,
+  comparePair,
 } from "@/lib/subtitle-batch";
 import { audioChoices } from "@/lib/subtitle-sync";
 import { showToast } from "@/lib/toasts";
@@ -99,6 +104,7 @@ import { StatusCell } from "./status-cell";
 import { SubtitleEditor } from "./subtitle-editor";
 import { pickLine, startVisual, type SceneKey, type VisualSync } from "@/lib/visual-sync";
 import { blockedProps } from "@/lib/blocked";
+import { ROW_HOVER, ROW_SELECTED } from "@/lib/selection-styles";
 import { cn } from "@/lib/utils";
 import { CHECKBOX, TriBox } from "@/components/tri-box";
 
@@ -434,6 +440,14 @@ export function SubtitlesView({
     return cueCache.prefetch(items);
   }, [cueSignature]);
   const previewRow = rows.find((r) => r.key === previewKey) ?? null;
+  // "Compare cues…" on two selected rows (W3, D209): the video and its two tracks.
+  const [comparing, setComparing] = useState<{ path: string; a: number; b: number } | null>(null);
+  const compareFile = comparing === null ? undefined : fileOf.get(comparing.path);
+  const compareList =
+    compareFile?.status.status === "ready"
+      ? compareTracks(compareFile.status.tracks, compareFile.status.proposal.tracks, compareFile.facts.subtitles, trackLabel)
+      : [];
+  const compareFirst = compareList.find((t) => t.id === comparing?.a);
   const previewJob = previewRow === null ? undefined : latest.get(previewRow.key);
   const previewBusy = previewJob !== undefined && isActiveJob(previewJob);
   // The subtitle in the editor (D108): its audio track, and why its lines cannot move now (D104).
@@ -522,6 +536,23 @@ export function SubtitlesView({
     restoreBlocked(row, latest.get(row.key), isLocked(row.path));
 
   /** What "⋯" and a right-click on a row offer, from one list (D94); in the editor without "Adjust timing…". */
+  /** "Compare cues…" for two selected rows (W3, D209), also from the "⋯" of one of them. */
+  const compareEntry = (row: BatchRow, inEditor: boolean): MenuEntry[] => {
+    if (inEditor || selected.size !== 2 || !selected.has(row.key)) return [];
+    const compare = comparePair(menuTargets(rows, selected, row.key));
+    return [
+      {
+        kind: "item",
+        key: "compare",
+        label: "Compare cues…",
+        icon: Columns2,
+        blocked: compare.blocked,
+        onSelect: () =>
+          compare.pair && setComparing({ path: compare.pair[0].path, a: compare.pair[0].trackId, b: compare.pair[1].trackId }),
+      },
+    ];
+  };
+
   const rowMenu = (row: BatchRow, inEditor = false): MenuEntry[] => {
     const job = latest.get(row.key);
     const retryable = retryableJob(job);
@@ -563,6 +594,8 @@ export function SubtitlesView({
         disabled: !row.srt || row.missing,
         onSelect: () => setPreviewKey(row.key),
       },
+      // In the row's "⋯" too, not only on a right-click (G23): when it is one of two selected rows.
+      ...compareEntry(row, inEditor),
       // As in Main's menus: what counts as HI is set there (UI audit P8, C9).
       { kind: "item", key: "hi-rules", label: "Rules for “without HI”…", icon: Settings2, onSelect: actions.openHiRules },
       {
@@ -630,6 +663,8 @@ export function SubtitlesView({
   const multiRowMenu = (targets: BatchRow[]): MenuEntry[] => {
     const menu = multiMenu(targets, latest, isLocked);
     return [
+      // Two subtitles of one video, side by side cue by cue (W3, D209).
+      ...(targets.length === 2 && targets[0] !== undefined ? compareEntry(targets[0], false) : []),
       {
         kind: "item",
         key: "restore",
@@ -718,7 +753,15 @@ export function SubtitlesView({
             openEditor(row);
           }
         }}
-        className={cn("border-b hover:bg-muted/50", selected.has(row.key) && "bg-primary/10")}
+        // Ctrl+click (⌘ on a Mac) on the row adds it to the selection or takes it out (W3, D209), as
+        // the checkbox does; two of one video can then be compared from the menu.
+        onClick={(e) => {
+          if (!(e.ctrlKey || e.metaKey)) return;
+          if (e.target instanceof Element && e.target.closest("button, input, select, a, [role='menuitem']") !== null) return;
+          setSelectedKeys([row.key], !selected.has(row.key));
+        }}
+        onMouseDown={(e) => (e.ctrlKey || e.metaKey) && e.preventDefault()}
+        className={cn("border-b", selected.has(row.key) ? ROW_SELECTED : ROW_HOVER)}
       >
         <td className="px-2 py-1.5">
           <input
@@ -1185,13 +1228,25 @@ Last saved: ${row.savedTo}`}`}
             ) : (
               <span className="flex items-center gap-1.5">
                 <Info className="h-3.5 w-3.5" aria-hidden />
-                Double-click or “Edit” opens a subtitle · Shift+click selects or ticks a range
+                Double-click or “Edit” opens a subtitle · Shift+click selects or ticks a range · Ctrl+click adds a row to the selection
               </span>
             )}
           </div>
         </>
       )}
       </div>
+      )}
+
+      {comparing !== null && compareFile !== undefined && compareFirst !== undefined && compareList.length > 1 && (
+        <CompareCuesDialog
+          key={`${comparing.path}:${comparing.a}:${comparing.b}`}
+          path={comparing.path}
+          fileName={compareFile.name}
+          tracks={compareList}
+          first={compareFirst}
+          second={comparing.b}
+          onClose={() => setComparing(null)}
+        />
       )}
 
       {previewRow !== null && (

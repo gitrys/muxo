@@ -72,6 +72,7 @@ export function CompareCuesDialog({
   fileName,
   tracks,
   first,
+  second: chosen,
   onClose,
 }: {
   path: string;
@@ -79,10 +80,14 @@ export function CompareCuesDialog({
   /** The subtitle tracks whose cues can be read. */
   tracks: CompareTrack[];
   first: CompareTrack;
+  /** The track to compare with, when the user picked both (W3); else Muxo's guess. */
+  second?: number;
   onClose: () => void;
 }) {
   const others = tracks.filter((t) => t.id !== first.id);
-  const [second, setSecond] = useState<number>(() => defaultPartner(first, tracks) ?? others[0]?.id ?? first.id);
+  const [second, setSecond] = useState<number>(
+    () => (others.some((t) => t.id === chosen) ? chosen : undefined) ?? defaultPartner(first, tracks) ?? others[0]?.id ?? first.id,
+  );
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const [filter, setFilter] = useState("");
   const loadingA = useTrackCues(path, first.id);

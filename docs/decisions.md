@@ -3492,3 +3492,15 @@ Anlass: Audit vom 11.12. (`audit/2026-12-11_gesamtliste-befunde.md`, Paket 7: W5
 - **Banner schließbar (G28, ta02 F16):** die Banner über dem Inhalt (Library-Warnung, Regelhinweis, Drop-, Jobs-, Remux- und Library-Fehler) sind ein Baustein `AppBanner` mit Kopieren und Schließen; Schließen blendet nur aus, dieselbe Meldung erscheint wieder, wenn sie erneut kommt.
 - **Nicht gemacht:** Roving-Tabindex in der Trefferliste (bis zu drei Tab-Stopps je Zeile, ta02 F10 Nebenbefund) und Fehler von Spuraktionen an der Spurtabelle statt oben (F16, zweiter Teil); die übrigen Fassungen von Fehlerzeilen und Leerzuständen (ta05 D11).
 - **Tests:** `subdl.test.ts` (`listedForSearch`), `online-subtitles-source.test.tsx` (keine Spalte „Lang“, Sprach-Chips filtern), `app-banner.test.tsx`.
+
+## D209 – „Compare cues“ für zwei gewählte Untertitel, Strg-Klick, gemeinsame Auswahlstile
+
+*2026-12-11*
+
+Anlass: Audit vom 11.12. (Paket 8, W3 mit G13 und G23; ta05 D3, ta02 F6).
+
+- **Strg-Klick (W3):** im Tab Subtitles nimmt Strg+Klick (⌘ am Mac) auf eine Zeile sie in die Auswahl auf oder heraus, wie das Kästchen. Klicks auf Knöpfe, Felder und Menüs in der Zeile zählen nicht. Der Hinweis unter der Tabelle nennt es.
+- **Compare cues (W3, G23):** sind genau zwei Zeilen gewählt, bieten Rechtsklick und das „⋯“ beider Zeilen „Compare cues…“. Das öffnet den Vergleich aus D159 mit genau diesen zwei Spuren (`second` im Dialog; die Auswahl im Dialog bleibt änderbar). Gesperrt mit Grund, wenn eine Zeile keinem Video zugeordnet ist, die zwei zu verschiedenen Videos gehören oder eine kein lesbares SRT ist (`comparePair`). Bei drei und mehr Gewählten erscheint der Eintrag nicht.
+- **Auswahlstile (G13):** `src/lib/selection-styles.ts` mit `ROW_HOVER`, `ROW_SELECTED`, `ROW_SHOWN_IN_DETAILS`, wie der Style-Guide es vorsah. Die Tabelle im Tab Subtitles und die Trefferliste in Online subtitles nutzen sie; die übrigen Listen (Dateiliste, Queue, Einstellungsnavigation) folgen, wenn sie ohnehin angefasst werden. Die Kontrastfrage (grauer Text auf Tönung) ist damit nicht gelöst.
+- **Nicht gemacht:** „⋯“ für einzelne Dateien in der Dateiliste von Main (G23, erster Teil).
+- **Tests:** `subtitle-batch.test.ts` (`comparePair`), `subtitles-view.test.tsx` (Strg-Klick, Menüeintrag mit Grund).
