@@ -57,8 +57,8 @@ Linux: build from source (see below). Pretty much untested so far, see the statu
   jobs run the PC stays awake, and when they are done Muxo can shut it down, hibernate or put it
   to sleep, and put a server to sleep over SSH (with keep-on times, for example for a backup).
 - **External subtitles:** add SRT, ASS, VTT and VobSub (.idx + .sub) files to a remux, from disk,
-  from archives, per season, or found online via SubDL and OpenSubtitles (one at a time or both in
-  one list), also for a whole season at once.
+  from archives, per season, or found online via SubDL, OpenSubtitles and SubSource (one at a
+  time, or SubDL and OpenSubtitles in one list), also for a whole season at once.
 - **Subtitles tab:** an editor for single subtitles with an mpv preview, removing hearing-impaired
   text (also for subtitle files without a video), and timing sync with LAPSE, alass, ffsubsync or
   autosubsync. Two subtitle tracks of a file can be compared cue by cue.
@@ -94,8 +94,8 @@ The screenshots show generated demo files (test pattern, test tones, made-up sub
 | [7-Zip](https://www.7-zip.org/) | RAR and 7z archives (optional) | install or set its folder | package manager |
 
 API keys are your own and optional: a [TMDB](https://www.themoviedb.org/settings/api) key for
-original languages and a [SubDL](https://subdl.com/) or [OpenSubtitles](https://www.opensubtitles.com/)
-key for online subtitles (OpenSubtitles optionally with your account). Muxo keeps them in the
+original languages and a [SubDL](https://subdl.com/), [OpenSubtitles](https://www.opensubtitles.com/)
+or [SubSource](https://subsource.net/) key for online subtitles (OpenSubtitles optionally with your account). Muxo keeps them in the
 system keyring.
 
 ## Data
@@ -159,7 +159,8 @@ The app lists its data sources and all the tools it uses under Settings › Abou
 - [MKVToolNix](https://mkvtoolnix.download/) by Moritz Bunkus does the actual work on the files.
 - Titles, years and original languages come from [The Movie Database (TMDB)](https://www.themoviedb.org/).
   This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
-- Online subtitles come from [SubDL](https://subdl.com/) and [OpenSubtitles](https://www.opensubtitles.com/).
+- Online subtitles come from [SubDL](https://subdl.com/), [OpenSubtitles](https://www.opensubtitles.com/)
+  and [SubSource](https://subsource.net/).
 
 ## License
 

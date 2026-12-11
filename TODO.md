@@ -84,6 +84,11 @@
   - [x] Teil B: optionaler Login, Download mit „Add to file“ / „Export…“, Kontingent (D188)
   - [x] Kontingentzeile vor dem ersten Download und bei Fehlern (D189)
   - [x] Teil C: Setting „beide Quellen in einer Liste“ (D190)
+- [ ] Weitere Quellen für Online-Untertitel (Wunsch des Nutzers)
+  - [x] Teil A: SubSource, Auswahlliste im Tab (D194)
+  - [ ] Teil B: Jimaku (Anime, nur Japanisch)
+  - [ ] Teil C: „All“ mit Auswahl der Dienste in Settings
+  - [ ] Teil D: 7-Zip als optionales Tool für .7z/.rar
 - [x] Dateinamen beim Remux nach Vorlage, Titel von TMDB in gewählter Sprache, „Remux saves as“ in den Details (Inventar 5.8, D127)
 - [ ] Vor der ersten Linux-Veröffentlichung: kurzer Test auf einem echten Linux-Desktop (Live-USB reicht): Scrollen, Fenstergröße mit dem normalen Renderer, Fensterrahmen; danach `WEBKIT_DISABLE_DMABUF_RENDERER` entscheiden (D14)
 - Gestrichen 2026-12-08 (Entscheidung des Nutzers): eigene mpv-Steuerleiste im Editor; mpvs eigene Leiste (Plan 20, D109-Nachtrag) bleibt

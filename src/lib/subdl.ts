@@ -171,10 +171,19 @@ export function missingTitle(missing: readonly MissingLanguage[]): string {
     .join(" · ");
 }
 
+const SOURCE_NAMES: Record<OnlineSource, string> = {
+  subdl: "SubDL",
+  openSubtitles: "OpenSubtitles",
+  subSource: "SubSource",
+};
+
 /** The service in texts (D187). */
 export function sourceName(source: OnlineSource): string {
-  return source === "openSubtitles" ? "OpenSubtitles" : "SubDL";
+  return SOURCE_NAMES[source];
 }
+
+/** Every service the tab can search, in the order of its menu and of a list from several (D194). */
+export const ONLINE_SOURCES: readonly OnlineSource[] = ["subdl", "openSubtitles", "subSource"];
 
 /** What the tab searches: one service, or both in one list when the setting allows it (D190). */
 export type SearchView = OnlineSource | "both";
@@ -246,7 +255,11 @@ export function hintSourceText(source: HintSource, service: OnlineSource = "subd
     case "release":
       return "the release name";
     case "file":
-      return service === "openSubtitles" ? "the file name on OpenSubtitles" : "SubDL’s archive name";
+      return service === "openSubtitles"
+        ? "the file name on OpenSubtitles"
+        : service === "subSource"
+          ? "the file name on SubSource"
+          : "SubDL’s archive name";
   }
 }
 

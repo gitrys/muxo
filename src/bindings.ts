@@ -579,6 +579,32 @@ export const commands = {
 	 *  it (D187). Counts as one download of the day.
 	 */
 	opensubtitlesDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_download", { url, path }, options)),
+	/**  Where the SubSource key is: in the keyring, for this session only, or nowhere (D194). */
+	subsourceStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("subsource_status", undefined, options)),
+	/**
+	 *  Checks the SubSource key with SubSource and keeps it (keyring, else this session); empties
+	 *  the cache of searches. The key never goes back to the frontend.
+	 */
+	setSubsourceKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_subsource_key", { key }, options)),
+	/**  Forgets the SubSource key (keyring and session) and the cached searches. */
+	removeSubsourceKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_subsource_key", undefined, options)),
+	/**
+	 *  Searches SubSource (D194), from the cache unless `refresh`. With `path` (a listed file):
+	 *  "fits" against its name, and a TMDB id alone searches its name and takes the title with that
+	 *  id. Its path and name never go to SubSource.
+	 */
+	subsourceSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subsource_search", { query, path, refresh }, options)),
+	/**
+	 *  Searches SubSource for the listed episodes `paths` of one season (D194, as SubDL's P7a): each
+	 *  result says which of them it covers and fits.
+	 */
+	subsourceSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subsource_search_season", { query, paths, refresh }, options)),
+	/**
+	 *  Downloads the SubSource result `url` (or takes it from the last hour) into the store of
+	 *  downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
+	 *  it (D194).
+	 */
+	subsourceDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("subsource_download", { url, path }, options)),
 	/**
 	 *  The service the "Online subtitles" tab searches and whether OpenSubtitles gets the video's
 	 *  hash (D187).
@@ -3124,7 +3150,9 @@ export type OnTop_Serialize = {
 };
 
 /**  Where an online subtitle comes from: the same table shows both (OpenSubtitles, D187). */
-export type OnlineSource = "subdl" | "openSubtitles";
+export type OnlineSource = "subdl" | "openSubtitles" | 
+/**  SubSource, Subscene's successor (D194). */
+"subSource";
 
 /**
  *  The "Online subtitles" tab (D187): which service it searches, and whether the search for a
@@ -3865,6 +3893,8 @@ export type Remuxed_Serialize = {
 
 /**  Something a restored database expects that this PC does not have (D192). */
 export type RestoreGap = { kind: "tmdbKey" } | { kind: "subdlKey" } | { kind: "openSubtitlesKey" } | { kind: "openSubtitlesLogin" } | 
+/**  The SubSource key (D194). */
+{ kind: "subSourceKey" } | 
 /**  A server whose SSH login was set up, without its key in this keyring. */
 { kind: "serverLogin"; name: string } | 
 /**  A folder chosen for a tool that is not there. */
@@ -4370,7 +4400,10 @@ export type SubdlQuery = SubdlQuery_Serialize | SubdlQuery_Deserialize;
 export type SubdlQuery_Deserialize = {
 	/**  Film or show name. */
 	title?: string | null,
-	/**  SubDL's own id of a title it matched (to open one of several matches). */
+	/**
+	 *  The service's own id of a title it matched (to open one of several matches): SubDL's
+	 *  `sd_id`, SubSource's `movieId` (D194).
+	 */
 	sdId?: number | null,
 	tmdbId?: number | null,
 	/**  `tt` and digits. */
@@ -4387,7 +4420,10 @@ export type SubdlQuery_Deserialize = {
 export type SubdlQuery_Serialize = {
 	/**  Film or show name. */
 	title: string | null,
-	/**  SubDL's own id of a title it matched (to open one of several matches). */
+	/**
+	 *  The service's own id of a title it matched (to open one of several matches): SubDL's
+	 *  `sd_id`, SubSource's `movieId` (D194).
+	 */
 	sdId: number | null,
 	tmdbId: number | null,
 	/**  `tt` and digits. */
@@ -4578,6 +4614,11 @@ export type SubdlTitle_Deserialize = {
 	type?: SubdlType | null,
 	imdbId?: string | null,
 	tmdbId?: number | null,
+	/**
+	 *  Whose title it is, so choosing it searches there again (D194); missing in SubDL titles
+	 *  cached before: SubDL.
+	 */
+	source?: OnlineSource,
 };
 
 /**  A film or show SubDL matched; the subtitles of a search belong to the first one. */
@@ -4588,6 +4629,11 @@ export type SubdlTitle_Serialize = {
 	type: SubdlType | null,
 	imdbId: string | null,
 	tmdbId: number | null,
+	/**
+	 *  Whose title it is, so choosing it searches there again (D194); missing in SubDL titles
+	 *  cached before: SubDL.
+	 */
+	source: OnlineSource,
 };
 
 /**  Film or series, as SubDL's `type`. */

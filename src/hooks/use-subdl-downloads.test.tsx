@@ -11,6 +11,7 @@ vi.mock("@/bindings", async (importOriginal) => {
       ...actual.commands,
       subdlDownload: vi.fn(),
       opensubtitlesDownload: vi.fn(),
+      subsourceDownload: vi.fn(),
       subdlTake: vi.fn(),
     },
   };
@@ -60,6 +61,7 @@ describe("downloads from either service (D187)", () => {
     const downloaded = ok({ entries: [{ name: "Film.en.srt", size: 10 }], suggested: "Film.en.srt", downloaded: true });
     vi.mocked(commands.opensubtitlesDownload).mockResolvedValue(downloaded);
     vi.mocked(commands.subdlDownload).mockResolvedValue(downloaded);
+    vi.mocked(commands.subsourceDownload).mockResolvedValue(downloaded);
     vi.mocked(commands.subdlTake).mockResolvedValue(
       ok({ path: null, fileName: "Film.en.forced.srt", language: "en", forced: true, hearingImpaired: false, byFileName: false }),
     );
@@ -87,6 +89,16 @@ describe("downloads from either service (D187)", () => {
       await result.current.run(subtitle({ source: "subdl", url: "/subtitle/1.zip", fileId: null }), "addToFile");
     });
     expect(commands.subdlDownload).toHaveBeenCalledWith("/subtitle/1.zip", "/v/Film.mkv");
+    expect(commands.opensubtitlesDownload).not.toHaveBeenCalled();
+  });
+
+  it("fetches a SubSource result from SubSource (D194)", async () => {
+    const { result } = renderHook(() => useSubdlDownloads("1", () => FILE, () => {}));
+    await act(async () => {
+      await result.current.run(subtitle({ source: "subSource", url: "subsource:12345", fileId: null }), "addToFile");
+    });
+    expect(commands.subsourceDownload).toHaveBeenCalledWith("subsource:12345", "/v/Film.mkv");
+    expect(commands.subdlDownload).not.toHaveBeenCalled();
     expect(commands.opensubtitlesDownload).not.toHaveBeenCalled();
   });
 });

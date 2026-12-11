@@ -27,6 +27,7 @@ import { LoggingSettings } from "./logging-settings";
 import { PowerSettings } from "./power-settings";
 import { ProfilesEditor } from "./profiles-editor";
 import { OpenSubtitlesSettings } from "./opensubtitles-settings";
+import { SubSourceSettings } from "./subsource-settings";
 import { SubdlSettings } from "./subdl-settings";
 import { SubtitleFilesSettings } from "./subtitle-files-settings";
 import { SubtitleKindsEditor } from "./subtitle-kinds-editor";
@@ -47,6 +48,7 @@ type OtherPage =
   | "tmdb"
   | "subdl"
   | "opensubtitles"
+  | "subsource"
   | "tools"
   | "servers"
   | "appearance"
@@ -103,6 +105,13 @@ const OTHER_PAGES: { id: OtherPage; group: string; title: string; description: s
     title: "OpenSubtitles",
     description:
       "OpenSubtitles finds subtitles online, in the Online subtitles tab, also by the video’s hash. It needs your own free API key.",
+  },
+  {
+    id: "subsource",
+    group: "Services",
+    title: "SubSource",
+    description:
+      "SubSource, the successor of Subscene, finds subtitles online, in the Online subtitles tab. It needs your own free API key.",
   },
   {
     id: "tools",
@@ -362,6 +371,8 @@ function OtherPageContent({
       return <SubdlSettings />;
     case "opensubtitles":
       return <OpenSubtitlesSettings />;
+    case "subsource":
+      return <SubSourceSettings />;
     case "tools":
       return <ToolsSettings tools={tools} />;
     case "servers":

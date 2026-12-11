@@ -415,7 +415,12 @@ export type StripTone = "ok" | "warning" | "off" | "info" | "pending";
 export type StripItem = { key: string; label: string; value: string; tone: StripTone };
 
 /** Where each online service's key is; null while it was not read. */
-export type ServiceKeys = { tmdb: KeyState | null; subdl: KeyState | null; opensubtitles: KeyState | null };
+export type ServiceKeys = {
+  tmdb: KeyState | null;
+  subdl: KeyState | null;
+  opensubtitles: KeyState | null;
+  subsource: KeyState | null;
+};
 
 function keyItem(key: string, label: string, state: KeyState | null): StripItem {
   if (state === null) return { key, label, value: "…", tone: "pending" };
@@ -458,6 +463,7 @@ export function systemStrip(
           tone: use.used / use.allowed >= QUOTA_WARN_SHARE ? "warning" : "ok",
         },
   );
+  items.push(keyItem("subsource", "SubSource", keys.subsource));
   for (const server of servers) {
     items.push({
       key: `server-${server.id}`,

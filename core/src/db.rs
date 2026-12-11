@@ -8,7 +8,9 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::AppError;
-use crate::{folders, jobs, library, opensubtitles, seen, servers, settings, subdl, tmdb};
+use crate::{
+    folders, jobs, library, opensubtitles, seen, servers, settings, subdl, subsource, tmdb,
+};
 
 /// File name of the database inside the data folder.
 pub const FILE_NAME: &str = "muxo.db";
@@ -33,6 +35,7 @@ const TABLES: &[&TableMigrations] = &[
     &tmdb::TITLES_MIGRATIONS,
     &subdl::CACHE_MIGRATIONS,
     &opensubtitles::CACHE_MIGRATIONS,
+    &subsource::CACHE_MIGRATIONS,
     &folders::favorites::MIGRATIONS,
     &folders::favorites::VISITS_MIGRATIONS,
     &seen::MIGRATIONS,

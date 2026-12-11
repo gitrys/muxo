@@ -69,7 +69,7 @@ import {
   placeHere,
   placeName,
   SERVER_LIST,
-  OPENSUBTITLES_KEY, SUBDL_KEY,
+  OPENSUBTITLES_KEY, SUBDL_KEY, SUBSOURCE_KEY,
   SYNC_SETTINGS,
   TMDB_KEY,
   placeForTrack,
@@ -576,7 +576,12 @@ export default function App() {
   }));
   const centerStrip = systemStrip(
     centerState,
-    { tmdb: tmdb.status?.state ?? null, subdl: center.subdlKey, opensubtitles: center.opensubtitlesKey },
+    {
+      tmdb: tmdb.status?.state ?? null,
+      subdl: center.subdlKey,
+      opensubtitles: center.opensubtitlesKey,
+      subsource: center.subsourceKey,
+    },
     (servers.servers ?? []).map((s) => ({ id: s.id, name: s.name, state: servers.stateOf(s.id) })),
   );
   const centerAction = (_entry: CenterEntry, action: CenterAction) => {
@@ -914,7 +919,9 @@ export default function App() {
             jump(
               source === "openSubtitles"
                 ? { tab: "settings", page: "opensubtitles", anchor: OPENSUBTITLES_KEY }
-                : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
+                : source === "subSource"
+                  ? { tab: "settings", page: "subsource", anchor: SUBSOURCE_KEY }
+                  : { tab: "settings", page: "subdl", anchor: SUBDL_KEY },
             )
           }
           back={tab === "online" ? back : null}

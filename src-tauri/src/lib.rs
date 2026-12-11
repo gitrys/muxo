@@ -53,6 +53,7 @@ use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
 };
 use muxo_core::subdl::{Subdl, SubdlAccount, SubdlFile, SubdlQuery, SubdlResult};
+use muxo_core::subsource::SubSource;
 use muxo_core::subtitles::cues;
 use muxo_core::subtitles::hi::{self, HiRules};
 use muxo_core::tmdb::{
@@ -116,6 +117,8 @@ type SharedTmdb = Arc<Tmdb>;
 /// The SubDL client with its cache and key (D71).
 type SharedSubdl = Arc<Subdl>;
 type SharedOpenSubtitles = Arc<OpenSubtitles>;
+/// The SubSource client with its cache and key (D194).
+type SharedSubSource = Arc<SubSource>;
 
 /// Where the programs are (D30), shared with the jobs that run them.
 type SharedTools = Arc<ToolLocator>;
@@ -919,6 +922,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::opensubtitles_account,
             commands::services::opensubtitles_quota,
             commands::services::opensubtitles_download,
+            commands::services::subsource_status,
+            commands::services::set_subsource_key,
+            commands::services::remove_subsource_key,
+            commands::services::subsource_search,
+            commands::services::subsource_search_season,
+            commands::services::subsource_download,
             commands::services::online_subtitles_settings,
             commands::services::set_online_subtitles_settings,
             commands::services::reveal_downloaded_subtitle,
@@ -1190,6 +1199,10 @@ pub fn run() {
             let opensubtitles_secrets =
                 || Secrets::load_for("OpenSubtitles", Box::new(KeyringStore::opensubtitles()));
             let mut opensubtitles_client: Option<SharedOpenSubtitles> = None;
+            // The SubSource key and its cache of searches (D194), as SubDL's.
+            let subsource_secrets =
+                || Secrets::load_for("SubSource", Box::new(KeyringStore::subsource()));
+            let mut subsource_client: Option<SharedSubSource> = None;
             // Before the jobs: a job left queued by the last session can report at once (D133).
             let power: SharedPower =
                 Arc::new(Power::new(power_notifier(handle), server_suspender(handle)));
@@ -1220,6 +1233,11 @@ pub fn run() {
                         Some(Arc::clone(&db)),
                         opensubtitles_secrets(),
                         Box::new(KeyringStore::opensubtitles_account()),
+                    )));
+                    subsource_client = Some(Arc::new(SubSource::new(
+                        Arc::new(muxo_core::subsource::HttpTransport::default()),
+                        Some(Arc::clone(&db)),
+                        subsource_secrets(),
                     )));
                     // The listed paths only when the list was read: with one that could not be,
                     // every folder of copies would look orphaned (D96).
@@ -1395,6 +1413,13 @@ pub fn run() {
                     None,
                     opensubtitles_secrets(),
                     Box::new(KeyringStore::opensubtitles_account()),
+                ))
+            }));
+            app.manage::<SharedSubSource>(subsource_client.unwrap_or_else(|| {
+                Arc::new(SubSource::new(
+                    Arc::new(muxo_core::subsource::HttpTransport::default()),
+                    None,
+                    subsource_secrets(),
                 ))
             }));
             app.manage(tools);

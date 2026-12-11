@@ -26,6 +26,7 @@ import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
 import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useSubdlKey } from "@/hooks/use-subdl-key";
+import { useSubSourceKey } from "@/hooks/use-subsource-key";
 import { messageOf, unwrap } from "@/lib/backend";
 import {
   EMPTY_FORM,
@@ -37,6 +38,7 @@ import {
   languageCode,
   mergeResults,
   missingLabel,
+  ONLINE_SOURCES,
   missingTitle,
   openSubtitlesDownloads,
   OPENSUBTITLES_QUOTA_UNKNOWN,
@@ -150,12 +152,20 @@ async function searchAll(
 ): Promise<{ results: SubdlResult[]; failed: string[] }> {
   const searchOn = (of: OnlineSource) =>
     unwrap(() => {
-      if (of === "openSubtitles") {
-        return season !== null
-          ? commands.opensubtitlesSearchSeason(query, season.paths, refresh)
-          : commands.opensubtitlesSearch(query, path, refresh);
+      switch (of) {
+        case "openSubtitles":
+          return season !== null
+            ? commands.opensubtitlesSearchSeason(query, season.paths, refresh)
+            : commands.opensubtitlesSearch(query, path, refresh);
+        case "subSource":
+          return season !== null
+            ? commands.subsourceSearchSeason(query, season.paths, refresh)
+            : commands.subsourceSearch(query, path, refresh);
+        case "subdl":
+          return season !== null
+            ? commands.subdlSearchSeason(query, season.paths, refresh)
+            : commands.subdlSearch(query, path, refresh);
       }
-      return season !== null ? commands.subdlSearchSeason(query, season.paths, refresh) : commands.subdlSearch(query, path, refresh);
     }, `The ${sourceName(of)} search failed`);
   const answers = await Promise.allSettled(sources.map(searchOn));
   const results: SubdlResult[] = [];
@@ -174,12 +184,19 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
   { id: "nohi", label: "Without HI" },
 ];
 
-/** The services the tab can search, as a segmented control (D187); "Both" when the setting allows it (D190). */
-const SOURCES: OnlineSource[] = ["subdl", "openSubtitles"];
+/** The services the tab can search, as a list (D194: too many for segments); "Both" when the setting allows it (D190). */
+const SOURCES: readonly OnlineSource[] = ONLINE_SOURCES;
 const VIEWS: SearchView[] = [...SOURCES, "both"];
 
+/** What a service's key hint says, with where its free key comes from. */
+const KEY_HINTS: Record<OnlineSource, string> = {
+  subdl: "Add your free key from subdl.com to search for subtitles.",
+  openSubtitles: "Add your free key from opensubtitles.com to search for subtitles.",
+  subSource: "Add your free key from the API tab of your account on subsource.net to search for subtitles.",
+};
+
 /**
- * The "Online subtitles" tab (D71, Issue #12): search SubDL or OpenSubtitles (D187) for a listed
+ * The "Online subtitles" tab (D71, Issue #12): search SubDL, OpenSubtitles (D187) or SubSource (D194) for a listed
  * file or by title and
  * compare the results. Left the listed files with the subtitle languages they have and the ones
  * the rules want but they lack; in the middle the search and the results as a table by language
@@ -217,20 +234,26 @@ export function OnlineSubtitlesTab({
   const service = viewName(source);
   const subdlKey = useSubdlKey(active);
   const openSubtitlesKey = useOpenSubtitlesKey(active);
+  const subSourceKey = useSubSourceKey(active);
   const keyStates: Record<OnlineSource, KeyState | null> = {
     subdl: subdlKey.status?.state ?? null,
     openSubtitles: openSubtitlesKey.status?.state ?? null,
+    subSource: subSourceKey.status?.state ?? null,
   };
   /** Whether a service has a key; while its status is read, a search is tried (the backend says so). */
   const keyed = (of: OnlineSource) => keyStates[of] !== "none";
   const hasKeyOf = (of: OnlineSource) => keyStates[of] !== null && keyStates[of] !== "none";
   /** The first service searched that lacks its key, for the hint with the way to its settings. */
+  // Written out, not with `Array.find`: that made the React Compiler drop the tab's callbacks (D190).
+  const searched = viewSources(source);
   const missingKey: OnlineSource | null =
-    source !== "openSubtitles" && keyStates.subdl === "none"
+    searched.includes("subdl") && keyStates.subdl === "none"
       ? "subdl"
-      : source !== "subdl" && keyStates.openSubtitles === "none"
+      : searched.includes("openSubtitles") && keyStates.openSubtitles === "none"
         ? "openSubtitles"
-        : null;
+        : searched.includes("subSource") && keyStates.subSource === "none"
+          ? "subSource"
+          : null;
   const hasKey = viewSources(source).some(hasKeyOf);
   const hasSubdlKey = hasKeyOf("subdl");
   const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
@@ -299,7 +322,7 @@ export function OnlineSubtitlesTab({
       })
       .finally(() => setOpenSubtitlesQuotaRead(true));
   }, []);
-  /** After a download: the quota of the service shown, of both in a list from both (D190). */
+  /** After a download: the quota of the service shown, of both in a list from both (D190); SubSource counts none. */
   const refreshAccount =
     source === "both"
       ? () => {
@@ -308,7 +331,9 @@ export function OnlineSubtitlesTab({
         }
       : source === "openSubtitles"
         ? refreshOpenSubtitlesQuota
-        : refreshSubdlAccount;
+        : source === "subdl"
+          ? refreshSubdlAccount
+          : () => {};
 
   // Read when the tab is shown with a key; searches then count up here, downloads read it anew.
   useEffect(() => {
@@ -452,13 +477,14 @@ export function OnlineSubtitlesTab({
     }
   };
 
+  /** Searches a title a service matched, at that service: its id means nothing to another (D194). */
   const openTitle = (title: SubdlTitle) => {
     const series = (title.type ?? form.type) === "tv";
     const season = series ? Number(form.season) || null : null;
     const episode = series ? Number(form.episode) || null : null;
     void run(
       {
-        source,
+        source: title.source,
         query: {
           title: null,
           tmdbId: null,
@@ -728,27 +754,26 @@ export function OnlineSubtitlesTab({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`${service} search`}>
         <form onSubmit={submit} className="flex flex-col gap-2.5 border-b px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Exactly one is active: a segmented control (style guide, "Segment-Umschalter"). */}
-            <div role="group" aria-label="Search on" className="inline-flex rounded-lg bg-muted p-0.5">
+            {/* A list, not segments: it stays one field wide however many services come (D194). */}
+            <select
+              aria-label="Search on"
+              disabled={online.value === null || online.busy}
+              value={source}
+              onChange={(event) => {
+                const next = VIEWS.find((view) => view === event.target.value);
+                if (next !== undefined) void chooseSource(next);
+              }}
+              className={cn(
+                "h-8 rounded-md border bg-card px-2 text-sm disabled:cursor-not-allowed disabled:opacity-60",
+                FOCUS,
+              )}
+            >
               {(combined ? VIEWS : SOURCES).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={source === option}
-                  disabled={online.value === null || online.busy}
-                  onClick={() => void chooseSource(option)}
-                  className={cn(
-                    "h-7 rounded-md px-3 text-xs disabled:cursor-not-allowed",
-                    FOCUS,
-                    source === option
-                      ? "bg-card font-semibold text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
+                <option key={option} value={option}>
                   {option === "both" ? "Both" : sourceName(option)}
-                </button>
+                </option>
               ))}
-            </div>
+            </select>
             <label
               className={cn(
                 "flex h-8 min-w-48 flex-1 items-center gap-2 rounded-md border bg-card px-2.5 text-muted-foreground",
@@ -861,8 +886,8 @@ export function OnlineSubtitlesTab({
                 {selectedFile ? "From the rules for this file" : "From the rules for these episodes"}
               </span>
             )}
-            {account && source !== "openSubtitles" && <QuotaLine account={account} />}
-            {source !== "subdl" && hasOpenSubtitlesKey && openSubtitlesQuotaRead && (
+            {account && (source === "subdl" || source === "both") && <QuotaLine account={account} />}
+            {(source === "openSubtitles" || source === "both") && hasOpenSubtitlesKey && openSubtitlesQuotaRead && (
               <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} error={openSubtitlesQuotaError} />
             )}
           </div>
@@ -880,9 +905,7 @@ export function OnlineSubtitlesTab({
             <span className="flex flex-col">
               <span className="font-semibold">{sourceName(missingKey)} needs an API key</span>
               <span className="text-muted-foreground">
-                {missingKey === "openSubtitles"
-                  ? "Add your free key from opensubtitles.com to search for subtitles."
-                  : "Add your free key from subdl.com to search for subtitles."}
+                {KEY_HINTS[missingKey]}
                 {source === "both" && hasKey && " Until then only the other service is searched."}
               </span>
             </span>
@@ -1025,8 +1048,8 @@ export function OnlineSubtitlesTab({
           group={bestFor.group}
           files={byPath}
           downloads={
-            // A list from both counts on two quotas: the dialog checks none (D190).
-            source === "both"
+            // A list from both counts on two quotas: the dialog checks none (D190); SubSource has none.
+            source === "both" || source === "subSource"
               ? null
               : source === "openSubtitles"
                 ? openSubtitlesDownloads(openSubtitlesQuota)
@@ -1162,10 +1185,12 @@ function ResultsHeader({
       )}
       {result.titles.length > 1 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">SubDL found {result.titles.length} titles; the results are for the first.</span>
+          <span className="text-xs text-muted-foreground">
+            {sourceName(result.titles[0].source)} found {result.titles.length} titles; the results are for the first.
+          </span>
           {result.titles.slice(1, 8).map((title) => (
             <button
-              key={title.sdId}
+              key={`${title.source}-${title.sdId}`}
               type="button"
               onClick={() => onOpenTitle(title)}
               className={cn(CHIP, CHIP_OFF)}

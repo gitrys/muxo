@@ -9,6 +9,7 @@ import {
   PAGE_HEAD,
   SERVER_LIST,
   SUBDL_KEY,
+  SUBSOURCE_KEY,
   TMDB_KEY,
 } from "@/lib/navigation";
 
@@ -41,6 +42,13 @@ export function gapEntry(gap: RestoreGap): { text: string; link: string; page: S
         link: "OpenSubtitles account",
         page: "opensubtitles",
         anchor: OPENSUBTITLES_ACCOUNT,
+      };
+    case "subSourceKey":
+      return {
+        text: "Enter the SubSource API key, if you use SubSource.",
+        link: "SubSource",
+        page: "subsource",
+        anchor: SUBSOURCE_KEY,
       };
     case "serverLogin":
       return {

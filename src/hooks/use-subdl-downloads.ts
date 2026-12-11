@@ -57,10 +57,16 @@ type State = Record<string, Record<string, Entry>>;
 const IDLE: DownloadPhase = { kind: "idle" };
 
 /** Fetches a result into the store of downloads from its own service (D187); taking it is the same. */
-const fetchOf = (subtitle: SubdlSubtitle, path: string | null) =>
-  subtitle.source === "openSubtitles"
-    ? commands.opensubtitlesDownload(subtitle.url, path)
-    : commands.subdlDownload(subtitle.url, path);
+const fetchOf = (subtitle: SubdlSubtitle, path: string | null) => {
+  switch (subtitle.source) {
+    case "openSubtitles":
+      return commands.opensubtitlesDownload(subtitle.url, path);
+    case "subSource":
+      return commands.subsourceDownload(subtitle.url, path);
+    case "subdl":
+      return commands.subdlDownload(subtitle.url, path);
+  }
+};
 const NONE: Record<string, Entry> = {};
 
 /**

@@ -7,6 +7,12 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **SubSource as a third source for online subtitles:** add your free SubSource API key under
+  Settings › Services › SubSource and choose SubSource in the Online subtitles tab. The services
+  are now chosen from a list instead of buttons.
+
 ## [0.9.0] – 2026-12-11
 
 ### Added

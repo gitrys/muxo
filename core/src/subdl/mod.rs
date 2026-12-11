@@ -76,6 +76,8 @@ pub enum OnlineSource {
     #[default]
     Subdl,
     OpenSubtitles,
+    /// SubSource, Subscene's successor (D194).
+    SubSource,
 }
 
 /// One search, as the window sends it; [`SubdlQuery::checked`] before any request.
@@ -84,7 +86,8 @@ pub enum OnlineSource {
 pub struct SubdlQuery {
     /// Film or show name.
     pub title: Option<String>,
-    /// SubDL's own id of a title it matched (to open one of several matches).
+    /// The service's own id of a title it matched (to open one of several matches): SubDL's
+    /// `sd_id`, SubSource's `movieId` (D194).
     pub sd_id: Option<u32>,
     pub tmdb_id: Option<u32>,
     /// `tt` and digits.
@@ -229,6 +232,10 @@ pub struct SubdlTitle {
     pub kind: Option<SubdlType>,
     pub imdb_id: Option<String>,
     pub tmdb_id: Option<u32>,
+    /// Whose title it is, so choosing it searches there again (D194); missing in SubDL titles
+    /// cached before: SubDL.
+    #[serde(default)]
+    pub source: OnlineSource,
 }
 
 /// One subtitle of a search.
@@ -780,6 +787,7 @@ fn parse_title(value: &Value) -> Option<SubdlTitle> {
         },
         imdb_id: text(value.get("imdb_id")),
         tmdb_id: number(value.get("tmdb_id")),
+        source: OnlineSource::Subdl,
     })
 }
 

@@ -23,7 +23,6 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
     ? subtitle.languageName.charAt(0).toUpperCase() + subtitle.languageName.slice(1)
     : subtitle.language;
   const service = sourceName(subtitle.source);
-  const openSubtitles = subtitle.source === "openSubtitles";
   const chips = [
     language,
     service,
@@ -53,7 +52,7 @@ export function SubtitleDetails({ subtitle, fileName }: { subtitle: SubdlSubtitl
         {subtitle.author && <span className="text-xs text-muted-foreground">by {subtitle.author}</span>}
         {subtitle.archiveName && (
           <span className="text-xs text-muted-foreground">
-            {openSubtitles ? "File on OpenSubtitles" : "Archive on SubDL"}:{" "}
+            {subtitle.source === "subdl" ? "Archive on SubDL" : `File on ${service}`}:{" "}
             <span className="font-mono text-2xs break-all select-text">{subtitle.archiveName}</span>
           </span>
         )}

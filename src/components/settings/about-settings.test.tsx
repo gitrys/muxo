@@ -81,7 +81,7 @@ describe("AboutSettings (D110)", () => {
 
     const buttons = screen.getAllByRole("button", { name: /^Copy the address of / });
     // Source code, TMDB, SubDL, OpenSubtitles and the eight tools.
-    expect(buttons).toHaveLength(12);
+    expect(buttons).toHaveLength(13);
     for (const button of buttons) {
       const row = button.closest<HTMLElement>("[data-setting]");
       if (row === null) throw new Error("copy button outside a row");

@@ -64,6 +64,7 @@ export function AboutSettings() {
           hint="Subtitles in the Online subtitles tab."
           url="https://www.opensubtitles.com/"
         />
+        <LinkRow name="SubSource" hint="Subtitles in the Online subtitles tab." url="https://subsource.net/" />
       </SettingsSection>
 
       <SettingsSection title="Tools">

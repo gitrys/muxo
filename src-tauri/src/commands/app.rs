@@ -677,12 +677,17 @@ pub(crate) fn cancel_restore(database: State<'_, Database>) -> Result<(), AppErr
 /// thread: it asks the keyring.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a Tauri command takes each managed state it reads as an argument: one per service key"
+)]
 pub(crate) async fn restore_notice(
     database: State<'_, Database>,
     settings: State<'_, SharedSettings>,
     secrets: State<'_, SharedSecrets>,
     subdl: State<'_, SharedSubdl>,
     opensubtitles: State<'_, SharedOpenSubtitles>,
+    subsource: State<'_, SharedSubSource>,
     servers: State<'_, SharedServers>,
     ssh_keys: State<'_, SharedSshKeys>,
 ) -> Result<Option<RestoreNotice>, AppError> {
@@ -698,10 +703,11 @@ pub(crate) async fn restore_notice(
         }));
     };
     let tool_folders = lock_settings(&settings).tool_folders().clone();
-    let (secrets, subdl, opensubtitles, servers, ssh_keys) = (
+    let (secrets, subdl, opensubtitles, subsource, servers, ssh_keys) = (
         Arc::clone(&secrets),
         Arc::clone(&subdl),
         Arc::clone(&opensubtitles),
+        Arc::clone(&subsource),
         Arc::clone(&servers),
         Arc::clone(&ssh_keys),
     );
@@ -719,6 +725,9 @@ pub(crate) async fn restore_notice(
         }
         if missing(opensubtitles.login_status().state) {
             gaps.push(RestoreGap::OpenSubtitlesLogin);
+        }
+        if missing(subsource.status().state) {
+            gaps.push(RestoreGap::SubSourceKey);
         }
         let set_up: Vec<Server> = servers::lock(&servers)
             .list()

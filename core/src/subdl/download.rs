@@ -39,6 +39,11 @@ pub fn checked_link(url: &str) -> Result<&str, AppError> {
         crate::opensubtitles::download::file_id_of(url)?;
         return Ok(url);
     }
+    // SubSource's ZIP as it sends it (D194).
+    if url.starts_with("subsource:") {
+        crate::subsource::download::id_of(url)?;
+        return Ok(url);
+    }
     checked_subdl_link(url)
 }
 
@@ -592,6 +597,9 @@ mod tests {
         assert!(checked_link("opensubtitles:42").is_ok());
         assert!(checked_subdl_link("opensubtitles:42").is_err());
         assert!(checked_link("opensubtitles:4x2").is_err());
+        assert!(checked_link("subsource:42").is_ok());
+        assert!(checked_link("subsource:4x2").is_err());
+        assert!(checked_subdl_link("subsource:42").is_err());
         assert!(checked_link("/subtitle/a_b.c-d.zip").is_ok());
         for bad in [
             "/subtitle/.zip",

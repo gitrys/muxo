@@ -1,4 +1,4 @@
-//! TMDB, SubDL and OpenSubtitles: keys, lookups and matches, subtitle search and download, limits and file names
+//! TMDB, SubDL, OpenSubtitles and SubSource: keys, lookups and matches, subtitle search and download, limits and file names
 //! (moved from `lib.rs`, ta06 B3).
 
 use crate::*;
@@ -428,6 +428,105 @@ pub(crate) async fn opensubtitles_download(
     }
     let (store, client) = (Arc::clone(&subdl), Arc::clone(&opensubtitles));
     run_blocking("The OpenSubtitles download", move || {
+        let video = path.as_deref().map(Path::new);
+        store.download_with(&url, video, || client.fetch_file(&url))
+    })
+    .await
+}
+
+/// Where the SubSource key is: in the keyring, for this session only, or nowhere (D194).
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn subsource_status(
+    subsource: State<'_, SharedSubSource>,
+) -> Result<KeyStatus, AppError> {
+    Ok(subsource.status())
+}
+
+/// Checks the SubSource key with SubSource and keeps it (keyring, else this session); empties
+/// the cache of searches. The key never goes back to the frontend.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_subsource_key(
+    subsource: State<'_, SharedSubSource>,
+    key: String,
+) -> Result<KeyStatus, AppError> {
+    let client = Arc::clone(&subsource);
+    run_blocking("Checking the SubSource key", move || client.set_key(&key)).await
+}
+
+/// Forgets the SubSource key (keyring and session) and the cached searches.
+#[tauri::command]
+#[specta::specta]
+pub(crate) fn remove_subsource_key(
+    subsource: State<'_, SharedSubSource>,
+) -> Result<KeyStatus, AppError> {
+    subsource.remove_key()
+}
+
+/// Searches SubSource (D194), from the cache unless `refresh`. With `path` (a listed file):
+/// "fits" against its name, and a TMDB id alone searches its name and takes the title with that
+/// id. Its path and name never go to SubSource.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn subsource_search(
+    library: State<'_, SharedLibrary>,
+    subsource: State<'_, SharedSubSource>,
+    query: SubdlQuery,
+    path: Option<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let reference = match &path {
+        Some(path) => Some(library::lock(&library).subdl_reference(path)?),
+        None => None,
+    };
+    let client = Arc::clone(&subsource);
+    run_blocking("The SubSource search", move || {
+        client.search_for(&query, reference.as_ref(), refresh, tmdb::now_ms())
+    })
+    .await
+}
+
+/// Searches SubSource for the listed episodes `paths` of one season (D194, as SubDL's P7a): each
+/// result says which of them it covers and fits.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn subsource_search_season(
+    library: State<'_, SharedLibrary>,
+    subsource: State<'_, SharedSubSource>,
+    query: SubdlQuery,
+    paths: Vec<String>,
+    refresh: bool,
+) -> Result<SubdlResult, AppError> {
+    let season = library::lock(&library).subdl_season_reference(&paths)?;
+    let client = Arc::clone(&subsource);
+    run_blocking("The SubSource search", move || {
+        client.search_for_season(&query, &season, refresh, tmdb::now_ms())
+    })
+    .await
+}
+
+/// Downloads the SubSource result `url` (or takes it from the last hour) into the store of
+/// downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
+/// it (D194).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn subsource_download(
+    library: State<'_, SharedLibrary>,
+    subdl: State<'_, SharedSubdl>,
+    subsource: State<'_, SharedSubSource>,
+    url: String,
+    path: Option<String>,
+) -> Result<Downloaded, AppError> {
+    if let Some(path) = &path
+        && !library::lock(&library).contains(path)
+    {
+        return Err(AppError::InvalidState(format!(
+            "{path} is not in the file list."
+        )));
+    }
+    let (store, client) = (Arc::clone(&subdl), Arc::clone(&subsource));
+    run_blocking("The SubSource download", move || {
         let video = path.as_deref().map(Path::new);
         store.download_with(&url, video, || client.fetch_file(&url))
     })

@@ -47,6 +47,7 @@ pub mod sidecar;
 pub mod sound;
 pub mod speech;
 pub mod subdl;
+pub mod subsource;
 pub mod subtitle_process;
 pub mod subtitles;
 pub mod sync;
