@@ -501,6 +501,11 @@ impl OpenSubtitles {
         self.secrets.status()
     }
 
+    /// The key itself, for a backup with keys and for taking one from it (D201).
+    pub fn secrets(&self) -> &Secrets {
+        &self.secrets
+    }
+
     fn key(&self) -> Result<ApiKey, AppError> {
         self.secrets.key().ok_or_else(|| {
             AppError::InvalidState(

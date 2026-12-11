@@ -775,10 +775,10 @@ export const commands = {
 	/**  Opens the folder of the log files in the file manager. */
 	openLogFolder: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_log_folder", undefined, options)),
 	/**
-	 *  Saves a copy of the database as `path` (D192), also while jobs run. Keys and logins are not in
-	 *  it: they stay in the system keyring.
+	 *  Saves a copy of the database as `path` (D192), also while jobs run. With `password` the keys
+	 *  and logins go in too, encrypted with it (D201); without, they stay in the system keyring only.
 	 */
-	backUpDatabase: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("back_up_database", { path }, options)),
+	backUpDatabase: (path: string, password: string | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("back_up_database", { path, password }, options)),
 	/**
 	 *  Checks the backup at `path` and puts it in place at the next start (D192); refused while jobs
 	 *  wait or run, since the restore empties the job list.
@@ -789,14 +789,21 @@ export const commands = {
 	/**  Drops the restore that waits for the next start (D192). */
 	cancelRestore: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_restore", undefined, options)),
 	/**
-	 *  After a restore (D192): what this PC lacks of what the restored database expects, or why the
-	 *  restore failed; `None` when there was none. Asked at every start until the notice is dismissed,
-	 *  so it lists what is still missing; with nothing missing it is dismissed here. Not on the main
-	 *  thread: it asks the keyring.
+	 *  After a restore (D192): what this PC lacks of what the restored database expects, whether keys
+	 *  from the backup wait for their password (D201), or why the restore failed; `None` when there
+	 *  was none. Asked at every start until the notice is dismissed, so it lists what is still
+	 *  missing; with nothing missing and no keys waiting it is dismissed here. Not on the main thread:
+	 *  it asks the keyring.
 	 */
 	restoreNotice: (options?: InvokeOptions) => typedError<RestoreNotice_Serialize | null, AppError>(__TAURI_INVOKE("restore_notice", undefined, options)),
 	/**  The notice after a restore was seen (D192); it does not come again. */
 	dismissRestoreNotice: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("dismiss_restore_notice", undefined, options)),
+	/**
+	 *  Takes the keys and logins of the restored backup with `password` (D201): into the keyring
+	 *  (else for this session) and into the running services; the TMDB lookup starts with a key.
+	 *  Answers with what is still missing. A wrong password changes nothing.
+	 */
+	importBackupKeys: (password: string, options?: InvokeOptions) => typedError<RestoreNotice_Serialize, AppError>(__TAURI_INVOKE("import_backup_keys", { password }, options)),
 	/**
 	 *  All jobs, for the first render; later changes arrive as `JobsChanged`. Fails with the reason
 	 *  when the database could not be opened at start.
@@ -3936,6 +3943,8 @@ export type RestoreNotice_Deserialize = {
 	/**  Why the restore could not be put in place at the start; the database is as it was. */
 	failed?: string | null,
 	gaps: RestoreGap[],
+	/**  The backup holds keys and logins; the window asks for their password (D201). */
+	keysWaiting: boolean,
 };
 
 /**  What the window shows after a restore. */
@@ -3943,6 +3952,8 @@ export type RestoreNotice_Serialize = {
 	/**  Why the restore could not be put in place at the start; the database is as it was. */
 	failed: string | null,
 	gaps: RestoreGap[],
+	/**  The backup holds keys and logins; the window asks for their password (D201). */
+	keysWaiting: boolean,
 };
 
 /**  How the cues move. */

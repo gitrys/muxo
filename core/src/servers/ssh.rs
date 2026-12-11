@@ -77,6 +77,16 @@ impl SshKeys {
             .map_err(|e| keyring_error(&e, "save"))
     }
 
+    /// The key of server `id`, for a backup with keys (D201); `None` when the keyring has none.
+    pub fn key(&self, id: u32) -> Result<Option<String>, AppError> {
+        self.get(id)
+    }
+
+    /// Keeps the key of server `id` from a backup (D201).
+    pub fn adopt(&self, id: u32, key: &str) -> Result<(), AppError> {
+        self.set(id, key)
+    }
+
     /// Whether the keyring has the key of server `id` (D192); an error when it cannot be read.
     pub fn has_key(&self, id: u32) -> Result<bool, AppError> {
         self.get(id).map(|key| key.is_some())

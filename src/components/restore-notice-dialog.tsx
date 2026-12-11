@@ -1,6 +1,8 @@
-import { CircleAlert, CircleDashed } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { CircleAlert, CircleDashed, KeyRound, LoaderCircle } from "lucide-react";
 import type { RestoreGap, RestoreNotice, ToolPackage } from "@/bindings";
 import type { SettingsPage } from "@/components/settings/settings-view";
+import { FIELD } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -77,19 +79,34 @@ export function gapEntry(gap: RestoreGap): { text: string; link: string; page: S
 
 /**
  * After a restore (D192): what this PC still lacks of what the backup expects, each with a link to
- * its settings, or why the restore failed. "Close" ends it; a link only hides it, so the next
+ * its settings, or why the restore failed. A backup with keys asks for its password first (D201). "Close" ends it; a link only hides it, so the next
  * start lists again what is still missing.
  */
 export function RestoreNoticeDialog({
   notice,
   onOpen,
   onClose,
+  onImport,
 }: {
   notice: RestoreNotice;
   onOpen: (page: SettingsPage, anchor: string) => void;
   onClose: () => void;
+  /** Takes the keys of the backup with `password` (D201); resolves to why it failed, or `null`. */
+  onImport: (password: string) => Promise<string | null>;
 }) {
   const failed = notice.failed;
+  const [password, setPassword] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  async function importKeys(event: FormEvent) {
+    event.preventDefault();
+    setImporting(true);
+    setImportError(null);
+    const error = await onImport(password);
+    setImporting(false);
+    if (error !== null) setImportError(error);
+    else setPassword("");
+  }
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex w-[34rem] max-w-[calc(100vw-2rem)] flex-col gap-4 px-5 pt-4 pb-4">
@@ -98,9 +115,40 @@ export function RestoreNoticeDialog({
           <DialogDescription>
             {failed !== null
               ? "Muxo started with the database it had before. The backup is kept as muxo.db.restore-failed in the data folder."
-              : "The settings come from the backup. Keys and logins are not in a backup; set these up again on this PC:"}
+              : notice.keysWaiting
+                ? "The settings come from the backup. It also holds keys and logins: enter its password to take them over. Close skips them."
+                : "The settings come from the backup. Set these up again on this PC:"}
           </DialogDescription>
         </div>
+        {failed === null && notice.keysWaiting && (
+          <form onSubmit={(event) => void importKeys(event)} className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="password"
+                autoComplete="off"
+                aria-label="Password of the backup"
+                placeholder="Password of the backup"
+                className={`${FIELD} w-64`}
+                disabled={importing}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <Button type="submit" size="sm" disabled={importing || password === ""}>
+                {importing ? <LoaderCircle className="animate-spin" aria-hidden /> : <KeyRound aria-hidden />}
+                Import keys and logins
+              </Button>
+            </div>
+            {importError !== null && (
+              <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
+                <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1 select-text">{importError}</span>
+              </p>
+            )}
+          </form>
+        )}
+        {failed === null && notice.keysWaiting && notice.gaps.length > 0 && (
+          <p className="text-xs text-muted-foreground">Missing on this PC so far:</p>
+        )}
         {failed !== null && (
           <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
             <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

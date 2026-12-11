@@ -5,16 +5,26 @@
 //! keeps the current file list (`library_files`, `loose_subtitles`): it is work in progress, not a
 //! setting, and the copies of added subtitles in the data folder belong to it (D96). The job list
 //! is emptied; old jobs would name files of another time or PC.
+//!
+//! With keys (D201) the copy also holds the keys and logins, encrypted with a password the user
+//! chooses: a table `backup_secrets` only in the copy, one row. Argon2id makes the key from the
+//! password and a random salt, AES-256-GCM encrypts; a wrong password or a changed file fails the
+//! tag. After a restore the window asks for the password; the keys go to the keyring only then.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use serde::Serialize;
+use aes_gcm::aead::Aead;
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use argon2::{Algorithm, Argon2, Params, Version};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
 use crate::db::{Db, FILE_NAME};
+use crate::secrets::KeyringEntry;
 use crate::tools::{self, ToolFolders, ToolPackage};
 
 /// The restore waiting for the next start, next to `muxo.db`.
@@ -30,7 +40,11 @@ const FILE_LIST: [&str; 2] = ["library_files", "loose_subtitles"];
 
 /// Writes a consistent copy of the open database to `target` (`VACUUM INTO`), also while jobs
 /// write. An existing file at `target` is replaced only once the copy is complete.
-pub fn back_up(db: &Db, target: &Path) -> Result<(), AppError> {
+pub fn back_up(
+    db: &Db,
+    target: &Path,
+    with_keys: Option<(&SecretBundle, &str)>,
+) -> Result<(), AppError> {
     let partial = sibling(target, ".partial");
     remove_if_there(&partial)?;
     let partial_text = partial.to_str().ok_or_else(|| {
@@ -39,7 +53,10 @@ pub fn back_up(db: &Db, target: &Path) -> Result<(), AppError> {
             target.display()
         ))
     })?;
-    if let Err(e) = db.read(|c| c.execute("VACUUM INTO ?1", [partial_text])) {
+    let written = db
+        .read(|c| c.execute("VACUUM INTO ?1", [partial_text]))
+        .and_then(|_| write_keys(&partial, with_keys));
+    if let Err(e) = written {
         let _ = fs::remove_file(&partial);
         return Err(e);
     }
@@ -50,6 +67,179 @@ pub fn back_up(db: &Db, target: &Path) -> Result<(), AppError> {
             target.display()
         ))
     })
+}
+
+/// The table of the keys in a backup; never one of the app's own tables.
+const KEYS_TABLE: &str = "backup_secrets";
+/// Version of what the table holds, for a later change of the method.
+const KEYS_FORMAT: i64 = 1;
+/// The shortest password for the keys.
+pub const MIN_PASSWORD: usize = 8;
+const SALT_LEN: usize = 16;
+const NONCE_LEN: usize = 12;
+
+/// The keys and logins of a backup (D201): each entry of the central list Muxo has, and the SSH
+/// keys of the servers by their id. Never printed.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretBundle {
+    pub entries: BTreeMap<KeyringEntry, String>,
+    pub ssh_keys: BTreeMap<u32, String>,
+}
+
+impl std::fmt::Debug for SecretBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretBundle")
+            .field("entries", &self.entries.keys().collect::<Vec<_>>())
+            .field("ssh_keys", &self.ssh_keys.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// The settings of Argon2id kept with the keys, so a later Muxo can read an older backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct KdfParams {
+    memory_kib: u32,
+    iterations: u32,
+    lanes: u32,
+}
+
+/// The recommendation of RFC 9106 for little memory, as the argon2 crate's default.
+const KDF: KdfParams = KdfParams {
+    memory_kib: 19 * 1024,
+    iterations: 2,
+    lanes: 1,
+};
+
+fn derive_key(password: &str, salt: &[u8], kdf: KdfParams) -> Result<[u8; 32], AppError> {
+    let failed =
+        |e: String| AppError::Internal(format!("The password could not be prepared: {e}."));
+    let params = Params::new(kdf.memory_kib, kdf.iterations, kdf.lanes, Some(32))
+        .map_err(|e| failed(e.to_string()))?;
+    let mut key = [0u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .map_err(|e| failed(e.to_string()))?;
+    Ok(key)
+}
+
+/// A password long enough for the keys.
+pub fn check_password(password: &str) -> Result<(), AppError> {
+    if password.chars().count() < MIN_PASSWORD {
+        return Err(AppError::InvalidInput(format!(
+            "The password needs at least {MIN_PASSWORD} characters."
+        )));
+    }
+    Ok(())
+}
+
+/// Puts the keys, encrypted, into the copy at `path`, or makes sure it holds none.
+fn write_keys(path: &Path, with_keys: Option<(&SecretBundle, &str)>) -> Result<(), AppError> {
+    let fail = |e: rusqlite::Error| {
+        AppError::Database(format!("The keys could not be put into the backup: {e}."))
+    };
+    let connection = Connection::open(path).map_err(fail)?;
+    connection
+        .execute_batch(&format!("DROP TABLE IF EXISTS {KEYS_TABLE};"))
+        .map_err(fail)?;
+    let Some((bundle, password)) = with_keys else {
+        return Ok(());
+    };
+    check_password(password)?;
+    let plain = serde_json::to_vec(bundle)
+        .map_err(|e| AppError::Internal(format!("The keys could not be written: {e}.")))?;
+    let salt: [u8; SALT_LEN] = rand::random();
+    let nonce: [u8; NONCE_LEN] = rand::random();
+    let key = derive_key(password, &salt, KDF)?;
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|e| AppError::Internal(format!("The keys could not be encrypted: {e}.")))?;
+    let sealed = cipher
+        .encrypt(&Nonce::from(nonce), plain.as_slice())
+        .map_err(|e| AppError::Internal(format!("The keys could not be encrypted: {e}.")))?;
+    let kdf = serde_json::to_string(&KDF)
+        .map_err(|e| AppError::Internal(format!("The keys could not be written: {e}.")))?;
+    connection
+        .execute_batch(&format!(
+            "CREATE TABLE {KEYS_TABLE} (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 format INTEGER NOT NULL,
+                 kdf TEXT NOT NULL,
+                 salt BLOB NOT NULL,
+                 nonce BLOB NOT NULL,
+                 sealed BLOB NOT NULL
+             );"
+        ))
+        .map_err(fail)?;
+    connection
+        .execute(
+            &format!(
+                "INSERT INTO {KEYS_TABLE} (id, format, kdf, salt, nonce, sealed)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5)"
+            ),
+            params![KEYS_FORMAT, kdf, &salt[..], &nonce[..], sealed],
+        )
+        .map_err(fail)?;
+    Ok(())
+}
+
+/// Whether the database holds keys from a restored backup that were not yet taken or skipped.
+pub fn keys_waiting(db: &Db) -> Result<bool, AppError> {
+    db.read(|c| {
+        c.query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [KEYS_TABLE],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|found| found.is_some())
+    })
+}
+
+/// Decrypts the keys of a restored backup with `password`. A wrong password, or a file changed
+/// since, is refused; the keys stay for another try.
+pub fn open_keys(db: &Db, password: &str) -> Result<SecretBundle, AppError> {
+    type Row = (i64, String, Vec<u8>, Vec<u8>, Vec<u8>);
+    let row: Option<Row> = db.read(|c| {
+        c.query_row(
+            &format!("SELECT format, kdf, salt, nonce, sealed FROM {KEYS_TABLE} WHERE id = 1"),
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+    })?;
+    let unreadable = || {
+        AppError::InvalidInput("The keys in this backup cannot be read by this Muxo.".to_owned())
+    };
+    let Some((format, kdf, salt, nonce, sealed)) = row else {
+        return Err(AppError::InvalidState(
+            "There are no keys from a backup to import.".to_owned(),
+        ));
+    };
+    if format != KEYS_FORMAT {
+        return Err(unreadable());
+    }
+    let kdf: KdfParams = serde_json::from_str(&kdf).map_err(|_| unreadable())?;
+    let nonce: [u8; NONCE_LEN] = nonce.try_into().map_err(|_| unreadable())?;
+    let key = derive_key(password, &salt, kdf)?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| unreadable())?;
+    let plain = cipher
+        .decrypt(&Nonce::from(nonce), sealed.as_slice())
+        .map_err(|_| {
+            AppError::InvalidInput("The password does not fit the keys of this backup.".to_owned())
+        })?;
+    serde_json::from_slice(&plain).map_err(|_| unreadable())
+}
+
+/// Removes the keys of a restored backup: taken, or skipped by the user.
+pub fn drop_keys(db: &Db) -> Result<(), AppError> {
+    db.write(|t| t.execute_batch(&format!("DROP TABLE IF EXISTS {KEYS_TABLE};")))
 }
 
 /// Checks `source` and puts a copy of it next to the database, to replace it at the next start.
@@ -225,9 +415,12 @@ pub fn notice_due(db: &Db) -> Result<bool, AppError> {
 }
 
 /// The notice after a restore was seen; it does not come again.
+/// Keys not taken by then are dropped, as skipped.
 pub fn dismiss_notice(db: &Db) -> Result<(), AppError> {
-    db.write(|t| t.execute("DELETE FROM settings WHERE key = ?1", [NOTICE_KEY]))
-        .map(drop)
+    db.write(|t| {
+        t.execute("DELETE FROM settings WHERE key = ?1", [NOTICE_KEY])?;
+        t.execute_batch(&format!("DROP TABLE IF EXISTS {KEYS_TABLE};"))
+    })
 }
 
 /// Something a restored database expects that this PC does not have (D192).
@@ -260,6 +453,8 @@ pub struct RestoreNotice {
     /// Why the restore could not be put in place at the start; the database is as it was.
     pub failed: Option<String>,
     pub gaps: Vec<RestoreGap>,
+    /// The backup holds keys and logins; the window asks for their password (D201).
+    pub keys_waiting: bool,
 }
 
 /// The folders chosen for tools that this PC does not have.

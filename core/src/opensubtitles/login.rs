@@ -149,9 +149,22 @@ impl Login {
         self.lock().token = token;
     }
 
+    /// Keeps `credentials` from a backup (D201), without a token: the next download logs in.
+    pub fn adopt(&self, credentials: Credentials) -> Result<LoginStatus, AppError> {
+        self.keep(credentials, None)
+    }
+
     /// Keeps `credentials` (checked by the caller with a login) and their `token`: in the
     /// keyring, or for this session when there is none.
     pub fn set(&self, credentials: Credentials, token: Token) -> Result<LoginStatus, AppError> {
+        self.keep(credentials, Some(token))
+    }
+
+    fn keep(
+        &self,
+        credentials: Credentials,
+        token: Option<Token>,
+    ) -> Result<LoginStatus, AppError> {
         let json = serde_json::to_string(&credentials)
             .map_err(|e| AppError::Internal(format!("The account could not be stored: {e}")))?;
         let (state, note) = match self.store.set(&json) {
@@ -171,7 +184,7 @@ impl Login {
         let mut locked = self.lock();
         locked.credentials = Some(credentials);
         locked.status = status.clone();
-        locked.token = Some(token);
+        locked.token = token;
         Ok(status)
     }
 
