@@ -7,7 +7,17 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+## [0.10.0] – 2026-12-11
+
 ### Added
+
+- **Activity center in the bottom bar:** a button with four counters (running or waiting, needs
+  you, failed, done today) opens a panel with what is running, what needs you (with buttons to
+  retry, confirm or jump to the file) and what finished today, plus the state of tools, services,
+  servers and a newer Muxo. It never opens by itself; the button turns orange while something
+  needs you. Successful ends of a remux batch, an export, a sync or subtitle processing, and the
+  notice about a newer Muxo, show there instead of as pop-up notices; a failed job still pops up,
+  with Retry.
 
 - **SubSource as a third source for online subtitles:** add your free SubSource API key under
   Settings › Services › SubSource and choose SubSource in the Online subtitles tab. The services
@@ -25,6 +35,10 @@ new features, a new patch version (0.1.1) only fixes.
   Several give one list with a Source column. "Both" and its switch in the OpenSubtitles settings
   are gone; a saved choice is taken over. Jimaku joins a list from several only when Japanese is
   among the languages.
+- **Episodes in a show folder are grouped by it:** in `<Show>/Season NN/` the show folder now names
+  the series too when it names the same show as the file, so release names with and without the
+  year no longer split one series into two groups. "Specials" counts as season 0. A series
+  language or TMDB match saved for such a series may have to be set again.
 
 ## [0.9.0] – 2026-12-11
 
@@ -405,7 +419,8 @@ First public release, for Windows (portable, 64-bit).
 - No automatic updates: download the new ZIP and replace `muxo.exe`, keeping `portable_data/`
   and `tools/`.
 
-[Unreleased]: https://github.com/gitrys/muxo/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/gitrys/muxo/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/gitrys/muxo/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gitrys/muxo/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/gitrys/muxo/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gitrys/muxo/compare/v0.6.0...v0.7.0
