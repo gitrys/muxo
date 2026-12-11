@@ -27,6 +27,13 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**", "**/core/**", "**/target/**"] },
   },
 
+  build: {
+    // One bundle on purpose (audit ta07 P3-b, D212): it loads from disk through Tauri's protocol,
+    // compiles in ~17 ms, and the tabs are mounted at start (D71, D108, D142), so splitting gains
+    // nothing. The limit sits above today's ~1.2 MB, so a jump well past it still warns.
+    chunkSizeWarningLimit: 1600,
+  },
+
   test: {
     // Vitest replaces CSS with an empty string, `?raw` too. The colour scheme tests (src/themes/*.test.ts, D76)
     // read the scheme files and src/index.css as text, so these pass through.

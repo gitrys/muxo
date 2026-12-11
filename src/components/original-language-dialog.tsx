@@ -140,7 +140,7 @@ export function OriginalLanguageDialog({
   const close = () => onOpenChange(false);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={target.kind === "file" ? "h-[42rem] w-[60rem]" : "w-[40rem]"}>
+      <DialogContent keepOnOutsideClick className={target.kind === "file" ? "h-[42rem] w-[60rem]" : "w-[40rem]"}>
         {target.kind === "file" ? (
           <FileLanguage target={target} close={close} />
         ) : (

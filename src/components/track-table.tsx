@@ -585,7 +585,7 @@ function PlayButton({
       <Button
         size="icon-sm"
         variant="ghost"
-        className="h-6 w-6 text-muted-foreground opacity-50 hover:text-foreground hover:opacity-100"
+        className="h-6 w-6 text-muted-foreground hover:text-foreground"
         aria-label={`${label}: ${blocked}. Show mpv in Tools`}
         title={`${blocked}: click to show it in Tools`}
         onClick={onShowMpv}
@@ -896,7 +896,9 @@ function TrackRow({
             LINKED_FRAME,
             "data-[linked]:ring-inset",
             COLUMN_GAP,
-            !proposal.keep && "opacity-70",
+            // Removed tracks stay readable (G16, D212): grey text, not a faded row; the group
+            // "Removed" sets them apart.
+            !proposal.keep && "text-muted-foreground",
           )}
           style={columns}
         >
@@ -1182,7 +1184,11 @@ function MoveButton({
       onClick={() => onMove(direction)}
       aria-label={`Move track ${trackId} ${direction}`}
       title={direction === "up" ? "Move up" : "Move down"}
-      className="flex h-3 w-4 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
+      // 18 × 24 px, as much as two stacked arrows get in a row (G21, D212), with the app's focus ring.
+      className={cn(
+        "flex h-4.5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30",
+        FOCUS,
+      )}
     >
       <Arrow className="h-3 w-3" aria-hidden />
     </button>

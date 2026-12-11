@@ -83,7 +83,7 @@ export function AssignSubtitlesDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="flex max-h-[85vh] w-[52rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
+      <DialogContent keepOnOutsideClick className="flex max-h-[85vh] w-[52rem] max-w-[calc(100vw-2rem)] flex-col gap-3 px-5 pt-4 pb-4">
         <div className="flex flex-col gap-2 pr-8">
           <DialogTitle>Add {subtitles.length === 1 ? "1 subtitle" : `${subtitles.length} subtitles`} to videos</DialogTitle>
           <DialogDescription>

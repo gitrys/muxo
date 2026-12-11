@@ -62,6 +62,11 @@ const FILE_LIST_ARIA = ariaShortcuts(FILE_LIST_SHORTCUTS);
 
 type FileListProps = {
   files: LibraryFile_Serialize[];
+  /**
+   * Set while no TMDB key is saved (G34, D212): the empty list says what it is for and leads to
+   * Settings, before the first file comes.
+   */
+  onAddTmdbKey?: (() => void) | null;
   /** The file the detail pane shows. */
   current: string | null;
   selection: MultiSelection;
@@ -104,6 +109,7 @@ const LIST_DROP = "\u0000list";
  */
 export function FileList({
   files,
+  onAddTmdbKey = null,
   current,
   selection,
   onChange,
@@ -419,6 +425,16 @@ export function FileList({
         {header}
         <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
           No files yet. Add files or a folder, or drop them onto the window.
+          {onAddTmdbKey !== null && (
+            <span className="mt-2 flex flex-col items-center gap-1.5">
+              <span>
+                Muxo finds the original language of films and series on TMDB. That needs your own free API key.
+              </span>
+              <Button size="sm" variant="outline" onClick={onAddTmdbKey}>
+                Add a TMDB key
+              </Button>
+            </span>
+          )}
         </p>
       </div>
     );

@@ -116,3 +116,18 @@ describe("RemuxCommandDialog (D90)", () => {
     );
   });
 });
+
+describe("RemuxCommandDialog: “\"” in a name (H3, D212)", () => {
+  it("warns before pasting in Windows PowerShell 5.1, and only then", async () => {
+    renderDialog();
+    await screen.findByText(command.line);
+    expect(screen.getByRole("alert").textContent).toContain("PowerShell 5.1");
+  });
+
+  it("has no warning without “\"”", async () => {
+    remuxCommand.mockResolvedValue({ status: "ok", data: { ...command, line: "& mkvmerge -o 'D:\\out\\a.mkv' 'D:\\in\\a.mkv'" } });
+    renderDialog();
+    await screen.findByText(/mkvmerge -o/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

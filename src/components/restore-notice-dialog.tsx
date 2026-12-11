@@ -109,7 +109,7 @@ export function RestoreNoticeDialog({
   }
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex w-[34rem] max-w-[calc(100vw-2rem)] flex-col gap-4 px-5 pt-4 pb-4">
+      <DialogContent keepOnOutsideClick className="flex w-[34rem] max-w-[calc(100vw-2rem)] flex-col gap-4 px-5 pt-4 pb-4">
         <div className="flex flex-col gap-2 pr-8">
           <DialogTitle>{failed !== null ? "The restore failed" : "Database restored"}</DialogTitle>
           <DialogDescription>

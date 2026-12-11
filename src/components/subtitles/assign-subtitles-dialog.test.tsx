@@ -135,3 +135,15 @@ describe("AssignSubtitlesDialog with videos (D74, D116)", () => {
     expect(onAdd).not.toHaveBeenCalled();
   });
 });
+
+describe("AssignSubtitlesDialog: a click beside it (G18, D212)", () => {
+  it("stays open, so the choices are not lost", async () => {
+    const { onCancel, user } = renderDialog([]);
+    await listed();
+    const overlay = document.querySelector("[data-slot='dialog-overlay']");
+    if (overlay === null) throw new Error("No overlay");
+    await user.pointer({ keys: "[MouseLeft]", target: overlay });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});

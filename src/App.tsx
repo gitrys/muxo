@@ -763,6 +763,7 @@ export default function App() {
         <FileListAside hidden={tab !== "main"}>
           <FileList
             files={files}
+            onAddTmdbKey={tmdb.status?.state === "none" ? () => fileActions.openTmdbSettings() : null}
             current={selectedPath}
             selection={selection}
             onChange={changeSelection}

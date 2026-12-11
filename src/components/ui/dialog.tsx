@@ -14,8 +14,16 @@ export const Dialog = DialogPrimitive.Root;
 export function DialogContent({
   className,
   children,
+  keepOnOutsideClick = false,
+  onInteractOutside,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
+}: ComponentProps<typeof DialogPrimitive.Content> & {
+  /**
+   * For dialogs with fields or choices (ta02 F8, G18, D212): a click beside it does not close it
+   * and lose what was entered; Esc, Close and Cancel still do.
+   */
+  keepOnOutsideClick?: boolean;
+}) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay data-slot="dialog-overlay" className="fixed inset-0 z-50 bg-black/50" />
@@ -25,6 +33,10 @@ export function DialogContent({
           "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-background shadow-lg outline-hidden",
           className,
         )}
+        onInteractOutside={(event) => {
+          if (keepOnOutsideClick) event.preventDefault();
+          onInteractOutside?.(event);
+        }}
         {...props}
       >
         {children}

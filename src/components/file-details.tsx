@@ -549,7 +549,8 @@ function FileContent({
         </p>
       ) : (
         <p className="px-4 py-10 text-sm text-muted-foreground">
-          {file.name} is not analysed yet. Retry the analysis above, or restart Muxo.
+          {file.name} is not analysed yet. Retry it under “Analysis stopped” in Activity in the bottom bar, or restart
+          Muxo.
         </p>
       );
     case "failed":

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, TriangleAlert } from "lucide-react";
 import { commands, type RemuxCommand } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,17 @@ export function RemuxCommandDialog({ path, name, onClose }: { path: string; name
             >
               {command.line}
             </pre>
+            {command.line.includes('"') && (
+              // A name with “"” splits differently in Windows PowerShell 5.1: a prepared name could
+              // then pass mkvmerge its own options (audit ta08 H1, H3, D212).
+              <p role="alert" className="flex items-start gap-1.5 text-xs text-warning">
+                <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>
+                  A name in this line contains “"”. In Windows PowerShell 5.1 the line falls apart into other arguments
+                  for mkvmerge; paste it only in PowerShell 7 or bash.
+                </span>
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
               Writes <span className="select-text break-all text-foreground">{command.output}</span>. The remux itself writes
               a “.partial.mkv” in the same folder first and gives it this name when mkvmerge has finished. Quoted for the

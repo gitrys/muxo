@@ -146,7 +146,7 @@ export function CuePanel({
                         "ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center self-start rounded-sm text-2xs font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                         isLine
                           ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground/60 hover:bg-muted hover:text-foreground group-hover:text-muted-foreground",
+                          : "text-muted-foreground hover:bg-muted hover:text-foreground group-hover:text-muted-foreground",
                       )}
                     >
                       {letter}
@@ -156,7 +156,7 @@ export function CuePanel({
               <button
                 type="button"
                 className={cn(
-                  "mr-1.5 ml-1 flex h-5 w-5 shrink-0 items-center justify-center self-start rounded-sm text-muted-foreground/60 hover:bg-muted hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+                  "mr-1.5 ml-1 flex h-5 w-5 shrink-0 items-center justify-center self-start rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
                   "group-hover:text-muted-foreground",
                   chosen === cue.index && "text-foreground",
                 )}

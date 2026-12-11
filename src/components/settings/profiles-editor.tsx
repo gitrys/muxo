@@ -135,8 +135,11 @@ function SlotBox({
   );
 }
 
-/** How the fields of a slot that is off look (D139, D183): pale, but still editable. */
-const SWITCHED_OFF = "opacity-60";
+/**
+ * How the fields of a slot that is off look (D139, D183): grey, but still editable and readable
+ * (G16, D212: a faded block fell to 2.3:1).
+ */
+const SWITCHED_OFF = "text-muted-foreground";
 
 const ACTIVE_TITLE = "Off: the slot takes no tracks; they count as tracks no slot takes";
 const NO_DEFAULT_TITLE = "A slot that is off is never the Default slot";

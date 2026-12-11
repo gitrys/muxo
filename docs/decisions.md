@@ -3529,3 +3529,20 @@ Anlass: Audit vom 11.12. (Paket 8, W2 mit G26; ta05 D12). Ziel: Daten für G23 (
 - **Tab „Usage“:** Liste der Bedienteile nach Häufigkeit mit Heat-Balken, Filter-Chips je Tab, Tabelle der Wechsel zwischen Tabs (Zeile → Spalte, Tönung nach Anteil), „Refresh“, Kopieren als JSON, „Start anew“. Statt einer Heatmap über der Oberfläche eine Heat-Spalte: einfacher und ohne Positionsdaten, die sich mit der Fenstergröße ändern.
 - **Farben (G26):** Heat und Fluss-Tönung nutzen `primary`, das jedes Schema setzt. `--chart-*` und `--waveform-added` bleiben bewusst schema-unabhängig (Style-Guide); die Ordner-Seitenleiste färbt Video und Untertitel jetzt mit `category-*` wie die Spurtabelle, Archive neutral (`secondary`). Werte für `--waveform-added` je Schema und dessen Kontrasttest bleiben offen.
 - **Tests:** `usage.test.ts`, `usage-label.test.tsx`, `usage-view.test.tsx`.
+
+## D212 – Restpaket des Audits: Dialoge, Lesbarkeit, Erststart, Hinweise
+
+*2026-12-11*
+
+Anlass: Audit vom 11.12. (Paket 9: G16, G18, G21, G33, G34, G36, H1–H5).
+
+- **G18:** `DialogContent` hat `keepOnOutsideClick`. Dialoge mit Eingaben oder Auswahl schließen bei einem Klick daneben nicht mehr: Untertitel zuordnen, Staffel-Untertitel, beste Untertitel der Staffel, „Apply to other files…“, Originalsprache, Sync, Restore-Hinweis mit Passwort. Esc, X und Cancel schließen weiter.
+- **G16:** entfernte Spuren, ausgeschaltete Profil-Slots und gedimmte Einträge der Seitenleiste sind grauer Text statt verblasster Block; Play-Symbole (gesperrtes mpv, Cue-Liste) ohne zusätzliche Blässe.
+- **G21 (Teil):** die Verschiebe-Pfeile der Spurtabelle sind 18 × 24 px statt 12 × 16 px und haben den Fokusring der App. Zwei übereinanderliegende Pfeile in einer 48-px-Zeile erreichen 24 px Höhe nicht; die kompakte Knopfgröße und die übrigen kleinen Knöpfe bleiben offen.
+- **G33:** der Text „not analysed yet“ verweist auf „Analysis stopped“ in Activity statt auf den gesperrten Knopf (reine Textänderung).
+- **G34:** die leere Dateiliste sagt beim Erststart ohne TMDB-Schlüssel, wofür er dient, mit „Add a TMDB key“. Der Toast bei vorhandenen Dateien bleibt.
+- **H2:** der Restore-Hinweis sagt: nur eigene Sicherungen einspielen, eine Sicherung bringt die Werkzeugordner mit.
+- **H3:** enthält die mkvmerge-Zeile ein „"“, warnt der Dialog, sie nur in PowerShell 7 oder bash einzufügen.
+- **H4:** `build.chunkSizeWarningLimit` 1600 kB mit Begründung in `vite.config.ts` (ein Bundle mit Absicht, ta07 P3-b). Issue #24 ist nicht angefasst.
+- **Nicht gemacht:** G36 (Performance nur nach Messung, ta07 sagt ausdrücklich: erst messen), H1 (Argon2id-Werte, nur nach Rückfrage, D201), H5 (Tabs erst beim dritten Streifen vereinheitlichen).
+- **Tests:** `assign-subtitles-dialog.test.tsx` (Klick daneben, schlägt ohne die Änderung fehl), `remux-command-dialog.test.tsx` (Warnung), `file-list-empty.test.tsx`. G16 und G21 sind Optik: E2E-Eintrag.

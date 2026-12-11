@@ -106,7 +106,8 @@ export function FolderEntryRow({
         selected ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-accent",
         current && "border-primary/50",
         opens ? "cursor-pointer" : dragSource ? "cursor-grab" : "cursor-default",
-        dimmed && "opacity-60",
+        // Grey text, not faded: the row stays readable and usable (G16, D212).
+        dimmed && "text-muted-foreground",
       )}
     >
       {/* "New since your last visit" (D56), as in the old app; its place stays empty otherwise,
