@@ -12,6 +12,12 @@ new features, a new patch version (0.1.1) only fixes.
 - **Expand all / Collapse all in the Online subtitles list:** right-click a series or season
   heading to open or close all seasons of that series at once, as in Main.
 
+### Changed
+
+- **Season and series matrix in the profile's order:** the rows follow the order the profile gives
+  the tracks (e.g. Forced before Full subtitles), even when a track is missing in some episodes,
+  instead of the track order of the first episode.
+
 ## [0.11.0] – 2026-12-11
 
 ### Added

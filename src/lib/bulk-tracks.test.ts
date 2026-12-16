@@ -391,6 +391,66 @@ describe("cachedBulkLayout", () => {
   });
 });
 
+describe("bulkView: rows in the profile's order (D217)", () => {
+  const sub = (id: number, language: string, sort: "full" | "forced", rest: Partial<BulkTrack> = {}) =>
+    track(id, "subtitles", language, { sort, ...rest });
+  /** As the proposal of an English series orders them: EN before DE, Forced before Full. */
+  const english = (forced: boolean, rest: Partial<BulkTrack> = {}) => [
+    VIDEO,
+    track(2, "audio", "en"),
+    track(1, "audio", "de"),
+    ...(forced ? [sub(5, "en", "forced"), sub(3, "de", "forced")] : []),
+    sub(6, "en", "full", rest),
+    sub(4, "de", "full"),
+  ];
+  const view = (tracks: Record<string, BulkTrack[] | null>, id = "season:show:9") =>
+    bulkView(bulkColumns(group(id)), (file) => tracks[file.path] ?? null).rows.map(rowTitle);
+
+  it("puts Forced first though the first episode has none", () => {
+    const tracks = {
+      "/tv/Show S09E01.mkv": english(false),
+      "/tv/Show S09E02.mkv": english(true),
+      "/tv/Show S09E03.mkv": null,
+      "/tv/Show S09E04.mkv": english(false),
+    };
+    expect(view(tracks)).toEqual([
+      "Video · UND",
+      "Audio · EN",
+      "Audio · DE",
+      "Subtitles · EN · Forced",
+      "Subtitles · DE · Forced",
+      "Subtitles · EN · Full",
+      "Subtitles · DE · Full",
+    ]);
+  });
+
+  it("merges the seasons of a series the same way", () => {
+    const tracks = {
+      "/tv/Show S08E01.mkv": english(false),
+      "/tv/Show S08E02.mkv": english(false),
+      "/tv/Show S09E04.mkv": english(true),
+    };
+    expect(view(tracks, "series:show").slice(3, 5)).toEqual(["Subtitles · EN · Forced", "Subtitles · DE · Forced"]);
+  });
+
+  it("does not move a row that one episode removes", () => {
+    // Removed tracks come last in a proposal; EN Full removed in E01 still stands before DE Full.
+    const removed = english(true, { keep: false }).filter((t) => t.keep).concat(sub(6, "en", "full", { keep: false }));
+    const tracks = { "/tv/Show S09E01.mkv": removed, "/tv/Show S09E02.mkv": english(true) };
+    expect(view(tracks).slice(5)).toEqual(["Subtitles · EN · Full", "Subtitles · DE · Full"]);
+  });
+
+  it("takes the first seen when episodes disagree, and keeps the kinds in their blocks", () => {
+    const de = track(1, "audio", "de");
+    const en = track(2, "audio", "en");
+    const tracks = {
+      "/tv/Show S09E01.mkv": [VIDEO, de, en, sub(3, "de", "full")],
+      "/tv/Show S09E02.mkv": [VIDEO, en, de, sub(3, "de", "full")],
+    };
+    expect(view(tracks)).toEqual(["Video · UND", "Audio · DE", "Audio · EN", "Subtitles · DE · Full"]);
+  });
+});
+
 describe("bulkTracks", () => {
   const same = (value: boolean) => ({ value, reason: null, source: null, manual: false });
   function proposal(id: number, overrides: Partial<TrackProposal_Serialize> = {}): TrackProposal_Serialize {
@@ -419,6 +479,20 @@ describe("bulkTracks", () => {
       ...overrides,
     };
   }
+
+  it("lists the tracks in the proposed order, not the file's (D217)", () => {
+    const tracks = bulkTracks(
+      [
+        { id: 1, kind: "audio", name: null },
+        { id: 2, kind: "audio", name: null },
+      ],
+      [proposal(2), proposal(1, { language: { value: "de", inFile: "de", reason: null, source: null, manual: false } })],
+    );
+    expect(tracks.map((t) => [t.id, t.language])).toEqual([
+      [2, "en"],
+      [1, "de"],
+    ]);
+  });
 
   it("takes the proposed language, the subtitle kind, commentary and the flags from the proposal", () => {
     const tracks = bulkTracks(

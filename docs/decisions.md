@@ -3593,3 +3593,17 @@ Korrektur des Nutzers zu D209: gemeint war vor allem die Spurtabelle in Main.
 - Sind genau zwei gewählt, vergleicht „Compare cues…“ im Rechtsklick-Menü und im „⋯“ einer der beiden genau diese zwei (`second` im Dialog aus D209). Hat die andere keine lesbaren Cues, ist der Eintrag gesperrt mit „Track N has no cues Muxo can read.“. Ohne zwei Gewählte gilt weiter D159 (Muxo schlägt den Partner vor).
 - Die Auswahl gilt je Datei und ist beim Wechsel der Datei leer. **Nachtrag (Nutzer gefragt, ja):** Esc hebt alle Markierungen auf einmal auf, außer ein Dialog oder Menü ist offen oder ein Feld hat den Fokus; deren Esc geht vor.
 - **Tests:** `track-table-compare-cues.test.tsx` (zwei gewählte Spuren, gesperrter Partner, Abwählen).
+
+## D217 – Bulk-Editor: Zeilen in der Reihenfolge des Profils
+
+*2026-12-16*
+
+Wunsch des Nutzers: In der Matrix einer Staffel oder Serie sollen die Zeilen so stehen, wie das Profil die Spuren ordnet, nach Untertitel-Art gruppiert, auch wenn nicht jede Folge jede Art hat (bei Originalsprache EN: Audio EN, Audio DE, Forced EN, Forced DE, Full EN, Full DE). Bisher galt die Dateireihenfolge der ersten Folge, in der eine Spur vorkam.
+
+- `bulkTracks` liefert die Spuren in der Reihenfolge des Vorschlags (`proposal.tracks`, nach Slot aus `sort_key` in `core/src/proposal.rs`), nicht in der Dateireihenfolge. Das Backend bleibt unverändert.
+- `bulkView` führt die Reihenfolgen aller Folgen zusammen (`rowOrder`, topologische Sortierung): Jede Folge sagt, welche Zeile vor der nächsten steht. Unter den Zeilen, vor denen nichts mehr stehen muss, kommt die erste nach Art, dann nach erstem Auftreten. So steht Forced EN vor Full EN, auch wenn die erste Folge kein Forced hat.
+- Behaltene und entfernte Spuren einer Folge werden nicht verglichen: Der Vorschlag stellt entfernte ans Ende, ein Entfernen in einer Folge würde die Zeile sonst verschieben.
+- Widersprechen sich Folgen (Reihenfolge per Hand), gewinnt die zuerst gesehene Zeile; die Arten bleiben in ihren Blöcken. Der Block „entfernt“ (D136) und das Festhalten beim Klick bleiben.
+- Folge: Default per Zeile setzt bei zwei Spuren einer Zeile in einer Folge die zuerst vorgeschlagene, nicht mehr die erste der Datei.
+- **Grenze:** Hat eine Folge nur Forced EN und eine andere nur Forced DE, sagt keine Folge, welche zuerst kommt; dann entscheidet das erste Auftreten. Sauber ginge das nur mit dem Slot-Index aus dem Backend.
+- **Tests:** `bulk-tracks.test.ts` („rows in the profile's order“, Vorschlagsreihenfolge in `bulkTracks`).
