@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { CircleAlert, CircleCheck, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import {
   commands,
@@ -18,10 +27,13 @@ import {
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
 import { FileListAside } from "@/components/file-list-aside";
+import { seriesTreeEntries, seriesTreeOf } from "@/components/file-list-menu";
 import { SectionHeader } from "@/components/group-section-header";
 import { CHIP, CHIP_OFF } from "@/components/original-language-picker";
 import { SeasonSubtitlesDialog } from "@/components/season-subtitles-dialog";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { ContextMenuEntries } from "@/components/ui/menu-entries";
 import { FilterChip, Pill, ToggleChip } from "@/components/ui/chip";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads";
@@ -488,6 +500,20 @@ export function OnlineSubtitlesTab({
   const seasonFiles = selectedSeason === null ? [] : seasonEpisodes(groups, selectedSeason, byPath);
   const kept = new Set([...(selectedPath === null ? [] : [selectedPath]), ...seasonFiles.map((f) => f.path)]);
   const visibleGroups = listedGroups(files, listedForSearch(subdlFiles, onlyMissing, kept));
+  /** The heading the menu was opened on: "Expand all" / "Collapse all" for its series, as in Main. */
+  const [menuGroup, setMenuGroup] = useState<string | null>(null);
+  const treeFor = (group: string | null) =>
+    seriesTreeOf(visibleGroups, group, collapse.collapsed, (next) => collapse.set(next, groups));
+  const menuTree = treeFor(menuGroup);
+  // A series or season heading has a menu; elsewhere preventDefault keeps Radix from opening one.
+  function onListMenu(event: MouseEvent) {
+    const group = (event.target as Element).closest<HTMLElement>("[data-group]")?.dataset.group ?? null;
+    if (treeFor(group) === null) {
+      event.preventDefault();
+      return;
+    }
+    setMenuGroup(group);
+  }
   /** The frame rate of a file's first video track, to tell which subtitles fit (W5). */
   const fpsOf = (path: string) => {
     const status = files.find((f) => f.path === path)?.status;
@@ -776,73 +802,85 @@ export function OnlineSubtitlesTab({
             {filesError}
           </p>
         )}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 scrollbar-gutter-stable">
-          {!filesRead ? (
-            <p className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-              Loading files…
-            </p>
-          ) : subdlFiles.length === 0 ? (
-            <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-              Add files in Main, or search by title.
-            </p>
-          ) : visibleGroups.movies.length === 0 && visibleGroups.series.length === 0 ? (
-            // Every file has what the rules want (G28): said plainly, with the way to all files.
-            <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
-              <CircleCheck className="h-5 w-5 text-success" aria-hidden />
-              Every file has the subtitles your profiles ask for.
-              <Button size="sm" variant="outline" onClick={() => setOnlyMissing(false)}>
-                Show all files
-              </Button>
+        <ContextMenu onOpenChange={(open) => !open && setMenuGroup(null)}>
+          <ContextMenuTrigger asChild>
+            <div
+              className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 scrollbar-gutter-stable"
+              onContextMenu={onListMenu}
+            >
+              {!filesRead ? (
+                <p className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  Loading files…
+                </p>
+              ) : subdlFiles.length === 0 ? (
+                <p className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
+                  Add files in Main, or search by title.
+                </p>
+              ) : visibleGroups.movies.length === 0 && visibleGroups.series.length === 0 ? (
+                // Every file has what the rules want (G28): said plainly, with the way to all files.
+                <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
+                  <CircleCheck className="h-5 w-5 text-success" aria-hidden />
+                  Every file has the subtitles your profiles ask for.
+                  <Button size="sm" variant="outline" onClick={() => setOnlyMissing(false)}>
+                    Show all files
+                  </Button>
+                </div>
+              ) : (
+                // The sections wait for the saved collapsed state, so they do not open and shut (D160).
+                collapse.ready && (
+                  <>
+                    {visibleGroups.movies.length > 0 && (
+                      <section aria-label="Movies" className="mb-2">
+                        <SectionHeader
+                          group={MOVIES_SECTION}
+                          label="Movies"
+                          count={visibleGroups.movies.length}
+                          expanded={!collapse.collapsed.has(MOVIES_SECTION)}
+                          onToggle={() => toggle(MOVIES_SECTION)}
+                        />
+                        {!collapse.collapsed.has(MOVIES_SECTION) && fileRows(visibleGroups.movies)}
+                      </section>
+                    )}
+                    {visibleGroups.series.map((show) => (
+                      <section key={show.id} aria-label={show.name} className="mb-2">
+                        <SectionHeader
+                          group={show.id}
+                          label={show.name}
+                          count={show.count}
+                          expanded={!collapse.collapsed.has(show.id)}
+                          onToggle={() => toggle(show.id)}
+                        />
+                        {!collapse.collapsed.has(show.id) &&
+                          show.seasons.map((season) => (
+                            <div key={season.id} role="group" aria-label={`${show.name}, ${seasonLabel(season.season)}`}>
+                              <SectionHeader
+                                group={season.id}
+                                label={seasonLabel(season.season)}
+                                count={season.files.length}
+                                expanded={!collapse.collapsed.has(season.id)}
+                                onToggle={() => toggle(season.id)}
+                                selected={season.id === selectedSeason}
+                                onSelect={() => pickSeason(season.id, seasonEpisodes(groups, season.id, byPath))}
+                                selectTitle={`Search subtitles for all episodes of ${show.name}, ${seasonLabel(season.season)}`}
+                                level={2}
+                              />
+                              {!collapse.collapsed.has(season.id) && fileRows(season.files)}
+                            </div>
+                          ))}
+                      </section>
+                    ))}
+                  </>
+                )
+              )}
             </div>
-          ) : (
-            // The sections wait for the saved collapsed state, so they do not open and shut (D160).
-            collapse.ready && (
-              <>
-                {visibleGroups.movies.length > 0 && (
-                  <section aria-label="Movies" className="mb-2">
-                    <SectionHeader
-                      group={MOVIES_SECTION}
-                      label="Movies"
-                      count={visibleGroups.movies.length}
-                      expanded={!collapse.collapsed.has(MOVIES_SECTION)}
-                      onToggle={() => toggle(MOVIES_SECTION)}
-                    />
-                    {!collapse.collapsed.has(MOVIES_SECTION) && fileRows(visibleGroups.movies)}
-                  </section>
-                )}
-                {visibleGroups.series.map((show) => (
-                  <section key={show.id} aria-label={show.name} className="mb-2">
-                    <SectionHeader
-                      group={show.id}
-                      label={show.name}
-                      count={show.count}
-                      expanded={!collapse.collapsed.has(show.id)}
-                      onToggle={() => toggle(show.id)}
-                    />
-                    {!collapse.collapsed.has(show.id) &&
-                      show.seasons.map((season) => (
-                        <div key={season.id} role="group" aria-label={`${show.name}, ${seasonLabel(season.season)}`}>
-                          <SectionHeader
-                            group={season.id}
-                            label={seasonLabel(season.season)}
-                            count={season.files.length}
-                            expanded={!collapse.collapsed.has(season.id)}
-                            onToggle={() => toggle(season.id)}
-                            selected={season.id === selectedSeason}
-                            onSelect={() => pickSeason(season.id, seasonEpisodes(groups, season.id, byPath))}
-                            selectTitle={`Search subtitles for all episodes of ${show.name}, ${seasonLabel(season.season)}`}
-                            level={2}
-                          />
-                          {!collapse.collapsed.has(season.id) && fileRows(season.files)}
-                        </div>
-                      ))}
-                  </section>
-                ))}
-              </>
-            )
+          </ContextMenuTrigger>
+          {menuTree !== null && (
+            <ContextMenuContent className="min-w-44">
+              <ContextMenuEntries entries={seriesTreeEntries(menuTree)} />
+            </ContextMenuContent>
           )}
-        </div>
+        </ContextMenu>
       </FileListAside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={`${service} search`}>
