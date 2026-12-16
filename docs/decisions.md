@@ -2756,6 +2756,8 @@ Anhören in der App: e2e-Eintrag.
   - **Aufklappen beim Hinspringen:** „Open N added subtitle(s) in Subtitles tab“ (P8) klappt die Abschnitte dieser Zeilen auf (`reveal` im Batch-Zustand, `revealedRows`), ebenso „Back“ aus dem Editor den Abschnitt der zuletzt bearbeiteten Zeile.
   - Tests: `subtitle-batch.test.ts` (Reihenfolge trotz anderer Reihenfolge beim Hinzufügen, eingeklappte Abschnitte, Aufklappen), `file-groups.test.ts` (zusätzliche Abschnitte), `core/tests/settings.rs` (dritte Liste über einen Neustart). Aussehen der Köpfe in der Tabelle: `docs/e2e-pending.md`.
 
+- **Nachtrag (2026-12-16, Wunsch des Nutzers): „Expand all“ / „Collapse all“ im Online-Reiter.** Ein Rechtsklick auf den Kopf einer Serie oder einer ihrer Staffeln öffnet dasselbe Menü wie in Main: „Expand all“ öffnet die Serie mit allen Staffeln, „Collapse all“ schließt alle Staffeln und lässt die Serie offen; ein Eintrag, der nichts ändern würde, ist aus. Auf „Movies“ und auf einer Datei öffnet sich kein Menü. Die Logik steht einmal in `seriesTreeOf` und `seriesTreeEntries` (`file-list-menu.tsx`); Main nutzt sie unverändert. Gespeichert wird wie beim Klick auf einen Kopf (`onlineSubtitles`). Keine neuen Tasten (AGENTS §11). Tests: `online-subtitles-tree-menu.test.tsx`.
+
 ## D161 – Remux in einen Ausgabeordner auf einem Server, der aus ist: gar nicht starten, sofort abbrechen
 
 *2026-12-06*

@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
+import { collapseSeasons, expandSeries, seriesOf, type FileGroups } from "@/lib/file-groups";
 import type { Work } from "@/lib/work";
 import { Button } from "@/components/ui/button";
 import { ContextMenuContent } from "@/components/ui/context-menu";
@@ -71,6 +72,35 @@ export type FileMenuInput = {
 };
 
 /**
+ * "Expand all" / "Collapse all" for the series of the heading `group` (the series or one of its
+ * seasons) in a grouped list; null for any other heading. `apply` takes the new collapsed set.
+ */
+export function seriesTreeOf(
+  groups: FileGroups,
+  group: string | null,
+  collapsed: ReadonlySet<string>,
+  apply: (next: ReadonlySet<string>) => void,
+): SeriesTreeActions | null {
+  const show = group === null ? undefined : seriesOf(groups, group);
+  return show === undefined
+    ? null
+    : {
+        canExpand: collapsed.has(show.id) || show.seasons.some((season) => collapsed.has(season.id)),
+        canCollapse: collapsed.has(show.id) || show.seasons.some((season) => !collapsed.has(season.id)),
+        expand: () => apply(expandSeries(collapsed, show)),
+        collapse: () => apply(collapseSeasons(collapsed, show)),
+      };
+}
+
+/** The two menu entries of `tree`, without a line after them. */
+export function seriesTreeEntries(tree: SeriesTreeActions): MenuEntry[] {
+  return [
+    { kind: "item", key: "expand", label: "Expand all", icon: ChevronsUpDown, disabled: !tree.canExpand, onSelect: tree.expand },
+    { kind: "item", key: "collapse", label: "Collapse all", icon: ChevronsDownUp, disabled: !tree.canCollapse, onSelect: tree.collapse },
+  ];
+}
+
+/**
  * The entries of the file menu for `files` (D52), as in the old app (`queue-row-menu.tsx`): for
  * one file adding a subtitle and showing it in its folder, then for all of them the original
  * language, taking back the changes, remux, edit in place, re-analyse and removing from the list.
@@ -84,13 +114,7 @@ export function fileMenuEntries({ files, work, actions, asks, season = null, tre
   // A dialog waits until the menu is gone, or Radix's page lock can stay behind.
   const afterMenu = (open: () => void) => () => void afterMenuCloses().then(open);
   const entries: MenuEntry[] = [];
-  if (tree !== null) {
-    entries.push(
-      { kind: "item", key: "expand", label: "Expand all", icon: ChevronsUpDown, disabled: !tree.canExpand, onSelect: tree.expand },
-      { kind: "item", key: "collapse", label: "Collapse all", icon: ChevronsDownUp, disabled: !tree.canCollapse, onSelect: tree.collapse },
-      { kind: "separator", key: "tree-line" },
-    );
-  }
+  if (tree !== null) entries.push(...seriesTreeEntries(tree), { kind: "separator", key: "tree-line" });
   if (season !== null) {
     entries.push(
       {
