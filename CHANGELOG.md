@@ -7,6 +7,12 @@ new features, a new patch version (0.1.1) only fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Season and series matrix in the profile's order:** the rows follow the order the profile gives
+  the tracks (e.g. Forced before Full subtitles), even when a track is missing in some episodes,
+  instead of the track order of the first episode.
+
 ## [0.11.0] – 2026-12-11
 
 ### Added

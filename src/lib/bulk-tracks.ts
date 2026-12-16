@@ -151,15 +151,18 @@ export function bulkTracksOf(file: File): BulkTrack[] | null {
   return bulkTracks(file.status.tracks, file.status.proposal.tracks);
 }
 
-/** Each track with its proposal, in the file's order; a track without one is left out. */
+/**
+ * Each track with its proposal, in the proposed order (by the profile's slots, kept tracks first;
+ * D217): `bulkView` orders its rows by it. A proposal without its track is left out.
+ */
 export function bulkTracks(
   tracks: readonly (Pick<Track_Serialize, "id" | "kind" | "name"> & Partial<Pick<Track_Serialize, "frameDurationNs">>)[],
   proposals: readonly TrackProposal_Serialize[],
 ): BulkTrack[] {
-  const byId = new Map(proposals.map((p) => [p.id, p]));
-  return tracks.flatMap((track) => {
-    const proposal = byId.get(track.id);
-    if (proposal === undefined) return [];
+  const byId = new Map(tracks.map((t) => [t.id, t]));
+  return proposals.flatMap((proposal) => {
+    const track = byId.get(proposal.id);
+    if (track === undefined) return [];
     const sort: BulkSort =
       track.kind === "subtitles"
         ? (proposal.subtitleKind ?? "full")
@@ -218,8 +221,9 @@ export function bulkColumns(group: ShownGroup): BulkColumn[] {
 
 /**
  * The rows of the bulk editor for `columns`, video first, then audio, subtitles and other tracks,
- * each kind in the order its tracks first appear. `bulkSections` moves the rows removed everywhere
- * below the others for the screen.
+ * each kind in the order the proposals put its tracks (D217): `rowOrder` merges the order of every
+ * episode, so a row missing in some episodes (a forced subtitle) still stands where the profile
+ * puts it. `bulkSections` moves the rows removed everywhere below the others for the screen.
  */
 export function bulkView(
   columns: readonly BulkColumn[],
@@ -241,12 +245,9 @@ export function bulkView(
       }
     }
   }
-  const first = (key: string) => members.get(key)?.[0]?.track;
-  const sorted = [...order].sort((a, b) => {
-    const ka = first(a)?.kind ?? "other";
-    const kb = first(b)?.kind ?? "other";
-    return KIND_ORDER[ka] - KIND_ORDER[kb] || order.indexOf(a) - order.indexOf(b);
-  });
+  const kindOf = (key: string) => members.get(key)?.[0]?.track.kind ?? "other";
+  const sequences = files.map((file) => known.get(file.path) ?? []);
+  const sorted = rowOrder(order, sequences, (a, b) => KIND_ORDER[kindOf(a)] - KIND_ORDER[kindOf(b)]);
   const rows = sorted.map((key): BulkRow => {
     const list = members.get(key) ?? [];
     const track = list[0].track;
@@ -287,6 +288,45 @@ export function bulkView(
     episodes: files.length,
     unknown: files.filter((f) => known.get(f.path) === null).length,
   };
+}
+
+/**
+ * Merges the proposed order of every episode (`sequences`, each in its proposal's order) into one
+ * order of the row keys `order` (first seen first). Each episode says which row comes before the
+ * next; kept and removed tracks of an episode are not compared, since the proposal puts removed
+ * ones last and one removal would otherwise move a row. Of the rows nothing has to come before,
+ * the first by `kind`, then first seen, comes next; when episodes disagree (an order set by hand),
+ * the first of the rest goes on.
+ */
+function rowOrder(
+  order: readonly string[],
+  sequences: readonly (readonly BulkTrack[])[],
+  kind: (a: string, b: string) => number,
+): string[] {
+  const after = new Map<string, Set<string>>(order.map((key) => [key, new Set()]));
+  const before = new Map<string, number>(order.map((key) => [key, 0]));
+  for (const tracks of sequences) {
+    for (const keep of [true, false]) {
+      const keys = tracks.filter((t) => t.keep === keep).map(rowKey);
+      for (let i = 1; i < keys.length; i++) {
+        const [a, b] = [keys[i - 1], keys[i]];
+        const next = after.get(a);
+        if (a === b || next === undefined || next.has(b)) continue;
+        next.add(b);
+        before.set(b, (before.get(b) ?? 0) + 1);
+      }
+    }
+  }
+  const left = [...order].sort((a, b) => kind(a, b) || order.indexOf(a) - order.indexOf(b));
+  const result: string[] = [];
+  while (left.length > 0) {
+    const free = left.findIndex((key) => before.get(key) === 0);
+    const [key] = left.splice(free === -1 ? 0 : free, 1);
+    result.push(key);
+    for (const next of after.get(key) ?? []) before.set(next, (before.get(next) ?? 0) - 1);
+  }
+  // Kinds stay in their blocks even where a disagreement was broken.
+  return result.sort(kind);
 }
 
 /** The rows as shown: those kept somewhere, then those removed in every place they are in (D136). */
