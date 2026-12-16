@@ -16,6 +16,7 @@ import {
   FileMenuButton,
   type FileMenuActions,
   type FileMenuInput,
+  seriesTreeOf,
   type SeriesTreeActions,
 } from "@/components/file-list-menu";
 import { SectionHeader } from "@/components/group-section-header";
@@ -26,14 +27,11 @@ import { Button } from "@/components/ui/button";
 import { FilterChip } from "@/components/ui/chip";
 import {
   MOVIES_SECTION,
-  collapseSeasons,
   episodeCode,
   episodeRowName,
-  expandSeries,
   groupFiles,
   matchesQuery,
   seasonLabel,
-  seriesOf,
   visibleOrder,
 } from "@/lib/file-groups";
 import { FILE_FILTERS, filterCounts, matchesFilter, type FileFilter } from "@/lib/file-filter";
@@ -324,15 +322,7 @@ export function FileList({
   const menuFiles = menuPaths === null ? [] : files.filter((f) => menuPaths.includes(f.path));
   /** "Expand all" / "Collapse all" for the series of a heading; null for the movies. */
   function treeFor(group: string | null): SeriesTreeActions | null {
-    const show = group === null ? undefined : seriesOf(groups, group);
-    return show === undefined
-      ? null
-      : {
-          canExpand: collapsed.has(show.id) || show.seasons.some((season) => collapsed.has(season.id)),
-          canCollapse: collapsed.has(show.id) || show.seasons.some((season) => !collapsed.has(season.id)),
-          expand: () => setCollapsed((prev) => expandSeries(prev, show)),
-          collapse: () => setCollapsed((prev) => collapseSeasons(prev, show)),
-        };
+    return seriesTreeOf(groups, group, collapsed, (next) => setCollapsed(() => next));
   }
   const menuTree = treeFor(menuGroup);
   /** The "⋯" of a heading (UI audit P10): the same menu as a right-click on it, on its shown files. */
