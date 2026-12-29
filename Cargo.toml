@@ -29,6 +29,11 @@ unimplemented = "deny"
 
 # Profiles only take effect in the workspace root.
 # See https://tauri.app/concept/size/#cargo-configuration
+[profile.dev]
+# Panics keep file and line; only variables are missing in a debugger. Linking after a change took
+# about 8.5 s instead of 12 s (measured on Linux, `cargo build -p muxo`).
+debug = "line-tables-only"
+
 [profile.release]
 codegen-units = 1
 lto = true
