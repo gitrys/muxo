@@ -4,7 +4,7 @@ import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { blockedProps } from "@/lib/blocked";
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
-import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
+import { useOnlineKey } from "@/hooks/use-online-key";
 import { useOpenSubtitlesLogin } from "@/hooks/use-opensubtitles-login";
 import { OPENSUBTITLES_ACCOUNT, OPENSUBTITLES_KEY } from "@/lib/navigation";
 import { ServiceKeySection } from "./service-key-section";
@@ -16,7 +16,7 @@ import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
  * video's hash. What Muxo sends is said on the page.
  */
 export function OpenSubtitlesSettings() {
-  const service = useOpenSubtitlesKey();
+  const service = useOnlineKey("openSubtitles");
   const setting = useOnlineSubtitlesSetting();
   const sendHash = setting.value?.sendMoviehash ?? null;
 

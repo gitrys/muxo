@@ -1,4 +1,4 @@
-import { useSubSourceKey } from "@/hooks/use-subsource-key";
+import { useOnlineKey } from "@/hooks/use-online-key";
 import { SUBSOURCE_KEY } from "@/lib/navigation";
 import { ServiceKeySection } from "./service-key-section";
 import { SettingsSection } from "./settings-form";
@@ -8,7 +8,7 @@ import { SettingsSection } from "./settings-form";
  * it is kept) and Remove. What Muxo sends to SubSource is said on the page.
  */
 export function SubSourceSettings() {
-  const subsource = useSubSourceKey();
+  const subsource = useOnlineKey("subSource");
 
   return (
     <div className="flex flex-col gap-6">

@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, type OpenSubtitlesQuota_Serialize } from "@/bindings";
 import { messageOf, unwrap } from "@/lib/backend";
-import { useOpenSubtitlesKey } from "./use-opensubtitles-key";
-import { useSubdlKey } from "./use-subdl-key";
-import { useJimakuKey } from "./use-jimaku-key";
-import { useSubSourceKey } from "./use-subsource-key";
+import { useOnlineKey } from "./use-online-key";
 
 /**
  * The state of the activity center (D193) besides what the window already has: whether it is
@@ -16,10 +13,10 @@ export function useActivityCenter() {
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [quota, setQuota] = useState<OpenSubtitlesQuota_Serialize | null>(null);
-  const subdl = useSubdlKey(open);
-  const opensubtitles = useOpenSubtitlesKey(open);
-  const subsource = useSubSourceKey(open);
-  const jimaku = useJimakuKey(open);
+  const subdl = useOnlineKey("subdl", open);
+  const opensubtitles = useOnlineKey("openSubtitles", open);
+  const subsource = useOnlineKey("subSource", open);
+  const jimaku = useOnlineKey("jimaku", open);
 
   // Read at start, so the quota warning can count, and again whenever the center opens.
   useEffect(() => {

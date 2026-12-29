@@ -11,7 +11,6 @@ import {
 import { CircleAlert, CircleCheck, Info, KeyRound, Loader2, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import {
   commands,
-  type KeyState,
   type LibraryFile_Serialize,
   type OnlineSource,
   type OpenSubtitlesQuota_Serialize as OpenSubtitlesQuota,
@@ -38,11 +37,7 @@ import { ContextMenuEntries } from "@/components/ui/menu-entries";
 import { FilterChip, Pill, ToggleChip } from "@/components/ui/chip";
 import { useCollapsedGroups } from "@/hooks/use-collapsed-groups";
 import { useSubdlDownloads, type PackOutcome } from "@/hooks/use-subdl-downloads";
-import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
-import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
-import { useSubdlKey } from "@/hooks/use-subdl-key";
-import { useJimakuKey } from "@/hooks/use-jimaku-key";
-import { useSubSourceKey } from "@/hooks/use-subsource-key";
+import { useOnlineServices } from "@/hooks/use-online-services";
 import { messageOf, refusalOf, unwrap } from "@/lib/backend";
 import { languageLabel } from "@/lib/language-dialog";
 import {
@@ -196,9 +191,6 @@ const FILTERS: { id: ResultFilter; label: string }[] = [
   { id: "nohi", label: "Without HI" },
 ];
 
-/** The services searched before the setting was read, and when it holds none. */
-const DEFAULT_SOURCES: readonly OnlineSource[] = ["subdl"];
-
 /** What a service's key hint says, with where its free key comes from. */
 const KEY_HINTS: Record<OnlineSource, string> = {
   subdl: "Add your free key from subdl.com to search for subtitles.",
@@ -245,43 +237,22 @@ export function OnlineSubtitlesTab({
   /** After a link was followed to this tab: where "Back to …" leads (D80). */
   back: BackTarget | null;
 }) {
-  // The services searched, ticked in the tab and kept across starts (D187, D199).
-  const online = useOnlineSubtitlesSetting();
-  const stored = online.value?.sources;
-  // In `useMemo`: a fresh array read after other hooks stops the React Compiler (D196).
-  const sources = useMemo(() => (stored === undefined || stored.length === 0 ? DEFAULT_SOURCES : stored), [stored]);
+  const {
+    setting: online,
+    sources,
+    keyStates,
+    keyed,
+    keyedNow,
+    hasKeyOf,
+    missingKey,
+    canSearch,
+    hasKey,
+    account,
+    setAccount,
+    openSubtitlesQuota,
+    refreshAccount,
+  } = useOnlineServices(active);
   const service = namesOf(sources);
-  const subdlKey = useSubdlKey(active);
-  const openSubtitlesKey = useOpenSubtitlesKey(active);
-  const subSourceKey = useSubSourceKey(active);
-  const jimakuKey = useJimakuKey(active);
-  const keyStates: Record<OnlineSource, KeyState | null> = {
-    subdl: subdlKey.status?.state ?? null,
-    openSubtitles: openSubtitlesKey.status?.state ?? null,
-    subSource: subSourceKey.status?.state ?? null,
-    jimaku: jimakuKey.status?.state ?? null,
-  };
-  /** Whether a service has a key; while its status is read, a search is tried (the backend says so). */
-  const keyed = (of: OnlineSource) => keyStates[of] !== "none";
-  const hasKeyOf = (of: OnlineSource) => keyStates[of] !== null && keyStates[of] !== "none";
-  /** The first service searched that lacks its key, for the hint with the way to its settings. */
-  // Written out, not with `Array.find`: that made the React Compiler drop the tab's callbacks (D190).
-  const searched = sources;
-  /** Whether the search counts on SubDL's or OpenSubtitles' quota (D190). */
-  const searchesSubdl = searched.includes("subdl");
-  const searchesOpenSubtitles = searched.includes("openSubtitles");
-  const missingKey: OnlineSource | null =
-    searched.includes("subdl") && keyStates.subdl === "none"
-      ? "subdl"
-      : searched.includes("openSubtitles") && keyStates.openSubtitles === "none"
-        ? "openSubtitles"
-        : searched.includes("subSource") && keyStates.subSource === "none"
-          ? "subSource"
-          : searched.includes("jimaku") && keyStates.jimaku === "none"
-            ? "jimaku"
-            : null;
-  const hasKey = searched.some(hasKeyOf);
-  const hasSubdlKey = hasKeyOf("subdl");
   const [subdlFiles, setSubdlFiles] = useState<SubdlFile[]>([]);
   /** False until the list was read once (or could not be): until then it says "Loading". */
   const [filesRead, setFilesRead] = useState(false);
@@ -315,60 +286,6 @@ export function OnlineSubtitlesTab({
   const [searchId, setSearchId] = useState(0);
   /** The last "Search subtitles online" taken. */
   const handled = useRef<number | null>(null);
-  // While the status is read, a search is tried: without a key the backend says so.
-  const canSearch = searched.some(keyed);
-  /** Which services have a key now, for `run` (it keeps no state). */
-  const keyedNow = useRef<(of: OnlineSource) => boolean>(() => true);
-  useEffect(() => {
-    keyedNow.current = keyed;
-  });
-  /** The account's daily quotas (D72); `null` until read or when SubDL does not give them. */
-  const [account, setAccount] = useState<SubdlAccount | null>(null);
-
-  /** OpenSubtitles' downloads left (D187); `null` until it said. */
-  const [openSubtitlesQuota, setOpenSubtitlesQuota] = useState<OpenSubtitlesQuota | null>(null);
-  /** Whether the downloads left were asked for once, and why that failed (D189). */
-  const [openSubtitlesQuotaRead, setOpenSubtitlesQuotaRead] = useState(false);
-  const [openSubtitlesQuotaError, setOpenSubtitlesQuotaError] = useState<string | null>(null);
-  const hasOpenSubtitlesKey = hasKeyOf("openSubtitles");
-  const refreshSubdlAccount = useCallback(() => {
-    unwrap(() => commands.subdlAccount(), "The SubDL quota could not be read")
-      .then(setAccount)
-      .catch(() => setAccount(null));
-  }, []);
-  const refreshOpenSubtitlesQuota = useCallback(() => {
-    unwrap(() => commands.opensubtitlesAccount(), "The OpenSubtitles downloads could not be read")
-      .then((quota) => {
-        setOpenSubtitlesQuota(quota);
-        setOpenSubtitlesQuotaError(null);
-      })
-      .catch((e: unknown) => {
-        setOpenSubtitlesQuota(null);
-        setOpenSubtitlesQuotaError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => setOpenSubtitlesQuotaRead(true));
-  }, []);
-  /** After a download: the quotas of the services searched (D190); SubSource and Jimaku count none. */
-  const refreshAccount =
-    searchesSubdl && searchesOpenSubtitles
-      ? () => {
-          refreshSubdlAccount();
-          refreshOpenSubtitlesQuota();
-        }
-      : searchesOpenSubtitles
-        ? refreshOpenSubtitlesQuota
-        : searchesSubdl
-          ? refreshSubdlAccount
-          : () => {};
-
-  // Read when the tab is shown with a key; searches then count up here, downloads read it anew.
-  useEffect(() => {
-    if (active && hasSubdlKey) refreshSubdlAccount();
-  }, [active, hasSubdlKey, refreshSubdlAccount]);
-  useEffect(() => {
-    if (active && hasOpenSubtitlesKey) refreshOpenSubtitlesQuota();
-  }, [active, hasOpenSubtitlesKey, refreshOpenSubtitlesQuota]);
-
   const run = useCallback(async ({ sources, query, path, season }: LastSearch, refresh: boolean) => {
     const n = ++counter.current;
     setSearchId(n);
@@ -393,7 +310,7 @@ export function OnlineSubtitlesTab({
           : { phase: "done", result: results.length === 1 ? results[0] : mergeResults(results, query.languages), failed },
       );
     }
-  }, []);
+  }, [keyedNow, setAccount]);
 
   const pickFile = useCallback(
     (file: SubdlFile) => {
@@ -982,9 +899,9 @@ export function OnlineSubtitlesTab({
                 {selectedFile ? "From the rules for this file" : "From the rules for these episodes"}
               </span>
             )}
-            {account && searchesSubdl && <QuotaLine account={account} />}
-            {searchesOpenSubtitles && hasOpenSubtitlesKey && openSubtitlesQuotaRead && (
-              <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} error={openSubtitlesQuotaError} />
+            {account && sources.includes("subdl") && <QuotaLine account={account} />}
+            {sources.includes("openSubtitles") && hasKeyOf("openSubtitles") && openSubtitlesQuota.read && (
+              <OpenSubtitlesQuotaLine quota={openSubtitlesQuota.value} error={openSubtitlesQuota.error} />
             )}
           </div>
           {online.error && <ErrorLine message={online.error} />}
@@ -997,7 +914,7 @@ export function OnlineSubtitlesTab({
               <span className="font-semibold">{sourceName(missingKey)} needs an API key</span>
               <span className="text-muted-foreground">
                 {KEY_HINTS[missingKey]}
-                {searched.length > 1 && hasKey && " Until then only the others are searched."}
+                {sources.length > 1 && hasKey && " Until then only the others are searched."}
               </span>
             </span>
             <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => onOpenSettings(missingKey)}>
@@ -1145,7 +1062,7 @@ export function OnlineSubtitlesTab({
             sources.length > 1 || sources[0] === "subSource" || sources[0] === "jimaku"
               ? null
               : sources[0] === "openSubtitles"
-                ? openSubtitlesDownloads(openSubtitlesQuota)
+                ? openSubtitlesDownloads(openSubtitlesQuota.value)
                 : (account?.downloads ?? null)
           }
           onCancel={() => setBestFor(null)}

@@ -1,4 +1,4 @@
-import { useJimakuKey } from "@/hooks/use-jimaku-key";
+import { useOnlineKey } from "@/hooks/use-online-key";
 import { JIMAKU_KEY } from "@/lib/navigation";
 import { ServiceKeySection } from "./service-key-section";
 import { SettingsSection } from "./settings-form";
@@ -8,7 +8,7 @@ import { SettingsSection } from "./settings-form";
  * kept) and Remove. What Muxo sends to Jimaku is said on the page.
  */
 export function JimakuSettings() {
-  const jimaku = useJimakuKey();
+  const jimaku = useOnlineKey("jimaku");
 
   return (
     <div className="flex flex-col gap-6">

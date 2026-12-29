@@ -1,4 +1,4 @@
-import { useSubdlKey } from "@/hooks/use-subdl-key";
+import { useOnlineKey } from "@/hooks/use-online-key";
 import { SUBDL_KEY } from "@/lib/navigation";
 import { ServiceKeySection } from "./service-key-section";
 import { SettingsSection } from "./settings-form";
@@ -8,7 +8,7 @@ import { SettingsSection } from "./settings-form";
  * kept) and Remove. What Muxo sends to SubDL is said on the page.
  */
 export function SubdlSettings() {
-  const subdl = useSubdlKey();
+  const subdl = useOnlineKey("subdl");
 
   return (
     <div className="flex flex-col gap-6">
