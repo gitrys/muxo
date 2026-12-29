@@ -8,7 +8,6 @@ import {
   groupTitle,
   initiallyOpen,
   initiallyOpenSeasons,
-  readyIn,
 } from "./group-view";
 import { EMPTY_WORK_VIEW, workFrom } from "./work";
 
@@ -69,12 +68,6 @@ describe("group head and remux", () => {
 
   it("counts episodes, those to review and those done", () => {
     expect(groupCounts(FILES.slice(0, 2), work)).toEqual({ episodes: 2, review: 1, done: 1 });
-  });
-
-  it("takes only the group's ready files, in the backend's order", () => {
-    const group = findGroup(FILES, "season:show:9");
-    const ready = [FILES[3].path, FILES[0].path, FILES[2].path, FILES[1].path];
-    expect(group && readyIn(group, ready)).toEqual([FILES[0].path, FILES[1].path]);
   });
 
   it("opens the seasons of a series that hold an episode to review", () => {

@@ -1,6 +1,6 @@
 /**
  * A series or season shown on the right instead of one file (D126): which files it holds, what
- * its head counts, which of its files the remux button takes, and which episodes start open.
+ * its head counts, and which episodes start open.
  */
 import type { LibraryFile_Serialize } from "@/bindings";
 import { type SeasonGroup, type SeriesGroup, groupFiles, seasonLabel } from "@/lib/file-groups";
@@ -49,12 +49,6 @@ export function groupCounts(files: File[], work: Work): GroupCounts {
     review: files.filter((f) => f.facts.needsReview && work.of(f.path)?.state !== "done").length,
     done: files.filter((f) => work.of(f.path)?.state === "done").length,
   };
-}
-
-/** The group's files the backend calls ready to remux, in the backend's order. */
-export function readyIn(group: ShownGroup, ready: readonly string[]): string[] {
-  const paths = new Set(groupFilesOf(group).map((f) => f.path));
-  return ready.filter((path) => paths.has(path));
 }
 
 /**

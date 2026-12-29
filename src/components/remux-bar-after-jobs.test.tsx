@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { AfterJobs, PowerOffers } from "@/bindings";
 import type { FooterRow } from "@/lib/activity";
+import type { RemuxChoice } from "@/lib/remux-jobs";
 import { RemuxBar } from "./remux-status";
 
 const IDLE: FooterRow = { value: 0, tone: "idle", text: "", actions: [] };
@@ -14,7 +15,7 @@ const ALL_OFFERED: PowerOffers = {
 };
 const NO_HIBERNATION = "Hibernation is turned off on this PC (powercfg /h on turns it on).";
 
-const spies = { onAfterJobs: vi.fn(), onPowerMenu: vi.fn(), onPowerSettings: vi.fn() };
+const spies = { onRemux: vi.fn(), onAfterJobs: vi.fn(), onPowerMenu: vi.fn(), onPowerSettings: vi.fn() };
 
 /**
  * The bottom bar of Main with the menu "Then: …" (D134 addendum), keeping the choice like the
@@ -24,22 +25,25 @@ function Bar({
   start = "nothing",
   offers = ALL_OFFERED,
   onMenu,
+  remuxOf = { paths: ["/a.mkv"], review: 0, left: { done: 0, busy: 0, notAnalysed: 0 } },
 }: {
   start?: AfterJobs;
   offers?: PowerOffers | null;
   /** The menu opens; the system is asked again. */
   onMenu?: () => void;
+  /** What the remux button takes (D221). */
+  remuxOf?: RemuxChoice;
 }) {
   const [afterJobs, setAfterJobs] = useState<AfterJobs>(start);
   return (
     <RemuxBar
       remux={{
         outputDir: "D:\\Out",
-        count: 1,
+        choice: remuxOf,
         scope: "ready",
         onChooseOutputDir: vi.fn(),
         onOpenOutputDir: vi.fn(),
-        onRemux: vi.fn(),
+        onRemux: spies.onRemux,
       }}
       footer={{ job: IDLE, batch: IDLE, more: [] }}
       afterJobs={afterJobs}
@@ -183,5 +187,25 @@ describe("actions the system does not offer (D134 addendum 2)", () => {
     expect(spies.onPowerMenu).toHaveBeenCalledTimes(1);
     expect(choice("Hibernate").getAttribute("aria-disabled")).toBeNull();
     expect(within(choice("Hibernate")).queryByText(NO_HIBERNATION)).toBeNull();
+  });
+});
+
+describe("the remux button (D221)", () => {
+  it("says how many files need review and starts the remux", async () => {
+    const { user } = renderBar({
+      remuxOf: { paths: ["/a.mkv", "/b.mkv"], review: 1, left: { done: 0, busy: 0, notAnalysed: 0 } },
+    });
+    await user.click(screen.getByRole("button", { name: "Remux 2 (1 to review)" }));
+    expect(spies.onRemux).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing without a file and says why", async () => {
+    const { user } = renderBar({ remuxOf: { paths: [], review: 0, left: { done: 5, busy: 0, notAnalysed: 0 } } });
+    const button = screen.getByRole("button", { name: /^Nothing to remux: not possible/ });
+    expect(button.getAttribute("title")).toBe(
+      "Left out: 5 done. To write a done file again, right-click it and choose Remux.",
+    );
+    await user.click(button);
+    expect(spies.onRemux).not.toHaveBeenCalled();
   });
 });

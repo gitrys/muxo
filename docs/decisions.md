@@ -3654,3 +3654,16 @@ Fund der Tiefenanalyse vom 2026-12-29: `drift::timestamp_ms` las nur genau `HH:M
 - Die HI-Entfernung übernimmt Zeiten weiter unverändert als Text.
 - **Offen:** Blöcke, die nur eine Zeile mit Leerzeichen trennt, liest `srt::parse` weiter als einen.
 - **Tests:** `drift.rs`, `retime.rs`.
+
+## D221 – Der Remux-Knopf nimmt nur bereite Dateien und nennt die zu prüfenden
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: „Remux all 11 ready“ stand neben dem Filter „Ready 1“, weil nur der Filter Dateien mit Prüfbedarf weglässt. Und nach dem Remux von fünf ausgewählten Dateien bot der Knopf wieder „Remux 5 selected“ an; ein Klick schrieb alle fünf noch einmal.
+
+- **Eine Regel** (`remuxChoice`, `src/lib/remux-jobs.ts`) für Auswahl, Staffel, Serie und alle: Der Knopf nimmt, was das Backend bereit nennt (D83). Erledigte, gerade geschriebene und nicht analysierte Dateien bleiben draußen; der Tooltip zählt sie.
+- **Text:** mit Dateien im Prüfbedarf „Remux all 11 (10 to review)“, sonst wie bisher „Remux all 11 ready“. „Ready“ steht nie neben einer Zahl, die Prüfbedarf enthält.
+- **Zweiter Remux** bleibt möglich, aber nur bewusst: „Remux again“ an der Datei oder „Remux“ im Rechtsklick-Menü.
+- Ohne Datei ist der Knopf gesperrt mit Grund (Style-Guide §7) statt `disabled`.
+- Die Auswahl selbst bleibt nach dem Remux bestehen, damit weitere Aktionen auf dieselben Dateien möglich sind.
+- **Tests:** `remux-jobs.test.ts`, `remux-bar-after-jobs.test.tsx`.

@@ -36,8 +36,8 @@ import { useJobs } from "@/hooks/use-jobs";
 import { useLastWrite } from "@/hooks/use-last-write";
 import { GroupView } from "@/components/group-view";
 import { sevenZipUsable } from "@/lib/subdl";
-import { findGroup, groupFilesOf, groupTitle, readyIn } from "@/lib/group-view";
-import type { RemuxScope } from "@/lib/remux-jobs";
+import { findGroup, groupFilesOf, groupTitle } from "@/lib/group-view";
+import { remuxChoice, type RemuxScope } from "@/lib/remux-jobs";
 import { useLibrary } from "@/hooks/use-library";
 import { useHistoryKeys } from "@/hooks/use-history-keys";
 import { useSubtitleSynced } from "@/hooks/use-subtitle-synced";
@@ -260,11 +260,15 @@ export default function App() {
   const entryStatuses = useMemo(() => sidebarStatus(library.addedSubtitles, work, files), [library.addedSubtitles, work, files]);
   const isLocked = (file: LibraryFile_Serialize) => work.locked(file.path);
   const shownGroup = view === "files" && selectedGroup !== null ? findGroup(files, selectedGroup) : null;
-  // What the remux button takes: the selected files, else the shown series or season (D126), else
-  // every file the backend calls ready.
+  // What the remux button takes: of the selected files, else of the shown series or season (D126),
+  // else of all files the ones the backend calls ready (D221).
   const remuxSelected = selection.ids.size > 1;
-  const groupReady = remuxSelected || shownGroup === null ? null : readyIn(shownGroup, work.view.ready);
-  const remuxCount = remuxSelected ? selection.ids.size : (groupReady?.length ?? work.view.ready.length);
+  const remuxFiles = remuxSelected
+    ? files.filter((f) => selection.ids.has(f.path))
+    : shownGroup !== null
+      ? groupFilesOf(shownGroup)
+      : files;
+  const remuxOf = remuxChoice(remuxFiles, work);
   const remuxScope: RemuxScope = remuxSelected
     ? "selected"
     : shownGroup !== null
@@ -1091,11 +1095,11 @@ export default function App() {
             tab === "main"
               ? {
                   outputDir: remux.outputDir,
-                  count: remuxCount,
+                  choice: remuxOf,
                   scope: remuxScope,
                   onChooseOutputDir: () => void remux.chooseOutputDir(selected?.path ?? null),
                   onOpenOutputDir: () => void remux.openOutputDir(),
-                  onRemux: () => void remux.remux(remuxSelected ? [...selection.ids] : groupReady),
+                  onRemux: () => void remux.remux(remuxSelected || shownGroup !== null ? remuxOf.paths : null),
                 }
               : null
           }

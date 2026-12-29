@@ -38,7 +38,7 @@ import {
   serverName,
   serverNote,
 } from "@/lib/power";
-import { QUICK_EDIT_BLOCKER_TEXT, type RemuxScope, remuxButtonText } from "@/lib/remux-jobs";
+import { QUICK_EDIT_BLOCKER_TEXT, type RemuxChoice, type RemuxScope, remuxButtonText, remuxButtonTitle } from "@/lib/remux-jobs";
 import { keepOnLabel } from "@/lib/servers";
 import { blockedProps } from "@/lib/blocked";
 import { cn } from "@/lib/utils";
@@ -231,9 +231,9 @@ function FooterRowView({
 /** The part of the bottom bar only Main has: the output folder and the remux button. */
 export type RemuxPart = {
   outputDir: string | null;
-  /** Files the button remuxes: the selected ones, the shown series or season (D126), or all ready
-   * ones. The files to review first show in the quick filter "Review" of the file list (D41). */
-  count: number;
+  /** The files the button remuxes and what it leaves out ([`remuxChoice`], D221): of the selected
+   * ones, the shown series or season (D126), or all. */
+  choice: RemuxChoice;
   /** What it takes, for its words ([`remuxButtonText`]). */
   scope: RemuxScope;
   onChooseOutputDir: () => void;
@@ -310,7 +310,8 @@ export function RemuxBar({
         <>
           <span aria-hidden className="h-7 w-px shrink-0 bg-border" />
           <span className="flex min-w-0 shrink items-center gap-1.5">
-            <span className="shrink-0">Output folder:</span>
+            {/* Below 1280 px its room goes to the longer words of the remux button (D221). */}
+            <span className="shrink-0 max-xl:sr-only">Output folder:</span>
             {remux.outputDir === null ? (
               <span className="italic">not chosen</span>
             ) : (
@@ -346,12 +347,24 @@ export function RemuxBar({
         onSettings={onPowerSettings}
       />
       {remux !== null && (
-        <Button size="sm" className="shrink-0" disabled={remux.count === 0} onClick={remux.onRemux}>
-          <Shuffle aria-hidden />
-          {remuxButtonText(remux.count, remux.scope)}
-        </Button>
+        <RemuxButton remux={remux} />
       )}
     </footer>
+  );
+}
+
+/** The remux button: without a file to take it looks off, and its tooltip says why (style guide §7). */
+function RemuxButton({ remux }: { remux: RemuxPart }) {
+  const { choice, scope, onRemux } = remux;
+  const count = choice.paths.length;
+  const text = remuxButtonText(count, scope, choice.review);
+  const title = remuxButtonTitle(choice);
+  const { className, ...blocked } = blockedProps(count === 0 ? (title ?? text) : null, text, title, "default");
+  return (
+    <Button size="sm" {...blocked} className={cn("shrink-0", className)} onClick={() => count > 0 && onRemux()}>
+      <Shuffle aria-hidden />
+      {text}
+    </Button>
   );
 }
 
