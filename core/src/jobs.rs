@@ -520,7 +520,8 @@ impl JobManager {
         Ok(queued + running)
     }
 
-    /// Queues a failed, cancelled or interrupted job again.
+    /// Queues a failed, cancelled or interrupted job again. For the user's "Retry" use
+    /// [`crate::retry::retry`], which also refuses what a new job would be refused for.
     pub fn retry(&self, id: u32) -> Result<(), AppError> {
         let changed = self.inner.db.write(|t| {
             t.execute(
@@ -581,6 +582,32 @@ impl JobManager {
                     && matches!(job.state, JobState::Queued | JobState::Running)
             })
             .map(|job| job.id))
+    }
+
+    /// The stored parameters of job `id`; `None` when there is no such job.
+    pub fn params(&self, id: u32) -> Result<Option<serde_json::Value>, AppError> {
+        let stored: Option<String> = self.inner.db.read(|c| {
+            c.query_row("SELECT params FROM jobs WHERE id = ?1", [id], |r| r.get(0))
+                .optional()
+        })?;
+        stored.as_deref().map(parse_params).transpose()
+    }
+
+    /// Another queued or running job that does the same as job `id`: the same kind, subject, track
+    /// and parameters.
+    pub fn find_same_active(&self, id: u32) -> Result<Option<u32>, AppError> {
+        self.inner.db.read(|c| {
+            c.query_row(
+                "SELECT same.id FROM jobs AS same JOIN jobs AS job ON job.id = ?1
+                 WHERE same.id != job.id AND same.kind = job.kind AND same.params = job.params
+                   AND same.subject IS job.subject AND same.track IS job.track
+                   AND same.state IN (?2, ?3)
+                 ORDER BY same.id LIMIT 1",
+                params![id, JobState::Queued.as_str(), JobState::Running.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+        })
     }
 
     /// Stops the workers after their running jobs (if any) have ended, and waits for them.
@@ -797,9 +824,9 @@ impl Inner {
     }
 
     /// Switches the job worker `index` may run next to running and registers it there: the
-    /// oldest queued job of its lane, unless an older job of the same file waits or runs in the
-    /// other lane (the order of a file's jobs stays as it was added), or an exclusive job comes
-    /// first. An exclusive job starts only while nothing runs and nothing older waits, and what
+    /// oldest queued job of its lane, unless an older job of the same file waits or any job of it
+    /// runs in the other lane (the order of a file's jobs stays as it was added; a retried job keeps
+    /// its old number, so a younger one may run already, D230), or an exclusive job comes first. An exclusive job starts only while nothing runs and nothing older waits, and what
     /// was added after it waits for it. The worker lock is held, so the two never claim at once.
     fn claim_next(&self, index: usize) -> Result<Option<Claimed>, AppError> {
         let mut worker = self.lock_worker();
@@ -845,9 +872,11 @@ impl Inner {
                     continue;
                 }
                 let file_waits = subject.as_ref().is_some_and(|subject| {
-                    active[..position]
-                        .iter()
-                        .any(|job| job.2.as_ref() == Some(subject) && self.lane_of(&job.1) != lane)
+                    active.iter().enumerate().any(|(other, job)| {
+                        job.2.as_ref() == Some(subject)
+                            && self.lane_of(&job.1) != lane
+                            && (other < position || job.3 != queued)
+                    })
                 });
                 if file_waits {
                     continue;

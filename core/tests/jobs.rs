@@ -14,7 +14,7 @@ use muxo_core::AppError;
 use muxo_core::db::{self, Db};
 use muxo_core::jobs::{JobContext, JobKind, JobManager, JobOutcome, JobState, JobsSnapshot, Lane};
 use muxo_core::platform;
-use muxo_core::{subtitle_process, sync};
+use muxo_core::{extract, quick_edit, remux, retry, subtitle_process, sync, tool_install};
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -1115,6 +1115,159 @@ fn jobs_of_one_file_keep_their_order_across_the_lanes() {
     lanes.other_open.store(true, Ordering::Relaxed);
     lanes.wait_until(edit_a, JobState::Succeeded);
     lanes.jobs.manager.shutdown();
+}
+
+/// D230: a retried job keeps its number, so the job in its way may be a younger one.
+#[test]
+fn a_retried_job_waits_for_a_younger_one_of_its_file() {
+    let mut dir = None;
+    let lanes = start_lanes("lanes-retry", &mut dir);
+    let sync = lanes.add("other-held", Some("a.mkv"));
+    lanes.wait_until(sync, JobState::Running);
+    lanes.jobs.manager.cancel(sync).unwrap();
+    lanes.wait_until(sync, JobState::Cancelled);
+    let remux = lanes.add("write-held", Some("a.mkv"));
+    lanes.wait_until(remux, JobState::Running);
+    lanes.jobs.manager.retry(sync).unwrap();
+    std::thread::sleep(SETTLE);
+    assert_eq!(lanes.state(sync), JobState::Queued);
+    // Neither blocks the other: a third job of the file waits for both, and all of them end.
+    let after = lanes.add("write", Some("a.mkv"));
+    lanes.write_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(remux, JobState::Succeeded);
+    lanes.wait_until(sync, JobState::Running);
+    std::thread::sleep(SETTLE);
+    assert_eq!(lanes.state(after), JobState::Queued);
+    lanes.other_open.store(true, Ordering::Relaxed);
+    lanes.wait_until(sync, JobState::Succeeded);
+    lanes.wait_until(after, JobState::Succeeded);
+    lanes.jobs.manager.shutdown();
+}
+
+/// D230: "Retry" is refused for what a new job would be refused for.
+#[test]
+fn a_retry_is_refused_like_a_new_job() {
+    let dir = TempDir::new("retry-refused");
+    let kinds = [
+        remux::JOB_KIND,
+        quick_edit::JOB_KIND,
+        sync::JOB_KIND,
+        subtitle_process::JOB_KIND,
+        extract::JOB_KIND,
+        tool_install::JOB_KIND,
+        "analysis-like",
+    ];
+    let jobs = start_with(
+        Arc::new(Db::open_in(&dir.0).unwrap()),
+        kinds
+            .iter()
+            .map(|kind| Arc::new(WaitAs(kind)) as Arc<dyn JobKind>)
+            .collect(),
+    );
+    let manager = &jobs.manager;
+    let add = |kind: &str, subject: Option<&str>, track: Option<u32>, params: &Value| {
+        manager
+            .enqueue_for_track(kind, kind, subject, track, params)
+            .unwrap()
+    };
+    let end = |id: u32| {
+        manager.cancel(id).unwrap();
+        wait_for(&jobs.snapshots, |s| {
+            state_of(s, id) == Some(JobState::Cancelled)
+        });
+    };
+    let extraction = |mode: &str| {
+        json!({"path": "/a.mkv", "trackId": 3, "mode": mode, "target": null,
+               "rules": muxo_core::subtitles::hi::HiRules::default()})
+    };
+    let a = Some("/a.mkv");
+    // (the old job, the one in its way, whether "Retry" is refused)
+    let cases = [
+        ((remux::JOB_KIND, a, None), (remux::JOB_KIND, a, None), true),
+        (
+            (remux::JOB_KIND, a, None),
+            (quick_edit::JOB_KIND, a, None),
+            true,
+        ),
+        (
+            (remux::JOB_KIND, a, None),
+            (remux::JOB_KIND, Some("/b.mkv"), None),
+            false,
+        ),
+        // It waits for the sync instead, as a new remux does.
+        (
+            (remux::JOB_KIND, a, None),
+            (sync::JOB_KIND, a, Some(5)),
+            false,
+        ),
+        (
+            (sync::JOB_KIND, a, Some(5)),
+            (remux::JOB_KIND, a, None),
+            true,
+        ),
+        (
+            (subtitle_process::JOB_KIND, a, Some(5)),
+            (sync::JOB_KIND, a, Some(5)),
+            true,
+        ),
+        (
+            (sync::JOB_KIND, a, Some(5)),
+            (sync::JOB_KIND, a, Some(6)),
+            false,
+        ),
+        (
+            (tool_install::JOB_KIND, Some("mpv"), None),
+            (tool_install::JOB_KIND, Some("mpv"), None),
+            true,
+        ),
+        (
+            ("analysis-like", None, None),
+            ("analysis-like", None, None),
+            true,
+        ),
+    ];
+    for ((kind, subject, track), (other, other_subject, other_track), refused) in cases {
+        let old = add(kind, subject, track, &json!({}));
+        end(old);
+        // Other parameters where only the file or tool counts.
+        let params = if subject.is_none() {
+            json!({})
+        } else {
+            json!({"n": 1})
+        };
+        let other = add(other, other_subject, other_track, &params);
+        let answer = retry::retry(manager, old);
+        assert_eq!(
+            matches!(answer, Err(AppError::InvalidState(_))),
+            refused,
+            "{kind} {subject:?} {track:?} beside {other_subject:?} {other_track:?}: {answer:?}"
+        );
+        if !refused {
+            end(old);
+        }
+        end(other);
+    }
+
+    // An export only reads the file and waits; adding its result as a track is refused.
+    for (mode, refused) in [("srt", false), ("addNoHi", true)] {
+        let old = add(extract::JOB_KIND, a, None, &extraction(mode));
+        end(old);
+        let remuxing = add(remux::JOB_KIND, a, None, &json!({}));
+        assert_eq!(retry::retry(manager, old).is_err(), refused, "{mode}");
+        if !refused {
+            end(old);
+        }
+        end(remuxing);
+    }
+
+    // Nothing in its way: queued again; running already, or unknown: refused by its state.
+    let old = add(remux::JOB_KIND, a, None, &json!({}));
+    end(old);
+    retry::retry(manager, old).unwrap();
+    assert!(retry::retry(manager, old).is_err());
+    assert!(retry::retry(manager, 9_999).is_err());
+    end(old);
+    jobs.manager.shutdown();
 }
 
 #[test]

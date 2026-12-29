@@ -38,6 +38,7 @@ pub mod quick_edit;
 pub mod reach;
 pub mod remux;
 pub mod retime;
+pub mod retry;
 pub mod rules;
 pub mod scan;
 pub mod secrets;

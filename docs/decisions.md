@@ -2062,6 +2062,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Abbrechen, Beenden, Wecken:** Abbrechen sucht den Job in beiden Plätzen, „Cancel kind“ bricht jeden laufenden Job der Art ab. Das Beenden wartet auf beide Worker. Nach jedem Job-Ende werden beide geweckt, weil der andere jetzt weitermachen darf.
 - **Nicht gewählt:** Mehr als zwei Worker oder parallele Remuxe (eine Platte, ein Netz; D16-Begründung gilt weiter). Eine Priorität „Analyse vor Remux“ in einem Worker: Die Analyse hätte trotzdem auf die laufende Datei gewartet.
 - **Folgen:** Extrahieren oder Synchronisieren auf derselben Platte macht einen laufenden Remux langsamer, nicht falsch. Laufen zwei Jobs, wartet das Beenden der App auf beide. In der Fußleiste steht die Analyse neben einem Remux als „+1“ (D125). Tests: `core/tests/jobs.rs` (andere Spur läuft neben einem Remux, Remuxe nacheinander, gleiche Datei in Reihenfolge, exklusiver Job wartet auf beide Spuren und hält Neueres auf, Abbrechen in beiden Spuren, Beenden mit zwei Jobs); der Kerntest schlägt mit einem Worker fehl.
+- **Nachtrag (2026-12-29, D230):** Ein Job wartet auch auf einen jüngeren derselben Datei, der in der anderen Spur schon läuft (nach „Retry“).
 
 ## D133 – PC wach halten, solange Jobs laufen (Wunsch des Nutzers)
 
@@ -3762,3 +3763,14 @@ Fund der Tiefenanalyse vom 2026-12-29: Startete Muxo ohne das NAS, verwarf es di
 - **Rückkehr, während Muxo läuft** („Re-analyse“, erneutes Hinzufügen): Die Datei wird neu analysiert, „Done“ bleibt bei gleicher Größe und Änderungszeit (`Library.gone`), auch wenn dazwischen eine Analyse an einem fehlenden Tool scheitert.
 - **Unverändert:** Eine geänderte Datei verliert „Done“, ebenso „Re-analyse“ bei einer Datei, die nie fehlte. Muxo merkt weiterhin nicht von selbst, dass das NAS wieder da ist.
 - **Tests:** `core/tests/library.rs` (`done_survives_a_start_without_the_file`, `done_goes_when_the_file_comes_back_changed`, `a_deleted_file_is_missing_until_it_comes_back`).
+
+## D230 – „Retry“ hält die Sperren eines neuen Jobs ein
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Ein wiederholter Job behält seine Nummer. Ein Sync, der neben einem später gestarteten Remux derselben Datei wiederholt wurde, lief deshalb gleichzeitig, und ein wiederholter Remux schrieb den Film ein zweites Mal, obwohl schon ein neuer wartete.
+
+- **Reihenfolge** (`claim_next`, D132): Ein Job wartet auf ältere Jobs seiner Datei und auf jeden, der in der anderen Spur schon läuft.
+- **Ablehnen** (`core/src/retry.rs`): „Retry“ prüft dasselbe wie der Auftrag, der den Job anlegt: Remux, Quick-Edit und Audio-Merge schließen sich aus; Sync, HI-Entfernung und „Add as track without HI“ gehen nicht während eines solchen Jobs; je Untertitel läuft nur ein Sync oder eine Verarbeitung, je Tool eine Installation. Wartet oder läuft genau derselbe Job schon, wird ebenfalls abgelehnt.
+- **Unverändert:** Ein wiederholter Remux wartet auf einen laufenden Sync, wie ein neuer. Exportieren und Analysieren warten, statt abgelehnt zu werden.
+- **Tests:** `core/tests/jobs.rs` (`a_retried_job_waits_for_a_younger_one_of_its_file`, `a_retry_is_refused_like_a_new_job`).

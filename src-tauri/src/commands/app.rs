@@ -458,11 +458,12 @@ pub(crate) fn cancel_job(jobs: State<'_, Jobs>, id: u32) -> Result<(), AppError>
     jobs.manager()?.cancel(id)
 }
 
-/// Queues a failed, cancelled or interrupted job again.
+/// Queues a failed, cancelled or interrupted job again; refused for what a new job of its kind would
+/// be refused for (D230).
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn retry_job(jobs: State<'_, Jobs>, id: u32) -> Result<(), AppError> {
-    jobs.manager()?.retry(id)
+    muxo_core::retry::retry(jobs.manager()?, id)
 }
 
 /// Queues the download and installation of a tool package (Windows only, D15). Returns the job id;
