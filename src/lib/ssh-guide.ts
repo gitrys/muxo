@@ -63,8 +63,12 @@ export function serverSteps(server: GuideServer): GuideStep[] {
   ];
 }
 
-/** Removes Muxo's key for this server from authorized_keys again (run on the server). */
+/**
+ * Removes Muxo's key for this server from authorized_keys again (run on the server). Only a line
+ * that starts as Muxo writes it (`ssh::authorized_line`): an earlier version could hang the key on
+ * the user's own, and that line must stay (D228).
+ */
 export function removeKeyCommand(id: number): string {
   // The key's name comes from the backend (`ssh::key_comment`, D86).
-  return `sed -i '/ ${SSH_KEY_COMMENT_PREFIX}${id}$/d' ~/.ssh/authorized_keys`;
+  return `sed -i '/^restrict,command=.* ${SSH_KEY_COMMENT_PREFIX}${id}$/d' ~/.ssh/authorized_keys`;
 }

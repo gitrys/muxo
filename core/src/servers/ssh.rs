@@ -620,13 +620,15 @@ async fn exec(
     Ok((status, String::from_utf8_lossy(&errors).trim().to_owned()))
 }
 
-/// The shell command that adds `line` to authorized_keys unless it is there already. POSIX sh;
-/// the line holds no single quote (a key, `restrict` and a fixed command).
+/// The shell command that adds `line` to authorized_keys unless it is there already. A last line
+/// without a line break gets one first, or Muxo's key would hang on the user's (D228). POSIX sh; the
+/// line holds no single quote (a key, `restrict` and a fixed command).
 fn install_command(line: &str) -> String {
     format!(
         "umask 077 && mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
-         {{ grep -qxF '{line}' ~/.ssh/authorized_keys || \
-         printf '%s\\n' '{line}' >> ~/.ssh/authorized_keys; }}"
+         {{ grep -qxF '{line}' ~/.ssh/authorized_keys || {{ \
+         [ -z \"$(tail -c 1 ~/.ssh/authorized_keys)\" ] || echo >> ~/.ssh/authorized_keys; \
+         printf '%s\\n' '{line}' >> ~/.ssh/authorized_keys; }}; }}"
     )
 }
 
@@ -690,5 +692,46 @@ mod tests {
         assert!(command.contains(&format!("grep -qxF '{line}'")));
         assert!(command.contains(&format!("printf '%s\\n' '{line}' >>")));
         assert!(!line.contains('\''));
+    }
+
+    /// D228: run in a real shell, twice each: Muxo's line stands alone, the user's key stays whole.
+    #[cfg(unix)]
+    #[test]
+    fn the_install_command_never_hangs_its_line_on_another_key() {
+        let line = "restrict,command=\"systemctl suspend\" ssh-ed25519 AAAA muxo-server-1";
+        let key = "ssh-ed25519 BBBB";
+        let cases = [
+            ("no-file", None, format!("{line}\n")),
+            ("empty", Some(String::new()), format!("{line}\n")),
+            (
+                "break",
+                Some(format!("{key}\n")),
+                format!("{key}\n{line}\n"),
+            ),
+            ("no-break", Some(key.to_owned()), format!("{key}\n{line}\n")),
+        ];
+        for (name, before, after) in cases {
+            let home = std::env::temp_dir().join(format!(
+                "muxo-test-ssh-install-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(".ssh")).unwrap();
+            let keys = home.join(".ssh").join("authorized_keys");
+            if let Some(before) = before {
+                std::fs::write(&keys, before).unwrap();
+            }
+            for run in 1..=2 {
+                let status = std::process::Command::new("sh")
+                    .args(["-c", &install_command(line)])
+                    .env("HOME", &home)
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "{name}, run {run}");
+                let written = std::fs::read_to_string(&keys).unwrap();
+                assert_eq!(written, after, "{name}, run {run}");
+            }
+            std::fs::remove_dir_all(&home).unwrap();
+        }
     }
 }

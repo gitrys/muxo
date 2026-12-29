@@ -8,13 +8,17 @@ describe("serverSteps", () => {
     const rule = steps[0].command ?? "";
     expect(rule).toContain('subject.user == "media"');
     expect(rule).toContain("org.freedesktop.login1.suspend-multiple-sessions");
-    expect(rule.startsWith("sudo tee /etc/polkit-1/rules.d/50-muxo-suspend.rules")).toBe(true);
+    expect(
+      rule.startsWith("sudo tee /etc/polkit-1/rules.d/50-muxo-suspend.rules"),
+    ).toBe(true);
     expect(steps[1].command).toBe("systemctl suspend");
   });
 
   it("gives the sudoers rule and the sudo command for sudo", () => {
     const steps = serverSteps({ sshUser: "media", suspendVia: "sudo" });
-    expect(steps[0].command).toContain("media ALL=(root) NOPASSWD: /usr/bin/systemctl suspend");
+    expect(steps[0].command).toContain(
+      "media ALL=(root) NOPASSWD: /usr/bin/systemctl suspend",
+    );
     expect(steps[0].command).toContain("visudo -cf /etc/sudoers.d/muxo");
     expect(steps[1].command).toBe("sudo -n systemctl suspend");
   });
@@ -28,6 +32,16 @@ describe("serverSteps", () => {
 
 describe("removeKeyCommand", () => {
   it("removes only the line of this server's key", () => {
-    expect(removeKeyCommand(7)).toBe("sed -i '/ muxo-server-7$/d' ~/.ssh/authorized_keys");
+    const command = removeKeyCommand(7);
+    expect(command).toBe(
+      "sed -i '/^restrict,command=.* muxo-server-7$/d' ~/.ssh/authorized_keys",
+    );
+    const pattern = new RegExp(/\/(.*)\/d/.exec(command)?.[1] ?? "");
+    const line =
+      'restrict,command="systemctl suspend" ssh-ed25519 AAAA muxo-server-7';
+    expect(pattern.test(line)).toBe(true);
+    expect(pattern.test(line.replace("server-7", "server-17"))).toBe(false);
+    // Muxo's key hanging on the user's own (D228): the user's key must stay.
+    expect(pattern.test(`ssh-ed25519 BBBB${line}`)).toBe(false);
   });
 });
