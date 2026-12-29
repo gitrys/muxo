@@ -1,0 +1,2 @@
+# Builds the packages of engines.txt that PyPI has only as source (srt, auditok).
+setuptools

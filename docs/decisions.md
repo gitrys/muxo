@@ -78,8 +78,8 @@ Eine Zeile je Eintrag. „Ersetzt“ und „teils geändert“ nennen die Eintr�
 | D66 | HI-Entfernung, Speichern ohne HI, Speicherort | gilt, teils geändert durch D96 |
 | D67 | Install und Update per Knopf; alass als Paket | gilt |
 | D68 | Untertitel zur Audiospur synchronisieren, Engines als Beschreibung | gilt |
-| D69 | ffsubsync und autosubsync mit Muxos eigenem Python | gilt |
-| D70 | silero für ffsubsync, zuschaltbar, mit Adapter | gilt |
+| D69 | ffsubsync und autosubsync mit Muxos eigenem Python | gilt, teils geändert durch D252 |
+| D70 | silero für ffsubsync, zuschaltbar, mit Adapter | gilt, teils geändert durch D252 |
 | D71 | Online-Untertitel über SubDL, Teil 1: Key, Suche, Cache, Tab | gilt, teils geändert durch D249 |
 | D72 | Online-Untertitel über SubDL, Teil 2: Download | gilt, teils geändert durch D96, D249 |
 | D73 | Online-Untertitel: Treffer als Tabelle wie in der alten App | gilt |
@@ -261,6 +261,7 @@ Eine Zeile je Eintrag. „Ersetzt“ und „teils geändert“ nennen die Eintr�
 | D249 | Die vier Untertitel-Dienste: ein Unterbau, ein Befehl je Aufgabe | gilt |
 | D250 | SSH: Fingerabdruck des Servers bestätigen, bevor Muxo sich anmeldet | gilt |
 | D251 | Aufträge für hinzugefügte Untertitel: ein Weg im Backend | gilt |
+| D252 | Sync-Engines: feste Versionen mit Prüfsumme | gilt |
 | D253 | React Compiler bleibt aus (gemessen) | gilt |
 
 ---
@@ -1327,7 +1328,7 @@ Eine Zeile je Eintrag. „Ersetzt“ und „teils geändert“ nennen die Eintr�
   - **ffsubsync** (MIT): „Speech detection“ WebRTC/auditok, „Largest shift (s)“ 1–3600 (60), „Guess frame rate“ (aus: `--no-fix-framerate`), „Fine frame rate search“ (`--gss`); `--ffmpeg-path` auf Muxos ffmpeg; Fortschritt aus dem Balken auf stderr (`platform::Streams::StdoutAndStderr`, neu: `run_streaming_with` liest auf Wunsch beide Ausgaben). `[VERIFIED]` 2 s Verschiebung auf ±50 ms korrigiert, Windows und Linux.
   - **autosubsync** (MIT): „Largest shift (s)“ 1–600 (20), „Guess frame rate“ (aus: `--fixed_skew 1`), „Parallel processes“ 1–16 (3); Muxos ffmpeg vorn im PATH. Es prüft sein Ergebnis selbst: Exit-Code 1 mit geschriebenem Ergebnis heißt „keine gute Passung“ (`Engine.doubt_exit_code`) und gilt wie ein unplausibles Ergebnis. Meldung „Not applied: autosubsync found no good fit …“, mit „Reject implausible sync“ aus wird es übernommen. `[VERIFIED]` Auf dem Brummton der Tests (keine Sprache) findet es −1,65 s und meldet Qualität 0,13 < 0,75.
   - Fehlt Python, zeigt der Dialog „ffsubsync needs "Python (sync engines)"; install it in the Tools view.“
-- **pip und Netz:** Muxo selbst spricht nur mit den Hosts aus D15/D67; pip lädt von PyPI (`pypi.org`, `files.pythonhosted.org`) über HTTPS und prüft die Pakete selbst. Die Versionen der Abhängigkeiten sind nicht festgeschrieben.
+- **pip und Netz:** Muxo selbst spricht nur mit den Hosts aus D15/D67; pip lädt von PyPI (`pypi.org`, `files.pythonhosted.org`) über HTTPS und prüft die Pakete selbst. Die Versionen waren anfangs nicht festgeschrieben, seit D252 sind sie es.
 - **Nicht in diesem Schritt:** silero (als Schalter, lädt beim Einschalten PyTorch für CPU und das Modell), Untertitel-Tab und Stapel (#11 Teil 4).
 - **Tests:** Release-Liste (neueste 3.12 für das System, ohne Prüfsumme abgelehnt), Entpacken (Pfade und Links außerhalb, harte Links, Abbruch), Zeiger (Suchen, ungültiger Zeiger, Aufräumen), Engine-Aufrufe und Fortschritt; echte Läufe beider Engines über Muxos Sync (`core/tests/sync.rs`, brauchen Muxos Python). Die echte Installation über `python_env::install` lief einmal unter Windows (zweimal, auch als Ersetzen) und unter Linux (WSL), mit einem vorübergehenden Test, der nicht im Repository ist.
 - **Nachtrag 2026-11-25 (Beobachtung 16):** Abgleich mit der Hilfe der installierten ffsubsync 0.5.1 und autosubsync 1.0.2; der Nutzer hat nur die klar sinnvollen Ergänzungen gewählt. Neu bei ffsubsync: „Split penalty“ 0–100 (0, Standard: kein Schalter, ein Versatz für alle Cues; darüber `--split-penalty <Wert>`, abschnittsweiser Sync, üblich 4–20) und die Spracherkennungen `fused`, `fused:weighted`, `fused:intersection`, `fused:union` (WebRTC und silero kombiniert); sie brauchen silero wie `silero` selbst (D70): nur angeboten, wenn silero nutzbar ist, ein gespeicherter Wert fällt sonst beim Lauf auf WebRTC zurück (`needs_silero`). Vorerst nicht (optional, nach Nutzen): `--split-length-penalty`/`--split-subsample`, Stichproben-Sync (`--multi-segment-sync`, `--segment-count`, `--skip-intro-outro`, `--parallel-workers`), ffsubsyncs eigene Qualitätsprüfung (`--skip-sync-on-low-quality` u. a.; Muxo hat „Reject implausible sync“ für alle Engines), `--max-subtitle-seconds`, `--skip-infer-framerate-ratio`, `--start-seconds`/`--max-duration-seconds`; bei autosubsync ein fester Faktor (`--fixed_skew`). Eigene Funktionen statt Optionen, vorerst nicht: an einer anderen Untertitelspur ausrichten (`--reference-stream`, `--pgs-ref-stream`) und Ausrichten per whisper. Weggelassen, weil intern, Fehlersuche oder von Muxo geregelt: `--apply-offset-seconds`, `--frame-rate`, `--non-speech-label`, die `--*encoding`-Schalter, `--merge`, `--make-test-case`, `--serialize-speech`, `--extract-subs-from-stream`, `--overwrite-input`, `--suppress-output-if-offset-less-than`, `--log-dir-path`, `--strict`; bei autosubsync `--model_file`, `--silent`.
@@ -4253,6 +4254,18 @@ Entscheidung von gitrys zum offenen Punkt aus D51: Bisher vertraute Muxo beim er
 
 - **`core/src/subtitle_queue.rs`** (`SubtitleQueue`): sperrt im Remux und bei einem zweiten Auftrag für denselben Untertitel, sucht die Engine, wählt die Tonspur (D85, D120) und legt Regeln, Werte und Prüfung fest, wie sie gerade eingestellt sind. Die Commands reichen nur noch durch. Verhalten und Meldungen sind unverändert.
 - **Tests:** `core/tests/subtitle_queue.rs`, läuft auch auf GitHub, weil keine Engine startet.
+
+## D252 – Sync-Engines: feste Versionen mit Prüfsumme (Wahl von gitrys)
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: pip nahm für ffsubsync, autosubsync, PyTorch und silero jeweils das Neueste, ohne dass Muxo Version oder Prüfsumme kannte (D69). Eine Installation konnte also morgen anders ausfallen als heute. gitrys wählte „Fest vorgeben, mit Prüfsumme“.
+
+- **Listen:** `core/python/engines.txt`, `silero.txt` und `build.txt` nennen jedes Paket samt Abhängigkeiten mit Version und SHA-256 seiner Dateien, für Windows und Linux gemeinsam. Sie sind in Muxo eingebaut; pip läuft mit `--require-hashes` und lehnt alles andere ab. `build.txt` (setuptools) kommt zuerst, weil zwei Pakete nur als Quelltext auf PyPI liegen; `--no-build-isolation` verhindert, dass pip dafür ungeprüft etwas nachlädt. Die benutzte Liste liegt danach als `muxo-….txt` im Python-Ordner.
+- **PyTorch 2.15 statt 2.16:** `[VERIFIED]` Seit PyTorch 2.16 (2026-12-17) gibt es `torch.jit.load` nicht mehr, womit silero-vad 6.3 sein Modell lädt; die Probe scheitert dann. Wer silero in dieser Zeit einschaltete, bekam also einen Fehler. Mit 2.15.0+cpu läuft sie. `silero.in` hält die Grenze samt Grund fest.
+- **Neue Versionen** kommen damit nur mit einem neuen Muxo. Vorhandene Installationen bleiben, wie sie sind, bis Muxos Python neu installiert oder aktualisiert wird.
+- **Listen erneuern:** in `core/python/` den Befehl aus dem Kopf der `.txt` ausführen (`uv`), zuerst `build`, dann `engines`, dann `silero`; danach Python und silero einmal echt installieren und `cargo test -p muxo-core --test sync` mit Muxos Python laufen lassen.
+- **Tests:** `every_package_has_its_version_and_checksums` prüft die Listen: jede Zeile mit Version und Prüfsumme, PyTorch in der CPU-Fassung, kein Widerspruch zwischen silero und den Engines. Von Hand unter Linux: Installation nach den Listen, eine falsche Prüfsumme wird abgelehnt, die Sync-Tests mit alass, ffsubsync, autosubsync und silero bestehen. Unter Windows nicht ausgeführt.
 
 ## D253 – React Compiler bleibt aus (gemessen)
 

@@ -1,0 +1,4 @@
+# PyTorch for the CPU and silero, added for ffsubsync (D70, D252).
+# torch 2.16 has no torch.jit.load any more, which silero-vad 6.3 loads its model with.
+torch<2.16
+silero-vad

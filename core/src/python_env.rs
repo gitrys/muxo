@@ -11,10 +11,11 @@
 //! previous Python stays in use; a failed or cancelled installation only leaves a folder that the
 //! next one deletes. Folders are never renamed: Windows refuses that for a folder with subfolders
 //! while some other program watches them (seen in the project folder, D69). An update installs
-//! anew, so it also brings the newest engines.
+//! anew, so it also brings the engines this Muxo names.
 //!
 //! The Python archive comes over the hosts of [`crate::tool_install::ALLOWED_HOSTS`] (GitHub, like
-//! alass); pip loads the engines from PyPI over HTTPS and checks them itself.
+//! alass); pip loads the engines from PyPI and takes only the versions and files of Muxo's lock
+//! files (`core/python/*.txt`, D252).
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -39,8 +40,37 @@ pub const LATEST_URL: &str =
     "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest";
 /// The Python line Muxo installs; ffsubsync's and autosubsync's dependencies have wheels for it.
 pub const MINOR: &str = "3.12";
-/// What pip installs into the environment (both MIT).
+/// The engines in the environment (both MIT).
 pub const ENGINE_PACKAGES: &[&str] = &["ffsubsync", "autosubsync"];
+
+/// What pip may install for one step: every package with its version and the SHA-256 of its files,
+/// so an installation is the same everywhere and a changed file on PyPI is refused (D252). Written
+/// by the `uv` command at the top of the file, from the `.in` file beside it.
+struct Lock {
+    name: &'static str,
+    text: &'static str,
+}
+
+/// Builds the packages of [`ENGINES`] that PyPI has only as source; otherwise pip would fetch the
+/// newest setuptools for it, without a checksum.
+const BUILD: Lock = Lock {
+    name: "build",
+    text: include_str!("../python/build.txt"),
+};
+const ENGINES: Lock = Lock {
+    name: "engines",
+    text: include_str!("../python/engines.txt"),
+};
+
+impl Lock {
+    /// "name==version" of every package.
+    fn packages(&self) -> impl Iterator<Item = &'static str> {
+        self.text
+            .lines()
+            .filter(|line| !line.starts_with([' ', '#']))
+            .filter_map(|line| line.split_whitespace().next())
+    }
+}
 
 /// The folder below `tools/`, the pointer in it, the archive's top folder.
 const FOLDER: &str = "python";
@@ -100,16 +130,21 @@ pub fn run_env(python: &Path) -> Vec<(&'static str, OsString)> {
     vars
 }
 
-/// Runs `pip install` in the environment of `python` (from `index`, else PyPI); `on_collect` hears
-/// each package pip collects, with their count so far. `what` names them in the error.
+/// Runs `pip install` for the packages of `lock` in the environment of `python`; `on_collect`
+/// hears each package ("rich 15.0.0") with the share collected so far. `what` names them in the
+/// error. The lock file stays in the environment and tells what was installed.
 fn pip_install(
     python: &Path,
-    packages: &[&str],
+    lock: &Lock,
     index: Option<&str>,
     what: &str,
     cancel: &AtomicBool,
-    mut on_collect: impl FnMut(u32, &str),
+    mut on_collect: impl FnMut(f64, &str),
 ) -> Result<(), AppError> {
+    let root = env_root(python)
+        .ok_or_else(|| AppError::Internal(format!("{} has no folder.", python.display())))?;
+    let file = root.join(format!("muxo-{}.txt", lock.name));
+    whole_file::write(&file, lock.text)?;
     let mut args: Vec<OsString> = [
         "-m",
         "pip",
@@ -118,18 +153,22 @@ fn pip_install(
         "--no-input",
         "--no-cache-dir",
         "--no-warn-script-location",
+        "--require-hashes",
+        "--no-build-isolation",
+        "-r",
     ]
     .iter()
     .map(OsString::from)
     .collect();
+    args.push(file.into_os_string());
     if let Some(index) = index {
-        args.extend(["--index-url".into(), index.into()]);
+        args.extend(["--extra-index-url".into(), index.into()]);
     }
-    args.extend(packages.iter().map(OsString::from));
     let vars = run_env(python);
     let vars: Vec<(&str, &std::ffi::OsStr)> =
         vars.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-    let mut collected = 0_u32;
+    let total = lock.packages().count().max(1) as f64;
+    let mut collected = 0.0_f64;
     let pip = platform::run_streaming_with(
         python,
         &args,
@@ -138,8 +177,10 @@ fn pip_install(
         Some(cancel),
         |line| {
             if let Some(package) = line.trim().strip_prefix("Collecting ") {
-                collected += 1;
-                on_collect(collected, package);
+                collected += 1.0;
+                // "rich==15.0.0 (from -r …)"
+                let package = package.split_whitespace().next().unwrap_or_default();
+                on_collect((collected / total).min(1.0), &package.replace("==", " "));
             }
         },
     )?;
@@ -160,8 +201,11 @@ pub const SILERO_JOB_KIND: &str = "silero-install";
 const SILERO_SUBJECT: &str = "silero";
 /// PyTorch for the CPU: PyPI's Linux build would bring CUDA (several GB).
 const TORCH_INDEX: &str = "https://download.pytorch.org/whl/cpu";
-/// silero's model and code (MIT), from PyPI.
-const SILERO_PACKAGES: &[&str] = &["silero-vad"];
+/// silero's model and code (MIT) from PyPI, with PyTorch.
+const SILERO: Lock = Lock {
+    name: "silero",
+    text: include_str!("../python/silero.txt"),
+};
 /// torch's cache inside the environment, and the hub entry ffsubsync asks for.
 const TORCH_HOME: &str = "torch";
 const HUB_REPO: &str = "snakers4_silero-vad";
@@ -203,31 +247,19 @@ pub fn install_silero(
     progress: &dyn Fn(Option<f64>, &str),
 ) -> Result<(), AppError> {
     let hub = hub_dir(python)?;
-    progress(Some(0.0), "Installing PyTorch (CPU)…");
+    progress(Some(0.0), "Installing PyTorch (CPU) and silero…");
     pip_install(
         python,
-        &["torch"],
+        &SILERO,
         Some(TORCH_INDEX),
-        "PyTorch",
+        "PyTorch and silero",
         cancel,
-        |n, package| {
-            // About ten packages with their dependencies; the download of torch itself is the bulk.
+        |done, package| {
+            // The download of torch itself is the bulk.
             progress(
-                Some(0.6 * (f64::from(n) / 10.0).min(1.0)),
-                &format!("Installing PyTorch (CPU)… {package}"),
+                Some(0.8 * done),
+                &format!("Installing PyTorch (CPU) and silero… {package}"),
             );
-        },
-    )?;
-    tool_install::check_cancel(cancel)?;
-    progress(Some(0.7), "Installing silero…");
-    pip_install(
-        python,
-        SILERO_PACKAGES,
-        None,
-        "silero",
-        cancel,
-        |_, package| {
-            progress(Some(0.75), &format!("Installing silero… {package}"));
         },
     )?;
     tool_install::check_cancel(cancel)?;
@@ -558,17 +590,18 @@ fn install_in(
     extract_tree(&archive, &folder, env.cancel)?;
     let python = python_in(&folder);
 
-    // pip: 50 to 90 %, by the packages it collects (about 22 with their dependencies).
+    // pip: 50 to 90 %, by the packages it collects.
     let engines = ENGINE_PACKAGES.join(" and ");
     (env.progress)(Some(0.5), &format!("Installing {engines}…"));
+    let what = format!("{engines}; nothing was changed");
+    pip_install(&python, &BUILD, None, &what, env.cancel, |_, _| {})?;
     pip_install(
         &python,
-        ENGINE_PACKAGES,
+        &ENGINES,
         None,
-        &format!("{engines}; nothing was changed"),
+        &what,
         env.cancel,
-        |collected, package| {
-            let done = (f64::from(collected) / 22.0).min(1.0);
+        |done, package| {
             (env.progress)(
                 Some(0.5 + 0.35 * done),
                 &format!("Installing {engines}… {package}"),
@@ -752,6 +785,47 @@ fn check_link(link: &Path, target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D252: pip takes only named versions with a checksum; without one for each package it would
+    /// refuse the whole installation.
+    #[test]
+    fn every_package_has_its_version_and_checksums() {
+        for lock in [BUILD, ENGINES, SILERO] {
+            let mut package = "";
+            let mut hashes = 1;
+            for line in lock.text.lines().filter(|line| !line.starts_with('#')) {
+                if let Some(hash) = line.trim().strip_prefix("--hash=sha256:") {
+                    assert_eq!(hash.trim_end_matches(" \\").len(), 64, "{line}");
+                    hashes += 1;
+                } else {
+                    assert!(hashes > 0, "{package} has no checksum");
+                    package = line.split_whitespace().next().unwrap();
+                    assert!(package.contains("=="), "{line}");
+                    hashes = 0;
+                }
+            }
+            assert!(hashes > 0, "{package} has no checksum");
+        }
+        let names: Vec<&str> = ENGINES
+            .packages()
+            .filter_map(|package| package.split("==").next())
+            .collect();
+        assert!(ENGINE_PACKAGES.iter().all(|engine| names.contains(engine)));
+        // PyPI's own torch brings CUDA on Linux, several GB (D70).
+        assert!(
+            SILERO
+                .packages()
+                .any(|p| p.starts_with("torch==") && p.ends_with("+cpu"))
+        );
+        // silero must not change a package the engines came with.
+        for package in SILERO.packages() {
+            let name = package.split("==").next().unwrap();
+            assert!(
+                !names.contains(&name) || ENGINES.packages().any(|p| p == package),
+                "{package}"
+            );
+        }
+    }
 
     /// The shim is built in with LF in every checkout (`.gitattributes`): `silero_ready` compares
     /// it byte for byte with the file a Muxo wrote, so a build from a CRLF checkout took a

@@ -1,0 +1,3 @@
+# What Muxo installs into its Python for the sync engines (D69, D252).
+ffsubsync
+autosubsync

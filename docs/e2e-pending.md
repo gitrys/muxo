@@ -84,7 +84,7 @@ Kurze Prüfliste je Ansicht, zuerst das, was kein automatischer Test sieht: Layo
 
 - [ ] MKVToolNix-Ordner wählen; ohne Werkzeug erscheinen Hinweis und Grund. (D30)
 - [ ] Windows: alass, LAPSE und mpv per Knopf installieren und aktualisieren. (D67, D115, D121)
-- [ ] Python für die Sync-Engines installieren, silero einschalten. (D69, D70)
+- [ ] Python für die Sync-Engines neu installieren, silero einschalten: beides läuft ohne Fehler durch, danach ein Sync mit ffsubsync und silero. Unter Windows seit den festen Versionen noch nicht gelaufen. (D69, D70, D252)
 
 ## Server und Energie
 
