@@ -1172,9 +1172,13 @@ fn a_retry_is_refused_like_a_new_job() {
     };
     let end = |id: u32| {
         manager.cancel(id).unwrap();
-        wait_for(&jobs.snapshots, |s| {
-            state_of(s, id) == Some(JobState::Cancelled)
-        });
+        // The state itself, not the next snapshot sent: a retried job was cancelled before, and
+        // that snapshot may still wait to be read while it runs again.
+        let deadline = Instant::now() + WAIT;
+        while state_of(&manager.snapshot().unwrap(), id) != Some(JobState::Cancelled) {
+            assert!(Instant::now() < deadline, "job {id} was not cancelled");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     };
     let extraction = |mode: &str| {
         json!({"path": "/a.mkv", "trackId": 3, "mode": mode, "target": null,
