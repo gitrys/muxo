@@ -41,9 +41,23 @@ export function nextSelection(
   return { ids: new Set(), anchor: id };
 }
 
-/** Files an action on `id` applies to: the selection when `id` is part of it, else just `id`. */
-export function targetsFor(selection: MultiSelection, id: string): string[] {
+/**
+ * What a right-click or a drag on the row `id` acts on, as in Explorer: the selection when `id` is
+ * part of it, else just `id`.
+ */
+export function pointerTargets(selection: MultiSelection, id: string): string[] {
   return selection.ids.size > 1 && selection.ids.has(id) ? [...selection.ids] : [id];
+}
+
+/**
+ * What a key (Delete, Enter) acts on with the keyboard on the row `cursor`: the selected rows, else
+ * that row. Ctrl+click on a selected row takes it out of the selection but leaves the keyboard on
+ * it, so the row itself must not count while others are selected. Only rows in `order` count, so a
+ * key never acts on rows a filter hides.
+ */
+export function keyboardTargets(selection: MultiSelection, cursor: string, order: readonly string[]): string[] {
+  const selected = order.filter((id) => selection.ids.has(id));
+  return selected.length > 0 ? selected : [cursor];
 }
 
 /** The selection without files that are no longer listed. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_SELECTION, forgetRemoved, nextSelection, pruneSelection, removedPaths, successorAfterRemoval, targetsFor } from "./selection";
+import { EMPTY_SELECTION, forgetRemoved, keyboardTargets, nextSelection, pruneSelection, pointerTargets, removedPaths, successorAfterRemoval } from "./selection";
 
 const order = ["a", "b", "c", "d"];
 const none = { ctrl: false, shift: false };
@@ -32,13 +32,25 @@ describe("nextSelection", () => {
   });
 });
 
-describe("targetsFor and pruneSelection", () => {
+describe("pointerTargets, keyboardTargets and pruneSelection", () => {
   const selection = { ids: new Set(["a", "c"]), anchor: "c" };
 
   it("an action on a selected file applies to the whole selection", () => {
-    expect(targetsFor(selection, "a").sort()).toEqual(["a", "c"]);
-    expect(targetsFor(selection, "b")).toEqual(["b"]);
-    expect(targetsFor({ ids: new Set(["a"]), anchor: "a" }, "a")).toEqual(["a"]);
+    expect(pointerTargets(selection, "a").sort()).toEqual(["a", "c"]);
+    expect(pointerTargets(selection, "b")).toEqual(["b"]);
+    expect(pointerTargets({ ids: new Set(["a"]), anchor: "a" }, "a")).toEqual(["a"]);
+  });
+
+  it("a key acts on the selected rows, not on the row just taken out of the selection", () => {
+    // Ctrl+click on "b" took it out; the keyboard stays on it.
+    expect(keyboardTargets(selection, "b", order)).toEqual(["a", "c"]);
+    expect(keyboardTargets({ ids: new Set(["a"]), anchor: "b" }, "b", order)).toEqual(["a"]);
+    expect(keyboardTargets(EMPTY_SELECTION, "b", order)).toEqual(["b"]);
+  });
+
+  it("a key leaves out selected rows that are not shown", () => {
+    expect(keyboardTargets(selection, "a", ["a", "b"])).toEqual(["a"]);
+    expect(keyboardTargets(selection, "b", ["b", "d"])).toEqual(["b"]);
   });
 
   it("removed files leave the selection", () => {

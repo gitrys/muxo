@@ -1,15 +1,15 @@
 import type { FileActions_Serialize, LibraryFile_Serialize, QuickEditRefusal } from "@/bindings";
 import { QUICK_EDIT_BLOCKER_TEXT } from "./remux-jobs";
 import type { Work } from "./work";
-import type { MultiSelection } from "./selection";
+import { pointerTargets, type MultiSelection } from "./selection";
 
 /**
  * The files a right-click on the row `path` acts on (D52), as in Explorer: the whole selection when
  * the row is part of it, else just that row, which then becomes the selection (`select`).
  */
 export function rowMenuTargets(selection: MultiSelection, path: string): { paths: string[]; select: boolean } {
-  const inSelection = selection.ids.size > 1 && selection.ids.has(path);
-  return inSelection ? { paths: [...selection.ids], select: false } : { paths: [path], select: true };
+  const paths = pointerTargets(selection, path);
+  return { paths, select: paths.length === 1 };
 }
 
 /** What the context menu of the file list offers for `files` (D52); each list holds the paths it applies to. */

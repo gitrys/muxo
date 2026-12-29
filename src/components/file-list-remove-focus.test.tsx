@@ -45,7 +45,13 @@ const work: Work = {
 const menu = new Proxy({}, { get: () => vi.fn() }) as FileMenuActions;
 
 /** The list as the app holds it: removing takes the files out (the backend's answer arrives later). */
-function Harness({ onRemoved }: { onRemoved: (remove: () => void) => void }) {
+function Harness({
+  onRemoved,
+  onPaths,
+}: {
+  onRemoved: (remove: () => void) => void;
+  onPaths?: (paths: string[]) => void;
+}) {
   const [files, setFiles] = useState(FILES);
   const [current, setCurrent] = useState<string | null>(null);
   const [selection, setSelection] = useState<MultiSelection>({
@@ -70,11 +76,12 @@ function Harness({ onRemoved }: { onRemoved: (remove: () => void) => void }) {
           setCurrent(path);
           setSelection(next);
         }}
-        onRemove={(paths) =>
+        onRemove={(paths) => {
+          onPaths?.(paths);
           onRemoved(() =>
             setFiles((prev) => prev.filter((f) => !paths.includes(f.path))),
-          )
-        }
+          );
+        }}
         confirmRemoval={false}
         analysing={false}
         work={work}
@@ -133,5 +140,21 @@ describe("FileList: Delete keeps keyboard focus in the list (ta04 A3)", () => {
       expect(screen.queryByRole("button", { name: /^Heat/ })).toBeNull(),
     );
     expect(document.activeElement).toBe(outside);
+  });
+});
+
+describe("FileList: Delete acts on the selected rows", () => {
+  it("leaves the row alone that Ctrl+click just took out of the selection", async () => {
+    const onPaths = vi.fn();
+    render(<Harness onRemoved={() => {}} onPaths={onPaths} />);
+    await screen.findByRole("button", { name: /^Alien/ });
+    const user = userEvent.setup();
+    await user.click(row("Alien.mkv"));
+    await user.keyboard("{Control>}");
+    await user.click(row("Heat.mkv"));
+    await user.click(row("Ronin.mkv"));
+    await user.click(row("Ronin.mkv"));
+    await user.keyboard("{/Control}{Delete}");
+    expect(onPaths.mock.calls).toEqual([[["D:\\Alien.mkv", "D:\\Heat.mkv"]]]);
   });
 });

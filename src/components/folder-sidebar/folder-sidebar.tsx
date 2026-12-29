@@ -63,7 +63,7 @@ import {
 } from "@/lib/folder-sidebar";
 import { MOUSE_BACK, MOUSE_FORWARD } from "@/lib/mouse";
 import { OWN_MOUSE_HISTORY } from "@/hooks/use-mouse-history";
-import { EMPTY_SELECTION, nextSelection, pruneSelection, type Modifiers } from "@/lib/selection";
+import { EMPTY_SELECTION, keyboardTargets, nextSelection, pointerTargets, pruneSelection, type Modifiers } from "@/lib/selection";
 import { openFileProblem, orderedTargets, type SubtitleTarget } from "@/lib/sidebar-subtitles";
 import { entryStatus, type SidebarStatus } from "@/lib/sidebar-status";
 import { showToast } from "@/lib/toasts";
@@ -152,12 +152,14 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
 
   const isSelected = (path: string) => (selection.ids.size > 0 ? selection.ids.has(path) : path === cursor);
 
-  // A drag or an action takes the whole selection when its row is part of it, else just its row
-  // (D43, D44), in list order.
-  const entriesFor = (path: string): FolderEntry[] => {
-    const paths = selection.ids.size > 1 && selection.ids.has(path) ? selection.ids : new Set([path]);
-    return entries.filter((e) => paths.has(e.path));
+  const entriesOf = (paths: string[]): FolderEntry[] => {
+    const wanted = new Set(paths);
+    return entries.filter((e) => wanted.has(e.path));
   };
+  // A drag or the menu takes the whole selection when its row is part of it, else just its row
+  // (D43, D44); a key takes the selection, else the keyboard row. Both in list order.
+  const entriesFor = (path: string) => entriesOf(pointerTargets(selection, path));
+  const entriesForKey = (path: string) => entriesOf(keyboardTargets(selection, path, order));
   // Inside an archive only subtitles go anywhere: they are read out of it when added (D59).
   const inArchive = listing?.inArchive === true;
   const dragItemsFor = (path: string): DragItem[] =>
@@ -183,9 +185,9 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
     else if (targets.openFile !== null) targets.addSubtitles(targets.openFile, subtitles.map((e) => e.path));
   };
   // Enter and double-click: a folder opens, a video goes into the list with the selected videos.
-  const openOrAdd = (entry: FolderEntry) => {
+  const openOrAdd = (entry: FolderEntry, chosen: FolderEntry[]) => {
     if (entry.opens) state.openEntry(entry);
-    else if (entry.kind === "video" && !inArchive) addToList(entriesFor(entry.path).filter((e) => e.kind === "video"));
+    else if (entry.kind === "video" && !inArchive) addToList(chosen.filter((e) => e.kind === "video"));
   };
   const copyPaths = async (paths: string[]) => {
     try {
@@ -238,11 +240,11 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
     else if (e.key === "End") moveTo(order.length - 1, { ctrl: false, shift: mods.shift });
     else if ((e.key === "a" || e.key === "A") && mods.ctrl) setSelection({ ids: new Set(order), anchor: cursor });
     else if (e.key === "Enter" && e.altKey && entry)
-      giveToOpenFile(entriesFor(entry.path).filter((item) => item.kind === "subtitle"));
-    else if (e.key === "Enter" && entry) openOrAdd(entry);
+      giveToOpenFile(entriesForKey(entry.path).filter((item) => item.kind === "subtitle"));
+    else if (e.key === "Enter" && entry) openOrAdd(entry, entriesForKey(entry.path));
     else if (e.key === "Backspace") state.goUp();
     // As in the old app (D58): the selection, or the keyboard row, to the Recycle Bin.
-    else if (e.key === "Delete" && entry) void state.trash(entriesFor(entry.path));
+    else if (e.key === "Delete" && entry) void state.trash(entriesForKey(entry.path));
     else if (e.key === "Escape") setSelection(EMPTY_SELECTION);
     else if (e.key.length === 1 && e.key !== " " && !mods.ctrl && !e.altKey) {
       // Typing jumps to the name (idea 5 of D37); letters within a second add up. The time is the
@@ -348,7 +350,7 @@ export function FolderSidebar({ state, targets, hidden = false }: FolderSidebarP
                   current={entry.path === cursor}
                   selected={isSelected(entry.path)}
                   onSelect={(mods) => choose(entry.path, mods)}
-                  onOpen={() => openOrAdd(entry)}
+                  onOpen={() => openOrAdd(entry, entriesFor(entry.path))}
                   getDragItems={() => dragItemsFor(entry.path)}
                   inArchive={inArchive}
                   fitsOpenFile={targets.openFile !== null && suggestions.get(entry.path) === targets.openFile}

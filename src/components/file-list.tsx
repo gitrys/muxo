@@ -42,9 +42,9 @@ import { isSeasonId } from "@/lib/season-subtitles";
 import type { Work } from "@/lib/work";
 import { rowMenuTargets } from "@/lib/file-menu";
 import {
+  keyboardTargets,
   nextSelection,
   successorAfterRemoval,
-  targetsFor,
   type Modifiers,
   type MultiSelection,
 } from "@/lib/selection";
@@ -280,7 +280,7 @@ export function FileList({
         return;
       case "remove": {
         event.preventDefault();
-        const targets = targetsFor(selection, path);
+        const targets = keyboardTargets(selection, path, order);
         if (!confirmRemoval || armed?.path === path) {
           setArmed(null);
           onRemove(targets);
