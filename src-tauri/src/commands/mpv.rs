@@ -243,23 +243,56 @@ pub(crate) async fn set_mpv_on_top(
 /// with, and the folder of previews of moved cues (`None` without a data folder).
 pub(crate) struct CueMpv {
     pub(crate) ipc: PathBuf,
-    pub(crate) shown: Mutex<Option<preview::Shown>>,
-    pub(crate) previews: Option<PathBuf>,
+    /// Locked for a moment only, never while mpv is talked to: the window's thread reads it (D240).
+    shown: Arc<Mutex<Option<preview::Shown>>>,
+    /// Held while mpv is started or told where to go: one after the other.
+    turn: Arc<Mutex<()>>,
+    previews: Option<PathBuf>,
 }
 
 impl CueMpv {
+    pub(crate) fn new(ipc: PathBuf, previews: Option<PathBuf>) -> Self {
+        CueMpv {
+            ipc,
+            shown: Arc::default(),
+            turn: Arc::default(),
+            previews,
+        }
+    }
+
+    /// Runs `play` with mpv's channel and what mpv shows, and keeps what it shows then. Off the
+    /// window's thread and without holding what that reads: an mpv in the editor closes only while
+    /// the window goes on (D240).
+    pub(crate) async fn play(
+        &self,
+        play: impl FnOnce(&Path, Option<&preview::Shown>) -> Result<preview::Shown, AppError>
+        + Send
+        + 'static,
+    ) -> Result<(), AppError> {
+        let (ipc, shown, turn) = (self.ipc.clone(), self.shown.clone(), self.turn.clone());
+        run_blocking("Starting mpv", move || {
+            let _turn = turn
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lock = || {
+                shown
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
+            let before = lock().clone();
+            let now = play(&ipc, before.as_ref())?;
+            let_embedded_mpv_take_the_mouse(now.embed);
+            *lock() = Some(now);
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) fn shown(&self) -> Option<preview::Shown> {
         self.shown
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
-    }
-
-    pub(crate) fn set_shown(&self, now: preview::Shown) {
-        *self
-            .shown
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now);
     }
 
     /// Forgets what mpv was started with: it was closed.
@@ -305,33 +338,29 @@ pub(crate) async fn mpv_show_at(
         Some(_) => Some(cue_mpv.preview_of(&show.path, show.track_id)?),
         None => None,
     };
-    let ipc = cue_mpv.ipc.clone();
-    let before = cue_mpv.shown();
-    let now = run_blocking("Starting mpv", move || {
-        if let (Some(retime), Some(file)) = (show.retime, &preview_file) {
-            retime::write_preview(&copy, charset.as_deref(), retime, file)?;
-        }
-        preview::play_at(
-            &mpv,
-            &preview::PlayAt {
-                video: Path::new(&show.path),
-                tracks: &tracks,
-                track_id: show.track_id,
-                audio_id: show.audio_track_id,
-                speed,
-                start_ms: u64::from(show.at_ms),
-                paused: show.paused,
-                subtitle: preview_file.as_deref(),
-                window,
-            },
-            &ipc,
-            before.as_ref(),
-        )
-    })
-    .await?;
-    let_embedded_mpv_take_the_mouse(now.embed);
-    cue_mpv.set_shown(now);
-    Ok(())
+    cue_mpv
+        .play(move |ipc, before| {
+            if let (Some(retime), Some(file)) = (show.retime, &preview_file) {
+                retime::write_preview(&copy, charset.as_deref(), retime, file)?;
+            }
+            preview::play_at(
+                &mpv,
+                &preview::PlayAt {
+                    video: Path::new(&show.path),
+                    tracks: &tracks,
+                    track_id: show.track_id,
+                    audio_id: show.audio_track_id,
+                    speed,
+                    start_ms: u64::from(show.at_ms),
+                    paused: show.paused,
+                    subtitle: preview_file.as_deref(),
+                    window,
+                },
+                ipc,
+                before,
+            )
+        })
+        .await
 }
 
 /// Moves the preview of the added subtitle `trackId` of `path` as `retime` says (D104); Muxo's
@@ -529,4 +558,46 @@ pub(crate) async fn mpv_step(
 ) -> Result<Option<u32>, AppError> {
     let ipc = cue_mpv.ipc.clone();
     run_blocking("Asking mpv", move || preview::step(&ipc, step)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D240: closing an mpv in the editor needs the window's thread, which asks what mpv shows; it
+    /// must get an answer while mpv is being started.
+    #[test]
+    fn what_mpv_shows_can_be_read_while_mpv_starts() {
+        let cue_mpv = Arc::new(CueMpv::new(PathBuf::from("unused"), None));
+        let (inside, is_inside) = std::sync::mpsc::channel();
+        let (read, was_read) = std::sync::mpsc::channel();
+        let reader = {
+            let cue_mpv = cue_mpv.clone();
+            std::thread::spawn(move || {
+                is_inside.recv().unwrap();
+                let before = cue_mpv.shown();
+                read.send(()).unwrap();
+                before
+            })
+        };
+        let shown = preview::Shown {
+            video: PathBuf::from("Film.mkv"),
+            track_id: 2,
+            audio_id: None,
+            subtitle: None,
+            embed: Some(1),
+        };
+        let started = shown.clone();
+        tauri::async_runtime::block_on(cue_mpv.play(move |_, before| {
+            assert!(before.is_none());
+            inside.send(()).unwrap();
+            was_read
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the window waited for mpv");
+            Ok(started)
+        }))
+        .unwrap();
+        assert!(reader.join().unwrap().is_none());
+        assert_eq!(cue_mpv.shown(), Some(shown));
+    }
 }

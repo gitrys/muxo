@@ -80,7 +80,7 @@ use commands::app::{
     restore_window, save_window, window_saver,
 };
 use commands::audio::{AlignCache, AudioSound, DecodedLimit};
-use commands::mpv::{CueMpv, MpvPin, let_embedded_mpv_take_the_mouse, mpv_window, screens_of};
+use commands::mpv::{CueMpv, MpvPin, mpv_window, screens_of};
 use commands::subtitles::{CueCache, SUBTITLE_PREVIEWS, movable_subtitle};
 
 /// The file list, shared between commands and the analysis thread.
@@ -1424,11 +1424,10 @@ pub fn run() {
             app.manage(DecodedLimit(decoded_limit));
             // The cue list's mpv (D75): a named pipe on Windows; elsewhere a socket in the system's
             // temp folder, whose short path keeps within the socket path limit.
-            app.manage(CueMpv {
-                ipc: preview::ipc_path(&std::env::temp_dir()),
-                shown: Mutex::new(None),
-                previews: subtitle_previews,
-            });
+            app.manage(CueMpv::new(
+                preview::ipc_path(&std::env::temp_dir()),
+                subtitle_previews,
+            ));
             app.manage(MpvPin::default());
             app.manage(AudioSound::default());
             app.manage::<SharedFavorites>(Arc::new(Mutex::new(favorites)));

@@ -583,29 +583,26 @@ pub(crate) async fn play_subtitle_at(
     };
     let speed = lock_settings(&settings).playback_speed();
     let window = mpv_window(&app, &settings);
-    let mut shown = cue_mpv
-        .shown
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = preview::play_at(
-        &mpv,
-        &preview::PlayAt {
-            video: Path::new(&path),
-            tracks: &tracks,
-            track_id,
-            audio_id: audio_track_id,
-            paused: false,
-            subtitle: None,
-            window,
-            speed,
-            start_ms: u64::from(start_ms),
-        },
-        &cue_mpv.ipc,
-        shown.as_ref(),
-    )?;
-    let_embedded_mpv_take_the_mouse(now.embed);
-    *shown = Some(now);
-    Ok(())
+    cue_mpv
+        .play(move |ipc, before| {
+            preview::play_at(
+                &mpv,
+                &preview::PlayAt {
+                    video: Path::new(&path),
+                    tracks: &tracks,
+                    track_id,
+                    audio_id: audio_track_id,
+                    paused: false,
+                    subtitle: None,
+                    window,
+                    speed,
+                    start_ms: u64::from(start_ms),
+                },
+                ipc,
+                before,
+            )
+        })
+        .await
 }
 
 /// Where an export of the subtitle track `trackId` of the listed file `path` goes unless the user

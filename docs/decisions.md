@@ -3873,3 +3873,12 @@ Fund der Tiefenanalyse vom 2026-12-29: Die Szenen A und B merkten sich nur die N
 - **Vorgabezeilen** (D105, die fünfte von vorn und hinten) werden festgehalten, sobald an der Szene gearbeitet wurde.
 - **Gibt es die Zeile nicht mehr,** beginnt die Szene neu und steht auf „Not set“.
 - **Tests:** `visual-sync.test.ts`.
+
+## D240 – mpv im Editor: Abspielen hält das Fenster nicht mehr an
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: „Play“ an einer Zeile hielt die Angabe, was mpv zeigt, gesperrt, bis mpv fertig war. Der Fenster-Thread liest sie, sobald sich der Platz von mpv ändert, und wartete dann mit. Ein mpv im Editor kann sich aber nur schließen, wenn der Fenster-Thread weiterläuft. `[INFERRED]` Beide warteten so bis zu 2 s aufeinander (Frist in `preview::close`); gemessen wurde es nicht.
+
+- **Ein Weg für alle** (`CueMpv::play`): Zeile abspielen und „Show in mpv“ laufen neben dem Fenster, nacheinander. Die Angabe ist nur noch für einen Augenblick gesperrt.
+- **Tests:** `commands/mpv.rs` (`what_mpv_shows_can_be_read_while_mpv_starts`).
