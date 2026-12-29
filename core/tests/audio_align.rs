@@ -375,6 +375,7 @@ fn request(
 
 fn params(request: MergeRequest, output_dir: &Path) -> MergeParams {
     MergeParams {
+        reference_stamp: FileStamp::of(Path::new(&request.reference)),
         request,
         output_dir: output_dir.to_string_lossy().into_owned(),
         tag: "test".to_owned(),
@@ -814,6 +815,37 @@ fn replacing_the_source_puts_the_original_into_the_recycle_bin() {
     );
     // Only the file and the bin are left.
     assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 2);
+
+    // Muxo stopped before the job ended, then "Retry" (D218): the file already has the dub, and
+    // the original is in the bin, so only the stamp tells.
+    let replaced = fs::read(&reference).unwrap();
+    let error = retried(&mkvmerge, &params, &trash);
+    assert!(
+        error.contains("changed since this job was started"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&reference).unwrap(), replaced);
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 2);
+}
+
+/// Runs `params` once more, as "Retry" does with the job's saved parameters; the refusal.
+fn retried(
+    mkvmerge: &Path,
+    params: &MergeParams,
+    trash: &dyn Fn(&Path) -> Result<(), NotRecycled>,
+) -> String {
+    audio_merge::merge(
+        &Merge {
+            mkvmerge,
+            params,
+            trash,
+            stretch: None,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap_err()
+    .to_string()
 }
 
 /// The proposal for track `id` of the listed `key`: its name, whether the user set it, whether
@@ -952,6 +984,23 @@ fn an_original_the_recycle_bin_refuses_stays_beside_the_file() {
         fs::read(fixture("reference.mkv")).unwrap()
     );
     assert_eq!(mkvmerge::identify(&mkvmerge, &reference).unwrap().len(), 3);
+
+    // "Retry" after that (D218): the original stays the only copy of the user's file, also for a
+    // job an older Muxo saved without a stamp.
+    let replaced = fs::read(&reference).unwrap();
+    let unstamped = MergeParams {
+        reference_stamp: None,
+        ..params.clone()
+    };
+    for params in [&params, &unstamped] {
+        let error = retried(&mkvmerge, params, &refuse);
+        assert!(error.contains("Film.muxo-test.original.mkv"), "{error}");
+        assert_eq!(fs::read(&reference).unwrap(), replaced);
+        assert_eq!(
+            fs::read(&original).unwrap(),
+            fs::read(fixture("reference.mkv")).unwrap()
+        );
+    }
 }
 
 #[test]

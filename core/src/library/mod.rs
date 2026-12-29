@@ -377,8 +377,9 @@ pub struct LibrarySnapshot {
 }
 
 /// Size and modification time of a file when it was analysed; a different value on start means
-/// the file changed and is analysed again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// the file changed and is analysed again. An audio merge keeps one in its job (D218).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileStamp {
     pub size: u64,
     /// Milliseconds since 1970-01-01 UTC.

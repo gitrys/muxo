@@ -3607,3 +3607,14 @@ Wunsch des Nutzers: In der Matrix einer Staffel oder Serie sollen die Zeilen so 
 - Folge: Default per Zeile setzt bei zwei Spuren einer Zeile in einer Folge die zuerst vorgeschlagene, nicht mehr die erste der Datei.
 - **Grenze:** Hat eine Folge nur Forced EN und eine andere nur Forced DE, sagt keine Folge, welche zuerst kommt; dann entscheidet das erste Auftreten. Sauber ginge das nur mit dem Slot-Index aus dem Backend.
 - **Tests:** `bulk-tracks.test.ts` („rows in the profile's order“, Vorschlagsreihenfolge in `bulkTracks`).
+
+## D218 – „Replace source“ läuft nie ein zweites Mal über sein eigenes Ergebnis
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Endete Muxo nach dem Tausch, aber vor dem Ende des Jobs, bot die Aktivitätsliste „Retry“ an. Der Name des Originals hängt an der Kennung in den Job-Daten, die beim Retry gleich bleibt. Auf einem Netzlaufwerk (kein Papierkorb) ersetzte der zweite Tausch damit das liegen gebliebene Original, lokal kam die Tonspur ein zweites Mal hinzu.
+
+- `MergeParams::reference_stamp` hält Größe und Änderungszeit der Referenz beim Einreihen. Bei „Replace source“ vergleicht `merge` sie, bevor etwas geschrieben wird, und lehnt bei Abweichung ab. Das trifft auch eine Referenz, die jemand anders geändert hat; der gemessene Versatz muss dann ohnehin nicht mehr stimmen.
+- Liegt das Original eines früheren Versuchs noch da, lehnen `merge` und `swap_in` ab und nennen beide Dateien. Lässt sich der Name nicht prüfen, gilt er als belegt.
+- Jobs aus älteren Versionen haben keinen Stempel; sie laufen weiter und sind durch die Prüfung auf das Original geschützt. Keine Migration, weil die Job-Daten JSON sind.
+- **Tests:** `audio_merge.rs` (`a_second_swap_never_replaces_the_original`, `a_job_saved_before_the_stamp_is_read`) und `core/tests/audio_align.rs` (Retry nach dem Tausch mit und ohne liegendes Original).

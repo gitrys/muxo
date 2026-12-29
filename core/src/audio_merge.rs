@@ -126,9 +126,38 @@ pub struct MergeParams {
     pub request: MergeRequest,
     pub output_dir: String,
     pub tag: String,
+    /// The reference as it was when the job was queued (D218): a "Replace source" that already
+    /// did its swap must not run again on its own result. Jobs saved before have none.
+    #[serde(default)]
+    pub reference_stamp: Option<FileStamp>,
 }
 
 impl MergeParams {
+    /// Refuses a "Replace source" that would run on another file than the one it was queued for:
+    /// the job already replaced it (Muxo stopped before the job ended, then "Retry"), or something
+    /// else changed it. Nothing is written yet.
+    fn check_reference(&self) -> Result<(), AppError> {
+        if self.request.target != MergeTarget::ReplaceSource {
+            return Ok(());
+        }
+        let reference = Path::new(&self.request.reference);
+        let name = file_name(reference);
+        check_original_free(reference, &self.original())?;
+        let Some(queued) = self.reference_stamp else {
+            return Ok(());
+        };
+        match FileStamp::of(reference) {
+            None => Err(AppError::Io(format!(
+                "{} was not found.",
+                reference.display()
+            ))),
+            Some(now) if now == queued => Ok(()),
+            Some(_) => Err(AppError::InvalidState(format!(
+                "{name} changed since this job was started, perhaps because it already has the new track. Nothing was changed. Check its audio tracks, and add the track again in Audio Sync if it is missing."
+            ))),
+        }
+    }
+
     fn partial(&self) -> PathBuf {
         remux::partial_path(
             Path::new(&self.output_dir),
@@ -635,10 +664,27 @@ fn io(path: &Path, e: &std::io::Error) -> AppError {
     AppError::Io(format!("{}: {e}.", path.display()))
 }
 
+/// The original of an earlier try is still beside `reference`: the swap was done then, so another
+/// one would replace the only copy of the user's file (D218). A name that cannot be checked counts
+/// as taken.
+fn check_original_free(reference: &Path, original: &Path) -> Result<(), AppError> {
+    match original.try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(AppError::InvalidState(format!(
+            "{} was already replaced by an earlier try of this job; its original is still there as {}. Nothing was changed.",
+            file_name(reference),
+            file_name(original)
+        ))),
+        Err(e) => Err(io(original, &e)),
+    }
+}
+
 /// Puts the written `partial` in the place of `reference`: the reference is renamed to
 /// `original` first. When the new file cannot take its place, the original is renamed back and
 /// `partial` goes; when even that fails, both stay and the message names them.
 fn swap_in(partial: &Path, reference: &Path, original: &Path) -> Result<(), AppError> {
+    // A rename replaces what has the name.
+    check_original_free(reference, original).inspect_err(|_| remux::remove_partial(partial))?;
     fs::rename(reference, original).map_err(|e| {
         remux::remove_partial(partial);
         io(reference, &e)
@@ -700,6 +746,7 @@ pub fn merge(
             output_dir.display()
         )));
     }
+    params.check_reference()?;
     let reference_tracks = mkvmerge::identify_cancellable(mkvmerge, reference, cancel)?;
     let other_tracks = mkvmerge::identify_cancellable(mkvmerge, other, cancel)?;
     check_audio(&other_tracks, request.other_track, other)?;
@@ -982,6 +1029,7 @@ pub fn enqueue(
     let params = MergeParams {
         output_dir: output_dir.to_string_lossy().into_owned(),
         tag: remux::unique_tag(),
+        reference_stamp: FileStamp::of(reference),
         request,
     };
     let subject = params.request.reference.clone();
@@ -1587,6 +1635,7 @@ mod tests {
             },
             output_dir: dir.to_string_lossy().into_owned(),
             tag: "t1".to_owned(),
+            reference_stamp: None,
         };
         fs::write(params.original(), b"original").unwrap();
         fs::write(params.partial(), b"partial").unwrap();
@@ -1666,6 +1715,7 @@ mod tests {
             },
             output_dir: dir.to_string_lossy().into_owned(),
             tag: "t3".to_owned(),
+            reference_stamp: None,
         };
         fs::write(&reference, b"new").unwrap();
         fs::write(params.original(), b"original").unwrap();
@@ -1673,6 +1723,44 @@ mod tests {
         assert_eq!(fs::read(&reference).unwrap(), b"new");
         assert_eq!(fs::read(params.original()).unwrap(), b"original");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// "Retry" after the swap, with the original still there (a network drive): it is the only copy
+    /// of the user's file, so the swap refuses to replace it (D218).
+    #[test]
+    fn a_second_swap_never_replaces_the_original() {
+        let dir = swap_dir("merge-swap-twice");
+        let reference = dir.join("Film.mkv");
+        let original = original_path(&reference, "t5");
+        let partial = dir.join("Film.muxo-t5.partial.mkv");
+        fs::write(&reference, b"with the dub").unwrap();
+        fs::write(&original, b"the user's film").unwrap();
+        fs::write(&partial, b"with the dub twice").unwrap();
+
+        let refused = swap_in(&partial, &reference, &original);
+        assert!(
+            matches!(&refused, Err(AppError::InvalidState(m)) if m.contains("Film.muxo-t5.original.mkv")),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read(&reference).unwrap(), b"with the dub");
+        assert_eq!(fs::read(&original).unwrap(), b"the user's film");
+        assert!(!partial.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Jobs queued by an older Muxo have no stamp; they still run.
+    #[test]
+    fn a_job_saved_before_the_stamp_is_read() {
+        let mut saved = serde_json::to_value(MergeParams {
+            request: request(),
+            output_dir: "/films".to_owned(),
+            tag: "t6".to_owned(),
+            reference_stamp: None,
+        })
+        .unwrap();
+        saved.as_object_mut().unwrap().remove("referenceStamp");
+        let read: MergeParams = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.reference_stamp, None);
     }
 
     fn speed(ratio: f64, pitch: PitchMode, format: StretchFormat) -> SpeedChange {
@@ -1813,6 +1901,7 @@ mod tests {
             request: request(),
             output_dir: dir.to_string_lossy().into_owned(),
             tag: "t1".to_owned(),
+            reference_stamp: None,
         };
         let stretched = params.stretched();
         assert_eq!(stretched, dir.join("ref.muxo-t1.stretched.mka"));
