@@ -11,7 +11,7 @@ use crate::AppError;
 use crate::subdl::download::{MAX_DOWNLOAD_BYTES, too_large};
 use crate::tools::SevenZipForDownloads;
 
-use super::{Jimaku, rejected, too_many};
+use super::{Jimaku, SERVICE};
 
 /// Whether `link` is a file on Jimaku: `https`, the host `jimaku.cc`, no user and no port.
 pub fn is_jimaku_link(link: &str) -> bool {
@@ -227,7 +227,7 @@ impl Jimaku {
         }
         let mut answer = self.transport.download(url, None);
         if matches!(answer, Ok((401 | 403, _))) {
-            let key = self.key()?;
+            let key = self.keyed.key()?;
             answer = self.transport.download(url, Some(&key));
         }
         match &answer {
@@ -237,13 +237,13 @@ impl Jimaku {
         let (status, bytes) = answer?;
         match status {
             200..=299 => {}
-            401 | 403 => return Err(rejected()),
+            401 | 403 => return Err(SERVICE.rejected()),
             404 | 410 => {
                 return Err(AppError::InvalidInput(
                     "Jimaku no longer has this file.".to_owned(),
                 ));
             }
-            429 => return Err(too_many()),
+            429 => return Err(SERVICE.too_many()),
             status => {
                 return Err(AppError::ToolFailed(format!(
                     "Jimaku answered HTTP {status} to the download. Try again later."

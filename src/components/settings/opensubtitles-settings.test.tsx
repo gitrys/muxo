@@ -10,9 +10,9 @@ vi.mock("@/bindings", async (importOriginal) => {
     ...actual,
     commands: {
       ...actual.commands,
-      opensubtitlesStatus: vi.fn(),
-      setOpensubtitlesKey: vi.fn(),
-      removeOpensubtitlesKey: vi.fn(),
+      onlineKeyStatus: vi.fn(),
+      setOnlineKey: vi.fn(),
+      removeOnlineKey: vi.fn(),
       onlineSubtitlesSettings: vi.fn(),
       setOnlineSubtitlesSettings: vi.fn(),
       opensubtitlesLoginStatus: vi.fn(),
@@ -26,7 +26,7 @@ const ok = <T,>(data: T) => ({ status: "ok" as const, data });
 
 describe("OpenSubtitlesSettings (D187)", () => {
   beforeEach(() => {
-    vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "none", note: null }));
+    vi.mocked(commands.onlineKeyStatus).mockResolvedValue(ok({ state: "none", note: null }));
     vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl"], sendMoviehash: true }));
     vi.mocked(commands.opensubtitlesLoginStatus).mockResolvedValue(ok({ state: "none", username: null, note: null }));
     vi.mocked(commands.setOnlineSubtitlesSettings).mockImplementation((value) =>
@@ -36,24 +36,24 @@ describe("OpenSubtitlesSettings (D187)", () => {
 
   it("saves a key and shows where it is kept", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.setOpensubtitlesKey).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.setOnlineKey).mockResolvedValue(ok({ state: "saved", note: null }));
     render(<OpenSubtitlesSettings />);
     expect(await screen.findByText(/No key: the Online subtitles tab cannot search OpenSubtitles/)).toBeTruthy();
 
     await user.type(screen.getByLabelText("OpenSubtitles API key"), "abc123");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(commands.setOpensubtitlesKey).toHaveBeenCalledWith("abc123");
+    expect(commands.setOnlineKey).toHaveBeenCalledWith("openSubtitles", "abc123");
     expect(await screen.findByText("Saved in the system keyring.")).toBeTruthy();
     expect((screen.getByLabelText("OpenSubtitles API key") as HTMLInputElement).value).toBe("");
   });
 
   it("shows why a key was refused", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.setOpensubtitlesKey).mockResolvedValue({
+    vi.mocked(commands.setOnlineKey).mockResolvedValue({
       status: "error",
       error: { kind: "invalidInput", message: "OpenSubtitles does not accept this key." },
-    } as Awaited<ReturnType<typeof commands.setOpensubtitlesKey>>);
+    } as Awaited<ReturnType<typeof commands.setOnlineKey>>);
     render(<OpenSubtitlesSettings />);
     await user.type(await screen.findByLabelText("OpenSubtitles API key"), "bad");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -72,7 +72,7 @@ describe("OpenSubtitlesSettings (D187)", () => {
 
   it("logs in with an account only once there is a key, and logs out", async () => {
     const user = userEvent.setup();
-    vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.onlineKeyStatus).mockResolvedValue(ok({ state: "saved", note: null }));
     vi.mocked(commands.setOpensubtitlesLogin).mockResolvedValue(ok({ state: "saved", username: "me", note: null }));
     vi.mocked(commands.removeOpensubtitlesLogin).mockResolvedValue(ok({ state: "none", username: null, note: null }));
     render(<OpenSubtitlesSettings />);

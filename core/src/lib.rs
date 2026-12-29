@@ -27,6 +27,7 @@ pub mod logging;
 pub mod matroska;
 pub mod mkvmerge;
 pub mod mpv_link;
+pub mod online;
 pub mod opensubtitles;
 pub mod output_name;
 pub mod platform;

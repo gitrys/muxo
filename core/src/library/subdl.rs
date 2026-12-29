@@ -29,6 +29,7 @@ impl Library {
             file_name: file.name.clone(),
             name_query: name_query(file, Vec::new()),
             tmdb_id: tmdb_match(file).map(|m| m.id),
+            moviehash: None,
         })
     }
 

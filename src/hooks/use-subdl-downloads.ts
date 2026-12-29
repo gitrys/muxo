@@ -56,19 +56,6 @@ type State = Record<string, Record<string, Entry>>;
 
 const IDLE: DownloadPhase = { kind: "idle" };
 
-/** Fetches a result into the store of downloads from its own service (D187); taking it is the same. */
-const fetchOf = (subtitle: SubdlSubtitle, path: string | null) => {
-  switch (subtitle.source) {
-    case "openSubtitles":
-      return commands.opensubtitlesDownload(subtitle.url, path);
-    case "subSource":
-      return commands.subsourceDownload(subtitle.url, path);
-    case "jimaku":
-      return commands.jimakuDownload(subtitle.url, path);
-    case "subdl":
-      return commands.subdlDownload(subtitle.url, path);
-  }
-};
 const NONE: Record<string, Entry> = {};
 
 /**
@@ -189,7 +176,7 @@ export function useSubdlDownloads(
     const at = scope;
     setPhase(at, subtitle.url, { kind: "working", mode });
     try {
-      const downloaded = await unwrap(() => fetchOf(subtitle, target.path), "The subtitle could not be downloaded");
+      const downloaded = await unwrap(() => commands.onlineDownload(subtitle.source, subtitle.url, target.path), "The subtitle could not be downloaded");
       if (downloaded.downloaded) onDownloaded();
       if (downloaded.suggested !== null) return await takeStep(subtitle, mode, downloaded.suggested, quiet);
       setPhase(at, subtitle.url, { kind: "choose", mode, entries: downloaded.entries });
@@ -242,7 +229,7 @@ export function useSubdlDownloads(
     const at = scope;
     setPhase(at, subtitle.url, { kind: "working", mode: "addToFile" });
     try {
-      const downloaded = await unwrap(() => fetchOf(subtitle, null), "The subtitle could not be downloaded");
+      const downloaded = await unwrap(() => commands.onlineDownload(subtitle.source, subtitle.url, null), "The subtitle could not be downloaded");
       if (downloaded.downloaded) onDownloaded();
       setPhase(at, subtitle.url, IDLE);
       return downloaded.entries.map((e) => e.name);

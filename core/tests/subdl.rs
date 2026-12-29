@@ -14,6 +14,7 @@ use muxo_core::analysis::{self, AnalysisTools};
 use muxo_core::db::Db;
 use muxo_core::language::LanguageTag;
 use muxo_core::library::{self, Library};
+use muxo_core::online::OnlineService;
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
 use muxo_core::subdl::download::{self, TakeMode, TakeRequest};
 use muxo_core::subdl::{
@@ -475,6 +476,7 @@ fn an_id_without_results_searches_the_name_once() {
             ..SubdlQuery::default()
         },
         tmdb_id: Some(27205),
+        moviehash: None,
     };
     let by_id = SubdlQuery {
         tmdb_id: Some(27205),

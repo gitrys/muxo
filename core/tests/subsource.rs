@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::AppError;
 use muxo_core::db::Db;
+use muxo_core::online::OnlineService;
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
 use muxo_core::subdl::{
     ListedEpisode, OnlineSource, Reference, SeasonReference, SubdlQuery, SubdlType,
@@ -246,6 +247,7 @@ fn a_tmdb_id_searches_the_files_name_and_takes_the_title_with_it() {
             ..SubdlQuery::default()
         },
         tmdb_id: Some(27205),
+        moviehash: None,
     };
     fake.answer(
         200,

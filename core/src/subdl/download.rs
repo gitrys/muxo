@@ -407,7 +407,7 @@ impl Subdl {
     /// The archive bytes: with the key first; refused, once without it (SubDL counts anonymous
     /// downloads apart).
     fn fetch(&self, link: &str) -> Result<Vec<u8>, AppError> {
-        let key = self.secrets.key();
+        let key = self.keyed.secrets.key();
         let mut answer = self.transport.download(link, key.as_ref())?;
         if key.is_some() && matches!(answer.0, 401 | 403) {
             log::info!("SubDL download: the key was refused, trying without it");

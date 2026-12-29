@@ -5,7 +5,7 @@
 use crate::AppError;
 use crate::subdl::download::{MAX_DOWNLOAD_BYTES, too_large};
 
-use super::{SubSource, rejected, too_many};
+use super::{SERVICE, SubSource};
 
 /// The id of a result link `subsource:<digits>`, or why it is none.
 pub fn id_of(url: &str) -> Result<u32, AppError> {
@@ -33,7 +33,7 @@ impl SubSource {
     /// Downloads the ZIP of the result `url` for the store of downloads.
     pub fn fetch_file(&self, url: &str) -> Result<Vec<u8>, AppError> {
         let id = id_of(url)?;
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let answer = self.transport.download(id, &key);
         match &answer {
             Ok((status, _)) => log::debug!("SubSource download {id}: HTTP {status}"),
@@ -42,13 +42,13 @@ impl SubSource {
         let (status, bytes) = answer?;
         match status {
             200..=299 => {}
-            401 | 403 => return Err(rejected()),
+            401 | 403 => return Err(SERVICE.rejected()),
             404 | 410 => {
                 return Err(AppError::InvalidInput(
                     "SubSource no longer has this subtitle.".to_owned(),
                 ));
             }
-            429 => return Err(too_many()),
+            429 => return Err(SERVICE.too_many()),
             status => {
                 return Err(AppError::ToolFailed(format!(
                     "SubSource answered HTTP {status} to the download. Try again later."

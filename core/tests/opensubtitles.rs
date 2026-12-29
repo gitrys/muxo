@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use muxo_core::AppError;
 use muxo_core::db::Db;
+use muxo_core::online::OnlineService;
 use muxo_core::opensubtitles::{CACHE_MAX_AGE_MS, OpenSubtitles, OpenSubtitlesTransport, Request};
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
 use muxo_core::subdl::{
@@ -218,7 +219,7 @@ fn a_search_reads_opensubtitles_with_the_key_as_header() {
     fake.answer(200, inception_page());
 
     let result = os
-        .search_for(&query("Inception", &["DE", "EN"]), None, None, false, NOW)
+        .search_for(&query("Inception", &["DE", "EN"]), None, false, NOW)
         .unwrap();
 
     assert_eq!(result.source, OnlineSource::OpenSubtitles);
@@ -264,15 +265,10 @@ fn the_hash_goes_only_when_given_and_counts_for_fits() {
         file_name: "Inception.2010.1080p.BluRay.x264.mkv".to_owned(),
         name_query: query("Inception", &[]),
         tmdb_id: None,
+        moviehash: Some(HASH.to_owned()),
     };
     let result = os
-        .search_for(
-            &query("Inception", &["EN"]),
-            Some(&reference),
-            Some(HASH),
-            false,
-            NOW,
-        )
+        .search_for(&query("Inception", &["EN"]), Some(&reference), false, NOW)
         .unwrap();
     assert_eq!(fake.calls()[0].get("moviehash"), Some(HASH));
     let fits: Vec<&str> = result
@@ -300,9 +296,7 @@ fn pages_up_to_three_and_a_failed_one_is_not_cached() {
     fake.answer(200, page_of(&[1, 2], 9));
     fake.answer(200, page_of(&[3, 2], 9));
     fake.answer(200, page_of(&[4], 9));
-    let result = os
-        .search_for(&query("A", &[]), None, None, false, NOW)
-        .unwrap();
+    let result = os.search_for(&query("A", &[]), None, false, NOW).unwrap();
     assert_eq!(result.count, 4, "a file on two pages counts once");
     assert_eq!((result.pages_loaded, result.total_pages), (3, 9));
     let pages: Vec<Option<String>> = fake
@@ -314,15 +308,12 @@ fn pages_up_to_three_and_a_failed_one_is_not_cached() {
 
     fake.answer(200, page_of(&[5], 2));
     fake.fail(AppError::ToolFailed("down".to_owned()));
-    let partial = os
-        .search_for(&query("B", &[]), None, None, false, NOW)
-        .unwrap();
+    let partial = os.search_for(&query("B", &[]), None, false, NOW).unwrap();
     assert_eq!(partial.count, 1);
     assert!(partial.partial.as_deref().unwrap().contains("Only 1 of 2"));
     // Not cached: the same search asks again.
     fake.answer(200, page_of(&[5], 1));
-    os.search_for(&query("B", &[]), None, None, false, NOW)
-        .unwrap();
+    os.search_for(&query("B", &[]), None, false, NOW).unwrap();
     assert_eq!(fake.calls().len(), 6);
 }
 
@@ -332,14 +323,14 @@ fn the_cache_answers_until_refresh_expiry_or_a_new_key() {
     let (os, fake) = client(&dir, Some(KEY));
     fake.answer(200, page_of(&[1], 1));
     let first = os
-        .search_for(&query("A", &["DE", "EN"]), None, None, false, NOW)
+        .search_for(&query("A", &["DE", "EN"]), None, false, NOW)
         .unwrap();
     assert_eq!(first.cached_at_ms, None);
     assert_eq!(first.requests_used, 1);
 
     // Same search, languages in another order: from the cache.
     let cached = os
-        .search_for(&query("A", &["EN", "DE"]), None, None, false, NOW + 1000)
+        .search_for(&query("A", &["EN", "DE"]), None, false, NOW + 1000)
         .unwrap();
     assert_eq!(cached.cached_at_ms, Some(NOW));
     assert_eq!(cached.requests_used, 0);
@@ -348,18 +339,23 @@ fn the_cache_answers_until_refresh_expiry_or_a_new_key() {
 
     // With the hash it is another search.
     fake.answer(200, page_of(&[1], 1));
-    os.search_for(&query("A", &["DE", "EN"]), None, Some(HASH), false, NOW)
+    let hashed = Reference {
+        file_name: "A.mkv".to_owned(),
+        name_query: SubdlQuery::default(),
+        tmdb_id: None,
+        moviehash: Some(HASH.to_owned()),
+    };
+    os.search_for(&query("A", &["DE", "EN"]), Some(&hashed), false, NOW)
         .unwrap();
     assert_eq!(fake.calls().len(), 2);
 
     // Refresh asks again; so does a search older than a day.
     fake.answer(200, page_of(&[2], 1));
-    os.search_for(&query("A", &["DE", "EN"]), None, None, true, NOW)
+    os.search_for(&query("A", &["DE", "EN"]), None, true, NOW)
         .unwrap();
     fake.answer(200, page_of(&[2], 1));
     os.search_for(
         &query("A", &["DE", "EN"]),
-        None,
         None,
         false,
         NOW + CACHE_MAX_AGE_MS,
@@ -373,7 +369,6 @@ fn the_cache_answers_until_refresh_expiry_or_a_new_key() {
     again
         .search_for(
             &query("A", &["DE", "EN"]),
-            None,
             None,
             false,
             NOW + CACHE_MAX_AGE_MS,
@@ -393,7 +388,7 @@ fn the_key_is_checked_kept_and_removed() {
     let (os, fake) = client(&dir, None);
     assert_eq!(os.status().state, KeyState::None);
     let no_key = os
-        .search_for(&query("A", &[]), None, None, false, NOW)
+        .search_for(&query("A", &[]), None, false, NOW)
         .unwrap_err();
     assert!(no_key.to_string().contains("Settings › OpenSubtitles"));
     assert!(fake.calls().is_empty());
@@ -413,7 +408,7 @@ fn the_key_is_checked_kept_and_removed() {
     // A key the service stops accepting says where to fix it.
     fake.answer(401, json!({ "message": "Invalid API key" }));
     let error = os
-        .search_for(&query("A", &[]), None, None, false, NOW)
+        .search_for(&query("A", &[]), None, false, NOW)
         .unwrap_err();
     assert!(matches!(error, AppError::InvalidState(_)));
     assert!(!error.to_string().contains(KEY));
@@ -440,12 +435,11 @@ fn a_tmdb_id_that_finds_nothing_falls_back_to_the_name() {
             ..SubdlQuery::default()
         },
         tmdb_id: Some(27205),
+        moviehash: None,
     };
     fake.answer(200, json!({ "total_pages": 0, "data": [] }));
     fake.answer(200, page_of(&[1], 1));
-    let result = os
-        .search_for(&by_id, Some(&reference), None, false, NOW)
-        .unwrap();
+    let result = os.search_for(&by_id, Some(&reference), false, NOW).unwrap();
     assert_eq!(result.count, 1);
     assert_eq!(
         result.note.as_deref(),

@@ -3,9 +3,9 @@ import { useServiceKey, type KeyCommands } from "./use-service-key";
 
 const SUBSOURCE: KeyCommands = {
   name: "SubSource",
-  status: () => commands.subsourceStatus(),
-  set: (key) => commands.setSubsourceKey(key),
-  remove: () => commands.removeSubsourceKey(),
+  status: () => commands.onlineKeyStatus("subSource"),
+  set: (key) => commands.setOnlineKey("subSource", key),
+  remove: () => commands.removeOnlineKey("subSource"),
 };
 
 /** The SubSource key from the window's side (D194); see `useServiceKey`. */

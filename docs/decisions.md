@@ -3963,3 +3963,14 @@ Der Test in `core/tests/mpv_ipc.rs` scheiterte unter Last ab und zu. Dahinter st
 - **Regel** (`core/src/whole_file.rs`): `write` schreibt den Inhalt nach `<Name>.muxo-part` neben dem Ziel und tauscht dann; `take_place` tauscht eine Zwischendatei, die ein Programm geschrieben hat. Nach einem Fehler bleibt die alte Datei und keine Zwischendatei. Der Baustein steht nicht im Plattform-Modul: Er ist unter Windows und Linux derselbe.
 - **Nicht dabei:** Remux und Zusammenführen (nie über eine vorhandene Datei), Sicherung und Protokolle (mehrere Dateien zusammen).
 - **Tests:** `whole_file.rs`.
+
+## D249 – Die vier Untertitel-Dienste: ein Unterbau, ein Befehl je Aufgabe
+
+*2026-12-29*
+
+SubDL, OpenSubtitles, SubSource und Jimaku hatten Schlüssel, Cache, Netzwerk und Meldungen je einzeln, dazu 24 fast gleiche Befehle.
+
+- **Unterbau** (`core/src/online/`): `Service` (Name und Meldungen), `Keyed` (Schlüssel und Cache), `Http` (Anfragen, Umleitungen, Dateigrenzen) und die Schnittstelle `OnlineService`. Jeder Dienst beschreibt nur noch, was ihn unterscheidet: Adressen, Parameter, Antworten, Bewertung. Die Tabellen der Caches sind unverändert, es gibt keine Migration.
+- **Befehle** (`commands/online.rs`): `online_key_status`, `set_online_key`, `remove_online_key`, `online_search`, `online_search_season`, `online_download`, je mit dem Dienst als erstem Wert. Sie ersetzen die gleichnamigen je Dienst aus D71, D72, D187, D194 und D195.
+- **Schlüssel und Umleitungen:** Muxo folgt Umleitungen selbst und schickt den Schlüssel nur an denselben Host mit demselben Protokoll. `ureq` hätte Kopfzeilen wie `X-API-Key` an einen fremden Host weitergegeben.
+- **Tests:** `online/mod.rs`, `online/http.rs` (lokale Server), die Tests der vier Dienste in `core/tests/`.

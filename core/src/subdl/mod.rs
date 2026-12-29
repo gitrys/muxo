@@ -11,9 +11,7 @@ mod hints;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
-use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use specta::Type;
@@ -21,6 +19,8 @@ use specta::Type;
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::language::LanguageTag;
+use crate::online::http::{FileRequest, Http};
+use crate::online::{Keyed, OnlineService, Service, cache_migrations, flag, invalid, number, text};
 use crate::secrets::{KeyStatus, Secrets};
 use crate::tmdb::ApiKey;
 
@@ -30,9 +30,6 @@ pub use hints::{
 };
 
 const BASE_URL: &str = "https://api.subdl.com/api/v1";
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longest answer read; a page of 30 results is far below.
-const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
 const SUBS_PER_PAGE: u32 = 30;
 /// A search loads its result pages up to this many, one request each (as in the old app).
 pub const MAX_PAGES: u32 = 5;
@@ -43,13 +40,13 @@ pub const CACHE_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 /// Most searches kept; the oldest go first.
 pub const CACHE_MAX_ENTRIES: u32 = 500;
 
-pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
+pub const CACHE_MIGRATIONS: TableMigrations = cache_migrations!("subdl_cache");
+
+pub(crate) static SERVICE: Service = Service {
+    name: "SubDL",
     table: "subdl_cache",
-    steps: &["CREATE TABLE subdl_cache (
-        query TEXT PRIMARY KEY,
-        result TEXT NOT NULL,
-        fetched_at INTEGER NOT NULL
-    );"],
+    key_from: "Copy the API key from your account on subdl.com.",
+    too_many: "SubDL's daily limit is reached. Try again tomorrow.",
 };
 
 /// Film or series, as SubDL's `type`.
@@ -101,10 +98,6 @@ pub struct SubdlQuery {
     pub episode: Option<u32>,
     /// SubDL language codes, two upper-case letters (`EN`, `DE`), in the order chosen.
     pub languages: Vec<String>,
-}
-
-fn invalid(message: &str) -> AppError {
-    AppError::InvalidInput(message.to_owned())
 }
 
 impl SubdlQuery {
@@ -406,6 +399,8 @@ pub struct Reference {
     pub file_name: String,
     pub name_query: SubdlQuery,
     pub tmdb_id: Option<u32>,
+    /// The video's hash, when the setting lets Muxo send it (OpenSubtitles, D187).
+    pub moviehash: Option<String>,
 }
 
 /// A listed episode of a season search: what its subtitles are matched against.
@@ -591,31 +586,12 @@ pub trait SubdlTransport: Send + Sync {
     fn download(&self, path: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError>;
 }
 
-pub struct HttpTransport {
-    agent: ureq::Agent,
-    /// For archives from dl.subdl.com: a longer time limit, at most 3 redirects (D72).
-    downloads: ureq::Agent,
-}
+pub struct HttpTransport(Http);
 
 impl Default for HttpTransport {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(NETWORK_TIMEOUT))
-            .timeout_recv_response(Some(NETWORK_TIMEOUT))
-            .timeout_per_read(Some(NETWORK_TIMEOUT))
-            .user_agent(concat!("Muxo/", env!("CARGO_PKG_VERSION")))
-            .build();
-        let downloads = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(3)
-            .timeout_global(Some(download::DOWNLOAD_TIMEOUT))
-            .user_agent(concat!("Muxo/", env!("CARGO_PKG_VERSION")))
-            .build();
-        HttpTransport {
-            agent: ureq::Agent::new_with_config(config),
-            downloads: ureq::Agent::new_with_config(downloads),
-        }
+        let user_agent = concat!("Muxo/", env!("CARGO_PKG_VERSION"));
+        HttpTransport(Http::new(&SERVICE, user_agent))
     }
 }
 
@@ -626,77 +602,26 @@ impl SubdlTransport for HttpTransport {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
-        let mut request = self.agent.get(format!("{BASE_URL}{path}"));
-        for (name, value) in query {
-            request = request.query(*name, value);
-        }
-        request = request.query("api_key", key.as_str());
-        let response = request
-            .call()
-            .map_err(|e| unreachable(path, &e.to_string(), key))?;
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .with_config()
-            .limit(MAX_ANSWER_BYTES)
-            .read_to_string()
-            .map_err(|e| unreachable(path, &e.to_string(), key))?;
-        Ok((status, body))
+        let mut query: Vec<(&str, &str)> = query.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        query.push(("api_key", key.as_str()));
+        let url = format!("{BASE_URL}{path}");
+        self.0.get(path, &url, &query, &[], &[key.as_str()])
     }
 
     fn download(&self, path: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError> {
-        let mut request = self
-            .downloads
-            .get(format!("{}{path}", download::DOWNLOAD_HOST));
-        if let Some(key) = key {
-            request = request.query("api_key", key.as_str());
-        }
-        // An error of ureq can hold the URL with the key: masked like every other answer.
-        let mask = |reason: String| match key {
-            Some(key) => unreachable(path, &reason, key),
-            None => AppError::ToolFailed(format!(
-                "SubDL is not reachable ({path}): {reason}. Check the internet connection and try again."
-            )),
-        };
-        let response = request.call().map_err(|e| mask(e.to_string()))?;
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .with_config()
-            .limit(download::MAX_DOWNLOAD_BYTES)
-            .read_to_vec();
-        match body {
-            Ok(bytes) => Ok((status, bytes)),
-            Err(ureq::Error::BodyExceedsLimit(_)) => Err(download::too_large()),
-            Err(e) => Err(mask(e.to_string())),
-        }
+        let secrets: Vec<&str> = key.map(ApiKey::as_str).into_iter().collect();
+        let query: Vec<(&str, &str)> = secrets.iter().map(|key| ("api_key", *key)).collect();
+        self.0.file(&FileRequest {
+            what: path,
+            url: &format!("{}{path}", download::DOWNLOAD_HOST),
+            query: &query,
+            key: None,
+            secrets: &secrets,
+            max_bytes: download::MAX_DOWNLOAD_BYTES,
+            too_large: download::too_large,
+            elsewhere: &|_| true,
+        })
     }
-}
-
-/// The reason of ureq can hold the full URL with the key: left out then.
-fn unreachable(path: &str, reason: &str, key: &ApiKey) -> AppError {
-    let reason = if reason.contains("api_key") || reason.contains(key.as_str()) {
-        "the request failed"
-    } else {
-        reason
-    };
-    AppError::ToolFailed(format!(
-        "SubDL is not reachable ({path}): {reason}. Check the internet connection and try again."
-    ))
-}
-
-fn rejected() -> AppError {
-    AppError::InvalidState(
-        "SubDL rejected the API key. Check it under Settings › SubDL.".to_owned(),
-    )
-}
-
-fn limit_reached() -> AppError {
-    AppError::ToolFailed("SubDL's daily limit is reached. Try again tomorrow.".to_owned())
-}
-
-fn unreadable() -> AppError {
-    AppError::ToolFailed("SubDL sent an answer Muxo cannot read. Try again later.".to_owned())
 }
 
 fn says_key(message: &str) -> bool {
@@ -730,27 +655,6 @@ fn says_not_found(message: &str) -> bool {
     ]
     .iter()
     .any(|w| m.contains(w))
-}
-
-/// A number SubDL sends as number or text.
-fn number(value: Option<&Value>) -> Option<u32> {
-    match value? {
-        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-fn text(value: Option<&Value>) -> Option<String> {
-    value?
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-fn flag(value: Option<&Value>) -> bool {
-    value.and_then(Value::as_bool) == Some(true)
 }
 
 /// Release names from `releases`: texts, or objects with a `release_name` / `name` / `release` /
@@ -845,8 +749,8 @@ pub struct Page {
 /// Maps an answer to a search (any HTTP status) to a page or an error for the window.
 pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
     match status {
-        401 | 403 => return Err(rejected()),
-        429 => return Err(limit_reached()),
+        401 | 403 => return Err(SERVICE.rejected()),
+        429 => return Err(SERVICE.too_many()),
         _ => {}
     }
     let json: Option<Value> = serde_json::from_str(body).ok();
@@ -874,7 +778,7 @@ pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
         (Some(json), Some(false)) => {
             let message = text(json.get("error")).unwrap_or_default();
             if says_key(&message) {
-                Err(rejected())
+                Err(SERVICE.rejected())
             } else if says_not_found(&message) {
                 Ok(Page {
                     titles: Vec::new(),
@@ -882,7 +786,7 @@ pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
                     total_pages: 1,
                 })
             } else if says_limit(&message) {
-                Err(limit_reached())
+                Err(SERVICE.too_many())
             } else if message.is_empty() {
                 Err(AppError::ToolFailed(format!(
                     "The SubDL search failed (HTTP {status}). Try again later."
@@ -893,10 +797,8 @@ pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
                 )))
             }
         }
-        _ if status >= 500 => Err(AppError::ToolFailed(format!(
-            "SubDL answered HTTP {status}. Try again later."
-        ))),
-        _ => Err(unreadable()),
+        _ if status >= 500 => Err(SERVICE.failing(status)),
+        _ => Err(SERVICE.unreadable()),
     }
 }
 
@@ -933,23 +835,23 @@ fn quota(value: Option<&Value>) -> Option<SubdlQuota> {
 /// Maps an answer of `/me` to the quotas.
 pub fn parse_account(status: u16, body: &str) -> Result<SubdlAccount, AppError> {
     match status {
-        401 | 403 => return Err(rejected()),
-        429 => return Err(limit_reached()),
+        401 | 403 => return Err(SERVICE.rejected()),
+        429 => return Err(SERVICE.too_many()),
         _ => {}
     }
-    let json: Value = serde_json::from_str(body).map_err(|_| unreadable())?;
+    let json: Value = serde_json::from_str(body).map_err(|_| SERVICE.unreadable())?;
     if json.get("status").and_then(Value::as_bool) == Some(false) {
         let message = text(json.get("error")).unwrap_or_default();
         return Err(if says_key(&message) {
-            rejected()
+            SERVICE.rejected()
         } else {
             AppError::ToolFailed(format!("SubDL did not give the quota: {message}"))
         });
     }
-    let account = json.get("apiAccount").ok_or_else(unreadable)?;
+    let account = json.get("apiAccount").ok_or_else(|| SERVICE.unreadable())?;
     Ok(SubdlAccount {
         reset_at: text(account.get("resetAt")),
-        requests: quota(account.get("requests")).ok_or_else(unreadable)?,
+        requests: quota(account.get("requests")).ok_or_else(|| SERVICE.unreadable())?,
         downloads: quota(account.get("downloads")),
     })
 }
@@ -957,8 +859,7 @@ pub fn parse_account(status: u16, body: &str) -> Result<SubdlAccount, AppError> 
 /// Searches SubDL with a cache in SQLite; holds the SubDL key.
 pub struct Subdl {
     transport: Arc<dyn SubdlTransport>,
-    db: Option<Arc<Db>>,
-    secrets: Secrets,
+    keyed: Keyed,
     /// Where downloaded archives wait for a choice (D72); `None` without a data folder.
     archives: Option<PathBuf>,
     /// Subtitles saved from SubDL in this session, the only ones "Show in folder" shows (D72).
@@ -979,8 +880,7 @@ impl Subdl {
     pub fn new(transport: Arc<dyn SubdlTransport>, db: Option<Arc<Db>>, secrets: Secrets) -> Subdl {
         Subdl {
             transport,
-            db,
-            secrets,
+            keyed: Keyed::new(&SERVICE, db, secrets),
             archives: None,
             saved: Mutex::new(Vec::new()),
             account: Mutex::new(None),
@@ -993,67 +893,14 @@ impl Subdl {
         self
     }
 
-    pub fn status(&self) -> KeyStatus {
-        self.secrets.status()
-    }
-
-    /// The key itself, for a backup with keys and for taking one from it (D201).
-    pub fn secrets(&self) -> &Secrets {
-        &self.secrets
-    }
-
-    fn key(&self) -> Result<ApiKey, AppError> {
-        self.secrets.key().ok_or_else(|| {
-            AppError::InvalidState("No SubDL key: add it under Settings › SubDL.".to_owned())
-        })
-    }
-
-    /// Checks `input` with SubDL (`/me`), keeps it and empties the cache: another key can be
-    /// another account. The key never goes back to the window.
-    pub fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
-        let input = input.trim();
-        if input.is_empty() || input.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(invalid("Paste the SubDL API key without spaces."));
-        }
-        let key = ApiKey::new(input)?;
-        let (status, body) = self.request("/me", &[], &key)?;
-        let accepted = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|j| j.get("status").and_then(Value::as_bool));
-        match (status, accepted) {
-            (200..=299, Some(true)) => {}
-            (401 | 403, _) | (_, Some(false)) => {
-                return Err(invalid(
-                    "SubDL does not accept this key. Copy the API key from your account on subdl.com.",
-                ));
-            }
-            (429, _) => return Err(limit_reached()),
-            (status, _) => {
-                return Err(AppError::ToolFailed(format!(
-                    "SubDL answered HTTP {status} when checking the key. Try again later."
-                )));
-            }
-        }
-        let status = self.secrets.set_key(key)?;
-        self.clear_cache();
-        Ok(status)
-    }
-
     /// The daily quotas of the key's account (`/me`, D72). Only `apiAccount` is read; the user
     /// and plan details SubDL sends along are neither kept nor logged.
     pub fn account(&self) -> Result<SubdlAccount, AppError> {
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let (status, body) = self.request("/me", &[], &key)?;
         let account = parse_account(status, &body)?;
         *self.account.lock().unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
         Ok(account)
-    }
-
-    /// Forgets the key (keyring and session) and empties the cache.
-    pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
-        let status = self.secrets.remove_key()?;
-        self.clear_cache();
-        Ok(status)
     }
 
     /// Searches SubDL: the cached answer while it is fresh (unless `refresh`), else up to
@@ -1066,13 +913,9 @@ impl Subdl {
         now_ms: i64,
     ) -> Result<Fetched, AppError> {
         let query = query.checked()?;
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let cache_key = query.cache_key();
-        if !refresh && let Some(cached) = self.cached(&cache_key, now_ms) {
-            log::debug!(
-                "SubDL search from the cache ({} subtitles)",
-                cached.subtitles.len()
-            );
+        if !refresh && let Some(cached) = self.keyed.cache.get(&cache_key, now_ms) {
             return Ok(cached);
         }
         let parameters = query.parameters();
@@ -1121,48 +964,9 @@ impl Subdl {
             fetched.total_pages
         );
         if fetched.partial.is_none() {
-            self.store(&cache_key, &fetched, now_ms);
+            self.keyed.cache.put(&cache_key, &fetched, now_ms);
         }
         Ok(fetched)
-    }
-
-    /// A search for the window. With a `reference` (the listed file): "fits" against its name,
-    /// and when the search by its TMDB id finds nothing, the search by name once, with a note.
-    pub fn search_for(
-        &self,
-        query: &SubdlQuery,
-        reference: Option<&Reference>,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        self.search_with(
-            query,
-            reference.map(|r| (r.tmdb_id, &r.name_query)),
-            reference.map(|r| r.file_name.as_str()),
-            refresh,
-            now_ms,
-        )
-    }
-
-    /// A search for the listed episodes of one season (P7a): what each result covers and fits
-    /// ([`mark_episodes`]); when the search by the show's TMDB id finds nothing, the search by
-    /// name once, as for one file.
-    pub fn search_for_season(
-        &self,
-        query: &SubdlQuery,
-        season: &SeasonReference,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        let mut result = self.search_with(
-            query,
-            Some((season.tmdb_id, &season.name_query)),
-            None,
-            refresh,
-            now_ms,
-        )?;
-        mark_episodes(&mut result, season);
-        Ok(result)
     }
 
     /// The search, with the search by name to fall back to (`fallback`: the TMDB id it is for
@@ -1226,80 +1030,77 @@ impl Subdl {
     ) -> Result<(u16, String), AppError> {
         // Only the API path goes to the log: the query holds the key. /me also holds the
         // account's details, so no body is ever logged.
-        let answer = self.transport.get(path, query, key);
-        match &answer {
-            Ok((status, _)) => log::debug!("SubDL {path}: HTTP {status}"),
-            Err(e) => log::warn!("SubDL {path}: {e}"),
-        }
-        answer
+        SERVICE.logged(path, self.transport.get(path, query, key))
+    }
+}
+
+impl OnlineService for Subdl {
+    fn keyed(&self) -> &Keyed {
+        &self.keyed
     }
 
-    /// A fresh cached search, marked with its time; an unreadable or old one counts as none.
-    fn cached(&self, cache_key: &str, now_ms: i64) -> Option<Fetched> {
-        let db = self.db.as_ref()?;
-        let row: Option<(String, i64)> = db
-            .read(|c| {
-                c.query_row(
-                    "SELECT result, fetched_at FROM subdl_cache WHERE query = ?1",
-                    params![cache_key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
-            })
-            .unwrap_or_else(|e| {
-                log::warn!("Reading the SubDL cache failed: {e}");
-                None
-            });
-        let (json, fetched_at) = row?;
-        if now_ms - fetched_at >= CACHE_MAX_AGE_MS {
-            return None;
+    /// Checks `input` with SubDL (`/me`), keeps it and empties the cache: another key can be
+    /// another account. The key never goes back to the window.
+    fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
+        let key = SERVICE.typed_key(input)?;
+        let (status, body) = self.request("/me", &[], &key)?;
+        let accepted = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|j| j.get("status").and_then(Value::as_bool));
+        match (status, accepted) {
+            (200..=299, Some(true)) => {}
+            (401 | 403, _) | (_, Some(false)) => {
+                return Err(invalid(
+                    "SubDL does not accept this key. Copy the API key from your account on subdl.com.",
+                ));
+            }
+            (429, _) => return Err(SERVICE.too_many()),
+            (status, _) => {
+                return Err(AppError::ToolFailed(format!(
+                    "SubDL answered HTTP {status} when checking the key. Try again later."
+                )));
+            }
         }
-        let mut fetched: Fetched = serde_json::from_str(&json).ok()?;
-        fetched.cached_at_ms = Some(fetched_at);
-        Some(fetched)
+        self.keyed.keep(key)
     }
 
-    /// Keeps a complete search; a failing cache only costs a request next time.
-    fn store(&self, cache_key: &str, fetched: &Fetched, now_ms: i64) {
-        let Some(db) = &self.db else { return };
-        let Ok(json) = serde_json::to_string(fetched) else {
-            return;
-        };
-        let written = db.write(|t| {
-            t.execute(
-                "INSERT INTO subdl_cache (query, result, fetched_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(query) DO UPDATE SET result = excluded.result,
-                 fetched_at = excluded.fetched_at",
-                params![cache_key, json, now_ms],
-            )?;
-            t.execute(
-                "DELETE FROM subdl_cache WHERE fetched_at < ?1 OR query NOT IN
-                 (SELECT query FROM subdl_cache ORDER BY fetched_at DESC LIMIT ?2)",
-                params![now_ms - CACHE_MAX_AGE_MS, CACHE_MAX_ENTRIES],
-            )
-        });
-        if let Err(e) = written {
-            log::warn!("Storing a SubDL search failed: {e}");
-        }
+    /// A search for the window. With a `reference` (the listed file): "fits" against its name,
+    /// and when the search by its TMDB id finds nothing, the search by name once, with a note.
+    fn search_for(
+        &self,
+        query: &SubdlQuery,
+        reference: Option<&Reference>,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        self.search_with(
+            query,
+            reference.map(|r| (r.tmdb_id, &r.name_query)),
+            reference.map(|r| r.file_name.as_str()),
+            refresh,
+            now_ms,
+        )
     }
 
-    /// Empties the cache (after a key change).
-    pub fn clear_cache(&self) {
-        let Some(db) = &self.db else { return };
-        if let Err(e) = db.write(|t| t.execute("DELETE FROM subdl_cache", [])) {
-            log::warn!("Emptying the SubDL cache failed: {e}");
-        }
-    }
-
-    /// How many searches the cache holds (for tests).
-    pub fn cache_size(&self) -> u32 {
-        self.db
-            .as_ref()
-            .and_then(|db| {
-                db.read(|c| c.query_row("SELECT COUNT(*) FROM subdl_cache", [], |r| r.get(0)))
-                    .ok()
-            })
-            .unwrap_or(0)
+    /// A search for the listed episodes of one season (P7a): what each result covers and fits
+    /// ([`mark_episodes`]); when the search by the show's TMDB id finds nothing, the search by
+    /// name once, as for one file.
+    fn search_for_season(
+        &self,
+        query: &SubdlQuery,
+        season: &SeasonReference,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        let mut result = self.search_with(
+            query,
+            Some((season.tmdb_id, &season.name_query)),
+            None,
+            refresh,
+            now_ms,
+        )?;
+        mark_episodes(&mut result, season);
+        Ok(result)
     }
 }
 
@@ -1400,21 +1201,6 @@ mod tests {
         assert_eq!(get("languages"), Some("DE,EN"));
         assert_eq!(get("file_name"), None);
         assert_eq!(get("api_key"), None);
-    }
-
-    #[test]
-    fn a_network_error_never_holds_the_key() {
-        let key = ApiKey::new("abc123secret").unwrap();
-        let with_url = unreachable(
-            "/subtitles",
-            "io: https://api.subdl.com/api/v1/subtitles?film_name=A&api_key=abc123secret",
-            &key,
-        );
-        assert!(!with_url.to_string().contains("abc123secret"));
-        let with_key = unreachable("/me", "bad abc123secret", &key);
-        assert!(!with_key.to_string().contains("abc123secret"));
-        let plain = unreachable("/me", "connection refused", &key);
-        assert!(plain.to_string().contains("connection refused"));
     }
 
     #[test]

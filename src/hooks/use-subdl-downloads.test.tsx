@@ -9,10 +9,7 @@ vi.mock("@/bindings", async (importOriginal) => {
     ...actual,
     commands: {
       ...actual.commands,
-      subdlDownload: vi.fn(),
-      opensubtitlesDownload: vi.fn(),
-      subsourceDownload: vi.fn(),
-      jimakuDownload: vi.fn(),
+      onlineDownload: vi.fn(),
       subdlTake: vi.fn(),
     },
   };
@@ -60,10 +57,7 @@ describe("downloads from either service (D187)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     const downloaded = ok({ entries: [{ name: "Film.en.srt", size: 10 }], suggested: "Film.en.srt", downloaded: true });
-    vi.mocked(commands.opensubtitlesDownload).mockResolvedValue(downloaded);
-    vi.mocked(commands.subdlDownload).mockResolvedValue(downloaded);
-    vi.mocked(commands.subsourceDownload).mockResolvedValue(downloaded);
-    vi.mocked(commands.jimakuDownload).mockResolvedValue(downloaded);
+    vi.mocked(commands.onlineDownload).mockResolvedValue(downloaded);
     vi.mocked(commands.subdlTake).mockResolvedValue(
       ok({ path: null, fileName: "Film.en.forced.srt", language: "en", forced: true, hearingImpaired: false, byFileName: false }),
     );
@@ -77,8 +71,7 @@ describe("downloads from either service (D187)", () => {
       outcome = await result.current.run(subtitle({}), "addToFile");
     });
     expect(outcome).toBe("done");
-    expect(commands.opensubtitlesDownload).toHaveBeenCalledWith("opensubtitles:7", "/v/Film.mkv");
-    expect(commands.subdlDownload).not.toHaveBeenCalled();
+    expect(vi.mocked(commands.onlineDownload).mock.calls).toEqual([["openSubtitles", "opensubtitles:7", "/v/Film.mkv"]]);
     expect(onDownloaded).toHaveBeenCalledTimes(1);
     expect(commands.subdlTake).toHaveBeenCalledWith(
       expect.objectContaining({ url: "opensubtitles:7", entry: "Film.en.srt", forced: true, mode: "addToFile" }),
@@ -90,8 +83,7 @@ describe("downloads from either service (D187)", () => {
     await act(async () => {
       await result.current.run(subtitle({ source: "subdl", url: "/subtitle/1.zip", fileId: null }), "addToFile");
     });
-    expect(commands.subdlDownload).toHaveBeenCalledWith("/subtitle/1.zip", "/v/Film.mkv");
-    expect(commands.opensubtitlesDownload).not.toHaveBeenCalled();
+    expect(vi.mocked(commands.onlineDownload).mock.calls).toEqual([["subdl", "/subtitle/1.zip", "/v/Film.mkv"]]);
   });
 
   it("fetches a SubSource result from SubSource (D194)", async () => {
@@ -99,9 +91,7 @@ describe("downloads from either service (D187)", () => {
     await act(async () => {
       await result.current.run(subtitle({ source: "subSource", url: "subsource:12345", fileId: null }), "addToFile");
     });
-    expect(commands.subsourceDownload).toHaveBeenCalledWith("subsource:12345", "/v/Film.mkv");
-    expect(commands.subdlDownload).not.toHaveBeenCalled();
-    expect(commands.opensubtitlesDownload).not.toHaveBeenCalled();
+    expect(vi.mocked(commands.onlineDownload).mock.calls).toEqual([["subSource", "subsource:12345", "/v/Film.mkv"]]);
   });
 
   it("fetches a Jimaku file from Jimaku (D195)", async () => {
@@ -110,7 +100,6 @@ describe("downloads from either service (D187)", () => {
     await act(async () => {
       await result.current.run(subtitle({ source: "jimaku", url, fileId: null }), "addToFile");
     });
-    expect(commands.jimakuDownload).toHaveBeenCalledWith(url, "/v/Film.mkv");
-    expect(commands.subdlDownload).not.toHaveBeenCalled();
+    expect(vi.mocked(commands.onlineDownload).mock.calls).toEqual([["jimaku", url, "/v/Film.mkv"]]);
   });
 });

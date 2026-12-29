@@ -5,20 +5,19 @@
 //! second download (OpenSubtitles counts each one).
 
 use std::io::Write;
-use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use specta::Type;
 
 use super::login::{Credentials, LoginStatus, Token};
-use super::{API_HOST, OpenSubtitles, Request, number, rejected, text, too_many, unreadable};
+use super::{API_HOST, OpenSubtitles, Request, SERVICE};
 use crate::AppError;
+use crate::online::{number, text};
 use crate::tmdb::ApiKey;
 
 /// Largest subtitle file taken; real ones are far below.
 pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
-pub const FILE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Subtitle formats Muxo adds (as D34); OpenSubtitles sends SRT unless asked for another.
 const EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt"];
 
@@ -183,16 +182,16 @@ impl OpenSubtitles {
                     "OpenSubtitles does not accept this user name and password.".to_owned(),
                 ));
             }
-            403 => return Err(rejected()),
-            429 => return Err(too_many()),
+            403 => return Err(SERVICE.rejected()),
+            429 => return Err(SERVICE.too_many()),
             status => {
                 return Err(AppError::ToolFailed(format!(
                     "OpenSubtitles answered HTTP {status} to the login. Try again later."
                 )));
             }
         }
-        let json: Value = serde_json::from_str(&answer).map_err(|_| unreadable())?;
-        let token = text(json.get("token")).ok_or_else(unreadable)?;
+        let json: Value = serde_json::from_str(&answer).map_err(|_| SERVICE.unreadable())?;
+        let token = text(json.get("token")).ok_or_else(|| SERVICE.unreadable())?;
         // A login may name another host for this account; only one of OpenSubtitles counts.
         let host = text(json.get("base_url"))
             .map(|h| {
@@ -217,7 +216,7 @@ impl OpenSubtitles {
     /// Checks the account with a login and keeps it (keyring, else this session).
     pub fn set_login(&self, username: &str, password: &str) -> Result<LoginStatus, AppError> {
         let credentials = Credentials::new(username, password)?;
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let token = self.log_in(&credentials, &key)?;
         self.login.set(credentials, token)
     }
@@ -267,23 +266,23 @@ impl OpenSubtitles {
     /// The day's downloads: with an account from `/infos/user`, without one the count the last
     /// download gave (`None` before any).
     pub fn account(&self) -> Result<Option<OpenSubtitlesQuota>, AppError> {
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let Some(credentials) = self.login.credentials() else {
             return Ok(self.quota());
         };
         let (status, body) = self.send_as_user("/infos/user", None, &key)?;
         match status {
             200..=299 => {}
-            403 => return Err(rejected()),
-            429 => return Err(too_many()),
+            403 => return Err(SERVICE.rejected()),
+            429 => return Err(SERVICE.too_many()),
             status => {
                 return Err(AppError::ToolFailed(format!(
                     "OpenSubtitles did not give the downloads left (HTTP {status})."
                 )));
             }
         }
-        let json: Value = serde_json::from_str(&body).map_err(|_| unreadable())?;
-        let data = json.get("data").ok_or_else(unreadable)?;
+        let json: Value = serde_json::from_str(&body).map_err(|_| SERVICE.unreadable())?;
+        let data = json.get("data").ok_or_else(|| SERVICE.unreadable())?;
         let before = self.quota();
         let quota = OpenSubtitlesQuota {
             remaining: number(data.get("remaining_downloads")),
@@ -300,7 +299,7 @@ impl OpenSubtitles {
     /// store of downloads ([`crate::subdl::Subdl::download_with`]). Counts as one download.
     pub fn fetch_file(&self, url: &str) -> Result<Vec<u8>, AppError> {
         let file_id = file_id_of(url)?;
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let body = json!({ "file_id": file_id });
         let (status, answer) = self.send_as_user("/download", Some(&body), &key)?;
         let json: Option<Value> = serde_json::from_str(&answer).ok();
@@ -339,20 +338,20 @@ impl OpenSubtitles {
                         .to_owned(),
                 ));
             }
-            403 => return Err(rejected()),
+            403 => return Err(SERVICE.rejected()),
             404 | 410 => {
                 return Err(AppError::InvalidInput(
                     "OpenSubtitles no longer has this subtitle.".to_owned(),
                 ));
             }
-            429 => return Err(too_many()),
+            429 => return Err(SERVICE.too_many()),
             status => {
                 return Err(AppError::ToolFailed(format!(
                     "OpenSubtitles answered HTTP {status} to the download. Try again later."
                 )));
             }
         }
-        let link = field("link").ok_or_else(unreadable)?;
+        let link = field("link").ok_or_else(|| SERVICE.unreadable())?;
         let link = checked_file_link(&link)?;
         let before = self.quota();
         self.set_quota(OpenSubtitlesQuota {

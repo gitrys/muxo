@@ -13,10 +13,7 @@ vi.mock("@/bindings", async (importOriginal) => {
     ...actual,
     commands: {
       ...actual.commands,
-      subdlStatus: vi.fn(),
-      opensubtitlesStatus: vi.fn(),
-      subsourceStatus: vi.fn(),
-      jimakuStatus: vi.fn(),
+      onlineKeyStatus: vi.fn(),
       onlineSubtitlesSettings: vi.fn(),
       subdlFiles: vi.fn(),
       subdlAccount: vi.fn(),
@@ -131,10 +128,7 @@ const savedLast = () => [...(vi.mocked(commands.setCollapsedGroups).mock.lastCal
 describe("Expand all / Collapse all in the Online subtitles list", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(commands.subdlStatus).mockResolvedValue(ok({ state: "saved", note: null }));
-    vi.mocked(commands.opensubtitlesStatus).mockResolvedValue(ok({ state: "saved", note: null }));
-    vi.mocked(commands.subsourceStatus).mockResolvedValue(ok({ state: "saved", note: null }));
-    vi.mocked(commands.jimakuStatus).mockResolvedValue(ok({ state: "saved", note: null }));
+    vi.mocked(commands.onlineKeyStatus).mockResolvedValue(ok({ state: "saved", note: null }));
     vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["subdl"], sendMoviehash: true }));
     vi.mocked(commands.subdlFiles).mockResolvedValue(ok(FILES.map(listed)));
     vi.mocked(commands.subdlAccount).mockReturnValue(new Promise(() => {}));

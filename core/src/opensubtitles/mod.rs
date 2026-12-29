@@ -16,14 +16,14 @@ mod login;
 pub use login::LoginStatus;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
 use crate::language::LanguageTag;
+use crate::online::http::{FileRequest, Header, Http};
+use crate::online::{Keyed, OnlineService, Service, cache_migrations, flag, invalid, number, text};
 use crate::secrets::{KeyStatus, SecretStore, Secrets};
 use crate::subdl::{
     Fetched, FlagHints, OnlineSource, Reference, SeasonReference, SubdlQuery, SubdlResult,
@@ -33,9 +33,6 @@ use crate::tmdb::ApiKey;
 
 /// The API's host; after a login OpenSubtitles may name another one (`base_url`, e.g. for VIPs).
 pub const API_HOST: &str = "api.opensubtitles.com";
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longest answer read; a page of results is far below.
-const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
 /// A search loads its result pages up to this many, one request each. Fewer than SubDL's 5:
 /// OpenSubtitles sends more per page and allows few requests per second.
 pub const MAX_PAGES: u32 = 3;
@@ -44,13 +41,13 @@ pub const CACHE_MAX_AGE_MS: i64 = crate::subdl::CACHE_MAX_AGE_MS;
 /// Most searches kept; the oldest go first.
 pub const CACHE_MAX_ENTRIES: u32 = crate::subdl::CACHE_MAX_ENTRIES;
 
-pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
+pub const CACHE_MIGRATIONS: TableMigrations = cache_migrations!("opensubtitles_cache");
+
+pub(crate) static SERVICE: Service = Service {
+    name: "OpenSubtitles",
     table: "opensubtitles_cache",
-    steps: &["CREATE TABLE opensubtitles_cache (
-        query TEXT PRIMARY KEY,
-        result TEXT NOT NULL,
-        fetched_at INTEGER NOT NULL
-    );"],
+    key_from: "Copy the API key of your consumer on opensubtitles.com.",
+    too_many: "OpenSubtitles got too many requests. Wait a moment and try again.",
 };
 
 /// A search as OpenSubtitles takes it: the parameters, sorted by name, without the page.
@@ -59,10 +56,6 @@ pub struct Search {
     parameters: Vec<(&'static str, String)>,
     /// The checked query, for the languages the groups are ordered by.
     pub query: SubdlQuery,
-}
-
-fn invalid(message: &str) -> AppError {
-    AppError::InvalidInput(message.to_owned())
 }
 
 /// OpenSubtitles' codes for a language of the form (two letters, `DE`): lower case; Portuguese
@@ -206,34 +199,13 @@ pub trait OpenSubtitlesTransport: Send + Sync {
     fn fetch(&self, url: &str) -> Result<(u16, Vec<u8>), AppError>;
 }
 
-pub struct HttpTransport {
-    agent: ureq::Agent,
-    /// For the subtitle file of a download: no key goes there, at most 3 redirects.
-    files: ureq::Agent,
-}
-
 /// OpenSubtitles wants an app name and version as user agent.
-const USER_AGENT: &str = concat!("Muxo v", env!("CARGO_PKG_VERSION"));
+pub struct HttpTransport(Http);
 
 impl Default for HttpTransport {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(NETWORK_TIMEOUT))
-            .timeout_recv_response(Some(NETWORK_TIMEOUT))
-            .timeout_per_read(Some(NETWORK_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        let files = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(3)
-            .timeout_global(Some(download::FILE_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        HttpTransport {
-            agent: ureq::Agent::new_with_config(config),
-            files: ureq::Agent::new_with_config(files),
-        }
+        let user_agent = concat!("Muxo v", env!("CARGO_PKG_VERSION"));
+        HttpTransport(Http::new(&SERVICE, user_agent))
     }
 }
 
@@ -246,124 +218,41 @@ impl OpenSubtitlesTransport for HttpTransport {
             body,
             token,
         } = *request;
-        let url = if query.is_empty() {
-            format!("https://{host}/api/v1{path}")
-        } else {
-            format!("https://{host}/api/v1{path}?{}", query_string(query))
-        };
+        let mut url = format!("https://{host}/api/v1{path}");
+        if !query.is_empty() {
+            url = format!("{url}?{}", query_string(query));
+        }
         let bearer = token.map(|t| format!("Bearer {t}"));
-        let mask = |e: ureq::Error| unreachable(path, &e.to_string(), key, token);
-        let response = match body {
-            None => {
-                let mut call = self
-                    .agent
-                    .get(url)
-                    .header("Api-Key", key.as_str())
-                    .header("Accept", "application/json");
-                if let Some(bearer) = &bearer {
-                    call = call.header("Authorization", bearer);
-                }
-                call.call().map_err(mask)?
-            }
-            Some(body) => {
-                let mut call = self
-                    .agent
-                    .post(url)
-                    .header("Api-Key", key.as_str())
-                    .header("Accept", "application/json");
-                if let Some(bearer) = &bearer {
-                    call = call.header("Authorization", bearer);
-                }
-                call.header("Content-Type", "application/json")
-                    .send(body.to_string())
-                    .map_err(mask)?
-            }
-        };
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .with_config()
-            .limit(MAX_ANSWER_BYTES)
-            .read_to_string()
-            .map_err(|e| unreachable(path, &e.to_string(), key, token))?;
-        Ok((status, body))
+        let mut headers = vec![Header {
+            name: "Api-Key",
+            value: key.as_str(),
+        }];
+        if let Some(bearer) = &bearer {
+            headers.push(Header {
+                name: "Authorization",
+                value: bearer,
+            });
+        }
+        let secrets: Vec<&str> = [Some(key.as_str()), token].into_iter().flatten().collect();
+        match body {
+            None => self.0.get(path, &url, &[], &headers, &secrets),
+            Some(body) => self.0.post(path, &url, body, &headers, &secrets),
+        }
     }
 
     fn fetch(&self, url: &str) -> Result<(u16, Vec<u8>), AppError> {
-        // The link holds a one-time ticket: never in a message or the log.
-        let failed = |reason: &str| {
-            AppError::ToolFailed(format!(
-                "The subtitle file from OpenSubtitles could not be fetched: {reason}. Try again."
-            ))
-        };
-        let response = self
-            .files
-            .get(url)
-            .call()
-            .map_err(|_| failed("the request failed"))?;
-        let status = response.status().as_u16();
-        match response
-            .into_body()
-            .with_config()
-            .limit(download::MAX_FILE_BYTES)
-            .read_to_vec()
-        {
-            Ok(bytes) => Ok((status, bytes)),
-            Err(ureq::Error::BodyExceedsLimit(_)) => Err(download::too_large()),
-            Err(_) => Err(failed("the answer broke off")),
-        }
+        self.0.file(&FileRequest {
+            what: "download",
+            url,
+            query: &[],
+            key: None,
+            // The link holds a one-time ticket: never in a message or the log.
+            secrets: &[url],
+            max_bytes: download::MAX_FILE_BYTES,
+            too_large: download::too_large,
+            elsewhere: &|_| true,
+        })
     }
-}
-
-/// Key and token go in headers, not the URL; a reason that holds one all the same is left out.
-fn unreachable(path: &str, reason: &str, key: &ApiKey, token: Option<&str>) -> AppError {
-    let reason = if reason.contains(key.as_str()) || token.is_some_and(|t| reason.contains(t)) {
-        "the request failed"
-    } else {
-        reason
-    };
-    AppError::ToolFailed(format!(
-        "OpenSubtitles is not reachable ({path}): {reason}. Check the internet connection and try again."
-    ))
-}
-
-fn rejected() -> AppError {
-    AppError::InvalidState(
-        "OpenSubtitles rejected the API key. Check it under Settings › OpenSubtitles.".to_owned(),
-    )
-}
-
-fn too_many() -> AppError {
-    AppError::ToolFailed(
-        "OpenSubtitles got too many requests. Wait a moment and try again.".to_owned(),
-    )
-}
-
-fn unreadable() -> AppError {
-    AppError::ToolFailed(
-        "OpenSubtitles sent an answer Muxo cannot read. Try again later.".to_owned(),
-    )
-}
-
-/// A number sent as number or text.
-fn number(value: Option<&Value>) -> Option<u32> {
-    match value? {
-        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-fn text(value: Option<&Value>) -> Option<String> {
-    value?
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-fn flag(value: Option<&Value>) -> bool {
-    value.and_then(Value::as_bool) == Some(true)
 }
 
 /// The id of a file: `file_id`, or `id` as some answers name it.
@@ -444,13 +333,11 @@ fn message_of(body: &str) -> Option<String> {
 /// Maps an answer to a search (any HTTP status) to a page or an error for the window.
 pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
     match status {
-        401 | 403 => return Err(rejected()),
-        429 => return Err(too_many()),
+        401 | 403 => return Err(SERVICE.rejected()),
+        429 => return Err(SERVICE.too_many()),
         200..=299 => {}
         500.. => {
-            return Err(AppError::ToolFailed(format!(
-                "OpenSubtitles answered HTTP {status}. Try again later."
-            )));
+            return Err(SERVICE.failing(status));
         }
         _ => {
             return Err(AppError::ToolFailed(match message_of(body) {
@@ -459,11 +346,11 @@ pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
             }));
         }
     }
-    let json: Value = serde_json::from_str(body).map_err(|_| unreadable())?;
+    let json: Value = serde_json::from_str(body).map_err(|_| SERVICE.unreadable())?;
     let data = json
         .get("data")
         .and_then(Value::as_array)
-        .ok_or_else(unreadable)?;
+        .ok_or_else(|| SERVICE.unreadable())?;
     Ok(Page {
         subtitles: data.iter().filter_map(parse_subtitle).collect(),
         total_pages: number(json.get("total_pages")).unwrap_or(1).max(1),
@@ -473,8 +360,7 @@ pub fn parse_search(status: u16, body: &str) -> Result<Page, AppError> {
 /// Searches OpenSubtitles with a cache in SQLite; holds the OpenSubtitles key.
 pub struct OpenSubtitles {
     transport: Arc<dyn OpenSubtitlesTransport>,
-    db: Option<Arc<Db>>,
-    secrets: Secrets,
+    keyed: Keyed,
     /// The optional account (D187 part B): name and password, and the token of a login.
     login: login::Login,
     /// The downloads left, as the last login, `/infos/user` or download said.
@@ -490,76 +376,18 @@ impl OpenSubtitles {
     ) -> OpenSubtitles {
         OpenSubtitles {
             transport,
-            db,
-            secrets,
+            keyed: Keyed::new(&SERVICE, db, secrets),
             login: login::Login::load(credentials),
             quota: Mutex::new(None),
         }
     }
 
-    pub fn status(&self) -> KeyStatus {
-        self.secrets.status()
-    }
-
-    /// The key itself, for a backup with keys and for taking one from it (D201).
-    pub fn secrets(&self) -> &Secrets {
-        &self.secrets
-    }
-
-    fn key(&self) -> Result<ApiKey, AppError> {
-        self.secrets.key().ok_or_else(|| {
-            AppError::InvalidState(
-                "No OpenSubtitles key: add it under Settings › OpenSubtitles.".to_owned(),
-            )
-        })
-    }
-
-    /// Checks `input` with OpenSubtitles (`/infos/formats`, which needs a valid key and tells
-    /// nothing of an account), keeps it and empties the cache. The key never goes back to the
-    /// window.
-    pub fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
-        let input = input.trim();
-        if input.is_empty() || input.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(invalid("Paste the OpenSubtitles API key without spaces."));
-        }
-        let key = ApiKey::new(input)?;
-        let (status, _) = self.request("/infos/formats", &[], &key)?;
-        match status {
-            200..=299 => {}
-            401 | 403 => {
-                return Err(invalid(
-                    "OpenSubtitles does not accept this key. Copy the API key of your consumer on opensubtitles.com.",
-                ));
-            }
-            429 => return Err(too_many()),
-            status => {
-                return Err(AppError::ToolFailed(format!(
-                    "OpenSubtitles answered HTTP {status} when checking the key. Try again later."
-                )));
-            }
-        }
-        let status = self.secrets.set_key(key)?;
-        self.clear_cache();
-        Ok(status)
-    }
-
-    /// Forgets the key (keyring and session) and empties the cache.
-    pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
-        let status = self.secrets.remove_key()?;
-        self.clear_cache();
-        Ok(status)
-    }
-
     /// One search, from the cache unless `refresh`; pages up to [`MAX_PAGES`]. A result with a
     /// failed later page is not cached.
     pub fn search(&self, search: &Search, refresh: bool, now_ms: i64) -> Result<Fetched, AppError> {
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let cache_key = search.cache_key();
-        if !refresh && let Some(cached) = self.cached(&cache_key, now_ms) {
-            log::debug!(
-                "OpenSubtitles search from the cache ({} subtitles)",
-                cached.subtitles.len()
-            );
+        if !refresh && let Some(cached) = self.keyed.cache.get(&cache_key, now_ms) {
             return Ok(cached);
         }
         let first = self.page(search, 1, &key)?;
@@ -604,51 +432,9 @@ impl OpenSubtitles {
             fetched.total_pages
         );
         if fetched.partial.is_none() {
-            self.store(&cache_key, &fetched, now_ms);
+            self.keyed.cache.put(&cache_key, &fetched, now_ms);
         }
         Ok(fetched)
-    }
-
-    /// A search for the listed file of `reference` (or none), with the video's hash when given:
-    /// "fits" against its name or the hash; nothing for a TMDB id that is the file's: once more by
-    /// name (as SubDL, D71).
-    pub fn search_for(
-        &self,
-        query: &SubdlQuery,
-        reference: Option<&Reference>,
-        moviehash: Option<&str>,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        self.search_with(
-            query,
-            reference.map(|r| (r.tmdb_id, &r.name_query)),
-            reference.map(|r| r.file_name.as_str()),
-            moviehash,
-            refresh,
-            now_ms,
-        )
-    }
-
-    /// A search for the listed episodes of one season (as SubDL, P7a); no hash, it is one per
-    /// file.
-    pub fn search_for_season(
-        &self,
-        query: &SubdlQuery,
-        season: &SeasonReference,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        let mut result = self.search_with(
-            query,
-            Some((season.tmdb_id, &season.name_query)),
-            None,
-            None,
-            refresh,
-            now_ms,
-        )?;
-        mark_episodes(&mut result, season);
-        Ok(result)
     }
 
     fn search_with(
@@ -714,78 +500,64 @@ impl OpenSubtitles {
 
     fn send(&self, request: &Request<'_>, key: &ApiKey) -> Result<(u16, String), AppError> {
         let path = request.path;
-        let answer = self.transport.send(request, key);
-        match &answer {
-            Ok((status, _)) => log::debug!("OpenSubtitles {path}: HTTP {status}"),
-            Err(e) => log::warn!("OpenSubtitles {path}: {e}"),
-        }
-        answer
+        SERVICE.logged(path, self.transport.send(request, key))
+    }
+}
+
+impl OnlineService for OpenSubtitles {
+    fn keyed(&self) -> &Keyed {
+        &self.keyed
     }
 
-    fn cached(&self, cache_key: &str, now_ms: i64) -> Option<Fetched> {
-        let db = self.db.as_ref()?;
-        let row: Option<(String, i64)> = db
-            .read(|c| {
-                c.query_row(
-                    "SELECT result, fetched_at FROM opensubtitles_cache WHERE query = ?1",
-                    params![cache_key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
-            })
-            .unwrap_or_else(|e| {
-                log::warn!("Reading the OpenSubtitles cache failed: {e}");
-                None
-            });
-        let (json, fetched_at) = row?;
-        if now_ms - fetched_at >= CACHE_MAX_AGE_MS {
-            return None;
-        }
-        let mut fetched: Fetched = serde_json::from_str(&json).ok()?;
-        fetched.cached_at_ms = Some(fetched_at);
-        Some(fetched)
+    /// Checks `input` with OpenSubtitles (`/infos/formats`, which needs a valid key and tells
+    /// nothing of an account), keeps it and empties the cache. The key never goes back to the
+    /// window.
+    fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
+        let key = SERVICE.typed_key(input)?;
+        let (status, _) = self.request("/infos/formats", &[], &key)?;
+        SERVICE.key_accepted(status)?;
+        self.keyed.keep(key)
     }
 
-    fn store(&self, cache_key: &str, fetched: &Fetched, now_ms: i64) {
-        let Some(db) = &self.db else { return };
-        let Ok(json) = serde_json::to_string(fetched) else {
-            return;
-        };
-        let written = db.write(|t| {
-            t.execute(
-                "INSERT INTO opensubtitles_cache (query, result, fetched_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(query) DO UPDATE SET result = excluded.result,
-                 fetched_at = excluded.fetched_at",
-                params![cache_key, json, now_ms],
-            )?;
-            t.execute(
-                "DELETE FROM opensubtitles_cache WHERE fetched_at < ?1 OR query NOT IN
-                 (SELECT query FROM opensubtitles_cache ORDER BY fetched_at DESC LIMIT ?2)",
-                params![now_ms - CACHE_MAX_AGE_MS, CACHE_MAX_ENTRIES],
-            )
-        });
-        if let Err(e) = written {
-            log::warn!("Storing an OpenSubtitles search failed: {e}");
-        }
+    /// A search for the listed file of `reference` (or none), with the video's hash when given:
+    /// "fits" against its name or the hash; nothing for a TMDB id that is the file's: once more by
+    /// name (as SubDL, D71).
+    fn search_for(
+        &self,
+        query: &SubdlQuery,
+        reference: Option<&Reference>,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        self.search_with(
+            query,
+            reference.map(|r| (r.tmdb_id, &r.name_query)),
+            reference.map(|r| r.file_name.as_str()),
+            reference.and_then(|r| r.moviehash.as_deref()),
+            refresh,
+            now_ms,
+        )
     }
 
-    pub fn clear_cache(&self) {
-        let Some(db) = &self.db else { return };
-        if let Err(e) = db.write(|t| t.execute("DELETE FROM opensubtitles_cache", [])) {
-            log::warn!("Emptying the OpenSubtitles cache failed: {e}");
-        }
-    }
-
-    pub fn cache_size(&self) -> u32 {
-        self.db
-            .as_ref()
-            .and_then(|db| {
-                db.read(|c| {
-                    c.query_row("SELECT COUNT(*) FROM opensubtitles_cache", [], |r| r.get(0))
-                })
-                .ok()
-            })
-            .unwrap_or(0)
+    /// A search for the listed episodes of one season (as SubDL, P7a); no hash, it is one per
+    /// file.
+    fn search_for_season(
+        &self,
+        query: &SubdlQuery,
+        season: &SeasonReference,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        let mut result = self.search_with(
+            query,
+            Some((season.tmdb_id, &season.name_query)),
+            None,
+            None,
+            refresh,
+            now_ms,
+        )?;
+        mark_episodes(&mut result, season);
+        Ok(result)
     }
 }
 
@@ -990,26 +762,6 @@ mod tests {
                 .unwrap()
                 .subtitles
                 .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_network_error_never_holds_the_key() {
-        let key = ApiKey::new("abc123secret").unwrap();
-        assert!(
-            !unreachable("/subtitles", "bad abc123secret", &key, None)
-                .to_string()
-                .contains("abc123secret")
-        );
-        assert!(
-            !unreachable("/download", "bad tok.en", &key, Some("tok.en"))
-                .to_string()
-                .contains("tok.en")
-        );
-        assert!(
-            unreachable("/subtitles", "connection refused", &key, None)
-                .to_string()
-                .contains("connection refused")
         );
     }
 

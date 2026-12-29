@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use muxo_core::AppError;
 use muxo_core::db::Db;
 use muxo_core::jimaku::{CACHE_MAX_AGE_MS, Jimaku, JimakuTransport};
+use muxo_core::online::OnlineService;
 use muxo_core::secrets::{KeyState, SecretStore, Secrets, StoreError};
 use muxo_core::subdl::{
     ListedEpisode, OnlineSource, Reference, SeasonReference, SubdlQuery, SubdlType,
@@ -252,6 +253,7 @@ fn a_title_finds_the_seasons_entry() {
             ..SubdlQuery::default()
         },
         tmdb_id: None,
+        moviehash: None,
     };
     fake.answer(
         200,

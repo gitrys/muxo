@@ -16,13 +16,13 @@ pub mod download;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
-use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::online::http::{FileRequest, Header, Http};
+use crate::online::{Keyed, OnlineService, Service, cache_migrations, flag, invalid, number, text};
 use crate::secrets::{KeyStatus, Secrets};
 use crate::subdl::{
     Fetched, FlagHints, ListedEpisode, OnlineSource, Reference, SeasonReference, SubdlQuery,
@@ -32,9 +32,6 @@ use crate::subdl::{
 use crate::tmdb::ApiKey;
 
 pub const BASE_URL: &str = "https://api.subsource.net/api/v1";
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longest answer read; a page of 100 results is far below.
-const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
 /// Results per page, SubSource's most.
 const PER_PAGE: u32 = 100;
 /// Pages loaded per language, one request each. A free key allows 60 requests a minute.
@@ -44,13 +41,13 @@ pub const CACHE_MAX_AGE_MS: i64 = crate::subdl::CACHE_MAX_AGE_MS;
 /// Most searches kept; the oldest go first.
 pub const CACHE_MAX_ENTRIES: u32 = crate::subdl::CACHE_MAX_ENTRIES;
 
-pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
+pub const CACHE_MIGRATIONS: TableMigrations = cache_migrations!("subsource_cache");
+
+pub(crate) static SERVICE: Service = Service {
+    name: "SubSource",
     table: "subsource_cache",
-    steps: &["CREATE TABLE subsource_cache (
-        query TEXT PRIMARY KEY,
-        result TEXT NOT NULL,
-        fetched_at INTEGER NOT NULL
-    );"],
+    key_from: "Copy the API key from the API tab of your account on subsource.net.",
+    too_many: "SubSource got too many requests (a free key allows 60 a minute and 7,200 a day). Wait a moment and try again.",
 };
 
 /// The film searched to check a key: any valid key finds it.
@@ -184,10 +181,6 @@ pub struct Search {
     pub query: SubdlQuery,
 }
 
-fn invalid(message: &str) -> AppError {
-    AppError::InvalidInput(message.to_owned())
-}
-
 impl Search {
     /// The search for `query` (checked as SubDL's), or why it cannot be sent. SubSource finds a
     /// title by IMDb id or text, not by TMDB id: a query with only a TMDB id needs `title` (the
@@ -290,61 +283,19 @@ pub trait SubSourceTransport: Send + Sync {
     fn download(&self, id: u32, key: &ApiKey) -> Result<(u16, Vec<u8>), AppError>;
 }
 
-pub struct HttpTransport {
-    agent: ureq::Agent,
-    /// For a subtitle's ZIP: a longer time limit and no redirect, so the key header never goes
-    /// to another host; [`HttpTransport::download`] follows one to SubSource itself, without it.
-    downloads: ureq::Agent,
-    /// A redirect of a download: no key, at most 3 more.
-    files: ureq::Agent,
-}
+pub struct HttpTransport(Http);
 
-const USER_AGENT: &str = concat!("Muxo v", env!("CARGO_PKG_VERSION"));
-
-impl Default for HttpTransport {
-    fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(NETWORK_TIMEOUT))
-            .timeout_recv_response(Some(NETWORK_TIMEOUT))
-            .timeout_per_read(Some(NETWORK_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        let downloads = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(crate::subdl::download::DOWNLOAD_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        let files = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(3)
-            .timeout_global(Some(crate::subdl::download::DOWNLOAD_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        HttpTransport {
-            agent: ureq::Agent::new_with_config(config),
-            downloads: ureq::Agent::new_with_config(downloads),
-            files: ureq::Agent::new_with_config(files),
-        }
+fn key_header(key: &ApiKey) -> Header<'_> {
+    Header {
+        name: "X-API-Key",
+        value: key.as_str(),
     }
 }
 
-/// Reads a body of at most [`crate::subdl::download::MAX_DOWNLOAD_BYTES`].
-fn read_file(
-    response: ureq::http::Response<ureq::Body>,
-    path: &str,
-    key: &ApiKey,
-) -> Result<Vec<u8>, AppError> {
-    match response
-        .into_body()
-        .with_config()
-        .limit(crate::subdl::download::MAX_DOWNLOAD_BYTES)
-        .read_to_vec()
-    {
-        Ok(bytes) => Ok(bytes),
-        Err(ureq::Error::BodyExceedsLimit(_)) => Err(crate::subdl::download::too_large()),
-        Err(e) => Err(unreachable(path, &e.to_string(), key)),
+impl Default for HttpTransport {
+    fn default() -> Self {
+        let user_agent = concat!("Muxo v", env!("CARGO_PKG_VERSION"));
+        HttpTransport(Http::new(&SERVICE, user_agent))
     }
 }
 
@@ -355,107 +306,26 @@ impl SubSourceTransport for HttpTransport {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
-        let mut request = self
-            .agent
-            .get(format!("{BASE_URL}{path}"))
-            .header("X-API-Key", key.as_str())
-            .header("Accept", "application/json");
-        for (name, value) in query {
-            request = request.query(*name, value);
-        }
-        let response = request
-            .call()
-            .map_err(|e| unreachable(path, &e.to_string(), key))?;
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .with_config()
-            .limit(MAX_ANSWER_BYTES)
-            .read_to_string()
-            .map_err(|e| unreachable(path, &e.to_string(), key))?;
-        Ok((status, body))
+        let query: Vec<(&str, &str)> = query.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        let url = format!("{BASE_URL}{path}");
+        self.0
+            .get(path, &url, &query, &[key_header(key)], &[key.as_str()])
     }
 
     fn download(&self, id: u32, key: &ApiKey) -> Result<(u16, Vec<u8>), AppError> {
         let path = format!("/subtitles/{id}/download");
-        let response = self
-            .downloads
-            .get(format!("{BASE_URL}{path}"))
-            .header("X-API-Key", key.as_str())
-            .call()
-            .map_err(|e| unreachable(&path, &e.to_string(), key))?;
-        let status = response.status().as_u16();
-        if (300..400).contains(&status) {
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|l| l.to_str().ok())
-                .map(str::to_owned);
-            let Some(link) = location.filter(|l| download::is_subsource_link(l)) else {
-                return Err(AppError::ToolFailed(
-                    "SubSource sent the download elsewhere; Muxo does not follow it.".to_owned(),
-                ));
-            };
-            let response = self
-                .files
-                .get(link)
-                .call()
-                .map_err(|_| unreachable(&path, "the redirected request failed", key))?;
-            let status = response.status().as_u16();
-            return Ok((status, read_file(response, &path, key)?));
-        }
-        Ok((status, read_file(response, &path, key)?))
+        self.0.file(&FileRequest {
+            what: &path,
+            url: &format!("{BASE_URL}{path}"),
+            query: &[],
+            key: Some(key_header(key)),
+            secrets: &[key.as_str()],
+            max_bytes: crate::subdl::download::MAX_DOWNLOAD_BYTES,
+            too_large: crate::subdl::download::too_large,
+            // Only to SubSource itself.
+            elsewhere: &download::is_subsource_link,
+        })
     }
-}
-
-/// The key goes in a header, not the URL; a reason that holds it all the same is left out.
-fn unreachable(path: &str, reason: &str, key: &ApiKey) -> AppError {
-    let reason = if reason.contains(key.as_str()) {
-        "the request failed"
-    } else {
-        reason
-    };
-    AppError::ToolFailed(format!(
-        "SubSource is not reachable ({path}): {reason}. Check the internet connection and try again."
-    ))
-}
-
-fn rejected() -> AppError {
-    AppError::InvalidState(
-        "SubSource rejected the API key. Check it under Settings › SubSource.".to_owned(),
-    )
-}
-
-fn too_many() -> AppError {
-    AppError::ToolFailed(
-        "SubSource got too many requests (a free key allows 60 a minute and 7,200 a day). Wait a moment and try again."
-            .to_owned(),
-    )
-}
-
-fn unreadable() -> AppError {
-    AppError::ToolFailed("SubSource sent an answer Muxo cannot read. Try again later.".to_owned())
-}
-
-/// A number sent as number or text.
-fn number(value: Option<&Value>) -> Option<u32> {
-    match value? {
-        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-fn text(value: Option<&Value>) -> Option<String> {
-    value?
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-fn flag(value: Option<&Value>) -> bool {
-    value.and_then(Value::as_bool) == Some(true)
 }
 
 /// The message of an error answer (`message` or `error`).
@@ -467,13 +337,11 @@ fn message_of(body: &str) -> Option<String> {
 /// Maps an answer (any HTTP status) to its JSON, or an error for the window.
 fn checked_answer(status: u16, body: &str, what: &str) -> Result<Value, AppError> {
     match status {
-        401 | 403 => return Err(rejected()),
-        429 => return Err(too_many()),
+        401 | 403 => return Err(SERVICE.rejected()),
+        429 => return Err(SERVICE.too_many()),
         200..=299 => {}
         500.. => {
-            return Err(AppError::ToolFailed(format!(
-                "SubSource answered HTTP {status}. Try again later."
-            )));
+            return Err(SERVICE.failing(status));
         }
         _ => {
             return Err(AppError::ToolFailed(match message_of(body) {
@@ -482,7 +350,7 @@ fn checked_answer(status: u16, body: &str, what: &str) -> Result<Value, AppError
             }));
         }
     }
-    let json: Value = serde_json::from_str(body).map_err(|_| unreadable())?;
+    let json: Value = serde_json::from_str(body).map_err(|_| SERVICE.unreadable())?;
     if json.get("success").and_then(Value::as_bool) == Some(false) {
         return Err(AppError::ToolFailed(match message_of(body) {
             Some(message) => format!("The SubSource {what} failed: {message}"),
@@ -505,7 +373,7 @@ pub fn parse_titles(status: u16, body: &str) -> Result<Vec<FoundTitle>, AppError
     let data = json
         .get("data")
         .and_then(Value::as_array)
-        .ok_or_else(unreadable)?;
+        .ok_or_else(|| SERVICE.unreadable())?;
     Ok(data
         .iter()
         .filter_map(|item| {
@@ -611,7 +479,7 @@ pub fn parse_subtitles(status: u16, body: &str, season: Option<u32>) -> Result<P
     let data = json
         .get("data")
         .and_then(Value::as_array)
-        .ok_or_else(unreadable)?;
+        .ok_or_else(|| SERVICE.unreadable())?;
     Ok(Page {
         subtitles: data
             .iter()
@@ -628,8 +496,7 @@ pub fn parse_subtitles(status: u16, body: &str, season: Option<u32>) -> Result<P
 /// Searches SubSource with a cache in SQLite; holds the SubSource key.
 pub struct SubSource {
     transport: Arc<dyn SubSourceTransport>,
-    db: Option<Arc<Db>>,
-    secrets: Secrets,
+    keyed: Keyed,
 }
 
 impl SubSource {
@@ -640,78 +507,17 @@ impl SubSource {
     ) -> SubSource {
         SubSource {
             transport,
-            db,
-            secrets,
+            keyed: Keyed::new(&SERVICE, db, secrets),
         }
-    }
-
-    pub fn status(&self) -> KeyStatus {
-        self.secrets.status()
-    }
-
-    /// The key itself, for a backup with keys and for taking one from it (D201).
-    pub fn secrets(&self) -> &Secrets {
-        &self.secrets
-    }
-
-    fn key(&self) -> Result<ApiKey, AppError> {
-        self.secrets.key().ok_or_else(|| {
-            AppError::InvalidState(
-                "No SubSource key: add it under Settings › SubSource.".to_owned(),
-            )
-        })
-    }
-
-    /// Checks `input` with SubSource (a search by a known IMDb id), keeps it and empties the
-    /// cache. The key never goes back to the window.
-    pub fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
-        let input = input.trim();
-        if input.is_empty() || input.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(invalid("Paste the SubSource API key without spaces."));
-        }
-        let key = ApiKey::new(input)?;
-        let query = [
-            ("searchType", "imdb".to_owned()),
-            ("imdb", CHECK_IMDB.to_owned()),
-        ];
-        let (status, _) = self.get("/movies/search", &query, &key)?;
-        match status {
-            200..=299 => {}
-            401 | 403 => {
-                return Err(invalid(
-                    "SubSource does not accept this key. Copy the API key from the API tab of your account on subsource.net.",
-                ));
-            }
-            429 => return Err(too_many()),
-            status => {
-                return Err(AppError::ToolFailed(format!(
-                    "SubSource answered HTTP {status} when checking the key. Try again later."
-                )));
-            }
-        }
-        let status = self.secrets.set_key(key)?;
-        self.clear_cache();
-        Ok(status)
-    }
-
-    /// Forgets the key (keyring and session) and empties the cache.
-    pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
-        let status = self.secrets.remove_key()?;
-        self.clear_cache();
-        Ok(status)
     }
 
     /// One search, from the cache unless `refresh`: the title (the first with the TMDB id when
     /// given, of the season when given), then its subtitles in each language, up to
     /// [`MAX_PAGES`] each. A result with a failed later page is not cached.
     pub fn search(&self, search: &Search, refresh: bool, now_ms: i64) -> Result<Fetched, AppError> {
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let cache_key = search.cache_key();
-        if !refresh && let Some(cached) = self.cached(&cache_key, now_ms) {
-            log::debug!(
-                "SubSource search from the cache ({} subtitles)",
-                cached.subtitles.len()
-            );
+        if !refresh && let Some(cached) = self.keyed.cache.get(&cache_key, now_ms) {
             return Ok(cached);
         }
         let mut fetched = Fetched {
@@ -804,41 +610,9 @@ impl SubSource {
             fetched.pages_loaded
         );
         if fetched.partial.is_none() {
-            self.store(&cache_key, &fetched, now_ms);
+            self.keyed.cache.put(&cache_key, &fetched, now_ms);
         }
         Ok(fetched)
-    }
-
-    /// A search for the listed file of `reference` (or none): "fits" against its name; a TMDB id
-    /// alone searches the file's name and takes the title with that id.
-    pub fn search_for(
-        &self,
-        query: &SubdlQuery,
-        reference: Option<&Reference>,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        self.search_with(
-            query,
-            reference.map(|r| &r.name_query),
-            reference.map(|r| r.file_name.as_str()),
-            refresh,
-            now_ms,
-        )
-    }
-
-    /// A search for the listed episodes of one season (as SubDL, P7a).
-    pub fn search_for_season(
-        &self,
-        query: &SubdlQuery,
-        season: &SeasonReference,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        let mut result =
-            self.search_with(query, Some(&season.name_query), None, refresh, now_ms)?;
-        mark_episodes(&mut result, season);
-        Ok(result)
     }
 
     fn search_with(
@@ -900,76 +674,58 @@ impl SubSource {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
-        let answer = self.transport.get(path, query, key);
-        match &answer {
-            Ok((status, _)) => log::debug!("SubSource {path}: HTTP {status}"),
-            Err(e) => log::warn!("SubSource {path}: {e}"),
-        }
-        answer
+        SERVICE.logged(path, self.transport.get(path, query, key))
+    }
+}
+
+impl OnlineService for SubSource {
+    fn keyed(&self) -> &Keyed {
+        &self.keyed
     }
 
-    fn cached(&self, cache_key: &str, now_ms: i64) -> Option<Fetched> {
-        let db = self.db.as_ref()?;
-        let row: Option<(String, i64)> = db
-            .read(|c| {
-                c.query_row(
-                    "SELECT result, fetched_at FROM subsource_cache WHERE query = ?1",
-                    params![cache_key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
-            })
-            .unwrap_or_else(|e| {
-                log::warn!("Reading the SubSource cache failed: {e}");
-                None
-            });
-        let (json, fetched_at) = row?;
-        if now_ms - fetched_at >= CACHE_MAX_AGE_MS {
-            return None;
-        }
-        let mut fetched: Fetched = serde_json::from_str(&json).ok()?;
-        fetched.cached_at_ms = Some(fetched_at);
-        Some(fetched)
+    /// Checks `input` with SubSource (a search by a known IMDb id), keeps it and empties the
+    /// cache. The key never goes back to the window.
+    fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
+        let key = SERVICE.typed_key(input)?;
+        let query = [
+            ("searchType", "imdb".to_owned()),
+            ("imdb", CHECK_IMDB.to_owned()),
+        ];
+        let (status, _) = self.get("/movies/search", &query, &key)?;
+        SERVICE.key_accepted(status)?;
+        self.keyed.keep(key)
     }
 
-    fn store(&self, cache_key: &str, fetched: &Fetched, now_ms: i64) {
-        let Some(db) = &self.db else { return };
-        let Ok(json) = serde_json::to_string(fetched) else {
-            return;
-        };
-        let written = db.write(|t| {
-            t.execute(
-                "INSERT INTO subsource_cache (query, result, fetched_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(query) DO UPDATE SET result = excluded.result,
-                 fetched_at = excluded.fetched_at",
-                params![cache_key, json, now_ms],
-            )?;
-            t.execute(
-                "DELETE FROM subsource_cache WHERE fetched_at < ?1 OR query NOT IN
-                 (SELECT query FROM subsource_cache ORDER BY fetched_at DESC LIMIT ?2)",
-                params![now_ms - CACHE_MAX_AGE_MS, CACHE_MAX_ENTRIES],
-            )
-        });
-        if let Err(e) = written {
-            log::warn!("Storing a SubSource search failed: {e}");
-        }
+    /// A search for the listed file of `reference` (or none): "fits" against its name; a TMDB id
+    /// alone searches the file's name and takes the title with that id.
+    fn search_for(
+        &self,
+        query: &SubdlQuery,
+        reference: Option<&Reference>,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        self.search_with(
+            query,
+            reference.map(|r| &r.name_query),
+            reference.map(|r| r.file_name.as_str()),
+            refresh,
+            now_ms,
+        )
     }
 
-    pub fn clear_cache(&self) {
-        let Some(db) = &self.db else { return };
-        if let Err(e) = db.write(|t| t.execute("DELETE FROM subsource_cache", [])) {
-            log::warn!("Emptying the SubSource cache failed: {e}");
-        }
-    }
-
-    pub fn cache_size(&self) -> u32 {
-        self.db
-            .as_ref()
-            .and_then(|db| {
-                db.read(|c| c.query_row("SELECT COUNT(*) FROM subsource_cache", [], |r| r.get(0)))
-                    .ok()
-            })
-            .unwrap_or(0)
+    /// A search for the listed episodes of one season (as SubDL, P7a).
+    fn search_for_season(
+        &self,
+        query: &SubdlQuery,
+        season: &SeasonReference,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        let mut result =
+            self.search_with(query, Some(&season.name_query), None, refresh, now_ms)?;
+        mark_episodes(&mut result, season);
+        Ok(result)
     }
 }
 
@@ -1198,15 +954,5 @@ mod tests {
         assert!(refused.to_string().contains("nope"));
         assert!(parse_titles(200, "<html>").is_err());
         assert!(parse_subtitles(200, "{}", None).is_err());
-    }
-
-    #[test]
-    fn a_network_error_never_holds_the_key() {
-        let key = ApiKey::new("abc123secret").unwrap();
-        assert!(
-            !unreachable("/subtitles", "bad abc123secret", &key)
-                .to_string()
-                .contains("abc123secret")
-        );
     }
 }

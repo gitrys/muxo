@@ -27,6 +27,7 @@ use muxo_core::library::{
     self, Direction, EditsApplied, HistoryStepped, LayoutCheck, Library, LibrarySnapshot, TrackEdit,
 };
 use muxo_core::logging::{self, LogLevel};
+use muxo_core::online::OnlineService;
 use muxo_core::opensubtitles::download::OpenSubtitlesQuota;
 use muxo_core::opensubtitles::{LoginStatus as OpenSubtitlesLogin, OpenSubtitles};
 use muxo_core::output_name::{self, FileNamePreview, FileNaming};
@@ -53,7 +54,7 @@ use muxo_core::speech;
 use muxo_core::subdl::download::{
     self as subdl_download, Downloaded, Saved, TakeMode, TakeRequest,
 };
-use muxo_core::subdl::{Subdl, SubdlAccount, SubdlFile, SubdlQuery, SubdlResult};
+use muxo_core::subdl::{OnlineSource, Subdl, SubdlAccount, SubdlFile, SubdlQuery, SubdlResult};
 use muxo_core::subsource::SubSource;
 use muxo_core::subtitles::cues;
 use muxo_core::subtitles::hi::{self, HiRules};
@@ -933,43 +934,25 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::services::set_tmdb_not_found,
             commands::services::confirm_tmdb_matches,
             commands::services::retry_tmdb_lookup,
-            commands::services::subdl_status,
-            commands::services::set_subdl_key,
-            commands::services::remove_subdl_key,
-            commands::services::subdl_files,
-            commands::services::subdl_search,
-            commands::services::subdl_search_season,
-            commands::services::subdl_download,
-            commands::services::subdl_export_place,
-            commands::services::subdl_take,
-            commands::services::subdl_account,
-            commands::services::opensubtitles_status,
-            commands::services::set_opensubtitles_key,
-            commands::services::remove_opensubtitles_key,
-            commands::services::opensubtitles_search,
-            commands::services::opensubtitles_search_season,
-            commands::services::opensubtitles_login_status,
-            commands::services::set_opensubtitles_login,
-            commands::services::remove_opensubtitles_login,
-            commands::services::opensubtitles_account,
-            commands::services::opensubtitles_quota,
-            commands::services::opensubtitles_download,
-            commands::services::subsource_status,
-            commands::services::set_subsource_key,
-            commands::services::remove_subsource_key,
-            commands::services::subsource_search,
-            commands::services::subsource_search_season,
-            commands::services::subsource_download,
-            commands::services::jimaku_status,
-            commands::services::set_jimaku_key,
-            commands::services::remove_jimaku_key,
-            commands::services::jimaku_search,
-            commands::services::jimaku_search_season,
-            commands::services::jimaku_download,
-            commands::services::jimaku_open_page,
-            commands::services::online_subtitles_settings,
-            commands::services::set_online_subtitles_settings,
-            commands::services::reveal_downloaded_subtitle,
+            commands::online::online_key_status,
+            commands::online::set_online_key,
+            commands::online::remove_online_key,
+            commands::online::online_search,
+            commands::online::online_search_season,
+            commands::online::online_download,
+            commands::online::subdl_files,
+            commands::online::subdl_export_place,
+            commands::online::subdl_take,
+            commands::online::subdl_account,
+            commands::online::opensubtitles_login_status,
+            commands::online::set_opensubtitles_login,
+            commands::online::remove_opensubtitles_login,
+            commands::online::opensubtitles_account,
+            commands::online::opensubtitles_quota,
+            commands::online::jimaku_open_page,
+            commands::online::online_subtitles_settings,
+            commands::online::set_online_subtitles_settings,
+            commands::online::reveal_downloaded_subtitle,
             commands::files::reveal_remuxed,
             commands::files::open_output_dir,
             commands::files::output_dir_reachable,

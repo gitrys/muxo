@@ -172,26 +172,13 @@ async function searchAll(
   refresh: boolean,
 ): Promise<{ results: SubdlResult[]; failed: string[] }> {
   const searchOn = (of: OnlineSource) =>
-    unwrap(() => {
-      switch (of) {
-        case "openSubtitles":
-          return season !== null
-            ? commands.opensubtitlesSearchSeason(query, season.paths, refresh)
-            : commands.opensubtitlesSearch(query, path, refresh);
-        case "subSource":
-          return season !== null
-            ? commands.subsourceSearchSeason(query, season.paths, refresh)
-            : commands.subsourceSearch(query, path, refresh);
-        case "jimaku":
-          return season !== null
-            ? commands.jimakuSearchSeason(query, season.paths, refresh)
-            : commands.jimakuSearch(query, path, refresh);
-        case "subdl":
-          return season !== null
-            ? commands.subdlSearchSeason(query, season.paths, refresh)
-            : commands.subdlSearch(query, path, refresh);
-      }
-    }, `The ${sourceName(of)} search failed`);
+    unwrap(
+      () =>
+        season !== null
+          ? commands.onlineSearchSeason(of, query, season.paths, refresh)
+          : commands.onlineSearch(of, query, path, refresh),
+      `The ${sourceName(of)} search failed`,
+    );
   const answers = await Promise.allSettled(sources.map(searchOn));
   const results: SubdlResult[] = [];
   const failed: string[] = [];

@@ -16,13 +16,13 @@ pub mod download;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
-use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 use crate::AppError;
 use crate::db::{Db, TableMigrations};
+use crate::online::http::{FileRequest, Header, Http};
+use crate::online::{Keyed, OnlineService, Service, cache_migrations, invalid, number, text};
 use crate::secrets::{KeyStatus, Secrets};
 use crate::subdl::{
     Fetched, FlagHints, ListedEpisode, OnlineSource, Reference, SeasonReference, SubdlQuery,
@@ -32,9 +32,6 @@ use crate::subdl::{
 use crate::tmdb::ApiKey;
 
 pub const BASE_URL: &str = "https://jimaku.cc/api";
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longest answer read; an entry's file list is far below.
-const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
 /// How long a cached search counts (as SubDL's).
 pub const CACHE_MAX_AGE_MS: i64 = crate::subdl::CACHE_MAX_AGE_MS;
 /// Most searches kept; the oldest go first.
@@ -42,13 +39,13 @@ pub const CACHE_MAX_ENTRIES: u32 = crate::subdl::CACHE_MAX_ENTRIES;
 /// Entries shown as other titles; the files are listed for the first only.
 const MAX_TITLES: usize = 20;
 
-pub const CACHE_MIGRATIONS: TableMigrations = TableMigrations {
+pub const CACHE_MIGRATIONS: TableMigrations = cache_migrations!("jimaku_cache");
+
+pub(crate) static SERVICE: Service = Service {
+    name: "Jimaku",
     table: "jimaku_cache",
-    steps: &["CREATE TABLE jimaku_cache (
-        query TEXT PRIMARY KEY,
-        result TEXT NOT NULL,
-        fetched_at INTEGER NOT NULL
-    );"],
+    key_from: "Copy the API key from your account page on jimaku.cc.",
+    too_many: "Jimaku got too many requests from this connection. Wait a minute and try again.",
 };
 
 /// The anime searched to check a key: any valid key finds it.
@@ -70,10 +67,6 @@ pub struct Search {
     pub without_japanese: bool,
     /// The checked query, for the languages the groups are ordered by.
     pub query: SubdlQuery,
-}
-
-fn invalid(message: &str) -> AppError {
-    AppError::InvalidInput(message.to_owned())
 }
 
 impl Search {
@@ -151,45 +144,19 @@ pub trait JimakuTransport: Send + Sync {
     fn download(&self, url: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError>;
 }
 
-pub struct HttpTransport {
-    agent: ureq::Agent,
-    /// For a file: a longer time limit and no redirect, so the key header never goes to another
-    /// host; [`HttpTransport::download`] follows one without the key.
-    downloads: ureq::Agent,
-    /// A redirect of a download without the key: `https` only, at most 3 more.
-    files: ureq::Agent,
-}
+pub struct HttpTransport(Http);
 
-const USER_AGENT: &str = concat!("Muxo/", env!("CARGO_PKG_VERSION"));
+fn key_header(key: &ApiKey) -> Header<'_> {
+    Header {
+        name: "Authorization",
+        value: key.as_str(),
+    }
+}
 
 impl Default for HttpTransport {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_connect(Some(NETWORK_TIMEOUT))
-            .timeout_recv_response(Some(NETWORK_TIMEOUT))
-            .timeout_per_read(Some(NETWORK_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        let downloads = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(crate::subdl::download::DOWNLOAD_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        let files = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(3)
-            .https_only(true)
-            .timeout_global(Some(crate::subdl::download::DOWNLOAD_TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build();
-        HttpTransport {
-            agent: ureq::Agent::new_with_config(config),
-            downloads: ureq::Agent::new_with_config(downloads),
-            files: ureq::Agent::new_with_config(files),
-        }
+        let user_agent = concat!("Muxo/", env!("CARGO_PKG_VERSION"));
+        HttpTransport(Http::new(&SERVICE, user_agent))
     }
 }
 
@@ -200,129 +167,39 @@ impl JimakuTransport for HttpTransport {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
-        let mut request = self
-            .agent
-            .get(format!("{BASE_URL}{path}"))
-            .header("Authorization", key.as_str())
-            .header("Accept", "application/json");
-        for (name, value) in query {
-            request = request.query(*name, value);
-        }
-        let response = request
-            .call()
-            .map_err(|e| unreachable(path, &e.to_string(), Some(key)))?;
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .with_config()
-            .limit(MAX_ANSWER_BYTES)
-            .read_to_string()
-            .map_err(|e| unreachable(path, &e.to_string(), Some(key)))?;
-        Ok((status, body))
+        let query: Vec<(&str, &str)> = query.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        let url = format!("{BASE_URL}{path}");
+        self.0
+            .get(path, &url, &query, &[key_header(key)], &[key.as_str()])
     }
 
     fn download(&self, url: &str, key: Option<&ApiKey>) -> Result<(u16, Vec<u8>), AppError> {
         if !download::is_jimaku_link(url) {
             return Err(AppError::InvalidInput("This is no Jimaku file.".to_owned()));
         }
-        let mut request = self.downloads.get(url);
-        if let Some(key) = key {
-            request = request.header("Authorization", key.as_str());
-        }
-        let mut response = request
-            .call()
-            .map_err(|e| unreachable("download", &e.to_string(), key))?;
-        let mut status = response.status().as_u16();
-        if (300..400).contains(&status) {
-            // A file elsewhere (a CDN) is fetched without the key, over https only.
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|l| l.to_str().ok())
-                .map(str::to_owned);
-            let Some(link) = location.filter(|l| key.is_none() && l.starts_with("https://")) else {
-                return Err(AppError::ToolFailed(
-                    "Jimaku sent the download elsewhere; Muxo does not follow it.".to_owned(),
-                ));
-            };
-            response = self
-                .files
-                .get(link)
-                .call()
-                .map_err(|_| unreachable("download", "the redirected request failed", None))?;
-            status = response.status().as_u16();
-        }
-        let bytes = match response
-            .into_body()
-            .with_config()
-            .limit(crate::subdl::download::MAX_DOWNLOAD_BYTES)
-            .read_to_vec()
-        {
-            Ok(bytes) => bytes,
-            Err(ureq::Error::BodyExceedsLimit(_)) => {
-                return Err(crate::subdl::download::too_large());
-            }
-            Err(e) => return Err(unreachable("download", &e.to_string(), key)),
-        };
-        Ok((status, bytes))
+        let secrets: Vec<&str> = key.map(ApiKey::as_str).into_iter().collect();
+        self.0.file(&FileRequest {
+            what: "download",
+            url,
+            query: &[],
+            key: key.map(key_header),
+            secrets: &secrets,
+            max_bytes: crate::subdl::download::MAX_DOWNLOAD_BYTES,
+            too_large: crate::subdl::download::too_large,
+            // A file elsewhere (a CDN), only when Jimaku did not ask for the key.
+            elsewhere: &|_| key.is_none(),
+        })
     }
-}
-
-/// The key goes in a header, not the URL; a reason that holds it all the same is left out.
-fn unreachable(path: &str, reason: &str, key: Option<&ApiKey>) -> AppError {
-    let reason = if key.is_some_and(|k| reason.contains(k.as_str())) {
-        "the request failed"
-    } else {
-        reason
-    };
-    AppError::ToolFailed(format!(
-        "Jimaku is not reachable ({path}): {reason}. Check the internet connection and try again."
-    ))
-}
-
-fn rejected() -> AppError {
-    AppError::InvalidState(
-        "Jimaku rejected the API key. Check it under Settings › Jimaku.".to_owned(),
-    )
-}
-
-fn too_many() -> AppError {
-    AppError::ToolFailed(
-        "Jimaku got too many requests from this connection. Wait a minute and try again."
-            .to_owned(),
-    )
-}
-
-fn unreadable() -> AppError {
-    AppError::ToolFailed("Jimaku sent an answer Muxo cannot read. Try again later.".to_owned())
-}
-
-fn number(value: Option<&Value>) -> Option<u32> {
-    match value? {
-        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-fn text(value: Option<&Value>) -> Option<String> {
-    value?
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
 }
 
 /// Maps an answer (any HTTP status) to its JSON, or an error for the window.
 fn checked_answer(status: u16, body: &str, what: &str) -> Result<Value, AppError> {
     match status {
-        401 | 403 => return Err(rejected()),
-        429 => return Err(too_many()),
+        401 | 403 => return Err(SERVICE.rejected()),
+        429 => return Err(SERVICE.too_many()),
         200..=299 => {}
         500.. => {
-            return Err(AppError::ToolFailed(format!(
-                "Jimaku answered HTTP {status}. Try again later."
-            )));
+            return Err(SERVICE.failing(status));
         }
         _ => {
             let message = serde_json::from_str::<Value>(body)
@@ -334,7 +211,7 @@ fn checked_answer(status: u16, body: &str, what: &str) -> Result<Value, AppError
             }));
         }
     }
-    serde_json::from_str(body).map_err(|_| unreadable())
+    serde_json::from_str(body).map_err(|_| SERVICE.unreadable())
 }
 
 /// The TMDB id of `tv:123` or `movie:123`.
@@ -346,7 +223,7 @@ fn tmdb_of(value: Option<&Value>) -> Option<u32> {
 /// The answer to `/entries/search`: one title per entry (anime only).
 pub fn parse_entries(status: u16, body: &str) -> Result<Vec<SubdlTitle>, AppError> {
     let json = checked_answer(status, body, "search")?;
-    let data = json.as_array().ok_or_else(unreadable)?;
+    let data = json.as_array().ok_or_else(|| SERVICE.unreadable())?;
     Ok(data
         .iter()
         .filter_map(|item| {
@@ -496,7 +373,7 @@ pub fn parse_files(
     series: bool,
 ) -> Result<Vec<SubdlSubtitle>, AppError> {
     let json = checked_answer(status, body, "search")?;
-    let data = json.as_array().ok_or_else(unreadable)?;
+    let data = json.as_array().ok_or_else(|| SERVICE.unreadable())?;
     Ok(data
         .iter()
         .filter_map(|item| parse_file(item, season, series))
@@ -506,8 +383,7 @@ pub fn parse_files(
 /// Searches Jimaku with a cache in SQLite; holds the Jimaku key.
 pub struct Jimaku {
     transport: Arc<dyn JimakuTransport>,
-    db: Option<Arc<Db>>,
-    secrets: Secrets,
+    keyed: Keyed,
 }
 
 impl Jimaku {
@@ -518,63 +394,8 @@ impl Jimaku {
     ) -> Jimaku {
         Jimaku {
             transport,
-            db,
-            secrets,
+            keyed: Keyed::new(&SERVICE, db, secrets),
         }
-    }
-
-    pub fn status(&self) -> KeyStatus {
-        self.secrets.status()
-    }
-
-    /// The key itself, for a backup with keys and for taking one from it (D201).
-    pub fn secrets(&self) -> &Secrets {
-        &self.secrets
-    }
-
-    fn key(&self) -> Result<ApiKey, AppError> {
-        self.secrets.key().ok_or_else(|| {
-            AppError::InvalidState("No Jimaku key: add it under Settings › Jimaku.".to_owned())
-        })
-    }
-
-    /// Checks `input` with Jimaku (a search by name), keeps it and empties the cache. The key
-    /// never goes back to the window.
-    pub fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
-        let input = input.trim();
-        if input.is_empty() || input.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(invalid("Paste the Jimaku API key without spaces."));
-        }
-        let key = ApiKey::new(input)?;
-        let query = [
-            ("anime", "true".to_owned()),
-            ("query", CHECK_QUERY.to_owned()),
-        ];
-        let (status, _) = self.get("/entries/search", &query, &key)?;
-        match status {
-            200..=299 => {}
-            401 | 403 => {
-                return Err(invalid(
-                    "Jimaku does not accept this key. Copy the API key from your account page on jimaku.cc.",
-                ));
-            }
-            429 => return Err(too_many()),
-            status => {
-                return Err(AppError::ToolFailed(format!(
-                    "Jimaku answered HTTP {status} when checking the key. Try again later."
-                )));
-            }
-        }
-        let status = self.secrets.set_key(key)?;
-        self.clear_cache();
-        Ok(status)
-    }
-
-    /// Forgets the key (keyring and session) and empties the cache.
-    pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
-        let status = self.secrets.remove_key()?;
-        self.clear_cache();
-        Ok(status)
     }
 
     /// One search, from the cache unless `refresh`: the entry (of the season when an entry names
@@ -592,13 +413,9 @@ impl Jimaku {
         if search.without_japanese {
             return Ok(fetched);
         }
-        let key = self.key()?;
+        let key = self.keyed.key()?;
         let cache_key = search.cache_key();
-        if !refresh && let Some(cached) = self.cached(&cache_key, now_ms) {
-            log::debug!(
-                "Jimaku search from the cache ({} files)",
-                cached.subtitles.len()
-            );
+        if !refresh && let Some(cached) = self.keyed.cache.get(&cache_key, now_ms) {
             return Ok(cached);
         }
         let mut series = search.query.kind != Some(SubdlType::Movie);
@@ -685,39 +502,8 @@ impl Jimaku {
             fetched.subtitles.retain(|s| covers(s, season, &wanted));
         }
         log::info!("Jimaku search: {} files", fetched.subtitles.len());
-        self.store(&cache_key, &fetched, now_ms);
+        self.keyed.cache.put(&cache_key, &fetched, now_ms);
         Ok(fetched)
-    }
-
-    /// A search for the listed file of `reference` (or none): "fits" against its name.
-    pub fn search_for(
-        &self,
-        query: &SubdlQuery,
-        reference: Option<&Reference>,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        self.search_with(
-            query,
-            reference.map(|r| &r.name_query),
-            reference.map(|r| r.file_name.as_str()),
-            refresh,
-            now_ms,
-        )
-    }
-
-    /// A search for the listed episodes of one season (as SubDL, P7a).
-    pub fn search_for_season(
-        &self,
-        query: &SubdlQuery,
-        season: &SeasonReference,
-        refresh: bool,
-        now_ms: i64,
-    ) -> Result<SubdlResult, AppError> {
-        let mut result =
-            self.search_with(query, Some(&season.name_query), None, refresh, now_ms)?;
-        mark_episodes(&mut result, season);
-        Ok(result)
     }
 
     fn search_with(
@@ -761,76 +547,57 @@ impl Jimaku {
         query: &[(&str, String)],
         key: &ApiKey,
     ) -> Result<(u16, String), AppError> {
-        let answer = self.transport.get(path, query, key);
-        match &answer {
-            Ok((status, _)) => log::debug!("Jimaku {path}: HTTP {status}"),
-            Err(e) => log::warn!("Jimaku {path}: {e}"),
-        }
-        answer
+        SERVICE.logged(path, self.transport.get(path, query, key))
+    }
+}
+
+impl OnlineService for Jimaku {
+    fn keyed(&self) -> &Keyed {
+        &self.keyed
     }
 
-    fn cached(&self, cache_key: &str, now_ms: i64) -> Option<Fetched> {
-        let db = self.db.as_ref()?;
-        let row: Option<(String, i64)> = db
-            .read(|c| {
-                c.query_row(
-                    "SELECT result, fetched_at FROM jimaku_cache WHERE query = ?1",
-                    params![cache_key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
-            })
-            .unwrap_or_else(|e| {
-                log::warn!("Reading the Jimaku cache failed: {e}");
-                None
-            });
-        let (json, fetched_at) = row?;
-        if now_ms - fetched_at >= CACHE_MAX_AGE_MS {
-            return None;
-        }
-        let mut fetched: Fetched = serde_json::from_str(&json).ok()?;
-        fetched.cached_at_ms = Some(fetched_at);
-        Some(fetched)
+    /// Checks `input` with Jimaku (a search by name), keeps it and empties the cache. The key
+    /// never goes back to the window.
+    fn set_key(&self, input: &str) -> Result<KeyStatus, AppError> {
+        let key = SERVICE.typed_key(input)?;
+        let query = [
+            ("anime", "true".to_owned()),
+            ("query", CHECK_QUERY.to_owned()),
+        ];
+        let (status, _) = self.get("/entries/search", &query, &key)?;
+        SERVICE.key_accepted(status)?;
+        self.keyed.keep(key)
     }
 
-    fn store(&self, cache_key: &str, fetched: &Fetched, now_ms: i64) {
-        let Some(db) = &self.db else { return };
-        let Ok(json) = serde_json::to_string(fetched) else {
-            return;
-        };
-        let written = db.write(|t| {
-            t.execute(
-                "INSERT INTO jimaku_cache (query, result, fetched_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(query) DO UPDATE SET result = excluded.result,
-                 fetched_at = excluded.fetched_at",
-                params![cache_key, json, now_ms],
-            )?;
-            t.execute(
-                "DELETE FROM jimaku_cache WHERE fetched_at < ?1 OR query NOT IN
-                 (SELECT query FROM jimaku_cache ORDER BY fetched_at DESC LIMIT ?2)",
-                params![now_ms - CACHE_MAX_AGE_MS, CACHE_MAX_ENTRIES],
-            )
-        });
-        if let Err(e) = written {
-            log::warn!("Storing a Jimaku search failed: {e}");
-        }
+    /// A search for the listed file of `reference` (or none): "fits" against its name.
+    fn search_for(
+        &self,
+        query: &SubdlQuery,
+        reference: Option<&Reference>,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        self.search_with(
+            query,
+            reference.map(|r| &r.name_query),
+            reference.map(|r| r.file_name.as_str()),
+            refresh,
+            now_ms,
+        )
     }
 
-    pub fn clear_cache(&self) {
-        let Some(db) = &self.db else { return };
-        if let Err(e) = db.write(|t| t.execute("DELETE FROM jimaku_cache", [])) {
-            log::warn!("Emptying the Jimaku cache failed: {e}");
-        }
-    }
-
-    pub fn cache_size(&self) -> u32 {
-        self.db
-            .as_ref()
-            .and_then(|db| {
-                db.read(|c| c.query_row("SELECT COUNT(*) FROM jimaku_cache", [], |r| r.get(0)))
-                    .ok()
-            })
-            .unwrap_or(0)
+    /// A search for the listed episodes of one season (as SubDL, P7a).
+    fn search_for_season(
+        &self,
+        query: &SubdlQuery,
+        season: &SeasonReference,
+        refresh: bool,
+        now_ms: i64,
+    ) -> Result<SubdlResult, AppError> {
+        let mut result =
+            self.search_with(query, Some(&season.name_query), None, refresh, now_ms)?;
+        mark_episodes(&mut result, season);
+        Ok(result)
     }
 }
 

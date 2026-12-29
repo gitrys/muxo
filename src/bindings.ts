@@ -497,37 +497,41 @@ export const commands = {
 	 *  by the user, and looks it up again (6b), asking TMDB itself rather than the cache.
 	 */
 	retryTmdbLookup: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_tmdb_lookup", { path }, options)),
-	/**  Where the SubDL key is: in the keyring, for this session only, or nowhere (D71). */
-	subdlStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("subdl_status", undefined, options)),
+	/**  Where the key of a service is: in the keyring, for this session only, or nowhere (D71). */
+	onlineKeyStatus: (source: OnlineSource, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("online_key_status", { source }, options)),
 	/**
-	 *  Checks the SubDL key with SubDL and keeps it (keyring, else this session); empties the cache
-	 *  of searches. The key never goes back to the frontend.
+	 *  Checks a key with its service and keeps it (keyring, else this session); empties the cache of
+	 *  its searches. The key never goes back to the frontend.
 	 */
-	setSubdlKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_subdl_key", { key }, options)),
-	/**  Forgets the SubDL key (keyring and session) and the cached searches. */
-	removeSubdlKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_subdl_key", undefined, options)),
+	setOnlineKey: (source: OnlineSource, key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_online_key", { source, key }, options)),
+	/**  Forgets the key of a service (keyring and session) and its cached searches. */
+	removeOnlineKey: (source: OnlineSource, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_online_key", { source }, options)),
+	/**
+	 *  Searches a service (D71, D187, D194, D195), from the cache unless `refresh`. With `path` (a
+	 *  listed file): "fits" against its name, and its name to search by where the TMDB id is not
+	 *  enough. Its path and file name never leave the computer; only OpenSubtitles gets the video's
+	 *  hash, when the setting says so. A hash that cannot be read is left out: the search still runs.
+	 */
+	onlineSearch: (source: OnlineSource, query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("online_search", { source, query, path, refresh }, options)),
+	/**
+	 *  Searches a service for the listed episodes `paths` of one season (P7a), from the cache unless
+	 *  `refresh`: each result says which of them it covers and fits. Their paths and names never
+	 *  leave the computer; no hash goes along: it is one per file.
+	 */
+	onlineSearchSeason: (source: OnlineSource, query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("online_search_season", { source, query, paths, refresh }, options)),
+	/**
+	 *  Downloads the result `url` of a service (or takes it from the last hour) into the store of
+	 *  downloads and lists the subtitles in it, with the one to take without asking for the listed
+	 *  file `path` (D72); then `subdl_take` / `subdl_export_place` take it. At OpenSubtitles it counts
+	 *  as one download of the day (D187); a single subtitle of Jimaku is kept as a ZIP of its own
+	 *  (D195).
+	 */
+	onlineDownload: (source: OnlineSource, url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("online_download", { source, url, path }, options)),
 	/**
 	 *  Every listed file as the SubDL tab shows it: the search to start with, its subtitle
 	 *  languages and the wanted ones it lacks (D71).
 	 */
 	subdlFiles: (options?: InvokeOptions) => typedError<SubdlFile_Serialize[], AppError>(__TAURI_INVOKE("subdl_files", undefined, options)),
-	/**
-	 *  Searches SubDL (D71), from the cache unless `refresh`. With `path` (a listed file): "fits"
-	 *  against its name, and when its TMDB id finds nothing, its name once. Its path and name never
-	 *  go to SubDL.
-	 */
-	subdlSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subdl_search", { query, path, refresh }, options)),
-	/**
-	 *  Searches SubDL for the listed episodes `paths` of one season (P7a), from the cache unless
-	 *  `refresh`: each result says which of them it covers and fits. Their paths and names never go
-	 *  to SubDL.
-	 */
-	subdlSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subdl_search_season", { query, paths, refresh }, options)),
-	/**
-	 *  Downloads the SubDL result `url` (or takes it from the last hour) and lists the subtitles in
-	 *  it, with the one to take without asking for the listed file `path` (D72).
-	 */
-	subdlDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("subdl_download", { url, path }, options)),
 	/**
 	 *  Where the save dialog of an export of a downloaded subtitle starts, and the extension it keeps
 	 *  (D96): next to the listed video, under a free name.
@@ -541,27 +545,6 @@ export const commands = {
 	subdlTake: (request: TakeRequest_Deserialize, options?: InvokeOptions) => typedError<Saved_Serialize, AppError>(__TAURI_INVOKE("subdl_take", { request }, options)),
 	/**  The daily quotas of the SubDL account (D72). */
 	subdlAccount: (options?: InvokeOptions) => typedError<SubdlAccount_Serialize, AppError>(__TAURI_INVOKE("subdl_account", undefined, options)),
-	/**  Where the OpenSubtitles key is: in the keyring, for this session only, or nowhere (D187). */
-	opensubtitlesStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_status", undefined, options)),
-	/**
-	 *  Checks the OpenSubtitles key with OpenSubtitles and keeps it (keyring, else this session);
-	 *  empties the cache of searches. The key never goes back to the frontend.
-	 */
-	setOpensubtitlesKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_opensubtitles_key", { key }, options)),
-	/**  Forgets the OpenSubtitles key (keyring and session) and the cached searches. */
-	removeOpensubtitlesKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_opensubtitles_key", undefined, options)),
-	/**
-	 *  Searches OpenSubtitles (D187), from the cache unless `refresh`. With `path` (a listed file):
-	 *  "fits" against its name, its hash when the setting says so, and when its TMDB id finds nothing,
-	 *  its name once. Its path and name never go to OpenSubtitles. A hash that cannot be read leaves
-	 *  it out: the search still runs.
-	 */
-	opensubtitlesSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_search", { query, path, refresh }, options)),
-	/**
-	 *  Searches OpenSubtitles for the listed episodes `paths` of one season (D187, as SubDL's P7a):
-	 *  each result says which of them it covers and fits. No hash: it is one per file.
-	 */
-	opensubtitlesSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_search_season", { query, paths, refresh }, options)),
 	/**  The optional OpenSubtitles account: where it is kept and its name, never the password (D187). */
 	opensubtitlesLoginStatus: (options?: InvokeOptions) => typedError<LoginStatus_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_login_status", undefined, options)),
 	/**
@@ -581,64 +564,6 @@ export const commands = {
 	 *  before any answer in this session. For the activity center (D193), which must not cost a request.
 	 */
 	opensubtitlesQuota: (options?: InvokeOptions) => typedError<OpenSubtitlesQuota_Serialize | null, AppError>(__TAURI_INVOKE("opensubtitles_quota", undefined, options)),
-	/**
-	 *  Downloads the OpenSubtitles result `url` (or takes it from the last hour) into the store of
-	 *  downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
-	 *  it (D187). Counts as one download of the day.
-	 */
-	opensubtitlesDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("opensubtitles_download", { url, path }, options)),
-	/**  Where the SubSource key is: in the keyring, for this session only, or nowhere (D194). */
-	subsourceStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("subsource_status", undefined, options)),
-	/**
-	 *  Checks the SubSource key with SubSource and keeps it (keyring, else this session); empties
-	 *  the cache of searches. The key never goes back to the frontend.
-	 */
-	setSubsourceKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_subsource_key", { key }, options)),
-	/**  Forgets the SubSource key (keyring and session) and the cached searches. */
-	removeSubsourceKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_subsource_key", undefined, options)),
-	/**
-	 *  Searches SubSource (D194), from the cache unless `refresh`. With `path` (a listed file):
-	 *  "fits" against its name, and a TMDB id alone searches its name and takes the title with that
-	 *  id. Its path and name never go to SubSource.
-	 */
-	subsourceSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subsource_search", { query, path, refresh }, options)),
-	/**
-	 *  Searches SubSource for the listed episodes `paths` of one season (D194, as SubDL's P7a): each
-	 *  result says which of them it covers and fits.
-	 */
-	subsourceSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("subsource_search_season", { query, paths, refresh }, options)),
-	/**
-	 *  Downloads the SubSource result `url` (or takes it from the last hour) into the store of
-	 *  downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
-	 *  it (D194).
-	 */
-	subsourceDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("subsource_download", { url, path }, options)),
-	/**  Where the Jimaku key is: in the keyring, for this session only, or nowhere (D195). */
-	jimakuStatus: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("jimaku_status", undefined, options)),
-	/**
-	 *  Checks the Jimaku key with Jimaku and keeps it (keyring, else this session); empties
-	 *  the cache of searches. The key never goes back to the frontend.
-	 */
-	setJimakuKey: (key: string, options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("set_jimaku_key", { key }, options)),
-	/**  Forgets the Jimaku key (keyring and session) and the cached searches. */
-	removeJimakuKey: (options?: InvokeOptions) => typedError<KeyStatus_Serialize, AppError>(__TAURI_INVOKE("remove_jimaku_key", undefined, options)),
-	/**
-	 *  Searches Jimaku (D195), from the cache unless `refresh`. With `path` (a listed file): "fits"
-	 *  against its name; without a TMDB id the file's title is searched. Its path and name never go
-	 *  to Jimaku.
-	 */
-	jimakuSearch: (query: SubdlQuery_Deserialize, path: string | null, refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("jimaku_search", { query, path, refresh }, options)),
-	/**
-	 *  Searches Jimaku for the listed episodes `paths` of one season (D195, as SubDL's P7a): each
-	 *  result says which of them it covers and fits.
-	 */
-	jimakuSearchSeason: (query: SubdlQuery_Deserialize, paths: string[], refresh: boolean, options?: InvokeOptions) => typedError<SubdlResult_Serialize, AppError>(__TAURI_INVOKE("jimaku_search_season", { query, paths, refresh }, options)),
-	/**
-	 *  Downloads the Jimaku file `url` (or takes it from the last hour), a single subtitle as a ZIP
-	 *  of its own, into the store of downloads and lists it as SubDL's download does; then `subdl_take` / `subdl_export_place` take
-	 *  it (D195).
-	 */
-	jimakuDownload: (url: string, path: string | null, options?: InvokeOptions) => typedError<Downloaded_Serialize, AppError>(__TAURI_INVOKE("jimaku_download", { url, path }, options)),
 	/**
 	 *  Opens the page of the Jimaku entry that the file `url` belongs to in the browser, for a RAR or
 	 *  7z archive without 7-Zip (D198); only links to jimaku.cc are opened.

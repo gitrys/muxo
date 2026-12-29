@@ -3,9 +3,9 @@ import { useServiceKey, type KeyCommands } from "./use-service-key";
 
 const OPENSUBTITLES: KeyCommands = {
   name: "OpenSubtitles",
-  status: () => commands.opensubtitlesStatus(),
-  set: (key) => commands.setOpensubtitlesKey(key),
-  remove: () => commands.removeOpensubtitlesKey(),
+  status: () => commands.onlineKeyStatus("openSubtitles"),
+  set: (key) => commands.setOnlineKey("openSubtitles", key),
+  remove: () => commands.removeOnlineKey("openSubtitles"),
 };
 
 /** The OpenSubtitles key from the window's side (D187); see `useServiceKey`. */

@@ -3,9 +3,9 @@ import { useServiceKey, type KeyCommands } from "./use-service-key";
 
 const SUBDL: KeyCommands = {
   name: "SubDL",
-  status: () => commands.subdlStatus(),
-  set: (key) => commands.setSubdlKey(key),
-  remove: () => commands.removeSubdlKey(),
+  status: () => commands.onlineKeyStatus("subdl"),
+  set: (key) => commands.setOnlineKey("subdl", key),
+  remove: () => commands.removeOnlineKey("subdl"),
 };
 
 /** The SubDL key from the window's side (D71); see `useServiceKey`. */

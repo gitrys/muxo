@@ -3,9 +3,9 @@ import { useServiceKey, type KeyCommands } from "./use-service-key";
 
 const JIMAKU: KeyCommands = {
   name: "Jimaku",
-  status: () => commands.jimakuStatus(),
-  set: (key) => commands.setJimakuKey(key),
-  remove: () => commands.removeJimakuKey(),
+  status: () => commands.onlineKeyStatus("jimaku"),
+  set: (key) => commands.setOnlineKey("jimaku", key),
+  remove: () => commands.removeOnlineKey("jimaku"),
 };
 
 /** The Jimaku key from the window's side (D195); see `useServiceKey`. */
