@@ -30,7 +30,7 @@ interface OpenSubtitlesDownloads {
 export function useOnlineServices(active: boolean) {
   const setting = useOnlineSubtitlesSetting();
   const stored = setting.value?.sources;
-  // In `useMemo`: a fresh array read after other hooks stops the React Compiler (D196).
+  // In `useMemo`, so the array stays the same between renders.
   const sources = useMemo(() => (stored === undefined || stored.length === 0 ? DEFAULT_SOURCES : stored), [stored]);
 
   const subdl = useOnlineKey("subdl", active);

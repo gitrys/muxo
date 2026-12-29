@@ -4,6 +4,265 @@ Kurzes Protokoll der Architektur- und Technikentscheidungen mit Begründung. Was
 
 Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 
+## Übersicht
+
+Eine Zeile je Eintrag. „Ersetzt“ und „teils geändert“ nennen die Einträge, die heute gelten; wer einen Eintrag ändert, trägt es hier nach. Im Zweifel gilt der jüngere Eintrag.
+
+| Nr. | Entscheidung | Stand |
+|---|---|---|
+| D1 | Tauri 2 statt Electron, React bleibt | gilt |
+| D2 | Flutter verworfen | gilt |
+| D3 | Avalonia als Ausweichlösung | hinfällig durch D14 |
+| D4 | Tool-Matrix | gilt |
+| D5 | SQLite statt JSON-Dateien | gilt |
+| D6 | mpv als eigenes Fenster | gilt, teils geändert durch D109 |
+| D7 | Das Backend besitzt den Zustand | gilt |
+| D8 | Kein Import aus der alten App | gilt |
+| D9 | Linux nur mit Wayland | gilt, teils geändert durch D14 |
+| D10 | TMDB im MVP | gilt |
+| D11 | Tailwind 4 statt Tailwind 3 | gilt |
+| D12 | Frei festlegbare Sprachprofile im MVP | gilt |
+| D13 | Aufbau des Grundgerüsts | gilt |
+| D14 | Tauri bleibt (Ergebnis des Machbarkeitstests) | gilt |
+| D15 | Tool-System im MVP, Download nur unter Windows | gilt, teils geändert durch D67, D115 |
+| D16 | Speicherort der Daten, Datenbank und Jobs | gilt |
+| D17 | Einlesen: alle Videoformate, Liste in SQLite | gilt, teils geändert durch D229 |
+| D18 | Serien erkennen und gruppieren | gilt |
+| D19 | Analyse als Job, parallel, mit Untertitel-Anzahl | gilt |
+| D20 | Panics: Unwinding statt Abort, Crash-Log | gilt, teils geändert durch D109 |
+| D21 | Lizenz GPL-3.0-or-later, Prüfung mit cargo-deny | gilt |
+| D22 | Spurvorschläge: Regel-Engine | gilt |
+| D23 | Änderungen je Spur von Hand | gilt, teils geändert durch D47 |
+| D24 | Spurnamen aus Vorlagen | gilt |
+| D25 | Sprachkorrektur, Dub-Filter, doppelte Formate | gilt, teils geändert durch D158, D233 |
+| D26 | Regeln speichern und bearbeiten | gilt, teils geändert durch D207 |
+| D27 | Remux als Job | gilt, teils geändert durch D221 |
+| D28 | Quick-Edit mit mkvpropedit | gilt |
+| D29 | Originalsprache von TMDB | gilt, teils geändert durch D38, D40, D185 |
+| D30 | Tool-Ordner und TMDB-Grenzen einstellbar | gilt |
+| D31 | Ausschlüsse beim Einlesen | gilt |
+| D32 | Darstellung: Farbschema, Fenster, entfernte Spuren, Tastenkürzel | gilt |
+| D33 | Logdatei, Meldungen, Rückfragen | gilt |
+| D34 | Externe Untertitel | gilt, teils geändert durch D96, D235 |
+| D35 | UX-Verbesserungen aus dem Audit ta_01 | gilt, teils geändert durch D41 |
+| D36 | Dateiliste gebündelt senden, alte Jobs löschen | gilt, teils geändert durch D203 |
+| D37 | Ordner-Seitenleiste, Teil 1: Favoriten und Navigation | gilt |
+| D38 | Nichts verschiebt sich: Fortschritt unten, Hinweise als Toasts, feste Fußzeile der Liste | gilt |
+| D39 | Spurtabelle: Flag-Buchstaben, Legende hinter einem Knopf, Stift nur bei Bedarf | gilt, teils geändert durch D47 |
+| D40 | Originalsprache als Chip, ein Dialog mit Sprachwahl und TMDB-Suche mit Postern | gilt |
+| D41 | Kopf der Dateiliste wie in der alten App: Hinzufügen, Suche, Schnellfilter | gilt |
+| D42 | „was …“ unter dem Titel zum Übernehmen, Flags als Buchstaben oder Wörter | gilt, teils geändert durch D54 |
+| D43 | Ordner-Seitenleiste, Teil 2a: aus der Seitenleiste in die App ziehen | gilt |
+| D44 | Ordner-Seitenleiste, Teil 2b: Kontextmenü, Hinzufügen ohne Ziehen, passende Untertitel | gilt, teils geändert durch D235 |
+| D45 | Eine Liste „Subtitle formats“ | gilt |
+| D46 | Gesehen, aber ohne Namen: Kanäle, Codecs und Untertitel-Formate | gilt |
+| D47 | Keine eigenen Tasten in der Spurtabelle | gilt |
+| D48 | Dialog „Original language“ neu: feste Größe, Sprachen der Profile, TMDB-Tabelle | gilt |
+| D49 | Kopf der Details wie in der alten App, Hell/Dunkel-Knopf, kein Rand für die Scrollleiste | gilt |
+| D50 | Server: Liste, Online-Status, Wake on LAN | gilt |
+| D51 | Suspend per SSH: eigener Schlüssel, Passwort nur einmal | gilt, teils geändert durch D228, D250 |
+| D52 | Kontextmenü in der Dateiliste | gilt |
+| D53 | Größe und Änderungsübersicht in der Dateiliste | gilt |
+| D54 | Links von der Begründung zur Einstellung | gilt |
+| D55 | Status in der Ordner-Seitenleiste | gilt |
+| D56 | Neu seit dem letzten Besuch | gilt |
+| D57 | Den offenen Ordner der Seitenleiste beobachten | gilt |
+| D58 | Papierkorb in der Seitenleiste | gilt |
+| D59 | ZIP-Archive in der Seitenleiste | gilt |
+| D60 | Untertitel auf eine Staffel | gilt |
+| D61 | RAR und 7z mit externem 7-Zip | gilt |
+| D62 | Spuränderungen auf Dateien mit gleichen Spuren übertragen | gilt |
+| D63 | Undo und Redo der Änderungen von Hand | gilt |
+| D64 | Vorschau mit mpv | gilt, teils geändert durch D115 |
+| D65 | Untertitelspur als SRT speichern | gilt, teils geändert durch D96 |
+| D66 | HI-Entfernung, Speichern ohne HI, Speicherort | gilt, teils geändert durch D96 |
+| D67 | Install und Update per Knopf; alass als Paket | gilt |
+| D68 | Untertitel zur Audiospur synchronisieren, Engines als Beschreibung | gilt |
+| D69 | ffsubsync und autosubsync mit Muxos eigenem Python | gilt |
+| D70 | silero für ffsubsync, zuschaltbar, mit Adapter | gilt |
+| D71 | Online-Untertitel über SubDL, Teil 1: Key, Suche, Cache, Tab | gilt, teils geändert durch D249 |
+| D72 | Online-Untertitel über SubDL, Teil 2: Download | gilt, teils geändert durch D96, D249 |
+| D73 | Online-Untertitel: Treffer als Tabelle wie in der alten App | gilt |
+| D74 | Untertitel-Tab: hinzugefügte Untertitel im Stapel | gilt, teils geändert durch D108, D251 |
+| D75 | HI-Vorschau mit echten Cues, Cue-Liste mit gesteuertem mpv | gilt, teils geändert durch D96 |
+| D76 | Farbschemas der alten App | gilt |
+| D77 | Schema „Custom“: Farbbasis, Schrift, Ecken, Pillen | gilt |
+| D78 | Zoom der Oberfläche | gilt |
+| D79 | Settings scrollen getrennt, Profile als Klappkarten, ein Default-Slot | gilt |
+| D80 | Sprünge mit Rückweg, Maus Zurück/Vor, Rahmen für jedes Ziel, neue Links | gilt |
+| D81 | Start ohne weißes Fenster, Tailwind sucht nur in `src/` | gilt |
+| D82 | Jobs melden ihr Ergebnis als Feld | gilt |
+| D83 | Den Remux-Stand bestimmt das Backend | gilt |
+| D84 | Fakten je Datei und der übrige Arbeitsstand aus dem Backend | gilt |
+| D85 | Standard-Audiospur, Untertitel-, Archiv- und Kontingent-Fakten aus dem Backend | gilt |
+| D86 | Zoom-Grenzen, SSH-Schlüsselname und Folgen-Kennung aus dem Backend | gilt |
+| D87 | Kleine Korrekturen aus dem Regel-Audit (Punkte 2, 4, 5, 14) | gilt |
+| D88 | Systemverhalten nur in `platform.rs` | gilt, teils geändert durch D172 |
+| D89 | Spuränderungen, Flags, Verschieben und SubDL-Vorschläge aus dem Backend | gilt |
+| D90 | Remux-Probelauf und Fortschritt in der Taskleiste | gilt |
+| D91 | Seitenleiste ohne Überlappen, klappbare SSH-Anleitung, Schalter in der Akzentfarbe | gilt |
+| D92 | Codec-Namen getrennt nach Video und Audio | gilt |
+| D93 | HI- und Sync-Einstellungen im Untertitel-Tab | gilt |
+| D94 | Rechtsklick: kein Browser-Menü, Zeilenmenüs wie „⋯“ | gilt |
+| D95 | Letzte Logzeilen in Settings › Logging | gilt |
+| D96 | Untertitel: ein Arbeitsort, Export statt Speichern | gilt |
+| D97 | Untertitelmenü, Flags an entfernten Spuren, „View cues…“ | gilt, teils geändert durch D224 |
+| D98 | Eine Spur ist höchstens Forced, SDH oder Commentary | gilt |
+| D99 | Bewegung in der Spurtabelle | gilt, teils geändert durch D157 |
+| D100 | Eine Audiospur für Sync und Abspielen im Untertitel-Tab | gilt |
+| D101 | Ausgeschnittene Audiospur für weitere Sync-Versuche behalten | gilt, teils geändert durch D122 |
+| D102 | Die Sync-Prüfung erkennt Bildratenkorrekturen | gilt |
+| D103 | „Restore original“ für hinzugefügte Untertitel | gilt |
+| D104 | Manueller Sync: Unterbau und „Shift“ | gilt |
+| D105 | Visual sync | gilt |
+| D106 | mpv-Fenster bleibt, öffnet neben Muxo; Spieldauer von „Play … and back“ | gilt, teils geändert durch D186 |
+| D107 | mpv bleibt im Vordergrund; Zeilenwahl öffnet bei der gewählten Zeile | gilt |
+| D108 | Untertitel-Tab: Liste und Editor eines Untertitels | gilt |
+| D109 | mpv im Editor als Kind-Fenster | gilt |
+| D110 | Seite „About“ mit TMDB-Logo (Veröffentlichung) | gilt |
+| D111 | Sync-Engine als Auswahlliste, nur installierte Engines | gilt |
+| D112 | Ausgabeordner auf einem Server, der aus ist: nie warten lassen | gilt, teils geändert durch D161 |
+| D113 | Verbundenes Laufwerk: Freigabe per `WNetGetConnection` (unsafe) | gilt |
+| D114 | Keine Laufwerksabfrage mehr auf dem Hauptthread | gilt |
+| D115 | mpv per Knopf unter Windows, aus mpvs eigenen Releases | gilt |
+| D116 | Untertitel ohne Video im Untertitel-Tab | gilt |
+| D117 | Rechtsklick auf mehrere ausgewählte Untertitel | gilt |
+| D118 | Schalter „Ask before removing“ | gilt |
+| D119 | Sync-Standardwerte aus einem Benchmark | gilt |
+| D120 | Tonspur für den Sync nach der Sprache des Untertitels | gilt |
+| D121 | LAPSE als Sync-Engine | gilt |
+| D122 | Ausgeschnittenen Ton behalten, bis die Datei fertig ist | gilt |
+| D123 | Fortschritt beim Ausschneiden der Tonspur | gilt |
+| D124 | Fortschritt von autosubsync in Stufen | gilt |
+| D125 | Fußleiste mit zwei Zeilen „Job“ und „Batch“ | gilt |
+| D126 | Staffel- und Serienansicht rechts | gilt |
+| D127 | Dateinamen beim Remux nach Vorlage | gilt |
+| D128 | Bulk-Editor für Staffel und Serie | gilt |
+| D129 | SDH nur, wenn kein Full da ist | gilt, teils geändert durch D137 |
+| D130 | Untertitelformat im Spurnamen | gilt |
+| D131 | Ergebnis nach dem Remux prüfen | gilt, teils geändert durch D226 |
+| D132 | Zwei Spuren im Job-System | gilt, teils geändert durch D230 |
+| D133 | PC wach halten, solange Jobs laufen | gilt |
+| D134 | Aktion nach den Jobs: Herunterfahren, Ruhezustand, Energiesparen | gilt |
+| D135 | Muxo im Vordergrund halten | gilt |
+| D136 | Bulk-Editor: überall entfernte Spuren nach unten | gilt |
+| D137 | Bedingungen an Profil-Slots | gilt |
+| D138 | Spuren ohne Slot: behalten, abschalten oder entfernen | ersetzt durch D183 |
+| D139 | Slots und erfüllte Bedingungen abschalten statt entfernen | gilt, teils geändert durch D183 |
+| D140 | Schalter für „Forced by cue count“ | gilt |
+| D141 | Audio Sync: zweite Tonspur ausrichten und einmuxen, Teil 1: Backend | gilt |
+| D142 | Audio Sync, Teil 2: Tab „Audio sync“ | gilt, teils geändert durch D150, D175 |
+| D143 | Audio Sync, Teil 3: Wellenform, Verschieben mit der Maus, Versatz-Diagramm | gilt, teils geändert durch D145 |
+| D144 | Audio Sync: Sprechstellen aus Untertiteln zeigen, nicht weglassen | gilt |
+| D145 | Audio Sync: Ziehen markiert, „Shift“ verschiebt, Leiste zweizeilig, „Speech from“ klappt | gilt |
+| D146 | Audio Sync: Anhören mit zwei mpv im Takt, Video im Tab | ersetzt durch D155 |
+| D147 | Audio Sync: Tasten wie im Test-Skript, mit Legende | gilt |
+| D148 | Audio Sync: Die Leiste merkt sich ihre Einstellungen | gilt |
+| D149 | Audio Sync: „Add track“ in einer festen Leiste über den Wellen | gilt, teils geändert durch D175 |
+| D150 | Audio Sync: Liste der Folgen und Einzelansicht | gilt |
+| D151 | Audio Sync: Häkchen und „Add tracks to N files“ | gilt |
+| D152 | Audio Sync: Spurwahl für alle Folgen und je Folge | gilt |
+| D153 | Audio Sync: Größe der behaltenen dekodierten Spuren als Einstellung | gilt, teils geändert durch D237 |
+| D154 | Audio Sync: eigene Ton-Engine in core | gilt |
+| D155 | Audio Sync: Anhören mit der eigenen Ton-Engine | gilt |
+| D156 | Audio Sync: mit einer Spur messen, eine andere einmuxen | gilt |
+| D157 | Bulk-Editor: Enabled, Sprache aller Folgen, ruhiges Aufklappen | gilt |
+| D158 | Sprachzuordnung: Codes, die als andere Sprache gelten | gilt |
+| D159 | Cues zweier Untertitelspuren vergleichen | gilt |
+| D160 | Klappzustand der Dateiliste bleibt über Neustarts | gilt |
+| D161 | Remux in einen Ausgabeordner auf einem Server, der aus ist: gar nicht starten, sofort abbrechen | gilt |
+| D162 | Server nach den Jobs schlafen legen | gilt, teils geändert durch D165 |
+| D163 | Bildrate der Videospur in der Spurtabelle | gilt |
+| D164 | Menü an Untertitelzeilen im Bulk-Editor: „Add as track without HI“ für alle Folgen | gilt |
+| D165 | Ruhezeiten je Server: nach den Jobs nicht schlafen legen | gilt |
+| D166 | Ein Muxo je Datenordner | gilt |
+| D167 | Einmuxen sperrt die Datei sichtbar, ein Sync je Spur, „After jobs“ auch danach | gilt |
+| D168 | Rückmeldungen und Startstand im Fenster | gilt |
+| D169 | Eine Staffel online suchen | gilt |
+| D170 | CI auf Linux | gilt |
+| D171 | Komponententests mit jsdom | gilt |
+| D172 | Plattform-Modul als Ordner | gilt |
+| D173 | Content Security Policy | gilt |
+| D174 | Audio Sync: Spuren mit anderem Tempo strecken | gilt |
+| D175 | Audio Sync: Messung links, Einstellungen rechts, Größen ziehbar | gilt, teils geändert durch D202 |
+| D176 | Audio Sync: Aussehen der Wellen hinter „View“ | gilt |
+| D177 | Hinweis auf eine neue Muxo-Version | gilt |
+| D178 | Atmos und DTS:X über das Profil von ffprobe | gilt |
+| D179 | Region im Spurnamen nur, wenn nötig | gilt |
+| D180 | Ein Slot mit Enabled schaltet seine Spuren ein | gilt |
+| D181 | „Best only“: nur die beste Kopie eines Tons je Audio-Slot | gilt |
+| D182 | Forced auf Video und Ton aus der Quelle wird abgeschaltet | gilt |
+| D183 | Muxo schaltet keine Spuren mehr nach Regel ab; ein abgeschalteter Slot nimmt keine Spuren | gilt |
+| D184 | Eigene Reihenfolge der Audioformate für „Best only“ | gilt |
+| D185 | Unsicheren TMDB-Treffer bestätigen | gilt |
+| D186 | Manueller Sync: kein fremder Film im Editor, Play in „Shift“, Schritte ohne Drift | gilt |
+| D187 | Online-Untertitel über OpenSubtitles, Teil A: Key, Hash, Suche, Cache, Umschalter | gilt, teils geändert durch D190, D249 |
+| D188 | Online-Untertitel über OpenSubtitles, Teil B: Konto, Download, Kontingent | gilt, teils geändert durch D249 |
+| D189 | OpenSubtitles: Kontingentzeile vor dem ersten Download und bei Fehlern | gilt |
+| D190 | Online-Untertitel: beide Quellen in einer Liste | gilt, teils geändert durch D196, D199 |
+| D191 | VobSub (`.idx` + `.sub`) als externer Untertitel | gilt |
+| D192 | Datenbank sichern und wiederherstellen | gilt, teils geändert durch D201, D231 |
+| D193 | Aktivitätszentrum in der Leiste unten | gilt |
+| D194 | SubSource als dritte Quelle für Online-Untertitel | gilt, teils geändert durch D249 |
+| D195 | Jimaku als vierte Quelle für Online-Untertitel | gilt, teils geändert durch D249 |
+| D196 | „All“: eine Liste aus den gewählten Diensten | gilt, teils geändert durch D199 |
+| D197 | RAR und 7z von Jimaku mit 7-Zip | gilt |
+| D198 | Jimaku-Archive ohne 7-Zip vorab gesperrt | gilt |
+| D199 | Dienste im Tab ankreuzen statt „All“ | gilt |
+| D200 | Der Serienordner benennt die Serie auch bei Episodencode im Dateinamen | gilt |
+| D201 | Backup mit Keys und Logins, verschlüsselt mit Passwort | gilt, teils geändert durch D214 |
+| D202 | Tastatur und Fokus: ein Fokusring, sichtbare Menüeinträge, Fokus bleibt nach dem Entfernen | gilt |
+| D203 | Jobs-Stand gebündelt, kein Snapshot mehr je analysierter Datei | gilt |
+| D204 | Fremde Dateien: 7-Zip ab 25.00, Archiv einmal lesen und begrenzen, Argon2 aus dem Backup begrenzt | gilt |
+| D205 | Gesperrte Knöpfe nennen ihren Grund überall | gilt |
+| D206 | Hauptansicht ruhiger: kein „Enabled“, Spalten aus einer Quelle, Pillen nur mit Aussage | gilt |
+| D207 | Settings speichern sich selbst, mit Undo; Suche; Gruppen neu | gilt |
+| D208 | Online subtitles: nur fehlende Untertitel, FPS, eine Sprachangabe, Quelle als Pille | gilt, teils geändert durch D215 |
+| D209 | „Compare cues“ für zwei gewählte Untertitel, Strg-Klick, gemeinsame Auswahlstile | gilt |
+| D210 | Taskleiste blinkt, wenn die Jobs im Hintergrund enden | gilt |
+| D211 | Nutzungsmessung im Entwicklungs-Build, Tab „Usage“ | gilt |
+| D212 | Restpaket des Audits: Dialoge, Lesbarkeit, Erststart, Hinweise | gilt |
+| D213 | Desktop-Benachrichtigung am Ende der Jobs | gilt |
+| D214 | Sicherungspasswort: strengere Werte und Anzeige der Stärke | gilt |
+| D215 | Online subtitles: alle Dateien, Umschalter, in der Zeile nur was fehlt | gilt |
+| D216 | „Compare cues“ für zwei gewählte Spuren auch in Main | gilt |
+| D217 | Bulk-Editor: Zeilen in der Reihenfolge des Profils | gilt |
+| D218 | „Replace source“ läuft nie ein zweites Mal über sein eigenes Ergebnis | gilt |
+| D219 | Remux und Quick-Edit schreiben nur mit der analysierten Datei | gilt |
+| D220 | Untertitelzeiten: lesen wie mkvmerge, Unlesbares nie als 0 | gilt |
+| D221 | Der Remux-Knopf nimmt nur bereite Dateien und nennt die zu prüfenden | gilt |
+| D222 | Kopf der Staffel- und Serienansicht: Knöpfe unter dem Titel, „Confirm“ an der Warnung | gilt |
+| D223 | Meldungen nennen höchstens drei Dateien, „Copy“ kopiert alle | gilt |
+| D224 | Zustand nie nur über Farbe: Bulk-Matrix, Flags entfernter Spuren, native Kästchen | gilt |
+| D225 | Leere Sprachen benennen, Texte ohne Internes | gilt |
+| D226 | Unvollständige Quelle: vorher ablehnen, sonst Laufzeit melden | gilt |
+| D227 | Unbekannte Originalsprache: Tonspuren vorerst behalten | gilt |
+| D228 | SSH-Einrichtung: Muxos Schlüssel immer in eigener Zeile | gilt |
+| D229 | Fehlende Dateien verlieren nichts (NAS aus) | gilt |
+| D230 | „Retry“ hält die Sperren eines neuen Jobs ein | gilt |
+| D231 | Sicherung auch bei beschädigter Datenbank einspielen | gilt |
+| D232 | Nicht gespeicherte Änderungen holt die nächste Speicherung nach | gilt |
+| D233 | Doppelte Untertitelformate: ein kurzer Untertitel verdrängt keinen vollständigen | gilt |
+| D234 | Sprachcodes, die mkvmerge nicht kennt | gilt |
+| D235 | Untertitel neben dem Video: jede Schrift und Release-Gruppen | gilt |
+| D236 | SRT lesen wie mkvmerge: Trennzeilen mit Leerzeichen, Leerzeilen im Text | gilt |
+| D237 | Audio Sync: beide Spuren eines Paars bleiben auch bei kleinem Limit | gilt |
+| D238 | „Sync to audio“: Tonspuren, die später beginnen | gilt |
+| D239 | Visual sync: Szenen bleiben an ihrer Zeile | gilt |
+| D240 | mpv im Editor: Abspielen hält das Fenster nicht mehr an | gilt |
+| D241 | Server hinzufügen: Formular schließt, SSH-Passwort wird genutzt | gilt |
+| D242 | Jimaku: keine Dateien einer anderen Staffel | gilt |
+| D243 | TMDB: ein Film aus einem anderen Jahr ist kein sicherer Treffer | gilt |
+| D244 | „Remove key“ bei gesperrtem Schlüsselbund | gilt |
+| D245 | Schlüssel aus einer Sicherung gelten sofort | gilt |
+| D246 | mpv: springen, während die Datei noch aufgeht | gilt |
+| D247 | Gemeinsame Bausteine der Oberfläche: Fehlerzeile, Schlüsselseite, Aufrufe | gilt |
+| D248 | Dateien in einem Schritt schreiben: ein Weg | gilt |
+| D249 | Die vier Untertitel-Dienste: ein Unterbau, ein Befehl je Aufgabe | gilt |
+| D250 | SSH: Fingerabdruck des Servers bestätigen, bevor Muxo sich anmeldet | gilt |
+| D251 | Aufträge für hinzugefügte Untertitel: ein Weg im Backend | gilt |
+| D253 | React Compiler bleibt aus (gemessen) | gilt |
+
 ---
 
 ## D1 – Tauri 2 statt Electron, React bleibt
@@ -3994,3 +4253,20 @@ Entscheidung von gitrys zum offenen Punkt aus D51: Bisher vertraute Muxo beim er
 
 - **`core/src/subtitle_queue.rs`** (`SubtitleQueue`): sperrt im Remux und bei einem zweiten Auftrag für denselben Untertitel, sucht die Engine, wählt die Tonspur (D85, D120) und legt Regeln, Werte und Prüfung fest, wie sie gerade eingestellt sind. Die Commands reichen nur noch durch. Verhalten und Meldungen sind unverändert.
 - **Tests:** `core/tests/subtitle_queue.rs`, läuft auch auf GitHub, weil keine Engine startet.
+
+## D253 – React Compiler bleibt aus (gemessen)
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Kommentare und Einträge (D190, D196) reden vom React Compiler, im Build ist er aber nicht eingeschaltet. Nur seine Lint-Regeln laufen (`eslint-plugin-react-hooks`), zum Beispiel `preserve-manual-memoization`.
+
+- **Messung** (gebautes Frontend in Chromium mit nachgebildetem Backend, 60 `JobsChanged` je Lauf, zwei Läufe, Rechenzeit je Ereignis):
+
+  | Dateien in der Liste | ohne Compiler | mit Compiler |
+  |---|---|---|
+  | 101 | 8 ms | 4 ms |
+  | 501 | 22 bis 24 ms | 8 bis 9 ms |
+
+  Alle Tests der Oberfläche bestehen auch mit ihm. Dafür wächst das Bundle von 1,17 auf 1,46 MB, und `vite build` braucht 14 statt 1 s. Nötig wären drei neue Pakete für den Build (`@rolldown/plugin-babel`, `@babel/core`, `babel-plugin-react-compiler`, alle MIT); die schnelle Rust-Fassung (`oxc-transform-react`) gilt noch als experimentell.
+- **Entscheidung:** Er bleibt aus. `JobsChanged` und `LibraryChanged` kommen höchstens alle 150 ms (D36, D203); 22 ms davon merkt man nicht, den langsameren Start im Entwicklungsmodus schon.
+- **Neu prüfen**, wenn Listen über etwa 1000 Dateien üblich werden oder die Rust-Fassung als stabil gilt.
