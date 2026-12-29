@@ -91,17 +91,6 @@ pub fn check(tracks: &[Track], source: &SpeechSource) -> Result<(), AppError> {
     }
 }
 
-/// A time of an SRT line in ms; `None` when it cannot be read (`timestamp_ms` gives 0 then).
-fn time(ts: &str) -> Option<i64> {
-    let ms = drift::timestamp_ms(ts);
-    (ms != 0
-        || ts
-            .trim()
-            .trim_start_matches(['0', ':', ',', '.'])
-            .is_empty())
-    .then_some(ms)
-}
-
 /// The lines (ms) of `cues` that have text, sorted, overlapping ones joined. Lines without
 /// readable times or ending before they start are left out.
 pub fn lines(cues: &[Cue]) -> Vec<(i32, i32)> {
@@ -109,7 +98,12 @@ pub fn lines(cues: &[Cue]) -> Vec<(i32, i32)> {
     let mut lines: Vec<(i32, i32)> = cues
         .iter()
         .filter(|cue| !srt::is_empty_text(&cue.text))
-        .filter_map(|cue| Some((time(&cue.start)?, time(&cue.end)?)))
+        .filter_map(|cue| {
+            Some((
+                drift::timestamp_ms(&cue.start)?,
+                drift::timestamp_ms(&cue.end)?,
+            ))
+        })
         .filter(|(start, end)| end > start)
         .map(|(start, end)| (ms(start), ms(end)))
         .collect();

@@ -54,20 +54,36 @@ pub struct Verdict {
     pub frame_rate: Option<(f64, f64)>,
 }
 
-/// `HH:MM:SS,mmm` (or `.`) in ms; 0 when unreadable, as in the old app.
-pub fn timestamp_ms(ts: &str) -> i64 {
-    let ts = ts.trim();
-    let parts: Vec<&str> = ts.split([':', ',', '.']).collect();
-    match parts.as_slice() {
-        [h, m, s, ms] if h.len() == 2 && m.len() == 2 && s.len() == 2 && ms.len() == 3 => {
-            let n = |p: &str| p.parse::<i64>().ok();
-            match (n(h), n(m), n(s), n(ms)) {
-                (Some(h), Some(m), Some(s), Some(ms)) => ((h * 60 + m) * 60 + s) * 1000 + ms,
-                _ => 0,
-            }
+/// The time of an SRT line in ms; `None` when it cannot be read (D220). Read as mkvmerge does:
+/// `HH:MM:SS,mmm`, also with `.`, with one digit ("0:00:05,000"), more hours, or another number of
+/// decimals (",5" is half a second, none is 0).
+pub fn timestamp_ms(ts: &str) -> Option<i64> {
+    let number = |digits: &str, most: usize| -> Option<i64> {
+        let fits = (1..=most).contains(&digits.len());
+        (fits && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse().ok())
+            .flatten()
+    };
+    let (clock, decimals) = match ts.trim().split_once([',', '.']) {
+        Some((clock, decimals)) => (clock, Some(decimals)),
+        None => (ts.trim(), None),
+    };
+    let parts: Vec<&str> = clock.split(':').collect();
+    let [h, m, s] = parts.as_slice() else {
+        return None;
+    };
+    let ms = match decimals {
+        None => 0,
+        Some(digits) => {
+            number(digits, 9)?;
+            digits
+                .bytes()
+                .chain(std::iter::repeat(b'0'))
+                .take(3)
+                .fold(0, |ms, digit| ms * 10 + i64::from(digit - b'0'))
         }
-        _ => 0,
-    }
+    };
+    Some(((number(h, 4)? * 60 + number(m, 2)?) * 60 + number(s, 2)?) * 1000 + ms)
 }
 
 fn median(values: &[i64]) -> i64 {
@@ -84,11 +100,20 @@ fn median(values: &[i64]) -> i64 {
 }
 
 /// How the cues of `before` moved in `after`, pairing them by position; `None` with too few cues.
+/// A pair with a time that cannot be read says nothing and is left out.
 pub fn timing_drift(before: &[Cue], after: &[Cue]) -> Option<Drift> {
     if before.len() < MIN_PAIRS || after.len() < MIN_PAIRS {
         return None;
     }
-    let pairs = before.len().min(after.len());
+    let (times, shifts): (Vec<i64>, Vec<i64>) = before
+        .iter()
+        .zip(after)
+        .filter_map(|(b, a)| {
+            let time = timestamp_ms(&b.start)?;
+            Some((time, timestamp_ms(&a.start)? - time))
+        })
+        .unzip();
+    let pairs = times.len();
     if (after.len() as f64) < before.len() as f64 * (1.0 - MAX_LOST) {
         return Some(Drift {
             pairs,
@@ -99,12 +124,9 @@ pub fn timing_drift(before: &[Cue], after: &[Cue]) -> Option<Drift> {
             frame_rate: None,
         });
     }
-    let times: Vec<i64> = before.iter().map(|b| timestamp_ms(&b.start)).collect();
-    let shifts: Vec<i64> = times
-        .iter()
-        .zip(after)
-        .map(|(b, a)| timestamp_ms(&a.start) - b)
-        .collect();
+    if pairs < MIN_PAIRS {
+        return None;
+    }
     // Stretched for another frame rate: what is left beyond the stretch must be one even shift.
     let frame_rate = frame_rate(&times, &shifts);
     let deltas: Vec<i64> = match frame_rate {
@@ -173,7 +195,9 @@ pub fn frame_rates_for(ratio: f64) -> Option<(f64, f64)> {
 /// Whether to take a sync's result: always without the check, else unless the shift is uneven.
 pub fn evaluate(before: &[Cue], after: &[Cue], reject_implausible: bool) -> Verdict {
     let offset_ms = match (before.first(), after.first()) {
-        (Some(b), Some(a)) => Some(timestamp_ms(&a.start) - timestamp_ms(&b.start)),
+        (Some(b), Some(a)) => timestamp_ms(&a.start)
+            .zip(timestamp_ms(&b.start))
+            .map(|(after, before)| after - before),
         _ => None,
     };
     let drift = timing_drift(before, after);
@@ -241,9 +265,46 @@ mod tests {
 
     #[test]
     fn timestamps_read_as_ms() {
-        assert_eq!(timestamp_ms("01:02:03,456"), 3_723_456);
-        assert_eq!(timestamp_ms("00:00:01.500"), 1500);
-        assert_eq!(timestamp_ms("garbage"), 0);
+        assert_eq!(timestamp_ms("01:02:03,456"), Some(3_723_456));
+        assert_eq!(timestamp_ms("00:00:01.500"), Some(1500));
+        assert_eq!(timestamp_ms("00:00:00,000"), Some(0));
+        // As mkvmerge reads them (tried with v82).
+        assert_eq!(timestamp_ms("0:00:05,000"), Some(5000));
+        assert_eq!(timestamp_ms("1:2:13,000"), Some(3_733_000));
+        assert_eq!(timestamp_ms("100:00:01,000"), Some(360_001_000));
+        assert_eq!(timestamp_ms("00:00:07,5"), Some(7500));
+        assert_eq!(timestamp_ms("00:00:08,05"), Some(8050));
+        assert_eq!(timestamp_ms("00:00:10.1239"), Some(10_123));
+        assert_eq!(timestamp_ms("00:00:11"), Some(11_000));
+    }
+
+    #[test]
+    fn a_time_that_cannot_be_read_is_none() {
+        for ts in [
+            "garbage",
+            "",
+            "00:05,000",
+            "00:00:05,",
+            "00:00:05,00x",
+            "-00:00:05,000",
+            "00:+1:05,000",
+            "00::05,000",
+            "1:00:00:05,000",
+        ] {
+            assert_eq!(timestamp_ms(ts), None, "{ts}");
+        }
+    }
+
+    /// One unreadable time among even shifts counted as 0 and made the sync look uneven.
+    #[test]
+    fn an_unreadable_time_does_not_count_as_a_shift() {
+        let mut before = cues(&starts(40));
+        let moved: Vec<i64> = starts(40).iter().map(|s| s + 1500).collect();
+        // One of the cues the spread is measured at: the last.
+        before[39].start = "??:??".to_owned();
+        let verdict = evaluate(&before, &cues(&moved), true);
+        assert!(verdict.applied, "{verdict:?}");
+        assert_eq!(verdict.offset_ms, Some(1500));
     }
 
     #[test]

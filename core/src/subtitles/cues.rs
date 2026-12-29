@@ -66,8 +66,10 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// A time that cannot be read is 0 here: the list shows it as written, and moving the subtitle
+/// refuses it (D220).
 fn ms(start: &str) -> u32 {
-    u32::try_from(drift::timestamp_ms(start).max(0)).unwrap_or(u32::MAX)
+    u32::try_from(drift::timestamp_ms(start).unwrap_or(0)).unwrap_or(u32::MAX)
 }
 
 /// The cues of an SRT text.

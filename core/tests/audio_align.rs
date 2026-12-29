@@ -1121,8 +1121,8 @@ fn subtitle_lines(dir: &Path, video: &str, id: u32) -> Vec<(i64, i64)> {
         .iter()
         .map(|cue| {
             (
-                drift::timestamp_ms(&cue.start),
-                drift::timestamp_ms(&cue.end),
+                drift::timestamp_ms(&cue.start).unwrap(),
+                drift::timestamp_ms(&cue.end).unwrap(),
             )
         })
         .collect()

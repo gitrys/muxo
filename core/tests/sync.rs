@@ -261,7 +261,7 @@ fn misses(copy: &Path) -> Vec<i64> {
     srt::parse(&fs::read_to_string(copy).unwrap())
         .iter()
         .zip(starts())
-        .map(|(cue, s)| (drift::timestamp_ms(&cue.start) - s).abs())
+        .map(|(cue, s)| (drift::timestamp_ms(&cue.start).unwrap() - s).abs())
         .collect()
 }
 
@@ -878,7 +878,7 @@ fn lapse_misses(copy: &Path) -> Vec<i64> {
     srt::parse(&fs::read_to_string(copy).unwrap())
         .iter()
         .zip(lapse_starts())
-        .map(|(cue, s)| (drift::timestamp_ms(&cue.start) - s).abs())
+        .map(|(cue, s)| (drift::timestamp_ms(&cue.start).unwrap() - s).abs())
         .collect()
 }
 

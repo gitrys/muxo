@@ -3640,3 +3640,17 @@ Fund der Tiefenanalyse vom 2026-12-29: Wurde eine Datei nach der Analyse ersetzt
 - Auch eine nur neu gesetzte Änderungszeit zählt als Änderung, wie schon beim Laden der Liste.
 - Der Spurvergleich in `quick_edit.rs` bleibt, weil er den Aufruf von mkvpropedit selbst schützt.
 - **Tests:** `remux_job.rs` (`a_file_changed_since_its_analysis_is_not_remuxed`), `quick_edit.rs` (`a_file_changed_since_its_analysis_is_not_edited`).
+
+## D220 – Untertitelzeiten: lesen wie mkvmerge, Unlesbares nie als 0
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: `drift::timestamp_ms` las nur genau `HH:MM:SS,mmm` und lieferte sonst 0, wie die alte App. „Shift“ und Visual Sync rechneten mit dieser 0 weiter und schrieben sie zurück: Zeilen mit `0:00:05,000` landeten am Anfang des Films.
+
+- `timestamp_ms` liefert `Option`. Gelesen wird, was auch mkvmerge liest (mit v82 ausprobiert): einstellige Stunden, Minuten und Sekunden, mehr als 99 Stunden, `,` oder `.`, keine oder eine andere Zahl Nachkommastellen (`,5` ist eine halbe Sekunde, `,05` sind 50 ms).
+- **Verschieben und Visual Sync** (`retime.rs`) lehnen den ganzen Untertitel ab, wenn eine Zeit unlesbar ist, und nennen die Zeile. Es wird nichts geschrieben. Geschrieben werden Zeiten immer als `HH:MM:SS,mmm`.
+- **Prüfung nach dem Sync** (D102): Ein Zeilenpaar mit unlesbarer Zeit wird ausgelassen. Sein vermeintlicher Sprung ließ einen guten Sync ungleichmäßig aussehen.
+- **Zeilenliste** (D97): zeigt die Zeit, wie sie in der Datei steht; nur für Position und Vergleich gilt eine unlesbare als 0.
+- Die HI-Entfernung übernimmt Zeiten weiter unverändert als Text.
+- **Offen:** Blöcke, die nur eine Zeile mit Leerzeichen trennt, liest `srt::parse` weiter als einen.
+- **Tests:** `drift.rs`, `retime.rs`.

@@ -98,29 +98,35 @@ pub fn timestamp(ms: u64) -> String {
 }
 
 /// The cues moved by `retime`: no time below 0, no cue ending before it starts; text and order as
-/// they were.
+/// they were. A time that cannot be read refuses the whole subtitle (D220): its line would land at
+/// the start of the film.
 pub fn apply(cues: &[srt::Cue], retime: Retime) -> Result<Vec<srt::Cue>, AppError> {
     let (factor, offset) = retime.line()?;
-    let map = |ts: &str| -> u64 {
-        let moved = factor * drift::timestamp_ms(ts) as f64 + offset;
-        if moved <= 0.0 {
+    let map = |ts: &str, line: usize| -> Result<u64, AppError> {
+        let time = drift::timestamp_ms(ts).ok_or_else(|| {
+            AppError::InvalidInput(format!(
+                "Line {line} of the subtitle has a time Muxo cannot read (“{ts}”). Nothing was changed. Correct the time in the file and add the subtitle again."
+            ))
+        })?;
+        let moved = factor * time as f64 + offset;
+        Ok(if moved <= 0.0 {
             0
         } else {
             moved.round() as u64
-        }
+        })
     };
-    Ok(cues
-        .iter()
-        .map(|cue| {
-            let start = map(&cue.start);
-            let end = map(&cue.end).max(start);
-            srt::Cue {
+    cues.iter()
+        .enumerate()
+        .map(|(index, cue)| {
+            let start = map(&cue.start, index + 1)?;
+            let end = map(&cue.end, index + 1)?.max(start);
+            Ok(srt::Cue {
                 start: timestamp(start),
                 end: timestamp(end),
                 text: cue.text.clone(),
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// The cues of the SRT `copy` (in `charset`, D34) moved by `retime`, as UTF-8 SRT.
@@ -217,6 +223,38 @@ mod tests {
         let earlier = apply(&cues, Retime::Shift { ms: -2000 }).unwrap_or_default();
         assert_eq!(times(&earlier)[0], ("00:00:00,000", "00:00:00,500"));
         assert_eq!(earlier[0].text, "Hello");
+    }
+
+    /// Times written in other ways were taken as 0, so their lines landed at the start (D220).
+    #[test]
+    fn times_written_in_other_ways_move_too() {
+        let cues = [
+            cue("0:00:05,000", "0:00:06,5"),
+            cue("00:01:00", "00:01:02.25"),
+        ];
+        let moved = apply(&cues, Retime::Shift { ms: 1000 }).unwrap();
+        assert_eq!(
+            times(&moved),
+            [
+                ("00:00:06,000", "00:00:07,500"),
+                ("00:01:01,000", "00:01:03,250")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_time_that_cannot_be_read_refuses_the_subtitle() {
+        for broken in [
+            cue("00:0O:05,000", "00:00:06,000"),
+            cue("00:00:05,000", "??"),
+        ] {
+            let cues = [cue("00:00:01,000", "00:00:02,000"), broken];
+            let refused = apply(&cues, Retime::Shift { ms: 1000 });
+            assert!(
+                matches!(&refused, Err(AppError::InvalidInput(m)) if m.starts_with("Line 2 of the subtitle")),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]
