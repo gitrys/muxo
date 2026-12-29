@@ -339,6 +339,61 @@ fn the_new_file_takes_a_free_name_and_never_replaces_one() {
     assert!(!dir.0.join("Gone.mkv").exists());
 }
 
+/// A film that is not all there (D226): cut off it is refused, as mkvmerge would write the part it
+/// finds without a word; with an empty rest (its size reserved before the copy) it is told.
+#[test]
+fn an_incomplete_film_is_never_done_without_a_word() {
+    let dir = TempDir::new("remux-incomplete");
+    let mkvmerge = mkvmerge_path();
+    let out = dir.0.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let whole = fs::read(fixture("align/reference.mkv")).unwrap();
+    let half = whole.len() / 2;
+    let run = |name: &str, bytes: &[u8]| {
+        let source = dir.0.join(format!("{name}.mkv"));
+        fs::write(&source, bytes).unwrap();
+        let tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+        let proposal = propose(&source, &tracks, &FileEdits::default());
+        let partial = remux::partial_path(&out, &source, "test");
+        remux::remux_file(
+            &RemuxRequest {
+                mkvmerge: &mkvmerge,
+                source: &source,
+                tracks: &tracks,
+                proposal: &proposal,
+                output_dir: &out,
+                name,
+                partial: &partial,
+            },
+            None,
+            |_| {},
+        )
+    };
+
+    for cut in [half, whole.len() - 1] {
+        let error = run("cut", &whole[..cut]).unwrap_err();
+        assert!(
+            matches!(&error, AppError::InvalidState(m) if m.contains("cut.mkv is incomplete")),
+            "{error:?}"
+        );
+    }
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "nothing is written");
+
+    let mut empty_rest = whole.clone();
+    empty_rest[half..].fill(0);
+    let outcome = run("empty-rest", &empty_rest).unwrap();
+    assert!(
+        outcome
+            .differences
+            .iter()
+            .any(|d| d.contains("the source 0:00:45")),
+        "{outcome:?}"
+    );
+
+    let outcome = run("whole", &whole).unwrap();
+    assert_eq!(outcome.differences, Vec::<String>::new());
+}
+
 #[test]
 fn a_failed_or_cancelled_remux_leaves_no_partial_file() {
     let dir = TempDir::new("remux-fail");

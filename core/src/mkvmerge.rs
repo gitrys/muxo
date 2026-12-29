@@ -139,6 +139,16 @@ pub fn identify_cancellable(
     file: &Path,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Track>, AppError> {
+    identify_with_length(mkvmerge, file, cancel).map(|(tracks, _)| tracks)
+}
+
+/// Like [`identify_cancellable`], and how long the file runs by its header; `None` when mkvmerge
+/// gives no length (MP4, a live recording).
+pub fn identify_with_length(
+    mkvmerge: &Path,
+    file: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Vec<Track>, Option<Duration>), AppError> {
     let output = platform::run_cancellable(
         mkvmerge,
         [
@@ -177,7 +187,13 @@ pub fn identify_cancellable(
         )));
     }
 
-    Ok(identification.tracks.into_iter().map(Track::from).collect())
+    let length = identification
+        .container
+        .and_then(|c| c.properties.duration)
+        .filter(|ns| *ns > 0)
+        .map(Duration::from_nanos);
+    let tracks = identification.tracks.into_iter().map(Track::from).collect();
+    Ok((tracks, length))
 }
 
 // --- Subset of the mkvmerge JSON output (schema: mkvmerge-identification-output-schema) ---
@@ -195,6 +211,14 @@ struct Identification {
 struct Container {
     recognized: bool,
     supported: bool,
+    #[serde(default)]
+    properties: ContainerProperties,
+}
+
+#[derive(Default, Deserialize)]
+struct ContainerProperties {
+    /// Nanoseconds.
+    duration: Option<u64>,
 }
 
 #[derive(Deserialize)]

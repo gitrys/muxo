@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -16,6 +17,7 @@ use crate::AppError;
 use crate::jobs::{ActiveJobs, JobContext, JobKind, JobManager, Lane};
 use crate::language::{self, LanguageTag};
 use crate::library::{self, FileStatus, Library, LibraryFile};
+use crate::matroska;
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::output_name::{self, NameSource, OutputName};
 use crate::platform;
@@ -494,6 +496,26 @@ pub fn differences(tracks: &[Track], proposal: &Proposal, written: &[Track]) -> 
     found
 }
 
+/// The film is clearly shorter than the source (D226): part of the source could not be read. From
+/// 1 % and ten seconds on, because a removed track may have run a little longer than the film.
+fn shorter(source: Option<Duration>, written: Option<Duration>) -> Option<String> {
+    let (source, written) = (source?, written?);
+    let missing = source.checked_sub(written)?;
+    (missing >= Duration::from_secs(10) && missing >= source / 100).then(|| {
+        format!(
+            "The file runs {}, the source {}: part of the source may be missing or unreadable.",
+            length_text(written),
+            length_text(source)
+        )
+    })
+}
+
+/// "1:02:09".
+fn length_text(length: Duration) -> String {
+    let s = length.as_secs();
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
 /// Codecs mkvmerge changes on its own when it writes Matroska: (in the source, in the new file).
 /// MP4 subtitles (Timed Text, tx3g) become SubRip.
 const CONVERTED_CODECS: &[(&str, &str)] = &[("Timed Text", "SubRip/SRT")];
@@ -592,6 +614,7 @@ pub fn remux_file(
         if !from.is_file() {
             return Err(AppError::Io(format!("{} was not found.", from.display())));
         }
+        matroska::check_complete(&from)?;
         // A partial file of an earlier, interrupted try is replaced.
         remove_partial(&part);
         Ok(())
@@ -599,6 +622,12 @@ pub fn remux_file(
     if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
         return Err(AppError::Cancelled("The remux was cancelled.".to_owned()));
     }
+
+    // Before mkvmerge runs: what the source should give, whatever becomes of it meanwhile. A source
+    // mkvmerge cannot read fails below with its reason.
+    let source_length = mkvmerge::identify_with_length(mkvmerge, source, cancel)
+        .ok()
+        .and_then(|(_, length)| length);
 
     let args = arguments(tracks, proposal, source, partial);
     let output = platform::run_streaming(mkvmerge, &args, cancel, |line| {
@@ -616,8 +645,12 @@ pub fn remux_file(
         Some(code @ (0 | 1)) if partial.is_file() => {
             let target = move_into_free_name(partial, output_dir, stem)?;
             // The new file stays whatever the check finds: it is written, and often usable.
-            let differences = match mkvmerge::identify(mkvmerge, &target) {
-                Ok(written) => differences(tracks, proposal, &written),
+            let differences = match mkvmerge::identify_with_length(mkvmerge, &target, None) {
+                Ok((written, length)) => {
+                    let mut found = differences(tracks, proposal, &written);
+                    found.extend(shorter(source_length, length));
+                    found
+                }
                 Err(e) => vec![format!("The new file could not be read to check it: {e}")],
             };
             Ok(RemuxOutcome {
@@ -960,6 +993,24 @@ mod tests {
     use super::*;
     use crate::mkvmerge::TrackFlags;
     use crate::rules::RuleSet;
+
+    #[test]
+    fn a_file_clearly_shorter_than_its_source_is_told() {
+        let at = |source: u64, written: u64| {
+            shorter(
+                Some(Duration::from_secs(source)),
+                Some(Duration::from_secs(written)),
+            )
+        };
+        let told = at(7469, 3729).unwrap();
+        assert!(told.contains("runs 1:02:09, the source 2:04:29"), "{told}");
+        // Below ten seconds, below 1 %, as long, longer (an added subtitle).
+        for (source, written) in [(75, 66), (7469, 7409), (75, 75), (75, 80)] {
+            assert_eq!(at(source, written), None);
+        }
+        assert_eq!(shorter(None, Some(Duration::from_secs(1))), None);
+        assert_eq!(shorter(Some(Duration::from_secs(75)), None), None);
+    }
 
     fn source_track(id: u32, kind: TrackKind, codec: &str, language: &str, name: &str) -> Track {
         Track {

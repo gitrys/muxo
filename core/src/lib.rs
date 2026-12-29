@@ -24,6 +24,7 @@ pub mod jobs;
 pub mod language;
 pub mod library;
 pub mod logging;
+pub mod matroska;
 pub mod mkvmerge;
 pub mod mpv_link;
 pub mod opensubtitles;

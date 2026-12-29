@@ -96,6 +96,23 @@ fn propose(tracks: &[Track], edits: &FileEdits) -> Proposal {
     proposal::propose_with(tracks, &keep_all(), None, edits, "Film")
 }
 
+/// A file that is not all there (D226) is left alone: it may still be being copied.
+#[test]
+fn an_incomplete_file_is_not_edited() {
+    let dir = TempDir::new("quick-edit-incomplete");
+    let file = copy_of(&dir.0, "movies/test-de-movie.mkv");
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+    let mkvmerge = mkvmerge_path();
+    let tracks = mkvmerge::identify(&mkvmerge, &file).unwrap();
+    let proposal = propose(&tracks, &some_changes(&tracks));
+    let error =
+        quick_edit::edit_in_place(&mkvpropedit_path(), &mkvmerge, &file, &tracks, &proposal)
+            .unwrap_err();
+    assert!(error.to_string().contains("is incomplete"), "{error:?}");
+    assert_eq!(fs::read(&file).unwrap(), whole[..whole.len() / 2]);
+}
+
 #[test]
 fn quick_edit_writes_the_proposal_into_the_file() {
     let dir = TempDir::new("quick-edit");

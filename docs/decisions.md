@@ -2046,6 +2046,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
   - **Unlesbare neue Datei:** Ist `mkvmerge -J` auf die neue Datei nicht möglich, ist das selbst ein Unterschied („The new file could not be read to check it: …“), kein stiller Erfolg.
 - **Nicht gewählt:** Ein Fehler, nach dem die Datei nicht als erledigt gilt (die Datei ist geschrieben und oft brauchbar). Kapitel, Anhänge, Tags und Laufzeit zu vergleichen: Der Vorschlag beschreibt sie nicht. Eine eigene Fortschrittsmeldung „Checking the new file…“: Die Prüfung liegt in `remux_file`, dessen Rückmeldung nur Anteile kennt, und dauert nur einen Bruchteil des Remux. Die Prüfung nach Quick-Edit (D28): eigenes Vorhaben, Quick-Edit analysiert ohnehin neu.
 - **Folgen:** Jeder Remux liest die neue Datei einmal mehr (nur den Kopf). Tests: `remux.rs` (Einheitstests: wie geplant, anders geschriebene Sprache und leerer Name ohne Meldung, Sprache, Name, Flag, Anzahl, Reihenfolge), `core/tests/remux.rs` (alle echten Remuxe ohne Unterschiede, darunter MP4, Datei ohne Sprache, Handänderungen; ein abweichender Plan gegen eine echte Datei), `external.rs` (hinzugefügte Untertitel), `remux_job.rs`, `library.rs` (alter Eintrag lädt), `activity.test.ts`, `remux-jobs.test.ts`; die Oberfläche prüft der Eintrag in `docs/e2e-pending.md`.
+- **Nachtrag (2026-12-29, D226):** Die Laufzeit wird jetzt doch verglichen. Sie steht nicht im Vorschlag, aber in der Quelle, und ein deutlich kürzerer Film ist der schlimmste Unterschied.
 
 ## D132 – Zwei Spuren im Job-System (Wunsch des Nutzers)
 
@@ -3713,3 +3714,15 @@ Fund der Tiefenanalyse vom 2026-12-29.
 - **Lange Hinweise in Settings** (`LongHint`): zwei Sätze sichtbar, der Rest als Liste hinter „More“. Nichts gekürzt.
 - **Entscheidungsnummern** wie „(D174)“ standen in zwei Texten von Audio sync; `style-guard.test.ts` meldet sie künftig in jedem Text der Oberfläche. Die Hilfe im Bulk-Editor nennt „Enabled“ nicht mehr (D206).
 - **Tests:** `subdl.test.ts`, `online-subtitles-source.test.tsx`, `season-best-dialog.test.tsx`, `profiles-editor.test.tsx`, `style-guard.test.ts`.
+
+## D226 – Unvollständige Quelle: vorher ablehnen, sonst Laufzeit melden
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Eine abgeschnittene MKV (Kopie abgebrochen oder noch nicht fertig) liest mkvmerge v82 ohne Warnung bis zum Ende und schreibt mit Exit-Code 0 einen verkürzten Film; Muxo meldete „Done“. D219 fängt nur Dateien ab, die nach der Analyse noch wuchsen.
+
+- **Vor dem Schreiben** (`matroska::check_complete`): Das Segment einer MKV nennt am Anfang seine Größe. Ist die Datei kürzer, lehnen Remux und „Edit in place“ ab („… is incomplete: 3.1 of 7.4 GB are there“). Keine Aussage und damit keine Ablehnung bei anderen Formaten und bei unbekannter Größe (Live-Aufnahme).
+- **Nach dem Remux:** Ist das Ergebnis mindestens 10 s und 1 % kürzer als die Quelle laut ihrem Kopf, steht das in `differences` („Done · differs from the plan“, wie D131). Das trifft Dateien, deren Größe stimmt, deren Rest aber leer oder unlesbar ist. MP4 nennt mkvmerge ohne Laufzeit, dort entfällt der Vergleich.
+- **Gewählt vom Nutzer:** ablehnen statt trotzdem remuxen und melden. Eine beschädigte MKV, der nur das Ende fehlt, lässt sich mit Muxo also nicht mehr remuxen.
+- **Grenze:** War eine entfernte Spur deutlich länger als der Film, kommt der Hinweis zu Unrecht; die Datei bleibt in jedem Fall.
+- **Tests:** `matroska.rs`, `remux.rs` (Einheitstest der Schwelle), `core/tests/remux.rs` (`an_incomplete_film_is_never_done_without_a_word`), `core/tests/quick_edit.rs` (`an_incomplete_file_is_not_edited`).

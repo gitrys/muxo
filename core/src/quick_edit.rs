@@ -15,6 +15,7 @@ use crate::AppError;
 use crate::analysis::{self, AnalysisTools};
 use crate::jobs::{JobContext, JobKind, JobManager, Lane};
 use crate::library::{self, FileStamp, FileStatus, Library};
+use crate::matroska;
 use crate::mkvmerge::{self, Track};
 use crate::platform;
 use crate::proposal::{self, Proposal, TrackFlag};
@@ -148,6 +149,7 @@ pub fn edit_in_place(
             blocker.text()
         )));
     }
+    matroska::check_complete(file)?;
     let fresh = mkvmerge::identify(mkvmerge, file)?;
     let numbers = matching_numbers(tracks, &fresh, &name)?;
     let args = arguments(file, tracks, proposal, &numbers);
