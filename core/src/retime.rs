@@ -14,6 +14,7 @@ use crate::AppError;
 use crate::file_cache;
 use crate::subtitles::{drift, srt};
 use crate::sync;
+use crate::whole_file;
 
 /// A stretch outside this factor is no plausible sync: the points are wrong.
 const FACTOR_LIMITS: std::ops::RangeInclusive<f64> = 0.5..=2.0;
@@ -146,25 +147,12 @@ fn moved_text(
     Ok((srt::serialize(&moved), moved.len()))
 }
 
-/// Writes `text` to `target` in one step: a failure leaves the old file, never half a new one.
-fn write_whole(target: &Path, text: &str) -> Result<(), AppError> {
-    let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
-    let mut part = target.as_os_str().to_owned();
-    part.push(".muxo-part");
-    let part = std::path::PathBuf::from(part);
-    fs::write(&part, text).map_err(|e| io(&part, e))?;
-    fs::rename(&part, target).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(target, e)
-    })
-}
-
 /// Moves the cues of Muxo's copy `copy` by `retime` and writes it back as UTF-8 (D104). Returns
 /// how many cues it has; the library then marks it changed (`external_synced`), so "Restore
 /// original" undoes it (D103).
 pub fn retime_copy(copy: &Path, charset: Option<&str>, retime: Retime) -> Result<usize, AppError> {
     let (text, cues) = moved_text(copy, charset, retime)?;
-    write_whole(copy, &text)?;
+    whole_file::write(copy, &text)?;
     Ok(cues)
 }
 
@@ -185,7 +173,7 @@ pub fn write_preview(
     if let Some(dir) = preview.parent() {
         fs::create_dir_all(dir).map_err(|e| AppError::Io(format!("{}: {e}.", dir.display())))?;
     }
-    write_whole(preview, &text)
+    whole_file::write(preview, &text)
 }
 
 #[cfg(test)]

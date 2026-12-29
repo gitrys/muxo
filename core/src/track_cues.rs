@@ -137,7 +137,7 @@ impl JobKind for CuesKind {
         if let Ok(entries) = fs::read_dir(&self.cache_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.to_string_lossy().ends_with(".muxo-part") {
+                if path.to_string_lossy().ends_with(crate::whole_file::PART) {
                     let _ = fs::remove_file(path);
                 }
             }

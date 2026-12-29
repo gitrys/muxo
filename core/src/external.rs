@@ -16,6 +16,7 @@ use crate::language::LanguageTag;
 use crate::mkvmerge::{self, ExternalSource, Track, TrackKind};
 use crate::scan::SkippedPath;
 use crate::sidecar;
+use crate::whole_file;
 
 /// The ID of the first added subtitle of a file; mkvmerge numbers a file's own tracks from 0.
 pub const FIRST_ID: u32 = 1000;
@@ -408,14 +409,7 @@ pub fn restore(
         fs::write(&backup, &content).map_err(|e| io(&backup, e))?;
         content
     };
-    let mut part = copy.as_os_str().to_owned();
-    part.push(".muxo-part");
-    let part = PathBuf::from(part);
-    fs::write(&part, &content).map_err(|e| io(&part, e))?;
-    fs::rename(&part, copy).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(copy, e)
-    })?;
+    whole_file::write(copy, &content)?;
     let extension = Path::new(&external.file_name)
         .extension()
         .map(|e| e.to_string_lossy().into_owned())

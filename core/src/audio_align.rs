@@ -800,7 +800,7 @@ pub fn cached_at(track: TrackAt<'_>, dir: &Path) -> Result<Option<PathBuf>, AppE
 pub fn remove_parts(dir: &Path) {
     if let Ok(entries) = fs::read_dir(dir) {
         for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-            if path.to_string_lossy().ends_with(".muxo-part") {
+            if path.to_string_lossy().ends_with(crate::whole_file::PART) {
                 let _ = fs::remove_file(&path);
             }
         }

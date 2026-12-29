@@ -59,6 +59,7 @@ pub mod tmdb;
 pub mod tool_install;
 pub mod tools;
 pub mod track_cues;
+pub mod whole_file;
 pub mod window_state;
 pub mod work;
 

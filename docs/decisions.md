@@ -3953,3 +3953,13 @@ Der Test in `core/tests/mpv_ipc.rs` scheiterte unter Last ab und zu. Dahinter st
 - **Schlüsselseite** (`settings/service-key-section.tsx`): Der Abschnitt „API key“ ist bei TMDB, SubDL, OpenSubtitles, SubSource und Jimaku derselbe Baustein.
 - **Aufrufe** (`hooks/use-command-runner.ts`, `outcomeOf` in `lib/backend.ts`): Ein Befehl hinter einem Knopf löscht die letzte Fehlermeldung, ruft das Backend und zeigt eine Ablehnung oder einen Aufruf, der nicht ankam. Dateiliste, Remux und Untertitel-Tab nutzen das statt eigener `try`/`catch`-Blöcke. `useRules` und `useAutoSave` bleiben eigene Abläufe.
 - **Tests:** `error-line.test.tsx`, `service-key-section.test.tsx`, `use-command-runner.test.tsx`.
+
+## D248 – Dateien in einem Schritt schreiben: ein Weg
+
+*2026-12-29*
+
+„Erst eine Zwischendatei schreiben, dann umbenennen“ stand an sieben Stellen einzeln, zum Teil ohne die halbe Zwischendatei nach einem Fehler wegzuräumen (volle Platte).
+
+- **Regel** (`core/src/whole_file.rs`): `write` schreibt den Inhalt nach `<Name>.muxo-part` neben dem Ziel und tauscht dann; `take_place` tauscht eine Zwischendatei, die ein Programm geschrieben hat. Nach einem Fehler bleibt die alte Datei und keine Zwischendatei. Der Baustein steht nicht im Plattform-Modul: Er ist unter Windows und Linux derselbe.
+- **Nicht dabei:** Remux und Zusammenführen (nie über eine vorhandene Datei), Sicherung und Protokolle (mehrere Dateien zusammen).
+- **Tests:** `whole_file.rs`.

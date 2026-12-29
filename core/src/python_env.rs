@@ -32,6 +32,7 @@ use crate::jobs::{JobContext, JobKind, JobManager, Lane};
 use crate::platform::{self, Streams, Tool, ToolSource};
 use crate::tool_install::{self, InstallEnv, Release};
 use crate::tools::{self, Program, ToolLocator, ToolPackage, VersionStyle};
+use crate::whole_file;
 
 /// The release list of python-build-standalone (astral-sh, MPL-2.0).
 pub const LATEST_URL: &str =
@@ -407,11 +408,7 @@ fn read_current(python_dir: &Path) -> Option<String> {
 fn set_current(python_dir: &Path, name: &str) -> Result<(), AppError> {
     let part = python_dir.join(CURRENT_PART);
     fs::write(&part, format!("{name}\n")).map_err(|e| tool_install::io_error(&part, e))?;
-    let current = python_dir.join(CURRENT);
-    fs::rename(&part, &current).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        tool_install::io_error(&current, e)
-    })
+    whole_file::take_place(&part, &python_dir.join(CURRENT))
 }
 
 /// Deletes what is not in use below `python_dir`: folders other than the current one (a previous

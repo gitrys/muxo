@@ -20,6 +20,7 @@ use crate::platform;
 use crate::remux;
 use crate::subtitles::hi::{self, HiRules};
 use crate::tools::{self, ToolLocator};
+use crate::whole_file;
 
 pub const JOB_KIND: &str = "subtitle-extract";
 
@@ -191,7 +192,7 @@ fn is_subtitle_stream(ffprobe: &Path, video: &Path, id: u32) -> Result<bool, App
 
 /// The temporary file ffmpeg writes before the SRT gets its name.
 fn part_path(folder: &Path, name: &str) -> PathBuf {
-    folder.join(format!(".{name}.muxo-part"))
+    folder.join(format!(".{name}{}", whole_file::PART))
 }
 
 /// Where an export of track `track` of `video` goes unless the user picks another place (D96):
@@ -320,10 +321,7 @@ pub fn extract(
         let _ = fs::remove_file(&part);
         return Err(e);
     }
-    fs::rename(&part, target).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        AppError::Io(format!("{} could not be written: {e}.", target.display()))
-    })?;
+    whole_file::take_place(&part, target)?;
     Ok(target.to_path_buf())
 }
 

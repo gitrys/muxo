@@ -19,7 +19,7 @@ use crate::AppError;
 use crate::extract::{checked_target, free_path, reserve_free_path};
 use crate::folders::archive;
 use crate::library::{self, Library};
-use crate::{external, series, sidecar};
+use crate::{external, series, sidecar, whole_file};
 
 pub const DOWNLOAD_HOST: &str = "https://dl.subdl.com";
 pub const MAX_DOWNLOAD_BYTES: u64 = 20 * 1024 * 1024;
@@ -247,42 +247,10 @@ fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, AppErro
         ))
     })?;
     let target = reserve_free_path(folder, name)?;
-    let file_name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let part = folder.join(format!(".{file_name}.muxo-part"));
-    let written = fs::write(&part, bytes).and_then(|()| fs::rename(&part, &target));
-    if let Err(e) = written {
-        let _ = fs::remove_file(&part);
+    whole_file::write(&target, bytes).inspect_err(|_| {
         let _ = fs::remove_file(&target);
-        return Err(AppError::Io(format!(
-            "{} could not be written: {e}.",
-            target.display()
-        )));
-    }
+    })?;
     Ok(target)
-}
-
-/// Writes `bytes` to `target`, replacing a file there: first to a temporary file next to it, so
-/// a failure leaves the old file as it was.
-fn write_replacing(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
-    let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
-        return Err(AppError::InvalidInput(format!(
-            "{} is no place for a file.",
-            target.display()
-        )));
-    };
-    let part = folder.join(format!(".{}.muxo-part", name.to_string_lossy()));
-    let written = fs::write(&part, bytes).and_then(|()| fs::rename(&part, target));
-    if let Err(e) = written {
-        let _ = fs::remove_file(&part);
-        return Err(AppError::Io(format!(
-            "{} could not be written: {e}.",
-            target.display()
-        )));
-    }
-    Ok(())
 }
 
 /// The folder in the archive folder where "Add to file" writes before Muxo's copy is made (D96).
@@ -372,7 +340,7 @@ impl Subdl {
                 continue;
             }
             let old = everything
-                || path.extension().is_some_and(|e| e == "part")
+                || path.to_string_lossy().ends_with(whole_file::PART)
                 || entry
                     .metadata()
                     .and_then(|m| m.modified())
@@ -417,13 +385,7 @@ impl Subdl {
                     dir.display()
                 ))
             })?;
-            let part = target.with_extension("part");
-            fs::write(&part, &bytes)
-                .and_then(|()| fs::rename(&part, &target))
-                .map_err(|e| {
-                    let _ = fs::remove_file(&part);
-                    AppError::Io(format!("The download could not be kept: {e}."))
-                })?;
+            whole_file::write(&target, &bytes)?;
         }
         let entries = subtitle_entries(&target).inspect_err(|_| {
             // An archive that cannot be read is not used again.
@@ -550,7 +512,7 @@ impl Subdl {
         let planned = self.plan(request)?;
         let target = checked_target(target, &planned.extension)?;
         let bytes = archive::read_entry(&planned.archive, &planned.entry, None)?;
-        write_replacing(&target, &bytes)?;
+        whole_file::write(&target, &bytes)?;
         log::info!("SubDL subtitle exported: {}", target.display());
         self.saved
             .lock()

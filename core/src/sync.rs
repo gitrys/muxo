@@ -28,6 +28,7 @@ use crate::proposal::{Proposal, TrackProposal};
 use crate::python_env;
 use crate::subtitles::{drift, srt};
 use crate::tools::{self, ToolLocator, ToolPackage};
+use crate::whole_file;
 
 pub const JOB_KIND: &str = "subtitle-sync";
 
@@ -1155,12 +1156,7 @@ fn sync_in(
         });
     }
     // Replaced in one step: a crash leaves the old copy or the new one, not half of either.
-    let part = input.subtitle.with_extension("srt.muxo-part");
-    fs::write(&part, srt::serialize(&after)).map_err(|e| io(&part, e))?;
-    fs::rename(&part, input.subtitle).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(input.subtitle, e)
-    })?;
+    whole_file::write(input.subtitle, srt::serialize(&after))?;
     Ok(SyncOutcome {
         applied: true,
         offset_ms: verdict.offset_ms,
@@ -1232,7 +1228,7 @@ pub fn cut_out_audio(
     }
     progress(Some(0.0), "Cutting out the audio…");
     fs::create_dir_all(input.audio_cache).map_err(|e| io(input.audio_cache, e))?;
-    let part = input.audio_cache.join(format!("{key}.wav.muxo-part"));
+    let part = whole_file::part_of(&wav);
     decode_audio(
         &AudioDecode {
             video: input.video,
@@ -1252,10 +1248,7 @@ pub fn cut_out_audio(
             );
         },
     )?;
-    fs::rename(&part, &wav).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(&wav, e)
-    })?;
+    whole_file::take_place(&part, &wav)?;
     prune_audio(input.audio_cache, &wav, input.keep_audio);
     Ok(wav)
 }

@@ -23,6 +23,7 @@ use crate::mkvmerge::Track;
 use crate::subtitles::hi::{self, HiRules};
 use crate::sync::{self, OptionValues, SyncInput};
 use crate::tools::ToolLocator;
+use crate::whole_file;
 
 pub const JOB_KIND: &str = "subtitle-process";
 
@@ -222,7 +223,7 @@ pub fn loose_target(original: &Path, saved_before: Option<&Path>) -> Result<Loos
 /// The temporary file a result for `original` is written to before it gets its name; one per
 /// subtitle, so a crash leaves nothing `recover` cannot find.
 fn loose_part(original: &Path) -> Result<PathBuf, AppError> {
-    Ok(loose_folder(original)?.join(format!(".{}.muxo-part", no_hi_name(original))))
+    Ok(loose_folder(original)?.join(format!(".{}{}", no_hi_name(original), whole_file::PART)))
 }
 
 /// Saves Muxo's copy `copy` as `target` for the subtitle without a video `original`, in one step:
@@ -231,10 +232,7 @@ pub fn save_loose(original: &Path, copy: &Path, target: &LooseTarget) -> Result<
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
     let saved = loose_part(original).and_then(|part| {
         fs::copy(copy, &part).map_err(|e| io(&part, e))?;
-        fs::rename(&part, &target.path).map_err(|e| {
-            let _ = fs::remove_file(&part);
-            io(&target.path, e)
-        })
+        whole_file::take_place(&part, &target.path)
     });
     if saved.is_err() && target.reserved {
         let _ = fs::remove_file(&target.path);
@@ -275,11 +273,6 @@ fn is_srt(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("srt"))
 }
 
-/// The temporary file a step writes before it replaces the copy in one go.
-fn part_of(copy: &Path) -> PathBuf {
-    copy.with_extension("srt.muxo-part")
-}
-
 /// Removes the text for the hearing impaired from Muxo's copy `copy` (in `charset`, D34) and
 /// writes it back as UTF-8, in one step: a failure or a crash leaves the old copy or the new one.
 pub fn remove_hi_from_copy(
@@ -290,12 +283,7 @@ pub fn remove_hi_from_copy(
     let io = |path: &Path, e: std::io::Error| AppError::Io(format!("{}: {e}.", path.display()));
     let bytes = fs::read(copy).map_err(|e| io(copy, e))?;
     let removed = hi::remove_counted(&sync::decode(&bytes, charset), rules);
-    let part = part_of(copy);
-    fs::write(&part, &removed.srt).map_err(|e| io(&part, e))?;
-    fs::rename(&part, copy).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        io(copy, e)
-    })?;
+    whole_file::write(copy, &removed.srt)?;
     Ok(removed)
 }
 
@@ -564,7 +552,7 @@ impl JobKind for ProcessKind {
         if let Ok(params) = serde_json::from_value::<ProcessParams>(params.clone())
             && let Ok(target) = self.target(&params)
         {
-            let copy_part = part_of(&target.copy);
+            let copy_part = whole_file::part_of(&target.copy);
             let loose = target.loose.map(|l| l.original);
             crate::jobs::clean_up_in_background("subtitle-process-cleanup", move || {
                 let _ = fs::remove_file(copy_part);
