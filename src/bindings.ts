@@ -5367,14 +5367,14 @@ export type TrackChange = TrackChange_Serialize | TrackChange_Deserialize;
 
 /**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
 export type TrackChange_Deserialize = { flag: "keep"; value?: boolean | null } | { flag: "default"; value?: boolean | null } | { flag: "forced"; value?: boolean | null } | { flag: "hearingImpaired"; value?: boolean | null } | { flag: "commentary"; value?: boolean | null } | { flag: "original"; value?: boolean | null } | { flag: "enabled"; value?: boolean | null } | 
-/**  Checked with `LanguageTag::from_input` before it is applied. */
+/**  Checked with `LanguageTag::from_input_to_write` before it is applied. */
 { flag: "language"; value?: LanguageTag | null } | 
 /**  An empty name means "no title". */
 { flag: "name"; value?: string | null };
 
 /**  One change to one track, as the frontend sends it; `None` returns the value to the proposal. */
 export type TrackChange_Serialize = { flag: "keep"; value: boolean | null } | { flag: "default"; value: boolean | null } | { flag: "forced"; value: boolean | null } | { flag: "hearingImpaired"; value: boolean | null } | { flag: "commentary"; value: boolean | null } | { flag: "original"; value: boolean | null } | { flag: "enabled"; value: boolean | null } | 
-/**  Checked with `LanguageTag::from_input` before it is applied. */
+/**  Checked with `LanguageTag::from_input_to_write` before it is applied. */
 { flag: "language"; value: LanguageTag | null } | 
 /**  An empty name means "no title". */
 { flag: "name"; value: string | null };

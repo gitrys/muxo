@@ -111,7 +111,11 @@ fn track_options(args: &mut Vec<OsString>, proposed: &TrackProposal, track: &Tra
         args.push(format!("{id}:{value}").into());
     };
     match (&proposed.language.value, &proposed.language.in_file) {
-        (Some(language), _) => option("--language", language.clone()),
+        (Some(language), _) if language::can_be_written(language) => {
+            option("--language", language.clone())
+        }
+        // A code out of the file (or an older Muxo) the tool would refuse, writing nothing (D234).
+        (Some(_), _) => {}
         // The language was taken away: written as "undetermined".
         (None, Some(_)) => option("--language", "und".to_owned()),
         (None, None) => {}

@@ -298,7 +298,7 @@ impl Library {
 fn checked_change(change: TrackChange) -> Result<TrackChange, AppError> {
     Ok(match change {
         TrackChange::Language(Some(language)) => {
-            TrackChange::Language(Some(LanguageTag::from_input(language.as_str())?))
+            TrackChange::Language(Some(LanguageTag::from_input_to_write(language.as_str())?))
         }
         TrackChange::Name(Some(name)) => TrackChange::Name(Some(checked_name(&name)?)),
         other => other,

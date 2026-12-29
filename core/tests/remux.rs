@@ -284,6 +284,37 @@ fn changes_by_hand_reach_the_file() {
     assert_eq!(audio[1].name, None, "an empty name removes the name");
 }
 
+/// D234: a code of the file or of an older Muxo that mkvmerge refuses is not passed on; the check
+/// after the remux names it.
+#[test]
+fn a_language_mkvmerge_does_not_know_does_not_stop_the_remux() {
+    let out = TempDir::new("remux-unknown-language");
+    let mkvmerge = mkvmerge_path();
+    let source = fixture("movies/test-de-movie.mkv");
+    let mut tracks = mkvmerge::identify(&mkvmerge, &source).unwrap();
+    tracks[1].language = None;
+    tracks[1].language_ietf = Some("jp".to_owned());
+    let proposal = propose(&source, &tracks, &FileEdits::default());
+    let partial = remux::partial_path(&out.0, &source, "test");
+    let outcome = remux::remux_file(
+        &RemuxRequest {
+            mkvmerge: &mkvmerge,
+            source: &source,
+            tracks: &tracks,
+            proposal: &proposal,
+            output_dir: &out.0,
+            name: "Film",
+            partial: &partial,
+        },
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert!(outcome.output.is_file());
+    assert_eq!(outcome.differences.len(), 1, "{:?}", outcome.differences);
+    assert!(outcome.differences[0].contains("language should be jp"));
+}
+
 #[test]
 fn a_taken_name_gets_a_number_and_the_source_stays() {
     let dir = TempDir::new("remux-names");

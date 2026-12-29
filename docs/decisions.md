@@ -3810,3 +3810,25 @@ Fund der Tiefenanalyse vom 2026-12-29: Bei gleichem Namen und gleicher Sprache b
 - **Regel** (`remove_duplicate_formats`): Hat ein Untertitel weniger als ein Viertel der Zeilen des längsten seiner Gruppe und dieser mindestens 100, gilt er nicht als Kopie. Beide bleiben, der Grund an der Spur nennt die Zahlen. PGS zählt je Zeile zwei Pakete und wird dafür halbiert.
 - **Bewusst nicht:** Der kurze Untertitel wird nicht als Forced markiert; die Erkennung aus der Cue-Anzahl vergleicht weiter nur gleiche Formate (D22). Ohne bekannte Cue-Anzahl bleibt es bei D25.
 - **Tests:** `proposal.rs` (`a_short_subtitle_does_not_replace_a_full_one`).
+
+## D234 – Sprachcodes, die mkvmerge nicht kennt
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: `Film.jp.srt` bekam die Sprache `jp`. mkvmerge kennt sie nicht und bricht ab, der Remux scheiterte. Ebenso bei `en-UK` von Hand.
+
+- **Dateinamen** (`language::code_in_name`): Als Sprache zählen nur Codes aus ISO 639, aus drei Buchstaben nur solche mit zweibuchstabigem Gegenstück und acht weitere (`yue`, `fil` …), denn `men` und `new` sind auch Sprachen. Häufige Ländercodes ohne eigene Sprache werden übersetzt (`jp` → `ja`, `cz`, `gr`, `dk`, `ua`, `cn`, `vn`). Alles andere, etwa eine Release-Gruppe, gehört zum Namen.
+- **Von Hand** (Spur, Audio Sync): Ein unbekannter Code wird abgelehnt, mit Vorschlag („Did you mean ja?“). Regeln nehmen weiter jeden Code an, weil „Language codes“ gerade falsche Codes zuordnet.
+- **Beim Schreiben:** Steht ein solcher Code in der Quelldatei oder aus einer älteren Version in der Liste, übergeben Remux und „Edit in place“ ihn nicht. Die Datei wird geschrieben, eine fehlende Sprache nennt der Vergleich mit dem Plan (D131).
+- **Tests:** `language.rs`, `sidecar.rs`, `core/tests/remux.rs` (`a_language_mkvmerge_does_not_know_does_not_stop_the_remux`).
+
+## D235 – Untertitel neben dem Video: jede Schrift und Release-Gruppen
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Beim Vergleich der Namen zählten nur Buchstaben von a bis z. Zwei japanische Filme desselben Jahres galten als gleich, `Амели.srt` passte zu keinem Video. Und das Ende von `Film-EVO.srt` galt als Sprache, die Datei passte dann nicht mehr zu `Film-EVO.mkv`.
+
+- **Alle Schriften** zählen (`normalized`). Folge: `Amelie.srt` und `Amélie.mkv` gelten nicht als gleich, wie bisher.
+- **Neben dem Video** (`read_name_beside`): Beginnt der Name des Untertitels mit dem des Videos, stehen Sprache und Kennzeichen erst dahinter. `Get.It.srt` neben `Get.It.mkv` ist nicht Italienisch.
+- **Mindestlänge** für einen sicheren Vorschlag (D44) zählt Zeichen statt Bytes.
+- **Tests:** `sidecar.rs`.

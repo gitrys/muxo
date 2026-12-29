@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use specta::Type;
 
+use crate::language;
 use crate::series;
 
 /// Subtitle formats Muxo adds: text subtitles mkvmerge reads, and VobSub by its `.idx` (D191),
@@ -26,7 +27,7 @@ const HI_REMOVED_TOKENS: [&str; 2] = ["nonhi", "nohi"];
 /// What a subtitle file name says, e.g. "Film.en.sdh.srt".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameInfo {
-    /// Lowercase code of 2 or 3 letters, or "" when none was found.
+    /// Lowercase code of 2 or 3 letters mkvmerge knows (D234), or "" when none was found.
     pub language: String,
     pub forced: bool,
     /// SDH, CC or HI (hearing impaired).
@@ -55,13 +56,25 @@ fn strip_extension(name: &str) -> &str {
 
 /// Reads the tags at the end of a subtitle file name (before the extension, separated by `.`,
 /// `_` or `-`):
-/// - the 2–3 letter code nearest to the extension is the language ("Film.de.en.srt" → en);
+/// - the 2–3 letter language code nearest to the extension is the language ("Film.de.en.srt" → en);
+///   other letters, as those of a release group ("x264-EVO"), belong to the name;
 /// - "forced", "sdh", "cc" and "hi" before or after it are flags; "hi" is never Hindi ("hin");
 /// - "nonHI", "noHI" and "no-hi" mean the HI parts were removed: not hearing impaired, and the
 ///   "no" of "no-hi" is not Norwegian;
 /// - the first token is never a tag, so "en.srt" has no language;
 /// - "commentary" or "comment" anywhere marks commentary.
 pub fn read_name(file_name: &str) -> NameInfo {
+    read_tags(file_name, None)
+}
+
+/// [`read_name`] for a subtitle of the video `video_name`: when it starts with the video's name, the
+/// tags come after that, so "Get.It.srt" next to "Get.It.mkv" is not Italian (D235).
+pub fn read_name_beside(file_name: &str, video_name: &str) -> NameInfo {
+    read_tags(file_name, Some(&normalized(stem_of(video_name))))
+}
+
+/// `video`: the normalized name of the video the subtitle may belong to.
+fn read_tags(file_name: &str, video: Option<&str>) -> NameInfo {
     let stem = strip_extension(file_name);
     // Tokens with where they start, so the base name keeps the original separators.
     let mut tokens: Vec<(&str, usize)> = Vec::new();
@@ -74,20 +87,30 @@ pub fn read_name(file_name: &str) -> NameInfo {
     }
     tokens.push((&stem[start..], start));
 
+    // The first part is never a tag, nor is any of the video's name.
+    let name_parts = video
+        .filter(|video| !video.is_empty())
+        .and_then(|video| {
+            tokens
+                .iter()
+                .rposition(|(text, at)| normalized(&stem[..at + text.len()]) == video)
+        })
+        .map_or(1, |last| last + 1);
+
     let mut language: Option<String> = None;
     let mut forced = false;
     let mut hearing_impaired = false;
     let mut hi_removed = false;
     let mut cut = stem.len();
     let mut i = tokens.len();
-    while i > 1 {
+    while i > name_parts {
         i -= 1;
         let (text, token_start) = tokens[i];
         let token = text.to_lowercase();
         if HI_REMOVED_TOKENS.contains(&token.as_str()) {
             hi_removed = true;
         } else if token == "hi"
-            && i >= 2
+            && i > name_parts
             && tokens[i - 1].0.eq_ignore_ascii_case("no")
             && stem[..token_start].ends_with('-')
         {
@@ -103,10 +126,9 @@ pub fn read_name(file_name: &str) -> NameInfo {
                 hearing_impaired = true;
             }
         } else if language.is_none()
-            && (2..=3).contains(&token.len())
-            && token.chars().all(|c| c.is_ascii_lowercase())
+            && let Some(code) = language::code_in_name(&token)
         {
-            language = Some(token);
+            language = Some(code);
         } else {
             break;
         }
@@ -123,12 +145,20 @@ pub fn read_name(file_name: &str) -> NameInfo {
     }
 }
 
-/// Lowercase letters and digits only, so "Film (2020)" and "film.2020" compare equal.
+/// Lowercase letters and digits only, so "Film (2020)" and "film.2020" compare equal; of any
+/// script, or two Japanese titles would be the same (D235).
 fn normalized(text: &str) -> String {
     text.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// A video's name without its extension.
+fn stem_of(video_name: &str) -> &str {
+    video_name
+        .rsplit_once('.')
+        .map_or(video_name, |(stem, _)| stem)
 }
 
 /// True if a file is a subtitle Muxo adds (by its extension, any case).
@@ -237,11 +267,8 @@ pub fn belongs_to(subtitle_name: &str, video_name: &str) -> bool {
     if !is_subtitle(Path::new(subtitle_name)) {
         return false;
     }
-    let video_stem = video_name
-        .rsplit_once('.')
-        .map_or(video_name, |(stem, _)| stem);
-    let video = normalized(video_stem);
-    !video.is_empty() && normalized(&read_name(subtitle_name).base_name) == video
+    let video = normalized(stem_of(video_name));
+    !video.is_empty() && normalized(&read_name_beside(subtitle_name, video_name).base_name) == video
 }
 
 /// Shortest name that counts for a sure match by name ("heat" alone is too weak).
@@ -292,10 +319,9 @@ pub fn sure_videos(
         .iter()
         .map(|video| {
             let video = video.as_ref();
-            let stem = video.rsplit_once('.').map_or(video, |(stem, _)| stem);
             MatchKey {
                 episode: episode_of(video),
-                name: normalized(stem),
+                name: normalized(stem_of(video)),
             }
         })
         .collect();
@@ -366,7 +392,8 @@ fn sure_video(subtitle: &str, videos: &[MatchKey]) -> Option<usize> {
         return single(videos, |key| key.episode == Some(episode));
     }
     let name = normalized(without_subs_word(&read_name(subtitle).base_name));
-    if name.len() < MIN_SURE_KEY {
+    let long_enough = |name: &str| name.chars().count() >= MIN_SURE_KEY;
+    if !long_enough(&name) {
         return None;
     }
     // A video of exactly this name wins over longer variants ("… Extended").
@@ -374,8 +401,7 @@ fn sure_video(subtitle: &str, videos: &[MatchKey]) -> Option<usize> {
         return single(videos, |key| key.name == name);
     }
     single(videos, |key| {
-        key.name.len() >= MIN_SURE_KEY
-            && (name.starts_with(&key.name) || key.name.starts_with(&name))
+        long_enough(&key.name) && (name.starts_with(&key.name) || key.name.starts_with(&name))
     })
 }
 
@@ -505,6 +531,17 @@ mod tests {
         ("Show.S01E02.de.srt", "de", false, false, "Show.S01E02"),
         ("Film.en.sdh-nonHI.srt", "en", false, false, "Film"),
         ("Film.en-nonHI.srt", "en", false, false, "Film"),
+        // A code no language has, and the letters of a release group (D234).
+        ("Film.jp.srt", "ja", false, false, "Film"),
+        (
+            "Film.2020.x264-EVO.srt",
+            "",
+            false,
+            false,
+            "Film.2020.x264-EVO",
+        ),
+        ("Film.WEB-DL.srt", "", false, false, "Film.WEB-DL"),
+        ("X.Men.srt", "", false, false, "X.Men"),
         ("en.srt", "", false, false, "en"),
         ("forced.srt", "", false, false, "forced"),
     ];
@@ -534,6 +571,14 @@ mod tests {
             ("Film.en.forced.ass", "Film.mkv", true),
             ("film.EN.hi.vtt", "Film.mkv", true),
             ("Film (2020).de.srt", "Film (2020).mkv", true),
+            // D235: the video's own ending is no tag, and every script counts.
+            ("Film-EVO.srt", "Film-EVO.mkv", true),
+            ("Film-EVO.de.srt", "Film-EVO.mkv", true),
+            ("Get.It.srt", "Get.It.mkv", true),
+            ("Get.It.srt", "Get.mkv", true),
+            ("君の名は.2016.ja.srt", "君の名は (2016).mkv", true),
+            ("天気の子.2016.ja.srt", "君の名は (2016).mkv", false),
+            ("Амели.ru.srt", "Амели.mkv", true),
             ("Film.de.sub", "Film.mkv", false),
             ("Film 2.de.srt", "Film.mkv", false),
             ("Other.de.srt", "Film.mkv", false),
@@ -546,6 +591,26 @@ mod tests {
                 "{subtitle} / {video}"
             );
         }
+    }
+
+    #[test]
+    fn the_tags_come_after_the_name_of_the_video() {
+        let beside = |subtitle: &str, video: &str| {
+            let info = read_name_beside(subtitle, video);
+            (info.language, info.base_name)
+        };
+        let (none, it) = (String::new(), "it".to_owned());
+        assert_eq!(
+            beside("Get.It.srt", "Get.It.mkv"),
+            (none.clone(), "Get.It".into())
+        );
+        assert_eq!(beside("Get.It.srt", "Get.mkv"), (it.clone(), "Get".into()));
+        assert_eq!(beside("Get.It.it.srt", "Get.It.mkv"), (it, "Get.It".into()));
+        assert_eq!(
+            beside("Other.de.srt", "Get.It.mkv"),
+            ("de".into(), "Other".into())
+        );
+        assert!(read_name_beside("Get.It.no-hi.srt", "Get.It.mkv").language == none);
     }
 
     /// The old app's cases (`tests/subtitle-video-match-confident.test.ts`).
@@ -578,6 +643,10 @@ mod tests {
         let movies = ["Ronin (1998) Part.mkv", "Ronin (1998) Cut.mkv"];
         assert_eq!(sure("Ronin.1998.de.srt", &movies), None);
         assert_eq!(sure("Up.de.srt", &["Up (2009).mkv"]), None);
+        // Titles of another script are compared by their letters, not only by the year (D235).
+        let movies = ["もののけ姫.1997.1080p.mkv", "千と千尋の神隠し (2001).mkv"];
+        assert_eq!(sure("千と千尋の神隠し.2001.ja.srt", &movies), Some(1));
+        assert_eq!(sure("耳をすませば.1997.1080p.ja.srt", &movies), None);
         // Series: season and episode, exactly one hit.
         let episodes = ["Dark.S01E02.mkv", "Dark.S01E03.mkv", "Other.S02E03.mkv"];
         assert_eq!(sure("Dark.S01E03.de.srt", &episodes), Some(1));

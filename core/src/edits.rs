@@ -22,7 +22,7 @@ pub enum TrackChange {
     Commentary(Option<bool>),
     Original(Option<bool>),
     Enabled(Option<bool>),
-    /// Checked with `LanguageTag::from_input` before it is applied.
+    /// Checked with `LanguageTag::from_input_to_write` before it is applied.
     Language(Option<LanguageTag>),
     /// An empty name means "no title".
     Name(Option<String>),

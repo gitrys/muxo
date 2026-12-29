@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::AppError;
 use crate::analysis::{self, AnalysisTools};
 use crate::jobs::{JobContext, JobKind, JobManager, Lane};
+use crate::language;
 use crate::library::{self, FileStamp, FileStatus, Library};
 use crate::matroska;
 use crate::mkvmerge::{self, Track};
@@ -92,7 +93,11 @@ pub fn arguments(
         };
         set("name", proposed.name.value.clone().unwrap_or_default());
         match (&proposed.language.value, &proposed.language.in_file) {
-            (Some(language), _) => set("language", language.clone()),
+            (Some(language), _) if language::can_be_written(language) => {
+                set("language", language.clone())
+            }
+            // A code out of the file (or an older Muxo) the tool would refuse, writing nothing (D234).
+            (Some(_), _) => {}
             (None, Some(_)) => set("language", "und".to_owned()),
             (None, None) => {}
         }

@@ -734,7 +734,7 @@ pub fn merge(
     let language = request
         .language
         .as_deref()
-        .map(LanguageTag::from_input)
+        .map(LanguageTag::from_input_to_write)
         .transpose()?;
     if request.target == MergeTarget::ReplaceSource && !is_mkv(reference) {
         return Err(AppError::InvalidInput(
@@ -1007,7 +1007,7 @@ pub fn enqueue(
 ) -> Result<u32, AppError> {
     remux::ensure_not_remuxing(&jobs.active_jobs(), &request.reference)?;
     if let Some(language) = request.language.as_deref() {
-        LanguageTag::from_input(language)?;
+        LanguageTag::from_input_to_write(language)?;
     }
     if let Some(speed) = &request.speed {
         check_speed(speed)?;

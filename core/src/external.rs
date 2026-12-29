@@ -320,7 +320,7 @@ pub fn import(
                 original.display()
             ))
         })
-        .and_then(|()| read_copy(mkvmerge, &copy, &file_name, &content, id));
+        .and_then(|()| read_copy(mkvmerge, &copy, &file_name, video, &content, id));
     match read {
         Ok(track) => Ok(ExternalSubtitle {
             id,
@@ -443,6 +443,7 @@ fn read_copy(
     mkvmerge: &Path,
     copy: &Path,
     file_name: &str,
+    video: &Path,
     content: &[u8],
     id: u32,
 ) -> Result<Track, AppError> {
@@ -455,7 +456,13 @@ fn read_copy(
             )));
         }
     };
-    let info = sidecar::read_name(file_name);
+    // A subtitle without a video is its own key (`import_loose`): nothing to compare its name with.
+    let info = match video.file_name().map(|n| n.to_string_lossy()) {
+        Some(video_name) if video_name != file_name => {
+            sidecar::read_name_beside(file_name, &video_name)
+        }
+        _ => sidecar::read_name(file_name),
+    };
     let extension = Path::new(file_name)
         .extension()
         .map(|e| e.to_string_lossy().into_owned())
