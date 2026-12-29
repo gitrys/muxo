@@ -211,7 +211,7 @@ Das Rust-Backend ist ein Cargo-Workspace (`Cargo.toml` im Hauptverzeichnis) aus 
 - `docs/style-guide.md`: UI-Regeln (aus der alten App übernommen)
 - `tiefenanalyse/`: Audit-Prompts
 - `audit/`: Audit-Ergebnisse
-- `docs/e2e-pending.md`: offene E2E-Läufe
+- `docs/e2e-pending.md`: offene E2E-Läufe als kurze Prüfliste je Ansicht; `docs/e2e-details.md`: die ausführlichen Schritte dazu bis 2026-12-29
 
 ### Architekturregeln (Pflicht)
 
