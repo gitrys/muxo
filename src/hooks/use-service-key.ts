@@ -13,6 +13,25 @@ export interface KeyCommands {
   remove: () => Answer<KeyStatus_Serialize>;
 }
 
+/** What reads a key's status again, one per part of the window that shows it. */
+const readers = new Set<() => void>();
+
+/**
+ * Reads the status of every key and login shown again: the backend took some without this window
+ * asking for each (those of a restored backup, D245).
+ */
+export function rereadKeys(): void {
+  for (const read of readers) read();
+}
+
+/** Runs `read` when the keys may have changed elsewhere (`rereadKeys`). */
+export function useKeysReread(read: () => void): void {
+  useEffect(() => {
+    readers.add(read);
+    return () => void readers.delete(read);
+  }, [read]);
+}
+
 /**
  * The key of an online service from the window's side (D71, D187): where it is (keyring,
  * session, none), saving a new one (the backend checks it with the service first) and removing
@@ -23,6 +42,9 @@ export function useServiceKey(service: KeyCommands, active = true) {
   const [status, setStatus] = useState<KeyStatus_Serialize | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const [turn, setTurn] = useState(0);
+  useKeysReread(useCallback(() => setTurn((n) => n + 1), []));
 
   useEffect(() => {
     if (!active) return;
@@ -40,7 +62,7 @@ export function useServiceKey(service: KeyCommands, active = true) {
     return () => {
       current = false;
     };
-  }, [active, service]);
+  }, [active, service, turn]);
 
   /** Resolves to true when the key was taken. */
   const saveKey = useCallback(

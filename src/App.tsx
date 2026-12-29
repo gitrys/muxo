@@ -57,6 +57,7 @@ import { useWork } from "@/hooks/use-work";
 import { useRules } from "@/hooks/use-rules";
 import { useAppearance } from "@/hooks/use-appearance";
 import { useServers } from "@/hooks/use-servers";
+import { rereadKeys } from "@/hooks/use-service-key";
 import { useZoomInput } from "@/hooks/use-zoom-input";
 import { ZoomIndicator } from "@/components/zoom-indicator";
 import { useTmdb } from "@/hooks/use-tmdb";
@@ -1183,6 +1184,9 @@ export default function App() {
               return null;
             } catch (e: unknown) {
               return messageOf(e);
+            } finally {
+              // Also after an error: some may have been taken.
+              rereadKeys();
             }
           }}
           onClose={() => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, type LoginStatus_Serialize } from "@/bindings";
 import { messageOf, unwrap } from "@/lib/backend";
+import { useKeysReread } from "./use-service-key";
 
 /**
  * The optional OpenSubtitles account from the window's side (D187): where it is kept and its
@@ -11,6 +12,9 @@ export function useOpenSubtitlesLogin() {
   const [status, setStatus] = useState<LoginStatus_Serialize | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const [turn, setTurn] = useState(0);
+  useKeysReread(useCallback(() => setTurn((n) => n + 1), []));
 
   useEffect(() => {
     let current = true;
@@ -24,7 +28,7 @@ export function useOpenSubtitlesLogin() {
     return () => {
       current = false;
     };
-  }, []);
+  }, [turn]);
 
   /** Resolves to true when OpenSubtitles took the account. */
   const logIn = useCallback(async (username: string, password: string): Promise<boolean> => {

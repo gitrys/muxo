@@ -3925,3 +3925,13 @@ Fund der Tiefenanalyse vom 2026-12-29: War der Schlüsselbund beim Löschen gesp
 - **Regel:** Liegt ein Schlüssel oder das OpenSubtitles-Konto im Schlüsselbund und ist dieser nicht erreichbar, kommt ein Fehler, und nichts ändert sich. Ohne Schlüsselbund (nur für die Sitzung) klappt das Löschen wie bisher.
 - **Unverändert:** „Reset“ eines Servers (D51) klappt auch ohne Schlüsselbund, sonst ließe sich eine wiederhergestellte Einrichtung nie zurücksetzen. Ein liegengebliebener Schlüssel kann nur den Server schlafen legen.
 - **Tests:** `secrets.rs`.
+
+## D245 – Schlüssel aus einer Sicherung gelten sofort
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Nach „Import keys and logins“ (D201) stand beim TMDB-Schlüssel bis zum Neustart „No key“, obwohl Muxo ihn schon benutzte. Das Fenster hatte den Stand nur beim Start gelesen.
+
+- **Regel** (`rereadKeys`): Nach dem Übernehmen liest jede Stelle, die einen Schlüssel oder das OpenSubtitles-Konto zeigt, ihren Stand neu, auch der gerade offene Tab „Online subtitles“.
+- **Nebenbei:** `useTmdb` nutzt denselben Baustein wie die anderen Dienste (`useServiceKey`).
+- **Tests:** `use-service-key.test.tsx`.
