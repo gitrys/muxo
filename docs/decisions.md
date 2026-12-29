@@ -3678,3 +3678,14 @@ Fund der Tiefenanalyse vom 2026-12-29: Titel, Zähler und bis zu fünf Bedienele
 - Oben stehen Titel, Staffel, Zähler und „⋯“. Die übrigen Knöpfe stehen in der Zeile der Originalsprache und brechen bei wenig Platz darunter um. Gemessen in Chromium: Der Titel „The Twilight Zone“ bleibt mit Ordnerleiste bis 1120 px Fensterbreite ganz lesbar, ohne Überlappung bis 1000 px.
 - „Confirm“ (D185) steht wie bei einer einzelnen Datei neben der Warnung. Der Treffer gehört der Serie, eine Folge genügt deshalb.
 - **Tests:** `group-view.test.tsx`; das Aussehen in der App steht in `docs/e2e-pending.md`.
+
+## D223 – Meldungen nennen höchstens drei Dateien, „Copy“ kopiert alle
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Remux, „Edit in place“, Hinzufügen, Undo und Änderungen an vielen Dateien nannten in der Meldung jede ausgelassene Datei mit Grund. Bei 41 Dateien war sie 2410 px hoch, der Knopf zum Schließen lag außerhalb des Fensters.
+
+- `shortMessage` (`src/lib/short-list.ts`) formuliert eine Meldung zweimal: `text` nennt drei Einträge und „and 38 more“, `full` alle. Gezeigt wird `text`, „Copy“ kopiert `full` (`Toast.full`).
+- Zusätzlich ist der Text eines Toasts höchstens 15 rem hoch und scrollt darüber hinaus. Das deckt auch lange Texte ab, die keine solche Liste sind (Papierkorb, Staffelpakete).
+- Die Banner über dem Inhalt (`AppBanner`) sind unverändert.
+- **Tests:** `short-list.test.ts`, `toaster.test.tsx`.

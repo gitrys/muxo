@@ -19,6 +19,7 @@ import { describeApplied } from "@/lib/same-tracks";
 import { inTurn } from "@/lib/backend";
 import { followState } from "@/lib/follow-state";
 import type { SubtitleRef } from "@/lib/subtitle-batch";
+import { joinAll, type ListJoin, shortMessage } from "@/lib/short-list";
 import { showToast } from "@/lib/toasts";
 import { type NoHiPlan, type NoHiRefusal, noHiText } from "@/lib/bulk-tracks";
 
@@ -37,7 +38,7 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /** One sentence about what adding did, e.g. "Added 3 files. 1 was already listed." */
-export function describeAdded(result: AddPathsResult): string {
+export function describeAdded(result: AddPathsResult, join: ListJoin = joinAll): string {
   const parts: string[] = [];
   if (result.added > 0) parts.push(`Added ${plural(result.added, "file", "files")}.`);
   if (result.alreadyListed > 0) {
@@ -49,7 +50,7 @@ export function describeAdded(result: AddPathsResult): string {
   ].filter((part) => part !== null);
   if (excluded.length > 0) parts.push(`Left out by the exclusions: ${excluded.join(" and ")}.`);
   if (result.skipped.length > 0) {
-    const list = result.skipped.map((s) => `${s.path} (${s.reason})`).join("; ");
+    const list = join(result.skipped.map((s) => `${s.path} (${s.reason})`));
     parts.push(`${plural(result.skipped.length, "path", "paths")} could not be read: ${list}`);
   }
   if (parts.length === 0) return "No video files found.";
@@ -57,11 +58,11 @@ export function describeAdded(result: AddPathsResult): string {
 }
 
 /** What adding subtitle files did (D34), e.g. "Added 2 subtitles. Not added: x.srt (reason)." */
-export function describeSubtitlesAdded(result: AddSubtitlesResult): string {
+export function describeSubtitlesAdded(result: AddSubtitlesResult, join: ListJoin = joinAll): string {
   const parts: string[] = [];
   if (result.added > 0) parts.push(`Added ${plural(result.added, "subtitle", "subtitles")}.`);
   if (result.failed.length > 0) {
-    const list = result.failed.map((f) => `${fileName(f.path)} (${f.reason})`).join("; ");
+    const list = join(result.failed.map((f) => `${fileName(f.path)} (${f.reason})`));
     parts.push(`Not added: ${list}`);
   }
   return parts.length === 0 ? "No subtitles added." : parts.join(" ");
@@ -127,7 +128,7 @@ export function useLibrary() {
     try {
       const result = await commands.addPaths(paths);
       if (result.status === "ok") {
-        showToast(describeAdded(result.data), result.data.skipped.length > 0 ? "warning" : "info");
+        showToast(shortMessage((join) => describeAdded(result.data, join)), result.data.skipped.length > 0 ? "warning" : "info");
         return result.data.firstAdded;
       }
       setError(result.error.message);
@@ -355,7 +356,7 @@ export function useLibrary() {
     try {
       const result = await commands.revertAllEdits(paths);
       if (result.status === "error") setError(result.error.message);
-      else if (result.data.skipped.length > 0) showToast(describeLeftOut(result.data.skipped), "warning");
+      else if (result.data.skipped.length > 0) showToast(shortMessage((join) => describeLeftOut(result.data.skipped, join)), "warning");
     } catch (e: unknown) {
       setError(`Reverting the changes failed: ${String(e)}`);
     }
@@ -373,7 +374,7 @@ export function useLibrary() {
         setError(result.error.message);
         return null;
       }
-      showToast(describeStepped(result.data, action), result.data.skipped.length > 0 ? "warning" : "info");
+      showToast(shortMessage((join) => describeStepped(result.data, action, join)), result.data.skipped.length > 0 ? "warning" : "info");
       return result.data.paths;
     } catch (e: unknown) {
       setError(`${action === "undo" ? "Undo" : "Redo"} failed: ${String(e)}`);
@@ -392,7 +393,9 @@ export function useLibrary() {
     try {
       const result = await commands.editTracks(edits);
       if (result.status === "error") setError(result.error.message);
-      else if (result.data.skipped.length > 0) showToast(`${text}. ${describeLeftOut(result.data.skipped)}`, "warning");
+      else if (result.data.skipped.length > 0) {
+        showToast(shortMessage((join) => `${text}. ${describeLeftOut(result.data.skipped, join)}`), "warning");
+      }
       else showToast(text, "info");
     } catch (e: unknown) {
       setError(`Changing the tracks failed: ${String(e)}`);
@@ -405,7 +408,7 @@ export function useLibrary() {
     try {
       const result = await commands.applyEdits(source, targets);
       if (result.status === "ok") {
-        showToast(describeApplied(result.data, changes), result.data.skipped.length > 0 ? "warning" : "info");
+        showToast(shortMessage((join) => describeApplied(result.data, changes, join)), result.data.skipped.length > 0 ? "warning" : "info");
       } else {
         setError(result.error.message);
       }
@@ -422,7 +425,7 @@ export function useLibrary() {
     try {
       const result = await commands.addSubtitles(path, files);
       if (result.status === "ok") {
-        showToast(describeSubtitlesAdded(result.data), result.data.failed.length > 0 ? "warning" : "info");
+        showToast(shortMessage((join) => describeSubtitlesAdded(result.data, join)), result.data.failed.length > 0 ? "warning" : "info");
       } else {
         setError(result.error.message);
       }
@@ -486,7 +489,7 @@ export function useLibrary() {
       }
     }
     const merged = mergeAdded(results);
-    showToast(describeSubtitlesAdded(merged), merged.failed.length > 0 ? "warning" : "info");
+    showToast(shortMessage((join) => describeSubtitlesAdded(merged, join)), merged.failed.length > 0 ? "warning" : "info");
   }, []);
 
   /** Takes an added subtitle away; Muxo's copy goes, the file on disk stays. */
@@ -625,6 +628,6 @@ export function useLibrary() {
 }
 
 /** "Left out: b.mkv (Waits for or is in a remux)". */
-function describeLeftOut(skipped: { path: string; reason: string }[]): string {
-  return `Left out: ${skipped.map((s) => `${fileName(s.path)} (${s.reason})`).join("; ")}`;
+function describeLeftOut(skipped: { path: string; reason: string }[], join: ListJoin): string {
+  return `Left out: ${join(skipped.map((s) => `${fileName(s.path)} (${s.reason})`))}`;
 }

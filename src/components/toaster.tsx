@@ -38,7 +38,8 @@ export function Toaster() {
               ) : (
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
               )}
-              <span className="min-w-0 flex-1 select-text break-words">{toast.text}</span>
+              {/* A long text scrolls, so Dismiss and the buttons stay in the window (D223). */}
+              <span className="max-h-60 min-w-0 flex-1 overflow-y-auto select-text break-words">{toast.text}</span>
               <Button
                 size="icon"
                 variant="ghost"
@@ -65,7 +66,7 @@ export function Toaster() {
                     {toast.action.label}
                   </Button>
                 )}
-                {copy && <CopyButton text={toast.text} className="my-0" />}
+                {copy && <CopyButton text={toast.full ?? toast.text} className="my-0" />}
               </div>
             )}
           </div>

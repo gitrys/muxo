@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands, type RemuxStarted } from "@/bindings";
 import { describeQuickEditStarted, describeRemuxStarted, outputDirDialogStart } from "@/lib/remux-jobs";
+import { shortMessage } from "@/lib/short-list";
 import { showToast, type ToastTone } from "@/lib/toasts";
 
 /** A warning when a file was skipped or none started: it stays until closed (D33). */
@@ -95,7 +96,7 @@ export function useRemux() {
       if (outputDir === null && (await chooseOutputDir(paths?.[0] ?? null)) === null) return;
       try {
         const result = await commands.remuxFiles(paths);
-        if (result.status === "ok") showToast(describeRemuxStarted(result.data), startedTone(result.data));
+        if (result.status === "ok") showToast(shortMessage((join) => describeRemuxStarted(result.data, join)), startedTone(result.data));
         else setError(result.error.message);
       } catch (e: unknown) {
         setError(`The remux could not start: ${String(e)}`);
@@ -109,7 +110,7 @@ export function useRemux() {
     setError(null);
     try {
       const result = await commands.quickEditFiles(paths);
-      if (result.status === "ok") showToast(describeQuickEditStarted(result.data), startedTone(result.data));
+      if (result.status === "ok") showToast(shortMessage((join) => describeQuickEditStarted(result.data, join)), startedTone(result.data));
       else setError(result.error.message);
     } catch (e: unknown) {
       setError(`Editing in place could not start: ${String(e)}`);

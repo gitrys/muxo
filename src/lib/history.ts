@@ -1,5 +1,6 @@
 import type { HistoryStepped } from "@/bindings";
 import { actionOf, HISTORY_SHORTCUTS, type HistoryAction, type KeyLike } from "@/lib/shortcuts";
+import { joinAll, type ListJoin } from "@/lib/short-list";
 import { selectsText, type SelectAllTarget } from "@/lib/select-all";
 
 /** Undo and redo of the user's changes (D63, issue #14), across all files, as in the old app. */
@@ -23,9 +24,9 @@ function fileName(path: string): string {
 }
 
 /** The message after an undo or a redo, e.g. "Undone: Change audio track 2 · a.mkv". */
-export function describeStepped(stepped: HistoryStepped, action: HistoryAction): string {
+export function describeStepped(stepped: HistoryStepped, action: HistoryAction, join: ListJoin = joinAll): string {
   const done = `${action === "undo" ? "Undone" : "Redone"}: ${stepped.label}`;
   if (stepped.skipped.length === 0) return done;
-  const list = stepped.skipped.map((s) => `${fileName(s.path)} (${s.reason})`).join("; ");
+  const list = join(stepped.skipped.map((s) => `${fileName(s.path)} (${s.reason})`));
   return `${done}. Left out: ${list}`;
 }

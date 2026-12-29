@@ -7,12 +7,15 @@
  * reason is gone, and newer toasts never push it out.
  */
 
+import type { ShortMessage } from "@/lib/short-list";
+
 export type ToastTone = "info" | "warning";
 
 /** A button on a toast, e.g. "Open folder" (ta_01); it closes the toast when used. */
 export type ToastAction = { label: string; run: () => void };
 
-export type Toast = { id: number; text: string; tone: ToastTone; action?: ToastAction; sticky?: boolean };
+/** `full`: what "Copy" copies when `text` cuts a list short (D223). */
+export type Toast = { id: number; text: string; full?: string; tone: ToastTone; action?: ToastAction; sticky?: boolean };
 
 /** How long an info stays. */
 export const INFO_MS = 6000;
@@ -33,8 +36,9 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-export function showToast(text: string, tone: ToastTone = "info", action?: ToastAction): number {
-  return add({ text, tone, ...(action === undefined ? {} : { action }) });
+export function showToast(message: string | ShortMessage, tone: ToastTone = "info", action?: ToastAction): number {
+  const said = typeof message === "string" ? { text: message } : message;
+  return add({ ...said, tone, ...(action === undefined ? {} : { action }) });
 }
 
 /** Shows a notice: no time limit, and newer toasts do not push it out (D38). */

@@ -1,5 +1,6 @@
 import type { EditsApplied, LayoutCheck_Serialize, LibraryFile_Serialize } from "@/bindings";
 import { groupFiles, seasonLabel } from "@/lib/file-groups";
+import { joinAll, type ListJoin } from "@/lib/short-list";
 
 type File = LibraryFile_Serialize;
 
@@ -71,13 +72,13 @@ function fileName(path: string): string {
 }
 
 /** One message about what applying did, e.g. "Applied 3 changes to 5 files." */
-export function describeApplied(result: EditsApplied, changes: number): string {
+export function describeApplied(result: EditsApplied, changes: number, join: ListJoin = joinAll): string {
   const parts: string[] = [];
   if (result.applied > 0) {
     parts.push(`Applied ${plural(changes, "change", "changes")} to ${plural(result.applied, "file", "files")}.`);
   }
   if (result.skipped.length > 0) {
-    const list = result.skipped.map((s) => `${fileName(s.path)} (${s.reason})`).join("; ");
+    const list = join(result.skipped.map((s) => `${fileName(s.path)} (${s.reason})`));
     parts.push(`Left out: ${list}`);
   }
   return parts.length === 0 ? "No files changed." : parts.join(" ");

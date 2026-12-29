@@ -1,27 +1,28 @@
 import type { LibraryFile_Serialize, QuickEditBlocker, RemuxStarted } from "@/bindings";
+import { joinAll, type ListJoin } from "@/lib/short-list";
 import type { Work } from "@/lib/work";
 
 /** One sentence about what starting the remux did. */
-export function describeRemuxStarted(result: RemuxStarted): string {
+export function describeRemuxStarted(result: RemuxStarted, join: ListJoin = joinAll): string {
   const parts: string[] = [];
   if (result.queued > 0) {
     parts.push(`Remuxing ${result.queued} ${result.queued === 1 ? "file" : "files"}.`);
   }
   if (result.skipped.length > 0) {
-    const list = result.skipped.map((s) => `${s.name} (${s.reason})`).join("; ");
+    const list = join(result.skipped.map((s) => `${s.name} (${s.reason})`));
     parts.push(`${result.skipped.length} skipped: ${list}.`);
   }
   return parts.length === 0 ? "No file is ready to remux." : parts.join(" ");
 }
 
 /** One sentence about what starting Quick-Edit did. */
-export function describeQuickEditStarted(result: RemuxStarted): string {
+export function describeQuickEditStarted(result: RemuxStarted, join: ListJoin = joinAll): string {
   const parts: string[] = [];
   if (result.queued > 0) {
     parts.push(`Editing ${result.queued} ${result.queued === 1 ? "file" : "files"} in place.`);
   }
   if (result.skipped.length > 0) {
-    const list = result.skipped.map((s) => `${s.name} (${s.reason})`).join("; ");
+    const list = join(result.skipped.map((s) => `${s.name} (${s.reason})`));
     parts.push(`${result.skipped.length} skipped: ${list}.`);
   }
   return parts.length === 0 ? "No file can be edited in place." : parts.join(" ");

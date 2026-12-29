@@ -35,4 +35,15 @@ describe("Toaster (ta02 F5)", () => {
     act(() => vi.advanceTimersByTime(INFO_MS * 5));
     expect(screen.queryByText("Remuxed 2 files.")).toBeNull();
   });
+
+  it("copies the whole list a short message stands for (D223)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(<Toaster />);
+    act(() => void showToast({ text: "Left out: a; b; c; and 1 more", full: "Left out: a; b; c; d" }, "warning"));
+    expect(screen.queryByText("Left out: a; b; c; and 1 more")).not.toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy the message" })));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("Left out: a; b; c; d");
+    vi.unstubAllGlobals();
+  });
 });
