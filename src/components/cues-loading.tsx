@@ -1,4 +1,5 @@
-import { CircleAlert, LoaderCircle, RotateCcw, X } from "lucide-react";
+import { LoaderCircle, RotateCcw, X } from "lucide-react";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useDelayed } from "@/hooks/use-delayed";
 import type { useTrackCues } from "@/hooks/use-track-cues";
@@ -14,13 +15,7 @@ export function CuesLoading({ loading, what = "" }: { loading: ReturnType<typeof
   if (state.kind === "failed")
     return (
       <div className="flex flex-col items-start gap-3">
-        <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <span className="select-text">
-            {what}
-            {state.message}
-          </span>
-        </p>
+        <ErrorLine message={`${what}${state.message}`} size="sm" />
         {state.again && (
           <Button variant="outline" size="sm" onClick={again}>
             <RotateCcw aria-hidden />
@@ -41,11 +36,7 @@ export function CuesLoading({ loading, what = "" }: { loading: ReturnType<typeof
           <X aria-hidden />
           Cancel
         </Button>
-        {cancelError !== null && (
-          <p role="alert" className="text-xs text-destructive select-text">
-            {cancelError}
-          </p>
-        )}
+        {cancelError !== null && <ErrorLine message={cancelError} />}
       </div>
     );
   if (state.kind === "asking" && slow)

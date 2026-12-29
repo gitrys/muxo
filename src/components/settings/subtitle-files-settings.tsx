@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CircleAlert } from "lucide-react";
 import { commands, type HiRules_Serialize, type ToolPackage } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useSubtitleFiles } from "@/hooks/use-subtitle-files";
 import { cueOutcome, EXAMPLE_CUES, ownCues } from "@/lib/hi-preview";
 import { HI_RULES, SYNC_SETTINGS } from "@/lib/navigation";
@@ -25,14 +25,14 @@ export function SubtitleFilesSettings({ onShowTool }: { onShowTool: (tool: ToolP
   if (s.rules === null) {
     return (
       <div className="flex flex-col gap-2">
-        {s.error ? <ErrorLine text={s.error} /> : <p className="text-sm text-muted-foreground">Reading…</p>}
+        {s.error ? <ErrorLine message={s.error} /> : <p className="text-sm text-muted-foreground">Reading…</p>}
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-6">
-      {s.error && <ErrorLine text={s.error} />}
+      {s.error && <ErrorLine message={s.error} />}
       <HiRulesSections files={s} anchor={HI_RULES} />
 
       <HiPreview rules={s.rules} />
@@ -189,7 +189,7 @@ function HiPreview({ rules }: { rules: Rules }) {
   return (
     <SettingsSection title="Preview">
       <div className="flex flex-col gap-3 py-3">
-        {error && <ErrorLine text={error} />}
+        {error && <ErrorLine message={error} />}
         <div role="table" aria-label="Cues before and after" className="text-xs">
           <div role="row" className="grid grid-cols-2 gap-4 border-b pb-1.5 text-muted-foreground">
             <span role="columnheader">Cue</span>
@@ -228,14 +228,5 @@ function HiPreview({ rules }: { rules: Rules }) {
         </label>
       </div>
     </SettingsSection>
-  );
-}
-
-function ErrorLine({ text }: { text: string }) {
-  return (
-    <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span className="select-text">{text}</span>
-    </p>
   );
 }

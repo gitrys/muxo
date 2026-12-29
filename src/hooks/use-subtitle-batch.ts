@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands, SUBTITLE_EXTENSIONS, type ProcessRequest } from "@/bindings";
+import { useCommandRunner } from "@/hooks/use-command-runner";
 import { NO_INTENT, rowKey, type EditorTab, type RowIntent } from "@/lib/subtitle-batch";
 import { showToast } from "@/lib/toasts";
 
@@ -13,7 +14,7 @@ import { showToast } from "@/lib/toasts";
 export function useSubtitleBatch() {
   const [intents, setIntents] = useState<ReadonlyMap<string, RowIntent>>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, run } = useCommandRunner();
 
   const intentOf = useCallback((key: string) => intents.get(key) ?? NO_INTENT, [intents]);
 
@@ -49,65 +50,45 @@ export function useSubtitleBatch() {
 
   /** Queues the rows; a refused row keeps its ticks and is named in the message. */
   const process = useCallback(async (requests: ProcessRequest[]) => {
-    setError(null);
-    try {
-      const result = await commands.processSubtitles(requests);
-      if (result.status === "error") return setError(result.error.message);
-      const refused = result.data.filter((r) => r.error !== null);
-      // Ticks of queued rows are done with: the status column takes over.
-      const queued = result.data.filter((r) => r.job !== null);
-      setIntents((current) => {
-        const next = new Map(current);
-        for (const r of queued) {
-          const key = rowKey(r.path, r.trackId);
-          next.set(key, { ...(current.get(key) ?? NO_INTENT), hi: false, sync: false });
-        }
-        return next;
-      });
-      if (refused.length > 0) {
-        showToast(
-          `${refused.length === 1 ? "1 subtitle was" : `${refused.length} subtitles were`} not queued: ${refused
-            .map((r) => r.error)
-            .join(" · ")}`,
-          "warning",
-        );
+    const result = await run(() => commands.processSubtitles(requests), "Processing could not start");
+    if (result.status === "error") return;
+    const refused = result.data.filter((r) => r.error !== null);
+    // Ticks of queued rows are done with: the status column takes over.
+    const queued = result.data.filter((r) => r.job !== null);
+    setIntents((current) => {
+      const next = new Map(current);
+      for (const r of queued) {
+        const key = rowKey(r.path, r.trackId);
+        next.set(key, { ...(current.get(key) ?? NO_INTENT), hi: false, sync: false });
       }
-    } catch (e: unknown) {
-      setError(`Processing could not start: ${String(e)}`);
+      return next;
+    });
+    if (refused.length > 0) {
+      showToast(
+        `${refused.length === 1 ? "1 subtitle was" : `${refused.length} subtitles were`} not queued: ${refused
+          .map((r) => r.error)
+          .join(" · ")}`,
+        "warning",
+      );
     }
-  }, []);
+  }, [run]);
 
   /** Cancels the waiting and the running processing. */
   const stop = useCallback(async () => {
-    setError(null);
-    try {
-      const result = await commands.stopSubtitleProcessing();
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Stopping failed: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.stopSubtitleProcessing(), "Stopping failed");
+  }, [run]);
 
   /** The subtitle files among `paths`, folders searched (with subfolders); null on failure. */
   const subtitleFilesIn = useCallback(async (paths: string[]): Promise<string[] | null> => {
-    setError(null);
-    try {
-      const result = await commands.subtitleFiles(paths);
-      if (result.status === "error") {
-        setError(result.error.message);
-        return null;
-      }
-      const { files, skipped } = result.data;
-      if (skipped > 0) {
-        showToast(`${skipped === 1 ? "1 file is" : `${skipped} files are`} no subtitle and ${skipped === 1 ? "was" : "were"} left out.`, "info");
-      }
-      if (files.length === 0) showToast("No subtitle files found.", "info");
-      return files;
-    } catch (e: unknown) {
-      setError(`The subtitle files could not be read: ${String(e)}`);
-      return null;
+    const result = await run(() => commands.subtitleFiles(paths), "The subtitle files could not be read");
+    if (result.status === "error") return null;
+    const { files, skipped } = result.data;
+    if (skipped > 0) {
+      showToast(`${skipped === 1 ? "1 file is" : `${skipped} files are`} no subtitle and ${skipped === 1 ? "was" : "were"} left out.`, "info");
     }
-  }, []);
+    if (files.length === 0) showToast("No subtitle files found.", "info");
+    return files;
+  }, [run]);
 
   /** Subtitle files or a folder chosen in the system dialog, as subtitle files; null when cancelled. */
   const pick = useCallback(
@@ -131,7 +112,7 @@ export function useSubtitleBatch() {
         return null;
       }
     },
-    [subtitleFilesIn],
+    [setError, subtitleFilesIn],
   );
 
   return {

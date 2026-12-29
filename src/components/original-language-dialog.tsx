@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ChevronDown, CircleAlert, CircleCheck, Film, Files, TriangleAlert } from "lucide-react";
+import { ChevronDown, CircleCheck, Film, Files, TriangleAlert } from "lucide-react";
 import type { LibraryFile_Serialize } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { CodeBadge, LanguagePills, useLanguageNames } from "@/components/original-language-picker";
 import { FilterChip } from "@/components/ui/chip";
 import { TmdbPreview, TmdbResults, useTmdbSearch } from "@/components/tmdb-match";
@@ -211,7 +212,7 @@ function FileLanguage({ target, close }: { target: Extract<Target, { kind: "file
             This file has its own setting ({file.originalLanguage}), which wins over the series.
           </p>
         )}
-        {undoError && <ErrorLine text={undoError} />}
+        {undoError && <ErrorLine message={undoError} />}
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -280,7 +281,7 @@ function FilesLanguage({ target, close }: { target: Extract<Target, { kind: "fil
           />
         </div>
         <DialogDescription>Decides which audio and subtitle tracks are kept, in all {files.length} files.</DialogDescription>
-        {undoError && <ErrorLine text={undoError} />}
+        {undoError && <ErrorLine message={undoError} />}
       </header>
       <section aria-labelledby="pick-directly-title" className="flex flex-col gap-2 px-5 py-4">
         <PickTitle />
@@ -343,15 +344,6 @@ function NowChip({
         </button>
       )}
     </span>
-  );
-}
-
-function ErrorLine({ text }: { text: string }) {
-  return (
-    <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span className="select-text">{text}</span>
-    </p>
   );
 }
 

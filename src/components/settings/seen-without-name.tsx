@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import type { Unnamed } from "@/lib/seen-values";
 
@@ -38,9 +39,7 @@ export function SeenWithoutName({
     <section aria-label={title} className="flex w-72 shrink-0 flex-col gap-2 py-3">
       <h4 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{title}</h4>
       {error !== null ? (
-        <p role="alert" className="text-xs text-destructive select-text">
-          {error}
-        </p>
+        <ErrorLine message={error} />
       ) : items.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {anySeen ? `Every ${what} seen in analysed files has a row.` : "Nothing seen yet: analysed files fill this list."}

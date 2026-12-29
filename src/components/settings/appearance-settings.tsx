@@ -1,5 +1,6 @@
-import { CircleAlert, LoaderCircle, Minus, Plus } from "lucide-react";
+import { LoaderCircle, Minus, Plus } from "lucide-react";
 import type { FlagStyle, RemovedTracks, Theme } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import type { useAppearance } from "@/hooks/use-appearance";
 import { ZOOM, zoomLimit, type ZoomDirection } from "@/lib/zoom";
@@ -68,10 +69,7 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
   const current = appearance.appearance;
   if (current === null) {
     return appearance.error ? (
-      <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-        <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-        {appearance.error}
-      </p>
+      <ErrorLine message={appearance.error} size="sm" />
     ) : (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
@@ -82,12 +80,7 @@ export function AppearanceSettings({ appearance }: { appearance: ReturnType<type
   const busy = appearance.busy;
   return (
     <div className="flex flex-col gap-6">
-      {appearance.error && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {appearance.error}
-        </p>
-      )}
+      {appearance.error && <ErrorLine message={appearance.error} />}
       <SettingsSection title="Look">
         <SettingRow
           name="Theme"

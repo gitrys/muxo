@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Eraser, LoaderCircle, Settings } from "lucide-react";
+import { Eraser, LoaderCircle, Settings } from "lucide-react";
 import { commands, type HiPreview_Serialize } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { blockedProps } from "@/lib/blocked";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -64,10 +65,7 @@ export function HiPreviewDialog({
           </DialogDescription>
         </div>
         {error !== null ? (
-          <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-            <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-            <span className="select-text">{error}</span>
-          </p>
+          <ErrorLine message={error} size="sm" />
         ) : preview === null ? (
           // Fills the space the table will take, so the buttons stay at the bottom while loading.
           <div className="flex-1">

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { ArrowRight, CircleAlert } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { Naming, SubtitleTemplates } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useNamePreview } from "@/hooks/use-name-preview";
 import { useSeenValues } from "@/hooks/use-seen-values";
 import { nextChannelCount, samePart, videoChoiceOf, type VideoChoice } from "@/lib/rule-draft";
@@ -253,10 +254,7 @@ function NamePreview({ naming }: { naming: Naming }) {
         Only the names are shown; which tracks a file keeps depends on the profiles.
       </p>
       {preview.error ? (
-        <p role="alert" className="flex items-center gap-1.5 py-3 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {preview.error}
-        </p>
+        <ErrorLine message={preview.error} className="py-3" />
       ) : (
         <ul role="status" aria-label="Name preview" className="flex flex-col gap-1 py-3">
           {(preview.rows ?? []).map((row) => (

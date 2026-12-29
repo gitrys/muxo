@@ -3944,3 +3944,12 @@ Der Test in `core/tests/mpv_ipc.rs` scheiterte unter Last ab und zu. Dahinter st
 
 - **Regel** (`preview::seek_to`): Lehnt mpv den Sprung ab, versucht Muxo es bis zu 3 s lang erneut. Der Knopf blockiert dabei das Fenster nicht (D240).
 - **Tests:** Der Test springt jetzt sofort nach dem Start. Unter Last (16 Prozesse auf 4 Kernen) lief er 25 von 25 Mal durch, ohne die Regel 21 von 25 Mal.
+
+## D247 – Gemeinsame Bausteine der Oberfläche: Fehlerzeile, Schlüsselseite, Aufrufe
+
+*2026-12-29*
+
+- **Fehlerzeile** (`components/error-line.tsx`): Fehler unter oder neben dem, was scheiterte, zeigt überall `ErrorLine`: Symbol, Text in der Fehlerfarbe, `role="alert"`. Der Text lässt sich immer markieren und kopieren; vorher ging das an etwa der Hälfte der Stellen nicht. Mit `copy` steht „Copy“ dahinter. Kästen über dem Inhalt bleiben `AppBanner`, Meldungen in der Ecke Toasts; Fehler in einer Tabellenzelle und Warnungen haben eigene Zeilen.
+- **Schlüsselseite** (`settings/service-key-section.tsx`): Der Abschnitt „API key“ ist bei TMDB, SubDL, OpenSubtitles, SubSource und Jimaku derselbe Baustein.
+- **Aufrufe** (`hooks/use-command-runner.ts`, `outcomeOf` in `lib/backend.ts`): Ein Befehl hinter einem Knopf löscht die letzte Fehlermeldung, ruft das Backend und zeigt eine Ablehnung oder einen Aufruf, der nicht ankam. Dateiliste, Remux und Untertitel-Tab nutzen das statt eigener `try`/`catch`-Blöcke. `useRules` und `useAutoSave` bleiben eigene Abläufe.
+- **Tests:** `error-line.test.tsx`, `service-key-section.test.tsx`, `use-command-runner.test.tsx`.

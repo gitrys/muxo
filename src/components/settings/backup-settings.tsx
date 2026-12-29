@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { Check, CircleAlert, Clock, Download, LoaderCircle, Upload } from "lucide-react";
+import { Check, Clock, Download, LoaderCircle, Upload } from "lucide-react";
 import { commands } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { messageOf, refusalOf } from "@/lib/backend";
 import { useBackendValue } from "@/hooks/use-backend-value";
@@ -231,12 +232,7 @@ export function BackupSettings() {
           {busy}
         </p>
       )}
-      {shownError !== null && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{shownError}</span>
-        </p>
-      )}
+      {shownError !== null && <ErrorLine message={shownError} />}
     </div>
   );
 }

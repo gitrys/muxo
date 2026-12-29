@@ -1,5 +1,6 @@
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { commands, DECODED_LIMIT_DEFAULT_GB, DECODED_LIMIT_MAX_GB, DECODED_LIMIT_MIN_GB } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { SettingRow, SettingsSection } from "./settings-form";
 import { DecimalField } from "./sync-settings";
@@ -38,14 +39,5 @@ export function AudioSyncSettings() {
         </SettingRow>
       </SettingsSection>
     </div>
-  );
-}
-
-function ErrorLine({ message }: { message: string }) {
-  return (
-    <p role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
-      <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      <span className="select-text">{message}</span>
-    </p>
   );
 }

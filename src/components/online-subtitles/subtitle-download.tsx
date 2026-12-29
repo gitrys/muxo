@@ -1,8 +1,9 @@
-import { Check, CircleAlert, Download, ExternalLink, Loader2, Plus } from "lucide-react";
+import { Check, Download, ExternalLink, Loader2, Plus } from "lucide-react";
 import {
   type SubdlFile_Serialize as SubdlFile,
   type SubdlSubtitle_Serialize as SubdlSubtitle,
 } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { blockedProps } from "@/lib/blocked";
 import type { SubdlDownloads } from "@/hooks/use-subdl-downloads";
@@ -235,9 +236,7 @@ export function SubtitleDownload({
       )}
 
       {phase.kind === "error" && (
-        <div role="alert" className="flex items-start gap-2 text-xs text-destructive">
-          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{phase.message}</span>
+        <ErrorLine message={phase.message}>
           <Button
             size="sm"
             variant="outline"
@@ -247,7 +246,7 @@ export function SubtitleDownload({
           >
             Try again
           </Button>
-        </div>
+        </ErrorLine>
       )}
     </section>
   );

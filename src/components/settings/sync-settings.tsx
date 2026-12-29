@@ -15,6 +15,7 @@ import {
   VISUAL_LINE_MAX,
   VISUAL_LINES_DEFAULT,
 } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { useJobs } from "@/hooks/use-jobs";
@@ -170,12 +171,7 @@ export function SyncSettings({
             onChange={(on) => save({ ...current, rejectImplausible: on })}
           />
         </SettingRow>
-        {error && (
-          <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {error}
-          </p>
-        )}
+        {error && <ErrorLine message={error} className="py-2" />}
       </SettingsSection>
       {hasOptions && (
         <SettingsSection title={`Options for ${chosen.name}`}>
@@ -375,12 +371,7 @@ function SileroRow({ onChanged }: { onChanged: () => void }) {
               <span className="select-text">{line.text}</span>
             </span>
           )}
-          {status.error && (
-            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="select-text">{status.error}</span>
-            </span>
-          )}
+          {status.error && <ErrorLine message={status.error} className="mt-1" />}
         </>
       }
       disabled={status.busy}

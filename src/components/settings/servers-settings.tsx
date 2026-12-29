@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { CircleAlert, LoaderCircle, Pencil, Plus, Trash2, X } from "lucide-react";
+import { LoaderCircle, Pencil, Plus, Trash2, X } from "lucide-react";
 import { commands, type KeepOnTime, type Server, type ServerInput, type SuspendVia } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import type { useServers } from "@/hooks/use-servers";
@@ -567,14 +568,5 @@ function Field({
       {typeof children === "function" ? children(id) : children}
       <span className="text-2xs text-muted-foreground">{hint}</span>
     </div>
-  );
-}
-
-function ErrorLine({ message }: { message: string }) {
-  return (
-    <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive select-text">
-      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      {message}
-    </p>
   );
 }

@@ -7,14 +7,19 @@
 export type Outcome<T> = { status: "ok"; data: T } | { status: "error"; error: { message: string } };
 
 /**
+ * What a command answers, also when the call did not reach the backend: then an error like the
+ * backend's own, "<failed>: <reason>".
+ */
+export function outcomeOf<T>(call: () => Promise<Outcome<T>>, failed: string): Promise<Outcome<T>> {
+  return call().catch((e: unknown): Outcome<T> => ({ status: "error", error: { message: `${failed}: ${String(e)}` } }));
+}
+
+/**
  * The data of a command, or an `Error` with the message to show: the backend's own, or
  * "<failed>: <reason>" when the call did not reach it.
  */
 export async function unwrap<T>(call: () => Promise<Outcome<T>>, failed: string): Promise<T> {
-  // A call that could not reach the backend at all becomes an error like the backend's own.
-  const result = await call().catch(
-    (e: unknown): Outcome<T> => ({ status: "error", error: { message: `${failed}: ${String(e)}` } }),
-  );
+  const result = await outcomeOf(call, failed);
   if (result.status === "error") throw new Error(result.error.message);
   return result.data;
 }

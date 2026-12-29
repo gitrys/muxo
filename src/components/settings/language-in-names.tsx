@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { LanguageNamePreview, LanguageNameReason, Naming, Naming_Serialize } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useLanguageNamePreview } from "@/hooks/use-language-name-preview";
 import { samePart } from "@/lib/rule-draft";
@@ -107,10 +108,7 @@ function WhatIsKept({ naming }: { naming: Naming_Serialize }) {
       </div>
       <h4 className="text-xs font-medium">In your files</h4>
       {preview.error ? (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {preview.error}
-        </p>
+        <ErrorLine message={preview.error} />
       ) : preview.rows !== null && preview.rows.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No analysed file in the list has a language with a region or script.

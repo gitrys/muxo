@@ -1,4 +1,4 @@
-import { ArrowRight, CircleAlert } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import {
   EPISODE_PLACEHOLDERS,
   FILM_PLACEHOLDERS,
@@ -7,6 +7,7 @@ import {
   type TitleSource,
   type WithoutMatch,
 } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useAutoSave, useDraft } from "@/hooks/use-auto-save";
 import { useFileNamePreview, useFileNaming } from "@/hooks/use-file-naming";
 import { cn } from "@/lib/utils";
@@ -227,19 +228,5 @@ export function FileNamesSettings() {
 
       <SaveLine busy={busy} changed={auto.changed} error={naming.error} onDiscard={auto.discard} />
     </div>
-  );
-}
-
-/** A message in red; `oneLine` keeps it to one line (cut, whole in the tooltip) for a fixed place. */
-function ErrorLine({ message, oneLine = false }: { message: string; oneLine?: boolean }) {
-  return (
-    <p
-      role="alert"
-      className="flex min-w-0 items-center gap-1.5 text-xs text-destructive"
-      title={oneLine ? message : undefined}
-    >
-      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span className={cn(oneLine && "truncate")}>{message}</span>
-    </p>
   );
 }

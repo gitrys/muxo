@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands, type RemuxStarted } from "@/bindings";
+import { useCommandRunner } from "@/hooks/use-command-runner";
 import { describeQuickEditStarted, describeRemuxStarted, outputDirDialogStart } from "@/lib/remux-jobs";
 import { shortMessage } from "@/lib/short-list";
 import { showToast, type ToastTone } from "@/lib/toasts";
@@ -17,7 +18,7 @@ function startedTone(result: RemuxStarted): ToastTone {
  */
 export function useRemux() {
   const [outputDir, setOutputDir] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, run } = useCommandRunner();
 
   useEffect(() => {
     let active = true;
@@ -34,7 +35,7 @@ export function useRemux() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [setError]);
 
   /**
    * Asks for the output folder and saves it. Resolves to the folder, or `null` if none was chosen.
@@ -45,14 +46,8 @@ export function useRemux() {
     setError(null);
     let startInOutputDir = outputDir !== null;
     if (startInOutputDir) {
-      try {
-        const reachable = await commands.outputDirReachable();
-        if (reachable.status === "error") setError(reachable.error.message);
-        startInOutputDir = reachable.status === "ok" && reachable.data;
-      } catch (e: unknown) {
-        setError(`The output folder could not be checked: ${String(e)}`);
-        startInOutputDir = false;
-      }
+      const reachable = await run(() => commands.outputDirReachable(), "The output folder could not be checked");
+      startInOutputDir = reachable.status === "ok" && reachable.data;
     }
     let picked: string | string[] | null;
     try {
@@ -67,21 +62,12 @@ export function useRemux() {
       return null;
     }
     if (picked === null || Array.isArray(picked)) return null;
-    try {
-      const result = await commands.setOutputDir(picked);
-      if (result.status === "error") {
-        setError(result.error.message);
-        return null;
-      }
-      // A failed check of the old folder no longer matters once a new one is saved.
-      setError(null);
-      setOutputDir(result.data);
-      return result.data;
-    } catch (e: unknown) {
-      setError(`The output folder could not be saved: ${String(e)}`);
-      return null;
-    }
-  }, [outputDir]);
+    // Also clears a failed check of the old folder, which no longer matters.
+    const result = await run(() => commands.setOutputDir(picked), "The output folder could not be saved");
+    if (result.status === "error") return null;
+    setOutputDir(result.data);
+    return result.data;
+  }, [outputDir, run, setError]);
 
   /** True once an output folder is set; without one, asks for it first (next to `nearFile`). */
   const ensureOutputDir = useCallback(
@@ -92,50 +78,26 @@ export function useRemux() {
   /** Remuxes the given files, or all ready ones (`null`). Without an output folder, asks first. */
   const remux = useCallback(
     async (paths: string[] | null) => {
-      setError(null);
       if (outputDir === null && (await chooseOutputDir(paths?.[0] ?? null)) === null) return;
-      try {
-        const result = await commands.remuxFiles(paths);
-        if (result.status === "ok") showToast(shortMessage((join) => describeRemuxStarted(result.data, join)), startedTone(result.data));
-        else setError(result.error.message);
-      } catch (e: unknown) {
-        setError(`The remux could not start: ${String(e)}`);
-      }
+      const result = await run(() => commands.remuxFiles(paths), "The remux could not start");
+      if (result.status === "ok") showToast(shortMessage((join) => describeRemuxStarted(result.data, join)), startedTone(result.data));
     },
-    [outputDir, chooseOutputDir],
+    [outputDir, chooseOutputDir, run],
   );
 
   /** Edits the given files in place with mkvpropedit (D28); asked for in the window first. */
   const quickEdit = useCallback(async (paths: string[]) => {
-    setError(null);
-    try {
-      const result = await commands.quickEditFiles(paths);
-      if (result.status === "ok") showToast(shortMessage((join) => describeQuickEditStarted(result.data, join)), startedTone(result.data));
-      else setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Editing in place could not start: ${String(e)}`);
-    }
-  }, []);
+    const result = await run(() => commands.quickEditFiles(paths), "Editing in place could not start");
+    if (result.status === "ok") showToast(shortMessage((join) => describeQuickEditStarted(result.data, join)), startedTone(result.data));
+  }, [run]);
 
   const openOutputDir = useCallback(async () => {
-    setError(null);
-    try {
-      const result = await commands.openOutputDir();
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`The output folder could not be opened: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.openOutputDir(), "The output folder could not be opened");
+  }, [run]);
 
   const revealRemuxed = useCallback(async (path: string) => {
-    setError(null);
-    try {
-      const result = await commands.revealRemuxed(path);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`The file manager could not be opened: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.revealRemuxed(path), "The file manager could not be opened");
+  }, [run]);
 
   return {
     outputDir,

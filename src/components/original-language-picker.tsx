@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { Check, CircleAlert, Search } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import { commands, type LanguageName } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { unwrap, messageOf } from "@/lib/backend";
 import { languageLabel, searchLanguages } from "@/lib/language-dialog";
@@ -111,12 +112,7 @@ export function LanguagePills({ label, choices, current, onSet }: LanguagePillsP
           onPick={set}
         />
       </div>
-      {error && (
-        <p id={errorId} role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {error}
-        </p>
-      )}
+      {error && <ErrorLine id={errorId} message={error} />}
     </div>
   );
 }
@@ -173,9 +169,7 @@ function OtherLanguage({
           />
         </form>
         {listError !== null ? (
-          <p role="alert" className="text-xs text-destructive select-text">
-            {listError} Type a code instead.
-          </p>
+          <ErrorLine message={`${listError} Type a code instead.`} />
         ) : found.length === 0 ? (
           <p className="px-1 text-xs text-muted-foreground">No language with that name. Enter takes it as a code.</p>
         ) : (

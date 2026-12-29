@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AudioWaveform, ChevronRight, CircleAlert, CircleCheck, LoaderCircle, Plus, Square, Trash2, TriangleAlert } from "lucide-react";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { blockedProps } from "@/lib/blocked";
 import { CHECKBOX, TriBox } from "@/components/tri-box";
@@ -160,12 +161,7 @@ export function AudioBatchList({
         </div>
         {trackBar}
         {writeBar}
-        {error !== null && (
-          <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
-            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="select-text">{error}</span>
-          </p>
-        )}
+        {error !== null && <ErrorLine message={error} />}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full min-w-[56rem] table-fixed text-xs">

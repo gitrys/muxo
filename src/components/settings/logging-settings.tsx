@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, CircleAlert, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowDown, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
 import { commands, RECENT_LOG_LINES, type LogLevel } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { useLogSettings } from "@/hooks/use-log-settings";
@@ -21,10 +22,7 @@ export function LoggingSettings() {
   const current = log.settings;
   if (current === null) {
     return log.error ? (
-      <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-        <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-        {log.error}
-      </p>
+      <ErrorLine message={log.error} size="sm" />
     ) : (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
@@ -34,13 +32,7 @@ export function LoggingSettings() {
   }
   return (
     <div className="flex flex-col gap-6">
-      {log.error && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{log.error}</span>
-          <CopyButton text={log.error} />
-        </p>
-      )}
+      {log.error && <ErrorLine message={log.error} copy />}
       <SettingsSection title="Log file">
         <SettingRow
           name="Level"
@@ -140,6 +132,7 @@ function RecentLog() {
     latestRefresh.current = refresh;
   });
   const autoOn = auto.value === true;
+  const logError = recent.error ?? auto.error;
   useEffect(() => {
     if (!autoOn) return;
     const timer = window.setInterval(() => void latestRefresh.current(), AUTO_REFRESH_MS);
@@ -184,12 +177,7 @@ function RecentLog() {
             There is a crash.log from an earlier crash; “Open log folder” shows it.
           </p>
         )}
-        {(recent.error ?? auto.error) && (
-          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="select-text">{recent.error ?? auto.error}</span>
-          </p>
-        )}
+        {logError !== null && <ErrorLine message={logError} />}
         <div className="relative">
           <div
             ref={box}

@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { CircleAlert, ImageOff, LoaderCircle, RotateCcw, Search, SearchX } from "lucide-react";
+import { ImageOff, LoaderCircle, RotateCcw, Search, SearchX } from "lucide-react";
 import type { LibraryFile_Serialize, TmdbOption_Serialize } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { CodeBadge } from "@/components/original-language-picker";
 import { FilterChip } from "@/components/ui/chip";
-import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import type { useTmdb } from "@/hooks/use-tmdb";
 import { messageOf } from "@/lib/backend";
@@ -341,13 +341,7 @@ export function TmdbResults({
         </span>
       </div>
 
-      {search.error && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 select-text">{search.error}</span>
-          <CopyButton text={search.error} />
-        </p>
-      )}
+      {search.error && <ErrorLine message={search.error} copy />}
     </div>
   );
 }

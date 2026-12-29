@@ -8,6 +8,7 @@ import {
   type RetimeCheck_Serialize,
   type VisualLines_Serialize,
 } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { blockedProps } from "@/lib/blocked";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -507,12 +508,7 @@ export function VisualSyncMode({
         </Button>
       </div>
       {note !== null && <p className="text-xs text-muted-foreground">{note}</p>}
-      {error !== null && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {error}
-        </p>
-      )}
+      {error !== null && <ErrorLine message={error} />}
     </>
   );
 }

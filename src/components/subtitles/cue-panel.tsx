@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { CircleAlert, ListOrdered, LoaderCircle, Play } from "lucide-react";
+import { ListOrdered, LoaderCircle, Play } from "lucide-react";
 import { commands, type CueRow, type VisualLines_Serialize } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useCues } from "@/hooks/use-cues";
 import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
@@ -87,12 +88,7 @@ export function CuePanel({
             {playBlocked !== null && <p className="text-xs text-warning">{playBlocked}</p>}
           </>
         )}
-        {error !== null && (
-          <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
-            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="select-text">{error}</span>
-          </p>
-        )}
+        {error !== null && <ErrorLine message={error} />}
       </div>
       {unavailable !== null ? (
         <p className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">

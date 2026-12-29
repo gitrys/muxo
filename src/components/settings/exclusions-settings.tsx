@@ -1,5 +1,6 @@
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import type { Exclusions } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useExclusions } from "@/hooks/use-exclusions";
 import { useSidecarSetting } from "@/hooks/use-sidecar-setting";
 import { ChipList } from "./chip-list";
@@ -44,12 +45,7 @@ function SidecarSection() {
           />
         )}
       </SettingRow>
-      {sidecars.error && (
-        <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {sidecars.error}
-        </p>
-      )}
+      {sidecars.error && <ErrorLine message={sidecars.error} className="py-2" />}
     </SettingsSection>
   );
 }
@@ -68,10 +64,7 @@ export function ExclusionsSettings() {
 
   if (saved === null) {
     return exclusions.error ? (
-      <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-        <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-        {exclusions.error}
-      </p>
+      <ErrorLine message={exclusions.error} size="sm" />
     ) : (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
@@ -89,12 +82,7 @@ export function ExclusionsSettings() {
         “Extras” leaves out only a folder named exactly so. What you choose or drop yourself is always added, and files
         already in the list stay.
       </p>
-      {exclusions.error && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {exclusions.error}
-        </p>
-      )}
+      {exclusions.error && <ErrorLine message={exclusions.error} />}
       {LISTS.map((list) => (
         <SettingsSection
           key={list.field}

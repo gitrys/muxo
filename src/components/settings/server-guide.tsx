@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Info } from "lucide-react";
 import type { Server } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import type { SshReply, useServers } from "@/hooks/use-servers";
 import { guideUser, removeKeyCommand, serverSteps } from "@/lib/ssh-guide";
@@ -56,11 +57,7 @@ export function ServerGuide({
           </button>
         </h3>
         {server && <span className="pl-5.5 text-xs text-muted-foreground">For {server.name}</span>}
-        {error && (
-          <p role="alert" className="pl-5.5 text-xs text-destructive select-text">
-            {error}
-          </p>
-        )}
+        {error && <ErrorLine message={error} className="pl-5.5" />}
       </div>
       {open && (
         <div id={bodyId} className="flex flex-col gap-3">

@@ -1,18 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { CircleAlert, CircleCheck, Info, KeyRound, LogIn, LogOut, Trash2 } from "lucide-react";
+import { CircleCheck, Info, LogIn, LogOut } from "lucide-react";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { blockedProps } from "@/lib/blocked";
 import { useOnlineSubtitlesSetting } from "@/hooks/use-online-subtitles-setting";
 import { useOpenSubtitlesKey } from "@/hooks/use-opensubtitles-key";
 import { useOpenSubtitlesLogin } from "@/hooks/use-opensubtitles-login";
 import { OPENSUBTITLES_ACCOUNT, OPENSUBTITLES_KEY } from "@/lib/navigation";
+import { ServiceKeySection } from "./service-key-section";
 import { FIELD, SettingRow, SettingsSection, Switch } from "./settings-form";
-
-const STATE_TEXT = {
-  none: "No key: the Online subtitles tab cannot search OpenSubtitles.",
-  saved: "Saved in the system keyring.",
-  session: "Kept for this session only: there is no system keyring.",
-} as const;
 
 /**
  * The OpenSubtitles API key (D187): status, a field to enter a new one (checked with
@@ -22,77 +18,20 @@ const STATE_TEXT = {
 export function OpenSubtitlesSettings() {
   const service = useOpenSubtitlesKey();
   const setting = useOnlineSubtitlesSetting();
-  const [typed, setTyped] = useState("");
-  const status = service.status;
   const sendHash = setting.value?.sendMoviehash ?? null;
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await service.saveKey(typed)) setTyped("");
-  };
 
   return (
     <div className="flex flex-col gap-6">
       {/* A link from the Online subtitles tab opens here (as SubDL's, D80 addendum). */}
-      <SettingsSection id={OPENSUBTITLES_KEY} title="API key">
-        <SettingRow name="Status" hint={status?.note ?? undefined}>
-          {status === null ? (
-            <span className="text-xs text-muted-foreground">Reading…</span>
-          ) : (
-            <span className="flex items-center gap-1.5 text-xs">
-              {status.state === "none" ? (
-                <Info className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              ) : (
-                <CircleCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-              )}
-              {STATE_TEXT[status.state]}
-            </span>
-          )}
-        </SettingRow>
-        <SettingRow
-          name={status?.state === "none" ? "Key" : "New key"}
-          hint="The API key of a consumer you create under API consumers in your profile on opensubtitles.com (free). Muxo checks it with OpenSubtitles before keeping it."
-          stacked
-        >
-          <form onSubmit={(event) => void save(event)} className="flex flex-wrap items-center gap-2">
-            <input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="OpenSubtitles API key"
-              placeholder="Paste the key"
-              className={`${FIELD} w-80`}
-              disabled={service.busy}
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-            <Button type="submit" size="sm" disabled={service.busy || typed.trim() === ""}>
-              <KeyRound aria-hidden />
-              {service.busy ? "Checking…" : "Save"}
-            </Button>
-            {status !== null && status.state !== "none" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={service.busy}
-                onClick={() => void service.removeKey()}
-              >
-                <Trash2 aria-hidden />
-                Remove key
-              </Button>
-            )}
-          </form>
-          {service.error && (
-            <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {service.error}
-            </p>
-          )}
-        </SettingRow>
-      </SettingsSection>
+      <ServiceKeySection
+        id={OPENSUBTITLES_KEY}
+        service={service}
+        none="No key: the Online subtitles tab cannot search OpenSubtitles."
+        hint="The API key of a consumer you create under API consumers in your profile on opensubtitles.com (free). Muxo checks it with OpenSubtitles before keeping it."
+        label="OpenSubtitles API key"
+      />
 
-      <AccountSection hasKey={status !== null && status.state !== "none"} />
+      <AccountSection hasKey={service.status !== null && service.status.state !== "none"} />
 
       <SettingsSection title="Search">
         <SettingRow
@@ -112,12 +51,7 @@ export function OpenSubtitlesSettings() {
             />
           )}
         </SettingRow>
-        {setting.error && (
-          <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {setting.error}
-          </p>
-        )}
+        {setting.error && <ErrorLine message={setting.error} className="py-2" />}
       </SettingsSection>
 
       <SettingsSection title="What Muxo sends">
@@ -224,12 +158,7 @@ function AccountSection({ hasKey }: { hasKey: boolean }) {
             </Button>
           )}
         </form>
-        {account.error && (
-          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {account.error}
-          </p>
-        )}
+        {account.error && <ErrorLine message={account.error} />}
       </SettingRow>
     </SettingsSection>
   );

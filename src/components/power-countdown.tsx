@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Power } from "lucide-react";
 import type { AfterJobs, Server } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { usePower } from "@/hooks/use-power";
@@ -84,11 +85,7 @@ function CountdownDialog({
             )}
           </DialogDescription>
         </div>
-        {power.error && (
-          <p role="alert" className="text-xs text-destructive">
-            {power.error}
-          </p>
-        )}
+        {power.error && <ErrorLine message={power.error} />}
         <div className="flex justify-end gap-2">
           <Button size="sm" variant="outline" disabled={power.busy} onClick={() => void power.afterJobsNow()}>
             {nowLabel(action, server)}

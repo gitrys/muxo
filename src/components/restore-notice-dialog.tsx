@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { CircleAlert, CircleDashed, KeyRound, LoaderCircle, TriangleAlert } from "lucide-react";
+import { CircleDashed, KeyRound, LoaderCircle, TriangleAlert } from "lucide-react";
 import type { RestoreGap, RestoreNotice, ToolPackage } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import type { SettingsPage } from "@/components/settings/settings-view";
 import { FIELD } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
@@ -149,23 +150,13 @@ export function RestoreNoticeDialog({
                 Import keys and logins
               </Button>
             </div>
-            {importError !== null && (
-              <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
-                <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1 select-text">{importError}</span>
-              </p>
-            )}
+            {importError !== null && <ErrorLine message={importError} />}
           </form>
         )}
         {failed === null && notice.keysWaiting && notice.gaps.length > 0 && (
           <p className="text-xs text-muted-foreground">Missing on this PC so far:</p>
         )}
-        {failed !== null && (
-          <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
-            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1 select-text">{failed}</span>
-          </p>
-        )}
+        {typeof failed === "string" && <ErrorLine message={failed} />}
         {notice.gaps.length > 0 && (
           <ul className="flex flex-col divide-y divide-border rounded-lg border bg-card px-3">
             {notice.gaps.map((gap, i) => {

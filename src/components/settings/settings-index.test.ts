@@ -5,8 +5,8 @@ import type { SettingsPage } from "./settings-view";
 
 const SOURCES = import.meta.glob<string>("./*.tsx", { query: "?raw", import: "default", eager: true });
 
-/** The page each file with sections or rows is shown on. */
-const PAGE_OF: Record<string, SettingsPage> = {
+/** The page each file with sections or rows is shown on; several for a shared section. */
+const PAGE_OF: Record<string, SettingsPage | SettingsPage[]> = {
   "about-settings": "about",
   "appearance-settings": "appearance",
   "custom-look-settings": "appearance",
@@ -24,6 +24,7 @@ const PAGE_OF: Record<string, SettingsPage> = {
   "power-settings": "power",
   "profiles-editor": "profiles",
   "servers-settings": "servers",
+  "service-key-section": ["tmdb", "subdl", "subsource", "jimaku", "opensubtitles"],
   "subdl-settings": "subdl",
   "subsource-settings": "subsource",
   "subtitle-files-settings": "subtitle-files",
@@ -48,12 +49,14 @@ describe("settings index (W9, D207)", () => {
       const titles = titlesIn(source);
       if (titles.length === 0) continue;
       const file = path.replace(/^\.\//, "").replace(/\.tsx$/, "");
-      const page = PAGE_OF[file];
-      if (page === undefined) {
+      const shown = PAGE_OF[file];
+      if (shown === undefined) {
         missing.push(`${file}: not in PAGE_OF`);
         continue;
       }
-      for (const title of titles) if (!SETTINGS_TERMS[page].includes(title)) missing.push(`${file}: “${title}”`);
+      for (const page of [shown].flat()) {
+        for (const title of titles) if (!SETTINGS_TERMS[page].includes(title)) missing.push(`${page}: “${title}”`);
+      }
     }
     expect(missing).toEqual([]);
   });

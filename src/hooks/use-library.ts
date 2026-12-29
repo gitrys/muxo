@@ -16,7 +16,8 @@ import {
 import { mergeAdded } from "@/lib/season-subtitles";
 import { describeStepped, type HistoryAction } from "@/lib/history";
 import { describeApplied } from "@/lib/same-tracks";
-import { inTurn } from "@/lib/backend";
+import { inTurn, outcomeOf, refusalOf, type Outcome } from "@/lib/backend";
+import { useCommandRunner } from "@/hooks/use-command-runner";
 import { followState } from "@/lib/follow-state";
 import type { SubtitleRef } from "@/lib/subtitle-batch";
 import { joinAll, type ListJoin, shortMessage } from "@/lib/short-list";
@@ -106,7 +107,7 @@ export function describeReanalysed(queued: number, requested: number): string {
  */
 export function useLibrary() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot_Serialize>(EMPTY);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, run } = useCommandRunner();
 
   const apply = useCallback((next: LibrarySnapshot_Serialize) => setSnapshot(next), []);
 
@@ -117,41 +118,39 @@ export function useLibrary() {
         notHeard: "Updates from the backend are not received",
         notLoaded: "Backend not reachable",
       }),
-    [apply],
+    [apply, setError],
   );
 
-  /** Adds files and folders: from the dialogs and from drag and drop. */
-  /** Resolves to the first file taken into the list, for the window to show (ta_01); else null. */
+  /** Adds files and folders, from the dialogs and from drag and drop. Resolves to the first file taken into the list, for the window to show (ta_01); else null. */
   const addPaths = useCallback(async (paths: string[]): Promise<string | null> => {
     if (paths.length === 0) return null;
-    setError(null);
-    try {
-      const result = await commands.addPaths(paths);
-      if (result.status === "ok") {
-        showToast(shortMessage((join) => describeAdded(result.data, join)), result.data.skipped.length > 0 ? "warning" : "info");
-        return result.data.firstAdded;
-      }
-      setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Adding failed: ${String(e)}`);
-    }
-    return null;
-  }, []);
+    const result = await run(() => commands.addPaths(paths), "Adding failed");
+    if (result.status === "error") return null;
+    showToast(shortMessage((join) => describeAdded(result.data, join)), result.data.skipped.length > 0 ? "warning" : "info");
+    return result.data.firstAdded;
+  }, [run]);
 
-  const pick = useCallback(
-    async (options: Parameters<typeof open>[0]): Promise<string | null> => {
+  /** What the user chose in the system dialog; null when cancelled or it did not open. */
+  const choose = useCallback(
+    async (options: Parameters<typeof open>[0]): Promise<string[] | null> => {
       setError(null);
-      let selected: string | string[] | null;
       try {
-        selected = await open(options);
+        const chosen: string | string[] | null = await open(options);
+        return chosen === null ? null : [chosen].flat();
       } catch (e: unknown) {
         setError(`The dialog could not be opened: ${String(e)}`);
         return null;
       }
-      if (selected === null) return null;
-      return addPaths(Array.isArray(selected) ? selected : [selected]);
     },
-    [addPaths],
+    [setError],
+  );
+
+  const pick = useCallback(
+    async (options: Parameters<typeof open>[0]): Promise<string | null> => {
+      const chosen = await choose(options);
+      return chosen === null ? null : addPaths(chosen);
+    },
+    [addPaths, choose],
   );
 
   const addFolder = useCallback(
@@ -169,67 +168,39 @@ export function useLibrary() {
   );
 
   const removeFiles = useCallback(async (paths: string[]) => {
-    setError(null);
-    try {
-      const result = await commands.removeFiles(paths);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Removing failed: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.removeFiles(paths), "Removing failed");
+  }, [run]);
 
   /** Takes the done files out of the list ("Clear done", Inventar 1.4); the files on disk stay. */
   const clearDone = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
-    setError(null);
-    try {
-      const result = await commands.removeFiles(paths);
-      if (result.status === "ok") {
-        showToast(
-          `Removed ${plural(result.data, "done file", "done files")} from the list. The files on disk stay.`,
-        );
-      } else {
-        setError(result.error.message);
-      }
-    } catch (e: unknown) {
-      setError(`Removing failed: ${String(e)}`);
+    const result = await run(() => commands.removeFiles(paths), "Removing failed");
+    if (result.status === "ok") {
+      showToast(`Removed ${plural(result.data, "done file", "done files")} from the list. The files on disk stay.`);
     }
-  }, []);
+  }, [run]);
 
   const reanalyzeFiles = useCallback(async (paths: string[]) => {
     if (paths.length === 0) return;
-    setError(null);
-    try {
-      const result = await commands.reanalyzeFiles(paths);
-      if (result.status === "ok") {
-        showToast(describeReanalysed(result.data, paths.length), result.data === 0 ? "warning" : "info");
-      } else {
-        setError(result.error.message);
-      }
-    } catch (e: unknown) {
-      setError(`Re-analysing failed: ${String(e)}`);
+    const result = await run(() => commands.reanalyzeFiles(paths), "Re-analysing failed");
+    if (result.status === "ok") {
+      showToast(describeReanalysed(result.data, paths.length), result.data === 0 ? "warning" : "info");
     }
-  }, []);
+  }, [run]);
 
   /** Resolves to an error message for the picker, or `null` when the language was set. */
-  const setOriginalLanguage = useCallback(async (paths: string[], language: string | null) => {
-    try {
-      const result = await commands.setOriginalLanguage(paths, language);
-      return result.status === "ok" ? null : result.error.message;
-    } catch (e: unknown) {
-      return `Setting the original language failed: ${String(e)}`;
-    }
-  }, []);
+  const setOriginalLanguage = useCallback(
+    (paths: string[], language: string | null) =>
+      refusalOf(() => commands.setOriginalLanguage(paths, language), "Setting the original language failed"),
+    [],
+  );
 
   /** Like `setOriginalLanguage`, for every episode of a series. */
-  const setSeriesOriginalLanguage = useCallback(async (seriesKey: string, language: string | null) => {
-    try {
-      const result = await commands.setSeriesOriginalLanguage(seriesKey, language);
-      return result.status === "ok" ? null : result.error.message;
-    } catch (e: unknown) {
-      return `Setting the original language failed: ${String(e)}`;
-    }
-  }, []);
+  const setSeriesOriginalLanguage = useCallback(
+    (seriesKey: string, language: string | null) =>
+      refusalOf(() => commands.setSeriesOriginalLanguage(seriesKey, language), "Setting the original language failed"),
+    [],
+  );
 
   /**
    * One change of the user to a track (D23); the new proposal arrives with `LibraryChanged`.
@@ -239,55 +210,31 @@ export function useLibrary() {
   const editTrack = useCallback(
     async (path: string, trackId: number, change: TrackChange_Deserialize): Promise<string | null> => {
       setError(null);
-      let message: string | null = null;
-      try {
-        const result = await commands.editTrack(path, trackId, change);
-        if (result.status === "error") message = result.error.message;
-      } catch (e: unknown) {
-        message = `Changing the track failed: ${String(e)}`;
-      }
+      const message = await refusalOf(() => commands.editTrack(path, trackId, change), "Changing the track failed");
       const typed = change.flag === "language" || change.flag === "name";
       if (message !== null && !typed) setError(message);
       return message;
     },
-    [],
+    [setError],
   );
 
   /** Moves a kept track one place within its kind; a failure goes to the window's error line. */
   const moveTrack = useCallback(async (path: string, trackId: number, direction: MoveDirection) => {
-    setError(null);
-    try {
-      const result = await commands.moveTrack(path, trackId, direction);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Moving the track failed: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.moveTrack(path, trackId, direction), "Moving the track failed");
+  }, [run]);
 
   /** Drops the user's changes to a track, or to the whole file (`trackId` null). */
   const revertEdits = useCallback(async (path: string, trackId: number | null) => {
-    setError(null);
-    try {
-      const result = await commands.revertEdits(path, trackId);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Reverting the changes failed: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.revertEdits(path, trackId), "Reverting the changes failed");
+  }, [run]);
 
   /**
    * Plays `path` with its subtitle track `trackId` in mpv (D64) and the audio track
    * `audioTrackId` (D100; null: the file's default); a failure goes to the error line.
    */
   const playWithSubtitle = useCallback(async (path: string, trackId: number, audioTrackId: number | null = null) => {
-    setError(null);
-    try {
-      const result = await commands.playWithSubtitle({ path, trackId, audioTrackId });
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`mpv could not be started: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.playWithSubtitle({ path, trackId, audioTrackId }), "mpv could not be started");
+  }, [run]);
 
   /**
    * Exports a subtitle track as SRT where the user chooses in a save dialog, which starts next to
@@ -313,7 +260,7 @@ export function useLibrary() {
     } catch (e: unknown) {
       setError(`Exporting the subtitle failed: ${String(e)}`);
     }
-  }, []);
+  }, [setError]);
 
   /**
    * Adds the subtitle tracks of a bulk editor row without HI as tracks (D66, D164): one job each,
@@ -323,64 +270,48 @@ export function useLibrary() {
     setError(null);
     const refused: NoHiRefusal[] = [];
     for (const target of plan.targets) {
-      try {
-        const result = await commands.extractSubtitle(target.path, target.trackId, "addNoHi", null);
-        if (result.status === "error") refused.push({ target, reason: result.error.message });
-      } catch (e: unknown) {
-        refused.push({ target, reason: `Adding the subtitle failed: ${String(e)}` });
-      }
+      const reason = await refusalOf(
+        () => commands.extractSubtitle(target.path, target.trackId, "addNoHi", null),
+        "Adding the subtitle failed",
+      );
+      if (reason !== null) refused.push({ target, reason });
     }
     const note = noHiText(plan, refused);
     showToast(note.text, note.warning ? "warning" : "info");
-  }, []);
+  }, [setError]);
 
   /** Syncs an added subtitle to an audio track (D68); resolves to the job id, or null on failure. */
   const syncSubtitle = useCallback(
     async (path: string, trackId: number, audioTrackId: number, engine: string): Promise<number | null> => {
-      setError(null);
-      try {
-        const result = await commands.syncSubtitle({ path, trackId, audioTrackId, engine });
-        if (result.status === "ok") return result.data;
-        setError(result.error.message);
-      } catch (e: unknown) {
-        setError(`The sync could not start: ${String(e)}`);
-      }
-      return null;
+      const result = await run(
+        () => commands.syncSubtitle({ path, trackId, audioTrackId, engine }),
+        "The sync could not start",
+      );
+      return result.status === "ok" ? result.data : null;
     },
-    [],
+    [run],
   );
 
   /** Drops the user's changes to several files as one step of the history (D63). */
   const revertAllEdits = useCallback(async (paths: string[]) => {
-    setError(null);
-    try {
-      const result = await commands.revertAllEdits(paths);
-      if (result.status === "error") setError(result.error.message);
-      else if (result.data.skipped.length > 0) showToast(shortMessage((join) => describeLeftOut(result.data.skipped, join)), "warning");
-    } catch (e: unknown) {
-      setError(`Reverting the changes failed: ${String(e)}`);
+    const result = await run(() => commands.revertAllEdits(paths), "Reverting the changes failed");
+    if (result.status === "ok" && result.data.skipped.length > 0) {
+      showToast(shortMessage((join) => describeLeftOut(result.data.skipped, join)), "warning");
     }
-  }, []);
+  }, [run]);
 
   /**
    * Undoes or redoes the last change (D63), with a message; resolves to the files it changed, so
    * the window can show the first one, or `null` when nothing happened.
    */
   const stepHistory = useCallback(async (action: HistoryAction): Promise<string[] | null> => {
-    setError(null);
-    try {
-      const result = await (action === "undo" ? commands.undoChange() : commands.redoChange());
-      if (result.status === "error") {
-        setError(result.error.message);
-        return null;
-      }
-      showToast(shortMessage((join) => describeStepped(result.data, action, join)), result.data.skipped.length > 0 ? "warning" : "info");
-      return result.data.paths;
-    } catch (e: unknown) {
-      setError(`${action === "undo" ? "Undo" : "Redo"} failed: ${String(e)}`);
-      return null;
-    }
-  }, []);
+    const result = await (action === "undo"
+      ? run(() => commands.undoChange(), "Undo failed")
+      : run(() => commands.redoChange(), "Redo failed"));
+    if (result.status === "error") return null;
+    showToast(shortMessage((join) => describeStepped(result.data, action, join)), result.data.skipped.length > 0 ? "warning" : "info");
+    return result.data.paths;
+  }, [run]);
 
   /**
    * Several changes to tracks of several files as one step of the history (D128), from the bulk
@@ -389,68 +320,38 @@ export function useLibrary() {
    */
   const editTracks = useCallback(async (edits: TrackEdit_Deserialize[], text: string) => {
     if (edits.length === 0) return;
-    setError(null);
-    try {
-      const result = await commands.editTracks(edits);
-      if (result.status === "error") setError(result.error.message);
-      else if (result.data.skipped.length > 0) {
-        showToast(shortMessage((join) => `${text}. ${describeLeftOut(result.data.skipped, join)}`), "warning");
-      }
-      else showToast(text, "info");
-    } catch (e: unknown) {
-      setError(`Changing the tracks failed: ${String(e)}`);
-    }
-  }, []);
+    const result = await run(() => commands.editTracks(edits), "Changing the tracks failed");
+    if (result.status === "error") return;
+    if (result.data.skipped.length === 0) showToast(text, "info");
+    else showToast(shortMessage((join) => `${text}. ${describeLeftOut(result.data.skipped, join)}`), "warning");
+  }, [run]);
 
   /** Applies the changes to `source` (`changes` of them) to `targets` with the same tracks (D62). */
   const applyEdits = useCallback(async (source: string, targets: string[], changes: number) => {
-    setError(null);
-    try {
-      const result = await commands.applyEdits(source, targets);
-      if (result.status === "ok") {
-        showToast(shortMessage((join) => describeApplied(result.data, changes, join)), result.data.skipped.length > 0 ? "warning" : "info");
-      } else {
-        setError(result.error.message);
-      }
-    } catch (e: unknown) {
-      setError(`Applying the changes failed: ${String(e)}`);
-    }
-  }, []);
+    const result = await run(() => commands.applyEdits(source, targets), "Applying the changes failed");
+    if (result.status === "error") return;
+    showToast(shortMessage((join) => describeApplied(result.data, changes, join)), result.data.skipped.length > 0 ? "warning" : "info");
+  }, [run]);
 
-  /** Adds subtitle files to the file `path` (D34): chosen in the dialog, copied and read by the backend. */
   /** Adds subtitle files to the listed file `path` (D34): from the dialog or dragged from the sidebar (D43). */
   const addSubtitleFiles = useCallback(async (path: string, files: string[]) => {
     if (files.length === 0) return;
-    setError(null);
-    try {
-      const result = await commands.addSubtitles(path, files);
-      if (result.status === "ok") {
-        showToast(shortMessage((join) => describeSubtitlesAdded(result.data, join)), result.data.failed.length > 0 ? "warning" : "info");
-      } else {
-        setError(result.error.message);
-      }
-    } catch (e: unknown) {
-      setError(`Adding the subtitles failed: ${String(e)}`);
-    }
-  }, []);
+    const result = await run(() => commands.addSubtitles(path, files), "Adding the subtitles failed");
+    if (result.status === "error") return;
+    showToast(shortMessage((join) => describeSubtitlesAdded(result.data, join)), result.data.failed.length > 0 ? "warning" : "info");
+  }, [run]);
 
   /** Subtitle files chosen in the system dialog; null when cancelled or it failed. */
-  const pickSubtitleFiles = useCallback(async (): Promise<string[] | null> => {
-    setError(null);
-    try {
-      const picked = await open({
+  const pickSubtitleFiles = useCallback(
+    () =>
+      choose({
         multiple: true,
         directory: false,
         title: "Add subtitles",
         filters: [{ name: "Subtitles", extensions: [...SUBTITLE_EXTENSIONS] }],
-      });
-      if (picked === null) return null;
-      return Array.isArray(picked) ? picked : [picked];
-    } catch (e: unknown) {
-      setError(`The dialog could not be opened: ${String(e)}`);
-      return null;
-    }
-  }, []);
+      }),
+    [choose],
+  );
 
   const addSubtitles = useCallback(async (path: string) => {
     const picked = await pickSubtitleFiles();
@@ -464,44 +365,25 @@ export function useLibrary() {
   const addSubtitlesToEpisodes = useCallback(async (groups: { path: string; files: string[] }[], loose: string[] = []) => {
     setError(null);
     const results: AddSubtitlesResult[] = [];
-    if (loose.length > 0) {
-      try {
-        const result = await commands.addLooseSubtitles(loose);
-        results.push(
-          result.status === "ok"
-            ? result.data
-            : { added: 0, failed: loose.map((path) => ({ path, reason: result.error.message })) },
-        );
-      } catch (e: unknown) {
-        results.push({ added: 0, failed: loose.map((path) => ({ path, reason: String(e) })) });
-      }
-    }
-    for (const group of groups) {
-      try {
-        const result = await commands.addSubtitles(group.path, group.files);
-        results.push(
-          result.status === "ok"
-            ? result.data
-            : { added: 0, failed: group.files.map((path) => ({ path, reason: result.error.message })) },
-        );
-      } catch (e: unknown) {
-        results.push({ added: 0, failed: group.files.map((path) => ({ path, reason: String(e) })) });
-      }
-    }
+    // One that fails takes its files into the message; the others go on.
+    const add = async (files: string[], call: () => Promise<Outcome<AddSubtitlesResult>>) => {
+      const result = await outcomeOf(call, "Adding failed");
+      results.push(
+        result.status === "ok"
+          ? result.data
+          : { added: 0, failed: files.map((path) => ({ path, reason: result.error.message })) },
+      );
+    };
+    if (loose.length > 0) await add(loose, () => commands.addLooseSubtitles(loose));
+    for (const group of groups) await add(group.files, () => commands.addSubtitles(group.path, group.files));
     const merged = mergeAdded(results);
     showToast(shortMessage((join) => describeSubtitlesAdded(merged, join)), merged.failed.length > 0 ? "warning" : "info");
-  }, []);
+  }, [setError]);
 
   /** Takes an added subtitle away; Muxo's copy goes, the file on disk stays. */
   const removeSubtitle = useCallback(async (path: string, trackId: number) => {
-    setError(null);
-    try {
-      const result = await commands.removeSubtitle(path, trackId);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Removing the subtitle failed: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.removeSubtitle(path, trackId), "Removing the subtitle failed");
+  }, [run]);
 
   /**
    * Takes subtitles from the Subtitles tab, one after the other (D117): from their video, or from
@@ -515,30 +397,18 @@ export function useLibrary() {
       "Removing the subtitle failed",
     );
     if (failed.length > 0) setError(describeFailed("Removing", failed, subtitles.length));
-  }, []);
+  }, [setError]);
 
   /** Shows the file the processing saved for a subtitle without a video (D116). */
   const revealLooseSaved = useCallback(async (path: string) => {
-    setError(null);
-    try {
-      const result = await commands.revealLooseSaved(path);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`Showing the file failed: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.revealLooseSaved(path), "Showing the file failed");
+  }, [run]);
 
   /** Puts the added subtitle back as it was added (D103), after HI removal or a sync that did not fit. */
   const restoreSubtitle = useCallback(async (path: string, trackId: number) => {
-    setError(null);
-    try {
-      const result = await commands.restoreSubtitle(path, trackId);
-      if (result.status === "error") setError(result.error.message);
-      else showToast("Restored the subtitle as it was added.", "info");
-    } catch (e: unknown) {
-      setError(`Restoring the subtitle failed: ${String(e)}`);
-    }
-  }, []);
+    const result = await run(() => commands.restoreSubtitle(path, trackId), "Restoring the subtitle failed");
+    if (result.status === "ok") showToast(describeRestored(1), "info");
+  }, [run]);
 
   /** "Restore original" (D103) for several subtitles of the Subtitles tab, one after the other (D117). */
   const restoreSubtitles = useCallback(async (subtitles: SubtitleRef[]) => {
@@ -550,38 +420,23 @@ export function useLibrary() {
     );
     if (failed.length > 0) setError(describeFailed("Restoring", failed, subtitles.length));
     if (done.length > 0) showToast(describeRestored(done.length), "info");
-  }, []);
+  }, [setError]);
 
   const revealFile = useCallback(async (path: string) => {
-    setError(null);
-    try {
-      const result = await commands.revealFile(path);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`The file manager could not be opened: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.revealFile(path), "The file manager could not be opened");
+  }, [run]);
 
   /** Opens the folder of Muxo's working copies of a file's added subtitles (D96). */
   const openWorkingFolder = useCallback(async (path: string) => {
-    setError(null);
-    try {
-      const result = await commands.openWorkingFolder(path);
-      if (result.status === "error") setError(result.error.message);
-    } catch (e: unknown) {
-      setError(`The file manager could not be opened: ${String(e)}`);
-    }
-  }, []);
+    await run(() => commands.openWorkingFolder(path), "The file manager could not be opened");
+  }, [run]);
 
   /** The user acted on the notice of new channel counts and subtitle codecs without a name (D46). */
   const dismissNewUnnamed = useCallback(() => {
-    void commands
-      .dismissNewUnnamed()
-      .then((result) => {
-        if (result.status === "error") setError(result.error.message);
-      })
-      .catch((e: unknown) => setError(`The notice could not be closed: ${String(e)}`));
-  }, []);
+    void refusalOf(() => commands.dismissNewUnnamed(), "The notice could not be closed").then((message) => {
+      if (message !== null) setError(message);
+    });
+  }, [setError]);
 
   return {
     files: snapshot.files,

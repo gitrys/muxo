@@ -26,6 +26,7 @@ import {
   type TakeMode,
 } from "@/bindings";
 import { BackButton, type BackTarget } from "@/components/back-button";
+import { ErrorLine } from "@/components/error-line";
 import { FileListAside } from "@/components/file-list-aside";
 import { seriesTreeEntries, seriesTreeOf } from "@/components/file-list-menu";
 import { SectionHeader } from "@/components/group-section-header";
@@ -803,12 +804,7 @@ export function OnlineSubtitlesTab({
             </div>
           )}
         </div>
-        {filesError && (
-          <p role="alert" className="flex items-center gap-1.5 px-3 py-2 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {filesError}
-          </p>
-        )}
+        {filesError && <ErrorLine message={filesError} className="px-3 py-2" />}
         <ContextMenu onOpenChange={(open) => !open && setMenuGroup(null)}>
           <ContextMenuTrigger asChild>
             <div
@@ -1004,12 +1000,7 @@ export function OnlineSubtitlesTab({
               <OpenSubtitlesQuotaLine quota={openSubtitlesQuota} error={openSubtitlesQuotaError} />
             )}
           </div>
-          {online.error && (
-            <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {online.error}
-            </p>
-          )}
+          {online.error && <ErrorLine message={online.error} />}
         </form>
 
         {missingKey !== null && (
@@ -1061,14 +1052,7 @@ export function OnlineSubtitlesTab({
             )}
             {search.phase === "done" &&
               search.failed.map((message) => (
-                <p
-                  key={message}
-                  role="alert"
-                  className="mx-5 mt-3 flex items-center gap-1.5 text-xs text-destructive"
-                >
-                  <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <span className="select-text">{message}</span>
-                </p>
+                <ErrorLine key={message} message={message} className="mx-5 mt-3" />
               ))}
             {result && counts && last && (
               <ResultsHeader
@@ -1224,10 +1208,7 @@ function QuotaLine({ account }: { account: SubdlAccount }) {
 function OpenSubtitlesQuotaLine({ quota, error }: { quota: OpenSubtitlesQuota | null; error: string | null }) {
   if (error !== null) {
     return (
-      <span role="alert" className="ml-auto flex items-center gap-1 text-xs text-destructive">
-        <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {error}
-      </span>
+      <ErrorLine message={error} className="ml-auto" />
     );
   }
   if (quota === null) {

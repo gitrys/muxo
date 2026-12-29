@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert } from "lucide-react";
 import { commands } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { messageOf, unwrap } from "@/lib/backend";
 import { DIALOG, FLOATING, HIDDEN, placeOf } from "@/lib/mpv-area";
@@ -121,18 +121,8 @@ export function MpvEditorArea({
         />
         Show mpv here
       </label>
-      {closeError !== null && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {closeError}
-        </p>
-      )}
-      {setting.error !== null && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {setting.error}
-        </p>
-      )}
+      {closeError !== null && <ErrorLine message={closeError} />}
+      {setting.error !== null && <ErrorLine message={setting.error} />}
       {on && (
         <div
           ref={place}

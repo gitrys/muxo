@@ -1,6 +1,7 @@
-import { CircleAlert, FolderOpen, LoaderCircle, Search, Wrench } from "lucide-react";
+import { FolderOpen, LoaderCircle, Search, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import { commands, type MpvPlacement, type PackageStatus_Serialize } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { OptionalToolCard, PackageState, ProgramTable } from "@/components/tools-panel";
 import { useBackendValue } from "@/hooks/use-backend-value";
@@ -28,10 +29,7 @@ export function ToolsSettings({ tools, onOpenTools }: { tools: Tools; onOpenTool
       <div className="flex flex-col gap-6">
         {toView}
         {tools.error ? (
-          <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-            <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-            {tools.error}
-          </p>
+          <ErrorLine message={tools.error} size="sm" />
         ) : (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <LoaderCircle className="h-4 w-4 animate-spin text-primary" aria-hidden />
@@ -89,12 +87,7 @@ function PackageSettings({ pkg, tools, children }: { pkg: PackageStatus_Serializ
             </Button>
           )}
         </div>
-        {error && (
-          <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
-            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="select-text">{error}</span>
-          </p>
-        )}
+        {error && <ErrorLine message={error} />}
       </SettingRow>
       <SettingRow name="Status" hint={pkg.hint ?? undefined} stacked>
         <PackageState pkg={pkg} />
@@ -132,12 +125,7 @@ function MpvSettings() {
       <MpvPlacementRow />
       <MpvOnTopRow />
       <MpvInEditorRow />
-      {playback.error && (
-        <p role="alert" className="flex items-center gap-1.5 py-2 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {playback.error}
-        </p>
-      )}
+      {playback.error && <ErrorLine message={playback.error} className="py-2" />}
     </>
   );
 }
@@ -162,12 +150,7 @@ function MpvPlacementRow() {
         <>
           A new mpv window opens beside Muxo, on the other side if there is no room, else where the system
           puts it. An open mpv stays where you moved it. On Linux with Wayland the system always decides.
-          {placement.error && (
-            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {placement.error}
-            </span>
-          )}
+          {placement.error && <ErrorLine message={placement.error} className="mt-1" />}
         </>
       }
       disabled={placement.busy}
@@ -205,12 +188,7 @@ function MpvInEditorRow() {
           {supported
             ? "The film shows in Edit Subtitles (Timing tab), moving with Muxo, instead of a window of its own. Switched off, mpv opens as its own window again."
             : "Windows only: on Linux mpv always opens as a window of its own."}
-          {setting.error && (
-            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {setting.error}
-            </span>
-          )}
+          {setting.error && <ErrorLine message={setting.error} className="mt-1" />}
         </>
       }
       disabled={setting.busy || !supported}
@@ -244,12 +222,7 @@ function MpvOnTopRow() {
         <>
           mpv stays above other windows, also when you click in Muxo; key T in mpv switches it for that window. Not
           under Wayland: there the system decides.
-          {onTop.error && (
-            <span role="alert" className="mt-1 flex items-center gap-1.5 text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              {onTop.error}
-            </span>
-          )}
+          {onTop.error && <ErrorLine message={onTop.error} className="mt-1" />}
         </>
       }
       disabled={onTop.busy}

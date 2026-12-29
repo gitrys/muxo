@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { commands, type RemuxCommand } from "@/bindings";
 import { CopyButton } from "@/components/copy-button";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { messageOf, unwrap } from "@/lib/backend";
@@ -37,10 +38,7 @@ export function RemuxCommandDialog({ path, name, onClose }: { path: string; name
           written.
         </DialogDescription>
         {error !== null ? (
-          <p role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
-            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span className="select-text">{error}</span>
-          </p>
+          <ErrorLine message={error} size="sm" />
         ) : command === null ? (
           <p className="text-sm text-muted-foreground" role="status">
             Making the command…

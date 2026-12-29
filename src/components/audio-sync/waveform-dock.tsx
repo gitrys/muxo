@@ -9,6 +9,7 @@ import {
   type WaveFill,
   type WaveShape,
 } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { KeyLines } from "@/components/settings/keyboard-settings";
 import { SegmentedControl } from "@/components/settings/settings-form";
 import { Button } from "@/components/ui/button";
@@ -970,11 +971,7 @@ export function WaveformDock({
           {controls(false)}
         </>
       )}
-      {player.error !== null && (
-        <p role="alert" className="text-xs text-destructive select-text">
-          {player.error}
-        </p>
-      )}
+      {player.error !== null && <ErrorLine message={player.error} />}
     </section>
   );
 }
@@ -1228,9 +1225,7 @@ function MeasuredWaves({
         )}
         {error !== null && (
           <div className="absolute top-2 left-2 flex max-w-[80%] flex-wrap items-center gap-2 rounded-sm border bg-card px-2 py-1">
-            <p role="alert" className="text-xs text-destructive select-text">
-              {error}
-            </p>
+            <ErrorLine message={error} />
             {onRemeasure !== null && (
               <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onRemeasure}>
                 Measure again

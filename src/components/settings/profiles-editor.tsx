@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Info, Plus, X } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Info, Plus, X } from "lucide-react";
 import type {
   ConditionKind,
   ConditionLanguage,
@@ -9,6 +9,7 @@ import type {
   SubtitleKind,
   Unlisted,
 } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { useCollapsedProfiles } from "@/hooks/use-collapsed-profiles";
 import { LINKED_FRAME } from "@/lib/linked";
@@ -838,12 +839,7 @@ export function ProfilesEditor({
       {shownFolded !== null && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
-            {collapsed.error && (
-              <p role="alert" className="flex min-w-0 items-center gap-1.5 text-xs text-destructive">
-                <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="select-text">{collapsed.error}</span>
-              </p>
-            )}
+            {collapsed.error && <ErrorLine message={collapsed.error} />}
             {folded !== null && rules.profiles.length > 0 && (
               <Button
                 size="sm"

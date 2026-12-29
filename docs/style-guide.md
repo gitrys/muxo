@@ -217,6 +217,8 @@ Klassen sind die aus dem Main-Tab; Fundstelle in Klammern. Alle Bausteine stehen
 - Stopp/Abbruch im Run-Dock: `outline` mit `border-destructive bg-destructive/10 text-destructive hover:bg-destructive/20`.
 - Zweistufiges Entfernen (erst „scharf“, dann ausführen): Zeile `bg-destructive/10` mit Text „Press again to remove“ in `font-medium text-destructive` (`file-list.tsx`); Löschknopf scharf `bg-destructive/15 text-destructive hover:bg-destructive/25` (`delete-button.tsx` – alte App, in Muxo noch nicht).
 
+**Fehlerzeile** (`src/components/error-line.tsx`, D247): Fehler unter oder neben dem, was scheiterte, immer mit `ErrorLine` (`size="sm"`, wo der Text darum `text-sm` ist; `copy` für Meldungen, die man weitergibt). Der Text ist damit immer markierbar.
+
 **Bausteine für Chips und Pillen** (`src/components/ui/chip.tsx`, D206): `FilterChip` (eine Option aktiv), `ToggleChip` (mehrere an), `Pill` mit `tone` (`neutral`, `primary`, `success`, `warning`, `destructive`) und `variant` (`filled`, `outlined`); `pillClass()` nur, wo Pillen als Daten in einer Liste stehen. Neue Chips und Pillen immer daraus bauen, keine Klassen kopieren.
 
 **Filter-Chips / Umschalter** (`FilterChip`; Dateiliste, TMDB-Treffer, Geltungsbereich im Originalsprachen-Dialog): `inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-xs`; aktiv `border-foreground bg-foreground font-semibold text-background`, inaktiv `border-border hover:bg-muted`; `aria-pressed`; Zähler `tabular-nums opacity-70`.

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { CircleAlert, LoaderCircle, TriangleAlert } from "lucide-react";
+import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { commands, type Server } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useBackendValue } from "@/hooks/use-backend-value";
 import { usePower } from "@/hooks/use-power";
 import { cn } from "@/lib/utils";
@@ -42,12 +43,7 @@ export function PowerSettings() {
               While jobs wait or run (remux, Quick-Edit, analysis, …), the PC does not go to sleep by itself. The screen
               may still turn off.
               {state.held && <span className="mt-1 block text-foreground">Kept awake now.</span>}
-              {state.error && (
-                <span role="alert" className="mt-1 flex items-start gap-1.5 text-destructive">
-                  <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <span className="select-text">{state.error}</span>
-                </span>
-              )}
+              {state.error && <ErrorLine message={state.error} className="mt-1" />}
             </>
           }
           disabled={power.busy}
@@ -87,12 +83,7 @@ export function PowerSettings() {
                   )
                 );
               })}
-              {state.afterError && (
-                <span role="alert" className="mt-1 flex items-start gap-1.5 text-destructive">
-                  <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <span className="select-text">Last time: {state.afterError}</span>
-                </span>
-              )}
+              {state.afterError && <ErrorLine message={`Last time: ${state.afterError}`} className="mt-1" />}
             </>
           }
           disabled={power.busy}
@@ -154,12 +145,7 @@ function ServerRow({
               <span className="select-text">{note}</span>
             </span>
           )}
-          {error && (
-            <span role="alert" className="mt-1 flex items-start gap-1.5 text-destructive">
-              <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="select-text">{error}</span>
-            </span>
-          )}
+          {error && <ErrorLine message={error} className="mt-1" />}
         </>
       }
       disabled={busy}
@@ -176,15 +162,6 @@ function ServerRow({
         onChange={(next) => onChange(next === KEEP_SERVER_ON ? null : Number(next))}
       />
     </SettingRow>
-  );
-}
-
-function ErrorLine({ message }: { message: string }) {
-  return (
-    <p role="alert" className="flex items-center gap-1.5 text-sm text-destructive">
-      <CircleAlert className="h-4 w-4 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1 select-text">{message}</span>
-    </p>
   );
 }
 

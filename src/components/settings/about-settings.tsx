@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import { APP_VERSION, commands, type AppUpdate_Serialize as AppUpdate } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import tmdbLogo from "@/assets/tmdb-logo.svg";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
@@ -139,11 +140,7 @@ function UpdatesSection() {
           Check now
         </Button>
       </SettingRow>
-      {refusal !== null && (
-        <p role="alert" className="pb-3 text-xs text-destructive select-text">
-          {refusal}
-        </p>
-      )}
+      {refusal !== null && <ErrorLine message={refusal} className="pb-3" />}
     </SettingsSection>
   );
 }

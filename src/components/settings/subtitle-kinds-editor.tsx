@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { CircleAlert } from "lucide-react";
 import type { Keywords, SubtitleKind } from "@/bindings";
+import { ErrorLine } from "@/components/error-line";
 import { useTitleCheck } from "@/hooks/use-title-check";
 import { SUBTITLE_KINDS, samePart } from "@/lib/rule-draft";
 import { ChipList } from "./chip-list";
@@ -160,12 +160,7 @@ function TitleTry({ keywords }: { keywords: Keywords }) {
             </>
           )}
         </p>
-        {check.error && (
-          <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-            <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {check.error}
-          </p>
-        )}
+        {check.error && <ErrorLine message={check.error} />}
       </SettingRow>
     </SettingsSection>
   );

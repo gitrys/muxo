@@ -1,5 +1,6 @@
 import { useId } from "react";
-import { ChevronRight, CircleAlert, FileText, FolderOpen, LoaderCircle, Plus, X } from "lucide-react";
+import { ChevronRight, FileText, FolderOpen, LoaderCircle, Plus, X } from "lucide-react";
+import { ErrorLine } from "@/components/error-line";
 import { fileName } from "@/components/season-subtitles-dialog";
 import { SettingRow, SettingsSection } from "@/components/settings/settings-form";
 import { SELECT } from "@/components/sync-dialog";
@@ -55,12 +56,7 @@ function SpeechFrom({ title, speech, disabled }: { title: string; speech: Speech
             Subtitles on this file's time that show where someone speaks in the waveforms.
           </span>
         )}
-        {speech.openError !== null && (
-          <span role="alert" className="flex items-start gap-1.5 pl-5.5 text-xs text-destructive">
-            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="select-text">{speech.openError}</span>
-          </span>
-        )}
+        {speech.openError !== null && <ErrorLine message={speech.openError} className="pl-5.5" />}
       </div>
       <div id={bodyId} hidden={!speech.open} className="flex flex-col gap-1.5 pl-5.5">
         {speech.options.length === 0 && speech.files.length === 0 && (
@@ -183,15 +179,9 @@ export function FileSlot({
               Reading the tracks…
             </span>
           ) : error !== null ? (
-            <span role="alert" className="flex max-w-md items-start gap-1.5 text-xs text-destructive">
-              <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="select-text">{error}</span>
-            </span>
+            <ErrorLine message={error} className="max-w-md" />
           ) : readTracks && options.length === 0 ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-              <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              This file has no audio track.
-            </span>
+            <ErrorLine message="This file has no audio track." />
           ) : (
             <span className="flex flex-col gap-1">
               <select

@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ChevronRight, CircleAlert } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { ErrorLine } from "@/components/error-line";
 import { Button } from "@/components/ui/button";
 import { LINKED_FRAME } from "@/lib/linked";
 import { digitsOf } from "@/lib/rule-draft";
@@ -421,15 +422,13 @@ export function SaveLine({
   return (
     <div className="flex flex-col gap-2">
       {error !== null && (
-        <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
-          <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="flex-1">Not saved: {error}</span>
+        <ErrorLine message={`Not saved: ${error}`} className="items-center">
           {changed && (
             <Button size="sm" variant="ghost" className="shrink-0" disabled={busy} onClick={onDiscard}>
               Undo these changes
             </Button>
           )}
-        </p>
+        </ErrorLine>
       )}
       <span role="status" className="text-xs text-muted-foreground">
         {busy ? "Saving…" : changed ? (error !== null ? "Not saved" : "Saving soon…") : "Saved"}
