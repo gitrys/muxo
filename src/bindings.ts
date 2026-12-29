@@ -788,8 +788,8 @@ export const commands = {
 	 */
 	backUpDatabase: (path: string, password: string | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("back_up_database", { path, password }, options)),
 	/**
-	 *  Checks the backup at `path` and puts it in place at the next start (D192); refused while jobs
-	 *  wait or run, since the restore empties the job list.
+	 *  Checks the backup at `path` and puts it in place at the next start (D192), also when the database
+	 *  did not open (D231); refused while jobs wait or run, since the restore empties the job list.
 	 */
 	restoreDatabase: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_database", { path }, options)),
 	/**  Whether a restore waits for the next start (D192). */
@@ -824,7 +824,10 @@ export const commands = {
 	workView: (options?: InvokeOptions) => typedError<WorkView_Serialize, AppError>(__TAURI_INVOKE("work_view", undefined, options)),
 	/**  Cancels a queued job, or asks a running one to stop. */
 	cancelJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_job", { id }, options)),
-	/**  Queues a failed, cancelled or interrupted job again. */
+	/**
+	 *  Queues a failed, cancelled or interrupted job again; refused for what a new job of its kind would
+	 *  be refused for (D230).
+	 */
 	retryJob: (id: number, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("retry_job", { id }, options)),
 	/**
 	 *  Queues the download and installation of a tool package (Windows only, D15). Returns the job id;
@@ -3977,6 +3980,8 @@ export type RestoreNotice_Deserialize = {
 	gaps: RestoreGap[],
 	/**  The backup holds keys and logins; the window asks for their password (D201). */
 	keysWaiting: boolean,
+	/**  The database before it could not be read, so the file list is the backup's (D231). */
+	listRestored: boolean,
 };
 
 /**  What the window shows after a restore. */
@@ -3986,6 +3991,8 @@ export type RestoreNotice_Serialize = {
 	gaps: RestoreGap[],
 	/**  The backup holds keys and logins; the window asks for their password (D201). */
 	keysWaiting: boolean,
+	/**  The database before it could not be read, so the file list is the backup's (D231). */
+	listRestored: boolean,
 };
 
 /**  How the cues move. */

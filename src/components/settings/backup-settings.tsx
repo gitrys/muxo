@@ -189,7 +189,7 @@ export function BackupSettings() {
       <SettingsSection title="Restore">
         <SettingRow
           name="Restore from a backup"
-          hint="Takes everything from the backup when Muxo starts the next time. The file list stays as it is, the job list is emptied, and the database before is kept as muxo.db.bak in the data folder. Afterwards Muxo asks for the password of included keys and shows what to set up again on this PC. Restore only backups you made yourself: a backup brings the tool folders Muxo starts programs from."
+          hint="Takes everything from the backup when Muxo starts the next time. The file list stays as it is unless it can no longer be read, the job list is emptied, and the database before is kept in the data folder. Afterwards Muxo asks for the password of included keys and shows what to set up again on this PC. Restore only backups you made yourself: a backup brings the tool folders Muxo starts programs from."
           stacked
         >
           {pending.value === true ? (

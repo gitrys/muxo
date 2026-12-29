@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction};
 
 use crate::AppError;
 use crate::{
@@ -58,6 +58,22 @@ impl std::fmt::Debug for Db {
     }
 }
 
+/// Why a database file did not open.
+pub(crate) struct OpenFailure {
+    pub(crate) error: AppError,
+    /// The file itself is the reason: damaged, or written by a newer Muxo. Not so when it is only
+    /// locked or cannot be reached: then it may open the next time (D231).
+    pub(crate) unusable: bool,
+}
+
+/// Whether SQLite says that the file is damaged or no database at all.
+pub(crate) fn is_damage(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+    )
+}
+
 impl Db {
     /// Opens `<dir>/muxo.db`, creating the folder and the file if needed, and migrates every
     /// table to the version this app knows.
@@ -74,11 +90,17 @@ impl Db {
     /// Opens the database file and migrates every table. Fails without changing anything if a
     /// table is newer than this app knows (the file was written by a newer Muxo).
     pub fn open(path: &Path) -> Result<Db, AppError> {
-        let fail = |e: rusqlite::Error| {
-            AppError::Database(format!(
+        Db::try_open(path).map_err(|failure| failure.error)
+    }
+
+    /// [`Db::open`], telling a file that cannot be used from one that only could not be opened.
+    pub(crate) fn try_open(path: &Path) -> Result<Db, OpenFailure> {
+        let fail = |e: rusqlite::Error| OpenFailure {
+            unusable: is_damage(&e),
+            error: AppError::Database(format!(
                 "The database {} could not be opened: {e}.",
                 path.display()
-            ))
+            )),
         };
         let mut connection = Connection::open(path).map_err(fail)?;
         connection.busy_timeout(BUSY_TIMEOUT).map_err(fail)?;
@@ -86,19 +108,25 @@ impl Db {
             .pragma_update(None, "foreign_keys", true)
             .map_err(fail)?;
         migrate(&mut connection, TABLES).map_err(|e| match e {
-            MigrationError::Sql(e) => AppError::Database(format!(
-                "The database {} could not be updated: {e}.",
-                path.display()
-            )),
+            MigrationError::Sql(e) => OpenFailure {
+                unusable: is_damage(&e),
+                error: AppError::Database(format!(
+                    "The database {} could not be updated: {e}.",
+                    path.display()
+                )),
+            },
             MigrationError::Newer {
                 table,
                 found,
                 known,
-            } => AppError::Database(format!(
-                "The database {} was written by a newer Muxo (table {table}: version {found}, \
-                 this Muxo knows {known}). Update Muxo or set MUXO_DATA_DIR to another folder.",
-                path.display()
-            )),
+            } => OpenFailure {
+                unusable: true,
+                error: AppError::Database(format!(
+                    "The database {} was written by a newer Muxo (table {table}: version {found}, \
+                     this Muxo knows {known}). Update Muxo or set MUXO_DATA_DIR to another folder.",
+                    path.display()
+                )),
+            },
         })?;
         Ok(Db {
             path: path.to_path_buf(),

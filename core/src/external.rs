@@ -587,17 +587,8 @@ pub fn remove_folder(root: &Path, video: &Path) {
 /// tried again on the next start. Call it only with the whole list as loaded, never with one that
 /// could not be read: then every folder would look like an orphan.
 pub fn remove_orphans(root: &Path, listed: &[PathBuf]) -> usize {
-    let keep: std::collections::HashSet<PathBuf> =
-        listed.iter().map(|video| folder_for(root, video)).collect();
-    let Ok(entries) = fs::read_dir(root) else {
-        return 0;
-    };
     let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) || keep.contains(&path) {
-            continue;
-        }
+    for path in orphans(root, listed) {
         match fs::remove_dir_all(&path) {
             Ok(()) => removed += 1,
             Err(e) => log::warn!(
@@ -607,6 +598,46 @@ pub fn remove_orphans(root: &Path, listed: &[PathBuf]) -> usize {
         }
     }
     removed
+}
+
+/// As [`remove_orphans`], but moves the folders into `aside`: after a restore that lost the file list
+/// they may hold the user's work on files it named (D231). A folder there of the same name stays, and
+/// the new one gets a number. Returns how many were moved; one that fails stays where it is.
+pub fn set_aside_orphans(root: &Path, listed: &[PathBuf], aside: &Path) -> usize {
+    let mut moved = 0;
+    for path in orphans(root, listed) {
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let free = std::iter::once(aside.join(&name))
+            .chain((2..).map(|n| aside.join(format!("{name} ({n})"))))
+            .find(|target| !target.exists());
+        let Some(target) = free else { continue };
+        match fs::create_dir_all(aside).and_then(|()| fs::rename(&path, &target)) {
+            Ok(()) => moved += 1,
+            Err(e) => log::warn!(
+                "The copies in {} could not be moved to {}: {e}",
+                path.display(),
+                target.display()
+            ),
+        }
+    }
+    moved
+}
+
+/// The folders right in `root` that belong to none of `listed`.
+fn orphans(root: &Path, listed: &[PathBuf]) -> Vec<PathBuf> {
+    let keep: std::collections::HashSet<PathBuf> =
+        listed.iter().map(|video| folder_for(root, video)).collect();
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| !keep.contains(path))
+        .collect()
 }
 
 fn remove_if_empty(folder: &Path) {

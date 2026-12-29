@@ -604,10 +604,18 @@ impl Database {
         match (&self.db, &self.dir) {
             (Some(db), Some(dir)) => Ok((Arc::clone(db), dir.clone())),
             _ => Err(AppError::InvalidState(
-                "There is no database to back up or restore: the data folder is not available."
-                    .to_owned(),
+                "There is no database to back up: it could not be opened.".to_owned(),
             )),
         }
+    }
+
+    /// The data folder, which a restore needs; the database in it may be damaged (D231).
+    fn folder(&self) -> Result<PathBuf, AppError> {
+        self.dir.clone().ok_or_else(|| {
+            AppError::InvalidState(
+                "Nothing can be restored: the data folder is not available.".to_owned(),
+            )
+        })
     }
 
     fn failed(&self) -> std::sync::MutexGuard<'_, Option<String>> {
@@ -780,8 +788,8 @@ pub(crate) async fn back_up_database(
     .await
 }
 
-/// Checks the backup at `path` and puts it in place at the next start (D192); refused while jobs
-/// wait or run, since the restore empties the job list.
+/// Checks the backup at `path` and puts it in place at the next start (D192), also when the database
+/// did not open (D231); refused while jobs wait or run, since the restore empties the job list.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn restore_database(
@@ -789,7 +797,7 @@ pub(crate) async fn restore_database(
     jobs: State<'_, Jobs>,
     path: String,
 ) -> Result<(), AppError> {
-    let (_, dir) = database.open()?;
+    let dir = database.folder()?;
     if let Ok(manager) = jobs.manager() {
         let busy = manager
             .snapshot()?
@@ -819,7 +827,7 @@ pub(crate) fn restore_pending(database: State<'_, Database>) -> Result<bool, App
 #[tauri::command]
 #[specta::specta]
 pub(crate) fn cancel_restore(database: State<'_, Database>) -> Result<(), AppError> {
-    let (_, dir) = database.open()?;
+    let dir = database.folder()?;
     backup::cancel_restore(&dir)
 }
 
@@ -844,6 +852,7 @@ pub(crate) async fn restore_notice(
             failed: Some(failed),
             gaps: Vec::new(),
             keys_waiting: false,
+            list_restored: false,
         }));
     };
     notice_of(&app, db, failed).await.map(Some)
@@ -861,14 +870,16 @@ async fn notice_of(
     run_blocking("Checking the restored settings", move || {
         let gaps = holders.gaps(&tool_folders);
         let keys_waiting = backup::keys_waiting(&db)?;
+        let list_restored = backup::list_restored(&db)?;
         // Nothing left to set up: told once, then done.
-        if gaps.is_empty() && failed.is_none() && !keys_waiting {
+        if gaps.is_empty() && failed.is_none() && !keys_waiting && !list_restored {
             backup::dismiss_notice(&db)?;
         }
         Ok(RestoreNotice {
             failed,
             gaps,
             keys_waiting,
+            list_restored,
         })
     })
     .await

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { CircleAlert, CircleDashed, KeyRound, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleDashed, KeyRound, LoaderCircle, TriangleAlert } from "lucide-react";
 import type { RestoreGap, RestoreNotice, ToolPackage } from "@/bindings";
 import type { SettingsPage } from "@/components/settings/settings-view";
 import { FIELD } from "@/components/settings/settings-form";
@@ -117,8 +117,19 @@ export function RestoreNoticeDialog({
               ? "Muxo started with the database it had before. The backup is kept as muxo.db.restore-failed in the data folder."
               : notice.keysWaiting
                 ? "The settings come from the backup. It also holds keys and logins: enter its password to take them over. Close skips them."
-                : "The settings come from the backup. Set these up again on this PC:"}
+                : notice.gaps.length > 0
+                  ? "The settings come from the backup. Set these up again on this PC:"
+                  : "The settings come from the backup."}
           </DialogDescription>
+          {failed === null && notice.listRestored && (
+            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+              <span className="min-w-0 flex-1 select-text">
+                The database before could not be read, so the file list comes from the backup too. In the data folder it is
+                kept as muxo.db.damaged; copies of added subtitles the list does not name are in subtitles-before-restore.
+              </span>
+            </p>
+          )}
         </div>
         {failed === null && notice.keysWaiting && (
           <form onSubmit={(event) => void importKeys(event)} className="flex flex-col gap-1.5">

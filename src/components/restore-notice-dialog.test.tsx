@@ -14,6 +14,7 @@ const notice: RestoreNotice = {
     { kind: "toolFolder", package: "ffmpeg", folder: "D:\\ffmpeg\\bin" },
   ],
   keysWaiting: false,
+  listRestored: false,
 };
 
 const noImport = () => Promise.resolve(null);
@@ -51,7 +52,11 @@ describe("RestoreNoticeDialog", () => {
   it("says why a restore failed", () => {
     render(
       <RestoreNoticeDialog
-        notice={{ failed: "The database could not be opened: file is not a database.", gaps: [], keysWaiting: false }}
+        notice={{
+          ...notice,
+          failed: "The database could not be opened: file is not a database.",
+          gaps: [],
+        }}
         onOpen={vi.fn()}
         onClose={vi.fn()}
         onImport={noImport}
@@ -59,6 +64,21 @@ describe("RestoreNoticeDialog", () => {
     );
     expect(screen.getByRole("dialog", { name: "The restore failed" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("file is not a database");
+  });
+
+  it("says when the file list came from the backup, also with nothing to set up", () => {
+    const { rerender } = render(
+      <RestoreNoticeDialog
+        notice={{ ...notice, gaps: [], listRestored: true }}
+        onOpen={vi.fn()}
+        onClose={vi.fn()}
+        onImport={noImport}
+      />,
+    );
+    expect(screen.getByText(/the file list comes from the backup too/)).toBeTruthy();
+    expect(screen.queryByText(/Set these up again/)).toBeNull();
+    rerender(<RestoreNoticeDialog notice={notice} onOpen={vi.fn()} onClose={vi.fn()} onImport={noImport} />);
+    expect(screen.queryByText(/the file list comes from the backup too/)).toBeNull();
   });
 
   it("asks for the password of included keys and shows why an import failed", async () => {

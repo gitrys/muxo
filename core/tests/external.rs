@@ -519,6 +519,30 @@ fn folders_of_copies_no_listed_file_uses_go_on_start() {
     assert_eq!(external::remove_orphans(&root.join("missing"), &[]), 0);
 }
 
+/// D231: after a restore that lost the file list, the copies are moved instead of deleted.
+#[test]
+fn copies_of_a_lost_file_list_are_set_aside() {
+    let setup = setup("external-set-aside");
+    let root = setup.store.root().to_path_buf();
+    let aside = root.with_file_name("aside");
+    let listed = external::folder_for(&root, &setup.film);
+    let orphan = external::folder_for(&root, &setup.film.with_file_name("Gone (2001).mkv"));
+    let name = orphan.file_name().unwrap().to_string_lossy().into_owned();
+    for text in ["first", "second"] {
+        for folder in [&listed, &orphan] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("Film.de.srt"), text).unwrap();
+        }
+        let videos = std::slice::from_ref(&setup.film);
+        assert_eq!(external::set_aside_orphans(&root, videos, &aside), 1);
+        assert!(!orphan.exists());
+        assert!(listed.join("Film.de.srt").is_file());
+    }
+    let text = |folder: String| fs::read_to_string(aside.join(folder).join("Film.de.srt")).unwrap();
+    assert_eq!(text(name.clone()), "first", "the earlier one stays");
+    assert_eq!(text(format!("{name} (2)")), "second");
+}
+
 /// The added subtitle `id` of the film, as stored with the file list.
 /// A sync preselects audio in the subtitle's language, else the first kept track (D120). The
 /// film has German 5.1 (1), English 5.1 (2) and German 2.0 (3); the subtitles are German (1000),

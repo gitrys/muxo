@@ -4,7 +4,8 @@
 //! The keys and logins stay in the system keyring and are not in the copy (D29, D51). A restore
 //! keeps the current file list (`library_files`, `loose_subtitles`): it is work in progress, not a
 //! setting, and the copies of added subtitles in the data folder belong to it (D96). The job list
-//! is emptied; old jobs would name files of another time or PC.
+//! is emptied; old jobs would name files of another time or PC. When the current database is damaged
+//! or of a newer Muxo, the file list comes from the backup too (D231).
 //!
 //! With keys (D201) the copy also holds the keys and logins, encrypted with a password the user
 //! chooses: a table `backup_secrets` only in the copy, one row. Argon2id makes the key from the
@@ -23,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::db::{Db, FILE_NAME};
+use crate::db::{self, Db, FILE_NAME, OpenFailure};
 use crate::secrets::KeyringEntry;
 use crate::tools::{self, ToolFolders, ToolPackage};
 
@@ -31,10 +32,17 @@ use crate::tools::{self, ToolFolders, ToolPackage};
 const PENDING: &str = "muxo.db.restore";
 /// The database as it was before the last restore.
 const BEFORE: &str = "muxo.db.bak";
+/// The database a restore replaced because it could not be read; [`BEFORE`] stays as it is.
+const DAMAGED: &str = "muxo.db.damaged";
+/// What SQLite keeps beside a database while it writes; a leftover belongs to its own database.
+const JOURNAL: &str = "-journal";
 /// A restore that failed at the start, kept so it is not tried again on every start.
 const FAILED: &str = "muxo.db.restore-failed";
 /// Set in the restored database; the window shows what to set up again until it is dismissed.
 const NOTICE_KEY: &str = "restore_notice";
+/// Its values: whether the file list is the one of before or came from the backup (D231).
+const NOTICE_LIST_KEPT: &str = "true";
+const NOTICE_LIST_RESTORED: &str = "list-restored";
 /// The tables of the file list, kept from the current database.
 const FILE_LIST: [&str; 2] = ["library_files", "loose_subtitles"];
 
@@ -297,16 +305,27 @@ pub fn cancel_restore(data_dir: &Path) -> Result<(), AppError> {
     remove_if_there(&data_dir.join(PENDING))
 }
 
-/// At the start, before the database is opened: puts a waiting restore in place. The database
-/// before it stays as `muxo.db.bak`. Returns whether a restore was applied. A restore that fails
-/// leaves the database as it was and is kept as `muxo.db.restore-failed`, not tried again.
-pub fn apply_pending_restore(data_dir: &Path) -> Result<bool, AppError> {
+/// Where the file list came from in a restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoredList {
+    /// The list of the database before it, as D192 decided.
+    Kept,
+    /// The backup's: the database before it could not be read (D231). The copies of added subtitles
+    /// may then belong to files only the lost list named.
+    FromBackup,
+}
+
+/// At the start, before the database is opened: puts a waiting restore in place; `None` when none
+/// waits. The database before it stays as `muxo.db.bak`, one that cannot be read as
+/// `muxo.db.damaged`. A restore that fails leaves the database as it was and is kept as
+/// `muxo.db.restore-failed`, not tried again.
+pub fn apply_pending_restore(data_dir: &Path) -> Result<Option<RestoredList>, AppError> {
     let pending = data_dir.join(PENDING);
     if !pending.is_file() {
-        return Ok(false);
+        return Ok(None);
     }
     match apply(data_dir, &pending) {
-        Ok(()) => Ok(true),
+        Ok(list) => Ok(Some(list)),
         Err(e) => {
             let _ = fs::rename(&pending, data_dir.join(FAILED));
             Err(e)
@@ -314,78 +333,160 @@ pub fn apply_pending_restore(data_dir: &Path) -> Result<bool, AppError> {
     }
 }
 
-fn apply(data_dir: &Path, pending: &Path) -> Result<(), AppError> {
+fn not_prepared(e: &rusqlite::Error) -> AppError {
+    AppError::Database(format!(
+        "The backup could not be prepared for this PC: {e}."
+    ))
+}
+
+fn apply(data_dir: &Path, pending: &Path) -> Result<RestoredList, AppError> {
     let current = data_dir.join(FILE_NAME);
     // Both opened once, which brings their tables to the same version, so the rows of the file
     // list fit; it also rolls back what a crash left half written in the current one.
     drop(Db::open(pending)?);
     let has_current = current.is_file();
+    let mut readable = has_current;
     if has_current {
-        drop(Db::open(&current)?);
-    }
-    let fail = |e: rusqlite::Error| {
-        AppError::Database(format!(
-            "The backup could not be prepared for this PC: {e}."
-        ))
-    };
-    let mut restored = Connection::open(pending).map_err(fail)?;
-    if has_current {
-        let current_text = current.to_str().ok_or_else(|| {
-            AppError::Io(format!(
-                "The data folder {} has characters SQLite cannot open.",
-                data_dir.display()
-            ))
-        })?;
-        restored
-            .execute("ATTACH DATABASE ?1 AS current", [current_text])
-            .map_err(fail)?;
-    }
-    let transaction = restored.transaction().map_err(fail)?;
-    if has_current {
-        for table in FILE_LIST {
-            transaction
-                .execute_batch(&format!(
-                    "DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM current.{table};"
-                ))
-                .map_err(fail)?;
+        match Db::try_open(&current) {
+            Ok(db) => drop(db),
+            Err(OpenFailure {
+                error,
+                unusable: true,
+            }) => {
+                log::warn!("The restore replaces a database that cannot be read: {error}");
+                readable = false;
+            }
+            // Locked or out of reach: it may be fine, so nothing takes its place.
+            Err(failure) => return Err(failure.error),
         }
     }
-    transaction.execute("DELETE FROM jobs", []).map_err(fail)?;
-    transaction
-        .execute(
-            "INSERT INTO settings (key, value) VALUES (?1, 'true')
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [NOTICE_KEY],
-        )
-        .map_err(fail)?;
-    transaction.commit().map_err(fail)?;
-    if has_current {
-        restored
-            .execute("DETACH DATABASE current", [])
-            .map_err(fail)?;
+    if readable {
+        match fill(pending, Some(&current), NOTICE_LIST_KEPT) {
+            Ok(()) => {}
+            // It opens, but its file list is damaged; the backup's being damaged ends the restore.
+            Err(FillError::Sql(e)) if db::is_damage(&e) && list_damaged(&current) => {
+                log::warn!("The file list cannot be taken over, the backup's stays: {e}");
+                readable = false;
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
-    restored.close().map_err(|(_, e)| fail(e))?;
+    let list_lost = has_current && !readable;
+    if list_lost {
+        fill(pending, None, NOTICE_LIST_RESTORED)?;
+    } else if !has_current {
+        fill(pending, None, NOTICE_LIST_KEPT)?;
+    }
 
+    let before = data_dir.join(if list_lost { DAMAGED } else { BEFORE });
     if has_current {
-        let before = data_dir.join(BEFORE);
-        remove_if_there(&before)?;
-        fs::rename(&current, &before).map_err(|e| {
-            AppError::Io(format!(
-                "The database could not be kept as {}: {e}.",
-                before.display()
-            ))
-        })?;
+        set_aside(&current, &before)?;
     }
     fs::rename(pending, &current).map_err(|e| {
         // Back as it was, so Muxo starts with the database it had.
         if has_current {
-            let _ = fs::rename(data_dir.join(BEFORE), &current);
+            let _ = fs::rename(sibling(&before, JOURNAL), sibling(&current, JOURNAL));
+            let _ = fs::rename(&before, &current);
         }
         AppError::Io(format!(
             "The restored database could not be put in place as {}: {e}.",
             current.display()
         ))
+    })?;
+    Ok(if list_lost {
+        RestoredList::FromBackup
+    } else {
+        RestoredList::Kept
     })
+}
+
+/// Whether the file list in `path` cannot be read to its end because the file is damaged.
+fn list_damaged(path: &Path) -> bool {
+    let read_all = || -> Result<(), rusqlite::Error> {
+        let connection = Connection::open(path)?;
+        for table in FILE_LIST {
+            let mut statement = connection.prepare(&format!("SELECT * FROM {table}"))?;
+            let mut rows = statement.query([])?;
+            while rows.next()?.is_some() {}
+        }
+        Ok(())
+    };
+    read_all().is_err_and(|e| db::is_damage(&e))
+}
+
+/// Moves the database `current` to `before`, replacing an older one there, with what SQLite left
+/// beside it: a leftover journal would be applied to the restored database.
+fn set_aside(current: &Path, before: &Path) -> Result<(), AppError> {
+    remove_if_there(before)?;
+    remove_if_there(&sibling(before, JOURNAL))?;
+    let kept = |e: std::io::Error| {
+        AppError::Io(format!(
+            "The database could not be kept as {}: {e}.",
+            before.display()
+        ))
+    };
+    let journal = sibling(current, JOURNAL);
+    if journal.is_file() {
+        fs::rename(&journal, sibling(before, JOURNAL)).map_err(kept)?;
+    }
+    fs::rename(current, before).map_err(|e| {
+        let _ = fs::rename(sibling(before, JOURNAL), &journal);
+        kept(e)
+    })
+}
+
+enum FillError {
+    Sql(rusqlite::Error),
+    Path(AppError),
+}
+
+impl From<rusqlite::Error> for FillError {
+    fn from(e: rusqlite::Error) -> Self {
+        FillError::Sql(e)
+    }
+}
+
+impl From<FillError> for AppError {
+    fn from(e: FillError) -> Self {
+        match e {
+            FillError::Sql(e) => not_prepared(&e),
+            FillError::Path(e) => e,
+        }
+    }
+}
+
+/// Prepares the waiting restore: the file list of `current` (else the backup's own stays), no jobs,
+/// and the notice for the window. All or nothing.
+fn fill(pending: &Path, current: Option<&Path>, notice: &str) -> Result<(), FillError> {
+    let mut restored = Connection::open(pending)?;
+    if let Some(current) = current {
+        let current_text = current.to_str().ok_or_else(|| {
+            FillError::Path(AppError::Io(format!(
+                "SQLite cannot open {}: the path has characters it cannot take.",
+                current.display()
+            )))
+        })?;
+        restored.execute("ATTACH DATABASE ?1 AS current", [current_text])?;
+    }
+    let transaction = restored.transaction()?;
+    if current.is_some() {
+        for table in FILE_LIST {
+            transaction.execute_batch(&format!(
+                "DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM current.{table};"
+            ))?;
+        }
+    }
+    transaction.execute("DELETE FROM jobs", [])?;
+    transaction.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [NOTICE_KEY, notice],
+    )?;
+    transaction.commit()?;
+    if current.is_some() {
+        restored.execute("DETACH DATABASE current", [])?;
+    }
+    restored.close().map_err(|(_, e)| FillError::Sql(e))
 }
 
 /// Refuses a file that is not a database of Muxo, before anything is copied.
@@ -431,6 +532,20 @@ pub fn notice_due(db: &Db) -> Result<bool, AppError> {
     })
 }
 
+/// Whether the file list came from the backup, as the one before it could not be read (D231); until
+/// the notice is dismissed.
+pub fn list_restored(db: &Db) -> Result<bool, AppError> {
+    db.read(|c| {
+        c.query_row(
+            "SELECT value = ?2 FROM settings WHERE key = ?1",
+            [NOTICE_KEY, NOTICE_LIST_RESTORED],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(|found| found.unwrap_or(false))
+    })
+}
+
 /// The notice after a restore was seen; it does not come again.
 /// Keys not taken by then are dropped, as skipped.
 pub fn dismiss_notice(db: &Db) -> Result<(), AppError> {
@@ -472,6 +587,8 @@ pub struct RestoreNotice {
     pub gaps: Vec<RestoreGap>,
     /// The backup holds keys and logins; the window asks for their password (D201).
     pub keys_waiting: bool,
+    /// The database before it could not be read, so the file list is the backup's (D231).
+    pub list_restored: bool,
 }
 
 /// The folders chosen for tools that this PC does not have.

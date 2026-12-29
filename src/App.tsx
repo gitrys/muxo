@@ -175,7 +175,7 @@ export default function App() {
     unwrap(() => commands.restoreNotice(), "What the restore left to set up could not be read")
       .then((notice) => {
         if (notice === null) return;
-        if (notice.failed === null && notice.gaps.length === 0 && !notice.keysWaiting) {
+        if (notice.failed === null && notice.gaps.length === 0 && !notice.keysWaiting && !notice.listRestored) {
           showToast("Database restored from the backup; nothing is left to set up.");
           return;
         }
@@ -736,7 +736,27 @@ export default function App() {
 
       {drop.error && <AppBanner key={drop.error} tone="destructive" text={drop.error} />}
 
-      {jobs.error && <AppBanner key={jobs.error} tone="destructive" title="Jobs are unavailable" text={jobs.error} />}
+      {/* Without a database a backup can still be restored (D231). */}
+      {jobs.error && (
+        <AppBanner
+          key={jobs.error}
+          tone="destructive"
+          title="Jobs are unavailable"
+          text={jobs.error}
+          action={
+            !(tab === "settings" && settingsPage === "backup") && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="-my-1 shrink-0"
+                onClick={() => jump({ tab: "settings", page: "backup", anchor: PAGE_HEAD })}
+              >
+                Restore a backup
+              </Button>
+            )
+          }
+        />
+      )}
 
       {/* What concerns the file list shows with it, in Main only; the output folder's error also on
           Audio sync, which can choose that folder too. */}
@@ -1154,7 +1174,7 @@ export default function App() {
           onImport={async (password) => {
             try {
               const next = await unwrap(() => commands.importBackupKeys(password), "The keys could not be imported");
-              if (next.gaps.length === 0 && !next.keysWaiting) {
+              if (next.gaps.length === 0 && !next.keysWaiting && !next.listRestored) {
                 setRestoreNotice(null);
                 showToast("Keys and logins imported; nothing is left to set up.");
               } else {

@@ -3287,6 +3287,7 @@ Anhören in der App: e2e-Eintrag.
 - **Was aus der Sicherung kommt und was nicht:** Alles kommt aus der Sicherung (Einstellungen, Regeln, Server, Favoriten, Originalsprachen der Serien, Caches) bis auf zwei Ausnahmen. Erstens bleibt die Dateiliste (`library_files`, `loose_subtitles`) die aktuelle, denn sie ist Arbeitsstand. Mit der Liste aus der Sicherung würde Muxo beim Start die Untertitel-Kopien der übrigen Dateien als verwaist löschen (D96), auch bearbeitete. Entscheidung des Nutzers. Zweitens wird die Job-Liste geleert, weil alte Jobs Dateien eines anderen Stands oder PCs nennen. Auch das hat der Nutzer entschieden.
 - **Was neu einzurichten ist:** Nach dem Start mit der wiederhergestellten Datenbank zeigt Muxo den Dialog „Database restored“. Er listet nur, was auf diesem PC fehlt, jeweils mit einem Link auf die passende Einstellung: TMDB-Key, SubDL-Key, OpenSubtitles-Key und -Login, Server mit eingerichtetem SSH-Login ohne Schlüssel im Schlüsselbund („Reset the login and set it up again“) sowie gewählte Tool-Ordner, die es hier nicht gibt (Wunsch des Nutzers). Ein Link blendet den Dialog nur aus, sodass der nächste Start wieder listet, was dann noch fehlt. „Close“ beendet ihn endgültig (Einstellung `restore_notice`). Fehlt nichts, erscheint statt des Dialogs ein Toast „Database restored from the backup; nothing is left to set up.“. Das weicht vom vorgelegten Plan ab, der in diesem Fall nichts zeigen wollte, damit der Nutzer eine Bestätigung bekommt.
 - **Tests:** `core/tests/backup.rs` deckt ab: Sichern (auch Überschreiben), Wiederherstellen mit der Ausgabeordner-Einstellung aus der Sicherung, aktueller Dateiliste, leerer Job-Liste und dem Hinweis, Abbrechen, die Ablehnung von Text, fremder SQLite-Datei, neuerer Version und fehlender Datei (ohne Reste), einen Fehlschlag beim Start sowie fehlende Tool-Ordner. Komponententests decken die Rückfrage, das Abbrechen und die Meldungen der Seite (`backup-settings.test.tsx`) ab, außerdem Liste, Links, Close/Esc und den Fehlschlag im Dialog (`restore-notice-dialog.test.tsx`).
+- **Nachtrag 2026-12-29:** Lässt sich die bisherige Datenbank nicht mehr lesen, kommt auch die Dateiliste aus der Sicherung (D231).
 
 ## D193 – Aktivitätszentrum in der Leiste unten (Wunsch des Nutzers, Entwurf E)
 
@@ -3774,3 +3775,15 @@ Fund der Tiefenanalyse vom 2026-12-29: Ein wiederholter Job behält seine Nummer
 - **Ablehnen** (`core/src/retry.rs`): „Retry“ prüft dasselbe wie der Auftrag, der den Job anlegt: Remux, Quick-Edit und Audio-Merge schließen sich aus; Sync, HI-Entfernung und „Add as track without HI“ gehen nicht während eines solchen Jobs; je Untertitel läuft nur ein Sync oder eine Verarbeitung, je Tool eine Installation. Wartet oder läuft genau derselbe Job schon, wird ebenfalls abgelehnt.
 - **Unverändert:** Ein wiederholter Remux wartet auf einen laufenden Sync, wie ein neuer. Exportieren und Analysieren warten, statt abgelehnt zu werden.
 - **Tests:** `core/tests/jobs.rs` (`a_retried_job_waits_for_a_younger_one_of_its_file`, `a_retry_is_refused_like_a_new_job`).
+
+## D231 – Sicherung auch bei beschädigter Datenbank einspielen
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Eine Sicherung ließ sich nur einspielen, wenn sich die aktuelle Datenbank öffnen ließ, also gerade dann nicht, wenn man sie braucht.
+
+- **Einspielen ohne Datenbank:** „Restore from backup…“ braucht nur den Datenordner. Das Banner „Jobs are unavailable“ hat dafür den Knopf „Restore a backup“.
+- **Nicht lesbar** heißt: SQLite meldet die Datei oder ihre Dateiliste als beschädigt, oder sie stammt von einer neueren Muxo-Version (`Db::try_open`). Dann kommt auch die Dateiliste aus der Sicherung (sonst bleibt sie, D192). Eine nur gesperrte oder nicht erreichbare Datenbank zählt nicht dazu; dann scheitert das Einspielen wie bisher und ändert nichts.
+- **Nichts geht verloren:** Die alte Datenbank bleibt als `muxo.db.damaged` im Datenordner, samt übrig gebliebenem Journal. `muxo.db.bak` bleibt, wie es war. Kopien hinzugefügter Untertitel, die in der Liste aus der Sicherung fehlen, löscht dieser Start nicht als verwaist (D96), sondern verschiebt sie nach `subtitles-before-restore`.
+- **Hinweis:** Der Dialog „Database restored“ nennt beides und erscheint dann auch, wenn nichts einzurichten ist.
+- **Tests:** `core/tests/backup.rs` (ganz, halb und nur in der Dateiliste beschädigt, neuere Version, gesperrt, beschädigte Sicherung), `core/tests/external.rs` (`copies_of_a_lost_file_list_are_set_aside`), `restore-notice-dialog.test.tsx`. Der Start der App damit steht in `docs/e2e-pending.md`.

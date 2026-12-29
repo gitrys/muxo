@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use muxo_core::AppError;
-use muxo_core::backup::{self, RestoreGap, SecretBundle};
+use muxo_core::backup::{self, RestoreGap, RestoredList, SecretBundle};
 use muxo_core::db::Db;
 use muxo_core::secrets::KeyringEntry;
 use muxo_core::settings::Settings;
@@ -119,7 +119,10 @@ fn a_backup_restored_at_the_next_start_brings_its_settings_and_keeps_the_file_li
     }
 
     // The next start.
-    assert!(backup::apply_pending_restore(&data).unwrap());
+    assert_eq!(
+        backup::apply_pending_restore(&data).unwrap(),
+        Some(RestoredList::Kept)
+    );
     assert!(!backup::restore_pending(&data));
     assert!(data.join("muxo.db.bak").is_file());
     let db = open(&data);
@@ -132,7 +135,7 @@ fn a_backup_restored_at_the_next_start_brings_its_settings_and_keeps_the_file_li
     drop(db);
 
     // Without a waiting restore, a start changes nothing.
-    assert!(!backup::apply_pending_restore(&data).unwrap());
+    assert_eq!(backup::apply_pending_restore(&data).unwrap(), None);
 }
 
 #[test]
@@ -147,7 +150,7 @@ fn a_cancelled_restore_is_not_applied() {
     backup::stage_restore(&copy, &data).unwrap();
     backup::cancel_restore(&data).unwrap();
     assert!(!backup::restore_pending(&data));
-    assert!(!backup::apply_pending_restore(&data).unwrap());
+    assert_eq!(backup::apply_pending_restore(&data).unwrap(), None);
     assert!(!data.join("muxo.db.bak").exists());
     // Cancelling again is no error.
     backup::cancel_restore(&data).unwrap();
@@ -226,6 +229,131 @@ fn a_restore_that_fails_at_the_start_leaves_the_database_and_is_not_tried_again(
     assert!(!backup::notice_due(&db).unwrap());
 }
 
+/// Where the page `number` (from 1) of a database with SQLite's usual page size lies.
+fn page(bytes: &[u8], number: usize) -> std::ops::Range<usize> {
+    let size = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    (number - 1) * size..number * size
+}
+
+/// The first page of the file list.
+fn root_page(db: &Db) -> u32 {
+    db.read(|c| {
+        c.query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = 'library_files'",
+            [],
+            |row| row.get(0),
+        )
+    })
+    .unwrap()
+}
+
+/// D231: a damaged database, or one of a newer Muxo, gives way to the backup, with its file list.
+#[test]
+fn a_backup_replaces_a_database_that_cannot_be_read() {
+    for case in ["all", "half", "file list", "newer"] {
+        let temp = TempDir::new(&format!("damaged-{}", case.replace(' ', "-")));
+        let data = temp.0.join("data");
+        let out = temp.0.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let copy = temp.0.join("copy.db");
+        let list_page: u32;
+        {
+            let db = open(&data);
+            let mut settings = Settings::load(Arc::clone(&db)).unwrap();
+            settings.set_output_dir(out.to_str().unwrap()).unwrap();
+            add_file(&db, "backed-up.mkv");
+            backup::back_up(&db, &copy, None).unwrap();
+            add_file(&db, "since-then.mkv");
+            add_job(&db);
+            list_page = root_page(&db);
+            if case == "newer" {
+                db.write(|t| t.execute("UPDATE schema_versions SET version = 999", []))
+                    .unwrap();
+            }
+        }
+        let file = data.join("muxo.db");
+        let mut bytes = fs::read(&file).unwrap();
+        let half = bytes.len() / 2;
+        match case {
+            "all" => bytes.fill(7),
+            "half" => bytes[half..].fill(7),
+            "file list" => {
+                let range = page(&bytes, usize::try_from(list_page).unwrap());
+                bytes[range].fill(7);
+            }
+            _ => {}
+        }
+        fs::write(&file, &bytes).unwrap();
+        assert_eq!(Db::open_in(&data).is_ok(), case == "file list", "{case}");
+        // An earlier restore's copy, and what SQLite left beside the damaged file.
+        fs::write(data.join("muxo.db.bak"), "before").unwrap();
+        fs::write(data.join("muxo.db-journal"), "left over").unwrap();
+
+        backup::stage_restore(&copy, &data).unwrap();
+        assert_eq!(
+            backup::apply_pending_restore(&data).unwrap(),
+            Some(RestoredList::FromBackup),
+            "{case}"
+        );
+        assert!(!data.join("muxo.db-journal").exists(), "{case}");
+        let db = open(&data);
+        assert_eq!(output_dir(&db).as_deref(), Some(out.as_path()), "{case}");
+        assert_eq!(files(&db), ["backed-up.mkv"], "{case}");
+        assert_eq!(job_count(&db), 0, "{case}");
+        assert_eq!(fs::read(data.join("muxo.db.damaged")).unwrap(), bytes);
+        assert_eq!(fs::read(data.join("muxo.db.bak")).unwrap(), b"before");
+        assert!(backup::notice_due(&db).unwrap() && backup::list_restored(&db).unwrap());
+        backup::dismiss_notice(&db).unwrap();
+        assert!(!backup::list_restored(&db).unwrap());
+    }
+}
+
+/// D231: with the damage in the backup, the restore fails and the good file list stays.
+#[test]
+fn a_damaged_backup_does_not_cost_the_current_file_list() {
+    let temp = TempDir::new("damaged-backup");
+    let data = temp.0.join("data");
+    let copy = temp.0.join("copy.db");
+    let list_page: u32;
+    {
+        let db = open(&data);
+        add_file(&db, "current.mkv");
+        backup::back_up(&db, &copy, None).unwrap();
+        list_page = root_page(&Db::open(&copy).unwrap());
+    }
+    let mut bytes = fs::read(&copy).unwrap();
+    let range = page(&bytes, usize::try_from(list_page).unwrap());
+    bytes[range].fill(7);
+    fs::write(&copy, &bytes).unwrap();
+    // Refused when chosen, or else at the start.
+    if backup::stage_restore(&copy, &data).is_ok() {
+        assert!(backup::apply_pending_restore(&data).is_err());
+    }
+    assert!(!data.join("muxo.db.damaged").exists());
+    assert_eq!(files(&open(&data)), ["current.mkv"]);
+}
+
+/// D231: a database that is only in use is not damaged; the restore fails and it stays.
+#[test]
+fn a_locked_database_is_not_taken_for_a_damaged_one() {
+    let temp = TempDir::new("locked");
+    let data = temp.0.join("data");
+    let copy = temp.0.join("copy.db");
+    {
+        let db = open(&data);
+        add_file(&db, "current.mkv");
+        backup::back_up(&db, &copy, None).unwrap();
+    }
+    backup::stage_restore(&copy, &data).unwrap();
+    let other = rusqlite::Connection::open(data.join("muxo.db")).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+    assert!(backup::apply_pending_restore(&data).is_err());
+    drop(other);
+    assert!(data.join("muxo.db.restore-failed").is_file());
+    assert!(!data.join("muxo.db.damaged").exists());
+    assert_eq!(files(&open(&data)), ["current.mkv"]);
+}
+
 #[test]
 fn tool_folders_that_are_not_on_this_pc_are_named() {
     let temp = TempDir::new("tools");
@@ -267,7 +395,10 @@ fn bundle() -> SecretBundle {
 fn restored(copy: &Path, data: &Path) -> Arc<Db> {
     drop(open(data));
     backup::stage_restore(copy, data).unwrap();
-    assert!(backup::apply_pending_restore(data).unwrap());
+    assert_eq!(
+        backup::apply_pending_restore(data).unwrap(),
+        Some(RestoredList::Kept)
+    );
     open(data)
 }
 

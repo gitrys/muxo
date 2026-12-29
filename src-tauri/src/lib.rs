@@ -349,27 +349,43 @@ fn tidy_cut_out_audio(dir: &Path, until: sync::KeepAudio, open: Option<&[PathBuf
     }
 }
 
-/// Opens the database in the data folder; jobs and the file list share it. A restore waiting from
-/// the last session is put in place first (D192); why it failed is kept for the window.
-fn open_db() -> Result<(Arc<Db>, PathBuf, Option<String>), AppError> {
-    let data_dir = platform::data_dir()?;
-    let restore_failed = match backup::apply_pending_restore(&data_dir) {
-        Ok(true) => {
-            log::info!("Restored the database from a backup");
-            None
-        }
-        Ok(false) => None,
-        Err(e) => {
-            log::error!("Restoring the database from a backup failed: {e}");
-            Some(e.to_string())
-        }
-    };
-    let db = Db::open_in(&data_dir)?;
-    Ok((Arc::new(db), data_dir, restore_failed))
+/// The folder in the data folder for copies of added subtitles whose file list was lost (D231).
+const SUBTITLES_ASIDE: &str = "subtitles-before-restore";
+
+/// The data folder at the start and the database in it.
+struct OpenedData {
+    dir: PathBuf,
+    /// Jobs and the file list share it. An error leaves the folder: a backup can still be restored
+    /// into it (D231).
+    db: Result<Arc<Db>, AppError>,
+    restore_failed: Option<String>,
+    /// A restore just took the file list from the backup, as the one before could not be read.
+    list_restored: bool,
 }
 
-/// The open database and its folder, for backing it up and restoring it (D192); none without a
-/// database.
+/// Opens the database in the data folder. A restore waiting from the last session is put in place
+/// first (D192); why it failed is kept for the window.
+fn open_data() -> Result<OpenedData, AppError> {
+    let dir = platform::data_dir()?;
+    let (restored, restore_failed) = match backup::apply_pending_restore(&dir) {
+        Ok(restored) => (restored, None),
+        Err(e) => {
+            log::error!("Restoring the database from a backup failed: {e}");
+            (None, Some(e.to_string()))
+        }
+    };
+    if restored.is_some() {
+        log::info!("Restored the database from a backup");
+    }
+    Ok(OpenedData {
+        db: Db::open_in(&dir).map(Arc::new),
+        dir,
+        restore_failed,
+        list_restored: restored == Some(backup::RestoredList::FromBackup),
+    })
+}
+
+/// The open database, for backing it up, and its folder, which is all a restore needs (D192, D231).
 struct Database {
     db: Option<Arc<Db>>,
     dir: Option<PathBuf>,
@@ -1242,13 +1258,16 @@ pub fn run() {
                 dir: None,
                 restore_failed: Mutex::new(None),
             };
-            let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match open_db() {
-                Ok((db, data_dir, restore_failed)) => {
-                    database = Database {
-                        db: Some(Arc::clone(&db)),
-                        dir: Some(data_dir.clone()),
-                        restore_failed: Mutex::new(restore_failed),
-                    };
+            let opened = open_data().and_then(|data| {
+                database = Database {
+                    db: data.db.as_ref().ok().map(Arc::clone),
+                    dir: Some(data.dir.clone()),
+                    restore_failed: Mutex::new(data.restore_failed),
+                };
+                data.db.map(|db| (db, data.dir, data.list_restored))
+            });
+            let (jobs, library, sender, work, to_analyze, settings, tmdb_client) = match opened {
+                Ok((db, data_dir, list_restored)) => {
                     let subdl = Subdl::new(
                         Arc::new(muxo_core::subdl::HttpTransport::default()),
                         Some(Arc::clone(&db)),
@@ -1322,8 +1341,21 @@ pub fn run() {
                     // Copies of files no longer listed go (D96): one working place that tidies
                     // itself, also after a failed delete or a crash.
                     if let Some((videos, loose)) = &listed {
-                        let removed = external::remove_orphans(store.root(), videos)
-                            + external::remove_orphans(&store.loose_root(), loose);
+                        // After a restore that lost the file list they are kept elsewhere (D231).
+                        let aside = data_dir.join(SUBTITLES_ASIDE);
+                        let tidy = |root: &Path, listed: &[PathBuf]| {
+                            if list_restored {
+                                let moved = external::set_aside_orphans(root, listed, &aside);
+                                log::info!(
+                                    "Moved {moved} folders of copies to {}",
+                                    aside.display()
+                                );
+                                0
+                            } else {
+                                external::remove_orphans(root, listed)
+                            }
+                        };
+                        let removed = tidy(store.root(), videos) + tidy(&store.loose_root(), loose);
                         if removed > 0 {
                             log::info!("Removed {removed} folders of copies no file uses");
                         }
