@@ -3842,3 +3842,13 @@ Fund der Tiefenanalyse vom 2026-12-29: Enthielt die Zeile zwischen zwei Untertit
 - **Regel** (`srt::parse`): Ein Untertitel beginnt nach einer leeren oder nur aus Leerraum bestehenden Zeile mit Nummer und Zeitzeile. Alles andere nach einer Leerzeile gehört zum Untertitel davor, wie bei mkvmerge `[VERIFIED]` (v82). Bisher ließ Muxo solchen Text weg, er ging beim Zurückschreiben verloren.
 - **Unverändert:** Ohne Trennzeile zwischen zwei Untertiteln bleibt es einer, auch bei mkvmerge.
 - **Tests:** `srt.rs`.
+
+## D237 – Audio Sync: beide Spuren eines Paars bleiben auch bei kleinem Limit
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Reicht „Decoded audio“ (D153) nicht für beide Spuren, warf die zweite die erste hinaus. Für Bild und Ton fehlte dann immer eine, und das Dekodieren begann von vorn.
+
+- **Regel** (`audio_align::Room`): Messen und Ton vorbereiten nennen beide Spuren. Beide bleiben samt der Fassung zum Hören, auch über dem Limit. Für zwei lange Filme sind das rund 1,6 GB.
+- **Danach** gilt das Limit wieder: Beim nächsten Paar gehen sie als Erste.
+- **Tests:** `audio_align.rs`, `core/tests/audio_align.rs` (`both_tracks_of_a_pair_stay_within_a_small_limit`).

@@ -22,7 +22,7 @@ use cpal::{FromSample, OutputCallbackInfo, SampleFormat, SizedSample, StreamConf
 use serde::{Deserialize, Serialize};
 
 use crate::AppError;
-use crate::audio_align::{self, TrackAt};
+use crate::audio_align::{self, Room, TrackAt};
 use crate::audio_play::{AudioWish, Hear};
 use crate::jobs::{JobContext, JobKind};
 use crate::tools::ToolLocator;
@@ -52,16 +52,16 @@ pub fn prepared_track(
 }
 
 /// Decodes track `id` of `video` for hearing at `rate`, or takes the one decoded before; kept with
-/// the measured tracks in `dir` under their limit of `limit` bytes (D153).
-pub fn prepare_track(
+/// the measured tracks in `dir` in their `room` (D153, D237).
+pub fn prepare_track<'r>(
     track: TrackAt<'_>,
     dir: &Path,
-    limit: u64,
+    room: impl Into<Room<'r>>,
     locator: &ToolLocator,
     cancel: Option<&std::sync::atomic::AtomicBool>,
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
-    audio_align::decoded_at(track, dir, limit, locator, cancel, done)
+    audio_align::decoded_at(track, dir, room, locator, cancel, done)
 }
 
 /// What [`SoundKind`] prepares: both tracks of a pair at the sound card's rate.
@@ -105,6 +105,12 @@ impl JobKind for SoundKind {
         context.check_cancelled()?;
         let dir = audio_align::cache_dir(&self.temp_dir);
         let limit = audio_align::limit_bytes(self.limit_gb.load(Ordering::Relaxed));
+        // Both stay whatever the limit: the player needs the two at once (D237).
+        let pair = [
+            (Path::new(&params.reference), params.reference_track),
+            (Path::new(&params.other), params.other_track),
+        ];
+        let room = Room { limit, pair: &pair };
         let sides = [
             ("reference", &params.reference, params.reference_track, 0.0),
             ("other release", &params.other, params.other_track, 0.5),
@@ -124,7 +130,7 @@ impl JobKind for SoundKind {
             prepare_track(
                 track,
                 &dir,
-                limit,
+                room,
                 &self.tools,
                 Some(context.cancel_flag()),
                 &progress,

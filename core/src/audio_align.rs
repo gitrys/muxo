@@ -600,19 +600,34 @@ pub fn cache_dir(temp_dir: &Path) -> PathBuf {
     temp_dir.join(CACHE)
 }
 
+/// How much room decoded tracks may take: `limit` bytes (D153), and the tracks of the pair being
+/// measured or heard, which stay even beyond it (D237): a pair larger than the limit would
+/// otherwise lose one track to the other again and again.
+#[derive(Debug, Clone, Copy)]
+pub struct Room<'a> {
+    pub limit: u64,
+    pub pair: &'a [(&'a Path, u32)],
+}
+
+impl From<u64> for Room<'_> {
+    fn from(limit: u64) -> Self {
+        Room { limit, pair: &[] }
+    }
+}
+
 /// Track `id` of `video` decoded to mono 16-bit PCM at [`SAMPLE_RATE`]: the one decoded before if
 /// the file has not changed since, else decoded now. Written under another name and renamed when
 /// whole; when the kept tracks grow beyond `limit` bytes, the least recently used go (D153).
-pub fn decoded_track(
+pub fn decoded_track<'r>(
     video: &Path,
     id: u32,
     dir: &Path,
-    limit: u64,
+    room: impl Into<Room<'r>>,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
-    decoded_and_heard(video, id, dir, limit, None, locator, cancel, done)
+    decoded_and_heard(video, id, dir, room, None, locator, cancel, done)
 }
 
 /// [`decoded_track`], and with `hear_rate` the same track for hearing at that rate (D155): both
@@ -622,11 +637,11 @@ pub fn decoded_track(
     clippy::too_many_arguments,
     reason = "the track, its folder and limit, the rate to hear it at, and the run's tools, cancel and progress"
 )]
-pub fn decoded_and_heard(
+pub fn decoded_and_heard<'r>(
     video: &Path,
     id: u32,
     dir: &Path,
-    limit: u64,
+    room: impl Into<Room<'r>>,
     hear_rate: Option<u32>,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
@@ -640,7 +655,7 @@ pub fn decoded_and_heard(
     let heard = hear_rate
         .filter(|rate| *rate != SAMPLE_RATE)
         .map(|rate| TrackAt { video, id, rate });
-    let paths = decode_kept(measured, heard, dir, limit, locator, cancel, done)?;
+    let paths = decode_kept(measured, heard, dir, room.into(), locator, cancel, done)?;
     Ok(paths.0)
 }
 
@@ -656,15 +671,15 @@ pub struct TrackAt<'a> {
 
 /// [`decoded_track`] at any rate, kept in the same folder under the same limit: mono 16-bit PCM
 /// on the file's time line, so a track heard lies where it was measured.
-pub fn decoded_at(
+pub fn decoded_at<'r>(
     track: TrackAt<'_>,
     dir: &Path,
-    limit: u64,
+    room: impl Into<Room<'r>>,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
 ) -> Result<PathBuf, AppError> {
-    Ok(decode_kept(track, None, dir, limit, locator, cancel, done)?.0)
+    Ok(decode_kept(track, None, dir, room.into(), locator, cancel, done)?.0)
 }
 
 /// Track `first` and, with `second`, the same track of the same file at another rate: the kept
@@ -674,7 +689,7 @@ fn decode_kept(
     first: TrackAt<'_>,
     second: Option<TrackAt<'_>>,
     dir: &Path,
-    limit: u64,
+    room: Room<'_>,
     locator: &ToolLocator,
     cancel: Option<&AtomicBool>,
     done: &dyn Fn(f64),
@@ -731,7 +746,12 @@ fn decode_kept(
         done(1.0);
     }
     let kept: Vec<&Path> = files.iter().map(|(_, pcm, _)| pcm.as_path()).collect();
-    prune(dir, &kept, limit);
+    let pair = files_of(dir, room.pair)?;
+    let kept: Vec<&Path> = kept
+        .into_iter()
+        .chain(pair.iter().map(PathBuf::as_path))
+        .collect();
+    prune(dir, &kept, room.limit);
     let mut paths = files.into_iter().map(|(_, pcm, _)| pcm);
     let measured = paths
         .next()
@@ -800,6 +820,31 @@ fn mark_used(path: &Path) {
     if let Err(e) = touched {
         log::warn!("{} could not be marked as used: {e}", path.display());
     }
+}
+
+/// What is decoded in `dir` of each of `tracks` (file and track), at any rate.
+fn files_of(dir: &Path, tracks: &[(&Path, u32)]) -> Result<Vec<PathBuf>, AppError> {
+    let keys = tracks
+        .iter()
+        .map(|(video, id)| cache_key(video, *id))
+        .collect::<Result<Vec<String>, AppError>>()?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(Vec::new());
+    };
+    Ok(entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let stem = path.file_stem().map(|s| s.to_string_lossy());
+            is_decoded(path)
+                && stem.is_some_and(|stem| {
+                    keys.iter().any(|key| {
+                        stem.strip_prefix(key.as_str())
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+                    })
+                })
+        })
+        .collect())
 }
 
 /// Removes decoded tracks in `dir` beyond `limit` bytes, the least recently used first (D153);
@@ -1081,12 +1126,17 @@ pub fn align(
     cancel: Option<&AtomicBool>,
     progress: &dyn Fn(Option<f64>, &str),
 ) -> Result<AlignResult, AppError> {
+    let pair = [
+        (Path::new(&params.reference), params.reference_track),
+        (Path::new(&params.other), params.other_track),
+    ];
+    let room = Room { limit, pair: &pair };
     progress(Some(0.0), "Decoding the reference track…");
     let reference = decoded_and_heard(
         Path::new(&params.reference),
         params.reference_track,
         dir,
-        limit,
+        room,
         hear_rate,
         locator,
         cancel,
@@ -1102,7 +1152,7 @@ pub fn align(
         Path::new(&params.other),
         params.other_track,
         dir,
-        limit,
+        room,
         hear_rate,
         locator,
         cancel,
@@ -1710,6 +1760,37 @@ mod tests {
         let heard = kept(&dir, "b-48000.pcm", 60, 2);
         prune(&dir, &[measured.as_path(), heard.as_path()], 20);
         assert_eq!(names_in(&dir), ["b-48000.pcm", "b.pcm"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// D237: with a limit smaller than the pair, neither track goes for the other.
+    #[test]
+    fn both_tracks_of_a_pair_stay() {
+        let dir = test_dir("decoded-pair");
+        let (film, dub) = (dir.join("film.mkv"), dir.join("dub.mkv"));
+        fs::write(&film, b"film").unwrap();
+        fs::write(&dub, b"dub").unwrap();
+        let name = |video: &Path, id, rate: &str| {
+            format!("{}{rate}.{EXTENSION}", cache_key(video, id).unwrap())
+        };
+        kept(&dir, &name(&film, 1, ""), 10, 5);
+        kept(&dir, &name(&film, 1, "-48000"), 60, 5);
+        kept(&dir, &name(&film, 2, ""), 10, 1);
+        kept(&dir, "old.pcm", 10, 1);
+        let current = kept(&dir, &name(&dub, 1, "-48000"), 60, 0);
+        let pair = files_of(&dir, &[(&film, 1), (&dub, 1)]).unwrap();
+        let mut keep: Vec<&Path> = pair.iter().map(PathBuf::as_path).collect();
+        keep.push(&current);
+        prune(&dir, &keep, 20);
+        let mut expected = vec![
+            "dub.mkv".to_owned(),
+            "film.mkv".to_owned(),
+            name(&film, 1, ""),
+            name(&film, 1, "-48000"),
+            name(&dub, 1, "-48000"),
+        ];
+        expected.sort();
+        assert_eq!(names_in(&dir), expected);
         fs::remove_dir_all(&dir).unwrap();
     }
 

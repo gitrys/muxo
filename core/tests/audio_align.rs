@@ -389,6 +389,46 @@ fn no_trash(path: &Path) -> Result<(), NotRecycled> {
     )
 }
 
+/// D237: with room for less than the pair, neither track goes for the other, or preparing them to
+/// hear would start over again and again.
+#[test]
+fn both_tracks_of_a_pair_stay_within_a_small_limit() {
+    let temp = TempDir::new("align-small-limit");
+    let params = AlignParams {
+        reference: fixture("reference.mkv"),
+        reference_track: 1,
+        other: fixture("dub-delayed.mkv"),
+        other_track: 1,
+        reference_speech: Vec::new(),
+        other_speech: Vec::new(),
+    };
+    let decoded = temp.0.join("decoded");
+    audio_align::align(
+        &params,
+        &decoded,
+        1,
+        Some(48_000),
+        &temp.0.join("cues"),
+        &locator(),
+        None,
+        &|_, _| {},
+    )
+    .unwrap();
+    for video in [&params.reference, &params.other] {
+        for rate in [audio_align::SAMPLE_RATE, 48_000] {
+            let track = TrackAt {
+                video: Path::new(video),
+                id: 1,
+                rate,
+            };
+            assert!(
+                audio_align::cached_at(track, &decoded).unwrap().is_some(),
+                "{video} at {rate}"
+            );
+        }
+    }
+}
+
 /// Writes the merge, then checks it: the tracks and, lined up again, the added track against the
 /// reference's: 0 when `--sync` moved it as measured.
 fn merged_lines_up(other: &str, other_track: u32, offset_ms: i32, name: &str) {
