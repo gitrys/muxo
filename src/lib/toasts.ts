@@ -120,20 +120,26 @@ export type Notice = { key: string; text: string; tone: ToastTone; action?: Toas
 /**
  * One place for a notice (D38): `update` shows it while one is given and closes it when `null`
  * comes (the reason is gone) or another key. One the user closed stays closed until its key
- * changes, so a notice never comes back by itself while nothing new happened.
+ * changes, so a notice never comes back by itself while nothing new happened. Its button does what
+ * the notice given last says, so it counts from where the window is then, not from where it was
+ * when the notice appeared.
  */
 export function createNoticeSlot() {
   let shown: { key: string; id: number } | null = null;
+  let latest: Notice | null = null;
   const close = () => {
     if (shown !== null) dismissToast(shown.id);
     shown = null;
   };
   return {
     update(notice: Notice | null) {
+      latest = notice;
       if (notice === null) return close();
       if (shown?.key === notice.key) return;
       close();
-      shown = { key: notice.key, id: showNotice(notice.text, notice.tone, notice.action) };
+      const { action } = notice;
+      const current = action && { label: action.label, run: () => latest?.action?.run() };
+      shown = { key: notice.key, id: showNotice(notice.text, notice.tone, current) };
     },
     close,
   };

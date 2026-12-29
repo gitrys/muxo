@@ -139,4 +139,18 @@ describe("notices", () => {
     slot.update(null);
     expect(currentToasts()).toEqual([]);
   });
+
+  it("does what the notice given last says, though its toast stays the same", () => {
+    const slot = createNoticeSlot();
+    const notice = { key: "tools", text: "Missing tools.", tone: "warning" as const };
+    const [before, now] = [vi.fn(), vi.fn()];
+    slot.update({ ...notice, action: { label: "Show tools", run: before } });
+    const { id } = currentToasts()[0];
+    slot.update({ ...notice, action: { label: "Show tools", run: now } });
+    expect(currentToasts()[0].id).toBe(id);
+    currentToasts()[0].action?.run();
+    expect(before).not.toHaveBeenCalled();
+    expect(now).toHaveBeenCalledOnce();
+    slot.close();
+  });
 });
