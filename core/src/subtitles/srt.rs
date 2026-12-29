@@ -1,6 +1,6 @@
 //! Reading and writing SubRip (SRT) as the HI removal needs it (D66): cues with their times and
-//! text; written back with new numbers. Lenient like the old app's parser: a block without a
-//! number or a time line is skipped, a byte order mark and CR line ends are fine.
+//! text; written back with new numbers. Lenient like mkvmerge: separating lines may hold white
+//! space, a cue may hold empty lines, a byte order mark and CR line ends are fine.
 
 /// One cue; the times stay as written ("00:00:01,000").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,46 +11,49 @@ pub struct Cue {
     pub text: String,
 }
 
-/// The cues of an SRT text.
+/// The cues of an SRT text. As mkvmerge reads it (D236): a cue starts after a line that is empty or
+/// only white space; what follows such a line without starting a cue is still text of the cue
+/// before.
 pub fn parse(content: &str) -> Vec<Cue> {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
-    let mut cues = Vec::new();
-    for block in blocks(&normalized) {
-        let lines: Vec<&str> = block.trim().split('\n').collect();
-        if lines.len() < 2 {
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut cues: Vec<Cue> = Vec::new();
+    let mut after_blank = true;
+    let mut i = 0;
+    while i < lines.len() {
+        let header = after_blank.then(|| cue_header(&lines[i..])).flatten();
+        after_blank = lines[i].trim().is_empty();
+        if let Some((cue, taken)) = header {
+            cues.push(cue);
+            i += taken;
             continue;
         }
-        // The number only has to start the line, as parseInt took it.
-        let number = lines[0].trim_start();
-        if !number.starts_with(|c: char| c.is_ascii_digit()) {
-            continue;
+        if let Some(cue) = cues.last_mut() {
+            cue.text.push_str(lines[i]);
+            cue.text.push('\n');
         }
-        let time = lines[1];
-        let arrow = if time.contains("-->") { "-->" } else { "—>" };
-        let Some((start, rest)) = time.split_once(arrow) else {
-            continue;
-        };
-        let end = rest.split_whitespace().next().unwrap_or("");
-        cues.push(Cue {
-            start: start.trim().to_owned(),
-            end: end.to_owned(),
-            text: lines[2..].join("\n"),
-        });
+        i += 1;
+    }
+    for cue in &mut cues {
+        cue.text.truncate(cue.text.trim_end().len());
     }
     cues
 }
 
-/// The text split at runs of empty lines ("\n\n+").
-fn blocks(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("\n\n") {
-        out.push(&rest[..at]);
-        rest = rest[at..].trim_start_matches('\n');
-    }
-    out.push(rest);
-    out
+/// The cue whose number and time line `lines` start with, still without text, and how many lines
+/// that took. The number only has to start its line, as parseInt took it.
+fn cue_header(lines: &[&str]) -> Option<(Cue, usize)> {
+    let digit_first = |line: &&str| line.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    lines.first().filter(|line| digit_first(line))?;
+    let time = lines.get(1)?;
+    let (start, rest) = time.split_once("-->").or_else(|| time.split_once("—>"))?;
+    let cue = Cue {
+        start: start.trim().to_owned(),
+        end: rest.split_whitespace().next().unwrap_or("").to_owned(),
+        text: String::new(),
+    };
+    Some((cue, 2))
 }
 
 /// The cues as SRT, numbered from 1, ending in one line break.
@@ -126,7 +129,7 @@ mod tests {
                 Cue {
                     start: "00:00:01,000".to_owned(),
                     end: "00:00:02,500".to_owned(),
-                    text: "Hello.\nSecond line.".to_owned()
+                    text: "Hello.\nSecond line.\n\n\nx\nno cue".to_owned()
                 },
                 Cue {
                     start: "00:00:03,000".to_owned(),
@@ -137,10 +140,25 @@ mod tests {
         );
         assert_eq!(
             serialize(&cues),
-            "1\n00:00:01,000 --> 00:00:02,500\nHello.\nSecond line.\n\n\
+            "1\n00:00:01,000 --> 00:00:02,500\nHello.\nSecond line.\n\n\nx\nno cue\n\n\
              2\n00:00:03,000 --> 00:00:04,000\n<i>Hi.</i>\n"
         );
         assert_eq!(serialize(&[]), "");
+    }
+
+    /// D236: as mkvmerge reads the same text.
+    #[test]
+    fn separating_lines_may_hold_white_space_and_cues_empty_lines() {
+        let text = "1\n00:00:01,000 --> 00:00:02,000\nHello.\n \n\
+                    2\n00:00:03,000 --> 00:00:04,000\nInner\n\nempty line\n\t\n\
+                    3\n00:00:05,000 --> 00:00:06,000\n12\n\n \n\
+                     4 \n00:00:07,000 --> 00:00:08,000\n\n\
+                    5\n00:00:09,000 --> 00:00:10,000\nlast\n";
+        let cues = parse(text);
+        let texts: Vec<&str> = cues.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Hello.", "Inner\n\nempty line", "12", "", "last"]);
+        assert_eq!(parse(&serialize(&cues)), cues);
+        assert!(parse("no cue\n\nat all").is_empty());
     }
 
     #[test]

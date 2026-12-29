@@ -3832,3 +3832,13 @@ Fund der Tiefenanalyse vom 2026-12-29: Beim Vergleich der Namen zählten nur Buc
 - **Neben dem Video** (`read_name_beside`): Beginnt der Name des Untertitels mit dem des Videos, stehen Sprache und Kennzeichen erst dahinter. `Get.It.srt` neben `Get.It.mkv` ist nicht Italienisch.
 - **Mindestlänge** für einen sicheren Vorschlag (D44) zählt Zeichen statt Bytes.
 - **Tests:** `sidecar.rs`.
+
+## D236 – SRT lesen wie mkvmerge: Trennzeilen mit Leerzeichen, Leerzeilen im Text
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Enthielt die Zeile zwischen zwei Untertiteln ein Leerzeichen, las Muxo beide als einen. „Remove HI“ und die Synchronisation schrieben sie dann so zurück.
+
+- **Regel** (`srt::parse`): Ein Untertitel beginnt nach einer leeren oder nur aus Leerraum bestehenden Zeile mit Nummer und Zeitzeile. Alles andere nach einer Leerzeile gehört zum Untertitel davor, wie bei mkvmerge `[VERIFIED]` (v82). Bisher ließ Muxo solchen Text weg, er ging beim Zurückschreiben verloren.
+- **Unverändert:** Ohne Trennzeile zwischen zwei Untertiteln bleibt es einer, auch bei mkvmerge.
+- **Tests:** `srt.rs`.
