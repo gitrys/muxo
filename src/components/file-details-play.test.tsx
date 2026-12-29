@@ -84,6 +84,7 @@ const plan = {
   editCount: 0,
   warnings: [],
   unknownLanguages: [],
+  maybeOriginal: [],
   quickEdit: { changed: 0, blocker: null },
   tracks: tracks.map((t, i) => proposal(t, i + 1)),
 } as unknown as Proposal_Serialize;

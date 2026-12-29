@@ -65,6 +65,7 @@ function renderTable(flagStyle: "letters" | "words") {
         editCount: 0,
         warnings: [],
         unknownLanguages: [],
+        maybeOriginal: [],
         quickEdit: { changed: 0, blocker: null },
         tracks: [proposal(1, true), proposal(2, false, true)],
       }}

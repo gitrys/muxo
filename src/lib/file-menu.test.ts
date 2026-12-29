@@ -36,6 +36,7 @@ function ready(path: string, editCount: number, blocker: QuickEditBlocker | null
         editCount,
         warnings: [],
         unknownLanguages: [],
+        maybeOriginal: [],
         quickEdit: { changed: blocker === null ? 1 : 0, blocker },
         tracks: [],
       },

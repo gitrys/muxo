@@ -101,6 +101,7 @@ function episode(season: number, ep: number, specs: Spec[]): LibraryFile_Seriali
         editCount: 0,
         warnings: [],
         unknownLanguages: [],
+        maybeOriginal: [],
         quickEdit: { changed: 0, blocker: "nothing" },
         tracks: specs.map(proposalOf),
       },

@@ -113,7 +113,7 @@ fn ready(library: &Library, key: &str) -> (Vec<Track>, Proposal) {
         .find(|f| f.path == key)
         .unwrap();
     match file.status {
-        FileStatus::Ready { tracks, proposal } => (tracks, proposal),
+        FileStatus::Ready { tracks, proposal } => (tracks, *proposal),
         other => panic!("not analysed: {other:?}"),
     }
 }

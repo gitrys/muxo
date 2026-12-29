@@ -21,6 +21,7 @@ function file(path: string, tracks: Track_Serialize[] | null, originalLanguage: 
               editCount: 0,
               warnings: [],
               unknownLanguages: [],
+              maybeOriginal: [],
               quickEdit: { changed: 0, blocker: "nothing" },
               tracks: [],
             },

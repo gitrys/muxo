@@ -317,7 +317,7 @@ Format je Eintrag: **Entscheidung**, **Begründung**, **Folgen**.
 - **Entscheidung:**
   - Die Vorschläge berechnet `core/src/proposal.rs` als reine Funktion aus den analysierten Spuren und den Regeln (`core/src/rules.rs`). Ergebnis je Spur: behalten oder entfernen, Position, Flags (Default, Forced, HI, Commentary, Original) und zu jeder Entscheidung eine Begründung (Inventar 3.7). Der Vorschlag hängt an `FileStatus::Ready`, wird beim Laden und bei jedem Analyseergebnis neu berechnet und nie gespeichert.
   - **Profile statt fester Spalten (D12):** Jedes Profil nennt die Originalsprachen, für die es gilt, und Plätze für Audio (Sprache) und Untertitel (Sprache und Art), jeweils mit „darf Default werden“. Es gilt das erste Profil mit passender Originalsprache, sonst das Profil ohne Sprachen („alle anderen“). Der Platzhalter `{Original}` steht für die Originalsprache. Spuren ohne passenden Platz werden entfernt (`remove_unlisted`). Die Standardwerte sind die Regeln des Nutzers aus der alten App (`portable_data/config.json`, drei Spalten EN/DE/andere, `proposed_tab_remove_others: true`).
-  - **Originalsprache:** bis 3c und MVP 6 die Sprache der ersten Audiospur mit Original-Flag, sonst unbekannt (dann gilt das Rückfall-Profil, `{Original}` passt auf nichts). Später in dieser Reihenfolge: von Hand (3c), TMDB (MVP 6), Original-Flag.
+  - **Originalsprache:** bis 3c und MVP 6 die Sprache der ersten Audiospur mit Original-Flag, sonst unbekannt (dann gilt das Rückfall-Profil, `{Original}` passt auf nichts; seit D227 bleiben die übrigen Tonspuren dann vorerst). Später in dieser Reihenfolge: von Hand (3c), TMDB (MVP 6), Original-Flag.
   - **Sprachen** (`core/src/language.rs`): IETF-Tag vor altem Code; einheitliche Form (`ger`/`deu`/`de` → `de`, `de-ch` → `de-CH`, `yue` bleibt). Ein Platz „de“ passt zu `de-CH`, „pt-BR“ nicht zu `pt-PT`. Audio ohne Sprache zählt als Originalsprache, bekommt aber kein Original-Flag. ISO-Codes über `isolang` (Apache-2.0); die 20 ISO-639-2/B-Codes (`ger`, `fre` …) über eine eigene Tabelle.
   - **Art eines Untertitels:** Forced (Flag, Schlüsselwort, wenige Cues), sonst SDH (HI-Flag, Schlüsselwort), sonst Commentary (Flag, Schlüsselwort), sonst Full. Schlüsselwörter zählen nur als ganzes Wort („cc“ trifft nicht „Soccer“).
   - **Forced aus der Cue-Anzahl:** weniger als 20 % der Einträge des längsten Untertitels derselben Gruppe, der mindestens 100 hat. Eine Gruppe ist dieselbe Sprache und derselbe Codec: PGS speichert je Zeile etwa zwei Pakete (anzeigen, löschen), gemischte Formate würden das Verhältnis verfälschen. Vergleichswert und Gruppe stehen in je einer Funktion (`cue_value`, `cue_group`), damit ein späterer Vergleich über Formate hinweg nur dort ansetzt.
@@ -3726,3 +3726,16 @@ Fund der Tiefenanalyse vom 2026-12-29: Eine abgeschnittene MKV (Kopie abgebroche
 - **Gewählt vom Nutzer:** ablehnen statt trotzdem remuxen und melden. Eine beschädigte MKV, der nur das Ende fehlt, lässt sich mit Muxo also nicht mehr remuxen.
 - **Grenze:** War eine entfernte Spur deutlich länger als der Film, kommt der Hinweis zu Unrecht; die Datei bleibt in jedem Fall.
 - **Tests:** `matroska.rs`, `remux.rs` (Einheitstest der Schwelle), `core/tests/remux.rs` (`an_incomplete_film_is_never_done_without_a_word`), `core/tests/quick_edit.rs` (`an_incomplete_file_is_not_edited`).
+
+## D227 – Unbekannte Originalsprache: Tonspuren vorerst behalten
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Ohne Originalsprache (kein TMDB-Treffer oder kein TMDB, kein Original-Flag) passt der Platz „Original“ auf keine Spur. Von Englisch und Deutsch blieb nur Deutsch, die Originaltonspur fiel weg, und unter „Review“ stand die Datei nicht.
+
+- **Regel** (`keep_maybe_original`): Hat das Profil einen eingeschalteten Platz „Original“ für Audio, bleibt jede Tonspur ohne Platz, auch eine ohne Sprache, bis die Originalsprache bekannt ist. Danach gelten die Regeln wie bisher.
+- **Nicht betroffen:** Kommentarspuren (nie der Originalton), von Hand entfernte Spuren, Dateien mit nur einer Tonspur zur Wahl, Spuren mit einem Platz (auch die doppelten, die „Best only“ entfernt) und Untertitel.
+- **Bedingungen** (D137) sehen die vorerst behaltenen Spuren nicht, sonst fiele ihretwegen eine andere weg.
+- **Anzeige:** Grund an der Spur, Hinweis über den Spuren, „original language unknown“ in der Dateiliste, und die Datei zählt unter „Review“ (`Proposal.maybe_original`). Blockiert nichts, wie D27.
+- **Folge:** Ohne TMDB stehen mehr Dateien unter „Review“.
+- **Tests:** `proposal.rs` (vier Fälle), `library/facts.rs`, `core/tests/proposal.rs`. Tests, die eine entfernte englische Tonspur brauchen, setzen jetzt eine Originalsprache.

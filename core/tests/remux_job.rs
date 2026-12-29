@@ -403,7 +403,7 @@ fn every_change_by_hand_is_refused_while_the_file_is_remuxed() {
         };
         step(&mut lib, &other, 6, false);
         step(&mut lib, &episode, 6, false);
-        step(&mut lib, &episode, 2, true);
+        step(&mut lib, &episode, 2, false);
         lib.step_history(Direction::Undo).unwrap();
         assert!(lib.history().undo.is_some() && lib.history().redo.is_some());
     }

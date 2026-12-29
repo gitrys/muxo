@@ -167,6 +167,9 @@ pub struct Proposal {
     /// Kept audio and subtitle tracks without a language, in the proposed order: the remux writes
     /// them as undetermined (Inventar 6.6).
     pub unknown_languages: Vec<u32>,
+    /// Audio tracks kept only because the original language is unknown and one of them may be it
+    /// (D227), in the proposed order. Empty once the language is set.
+    pub maybe_original: Vec<u32>,
     /// Whether mkvpropedit can write the proposal into the file itself (Quick-Edit, D28).
     pub quick_edit: QuickEdit,
     /// Every track in the proposed order: kept ones first (video, audio, subtitles, other), then
@@ -658,15 +661,23 @@ pub fn propose_with(
         .map(|&i| infos[i].track.id)
         .collect();
     if !unknown_languages.is_empty() {
-        let ids: Vec<String> = unknown_languages.iter().map(u32::to_string).collect();
-        let (tracks, have) = match ids.as_slice() {
-            [one] => (format!("Track {one}"), "has"),
-            [init @ .., last] => (format!("Tracks {} and {last}", init.join(", ")), "have"),
-            [] => (String::new(), "have"),
-        };
+        let (tracks, have) = tracks_text(&unknown_languages, "has", "have");
         warnings.push(format!(
             "{tracks} {have} no language; the remux writes them as undetermined. Set the language \
              if you know it."
+        ));
+    }
+
+    let maybe_original: Vec<u32> = order
+        .iter()
+        .filter(|&&i| keep[i].maybe_original)
+        .map(|&i| infos[i].track.id)
+        .collect();
+    if !maybe_original.is_empty() {
+        let (tracks, verb) = tracks_text(&maybe_original, "is", "are");
+        warnings.push(format!(
+            "The original language is unknown. {tracks} may be in it and {verb} kept for now. Set \
+             the original language, and the rules decide."
         ));
     }
 
@@ -714,8 +725,19 @@ pub fn propose_with(
         edit_count: edits.count(),
         warnings,
         unknown_languages,
+        maybe_original,
         quick_edit,
         tracks,
+    }
+}
+
+/// "Track 1" with `one`, "Tracks 1, 2 and 3" with `several`: the subject of a warning and its verb.
+fn tracks_text<'v>(ids: &[u32], one: &'v str, several: &'v str) -> (String, &'v str) {
+    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+    match ids.as_slice() {
+        [id] => (format!("Track {id}"), one),
+        [init @ .., last] => (format!("Tracks {} and {last}", init.join(", ")), several),
+        [] => (String::new(), several),
     }
 }
 
@@ -724,6 +746,8 @@ struct Keep {
     keep: bool,
     why: Why,
     manual: bool,
+    /// Kept only because the original language is unknown ([`keep_maybe_original`]).
+    maybe_original: bool,
 }
 
 impl Keep {
@@ -732,6 +756,7 @@ impl Keep {
             keep,
             why,
             manual: false,
+            maybe_original: false,
         }
     }
 
@@ -745,6 +770,7 @@ impl Keep {
             keep,
             why: Why::fixed(reason),
             manual: true,
+            maybe_original: false,
         }
     }
 }
@@ -1917,6 +1943,9 @@ fn decide_keep(
     remove_duplicate_formats(infos, &mut keep, &rules.subtitle_duplicates);
     keep_best_audio(infos, &mut keep, rules, profile, source);
     apply_slot_conditions(infos, &mut keep, profile, source, original);
+    if original.is_none() && unlisted == Unlisted::Remove {
+        keep_maybe_original(infos, &mut keep, profile);
+    }
 
     // Never remove every audio track by rule: keep the best one the user left to the rules (most
     // channels, then file order). Removing all of them by hand stays possible.
@@ -1940,6 +1969,41 @@ fn decide_keep(
         }
     }
     keep
+}
+
+/// While the original language is unknown, a slot for it takes no track, and the original sound would
+/// go without a word (D227). So with such a slot every audio track no slot takes stays until the
+/// language is known, also one without a language. Not a commentary, which is never the original
+/// sound, and not where only one track is left to choose from. After the conditions, so that what
+/// is kept for now removes nothing.
+fn keep_maybe_original(infos: &[Info<'_>], keep: &mut [Keep], profile: &Profile) {
+    let wanted = profile
+        .audio
+        .iter()
+        .any(|slot| slot.enabled && slot.language == LanguageRef::Original);
+    let main_audio = |info: &Info<'_>| info.track.kind == TrackKind::Audio && !info.is_commentary();
+    let open = infos
+        .iter()
+        .zip(keep.iter())
+        .filter(|(info, k)| main_audio(info) && (k.keep || !k.manual))
+        .count();
+    if !wanted || open < 2 {
+        return;
+    }
+    for (info, k) in infos.iter().zip(keep.iter_mut()) {
+        if main_audio(info) && info.slot.is_none() && !k.manual {
+            *k = Keep {
+                maybe_original: true,
+                ..Keep::rule(
+                    true,
+                    Why::new(
+                        "Kept: the original language is unknown, and this may be the original",
+                        ReasonSource::OriginalLanguage,
+                    ),
+                )
+            };
+        }
+    }
 }
 
 /// The slots' conditions (D137): a track the rules keep on a slot with conditions goes when the
@@ -2433,6 +2497,16 @@ mod tests {
         propose(tracks, &RuleSet::default())
     }
 
+    /// With the default rules and the original language set.
+    fn propose_given(tracks: &[Track], original: &str) -> Proposal {
+        let given = GivenOriginal {
+            language: LanguageTag::parse(original).unwrap(),
+            reason: "Set by you".to_owned(),
+        };
+        let edits = FileEdits::default();
+        propose_with(tracks, &RuleSet::default(), Some(given), &edits, "Film")
+    }
+
     fn get(proposal: &Proposal, id: u32) -> &TrackProposal {
         proposal
             .tracks
@@ -2476,8 +2550,72 @@ mod tests {
         assert_eq!(p.profile.as_deref(), Some("Other original"));
         assert_eq!(p.original_language, None);
         assert!(p.profile_reason.contains("unknown"), "{}", p.profile_reason);
-        // {Original} matches nothing while unknown: only German stays.
-        assert_eq!(kept_ids(&p), [0, 2]);
+        // {Original} matches nothing while unknown, but English may be it (D227).
+        assert_eq!(kept_ids(&p), [0, 2, 1]);
+    }
+
+    /// D227: what the rules would remove for want of the original language stays, with a reason and a
+    /// warning, until the language is known.
+    #[test]
+    fn audio_that_may_be_the_original_stays_while_the_language_is_unknown() {
+        let tracks = [video(), audio(1, "en"), audio(2, "de"), audio(3, "und")];
+        let p = propose_default(&tracks);
+        assert_eq!(p.maybe_original, [1, 3]);
+        assert!(get(&p, 1).keep_reason.contains("may be the original"));
+        assert_eq!(get(&p, 1).keep_source, Some(ReasonSource::OriginalLanguage));
+        assert!(
+            p.warnings[1].contains("Tracks 1 and 3 may be in it and are kept for now"),
+            "{:?}",
+            p.warnings
+        );
+        // Known, the rules decide; English is the original here, French there.
+        for language in ["en", "fr"] {
+            let p = propose_given(&tracks, language);
+            assert_eq!(p.maybe_original, Vec::<u32>::new());
+            assert_eq!(get(&p, 1).keep, language == "en");
+        }
+    }
+
+    #[test]
+    fn nothing_is_kept_for_the_original_where_there_is_nothing_to_decide() {
+        let none = Vec::<u32>::new();
+        // One audio track, or only what a slot takes.
+        for tracks in [
+            vec![video(), audio(1, "en")],
+            vec![video(), audio(1, "de"), audio(2, "de")],
+        ] {
+            let p = propose_default(&tracks);
+            assert_eq!((p.maybe_original, p.warnings), (none.clone(), Vec::new()));
+        }
+        let tracks = [video(), audio(1, "en"), audio(2, "de")];
+        // A commentary is not the original sound.
+        let mut commentary = audio(1, "en");
+        commentary.name = Some("Director's Commentary".to_owned());
+        let p = propose_default(&[video(), commentary, audio(2, "de")]);
+        assert_eq!((kept_ids(&p), p.maybe_original), (vec![0, 2], none.clone()));
+        // Removed by hand it stays removed.
+        let p = propose_edited(&tracks, &[(1, TrackChange::Keep(Some(false)))]);
+        assert_eq!((kept_ids(&p), p.maybe_original), (vec![0, 2], none.clone()));
+        // A profile that does not ask for the original, or has that slot off.
+        let mut rules = RuleSet::default();
+        rules.profiles[2].audio[0].enabled = false;
+        let p = propose(&tracks, &rules);
+        assert_eq!((kept_ids(&p), p.maybe_original), (vec![0, 2], none.clone()));
+        rules.profiles[2].audio.remove(0);
+        let p = propose(&tracks, &rules);
+        assert_eq!((kept_ids(&p), p.maybe_original), (vec![0, 2], none));
+    }
+
+    /// A condition looks at what the rules keep, not at what stays for now: "de only without en" keeps
+    /// German, or keeping English for now would cost another track.
+    #[test]
+    fn what_stays_for_now_removes_nothing_by_a_condition() {
+        let mut rules = RuleSet::default();
+        rules.profiles[2].audio[1].conditions = vec![rules::AudioCondition {
+            language: rules::ConditionLanguage::Code(LanguageTag::parse("en").unwrap()),
+        }];
+        let p = propose(&[video(), audio(1, "en"), audio(2, "de")], &rules);
+        assert_eq!(kept_ids(&p), [0, 2, 1]);
     }
 
     #[test]
@@ -2853,8 +2991,8 @@ mod tests {
         stereo.channels = Some(2);
         let mut surround = audio(2, "it");
         surround.channels = Some(6);
-        // Unknown original: the fallback takes German audio only, which the file lacks.
-        let p = propose_default(&[video(), stereo, surround]);
+        // A Japanese original: the fallback takes Japanese and German audio, which the file lacks.
+        let p = propose_given(&[video(), stereo, surround], "ja");
         assert_eq!(kept_ids(&p), [0, 2]);
         assert!(
             get(&p, 2)
@@ -3802,8 +3940,9 @@ mod tests {
             e_ac_3(1, None),
             e_ac_3(2, Some("Dolby Digital Plus + Dolby Atmos")),
         ];
-        let p = propose_default(&tracks);
-        // The default rules keep the best English track: Atmos beats the same channels without.
+        let p = propose_given(&tracks, "ja");
+        // Without a slot for either, the best English track stays: Atmos beats the same channels
+        // without.
         assert_eq!(kept_ids(&p), [0, 2]);
         assert_eq!(get(&p, 2).codec, "EAC3 Atmos");
         assert_eq!(get(&p, 1).codec, "EAC3");

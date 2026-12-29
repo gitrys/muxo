@@ -88,11 +88,13 @@ fn english_movie_with_known_original_language() {
 
 #[test]
 fn english_movie_without_original_flag_falls_back() {
-    // As the plan says: unknown original language, so the fallback keeps German only.
+    // Unknown original language: the fallback takes German; English and French stay until the
+    // language is known, as either may be the original (D227).
     let p = proposal::propose(&tracks_of("movies/test-en-movie.mkv"), &RuleSet::default());
     assert_eq!(p.profile.as_deref(), Some("Other original"));
     assert_eq!(p.original_language, None);
-    assert_eq!(kept(&p), [0, 2, 6, 5]);
+    assert_eq!(kept(&p), [0, 2, 1, 3, 6, 5]);
+    assert_eq!(p.maybe_original, [1, 3]);
     assert_eq!(defaults(&p), [0, 6]);
 }
 
@@ -178,10 +180,16 @@ fn more_channels_come_first_within_a_language() {
 
 #[test]
 fn without_any_slot_the_best_audio_track_stays() {
-    // Unknown original, only English audio: the fallback takes none of it.
-    let p = proposal::propose(
+    // A Japanese original, only English audio: the fallback takes none of it.
+    let p = proposal::propose_with(
         &tracks_of("movies/test-multi-channel-en.mkv"),
         &RuleSet::default(),
+        Some(proposal::GivenOriginal {
+            language: tag("ja"),
+            reason: "Set by you".to_owned(),
+        }),
+        &FileEdits::default(),
+        "Film",
     );
     assert_eq!(kept(&p), [0, 1]);
     assert!(

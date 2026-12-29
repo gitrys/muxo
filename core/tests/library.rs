@@ -76,6 +76,18 @@ fn add_and_analyze(dir: &Path, files: &[PathBuf]) {
     add_and_analyze_with(dir, files, Ok(mkvmerge_path()));
 }
 
+/// Like [`add_and_analyze`], for films whose original language is known: Japanese, which none of their
+/// audio is in. The rules then keep the German tracks and remove the English ones; with an unknown one
+/// they would keep both for now (D227).
+fn add_and_analyze_japanese(dir: &Path, files: &[PathBuf]) {
+    add_and_analyze(dir, files);
+    let (mut library, _) = Library::load(open(dir)).unwrap();
+    let paths: Vec<String> = files.iter().map(|f| key(f)).collect();
+    library
+        .set_original_language(&paths, Some(lang("ja")))
+        .unwrap();
+}
+
 /// Like [`add_and_analyze`] with the given mkvmerge (an error stands for a missing one); always
 /// without ffprobe, so counts mkvmerge cannot give stay unknown.
 fn add_and_analyze_with(dir: &Path, files: &[PathBuf], mkvmerge: Result<PathBuf, AppError>) {
@@ -443,7 +455,7 @@ fn file_of(library: &Library, path: &Path) -> LibraryFile {
 
 fn proposal_of(library: &Library, path: &Path) -> Proposal {
     match file_of(library, path).status {
-        FileStatus::Ready { proposal, .. } => proposal,
+        FileStatus::Ready { proposal, .. } => *proposal,
         other => panic!("{} is not ready: {other:?}", path.display()),
     }
 }
@@ -649,7 +661,7 @@ fn video_frame_duration(library: &Library, path: &Path) -> Option<u32> {
 fn a_list_analysed_before_frame_rates_is_read_once_more_and_keeps_the_changes() {
     let dir = TempDir::new("library-migrate-v7");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     // The fixture has 25 frames per second: 40 ms per frame.
     assert_eq!(video_frame_duration(&library, &files[0]), Some(40_000_000));
@@ -707,7 +719,7 @@ fn edit_count(library: &Library, path: &Path) -> u32 {
 fn changes_by_hand_survive_a_restart_and_can_be_reverted() {
     let dir = TempDir::new("library-edits");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let a = key(&files[0]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     library
@@ -739,7 +751,7 @@ fn changes_by_hand_survive_a_restart_and_can_be_reverted() {
 fn changes_stay_when_a_new_analysis_finds_the_same_tracks() {
     let dir = TempDir::new("library-edits-same");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     library
         .edit_track(&key(&files[0]), 2, TrackChange::Keep(Some(true)))
@@ -756,7 +768,7 @@ fn changes_stay_when_a_new_analysis_finds_the_same_tracks() {
 fn changes_are_dropped_with_a_notice_when_the_tracks_change() {
     let dir = TempDir::new("library-edits-other");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     library
         .edit_track(&key(&files[0]), 2, TrackChange::Keep(Some(true)))
@@ -838,7 +850,7 @@ fn unreadable_stored_changes_are_dropped_and_reported() {
 fn default_on_a_removed_track_keeps_it() {
     let dir = TempDir::new("library-edits-default-keeps");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let a = key(&files[0]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     let track = |library: &Library, id: u32| {
@@ -899,7 +911,7 @@ fn default_on_a_removed_track_keeps_it() {
 fn a_keep_from_a_flag_goes_with_the_flag() {
     let dir = TempDir::new("library-edits-flag-keep-goes");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let a = key(&files[0]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     let track = |library: &Library, id: u32| {
@@ -1175,7 +1187,7 @@ fn tracks_move_within_their_kind_and_back_to_the_rules() {
     // before English full (6); the forced German subtitle (4) is removed.
     let dir = TempDir::new("library-move");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let a = key(&files[0]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     assert_eq!(kept_ids(&library, &files[0]), [0, 1, 3, 5, 6]);
@@ -1218,7 +1230,7 @@ fn tracks_move_within_their_kind_and_back_to_the_rules() {
 fn reverting_takes_a_track_out_of_the_users_order() {
     let dir = TempDir::new("library-move-revert");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let a = key(&files[0]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     library.move_track(&a, 6, MoveDirection::Up).unwrap();
@@ -1275,7 +1287,7 @@ fn kept_by_rules(library: &Library, path: &Path, id: u32) -> bool {
 fn saved_rules_apply_at_once_and_after_a_restart_and_keep_changes() {
     let dir = TempDir::new("library-rules");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let a = key(&files[0]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     assert_eq!(library.rules(), &RuleSet::default());
@@ -1322,7 +1334,7 @@ fn saved_rules_apply_at_once_and_after_a_restart_and_keep_changes() {
 fn refused_rules_change_nothing() {
     let dir = TempDir::new("library-rules-refused");
     let files = media(&dir.0);
-    add_and_analyze(&dir.0, &files[..1]);
+    add_and_analyze_japanese(&dir.0, &files[..1]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     let mut rules = rules_keeping_english_audio(&library, &files[0]);
     rules.profiles[0].name = String::new();
@@ -1625,7 +1637,7 @@ fn changes_apply_to_files_with_the_same_tracks_only() {
     fs::copy(fixture("movies/test-de-movie.mkv"), &b).unwrap();
     fs::copy(fixture("movies/test-fr-movie.mkv"), &fr).unwrap();
     fs::copy(fixture("movies/test-de-movie.mkv"), &late).unwrap();
-    add_and_analyze(&dir.0, &[a.clone(), b.clone(), fr.clone()]);
+    add_and_analyze_japanese(&dir.0, &[a.clone(), b.clone(), fr.clone()]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     library.add_pending(vec![late.clone()]);
 
@@ -1697,7 +1709,7 @@ fn an_applied_change_the_rules_give_there_anyway_is_dropped() {
     let [a, b] = ["a.mkv", "b.mkv"].map(|name| media.join(name));
     fs::copy(fixture("movies/test-de-movie.mkv"), &a).unwrap();
     fs::copy(fixture("movies/test-de-movie.mkv"), &b).unwrap();
-    add_and_analyze(&dir.0, &[a.clone(), b.clone()]);
+    add_and_analyze_japanese(&dir.0, &[a.clone(), b.clone()]);
     let (mut library, _) = Library::load(open(&dir.0)).unwrap();
     // In b English is the original, so the rules keep its English audio track (2) by themselves.
     library
@@ -1809,7 +1821,7 @@ fn two_films(dir: &Path) -> (Library, PathBuf, PathBuf) {
     let [a, b] = ["a.mkv", "b.mkv"].map(|name| media.join(name));
     fs::copy(fixture("movies/test-de-movie.mkv"), &a).unwrap();
     fs::copy(fixture("movies/test-de-movie.mkv"), &b).unwrap();
-    add_and_analyze(dir, &[a.clone(), b.clone()]);
+    add_and_analyze_japanese(dir, &[a.clone(), b.clone()]);
     let (library, _) = Library::load(open(dir)).unwrap();
     (library, a, b)
 }
@@ -1923,8 +1935,8 @@ fn applying_reverting_several_and_an_original_language_are_one_step_each() {
         Some("Original language EN · 2 files")
     );
     library.step_history(Direction::Undo).unwrap();
-    assert_eq!(file_of(&library, &a).original_language, None);
-    assert_eq!(file_of(&library, &b).original_language, None);
+    assert_eq!(file_of(&library, &a).original_language, Some(lang("ja")));
+    assert_eq!(file_of(&library, &b).original_language, Some(lang("ja")));
 }
 
 #[test]

@@ -28,6 +28,7 @@ function file(path: string, { ready = true, unknownLanguages = 0, blocker = "mov
             editCount: 0,
             warnings: [],
             unknownLanguages: Array.from({ length: unknownLanguages }, (_, i) => i),
+            maybeOriginal: [],
             quickEdit: { changed: 1, blocker },
             tracks: [],
           },

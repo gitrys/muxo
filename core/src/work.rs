@@ -708,7 +708,7 @@ mod tests {
         LibraryFile {
             status: FileStatus::Ready {
                 tracks: Vec::new(),
-                proposal: Proposal {
+                proposal: Box::new(Proposal {
                     profile: None,
                     profile_index: None,
                     profile_reason: String::new(),
@@ -717,12 +717,13 @@ mod tests {
                     edit_count: 0,
                     warnings: Vec::new(),
                     unknown_languages: Vec::new(),
+                    maybe_original: Vec::new(),
                     quick_edit: QuickEdit {
                         changed: u32::from(blocker.is_none()),
                         blocker,
                     },
                     tracks: Vec::new(),
-                },
+                }),
             },
             ..file(path, None)
         }

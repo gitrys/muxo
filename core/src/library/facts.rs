@@ -18,7 +18,8 @@ use crate::{extract, subtitle_process, sync};
 #[serde(rename_all = "camelCase")]
 pub struct FileFacts {
     /// Worth a look before the remux (ta_01): a kept audio or subtitle track has no language
-    /// (Inventar 6.6), or TMDB's match is uncertain.
+    /// (Inventar 6.6), the original language is unknown and audio tracks stay only for that (D227),
+    /// or TMDB's match is uncertain.
     pub needs_review: bool,
     /// TMDB's match (the series' for an episode) is uncertain and was not chosen by hand.
     pub tmdb_uncertain: bool,
@@ -88,7 +89,9 @@ impl LibraryFile {
     pub fn needs_review(&self) -> bool {
         match &self.status {
             FileStatus::Ready { proposal, .. } => {
-                !proposal.unknown_languages.is_empty() || self.tmdb_uncertain()
+                !proposal.unknown_languages.is_empty()
+                    || !proposal.maybe_original.is_empty()
+                    || self.tmdb_uncertain()
             }
             _ => false,
         }
@@ -218,7 +221,7 @@ mod tests {
         LibraryFile {
             status: FileStatus::Ready {
                 tracks,
-                proposal: Proposal {
+                proposal: Box::new(Proposal {
                     profile: None,
                     profile_index: None,
                     profile_reason: String::new(),
@@ -227,12 +230,13 @@ mod tests {
                     edit_count: 0,
                     warnings: Vec::new(),
                     unknown_languages,
+                    maybe_original: Vec::new(),
                     quick_edit: QuickEdit {
                         changed: 0,
                         blocker: None,
                     },
                     tracks: Vec::new(),
-                },
+                }),
             },
             ..file(path)
         }
@@ -274,6 +278,11 @@ mod tests {
         assert!(ready("a", vec![3], Vec::new()).needs_review());
         assert!(!ready("a", Vec::new(), Vec::new()).needs_review());
         assert!(!file("a").needs_review());
+        let mut undecided = ready("a", Vec::new(), Vec::new());
+        if let FileStatus::Ready { proposal, .. } = &mut undecided.status {
+            proposal.maybe_original = vec![1];
+        }
+        assert!(undecided.needs_review());
         let with = |tmdb| LibraryFile {
             tmdb,
             ..ready("a", Vec::new(), Vec::new())
@@ -407,7 +416,7 @@ mod tests {
 
         let file = LibraryFile {
             status: FileStatus::Ready {
-                proposal: proposal([1, 2], [true, true], german),
+                proposal: Box::new(proposal([1, 2], [true, true], german)),
                 tracks: tracks.clone(),
             },
             ..file("a")

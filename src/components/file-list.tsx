@@ -689,6 +689,15 @@ export function FileStatusLine({
               language unknown
             </span>
           )}
+          {!quiet && status.proposal.maybeOriginal.length > 0 && (
+            <span
+              className="flex shrink-0 items-center gap-1 text-warning"
+              title="The original language is unknown, so audio tracks that may be in it are kept for now. Set it in the details, and the rules decide."
+            >
+              <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              original language unknown
+            </span>
+          )}
           {!quiet && uncertainMatch && (
             <span
               className="flex shrink-0 items-center gap-1 text-warning"

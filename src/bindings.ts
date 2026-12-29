@@ -1953,7 +1953,8 @@ export type FileFacts = FileFacts_Serialize | FileFacts_Deserialize;
 export type FileFacts_Deserialize = {
 	/**
 	 *  Worth a look before the remux (ta_01): a kept audio or subtitle track has no language
-	 *  (Inventar 6.6), or TMDB's match is uncertain.
+	 *  (Inventar 6.6), the original language is unknown and audio tracks stay only for that (D227),
+	 *  or TMDB's match is uncertain.
 	 */
 	needsReview: boolean,
 	/**  TMDB's match (the series' for an episode) is uncertain and was not chosen by hand. */
@@ -1974,7 +1975,8 @@ export type FileFacts_Deserialize = {
 export type FileFacts_Serialize = {
 	/**
 	 *  Worth a look before the remux (ta_01): a kept audio or subtitle track has no language
-	 *  (Inventar 6.6), or TMDB's match is uncertain.
+	 *  (Inventar 6.6), the original language is unknown and audio tracks stay only for that (D227),
+	 *  or TMDB's match is uncertain.
 	 */
 	needsReview: boolean,
 	/**  TMDB's match (the series' for an episode) is uncertain and was not chosen by hand. */
@@ -3699,6 +3701,11 @@ export type Proposal_Deserialize = {
 	 *  them as undetermined (Inventar 6.6).
 	 */
 	unknownLanguages: number[],
+	/**
+	 *  Audio tracks kept only because the original language is unknown and one of them may be it
+	 *  (D227), in the proposed order. Empty once the language is set.
+	 */
+	maybeOriginal: number[],
 	/**  Whether mkvpropedit can write the proposal into the file itself (Quick-Edit, D28). */
 	quickEdit: QuickEdit_Deserialize,
 	/**
@@ -3725,6 +3732,11 @@ export type Proposal_Serialize = {
 	 *  them as undetermined (Inventar 6.6).
 	 */
 	unknownLanguages: number[],
+	/**
+	 *  Audio tracks kept only because the original language is unknown and one of them may be it
+	 *  (D227), in the proposed order. Empty once the language is set.
+	 */
+	maybeOriginal: number[],
 	/**  Whether mkvpropedit can write the proposal into the file itself (Quick-Edit, D28). */
 	quickEdit: QuickEdit_Serialize,
 	/**

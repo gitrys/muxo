@@ -175,7 +175,7 @@ pub fn remux_input(
             file.name
         )));
     }
-    Ok((file.name.clone(), tracks.clone(), proposal.clone()))
+    Ok((file.name.clone(), tracks.clone(), proposal.as_ref().clone()))
 }
 
 /// The name a remux of the listed file `path` gives the new file (D127), without " (2)" and

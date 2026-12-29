@@ -81,7 +81,7 @@ impl Library {
 
     fn subdl_file(&self, file: &LibraryFile) -> SubdlFile {
         let proposal = match &file.status {
-            FileStatus::Ready { proposal, .. } => Some(proposal),
+            FileStatus::Ready { proposal, .. } => Some(proposal.as_ref()),
             _ => None,
         };
         let wanted = proposal

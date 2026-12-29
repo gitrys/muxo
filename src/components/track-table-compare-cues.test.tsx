@@ -78,6 +78,7 @@ function renderTable(tracks: Track_Serialize[]) {
         editCount: 0,
         warnings: [],
         unknownLanguages: [],
+        maybeOriginal: [],
         quickEdit: { changed: 0, blocker: null },
         tracks: tracks.map((t, i) => proposal(t, i + 1)),
       }}

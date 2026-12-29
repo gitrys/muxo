@@ -132,7 +132,7 @@ pub enum FileStatus {
         tracks: Vec<Track>,
         /// What to do with the tracks (D22). Computed from the tracks, never stored, so changed
         /// rules apply to saved lists too.
-        proposal: Proposal,
+        proposal: Box<Proposal>,
     },
     Failed {
         error: AppError,
@@ -151,7 +151,10 @@ impl FileStatus {
         title: &str,
     ) -> FileStatus {
         let proposal = proposal::propose_with(&tracks, rules, given, edits, title);
-        FileStatus::Ready { tracks, proposal }
+        FileStatus::Ready {
+            tracks,
+            proposal: Box::new(proposal),
+        }
     }
 
     fn key(&self) -> &'static str {
@@ -332,7 +335,7 @@ impl LibraryFile {
         let given = self.given_original();
         let title = self.title_stem();
         if let FileStatus::Ready { tracks, proposal } = &mut self.status {
-            *proposal = proposal::propose_with(tracks, rules, given, &self.edits, &title);
+            **proposal = proposal::propose_with(tracks, rules, given, &self.edits, &title);
         }
     }
 }
@@ -557,7 +560,9 @@ impl Library {
         crate::proposal::preview_language_names(
             naming,
             self.files.iter().filter_map(|file| match &file.status {
-                FileStatus::Ready { tracks, proposal } => Some((tracks.as_slice(), proposal)),
+                FileStatus::Ready { tracks, proposal } => {
+                    Some((tracks.as_slice(), proposal.as_ref()))
+                }
                 _ => None,
             }),
         )
