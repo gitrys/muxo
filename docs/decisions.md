@@ -3935,3 +3935,12 @@ Fund der Tiefenanalyse vom 2026-12-29: Nach „Import keys and logins“ (D201) 
 - **Regel** (`rereadKeys`): Nach dem Übernehmen liest jede Stelle, die einen Schlüssel oder das OpenSubtitles-Konto zeigt, ihren Stand neu, auch der gerade offene Tab „Online subtitles“.
 - **Nebenbei:** `useTmdb` nutzt denselben Baustein wie die anderen Dienste (`useServiceKey`).
 - **Tests:** `use-service-key.test.tsx`.
+
+## D246 – mpv: springen, während die Datei noch aufgeht
+
+*2026-12-29*
+
+Der Test in `core/tests/mpv_ipc.rs` scheiterte unter Last ab und zu. Dahinter steckt ein Fehler in Muxo: mpv nennt seine Datei schon, bevor sie offen ist, und lehnt Sprünge bis dahin ab. Wer kurz nach dem Start eine zweite Zeile anklickte, konnte „mpv refused the command“ bekommen.
+
+- **Regel** (`preview::seek_to`): Lehnt mpv den Sprung ab, versucht Muxo es bis zu 3 s lang erneut. Der Knopf blockiert dabei das Fenster nicht (D240).
+- **Tests:** Der Test springt jetzt sofort nach dem Start. Unter Last (16 Prozesse auf 4 Kernen) lief er 25 von 25 Mal durch, ohne die Regel 21 von 25 Mal.

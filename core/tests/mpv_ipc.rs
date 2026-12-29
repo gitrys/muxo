@@ -46,6 +46,11 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
     let temp = std::env::temp_dir();
     let ipc = platform::mpv_ipc_path(&format!("muxo-test-mpv-{}", std::process::id()), &temp);
     let film = repo_root().join("tests/fixtures/movies/test-subtitle-types.mkv");
+    let tracks = tracks_of(&film);
+    let subtitle = tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Subtitles)
+        .expect("the fixture has a subtitle track");
     let mut child = Command::new(&mpv)
         .arg("--no-config")
         .arg("--idle=yes")
@@ -66,7 +71,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
     let path = loop {
         match platform::mpv_command(&ipc, &[json!("get_property"), json!("path")]) {
             Ok(Some(Value::String(path))) => break path,
-            _ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            _ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             other => {
                 let _ = child.kill();
                 panic!("mpv did not answer: {other:?}");
@@ -75,15 +80,39 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
     };
     assert!(path.ends_with("test-subtitle-types.mkv"), "{path}");
 
-    platform::mpv_command(&ipc, &[json!("seek"), json!(2.5), json!("absolute")])
-        .unwrap()
-        .unwrap();
+    // The cue list (D75): mpv shows this file and track, so play_at jumps in it; no second mpv
+    // (which would open a window) starts. Right away: mpv names the file before it has opened it,
+    // and refuses to jump until then (D246).
+    let shown = preview::Shown {
+        video: film.clone(),
+        track_id: subtitle.id,
+        audio_id: None,
+        subtitle: None,
+        embed: None,
+    };
+    let play = |start_ms, paused, shown: &preview::Shown| {
+        preview::play_at(
+            &PathBuf::from("no-mpv-must-start"),
+            &preview::PlayAt {
+                video: &film,
+                tracks: &tracks,
+                track_id: subtitle.id,
+                audio_id: None,
+                paused,
+                subtitle: None,
+                window: preview::MpvWindow::default(),
+                speed: 1.0,
+                start_ms,
+            },
+            &ipc,
+            Some(shown),
+        )
+    };
+    assert_eq!(play(2500, true, &shown).unwrap(), shown);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let at = platform::mpv_command(&ipc, &[json!("get_property"), json!("time-pos")])
-            .unwrap()
-            .and_then(|v| v.as_f64());
-        if at.is_some_and(|t| (t - 2.5).abs() < 0.5) {
+        let at = preview::position(&ipc).unwrap();
+        if at.is_some_and(|ms| (2000..3000).contains(&ms)) {
             break;
         }
         assert!(Instant::now() < deadline, "mpv is at {at:?}");
@@ -92,38 +121,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
     let refused = platform::mpv_command(&ipc, &[json!("no-such-command")]);
     assert!(refused.is_err(), "{refused:?}");
 
-    // The cue list (D75): mpv shows this file and track, so play_at jumps in it and plays; no
-    // second mpv (which would open a window) starts.
-    let tracks = tracks_of(&film);
-    let subtitle = tracks
-        .iter()
-        .find(|t| t.kind == TrackKind::Subtitles)
-        .expect("the fixture has a subtitle track");
-    let shown = preview::Shown {
-        video: film.clone(),
-        track_id: subtitle.id,
-        audio_id: None,
-        subtitle: None,
-        embed: None,
-    };
-    let now = preview::play_at(
-        &PathBuf::from("no-mpv-must-start"),
-        &preview::PlayAt {
-            video: &film,
-            tracks: &tracks,
-            track_id: subtitle.id,
-            audio_id: None,
-            paused: false,
-            subtitle: None,
-            window: preview::MpvWindow::default(),
-            speed: 1.0,
-            start_ms: 1200,
-        },
-        &ipc,
-        Some(&shown),
-    )
-    .unwrap();
-    assert_eq!(now, shown);
+    assert_eq!(play(1200, false, &shown).unwrap(), shown);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let at = platform::mpv_command(&ipc, &[json!("get_property"), json!("time-pos")])
@@ -146,22 +144,7 @@ fn a_running_mpv_answers_seeks_and_is_gone_after_quit() {
         embed: Some(7),
         ..shown.clone()
     };
-    let anew = preview::play_at(
-        &PathBuf::from("no-mpv-must-start"),
-        &preview::PlayAt {
-            video: &film,
-            tracks: &tracks,
-            track_id: subtitle.id,
-            audio_id: None,
-            paused: false,
-            subtitle: None,
-            window: preview::MpvWindow::default(),
-            speed: 1.0,
-            start_ms: 1200,
-        },
-        &ipc,
-        Some(&elsewhere),
-    );
+    let anew = play(1200, false, &elsewhere);
     assert!(anew.is_err(), "the mpv of another window was taken over");
 
     // play_at closed it before starting anew.

@@ -415,15 +415,7 @@ pub fn play_at(
             let aid = aid.map_or(json!("auto"), |place| json!(place));
             platform::mpv_command(ipc, &[json!("set_property"), json!("aid"), aid])?;
         }
-        // Exact: a scene to sync is set to the frame, not to the keyframe before it (D104).
-        platform::mpv_command(
-            ipc,
-            &[
-                json!("seek"),
-                json!(seconds(start_ms)),
-                json!("absolute+exact"),
-            ],
-        )?;
+        seek_to(ipc, start_ms)?;
         platform::mpv_command(ipc, &[json!("set_property"), json!("pause"), json!(paused)])?;
         return Ok(now);
     }
@@ -437,6 +429,25 @@ pub fn play_at(
     };
     platform::spawn_detached(mpv, placed(args, window))?;
     Ok(now)
+}
+
+/// How long a jump waits for mpv to open its file.
+const OPENING_WAIT: Duration = Duration::from_secs(3);
+
+/// Jumps in the mpv at `ipc`, exactly: a scene to sync is set to the frame, not to the keyframe
+/// before it (D104). An mpv just started names its file before it has opened it and refuses to
+/// jump until then; that is waited for (D246).
+fn seek_to(ipc: &Path, ms: u64) -> Result<(), AppError> {
+    let command = [json!("seek"), json!(seconds(ms)), json!("absolute+exact")];
+    let deadline = Instant::now() + OPENING_WAIT;
+    loop {
+        match platform::mpv_command(ipc, &command) {
+            Err(AppError::ToolFailed(_)) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            answer => return answer.map(drop),
+        }
+    }
 }
 
 /// Makes the mpv at `ipc` show `subtitle` without starting anew (D106): a track of the file by
