@@ -5,7 +5,7 @@ import { useCues } from "@/hooks/use-cues";
 import { useDelayed } from "@/hooks/use-delayed";
 import { filterCues } from "@/lib/removed-segments";
 import type { BatchRow } from "@/lib/subtitle-batch";
-import { defaultLine, type SceneKey } from "@/lib/visual-sync";
+import { lineOf, type SceneKey, type VisualSync } from "@/lib/visual-sync";
 import { cn } from "@/lib/utils";
 
 /** One line of a cue, cut to a sensible length (the whole text is in the tooltip). */
@@ -29,10 +29,9 @@ export function CuePanel({
   playBlocked,
   pick,
 }: {
-  /** While Visual sync is open (D105): the scenes' lines (null: their default line) and picking one. */
+  /** While Visual sync is open (D105): the scenes and picking a line for one. */
   pick?: {
-    a: number | null;
-    b: number | null;
+    visual: VisualSync;
     lines: VisualLines_Serialize;
     onPick: (which: SceneKey, cue: CueRow) => void;
   };
@@ -54,9 +53,9 @@ export function CuePanel({
   const loading = unavailable === null && cues === null && error === null;
   const slow = useDelayed(loading);
   const shown = useMemo(() => filterCues(cues ?? [], filter), [cues, filter]);
-  // The scenes' default lines (setting "Visual sync", D105 addendum).
-  const firstIndex = pick === undefined ? null : (defaultLine(cues ?? [], "a", pick.lines)?.index ?? null);
-  const lastIndex = pick === undefined ? null : (defaultLine(cues ?? [], "b", pick.lines)?.index ?? null);
+  const sceneIndex = (which: SceneKey) =>
+    pick === undefined ? null : (lineOf(pick.visual, which, cues ?? [], pick.lines)?.index ?? null);
+  const sceneLines = { a: sceneIndex("a"), b: sceneIndex("b") };
 
   function play(cue: CueRow) {
     setChosen(cue.index);
@@ -131,7 +130,7 @@ export function CuePanel({
               </button>
               {pick !== undefined &&
                 (["a", "b"] as const).map((which) => {
-                  const chosenLine = which === "a" ? (pick.a ?? firstIndex) : (pick.b ?? lastIndex);
+                  const chosenLine = sceneLines[which];
                   const isLine = chosenLine === cue.index;
                   const letter = which.toUpperCase();
                   return (

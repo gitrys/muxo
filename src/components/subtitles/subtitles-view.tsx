@@ -988,7 +988,7 @@ Last saved: ${row.savedTo}`}`}
             playBlocked={cuesRow.videoName === null ? "No video to play it with." : playBlocked}
             pick={
               visualOpen && visual !== null && cuesRow.videoName !== null
-                ? { a: visual.a.line, b: visual.b.line, lines: visualLines, onPick: pickFromCues }
+                ? { visual, lines: visualLines, onPick: pickFromCues }
                 : undefined
             }
           />

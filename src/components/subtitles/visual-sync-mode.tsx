@@ -18,8 +18,10 @@ import { showToast } from "@/lib/toasts";
 import { cn } from "@/lib/utils";
 import {
   findCues,
+  keepLines,
   lineOf,
   moveTo,
+  onCues,
   pickLine,
   pointsOf,
   positionOf,
@@ -68,8 +70,8 @@ export function VisualSyncMode({
   playBlocked,
   onShowMpvTools,
   cues,
-  visual,
-  onVisual,
+  visual: given,
+  onVisual: change,
   onApplied,
   lines,
   playMs,
@@ -115,6 +117,10 @@ export function VisualSyncMode({
     null,
   );
   const list = cues ?? [];
+  // The lines may have changed since ("Remove HI"): scenes keep their line, not its number (D239).
+  const visual = onCues(given, list);
+  const onVisual = (update: (visual: VisualSync) => VisualSync) =>
+    change((v) => keepLines(update(onCues(v, list)), list, lines));
   const points = pointsOf(visual, list, lines);
   const pointsKey = points === null ? "" : JSON.stringify(points);
   const check = checked !== null && checked.key === pointsKey ? checked : null;

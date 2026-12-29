@@ -3862,3 +3862,14 @@ Fund der Tiefenanalyse vom 2026-12-29 und offene Frage aus D141: Begann die Tons
 - **Regel:** Der herausgeschnittene Ton beginnt wie bei Audio Sync bei Zeit 0 des Films, davor steht Stille. Der Schalter `on_timeline` entfällt, es gibt nur noch diesen Weg.
 - **Behaltener Ton** aus einer älteren Version (D122) wird nicht mehr genommen (neuer Name mit `-t0`) und geht mit den alten Regeln weg.
 - **Tests:** `core/tests/audio_align.rs` (`the_audio_for_a_sync_lies_on_the_time_of_the_film`), dort statt in `sync.rs`, damit die CI ihn ausführt.
+
+## D239 – Visual sync: Szenen bleiben an ihrer Zeile
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Die Szenen A und B merkten sich nur die Nummer ihrer Zeile. Entfernte „Remove HI“ davor Zeilen, zeigten beide auf andere, und „Apply“ verschob den Untertitel falsch.
+
+- **Regel** (`findLine`): Eine Szene merkt sich Nummer, Zeit und Text. Gesucht wird die Zeile mit gleicher Zeit und gleichem Text, dann mit gleicher Nummer und gleichem Text (alles verschoben), dann mit gleicher Zeit (Text geändert).
+- **Vorgabezeilen** (D105, die fünfte von vorn und hinten) werden festgehalten, sobald an der Szene gearbeitet wurde.
+- **Gibt es die Zeile nicht mehr,** beginnt die Szene neu und steht auf „Not set“.
+- **Tests:** `visual-sync.test.ts`.

@@ -4,8 +4,10 @@ import { srtTime } from "./manual-sync";
 import {
   defaultLine,
   findCues,
+  keepLines,
   lineOf,
   moveTo,
+  onCues,
   pickLine,
   pointsOf,
   positionOf,
@@ -53,7 +55,7 @@ describe("scenes", () => {
   it("go to another line, which drops what was set", () => {
     let v = setHere(startVisual("row"), "a", 50_000);
     v = pickLine(v, "a", cues[1]);
-    expect(v.a).toEqual({ line: 212, pos: 1_409_160, set: null });
+    expect(v.a).toEqual({ line: { index: 212, startMs: 1_409_160, text: "BEN!\nICH BRAUCHE SIE!" }, pos: 1_409_160, set: null });
     expect(v.active).toBe("a");
   });
 
@@ -69,6 +71,42 @@ describe("scenes", () => {
       a: { from: 1_409_160, to: 1_413_591 },
       b: { from: 5_180_520, to: 5_188_726 },
     });
+  });
+});
+
+// "Remove HI" leaves lines out: the scenes went by number and slipped to other lines (D239).
+describe("scenes after the lines changed", () => {
+  const before = Array.from({ length: 20 }, (_, i) => cue(i + 1, (i + 1) * 10_000, `Line ${i + 1}`));
+  /** Lines 2 and 3 gone, line 12 without its "(sighs)": numbers and texts change, times stay. */
+  const after = before
+    .filter((c) => c.index !== 2 && c.index !== 3)
+    .map((c, i) => ({ ...c, index: i + 1, text: c.index === 12 ? "Twelve" : c.text }));
+  const both = (a: CueRow, b: CueRow) => setHere(setHere(pickLine(pickLine(startVisual("row"), "a", a), "b", b), "a", 51_000), "b", 121_000);
+
+  it("stay on their lines", () => {
+    const v = onCues(both(before[4], before[11]), after);
+    expect(lineOf(v, "a", after, FIFTH)).toMatchObject({ index: 3, text: "Line 5" });
+    expect(lineOf(v, "b", after, FIFTH)).toMatchObject({ index: 10, text: "Twelve" });
+    expect(pointsOf(v, after, FIFTH)).toEqual({ kind: "points", a: { from: 50_000, to: 51_000 }, b: { from: 120_000, to: 121_000 } });
+  });
+
+  it("stay on a default line that was set", () => {
+    const v = keepLines(setHere(startVisual("row"), "a", 51_000), before, FIFTH);
+    expect(lineOf(v, "a", after, FIFTH)?.text).toBe("Line 5");
+    // B was not touched: it goes on following the setting.
+    expect(v.b.line).toBeNull();
+  });
+
+  it("start anew when their line is gone", () => {
+    const v = onCues(both(before[2], before[11]), after);
+    expect(v.a).toEqual({ line: null, pos: null, set: null });
+    expect(v.b.set).toBe(121_000);
+    expect(pointsOf(v, after, FIFTH)).toBeNull();
+  });
+
+  it("stay on their lines when all of them moved", () => {
+    const moved = before.map((c) => cue(c.index, c.startMs + 10_000, c.text));
+    expect(lineOf(both(before[4], before[11]), "a", moved, FIFTH)?.text).toBe("Line 5");
   });
 });
 

@@ -9,9 +9,15 @@ import type { CueRow, Retime, VisualLines_Serialize } from "@/bindings";
 
 export type SceneKey = "a" | "b";
 
+/**
+ * The line of a scene, by more than its number: "Remove HI" leaves lines out, and the ones after
+ * them get other numbers (D239).
+ */
+export type SceneLine = Pick<CueRow, "index" | "startMs" | "text">;
+
 export type Scene = {
-  /** The cue's index; null: the default (`defaultLine`). */
-  line: number | null;
+  /** Null: the default (`defaultLine`). */
+  line: SceneLine | null;
   /** Where mpv stood for this scene, in ms; null: at the line. */
   pos: number | null;
   /** Where the line is spoken, as set ("Set A here"); null: not set yet. */
@@ -48,10 +54,46 @@ export function defaultLine(cues: CueRow[], which: SceneKey, lines: VisualLines_
   return cues[which === "a" ? first : last];
 }
 
+/**
+ * `line` in `cues`, which may have changed since: the one at its time with its text, else the one
+ * with its number and text (all lines moved), else the one at its time (another text). Undefined:
+ * it is gone.
+ */
+export function findLine(cues: CueRow[], line: SceneLine): CueRow | undefined {
+  return (
+    cues.find((c) => c.startMs === line.startMs && c.text === line.text) ??
+    cues.find((c) => c.index === line.index && c.text === line.text) ??
+    cues.find((c) => c.startMs === line.startMs)
+  );
+}
+
+const lineAs = ({ index, startMs, text }: CueRow): SceneLine => ({ index, startMs, text });
+
+/** `visual` for `cues` as they are now: a scene whose line is gone starts anew (D239). */
+export function onCues(visual: VisualSync, cues: CueRow[]): VisualSync {
+  const gone = (scene: Scene) => scene.line !== null && findLine(cues, scene.line) === undefined;
+  if (cues.length === 0 || (!gone(visual.a) && !gone(visual.b))) return visual;
+  return { ...visual, a: gone(visual.a) ? EMPTY : visual.a, b: gone(visual.b) ? EMPTY : visual.b };
+}
+
+/**
+ * A scene worked on keeps its line, also a default one: which line that is depends on how many
+ * there are (D239).
+ */
+export function keepLines(visual: VisualSync, cues: CueRow[], lines: VisualLines_Serialize): VisualSync {
+  const kept = (which: SceneKey): Scene => {
+    const scene = visual[which];
+    if (scene.line !== null || (scene.pos === null && scene.set === null)) return scene;
+    const line = defaultLine(cues, which, lines);
+    return line === null ? scene : { ...scene, line: lineAs(line) };
+  };
+  return { ...visual, a: kept("a"), b: kept("b") };
+}
+
 /** The cue of a scene: the chosen one, else its default line; null without cues. */
 export function lineOf(visual: VisualSync, which: SceneKey, cues: CueRow[], lines: VisualLines_Serialize): CueRow | null {
   const chosen = visual[which].line;
-  if (chosen !== null) return cues.find((c) => c.index === chosen) ?? null;
+  if (chosen !== null) return findLine(cues, chosen) ?? null;
   return defaultLine(cues, which, lines);
 }
 
@@ -67,7 +109,7 @@ export function positionOf(
 
 /** Another line for a scene: mpv goes there, and what was set no longer counts. */
 export function pickLine(visual: VisualSync, which: SceneKey, cue: CueRow): VisualSync {
-  return { ...visual, [which]: { line: cue.index, pos: cue.startMs, set: null }, active: which };
+  return { ...visual, [which]: { line: lineAs(cue), pos: cue.startMs, set: null }, active: which };
 }
 
 /** mpv stands at `pos` for a scene (a step, "Go to line"); that scene is the one shown. */
