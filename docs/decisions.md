@@ -3892,3 +3892,15 @@ Fund der Tiefenanalyse vom 2026-12-29: Nach „Add server“ und „Save“ war 
 - **Ursache:** Das Formular liest die Nummer des neuen Servers aus der Antwort des Backends. React übernimmt die Liste aber erst später, die Nummer war deshalb noch leer.
 - **Behoben** in `useBackendValue.update`: Die Antwort wird sofort ausgewertet, nicht erst beim nächsten Zeichnen. Das gilt damit für jeden Aufrufer.
 - **Tests:** `servers-settings.test.tsx`.
+
+## D242 – Jimaku: keine Dateien einer anderen Staffel
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: Wer Staffel 2 suchte, bekam Dateien der ersten Staffel als Staffel 2 angeboten. Muxo trug die gesuchte Staffel ein, egal was Datei und Eintrag sagten.
+
+- **Regel:** Die Staffel steht im Dateinamen (`S01E05`, „Season 2“, „2nd Season“, „S2“) oder im Namen des Eintrags. Nennt beides keine, gilt Staffel 1. Dateien einer anderen Staffel fallen weg.
+- **Eintrag:** Zuerst einer, der die Staffel nennt, dann einer ohne Angabe. Einer, der eine andere nennt, wird nicht mehr von selbst genommen (auch bei Staffel 1).
+- **Bleibt es offen,** etwa bei „The Final Season“, zeigt Muxo keine Dateien, sondern alle gefundenen Titel zur Wahl. Bei einem gewählten Titel gilt die gesuchte Staffel.
+- **Folge:** Behaltene Suchen aus der Zeit davor zählen nicht mehr.
+- **Tests:** `core/tests/jimaku.rs`, `jimaku/mod.rs`, `online-subtitles-source.test.tsx`. Gegen den echten Dienst weiter ungeprüft (D195).

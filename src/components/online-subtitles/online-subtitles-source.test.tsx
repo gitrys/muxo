@@ -186,6 +186,27 @@ describe("Online subtitles: SubDL or OpenSubtitles (D187)", () => {
     expect(vi.mocked(commands.subdlSearch).mock.calls[0][0].languages).toEqual(["DE", "EN"]);
   });
 
+  // Jimaku with a season no title names (D242): the only title could not be chosen.
+  it("offers every title when nothing was listed for one", async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["jimaku"], sendMoviehash: true }));
+    vi.mocked(commands.jimakuSearch).mockResolvedValue(
+      ok({
+        ...empty("jimaku"),
+        totalPages: 0,
+        pagesLoaded: 0,
+        note: "Jimaku does not say which title is season 2: choose it below to see its files.",
+        titles: [{ sdId: 7, name: "Frieren", year: null, type: "tv", imdbId: null, tmdbId: null, source: "jimaku" }],
+      }),
+    );
+    renderTab();
+    await serviceList();
+    await user.type(screen.getByPlaceholderText("Title, tmdb:ID or IMDb tt…"), "Frieren");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: "Frieren" }));
+    await waitFor(() => expect(vi.mocked(commands.jimakuSearch).mock.lastCall?.[0].sdId).toBe(7));
+  });
+
   it("without an OpenSubtitles key it says so and leads to its settings", async () => {
     const user = userEvent.setup();
     vi.mocked(commands.onlineSubtitlesSettings).mockResolvedValue(ok({ sources: ["openSubtitles"], sendMoviehash: true }));

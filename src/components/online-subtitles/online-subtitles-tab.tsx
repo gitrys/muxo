@@ -1276,7 +1276,10 @@ function ResultsHeader({
   onLanguage: (code: string) => void;
 }) {
   const more = result.totalPages > result.pagesLoaded;
-  const shown = result.titles[0];
+  // Nothing was listed for any title (Jimaku, a season no title names): all are offered (D242).
+  const open = result.pagesLoaded === 0;
+  const shown = open ? undefined : result.titles[0];
+  const others = open ? result.titles : result.titles.slice(1);
   return (
     <div className="flex flex-col gap-2.5 px-5 pt-3 pb-2.5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -1319,12 +1322,14 @@ function ResultsHeader({
           {noResults}
         </p>
       )}
-      {result.titles.length > 1 && (
+      {others.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">
-            {sourceName(result.titles[0].source)} found {result.titles.length} titles; the results are for the first.
+            {open
+              ? `${sourceName(others[0].source)} found:`
+              : `${sourceName(result.titles[0].source)} found ${result.titles.length} titles; the results are for the first.`}
           </span>
-          {result.titles.slice(1, 8).map((title) => (
+          {others.slice(0, 7).map((title) => (
             <button
               key={`${title.source}-${title.sdId}`}
               type="button"

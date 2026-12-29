@@ -266,6 +266,68 @@ fn a_title_finds_the_seasons_entry() {
     assert_eq!(result.groups[0].subtitles[0].season, Some(2));
 }
 
+/// D242: files of season 1 came up as season 2, when the entry or the file said otherwise.
+#[test]
+fn files_of_another_season_do_not_come_up() {
+    let dir = TempDir::new("jk-other-season");
+    let (jk, fake) = client(&dir, Some(KEY));
+    // One entry for all seasons: the files say which.
+    fake.answer(200, entries(&[(7, "Frieren", false)]));
+    fake.answer(
+        200,
+        files(&[
+            "Frieren.S01E01.WEB.srt",
+            "Frieren.S02E01.WEB.srt",
+            "[Sub] Frieren - 01.ass",
+        ]),
+    );
+    let result = jk
+        .search_for(&frieren(Some(2), Some(1), &["JA"]), None, false, NOW)
+        .unwrap();
+    assert_eq!(result.count, 1);
+    assert_eq!(
+        result.groups[0].subtitles[0].release_name,
+        "Frieren.S02E01.WEB"
+    );
+
+    // Nothing says season 2: no file is passed off as one, and the note says what to do.
+    fake.answer(200, entries(&[(7, "Frieren", false)]));
+    fake.answer(200, files(&["[Sub] Frieren - 01.ass"]));
+    let result = jk
+        .search_for(&frieren(Some(2), None, &["JA"]), None, false, NOW)
+        .unwrap();
+    assert_eq!(result.count, 0);
+    assert!(result.note.unwrap().contains("which title is season 2"));
+    assert_eq!((result.titles.len(), result.pages_loaded), (1, 0));
+
+    // The user chose the entry: its files are the season's.
+    fake.answer(200, files(&["[Sub] Frieren - 01.ass"]));
+    let chosen = SubdlQuery {
+        tmdb_id: None,
+        sd_id: Some(7),
+        ..frieren(Some(2), None, &["JA"])
+    };
+    let result = jk.search_for(&chosen, None, false, NOW).unwrap();
+    assert_eq!(result.groups[0].subtitles[0].season, Some(2));
+}
+
+/// D242: the entry of season 2 listed first is not taken for season 1.
+#[test]
+fn season_1_takes_the_entry_that_names_no_other_season() {
+    let dir = TempDir::new("jk-first-season");
+    let (jk, fake) = client(&dir, Some(KEY));
+    fake.answer(
+        200,
+        entries(&[(8, "Frieren 2nd Season", false), (7, "Frieren", false)]),
+    );
+    fake.answer(200, files(&["Frieren - 01.srt"]));
+    let result = jk
+        .search_for(&frieren(Some(1), None, &["JA"]), None, false, NOW)
+        .unwrap();
+    assert_eq!(fake.calls()[1].path, "/entries/7/files");
+    assert_eq!(result.groups[0].subtitles[0].season, Some(1));
+}
+
 #[test]
 fn a_chosen_entry_lists_its_files_directly() {
     let dir = TempDir::new("jk-chosen");

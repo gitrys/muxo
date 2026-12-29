@@ -120,7 +120,15 @@ impl Search {
     }
 
     fn cache_key(&self) -> String {
-        serde_json::json!([self.entry_search, self.entry_id, self.season, self.episode]).to_string()
+        // 2: files say their season (D242); what was kept before that does not count.
+        serde_json::json!([
+            2,
+            self.entry_search,
+            self.entry_id,
+            self.season,
+            self.episode
+        ])
+        .to_string()
     }
 }
 
@@ -366,18 +374,34 @@ pub fn parse_entries(status: u16, body: &str) -> Result<Vec<SubdlTitle>, AppErro
         .collect())
 }
 
-/// Whether a title names season `season` ("Season 2", "2nd Season", "Part 2" is not one).
-fn names_season(name: &str, season: u32) -> bool {
-    let name = name.to_lowercase();
-    let ordinal = match season % 10 {
-        1 if season % 100 != 11 => "st",
-        2 if season % 100 != 12 => "nd",
-        3 if season % 100 != 13 => "rd",
-        _ => "th",
+/// The season a title or a file names: `S02E05`, "Season 2", "2nd Season", "S2" ("Part 2" is not
+/// one).
+fn season_of(name: &str) -> Option<u32> {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let number = |word: &str| -> Option<u32> {
+        (word.len() <= 2 && word.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| word.parse().ok())
+            .flatten()
     };
-    name.contains(&format!("season {season}"))
-        || name.contains(&format!("{season}{ordinal} season"))
-        || name.ends_with(&format!(" s{season}"))
+    let ordinal = |word: &str| {
+        ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|end| word.strip_suffix(end))
+            .and_then(number)
+    };
+    words.iter().enumerate().find_map(|(i, word)| {
+        if word == "season" {
+            let after = words.get(i + 1).and_then(|w| number(w));
+            let before = i.checked_sub(1).and_then(|i| ordinal(&words[i]));
+            return before.or(after);
+        }
+        let rest = word.strip_prefix('s')?;
+        number(rest.split_once('e').map_or(rest, |(season, _)| season))
+    })
 }
 
 /// The episode an anime file names: `SxxEyy` as Muxo reads series names, else the last number of
@@ -415,7 +439,7 @@ pub fn episode_of(name: &str) -> Option<(u32, Option<u32>)> {
         .map(|episode| (episode, None))
 }
 
-/// One file; `season`: the season searched, for a series.
+/// One file; `season`: what a file of a series is for that names no season itself.
 fn parse_file(item: &Value, season: Option<u32>, series: bool) -> Option<SubdlSubtitle> {
     let name = text(item.get("name"))?;
     let url = text(item.get("url")).filter(|u| download::is_jimaku_link(u))?;
@@ -424,6 +448,7 @@ fn parse_file(item: &Value, season: Option<u32>, series: bool) -> Option<SubdlSu
         .map_or(name.as_str(), |(stem, _)| stem)
         .to_owned();
     let named = if series { episode_of(&name) } else { None };
+    let named_season = season_of(&name);
     let (episode, last) = match named {
         Some((episode, last)) => (Some(episode), last),
         None => (None, None),
@@ -437,7 +462,11 @@ fn parse_file(item: &Value, season: Option<u32>, series: bool) -> Option<SubdlSu
         hearing_impaired: false,
         // A file without an episode in its name is for the whole season (an archive, mostly).
         full_season: series && episode.is_none(),
-        season: if series { season.or(Some(1)) } else { None },
+        season: if series {
+            named_season.or(season)
+        } else {
+            None
+        },
         episode,
         episode_from: last.and(episode),
         episode_end: last,
@@ -459,7 +488,7 @@ fn parse_file(item: &Value, season: Option<u32>, series: bool) -> Option<SubdlSu
     })
 }
 
-/// The answer to `/entries/<id>/files`.
+/// The answer to `/entries/<id>/files`; `season` is that of files that name none.
 pub fn parse_files(
     status: u16,
     body: &str,
@@ -573,18 +602,41 @@ impl Jimaku {
             return Ok(cached);
         }
         let mut series = search.query.kind != Some(SubdlType::Movie);
+        // The season of files that name none: what the search or the entry says. An entry that says
+        // nothing is the first season; none is taken for a later one (D242).
+        let mut assumed = Some(search.season.unwrap_or(1));
         let entry = match (&search.entry_search, search.entry_id) {
             (_, Some(id)) => Some(id),
             (Some(parameters), None) => {
                 fetched.requests += 1;
                 let (status, body) = self.get("/entries/search", parameters, &key)?;
                 let mut found = parse_entries(status, &body)?;
-                // The entry that names the season searched first; Jimaku has one per season.
-                if let Some(season) = search.season.filter(|s| *s > 1) {
-                    found.sort_by_key(|t| !names_season(&t.name, season));
+                // The entry of the season searched first; Jimaku has one per season, mostly.
+                if let Some(season) = search.season {
+                    found.sort_by_key(|t| match season_of(&t.name) {
+                        Some(named) => {
+                            if named == season {
+                                0
+                            } else {
+                                2
+                            }
+                        }
+                        None => 1,
+                    });
                 }
                 found.truncate(MAX_TITLES);
-                let chosen = found.first().map(|t| t.sd_id);
+                let named = found.first().and_then(|t| season_of(&t.name));
+                if let Some(season) = search.season
+                    && named.unwrap_or(1) != season
+                {
+                    assumed = None;
+                }
+                let chosen = found
+                    .first()
+                    .filter(|_| {
+                        search.season.is_none() || named.is_none() || named == search.season
+                    })
+                    .map(|t| t.sd_id);
                 // The entry says whether it is a film, when the search did not.
                 if search.query.kind.is_none()
                     && let Some(kind) = found.first().and_then(|t| t.kind)
@@ -603,8 +655,16 @@ impl Jimaku {
             }
             fetched.requests += 1;
             let (status, body) = self.get(&format!("/entries/{entry}/files"), &query, &key)?;
-            fetched.subtitles = parse_files(status, &body, search.season, series)?;
+            fetched.subtitles = parse_files(status, &body, assumed, series)?;
             fetched.pages_loaded = 1;
+            if let Some(season) = search.season.filter(|_| series) {
+                fetched.subtitles.retain(|s| s.season == Some(season));
+            }
+        }
+        // No title is known to be this season: nothing was listed, the window offers them all.
+        if assumed.is_none() && fetched.subtitles.is_empty() {
+            fetched.pages_loaded = 0;
+            fetched.total_pages = 0;
         }
         // An episode: its files and those for the whole season (Jimaku filters by its own
         // reading of the names; Muxo keeps what it reads the same way).
@@ -680,6 +740,13 @@ impl Jimaku {
                 "Jimaku found no anime for this search: try the Japanese or English title."
                     .to_owned(),
             )
+        } else if let Some(season) = search.season
+            && !fetched.titles.is_empty()
+            && fetched.pages_loaded == 0
+        {
+            Some(format!(
+                "Jimaku does not say which title is season {season}: choose it below to see its files."
+            ))
         } else {
             None
         };
@@ -871,11 +938,15 @@ mod tests {
 
     #[test]
     fn a_season_is_named_in_several_ways() {
-        assert!(names_season("Frieren Season 2", 2));
-        assert!(names_season("Shingeki no Kyojin 2nd Season", 2));
-        assert!(names_season("Mushoku Tensei S2", 2));
-        assert!(!names_season("Frieren", 2));
-        assert!(!names_season("Frieren Season 21", 3));
+        assert_eq!(season_of("Frieren Season 2"), Some(2));
+        assert_eq!(season_of("Shingeki no Kyojin 2nd Season"), Some(2));
+        assert_eq!(season_of("Mushoku Tensei S2"), Some(2));
+        assert_eq!(season_of("Frieren Season 21"), Some(21));
+        assert_eq!(season_of("[Sub] Frieren S2 - 05 [1080p].ass"), Some(2));
+        assert_eq!(season_of("Frieren.S01E05.WEB.srt"), Some(1));
+        assert_eq!(season_of("Frieren"), None);
+        assert_eq!(season_of("[Sub] Frieren - 05 [1080p].ass"), None);
+        assert_eq!(season_of("Mob Psycho 100 III"), None);
     }
 
     #[test]
