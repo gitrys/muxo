@@ -3915,3 +3915,13 @@ Fund der Tiefenanalyse vom 2026-12-29: Findet TMDB zu Titel und Jahr nichts, suc
 - **Ein Jahr Abstand** zählt als passend, denn Festival und Kinostart liegen oft in zwei Jahren.
 - **Bestehende Antworten** bleiben, bis man „Look up again“ wählt. Sie zu löschen hieße, alle Titel neu abzufragen.
 - **Tests:** `tmdb.rs`.
+
+## D244 – „Remove key“ bei gesperrtem Schlüsselbund
+
+*2026-12-29*
+
+Fund der Tiefenanalyse vom 2026-12-29: War der Schlüsselbund beim Löschen gesperrt, meldete Muxo Erfolg. Der Schlüssel blieb liegen und war nach dem nächsten Start wieder da.
+
+- **Regel:** Liegt ein Schlüssel oder das OpenSubtitles-Konto im Schlüsselbund und ist dieser nicht erreichbar, kommt ein Fehler, und nichts ändert sich. Ohne Schlüsselbund (nur für die Sitzung) klappt das Löschen wie bisher.
+- **Unverändert:** „Reset“ eines Servers (D51) klappt auch ohne Schlüsselbund, sonst ließe sich eine wiederhergestellte Einrichtung nie zurücksetzen. Ein liegengebliebener Schlüssel kann nur den Server schlafen legen.
+- **Tests:** `secrets.rs`.

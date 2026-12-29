@@ -5,6 +5,7 @@
 //! ([`SecretVault`]).
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -198,6 +199,8 @@ pub struct Secrets {
     /// The service the key is for, in messages ("TMDB").
     service: &'static str,
     state: Mutex<(Option<ApiKey>, KeyStatus)>,
+    /// The keyring holds a key, also when a newer one counts for this session only.
+    in_keyring: AtomicBool,
 }
 
 impl Secrets {
@@ -237,10 +240,12 @@ impl Secrets {
                 ),
             ),
         };
+        let in_keyring = AtomicBool::new(status.state == KeyState::Saved);
         Secrets {
             store,
             service,
             state: Mutex::new((key, status)),
+            in_keyring,
         }
     }
 
@@ -263,7 +268,10 @@ impl Secrets {
     pub fn set_key(&self, key: ApiKey) -> Result<KeyStatus, AppError> {
         let service = self.service;
         let new_status = match self.store.set(key.as_str()) {
-            Ok(()) => status(KeyState::Saved, None),
+            Ok(()) => {
+                self.in_keyring.store(true, Ordering::Relaxed);
+                status(KeyState::Saved, None)
+            }
             Err(StoreError::Unavailable(reason)) => {
                 status(KeyState::Session, Some(no_keyring(service, &reason)))
             }
@@ -277,10 +285,16 @@ impl Secrets {
         Ok(new_status)
     }
 
-    /// Forgets the key, in the keyring and in this session.
+    /// Forgets the key, in the keyring and in this session. A keyring that cannot be reached now
+    /// (locked) but holds a key is an error, or the key would be back at the next start (D244).
     pub fn remove_key(&self) -> Result<KeyStatus, AppError> {
         match self.store.delete() {
-            Ok(()) | Err(StoreError::Unavailable(_)) => {}
+            Ok(()) => self.in_keyring.store(false, Ordering::Relaxed),
+            Err(StoreError::Unavailable(reason)) => {
+                if self.in_keyring.load(Ordering::Relaxed) {
+                    return Err(still_in_keyring(&format!("{} key", self.service), &reason));
+                }
+            }
             Err(StoreError::Failed(reason)) => {
                 return Err(AppError::Internal(format!(
                     "The {} key could not be removed from the keyring: {reason}.",
@@ -296,6 +310,14 @@ impl Secrets {
 
 fn status(state: KeyState, note: Option<String>) -> KeyStatus {
     KeyStatus { state, note }
+}
+
+/// Why `what` ("TMDB key") could not be removed: the keyring that holds it cannot be reached.
+pub(crate) fn still_in_keyring(what: &str, reason: &str) -> AppError {
+    AppError::InvalidState(format!(
+        "The {what} was not removed: the system keyring that holds it cannot be reached \
+         ({reason}). Unlock it and try again."
+    ))
 }
 
 fn no_keyring(service: &str, reason: &str) -> String {
@@ -413,6 +435,44 @@ mod tests {
         // Removing works without a keyring too.
         assert_eq!(secrets.remove_key().unwrap().state, KeyState::None);
         assert_eq!(secrets.key(), None);
+    }
+
+    /// A keyring that is reached at the start and locked later.
+    struct Locked(std::sync::Arc<AtomicBool>);
+
+    impl SecretStore for Locked {
+        fn get(&self) -> Result<Option<String>, StoreError> {
+            Ok(Some("abc".to_owned()))
+        }
+        fn set(&self, _value: &str) -> Result<(), StoreError> {
+            Err(StoreError::Unavailable("locked".to_owned()))
+        }
+        fn delete(&self) -> Result<(), StoreError> {
+            if self.0.load(Ordering::Relaxed) {
+                Err(StoreError::Unavailable("locked".to_owned()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// D244: "Remove key" said it was gone, and it was back at the next start.
+    #[test]
+    fn a_locked_keyring_does_not_pass_for_removed() {
+        let locked = std::sync::Arc::new(AtomicBool::new(true));
+        let secrets = Secrets::load(Box::new(Locked(locked.clone())));
+        let error = secrets.remove_key().unwrap_err().to_string();
+        assert!(error.contains("was not removed"), "{error}");
+        assert_eq!(secrets.status().state, KeyState::Saved);
+        assert_eq!(secrets.key(), Some(key("abc")));
+        // A newer key for this session does not hide the old one in the keyring.
+        assert_eq!(
+            secrets.set_key(key("new")).unwrap().state,
+            KeyState::Session
+        );
+        assert!(secrets.remove_key().is_err());
+        locked.store(false, Ordering::Relaxed);
+        assert_eq!(secrets.remove_key().unwrap().state, KeyState::None);
     }
 
     #[test]

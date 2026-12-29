@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::AppError;
-use crate::secrets::{KeyState, SecretStore, StoreError};
+use crate::secrets::{KeyState, SecretStore, StoreError, still_in_keyring};
 
 /// Name and password of the account. Never printed.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +71,8 @@ struct State {
     credentials: Option<Credentials>,
     status: LoginStatus,
     token: Option<Token>,
+    /// The keyring holds an account, also when a newer one counts for this session only.
+    in_keyring: bool,
 }
 
 pub struct Login {
@@ -122,6 +124,7 @@ impl Login {
         Login {
             store,
             state: Mutex::new(State {
+                in_keyring: status.state == KeyState::Saved,
                 credentials,
                 status,
                 token: None,
@@ -182,16 +185,23 @@ impl Login {
             note,
         };
         let mut locked = self.lock();
+        locked.in_keyring |= status.state == KeyState::Saved;
         locked.credentials = Some(credentials);
         locked.status = status.clone();
         locked.token = token;
         Ok(status)
     }
 
-    /// Forgets the account and its token, in the keyring and in this session.
+    /// Forgets the account and its token, in the keyring and in this session; an error while a
+    /// keyring that holds it cannot be reached (D244).
     pub fn remove(&self) -> Result<LoginStatus, AppError> {
         match self.store.delete() {
-            Ok(()) | Err(StoreError::Unavailable(_)) => {}
+            Ok(()) => {}
+            Err(StoreError::Unavailable(reason)) => {
+                if self.lock().in_keyring {
+                    return Err(still_in_keyring("OpenSubtitles account", &reason));
+                }
+            }
             Err(StoreError::Failed(reason)) => {
                 return Err(AppError::Internal(format!(
                     "The OpenSubtitles account could not be removed from the keyring: {reason}."
@@ -204,6 +214,7 @@ impl Login {
             note: None,
         };
         let mut locked = self.lock();
+        locked.in_keyring = false;
         locked.credentials = None;
         locked.status = status.clone();
         locked.token = None;
