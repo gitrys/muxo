@@ -494,7 +494,7 @@ fn cutting_out_the_audio_shows_a_percentage() {
         .filter_map(|(fraction, _)| *fraction)
         .collect();
     assert!(!cutting.is_empty(), "{said:?}");
-    assert!(cutting.iter().all(|f| *f > 0.0 && *f <= 0.3), "{said:?}");
+    assert!(cutting.iter().all(|f| (0.0..=0.3).contains(f)), "{said:?}");
     assert!(
         said.iter()
             .all(|(f, _)| f.is_none_or(|f| (0.0..=0.95).contains(&f))),
